@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ui } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
 import { useCatalogStatus, useTriggerCatalogSync } from '@/hooks/vault/use-catalog'
-import { toast } from '@everstacklabs/ui/components'
+import { toast } from '@everstack/ui/components'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 

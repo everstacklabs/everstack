@@ -8,10 +8,11 @@
     "check-types": "turbo run check-types",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "clean": "find . -name node_modules -o -name .next -o -name .turbo -o -name dist -o -name out -type d -prune | xargs rm -rf",
-    "proto": "pnpm --filter @everstacklabs/proto -- ",
+    "proto": "pnpm --filter @everstack/proto -- ",
     "prepare": "husky"
   },
   "devDependencies": {
+    "@everstack/eslint-config": "workspace:*",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.3",
     "prettier": "^3.6.2",

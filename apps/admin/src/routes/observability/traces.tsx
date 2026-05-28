@@ -1,23 +1,23 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useEffect, useRef, useState } from 'react'
 import { streamTraces } from '@/server/traces'
-import type { Trace } from '@everstacklabs/proto/everstack/traces/v1/traces_pb'
+import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { TracesControls } from '@/components/traces/traces-controls'
 import { SavedViews } from '@/components/traces/saved-views'
 import { TracesTable } from '@/components/traces/traces-table'
 import { TracesChart } from '@/components/traces/traces-chart'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
 const { Accordion, AccordionItem, AccordionTrigger, AccordionContent, TooltipProvider } = ui
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
-import { timestampFromDate, create } from '@everstacklabs/client'
-import { ListTracesRequestSchema } from '@everstacklabs/proto/everstack/traces/v1/traces_service_pb'
+import { timestampFromDate, create } from '@everstack/client'
+import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { cn } from '@everstack/utils/functions/cn'
 import { TraceFilterBar } from '@/components/traces/trace-filter-bar'
 
 // URL search params schema

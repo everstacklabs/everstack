@@ -1,15 +1,15 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ui, useCopyToClipboard } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { ui, useCopyToClipboard } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
 import {
   useConfigureProvider,
   useProvider,
   providerKeys,
 } from '@/hooks/vault/use-providers'
 import type { ConfigureProviderParams } from '@/server/providers'
-import { toast } from '@everstacklabs/ui/components'
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { toast } from '@everstack/ui/components'
+import { cn } from '@everstack/utils/functions/cn'
 import { ModelDiscoveryDialog } from './model-discovery-dialog'
 import { useCustomModels } from '@/hooks/use-model-discovery'
 import { APIKeyRow } from './api-key-row'

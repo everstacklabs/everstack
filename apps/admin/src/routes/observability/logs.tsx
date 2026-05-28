@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useRef, useEffect } from 'react'
 import { streamLogs } from '@/server/logs'
-import type { RequestLog } from '@everstacklabs/proto/everstack/logs/v1/logs_pb'
+import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { LogsConsole } from '@/components/logs/logs-console'
 import { LogsControls } from '@/components/logs/logs-controls'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'

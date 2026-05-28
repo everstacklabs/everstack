@@ -7,7 +7,7 @@ import {
     updateCustomModel,
     getCustomModel,
 } from '../server/model-discovery'
-import { toast } from '@everstacklabs/ui/components'
+import { toast } from '@everstack/ui/components'
 
 // Query keys
 export const modelDiscoveryKeys = {

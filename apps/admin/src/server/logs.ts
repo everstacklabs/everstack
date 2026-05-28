@@ -1,13 +1,14 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { LogsService } from '@everstacklabs/proto/everstack/logs/v1/logs_service_pb'
+import { LogsService } from '@everstack/proto/everstack/logs/v1/logs_service_pb'
 import type {
     ListLogsRequest,
     RequestLog,
-} from '@everstacklabs/proto/everstack/logs/v1/logs_pb'
+} from '@everstack/proto/everstack/logs/v1/logs_pb'
 import {
     ListLogsRequestSchema,
-} from '@everstacklabs/proto/everstack/logs/v1/logs_pb'
+} from '@everstack/proto/everstack/logs/v1/logs_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

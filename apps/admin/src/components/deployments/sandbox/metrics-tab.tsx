@@ -1,9 +1,9 @@
 import { useEffect, useMemo } from 'react'
-import { recharts } from '@everstacklabs/ui'
+import { recharts } from '@everstack/ui'
 import { useSandboxStatsStream, useSandboxExecutions } from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
-import { Loader } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 
 const { AreaChart, Area, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip } = recharts
 

@@ -1,4 +1,4 @@
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { useNewModels } from '@/hooks/vault/use-catalog'
 
 const { Badge } = ui

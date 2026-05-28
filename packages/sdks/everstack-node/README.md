@@ -1,21 +1,21 @@
-# @everstacklabs/node
+# @everstack/node
 
 Official Node.js SDK for the Everstack AI Gateway. Provides an OpenAI-style API with type-safe model selection across multiple AI providers.
 
 ## Installation
 
 ```bash
-npm install @everstacklabs/node
+npm install @everstack/node
 # or
-pnpm add @everstacklabs/node
+pnpm add @everstack/node
 # or
-yarn add @everstacklabs/node
+yarn add @everstack/node
 ```
 
 ## Quick Start
 
 ```typescript
-import Everstack from "@everstacklabs/node";
+import Everstack from "@everstack/node";
 
 const client = new Everstack({
   apiKey: process.env.EVERSTACK_API_KEY!,
@@ -46,7 +46,7 @@ console.log(response.choices[0].message.content);
 ### Chat Completions
 
 ```typescript
-import Everstack from "@everstacklabs/node";
+import Everstack from "@everstack/node";
 
 const client = new Everstack({ apiKey: "pk_..." });
 
@@ -197,7 +197,7 @@ console.log(run.evalRun?.id);
 The SDK provides full TypeScript autocomplete for all supported models:
 
 ```typescript
-import Everstack, { type AllModels } from "@everstacklabs/node";
+import Everstack, { type AllModels } from "@everstack/node";
 
 const client = new Everstack({ apiKey: "pk_..." });
 
@@ -217,7 +217,7 @@ import type {
   AnthropicModel, // Anthropic models only
   GoogleModel, // Google models only
   MistralModel, // Mistral models only
-} from "@everstacklabs/node";
+} from "@everstack/node";
 ```
 
 ### Model Utilities
@@ -231,7 +231,7 @@ import {
   getModelsByProvider, // Get all models for a provider
   isValidModel, // Type guard for model IDs
   parseModelId, // Parse @provider/model into parts
-} from "@everstacklabs/node";
+} from "@everstack/node";
 
 // Check if a model is valid
 if (isValidModel(userInput)) {
@@ -250,7 +250,7 @@ You can use the official OpenAI SDK with Everstack by configuring the base URL a
 
 ```typescript
 import OpenAI from "openai";
-import { createHeaders, EVERSTACK_GATEWAY_URL } from "@everstacklabs/node";
+import { createHeaders, EVERSTACK_GATEWAY_URL } from "@everstack/node";
 
 const openai = new OpenAI({
   baseURL: EVERSTACK_GATEWAY_URL,
@@ -271,7 +271,7 @@ Or use the convenience function:
 
 ```typescript
 import OpenAI from "openai";
-import { createOpenAIConfig } from "@everstacklabs/node";
+import { createOpenAIConfig } from "@everstack/node";
 
 const openai = new OpenAI(
   createOpenAIConfig({
@@ -291,7 +291,7 @@ import Everstack, {
   AuthenticationError,
   RateLimitError,
   InvalidModelError,
-} from "@everstacklabs/node";
+} from "@everstack/node";
 
 try {
   await client.chat.completions.create({ ... });
@@ -333,7 +333,7 @@ const client = new Everstack({
 For configuring the Everstack gateway itself:
 
 ```typescript
-import { allModels, type GatewayConfig } from "@everstacklabs/node/config";
+import { allModels, type GatewayConfig } from "@everstack/node/config";
 
 const config: GatewayConfig = {
   models: [

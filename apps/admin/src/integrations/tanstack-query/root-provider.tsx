@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createConnectTransport, connectQuery } from '@everstacklabs/client'
+import { createConnectTransport, connectQuery } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { isAuthError, redirectToCloudLogin } from '@/lib/auth-redirect'
 

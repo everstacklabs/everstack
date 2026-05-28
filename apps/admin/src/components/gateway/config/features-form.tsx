@@ -1,3 +1,7 @@
+import {
+  Label,
+  Switch,
+} from '@everstack/ui/components'
 import { type FeaturesConfig, FEATURES_FIELD_METADATA } from './types'
 
 interface FeaturesFormProps {

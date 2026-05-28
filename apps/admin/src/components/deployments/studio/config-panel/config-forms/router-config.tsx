@@ -1,4 +1,4 @@
-import { Input, Label } from '@everstacklabs/ui/components'
+import { Input, Label } from '@everstack/ui/components'
 import { Icon } from '@iconify/react'
 import type { RouterConfig } from '../../types'
 

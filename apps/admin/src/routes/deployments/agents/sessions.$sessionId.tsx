@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useSession_ } from '@/hooks/deployments/use-agents'
 import { SessionTimeline } from '@/components/deployments/agents'
-import { Loader } from '@everstacklabs/ui/components'
+import { Loader } from '@everstack/ui/components'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
 
 export const Route = createFileRoute('/deployments/agents/sessions/$sessionId')({

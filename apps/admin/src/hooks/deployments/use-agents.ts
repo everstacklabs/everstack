@@ -46,7 +46,7 @@ import type {
     SubmitReviewResponse,
     CreateAgentLinkResponse,
     DeleteAgentLinkResponse,
-} from '@everstacklabs/proto/everstack/agents/v1/agents_pb'
+} from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentSessionStore, type ToolResultCacheEntry, readPersistedExposedURLs } from '@/stores/agent-session-store'

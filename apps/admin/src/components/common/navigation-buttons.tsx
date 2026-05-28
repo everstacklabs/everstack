@@ -1,5 +1,5 @@
 import { ArrowUp, ArrowDown } from 'lucide-react'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 
 const { Button, Tooltip, TooltipProvider } = ui
 

@@ -5,12 +5,12 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import type { GatewayService } from "@everstacklabs/proto/everstack/gateway/v1/gateway_service_pb.js";
+import type { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
 import { create } from "@bufbuild/protobuf";
 import {
   ModerationRequestSchema,
   type ModerationResponse as ProtoModerationResponse,
-} from "@everstacklabs/proto/everstack/gateway/v1/moderations_pb.js";
+} from "@everstack/proto/everstack/gateway/v1/moderations_pb.js";
 
 import { fromConnectError } from "../errors.js";
 

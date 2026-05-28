@@ -3,7 +3,7 @@ import { listTraceSessions, getTraceSession } from '@/server/observability'
 import type {
     ListTraceSessionsResponse,
     GetTraceSessionResponse,
-} from '@everstacklabs/proto/everstack/traces/v1/observability_pb'
+} from '@everstack/proto/everstack/traces/v1/observability_pb'
 
 const TRACE_SESSIONS_KEY = ['trace-sessions']
 

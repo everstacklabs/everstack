@@ -1,4 +1,4 @@
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 
 // Marks form fields that cannot be safely overridden per tenant on a
 // shared gateway: backend choice (firecracker/k8s/docker), docker host

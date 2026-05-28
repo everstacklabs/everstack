@@ -1,4 +1,4 @@
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { cn } from '@everstack/utils/functions/cn'
 import { Icon } from '@iconify/react'
 
 interface UsageMeterProps {

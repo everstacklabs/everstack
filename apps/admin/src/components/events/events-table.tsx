@@ -1,6 +1,6 @@
-import { type Event } from '@everstacklabs/proto/everstack/events/v1/events_service_pb'
-import { Iconify, Loader2, Maximize2, ui } from '@everstacklabs/ui';
-import { JsonBlock } from '@everstacklabs/ui/components';
+import { type Event } from '@everstack/proto/everstack/events/v1/events_service_pb'
+import { Iconify, Loader2, Maximize2, ui } from '@everstack/ui';
+import { JsonBlock } from '@everstack/ui/components';
 import { useState } from 'react';
 import { transformEventForUser, getEventTypeLabel, isEventVisibleToUser } from '@/lib/event-transform';
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table';

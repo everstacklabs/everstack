@@ -1,9 +1,9 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { X, Upload, Loader2, Paperclip } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
-import { ui } from '@everstacklabs/ui'
-import { toast } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import {
   useCreateSandbox,
   useSandboxInstance,

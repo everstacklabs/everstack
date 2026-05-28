@@ -1,4 +1,4 @@
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@everstacklabs/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@everstack/ui/components'
 import type { MemoryConfig } from '../../types'
 
 interface Props { config: MemoryConfig; onChange: (config: MemoryConfig) => void }

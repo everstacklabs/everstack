@@ -1,6 +1,7 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { ObservabilityService } from '@everstacklabs/proto/everstack/traces/v1/observability_service_pb'
+import { ObservabilityService } from '@everstack/proto/everstack/traces/v1/observability_service_pb'
 import type {
     GetMetricsDashboardRequest,
     GetMetricsDashboardResponse,
@@ -18,7 +19,7 @@ import type {
     MetricsTimeSeries,
     TraceSession,
     TraceUser,
-} from '@everstacklabs/proto/everstack/traces/v1/observability_pb'
+} from '@everstack/proto/everstack/traces/v1/observability_pb'
 import {
     GetMetricsDashboardRequestSchema,
     GetMetricsTimeSeriesRequestSchema,
@@ -28,7 +29,7 @@ import {
     GetTraceUserRequestSchema,
     GetOutcomeDashboardRequestSchema,
     GetOutcomeTimeSeriesRequestSchema,
-} from '@everstacklabs/proto/everstack/traces/v1/observability_pb'
+} from '@everstack/proto/everstack/traces/v1/observability_pb'
 function timestampFromDate(date: Date) {
     const ms = date.getTime()
 }

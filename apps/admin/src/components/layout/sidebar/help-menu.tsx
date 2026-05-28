@@ -1,4 +1,4 @@
-import { ui, Iconify } from '@everstacklabs/ui'
+import { ui, Iconify } from '@everstack/ui'
 import { cn } from '@/lib/utils'
 import { useGatewayVersion } from '@/hooks/use-gateway-version'
 

@@ -18,8 +18,8 @@ import {
   SessionStatus,
 } from '@/server/agents'
 import { ChatSessionSwitcher } from '@/components/deployments/agents/chat-session-switcher'
-import { Loader } from '@everstacklabs/ui/components'
-import { ui } from '@everstacklabs/ui'
+import { Loader } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 import { getSandboxInstance } from '@/server/sandbox'

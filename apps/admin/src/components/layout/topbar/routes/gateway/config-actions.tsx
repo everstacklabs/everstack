@@ -1,5 +1,5 @@
-import { Button, toast } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Button, toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import {
     useGatewayConfigStore,
     useSectionStates,

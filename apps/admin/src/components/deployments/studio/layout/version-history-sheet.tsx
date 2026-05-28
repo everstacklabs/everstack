@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { Icon } from '@iconify/react'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { Route } from '@/routes/deployments/studio/$workflowId'
 import { useStudioStore } from '@/stores/studio-store'
 import { useWorkflowVersionHistory } from '@/hooks/deployments/use-workflows'

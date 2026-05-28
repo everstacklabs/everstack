@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { type ActionGroup } from '@/components/layout/topbar/types'
-import { Button } from '@everstacklabs/ui/components'
+import { Button } from '@everstack/ui/components'
 import { ChannelConfigSheet } from '@/components/deployments/channels/channel-config-sheet'
 
 export const DeploymentsChannelsActions: ActionGroup[] = [

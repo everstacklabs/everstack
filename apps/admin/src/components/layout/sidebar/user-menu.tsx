@@ -1,8 +1,8 @@
-import { ui } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
 import { useSession, useSignOut } from '@/hooks/auth'
 import { Link } from '@tanstack/react-router'
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { cn } from '@everstack/utils/functions/cn'
 
 const {
     DropdownMenu,

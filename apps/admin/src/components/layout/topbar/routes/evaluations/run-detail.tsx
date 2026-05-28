@@ -1,6 +1,6 @@
 import { Link, useLocation } from '@tanstack/react-router'
-import { Button } from '@everstacklabs/ui/components'
-import { ui } from '@everstacklabs/ui'
+import { Button } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useEvalRun, useCancelEvalRun, useRetryEvalRun } from '@/hooks/evaluations/use-evals'
 import { ChevronDown } from 'lucide-react'

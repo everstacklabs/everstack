@@ -1,5 +1,5 @@
 import { Icon } from '@iconify/react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstacklabs/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { AuthConfig } from '../../types'
 
 interface Props { config: AuthConfig; onChange: (config: AuthConfig) => void }

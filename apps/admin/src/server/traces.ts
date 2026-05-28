@@ -1,16 +1,17 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { TracesService } from '@everstacklabs/proto/everstack/traces/v1/traces_service_pb'
+import { TracesService } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import type {
     Span,
     SpanTreeNode,
     Trace,
-} from '@everstacklabs/proto/everstack/traces/v1/traces_pb'
+} from '@everstack/proto/everstack/traces/v1/traces_pb'
 import type {
     ListTracesRequest,
     Score,
     RichTrace,
-} from '@everstacklabs/proto/everstack/traces/v1/traces_service_pb'
+} from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import {
     GetTraceByIDRequestSchema,
     GetTraceRequestSchema,
@@ -19,7 +20,7 @@ import {
     CreateScoreRequestSchema,
     DeleteScoreRequestSchema,
     ListRichTracesRequestSchema,
-} from '@everstacklabs/proto/everstack/traces/v1/traces_service_pb'
+} from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

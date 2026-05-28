@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils'
 import { ChevronDown } from 'lucide-react'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { getProviderAsset } from '@/components/providers/provider-icon'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 
 interface ModelSelectorProps {
   value: string

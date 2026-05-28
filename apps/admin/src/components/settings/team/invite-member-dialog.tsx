@@ -3,7 +3,7 @@ import {
   useInviteTeamMember,
   getRoleValue,
 } from '@/hooks/auth'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 
 const {
   Button,

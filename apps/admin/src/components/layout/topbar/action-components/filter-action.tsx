@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { type FilterAction as FilterActionType } from '../types'
 import { useApiKeyFilters, useApiKeyFilterActions } from '@/stores/filters/api-keys-filters'
 import { apiKeyTypeToString, stringToApiKeyType } from '@/lib/api-key-utils'

@@ -13,11 +13,11 @@ import {
 import { StorageProvider, ObjectPurpose } from '@/server/storage'
 import type { StorageConfig, StorageObject } from '@/server/storage'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { ui } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { Button, Loader, toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
+import { Button, Loader, toast } from '@everstack/ui/components'
 import { Trash2, Download, Folder, File, ChevronRight, Pencil } from 'lucide-react'
-import { formatTimestamp } from '@everstacklabs/utils/functions/index'
+import { formatTimestamp } from '@everstack/utils/functions/index'
 
 const {
     Card,

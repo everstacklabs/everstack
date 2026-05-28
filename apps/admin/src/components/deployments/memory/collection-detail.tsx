@@ -1,6 +1,6 @@
 import { useCollection } from '@/hooks/deployments/use-memory'
-import { Loader } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { QueryPlayground } from './query-playground'
 
 interface Props {

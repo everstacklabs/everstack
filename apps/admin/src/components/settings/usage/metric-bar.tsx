@@ -1,4 +1,4 @@
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { cn } from '@everstack/utils/functions/cn'
 
 interface MetricBarProps {
     label: string

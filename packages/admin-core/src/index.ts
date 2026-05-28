@@ -1,4 +1,4 @@
-// Main entry point for @everstacklabs/admin-core
+// Main entry point for @everstack/admin-core
 // Re-exports all public APIs
 
 // Components

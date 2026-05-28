@@ -1,7 +1,7 @@
-import { type RequestLog } from '@everstacklabs/proto/everstack/logs/v1/logs_pb'
-import { Iconify, Loader2, ui } from '@everstacklabs/ui'
+import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
+import { Iconify, Loader2, ui } from '@everstack/ui'
 import { useState, useRef, useEffect, memo } from 'react'
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { cn } from '@everstack/utils/functions/cn'
 import { Route } from '@/routes/observability/logs'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -15,7 +15,7 @@ import {
 	getStatusIcon,
 } from '@/utils/trace-formatters'
 import { ProviderDisplay } from '../providers/provider-icon'
-import { capitalize } from '@everstacklabs/utils/functions/capitalize'
+import { capitalize } from '@everstack/utils/functions/capitalize'
 import { LogDetailSheet } from './log-detail-sheet'
 
 const { Badge } = ui

@@ -6,9 +6,9 @@ import {
   CreateFunctionDialog,
   EditFunctionDialog,
 } from '@/components/deployments/functions'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { X } from '@everstacklabs/ui'
-import { Button, Loader } from '@everstacklabs/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { X } from '@everstack/ui'
+import { Button, Loader } from '@everstack/ui/components'
 import type { Function } from '@/server/functions'
 
 export const Route = createFileRoute('/deployments/functions')({

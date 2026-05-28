@@ -1,6 +1,6 @@
 import { useCollections, useDeleteCollection } from '@/hooks/deployments/use-memory'
-import { Button, Loader, toast } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Button, Loader, toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { useNavigate } from '@tanstack/react-router'
 import { MemoryServiceError, type MemoryCollection } from '@/server/memory'

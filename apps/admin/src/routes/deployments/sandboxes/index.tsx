@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { OverviewTab, InstancesTab, ShellTab, LogsTab, MetricsTab, EventsTab, PortsTab, CronsTab, WebhooksTab, NetworkTab, SandboxProvider } from '@/components/deployments/sandbox'
 
 const { Tabs, TabsContent, TabsList, TabsTrigger } = ui

@@ -1,6 +1,7 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { DatasetService } from '@everstacklabs/proto/everstack/datasets/v1/datasets_service_pb'
+import { DatasetService } from '@everstack/proto/everstack/datasets/v1/datasets_service_pb'
 import type {
     CreateDatasetRequest,
     CreateDatasetResponse,
@@ -35,7 +36,7 @@ import type {
     Dataset,
     DatasetItem,
     ScoreConfig,
-} from '@everstacklabs/proto/everstack/datasets/v1/datasets_pb'
+} from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 import {
     CreateDatasetRequestSchema,
     GetDatasetRequestSchema,
@@ -52,7 +53,7 @@ import {
     UpdateScoreConfigRequestSchema,
     DeleteScoreConfigRequestSchema,
     ListBuiltinMetricsRequestSchema,
-} from '@everstacklabs/proto/everstack/datasets/v1/datasets_pb'
+} from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 
 type JsonObject = { [k: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]

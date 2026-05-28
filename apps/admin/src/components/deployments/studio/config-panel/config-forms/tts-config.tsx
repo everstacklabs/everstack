@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsList, TabsTrigger, TabsContent } from '@everstacklabs/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsList, TabsTrigger, TabsContent } from '@everstack/ui/components'
 import type { TTSConfig } from '../../types'
 import { useVoiceProfiles } from '@/hooks/deployments/use-voice'
 

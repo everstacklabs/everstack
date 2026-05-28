@@ -7,9 +7,9 @@ import {
   SessionsList,
   HitlReviewQueue,
 } from '@/components/deployments/agents'
-import { Loader } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { ui } from '@everstacklabs/ui'
+import { Loader } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstack/ui'
 import type { AgentDefinition } from '@/server/agents'
 import { z } from 'zod'
 

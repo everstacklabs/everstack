@@ -1,4 +1,7 @@
-import { OrganizationService } from '@everstacklabs/proto/everstack/org/v1/org_service_pb'
+import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { OrganizationService } from '@everstack/proto/everstack/org/v1/org_service_pb'
 import {
   ListOrganizationsRequestSchema,
   UpdateOrganizationRequestSchema,
@@ -8,7 +11,7 @@ import {
   UpdateWorkspaceMemberRoleRequestSchema,
   RemoveWorkspaceMemberRequestSchema,
   ListAvailableWorkspaceMembersRequestSchema,
-} from '@everstacklabs/proto/everstack/org/v1/org_pb'
+} from '@everstack/proto/everstack/org/v1/org_pb'
 import type {
   ListOrganizationsResponse,
   UpdateOrganizationResponse,
@@ -18,7 +21,7 @@ import type {
   UpdateWorkspaceMemberRoleResponse,
   RemoveWorkspaceMemberResponse,
   ListAvailableWorkspaceMembersResponse,
-} from '@everstacklabs/proto/everstack/org/v1/org_pb'
+} from '@everstack/proto/everstack/org/v1/org_pb'
 
 const env = (
   (typeof import.meta !== 'undefined'

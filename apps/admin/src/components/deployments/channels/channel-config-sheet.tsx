@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react'
-import { ui } from '@everstacklabs/ui'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstack/ui'
+import { Iconify } from '@everstack/ui/icons'
+import { toast } from '@everstack/ui/components'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useCreateChannel, useUpdateChannel, useChannel, usePlatformChannels } from '@/hooks/deployments/use-channels'
 import { Platform, SessionMode } from '@/server/channels'
-import type { JsonObject } from '@everstacklabs/client'
+import type { JsonObject } from '@everstack/client'
 
 const {
     Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetBody,

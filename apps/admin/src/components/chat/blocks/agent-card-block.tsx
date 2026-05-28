@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { Bot, Settings, MessageSquare, Trash2 } from 'lucide-react'
-import { Button } from '@everstacklabs/ui/components'
+import { Button } from '@everstack/ui/components'
 import { useContextPanelStore } from '@/stores/context-panel-store'
 
 interface AgentCardBlockProps {

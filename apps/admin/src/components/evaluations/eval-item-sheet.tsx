@@ -1,7 +1,7 @@
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { NavigationButtons } from '../common/navigation-buttons'
 import { JsonViewer } from '@/ui/json-viewer'
-import { cn } from '@everstacklabs/utils/functions/cn'
+import { cn } from '@everstack/utils/functions/cn'
 
 const {
     Sheet,

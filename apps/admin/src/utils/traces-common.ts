@@ -1,4 +1,4 @@
-import type { Span } from "@everstacklabs/proto/everstack/traces/v1/traces_pb"
+import type { Span } from "@everstack/proto/everstack/traces/v1/traces_pb"
 
 
 export type SpanCategory =

@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 import { McpServersList } from '@/components/gateway/mcp/mcp-servers-list'
 import { McpToolCatalog } from '@/components/gateway/mcp/mcp-tool-catalog'
 

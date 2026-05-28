@@ -5,12 +5,12 @@
  */
 
 import type { Client } from "@connectrpc/connect";
-import type { GatewayService } from "@everstacklabs/proto/everstack/gateway/v1/gateway_service_pb.js";
+import type { GatewayService } from "@everstack/proto/everstack/gateway/v1/gateway_service_pb.js";
 import { create } from "@bufbuild/protobuf";
 import {
     EmbeddingsRequestSchema,
     type EmbeddingsResponse as ProtoEmbeddingsResponse,
-} from "@everstacklabs/proto/everstack/gateway/v1/embedding_pb.js";
+} from "@everstack/proto/everstack/gateway/v1/embedding_pb.js";
 
 import type { EmbeddingsParams, EmbeddingsResponse } from "../types/embeddings.js";
 import type { AllModels } from "../types/models.js";

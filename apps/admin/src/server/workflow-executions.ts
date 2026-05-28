@@ -1,15 +1,16 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { WorkflowsService } from '@everstacklabs/proto/everstack/workflows/v1/workflows_service_pb'
+import { WorkflowsService } from '@everstack/proto/everstack/workflows/v1/workflows_service_pb'
 import {
     ListWorkflowExecutionsRequestSchema,
     GetWorkflowExecutionRequestSchema,
-} from '@everstacklabs/proto/everstack/workflows/v1/workflows_pb'
+} from '@everstack/proto/everstack/workflows/v1/workflows_pb'
 import type {
     ListWorkflowExecutionsResponse,
     GetWorkflowExecutionResponse,
     WorkflowExecution,
-} from '@everstacklabs/proto/everstack/workflows/v1/workflows_pb'
+} from '@everstack/proto/everstack/workflows/v1/workflows_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

@@ -1,8 +1,8 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'
 import { WorkflowsTable } from '@/components/deployments/studio/list/workflows-table'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { Button, Loader } from '@everstacklabs/ui/components'
+import { Iconify } from '@everstack/ui/icons'
+import { Button, Loader } from '@everstack/ui/components'
 
 export const Route = createFileRoute('/deployments/studio/')({
     component: StudioListPage,

@@ -1,7 +1,7 @@
 import { Fragment, useMemo } from 'react'
 import { FileCode2, Folder } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { ui } from '@everstacklabs/ui'
+import { ui } from '@everstack/ui'
 
 interface MentionTextProps {
     children: string

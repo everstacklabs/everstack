@@ -1,4 +1,4 @@
-import { type Icon } from '@everstacklabs/ui/icons'
+import { type Icon } from '@everstack/ui/icons'
 
 // Base interface for all topbar actions
 export interface TopbarActionBase {

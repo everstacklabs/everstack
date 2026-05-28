@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Loader, toast } from '@everstacklabs/ui/components'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Loader, toast } from '@everstack/ui/components'
+import { Iconify } from '@everstack/ui/icons'
 import { useSSHKeys, useDeleteSSHKey } from '@/hooks/settings/use-ssh-keys'
 
 export function SSHKeysSection() {

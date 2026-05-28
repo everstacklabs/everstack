@@ -1,4 +1,4 @@
-import { Plus } from '@everstacklabs/ui/icons'
+import { Plus } from '@everstack/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
 export const SettingsSSHKeysActions: ActionGroup[] = [

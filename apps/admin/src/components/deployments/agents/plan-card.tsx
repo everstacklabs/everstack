@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils'
-import { Iconify } from '@everstacklabs/ui/icons'
-import { ui } from '@everstacklabs/ui'
+import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstack/ui'
 
 const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
 

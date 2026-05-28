@@ -1,16 +1,17 @@
 import { createServerTransport } from '@/server'
+import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { VoiceService } from '@everstacklabs/proto/everstack/voice/v1/voice_service_pb'
+import { VoiceService } from '@everstack/proto/everstack/voice/v1/voice_service_pb'
 import type {
     VoiceCloneProfile,
-} from '@everstacklabs/proto/everstack/voice/v1/voice_pb'
+} from '@everstack/proto/everstack/voice/v1/voice_pb'
 import {
     CreateVoiceCloneProfileRequestSchema,
     ListVoiceCloneProfilesRequestSchema,
     GetVoiceCloneProfileRequestSchema,
     UpdateVoiceCloneProfileRequestSchema,
     DeleteVoiceCloneProfileRequestSchema,
-} from '@everstacklabs/proto/everstack/voice/v1/voice_pb'
+} from '@everstack/proto/everstack/voice/v1/voice_pb'
 
 const env = (
     (typeof import.meta !== 'undefined'

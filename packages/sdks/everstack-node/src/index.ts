@@ -1,11 +1,11 @@
 /**
- * @everstacklabs/everstack - Everstack Node.js SDK
+ * @everstack/everstack - Everstack Node.js SDK
  *
  * OpenAI-style SDK for the Everstack AI Gateway with type-safe model selection.
  *
  * @example
  * ```typescript
- * import Everstack from '@everstacklabs/everstack';
+ * import Everstack from '@everstack/everstack';
  *
  * const client = new Everstack({ apiKey: 'pk_...' });
  *
@@ -166,11 +166,11 @@ export type {
 } from "./types/index.js";
 
 // Agent / dataset / evaluation / observability / scores / channels proto types (raw)
-export type * from "@everstacklabs/proto/everstack/agents/v1/agents_pb.js";
-export type * from "@everstacklabs/proto/everstack/channels/v1/channels_pb.js";
-export type * from "@everstacklabs/proto/everstack/datasets/v1/datasets_pb.js";
-export type * from "@everstacklabs/proto/everstack/scores/v1/service_pb.js";
-export type * from "@everstacklabs/proto/everstack/traces/v1/observability_pb.js";
+export type * from "@everstack/proto/everstack/agents/v1/agents_pb.js";
+export type * from "@everstack/proto/everstack/channels/v1/channels_pb.js";
+export type * from "@everstack/proto/everstack/datasets/v1/datasets_pb.js";
+export type * from "@everstack/proto/everstack/scores/v1/service_pb.js";
+export type * from "@everstack/proto/everstack/traces/v1/observability_pb.js";
 
 // Model utilities
 export {

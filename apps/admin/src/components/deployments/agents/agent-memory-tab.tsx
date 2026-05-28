@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Brain, Plus, Trash2, Eye, EyeOff, ChevronDown, Check, X, Pencil, LayoutList, Network } from 'lucide-react'
-import { ui } from '@everstacklabs/ui'
-import { toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
 import {
     useAgentMemories,
     useCreateAgentMemory,

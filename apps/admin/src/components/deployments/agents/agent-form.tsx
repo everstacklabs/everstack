@@ -10,8 +10,8 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { ui } from '@everstacklabs/ui'
-import { toast } from '@everstacklabs/ui/components'
+import { ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
 import {
   useCreateAgent,
   useUpdateAgent,
@@ -45,7 +45,7 @@ import {
 import type { SandboxTemplate } from '@/server/sandbox'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
-import { Iconify } from '@everstacklabs/ui/icons'
+import { Iconify } from '@everstack/ui/icons'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { ConfigureProviderSheet } from '@/components/providers'
 import { ToolsTabContent } from './tools-tab-content'

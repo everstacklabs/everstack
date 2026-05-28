@@ -1,4 +1,4 @@
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstacklabs/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { HttpRequestConfig } from '../../types'
 
 interface Props { config: HttpRequestConfig; onChange: (config: HttpRequestConfig) => void }

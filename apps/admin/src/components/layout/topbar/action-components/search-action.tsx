@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSearch } from '@tanstack/react-router'
-import { ui } from '@everstacklabs/ui'
-import { Search } from '@everstacklabs/ui/icons'
+import { ui } from '@everstack/ui'
+import { Search } from '@everstack/ui/icons'
 import { type SearchAction as SearchActionType } from '../types'
 
 const { InputWithIcon } = ui
