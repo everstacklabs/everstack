@@ -4,20 +4,68 @@ description: Everstack command-line interface reference.
 icon: TerminalSquare
 ---
 
-The Everstack CLI (`everstack` or `mf`) provides commands for starting the server, managing databases, and controlling sandbox environments.
+The Everstack CLI (`evs`) is a cloud-provider-style tool for managing your Everstack resources from the terminal. Install it, authenticate once, and control agents, sandboxes, deployments, and more.
 
 ```bash
-everstack --help
+evs --help
 ```
 
+## Authentication
+
+Before using most commands, authenticate with your account:
+
+```bash
+evs login
+```
+
+This opens a browser-based flow. For CI use `evs login --api-key <key>`.
+
 <Cards>
-  <Card title="serve" href="/cli/serve">
-    Start the Everstack server with all services.
+  <Card title="evs login" href="/cli/login">
+    Authenticate, log out, and check your current identity.
   </Card>
-  <Card title="migrate" href="/cli/migrate">
-    Run database migrations for PostgreSQL and ClickHouse.
-  </Card>
-  <Card title="sandbox" href="/cli/sandbox">
-    Manage sandbox environments from the command line.
+  <Card title="evs config" href="/cli/config">
+    Manage named profiles, contexts, and configuration values.
   </Card>
 </Cards>
+
+## Sandbox management
+
+<Cards>
+  <Card title="evs sandbox" href="/cli/sandbox">
+    Create, inspect, exec into, and manage sandbox environments.
+  </Card>
+</Cards>
+
+## Self-hosted operations
+
+These commands are for operators running a self-hosted Everstack instance.
+
+<Cards>
+  <Card title="evs serve" href="/cli/serve">
+    Start the Everstack server with all platform services.
+  </Card>
+  <Card title="evs migrate" href="/cli/migrate">
+    Run database migrations for PostgreSQL and ClickHouse.
+  </Card>
+</Cards>
+
+## Global flags
+
+These flags work on every command:
+
+| Flag | Description |
+|---|---|
+| `--output` / `-o` | Output format: `table` (default), `json`, `yaml`, `wide` |
+| `--no-update-check` | Disable automatic update checks |
+| `--config` | Path to a server config file (operator use; repeatable) |
+
+## Environment variables
+
+| Variable | Description |
+|---|---|
+| `EVS_API_URL` | Everstack API endpoint (default: `https://api.everstack.ai`) |
+| `EVS_API_KEY` | API key for non-interactive authentication |
+| `EVS_ORG` | Default organization slug |
+| `EVS_WORKSPACE` | Default workspace slug |
+| `EVS_OUTPUT` | Default output format |

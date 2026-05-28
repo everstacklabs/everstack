@@ -1,0 +1,94 @@
+---
+title: evs login
+description: Authenticate the Everstack CLI with your account.
+icon: KeyRound
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+## What it does
+
+`evs login` authenticates your CLI session. Without flags it uses a browser-based device authorization flow (RFC 8628) — you get a short code, open a URL, approve in your browser, and the CLI stores your access token automatically. For CI and automation use `--api-key` to skip the browser.
+
+Related commands: `evs logout`, `evs whoami`.
+
+## Basic usage
+
+```bash
+# Browser flow (recommended for interactive use)
+evs login
+
+# API key (CI / scripts)
+evs login --api-key evs_...
+
+# Target a specific instance
+evs login --api-url https://api.your-domain.com
+```
+
+## Device authorization flow
+
+```
+$ evs login
+
+Open this URL in your browser:
+
+  https://auth.everstack.ai/device
+
+Enter code: ABCD-1234
+
+Waiting for authorization...
+Logged in as you@example.com (your-org)
+```
+
+1. The CLI calls the Everstack auth service and receives a user code.
+2. Your browser opens (or you open the URL manually).
+3. Sign in and enter the code. The CLI polls in the background.
+4. Once approved, your access token is stored in `~/.config/everstack/credentials` with `0600` permissions.
+
+## Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--api-key` | | Authenticate with an existing API key instead of the browser flow |
+| `--api-url` | `https://api.everstack.ai` | Override the Everstack API endpoint (env: `EVS_API_URL`) |
+
+## Environment variables
+
+| Variable | Description |
+|---|---|
+| `EVS_API_KEY` | Equivalent to `--api-key`. Useful in CI without storing the key in shell history. |
+| `EVS_API_URL` | Override the default API endpoint. |
+
+## Credential storage
+
+Tokens are stored in `~/.config/everstack/credentials` as JSON with `0600` permissions. The file holds per-context credentials keyed by profile name (default: `default`). Secrets are never written to `~/.config/everstack/config.yaml`.
+
+<Callout type="info">
+To use a different named profile, set the active context first: `evs config use-context prod`, then run `evs login`.
+</Callout>
+
+## Logout
+
+```bash
+evs logout
+```
+
+Invalidates the server session and removes stored credentials for the active context.
+
+## whoami
+
+```bash
+evs whoami
+```
+
+Prints the authenticated identity without making changes.
+
+```
+FIELD      VALUE
+User       you@example.com
+User ID    usr_abc123
+Org        your-org
+Org ID     org_xyz456
+Endpoint   https://api.everstack.ai
+Context    default
+```

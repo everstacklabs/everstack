@@ -1,154 +1,108 @@
 ---
-title: Installation
-description: Install Everstack via binary, Docker, or Docker Compose.
-icon: Download
+title: Get Started
+description: Sign up for Everstack Cloud and install the CLI.
+icon: Rocket
 ---
 
-Everstack ships as a single self-contained binary. You can install it directly, run it in Docker, or spin up the full stack with Docker Compose. Pick the method that matches your environment.
+Everstack is a **managed cloud platform**. There's nothing to install or operate -- you get a dedicated instance with its own gateway URL, dashboard, and isolated resources. The only thing you install locally is the optional CLI for power-user workflows.
 
-## Prerequisites
+## 1. Sign up for Everstack Cloud
 
-| Dependency     | Required | Purpose                                 |
-| -------------- | -------- | --------------------------------------- |
-| PostgreSQL 15+ | **Yes**  | Application data, API keys, agent state |
-| Redis 7+       | No       | Caching, rate limiting                  |
-| ClickHouse 23+ | No       | Telemetry storage (traces, logs)        |
+Create your account at [app.everstack.ai](https://app.everstack.ai). During signup you choose:
+
+- A **workspace name** (used as your instance subdomain)
+- A **region** where your instance runs
+
+Once provisioned, you get:
+
+| Resource | URL |
+| --- | --- |
+| Dashboard | `https://app.everstack.ai` |
+| Your gateway | `https://{instance}.{region}.everstack.ai` |
+
+You can find your exact gateway URL in the dashboard under **Settings -> Instance**. Throughout these docs we use `{instance}.{region}` as a placeholder.
 
 <Callout type="info">
-  If you use Docker Compose, all dependencies are included — no separate setup
-  needed.
+  Regions currently available: `us-east`, `us-west`, `eu-west`, `ap-southeast`. More regions are added as demand grows.
 </Callout>
 
-## Install
+## 2. Add an LLM provider
 
-<Tabs items={["Binary", "Docker", "Docker Compose"]}>
-  <Tab value="Binary">
-    The install script auto-detects your OS and architecture, downloads the binary, verifies the SHA256 checksum, and installs it to `/usr/local/bin`.
+Open the dashboard at [app.everstack.ai](https://app.everstack.ai) and head to **Vault -> LLM Providers**.
 
-    ```bash
-    curl -fsSL https://github.com/everstacklabs/everstack/releases/latest/download/install.sh | bash
-    ```
+Click **Add Provider**, select OpenAI, Anthropic, Google, or any of the [22 supported providers](/getting-started/providers), and paste your provider API key. Your gateway can now route requests to that provider.
 
-    After installation you have two commands available:
+You can add as many providers as you want. The gateway routes requests based on the model name you send.
 
-    ```bash
-    everstack --version   # full name
-    evs --version         # short alias
-    ```
+## 3. Create an Everstack API key
 
-    **Options**
+Go to **Vault -> API Keys** and click **Create Key**. Give it a name, optionally set an expiry, and copy the key. **The key is only shown once.**
 
-    | Flag | Description | Default |
-    | --- | --- | --- |
-    | `--version` | Install a specific version (`vX.Y.Z`) or `latest` | `latest` |
-    | `--bin-dir` | Installation directory | `/usr/local/bin` |
-    | `--no-verify` | Skip SHA256 checksum verification | `false` |
+This is the key your application will use when calling your Everstack gateway.
 
-    ```bash
-    # Install a specific version
-    curl -fsSL https://github.com/everstacklabs/everstack/releases/latest/download/install.sh | bash -s -- --version v0.1.0
+## 4. Install the CLI (optional)
 
-    # Install to a custom directory
-    curl -fsSL https://github.com/everstacklabs/everstack/releases/latest/download/install.sh | bash -s -- --bin-dir ~/.local/bin
-    ```
+The CLI is useful for CI/CD pipelines, scripted operations, evaluation runs, and managing resources from your terminal. Everything the CLI does can also be done through the dashboard and SDKs.
 
-  </Tab>
-  <Tab value="Docker">
-    Pull and run the official image. Requires a running PostgreSQL instance.
-
-
-    The image is based on Alpine Linux, runs as a non-root user (`everstack`, UID 1000), and exposes port `8089`.
-
-    | Tag | Description |
-    | --- | --- |
-    | `latest` | Latest stable release |
-    | `vX.Y.Z` | Specific version |
-
-  </Tab>
-  <Tab value="Docker Compose">
-    The recommended way to get started locally. Brings up Everstack with PostgreSQL, Redis, ClickHouse, and the OpenTelemetry collector in one command.
-
-    ```bash
-    git clone https://github.com/everstacklabs/everstack.git
-    cd everstack/examples/docker-compose
-    docker compose up -d
-    ```
-
-    Services started:
-
-    | Service | Port | Description |
-    | --- | --- | --- |
-    | Everstack | `8089` | Main API + admin dashboard |
-    | PostgreSQL | `5432` | Application database |
-    | Redis | `6379` | Cache and rate limiting |
-    | ClickHouse | `8123`, `9000` | Telemetry storage |
-    | OTEL Collector | `4317`, `4318` | Telemetry ingestion |
-    | Jaeger | `16686` | Trace visualizer |
-
-    Migrations run automatically on first start.
-
-  </Tab>
-</Tabs>
-
-## Verify
-
-<Tabs items={["Binary", "Docker", "Docker Compose"]}>
-  <Tab value="Binary">
-    ```bash
-    evs --version
-    curl https://{instance}.{region}.everstack.ai/debug/healthz
-    ```
-  </Tab>
-  <Tab value="Docker">
-    ```bash
-    docker logs everstack
-    curl https://{instance}.{region}.everstack.ai/debug/healthz
-    ```
-  </Tab>
-  <Tab value="Docker Compose">
-    ```bash
-    # Check all services are running
-    docker compose ps
-
-    # Stream Everstack logs
-    docker compose logs -f everstack-gateway
-
-    # Health check
-    curl https://{instance}.{region}.everstack.ai/debug/healthz
-    ```
-
-    The gateway is ready when `everstack-gateway` shows status `healthy` (typically 15–20 seconds after startup).
-
-    ```bash
-    # Stop services, preserving data
-    docker compose down
-
-    # Stop and wipe all data
-    docker compose down -v
-    ```
-
-  </Tab>
-</Tabs>
-
-## Start the Server
+Install with a single command:
 
 ```bash
-evs serve --config "/path/to/config.yaml"
+curl -fsSL https://get.everstack.ai/install.sh | bash
 ```
 
-Migrations are applied automatically on startup — no separate step needed.
+The script auto-detects your OS and architecture, downloads the binary, verifies the SHA256 checksum, and installs it to `/usr/local/bin`.
 
-By default the server binds to `0.0.0.0:8089`. Open `https://{instance}.{region}.everstack.ai` to access the admin dashboard.
+```bash
+evs --version
+```
 
-Common flags:
+`everstack` is also installed as a backward-compatible alias.
 
-| Flag                | Description                                      | Default           |
-| ------------------- | ------------------------------------------------ | ----------------- |
-| `--config`          | Path or URL to a YAML config file                | built-in defaults |
-| `--port`            | Port to listen on                                | `8089`            |
-| `--customDomain`    | External domain (e.g. `https://api.example.com`) | —                 |
-| `--validate-config` | Validate config and exit without starting        | `false`           |
+**Options:**
 
-## Next Steps
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--version` | Install a specific version (`vX.Y.Z`) or `latest` | `latest` |
+| `--bin-dir` | Installation directory | `/usr/local/bin` |
+| `--no-verify` | Skip SHA256 checksum verification | `false` |
 
-Continue with the [Quick Start](/getting-started/quickstart) guide to add your first LLM provider and send a request.
+```bash
+# Install a specific version
+curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.2.1
+
+# Install to a custom directory (no sudo needed)
+curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/.local/bin
+```
+
+**Authenticate:**
+
+```bash
+evs login
+```
+
+Opens a browser-based login flow and stores your credentials in `~/.config/everstack/credentials`. After login:
+
+```bash
+evs whoami
+```
+
+## Self-hosting
+
+If you need to self-host Everstack on your own infrastructure (regulated workloads, air-gapped environments, full control over data residency), see the [Deployment guide](/deployment/docker). The self-hosted edition has the same feature set as the cloud, plus you operate the binary, database, and dependencies yourself.
+
+## Next steps
+
+<Cards>
+  <Card title="Quick Start" href="/getting-started/quickstart">
+    Send your first request through the gateway in under five minutes.
+  </Card>
+  <Card title="TypeScript SDK" href="/sdks/typescript">
+    Typed client for gateway, agents, memory, evaluations, and more.
+  </Card>
+  <Card title="Providers" href="/getting-started/providers">
+    All 22 supported LLM providers and how to configure each.
+  </Card>
+  <Card title="Architecture" href="/getting-started/architecture">
+    How the gateway, agents, sandboxes, and storage fit together.
+  </Card>
+</Cards>

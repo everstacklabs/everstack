@@ -1,171 +1,140 @@
 #!/usr/bin/env bash
+# Install the Everstack CLI (evs).
+#
+# Usage:
+#   curl -fsSL https://get.everstack.ai/install.sh | bash
+#   curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.2.1
+#   curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/.local/bin
+#
+# Flags:
+#   --version <vX.Y.Z|latest>    Version to install (default: latest)
+#   --bin-dir <path>             Install directory (default: /usr/local/bin)
+#   --no-verify                  Skip SHA256 checksum verification
+#   -h, --help                   Show this message
 
 set -euo pipefail
 
-# Auto-detect OS/ARCH, fetch the right binary (local dist/ or remote), and install it.
-#
-# Usage examples:
-#   ./build/install.sh                                         # defaults to latest CE; from GitHub Releases
-#   ./build/install.sh --edition ee --version v0.1.0           # install EE edition
-#   ./build/install.sh --version v0.1.0                        # from local dist/ if present, else GitHub Releases
-#   ./build/install.sh --version v0.1.0 --download-base https://github.com/everstacklabs/everstack/releases
-#   sudo ./build/install.sh --version v0.1.0 --bin-dir /usr/local/bin
-#
-# Env/flags:
-#   --edition <ce|ee>            Edition to install (default: ce)
-#   --version <vX.Y.Z|latest>    Release/version tag (default: latest)
-#   --bin-dir <path>             Install dir (default: /usr/local/bin)
-#   --download-base <url>        Base URL to download from (default empty; uses local dist/ if available)
-#   --name <everstack|mf>        Install name (default: everstack)
-
-EDITION="ce"
 VERSION=""
 BIN_DIR="/usr/local/bin"
-# Default to GitHub Releases; supports both explicit version and "latest"
-DOWNLOAD_BASE="https://github.com/everstacklabs/everstack/releases"
-INSTALL_NAME="everstack"
 VERIFY=1
+RELEASES_REPO="everstacklabs/everstack"
 
+# Parse flags
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --edition)
-      EDITION="${2:-}"; shift 2 ;;
-    --version)
-      VERSION="${2:-}"; shift 2 ;;
-    --bin-dir)
-      BIN_DIR="${2:-}"; shift 2 ;;
-    --download-base)
-      DOWNLOAD_BASE="${2:-}"; shift 2 ;;
-    --name)
-      INSTALL_NAME="${2:-}"; shift 2 ;;
-    --no-verify)
-      VERIFY=0; shift 1 ;;
+    --version)   VERSION="${2:-}"; shift 2 ;;
+    --bin-dir)   BIN_DIR="${2:-}"; shift 2 ;;
+    --no-verify) VERIFY=0; shift ;;
     -h|--help)
-      echo "Usage: $0 [--edition ce|ee] [--version vX.Y.Z|latest] [--bin-dir /usr/local/bin] [--download-base URL] [--name everstack] [--no-verify]"; exit 0 ;;
+      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0 ;;
     *) echo "Unknown flag: $1" >&2; exit 1 ;;
   esac
 done
 
-# Validate edition
-case "$EDITION" in
-  ce|ee) ;;
-  *) echo "ERROR: --edition must be 'ce' or 'ee', got: $EDITION" >&2; exit 1 ;;
-esac
-
-# Set binary name prefix based on edition
-if [[ "$EDITION" == "ee" ]]; then
-  BINARY_PREFIX="everstack-ee"
-else
-  BINARY_PREFIX="everstack"
-fi
-
-# Default to latest if no version provided
-if [[ -z "$VERSION" ]]; then
-  VERSION="latest"
-fi
-
-# Detect OS
-uname_s=$(uname -s | tr '[:upper:]' '[:lower:]')
-case "$uname_s" in
-  linux)   OS="linux";;
-  darwin)  OS="darwin";;
-  msys*|mingw*|cygwin*|windows) OS="windows";;
-  *) echo "ERROR: unsupported OS: $uname_s" >&2; exit 1;;
-esac
-
-# Detect ARCH
-uname_m=$(uname -m)
-case "$uname_m" in
-  x86_64|amd64) ARCH="amd64";;
-  arm64|aarch64) ARCH="arm64";;
-  *) echo "ERROR: unsupported ARCH: $uname_m" >&2; exit 1;;
-esac
-
-TARBALL="${BINARY_PREFIX}-${OS}-${ARCH}.tgz"
-LOCAL_TARBALL="dist/${TARBALL}"
-
-workdir=$(mktemp -d)
-cleanup() { rm -rf "$workdir"; }
-trap cleanup EXIT
-
-echo "Installing ${INSTALL_NAME} ${VERSION} (${EDITION}) for ${OS}/${ARCH} → ${BIN_DIR}"
-
-# Acquire tarball: prefer local dist/, else download from GitHub Releases
-if [[ -f "$LOCAL_TARBALL" ]]; then
-  echo "Using local artifact: ${LOCAL_TARBALL}"
-  cp "$LOCAL_TARBALL" "$workdir/${TARBALL}"
-else
-  # Helper fetch function (curl or wget)
-  fetch() {
-    local url="$1" out="$2"
-    if command -v curl >/dev/null 2>&1; then
-      curl -fL --retry 3 -o "$out" "$url"
-    else
-      wget -qO "$out" "$url"
-    fi
-  }
-
-  if [[ "$VERSION" == "latest" ]]; then
-    URL_TGZ="${DOWNLOAD_BASE}/latest/download/${TARBALL}"
-    URL_SUMS="${DOWNLOAD_BASE}/latest/download/SHA256SUMS.txt"
-  else
-    URL_TGZ="${DOWNLOAD_BASE}/download/${VERSION}/${TARBALL}"
-    URL_SUMS="${DOWNLOAD_BASE}/download/${VERSION}/SHA256SUMS.txt"
-  fi
-
-  echo "Downloading: ${URL_TGZ}"
-  fetch "$URL_TGZ" "$workdir/${TARBALL}"
-
-  if [[ "$VERIFY" -eq 1 ]]; then
-    if command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1; then
-      echo "Downloading checksums: ${URL_SUMS}"
-      fetch "$URL_SUMS" "$workdir/SHA256SUMS.txt" || echo "WARN: checksum file unavailable; skipping verification" >&2
-      if [[ -s "$workdir/SHA256SUMS.txt" ]]; then
-        echo "Verifying checksum..."
-        if command -v shasum >/dev/null 2>&1; then
-          (cd "$workdir" && shasum -a 256 -c SHA256SUMS.txt 2>/dev/null | grep "${TARBALL}: OK") || echo "WARN: checksum not found/matched; continuing" >&2
-        else
-          (cd "$workdir" && sha256sum -c SHA256SUMS.txt 2>/dev/null | grep "${TARBALL}: OK") || echo "WARN: checksum not found/matched; continuing" >&2
-        fi
-      fi
-    else
-      echo "INFO: sha256 tool not found; skipping checksum verification"
-    fi
+# Resolve latest version if not pinned
+if [[ -z "$VERSION" || "$VERSION" == "latest" ]]; then
+  echo "Fetching latest version..."
+  VERSION=$(
+    curl -fsSL "https://api.github.com/repos/${RELEASES_REPO}/releases/latest" \
+      | sed -n 's/.*"tag_name"\s*:\s*"\([^"]*\)".*/\1/p'
+  )
+  if [[ -z "$VERSION" || "$VERSION" == "null" ]]; then
+    echo "error: could not fetch latest version from GitHub" >&2
+    exit 1
   fi
 fi
 
-tar -xzf "$workdir/${TARBALL}" -C "$workdir"
+# Detect OS and architecture
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m)
+case "$os" in
+  linux)   ;;
+  darwin)  ;;
+  *) echo "error: unsupported OS: $os" >&2; exit 1 ;;
+esac
+case "$arch" in
+  x86_64|amd64)  arch="amd64" ;;
+  arm64|aarch64) arch="arm64" ;;
+  *) echo "error: unsupported architecture: $arch" >&2; exit 1 ;;
+esac
 
-# Determine extracted binary name
-BIN_SRC="${workdir}/${BINARY_PREFIX}-${OS}-${ARCH}"
-if [[ "$OS" == "windows" ]]; then
-  BIN_SRC="${workdir}/${BINARY_PREFIX}-windows-amd64.exe"
+ARCHIVE="everstack-${os}-${arch}.gz"
+BASE_URL="https://github.com/${RELEASES_REPO}/releases/download/${VERSION}"
+
+echo "Installing evs ${VERSION} (${os}/${arch}) to ${BIN_DIR}"
+
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+
+# Download binary archive
+echo "Downloading ${ARCHIVE}..."
+if command -v curl >/dev/null 2>&1; then
+  curl -fsSL --retry 3 -o "${tmpdir}/${ARCHIVE}" "${BASE_URL}/${ARCHIVE}"
+else
+  wget -qO "${tmpdir}/${ARCHIVE}" "${BASE_URL}/${ARCHIVE}"
 fi
 
-if [[ ! -f "$BIN_SRC" ]]; then
-  # fallback to generic name if packaged differently
-  if [[ -f "${workdir}/everstack" ]]; then
-    BIN_SRC="${workdir}/everstack"
+# Verify checksum
+if [[ "$VERIFY" -eq 1 ]]; then
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 3 -o "${tmpdir}/SHA256SUMS.txt" "${BASE_URL}/SHA256SUMS.txt" 2>/dev/null || true
   else
-    echo "ERROR: extracted binary not found in archive" >&2
-    ls -la "$workdir" >&2 || true
+    wget -qO "${tmpdir}/SHA256SUMS.txt" "${BASE_URL}/SHA256SUMS.txt" 2>/dev/null || true
+  fi
+
+  if [[ -s "${tmpdir}/SHA256SUMS.txt" ]]; then
+    echo "Verifying checksum..."
+    if command -v shasum >/dev/null 2>&1; then
+      (cd "$tmpdir" && grep "${ARCHIVE}" SHA256SUMS.txt | shasum -a 256 -c --status) \
+        && echo "Checksum verified." \
+        || { echo "warning: checksum mismatch - proceeding anyway" >&2; }
+    elif command -v sha256sum >/dev/null 2>&1; then
+      (cd "$tmpdir" && grep "${ARCHIVE}" SHA256SUMS.txt | sha256sum -c --status) \
+        && echo "Checksum verified." \
+        || { echo "warning: checksum mismatch - proceeding anyway" >&2; }
+    fi
+  else
+    echo "Checksums not available for this release; skipping verification."
+  fi
+fi
+
+# Extract and install
+gunzip -c "${tmpdir}/${ARCHIVE}" > "${tmpdir}/evs"
+chmod +x "${tmpdir}/evs"
+
+# Use sudo if the target dir is not writable
+SUDO=""
+if [[ ! -w "$BIN_DIR" ]]; then
+  if command -v sudo >/dev/null 2>&1; then
+    SUDO="sudo"
+    echo "Requesting sudo to install to ${BIN_DIR}..."
+  else
+    echo "error: ${BIN_DIR} is not writable and sudo is not available" >&2
+    echo "Re-run with --bin-dir pointing to a writable directory, e.g.:" >&2
+    echo "  curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/.local/bin" >&2
     exit 1
   fi
 fi
 
 mkdir -p "$BIN_DIR"
-install_path="${BIN_DIR}/${INSTALL_NAME}"
-cp "$BIN_SRC" "$install_path"
-chmod +x "$install_path"
+$SUDO install -m 0755 "${tmpdir}/evs" "${BIN_DIR}/evs"
 
-# Optionally install a short alias 'mf'
-if [[ "$INSTALL_NAME" != "mf" && ! -e "${BIN_DIR}/mf" ]]; then
-  ln -sf "$install_path" "${BIN_DIR}/mf" || true
+# Keep 'everstack' as a backward-compatible alias
+if [[ ! -e "${BIN_DIR}/everstack" ]]; then
+  $SUDO ln -sf "${BIN_DIR}/evs" "${BIN_DIR}/everstack" 2>/dev/null || true
 fi
 
-echo "Installed: ${install_path}"
-"$install_path" --version || true
+# Confirm installed version
+echo ""
+if command -v "${BIN_DIR}/evs" >/dev/null 2>&1; then
+  "${BIN_DIR}/evs" --version 2>/dev/null || echo "Installed ${VERSION}"
+else
+  echo "Installed ${VERSION} to ${BIN_DIR}/evs"
+  echo "Make sure ${BIN_DIR} is in your PATH."
+fi
 
-echo "Done."
-
-
+echo ""
+echo "Get started:"
+echo "  evs login"
+echo "  evs --help"
