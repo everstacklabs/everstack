@@ -673,6 +673,23 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
+	// Volume handlers (POR-77)
+	var volumeListHandler, volumeCreateHandler, volumeDeleteHandler http.Handler
+	router.HandleFunc("/v1/volumes", func(w http.ResponseWriter, r *http.Request) {
+		if h := volumeListHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/volumes", func(w http.ResponseWriter, r *http.Request) {
+		if h := volumeCreateHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/volumes/{volume_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := volumeDeleteHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -1881,6 +1898,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)
 		otlpTestHandler = http.HandlerFunc(agentsServer.HandleTestOTLPConfig)
 		mcpConfigHandler = http.HandlerFunc(agentsServer.HandleMCPConfig)
+		volumeListHandler = http.HandlerFunc(agentsServer.HandleListVolumes)
+		volumeCreateHandler = http.HandlerFunc(agentsServer.HandleCreateVolume)
+		volumeDeleteHandler = http.HandlerFunc(agentsServer.HandleDeleteVolume)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
 		// Lifecycle webhooks (POR-78)
