@@ -4377,7 +4377,7 @@ func (s *Server) listSandboxInstancesViaRepo(
 ) (*connect.Response[agentspb.ListSandboxInstancesResponse], error) {
 	limit := int(msg.GetLimit())
 	offset := int(msg.GetOffset())
-	rows, total, err := s.lifecycleRepo.ListByTenant(ctx, tenantID, limit, offset)
+	rows, total, err := s.lifecycleRepo.ListByTenantFiltered(ctx, tenantID, limit, offset, msg.GetLabelFilter())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -4419,6 +4419,12 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	}
 	if row.ShortCode.Valid {
 		pb.ShortCode = row.ShortCode.String
+	}
+	if len(row.Labels) > 0 && string(row.Labels) != "{}" {
+		var labels map[string]string
+		if err := json.Unmarshal(row.Labels, &labels); err == nil {
+			pb.Labels = labels
+		}
 	}
 	return pb
 }

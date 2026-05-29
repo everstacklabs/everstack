@@ -85,6 +85,11 @@ type SandboxConfig struct {
 	// BrowserSidecar, when set, provisions a browser sidecar container alongside
 	// the sandbox. K8s: additional container in the pod. Docker: linked container.
 	BrowserSidecar *BrowserSidecarConfig `json:"browser_sidecar,omitempty"`
+
+	// Labels are arbitrary key-value metadata set at sandbox creation time.
+	// Used by agent orchestrators to tag sandboxes by run ID, agent ID, repo,
+	// PR number, etc. Filterable via ListSandboxInstances label_filter.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).

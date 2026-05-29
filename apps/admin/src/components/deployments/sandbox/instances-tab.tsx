@@ -155,6 +155,32 @@ export function InstancesTab() {
             ),
         },
         {
+            id: 'labels',
+            header: 'Labels',
+            width: 200,
+            minWidth: 120,
+            render: (inst) => {
+                const entries = Object.entries(inst.labels ?? {})
+                if (entries.length === 0) return <span className="text-xs text-white/20">--</span>
+                return (
+                    <div className="flex flex-wrap gap-1">
+                        {entries.slice(0, 3).map(([k, v]) => (
+                            <span
+                                key={k}
+                                className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-brand-main-700/50 text-brand-secondary-300 border border-brand-main-600/50 font-mono max-w-[140px] truncate"
+                                title={`${k}=${v}`}
+                            >
+                                {k}={v}
+                            </span>
+                        ))}
+                        {entries.length > 3 && (
+                            <span className="text-xs text-white/30">+{entries.length - 3}</span>
+                        )}
+                    </div>
+                )
+            },
+        },
+        {
             id: 'sessionId',
             header: 'Session',
             width: 150,

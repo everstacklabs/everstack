@@ -105,6 +105,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.GitInstallationID = msg.GetGitInstallationId()
 	}
 	cfg.SSHEnabled = msg.GetSshEnabled()
+	if reqLabels := msg.GetLabels(); len(reqLabels) > 0 {
+		cfg.Labels = reqLabels
+	}
 
 	s.injectPortExposureDomain(&cfg)
 
@@ -228,6 +231,14 @@ func (s *Server) createSandboxAsync(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("marshal config: %w", err))
 	}
 
+	// Marshal labels; default to empty object so the NOT NULL column is satisfied.
+	labelsJSON := []byte("{}")
+	if reqLabels := cfg.Labels; len(reqLabels) > 0 {
+		if b, merr := json.Marshal(reqLabels); merr == nil {
+			labelsJSON = b
+		}
+	}
+
 	now := time.Now()
 	row := sandboxlc.Row{
 		ID:             "sbx_" + sessionID,
@@ -240,6 +251,7 @@ func (s *Server) createSandboxAsync(
 		Image:          cfg.Image,
 		Name:           cfg.Name,
 		Config:         configJSON,
+		Labels:         labelsJSON,
 		ReconcileAfter: now,
 		CreatedAt:      now,
 		UpdatedAt:      now,

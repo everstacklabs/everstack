@@ -658,6 +658,12 @@ message SandboxInstance {
   // run the in-guest probe, so this field carries the strongest signal
   // we have rather than an unhelpful "unknown."
   bool agent_healthy = 70;
+
+  // Arbitrary key-value labels for this sandbox. Agents use these to
+  // tag sandboxes by run ID, agent ID, repo, PR number, etc. Setting
+  // labels via UpdateSandbox replaces the full set (PATCH semantics).
+  // ListSandboxInstances supports filtering by label containment.
+  map<string, string> labels = 80;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -737,6 +743,9 @@ message CreateSandboxRequest {
   string template_id = 10;
   // Optional friendly name for the sandbox.
   string name = 11;
+  // Arbitrary key-value labels for this sandbox. Agents use these to tag
+  // sandboxes by run ID, agent ID, repo, PR number, etc.
+  map<string, string> labels = 12;
 
   // Git import fields (Phase 2)
   string git_repo_url = 20;
@@ -774,6 +783,9 @@ message ListSandboxInstancesRequest {
   optional SandboxStatus status = 2;
   optional int32 limit = 3;
   optional int32 offset = 4;
+  // Filter by label containment. Only sandboxes that have ALL supplied
+  // key=value pairs are returned. Example: {"agent_id":"agt_123","env":"prod"}
+  map<string, string> label_filter = 5;
 }
 
 message ListSandboxInstancesResponse {
