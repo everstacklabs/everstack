@@ -734,6 +734,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Sandbox SSH info — registered directly on the gorilla mux to bypass
 	// API key validation middleware (CLI requests don't have same-origin headers).
+	// Dynamic resize (POR-83)
+	var sandboxResizeHandler http.Handler
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxResizeHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("PATCH")
+
 	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/ssh-info", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxSSHInfoHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1668,6 +1678,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFilesHandler = http.HandlerFunc(agentsServer.HandleSandboxFilesHTTP)
 		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
+		sandboxResizeHandler = http.HandlerFunc(agentsServer.HandleResizeSandbox)
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
