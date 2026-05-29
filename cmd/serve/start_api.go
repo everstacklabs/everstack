@@ -1678,7 +1678,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
 
-		// Wire sandbox execution API handlers
 		sandboxCommandHandler = http.HandlerFunc(agentsServer.HandleSandboxCommand)
 		sandboxExecuteCodeHandler = http.HandlerFunc(agentsServer.HandleExecuteCode)
 		sandboxMetricsWatchHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsStream)

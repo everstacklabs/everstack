@@ -63,6 +63,7 @@ type Server struct {
 	db                       *sqlx.DB                 // Database for direct queries (approvals, etc.)
 	providerRefresher        tenantProviderRefresher  // Shared gateway provider refresher (optional)
 	sandboxMgr               *sandbox.SandboxManager  // Sandbox environment manager (may be nil)
+	sandboxOwnershipEnforce  bool                     // When true, the sandbox-ownership interceptor rejects cross-tenant access; when false it audit-logs only (default)
 	memoryStore              memory.VectorStore       // Vector memory store (may be nil)
 	memoryEmbedder           memory.EmbedderInterface // Embedding generator for memory (may be nil)
 	memoryEmbeddingModel     string                   // Configured embedding model name
@@ -411,6 +412,10 @@ func CreateClassicServer() agentspb.AgentsServiceServer {
 
 func CreateClassicServerWithContext(ctx context.Context) agentspb.AgentsServiceServer {
 	return &GrpcServer{base: CreateServerWithContext(ctx)}
+}
+
+func (s *Server) SetSandboxOwnershipEnforce(enforce bool) {
+	s.sandboxOwnershipEnforce = enforce
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
