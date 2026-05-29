@@ -192,7 +192,7 @@ func (s *Server) resolveShellSandboxInstance(ctx context.Context, r *http.Reques
 // didn't directly create the sandbox.
 func (s *Server) resolveSandboxInstance(ctx context.Context, sessionID string) (instanceRef, error) {
 	if inst, ok := s.sandboxMgr.GetInstance(sessionID); ok {
-		return instanceRef{ID: inst.ID, TenantID: inst.Config.TenantID}, nil
+		return instanceRef{ID: inst.ID, TenantID: inst.Config.TenantID, ShortCode: inst.ShortCode}, nil
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -200,13 +200,13 @@ func (s *Server) resolveSandboxInstance(ctx context.Context, sessionID string) (
 	if err != nil {
 		return instanceRef{}, err
 	}
-	return instanceRef{ID: dbInst.ID, TenantID: dbInst.Config.TenantID}, nil
+	return instanceRef{ID: dbInst.ID, TenantID: dbInst.Config.TenantID, ShortCode: dbInst.ShortCode}, nil
 }
 
 // resolveSandboxInstanceByIDOrName mirrors HandleSandboxShellByIDOrName.
 func (s *Server) resolveSandboxInstanceByIDOrName(ctx context.Context, sandboxID string) (instanceRef, error) {
 	if inst, ok := s.sandboxMgr.GetBySandboxIDOrName(sandboxID); ok {
-		return instanceRef{ID: inst.ID, TenantID: inst.Config.TenantID}, nil
+		return instanceRef{ID: inst.ID, TenantID: inst.Config.TenantID, ShortCode: inst.ShortCode}, nil
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -214,7 +214,7 @@ func (s *Server) resolveSandboxInstanceByIDOrName(ctx context.Context, sandboxID
 	if err != nil {
 		return instanceRef{}, err
 	}
-	return instanceRef{ID: dbInst.ID, TenantID: dbInst.Config.TenantID}, nil
+	return instanceRef{ID: dbInst.ID, TenantID: dbInst.Config.TenantID, ShortCode: dbInst.ShortCode}, nil
 }
 
 // instanceRef is the small slice of sandbox.Instance that the session
@@ -222,8 +222,9 @@ func (s *Server) resolveSandboxInstanceByIDOrName(ctx context.Context, sandboxID
 // avoids passing a pointer that might tempt callers to mutate manager
 // state through it.
 type instanceRef struct {
-	ID       string
-	TenantID string
+	ID        string
+	TenantID  string
+	ShortCode string // may be empty for legacy sandboxes
 }
 
 var errMissingSandboxIdentifier = &missingSandboxIdentifierError{}

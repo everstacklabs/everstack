@@ -92,6 +92,7 @@ import (
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
@@ -741,6 +742,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
+
+	// NOTE: POST /v1/sandbox/instances/{sandbox_id}/preview-url is served by the
+	// gRPC Gateway via GetSandboxPreviewUrl RPC (google.api.http annotation in
+	// agents_service.proto). No manual route registration needed.
 
 	// Sandbox shell by sandbox ID or name — allows CLI WebSocket shell access
 	// without needing to resolve a session ID first.
@@ -1769,6 +1774,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			var webhookHandler http.Handler
 			if agentsDB != nil {
 				webhookHandler = sandbox.NewWebhookRouter(sandboxMgr)
+			}
+
+			// Wire preview token signer from env var. If not set, a random
+			// ephemeral key is generated (tokens valid only within this process
+			// lifetime -- fine for short-lived preview URLs).
+			previewSecret := []byte(strings.TrimSpace(os.Getenv("EVS_SANDBOX_PREVIEW_TOKEN_SECRET")))
+			if pvSigner, pvErr := previewtoken.NewSigner(previewSecret); pvErr == nil {
+				agentsServer.SetPreviewSigner(pvSigner)
+				gatewayCfg.PreviewSigner = pvSigner
+				logger.Info("gateway: preview token signer initialized")
+			} else {
+				logger.WithError(pvErr).Warn("gateway: preview token signer failed; signed preview URLs disabled")
 			}
 
 			gw, err := ingressgw.New(gatewayCfg, lookup, webhookHandler, nil)
