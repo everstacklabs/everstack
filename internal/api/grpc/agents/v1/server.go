@@ -26,6 +26,8 @@ import (
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
+	"github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
@@ -63,14 +65,19 @@ type Server struct {
 	db                       *sqlx.DB                 // Database for direct queries (approvals, etc.)
 	providerRefresher        tenantProviderRefresher  // Shared gateway provider refresher (optional)
 	sandboxMgr               *sandbox.SandboxManager  // Sandbox environment manager (may be nil)
+	sandboxOwnershipEnforce  bool                     // When true, the sandbox-ownership interceptor rejects cross-tenant access; when false it audit-logs only (default)
 	memoryStore              memory.VectorStore       // Vector memory store (may be nil)
 	memoryEmbedder           memory.EmbedderInterface // Embedding generator for memory (may be nil)
 	memoryEmbeddingModel     string                   // Configured embedding model name
 	memoryEmbeddingDimension int                      // Configured embedding dimension
 
-	portExposureBaseDomain string // Base domain for sandbox port URLs (e.g., "sandbox.run")
-	portExposureTLSEnabled bool   // Whether port exposure proxy uses TLS
-	portExposureListenPort string // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443
+	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
+	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS
+	portExposureListenPort string               // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443
+	previewTokenSigner     *previewtoken.Signer // HMAC signer for signed preview URL tokens (may be nil)
+
+	// snapshotRepo handles named sandbox snapshot storage (may be nil).
+	snapshotRepo *snapshots.Repository
 
 	// lcWebhookRepo manages customer-facing outgoing lifecycle webhook endpoints (may be nil).
 	lcWebhookRepo *lcwebhooks.Repository
@@ -350,6 +357,11 @@ func (s *Server) EventBus() *sandboxlc.EventBus {
 	return s.eventBus
 }
 
+// SetSnapshotRepository wires the named snapshot repository.
+func (s *Server) SetSnapshotRepository(repo *snapshots.Repository) {
+	s.snapshotRepo = repo
+}
+
 // SetScoreRecorder wires the ClickHouse score recorder for auto-scoring.
 // When set, every agent turn is automatically scored by heuristic scorers.
 func (s *Server) SetScoreRecorder(recorder autoscorer.ScoreRecorder) {
@@ -423,6 +435,10 @@ func CreateClassicServer() agentspb.AgentsServiceServer {
 
 func CreateClassicServerWithContext(ctx context.Context) agentspb.AgentsServiceServer {
 	return &GrpcServer{base: CreateServerWithContext(ctx)}
+}
+
+func (s *Server) SetSandboxOwnershipEnforce(enforce bool) {
+	s.sandboxOwnershipEnforce = enforce
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
@@ -1148,6 +1164,15 @@ func (g *GrpcServer) RevokeSandboxSSHAccess(ctx context.Context, req *agentspb.R
 func (g *GrpcServer) GetSandboxSSHInfo(ctx context.Context, req *agentspb.GetSandboxSSHInfoRequest) (*agentspb.GetSandboxSSHInfoResponse, error) {
 	cReq := &connect.Request[agentspb.GetSandboxSSHInfoRequest]{Msg: req}
 	resp, err := g.base.GetSandboxSSHInfo(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetSandboxPreviewUrl(ctx context.Context, req *agentspb.GetSandboxPreviewUrlRequest) (*agentspb.GetSandboxPreviewUrlResponse, error) {
+	cReq := &connect.Request[agentspb.GetSandboxPreviewUrlRequest]{Msg: req}
+	resp, err := g.base.GetSandboxPreviewUrl(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}

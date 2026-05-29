@@ -108,6 +108,30 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if reqLabels := msg.GetLabels(); len(reqLabels) > 0 {
 		cfg.Labels = reqLabels
 	}
+	// Auto-lifecycle intervals. Use proto defaults if not supplied:
+	// archive after 7 days, never auto-delete (-1).
+	cfg.AutoArchiveAfterDays = int(msg.GetAutoArchiveAfterDays())
+	if cfg.AutoArchiveAfterDays == 0 && msg.GetAutoArchiveAfterDays() == 0 {
+		cfg.AutoArchiveAfterDays = 7 // server-side default
+	}
+	cfg.AutoDeleteAfterDays = int(msg.GetAutoDeleteAfterDays())
+	if msg.GetAutoDeleteAfterDays() == 0 {
+		cfg.AutoDeleteAfterDays = -1 // 0 in proto means "not set" for this field; -1 = never
+	}
+
+	// If snapshot_id is specified, resolve the snapshot's base_image and
+	// use it as the sandbox image. This gives the sandbox the pre-baked
+	// environment from the snapshot without needing explicit image knowledge.
+	if snapID := msg.GetSnapshotId(); snapID != "" && s.snapshotRepo != nil {
+		snapImage, snapErr := s.snapshotRepo.ImageForSnapshot(ctx, tenantID, snapID)
+		if snapErr != nil {
+			err := connect.NewError(connect.CodeInvalidArgument,
+				fmt.Errorf("snapshot_id %q: %w", snapID, snapErr))
+			return nil, err
+		}
+		cfg.Image = snapImage
+		cfg.SnapshotID = snapID
+	}
 
 	s.injectPortExposureDomain(&cfg)
 
@@ -239,20 +263,37 @@ func (s *Server) createSandboxAsync(
 		}
 	}
 
+	// Resolve auto-lifecycle defaults. A value of 0 in the proto for
+	// auto_archive_after_days means "not supplied" (proto int32 default);
+	// in that case we apply the server-side default of 7 days. For
+	// auto_delete_after_days, 0 from proto means "not supplied" and we
+	// default to -1 (never). If the caller explicitly set 0 for
+	// auto_archive, we treat it as "disabled".
+	autoArchiveDays := cfg.AutoArchiveAfterDays
+	if autoArchiveDays == 0 {
+		autoArchiveDays = 7 // server default: archive after 7 days of sleeping
+	}
+	autoDeleteDays := cfg.AutoDeleteAfterDays
+	if autoDeleteDays == 0 {
+		autoDeleteDays = -1 // server default: never auto-delete
+	}
+
 	now := time.Now()
 	row := sandboxlc.Row{
-		ID:             "sbx_" + sessionID,
-		TenantID:       tenantID,
-		SessionID:      sessionID,
-		Status:         sandboxlc.StatePending,
-		LifecycleState: sandboxlc.StatePending,
-		DesiredState:   sandboxlc.DesireRunning,
-		Backend:        backendNameOrEmpty(s.sandboxMgr),
-		Image:          cfg.Image,
-		Name:           cfg.Name,
-		Config:         configJSON,
-		Labels:         labelsJSON,
-		ReconcileAfter: now,
+		ID:                   "sbx_" + sessionID,
+		TenantID:             tenantID,
+		SessionID:            sessionID,
+		Status:               sandboxlc.StatePending,
+		LifecycleState:       sandboxlc.StatePending,
+		DesiredState:         sandboxlc.DesireRunning,
+		Backend:              backendNameOrEmpty(s.sandboxMgr),
+		Image:                cfg.Image,
+		Name:                 cfg.Name,
+		Config:               configJSON,
+		Labels:               labelsJSON,
+		AutoArchiveAfterDays: autoArchiveDays,
+		AutoDeleteAfterDays:  autoDeleteDays,
+		ReconcileAfter:       now,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}

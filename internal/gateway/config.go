@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/acme/autocert"
+
+	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 )
 
 // Config holds the unified gateway configuration.
@@ -40,6 +42,11 @@ type Config struct {
 
 	// EnableSessionRouting enables {session}.session.{baseDomain} routing.
 	EnableSessionRouting bool `json:"enable_session_routing" mapstructure:"enable_session_routing"`
+
+	// PreviewSigner, when set, enables signed preview URL validation in
+	// the proxy handler. Not serialized -- set programmatically at startup.
+	// See internal/sandbox/previewtoken for signing/verification details.
+	PreviewSigner *previewtoken.Signer `json:"-" mapstructure:"-"`
 }
 
 // TLSConfig configures TLS for the gateway.

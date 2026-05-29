@@ -86,6 +86,12 @@ export interface SandboxInstance {
    * replaces the full set. Filterable via ListSandboxInstances.
    */
   labels?: Record<string, string>
+  /** Days after which a stopped sandbox is auto-archived. 0=disabled. Default: 7. */
+  autoArchiveAfterDays?: number
+  /** Days after which a stopped/archived sandbox is auto-deleted. -1=never. Default: -1. */
+  autoDeleteAfterDays?: number
+  /** When the sandbox was archived (ISO 8601). */
+  archivedAt?: string
   /**
    * Public bitly-style short code (e.g. "xK3p9q2A"). Used as the SSH
    * username and as the preview-URL subdomain on *.evs.run. Stable for
@@ -374,6 +380,10 @@ export interface CreateSandboxParams {
   sshEnabled?: boolean
   /** Arbitrary key-value labels for this sandbox. */
   labels?: Record<string, string>
+  /** Days before auto-archive. 0=disabled. Default: 7. */
+  autoArchiveAfterDays?: number
+  /** Days before auto-delete. -1=never. Default: -1. */
+  autoDeleteAfterDays?: number
 }
 
 export interface CreateSandboxResponse {
@@ -942,4 +952,78 @@ export async function listLCWebhookDeliveries(id: string): Promise<{ deliveries:
   const res = await fetch(`${_base}/v1/sandbox-webhooks/${id}/deliveries`, { credentials: 'include' })
   if (!res.ok) throw new Error(await res.text())
   return res.json()
+}
+
+// ─── Snapshots ──────────────────────────────────────────────────────────────
+
+export interface Snapshot {
+  id: string
+  tenantId: string
+  name: string
+  state: 'pending' | 'building' | 'active' | 'inactive' | 'error'
+  baseImage: string
+  fromSandboxId?: string
+  error?: string
+  sizeBytes: number
+  createdAt: string
+  updatedAt: string
+  lastUsedAt?: string
+}
+
+export interface CreateSnapshotParams {
+  name: string
+  image?: string
+  fromSandboxId?: string
+}
+
+const BASE = (() => {
+  if (typeof window !== 'undefined') {
+    return window.location.origin
+  }
+  return ''
+})()
+
+export async function listSnapshots(): Promise<{ snapshots: Snapshot[]; total: number }> {
+  const res = await fetch(`${BASE}/v1/snapshots`, { credentials: 'include' })
+  if (!res.ok) throw new Error(`Failed to list snapshots: ${res.status}`)
+  return res.json()
+}
+
+export async function createSnapshot(params: CreateSnapshotParams): Promise<Snapshot> {
+  const res = await fetch(`${BASE}/v1/snapshots`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(params),
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`Failed to create snapshot: ${text}`)
+  }
+  return res.json()
+}
+
+export async function deleteSnapshot(id: string): Promise<void> {
+  const res = await fetch(`${BASE}/v1/snapshots/${id}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  })
+  if (!res.ok && res.status !== 204) {
+    const text = await res.text()
+    throw new Error(`Failed to delete snapshot: ${text}`)
+  }
+}
+
+// ─── Signed Preview URLs ──────────────────────────────────────────────────────
+
+export async function getSandboxPreviewUrl(
+  tenantId: string,
+  sandboxId: string,
+  port: number,
+  expiresInSeconds = 3600,
+): Promise<{ url: string; expiresAt: string }> {
+  return connectRPC<
+    { tenantId: string; sandboxId: string; port: number; expiresInSeconds: number },
+    { url: string; expiresAt: string }
+  >('GetSandboxPreviewUrl', { tenantId, sandboxId, port, expiresInSeconds })
 }
