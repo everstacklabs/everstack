@@ -676,6 +676,19 @@ service AgentsService {
     };
   }
 
+  rpc ResizeSandbox(ResizeSandboxRequest) returns (ResizeSandboxResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Dynamically resize a sandbox's CPU/memory allocation"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/sandbox/instances/{sandbox_id}/resize"
+      body: "*"
+    };
+  }
+
   // --- Persistent Agent Memory ---
 
   rpc ListAgentMemories(ListAgentMemoriesRequest) returns (ListAgentMemoriesResponse) {
