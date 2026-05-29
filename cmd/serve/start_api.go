@@ -647,6 +647,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxInterruptCodeHandler http.Handler
 	var sandboxFileInfoHandler, sandboxDeleteFilesHandler, sandboxFilePermissionsHandler, sandboxMoveFilesHandler http.Handler
 	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
+	var sandboxContentSearchHandler, sandboxGlobalReplaceHandler, sandboxBulkUploadHandler http.Handler
 	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
 	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
 	var browserStreamHandler, browserStreamByIDHandler http.Handler
@@ -973,6 +974,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
+	// Content search (grep inside files), global replace, and bulk upload (POR-79)
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/content-search", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxContentSearchHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/global-replace", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxGlobalReplaceHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/bulk-upload", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxBulkUploadHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
 	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/replace", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxReplaceFileHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1808,6 +1831,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFilePermissionsHandler = http.HandlerFunc(agentsServer.HandleFilePermissions)
 		sandboxMoveFilesHandler = http.HandlerFunc(agentsServer.HandleMoveFiles)
 		sandboxSearchFilesExecdHandler = http.HandlerFunc(agentsServer.HandleSearchFilesExecd)
+		sandboxContentSearchHandler = http.HandlerFunc(agentsServer.HandleContentSearch)
+		sandboxGlobalReplaceHandler = http.HandlerFunc(agentsServer.HandleGlobalReplace)
+		sandboxBulkUploadHandler = http.HandlerFunc(agentsServer.HandleBulkUpload)
 		sandboxReplaceFileHandler = http.HandlerFunc(agentsServer.HandleReplaceFileContent)
 		sandboxUploadFileHandler = http.HandlerFunc(agentsServer.HandleUploadFile)
 		sandboxDownloadFileHandler = http.HandlerFunc(agentsServer.HandleDownloadFile)
