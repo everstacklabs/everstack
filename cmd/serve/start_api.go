@@ -663,6 +663,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
+	// Computer Use (POR-91-94) and LSP (POR-84, POR-85) handlers.
+	// Registered inside the agents server block below (need agentsServer).
+	var computerUseHandler, computerUseInfoHandler http.Handler
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -683,6 +686,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
 	})
+	// Computer Use routes (POR-91-94) -- registered after sandboxNotReady is declared.
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/computer", func(w http.ResponseWriter, r *http.Request) {
+		if h := computerUseInfoHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/computer/{op:.*}", func(w http.ResponseWriter, r *http.Request) {
+		if h := computerUseHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET", "POST", "DELETE")
 	router.HandleFunc("/v1/sandbox/{session_id}/shell", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxShellHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1848,6 +1864,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
 		sandboxResizeHandler = http.HandlerFunc(agentsServer.HandleResizeSandbox)
+		computerUseHandler = http.HandlerFunc(agentsServer.HandleComputerUse)
+		computerUseInfoHandler = http.HandlerFunc(agentsServer.HandleComputerUseInfo)
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)

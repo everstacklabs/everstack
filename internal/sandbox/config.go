@@ -116,6 +116,9 @@ type SandboxConfig struct {
 	// NetworkAllowCIDRs lists CIDR blocks to permit when NetworkBlockAll is true.
 	// Max 10 entries. Injected as SANDBOX_NETWORK_ALLOW_CIDRS env var.
 	NetworkAllowCIDRs []string `json:"network_allow_cidrs,omitempty"`
+	// ComputerUse enables Xvfb + XFCE4 desktop at sandbox boot.
+	// Injected as SANDBOX_COMPUTER_USE=1 env var for sandbox-agent.
+	ComputerUse bool `json:"computer_use,omitempty"`
 }
 
 // StorageMountConfig describes an external storage bucket to FUSE-mount inside a sandbox.

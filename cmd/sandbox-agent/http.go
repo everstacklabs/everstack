@@ -37,6 +37,9 @@ func startHTTPServer(ctx context.Context) *http.Server {
 	// See cmd/sandbox-agent/lsp.go for the full implementation.
 	mux.HandleFunc("/lsp/", handleLSP)
 
+	// /computer/* — Computer Use endpoints (screenshot, mouse/keyboard, recordings).
+	// Requires SANDBOX_COMPUTER_USE=1. See computer_use.go.
+	mux.HandleFunc("/computer/", handleComputerUse)
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", httpListenPort),
 		Handler:           mux,

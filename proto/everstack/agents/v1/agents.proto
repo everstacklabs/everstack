@@ -785,6 +785,10 @@ message CreateSandboxRequest {
   // External storage mounts (POR-88, POR-89).
   // Each mount is FUSE-mounted at boot by the sandbox-agent.
   repeated StorageMount mounts = 32;
+  // Computer Use: enable Xvfb + XFCE4 desktop at boot (POR-91).
+  // When true, SANDBOX_COMPUTER_USE=1 is injected and the /computer/*
+  // endpoints (screenshot, mouse/keyboard, screen recording) become available.
+  bool computer_use = 33;
 }
 
 // StorageMount configures a FUSE-based external storage mount inside a sandbox.

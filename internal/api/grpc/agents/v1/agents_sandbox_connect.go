@@ -170,6 +170,15 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		}
 	}
 
+	// Computer Use: inject env var so sandbox-agent starts Xvfb + XFCE4.
+	if msg.GetComputerUse() {
+		if cfg.EnvVars == nil {
+			cfg.EnvVars = make(map[string]string)
+		}
+		cfg.EnvVars["SANDBOX_COMPUTER_USE"] = "1"
+		cfg.ComputerUse = true
+	}
+
 	s.injectPortExposureDomain(&cfg)
 
 	// Async reconciler path: when the lifecycle repo is wired, write a
