@@ -666,6 +666,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Computer Use (POR-91-94) and LSP (POR-84, POR-85) handlers.
 	// Registered inside the agents server block below (need agentsServer).
 	var computerUseHandler, computerUseInfoHandler http.Handler
+	// MCP setup endpoint (POR-95): GET /v1/mcp/config?client=claude
+	var mcpConfigHandler http.Handler
+	router.HandleFunc("/v1/mcp/config", func(w http.ResponseWriter, r *http.Request) {
+		if h := mcpConfigHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -1873,6 +1880,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		otlpGetHandler = http.HandlerFunc(agentsServer.HandleGetOTLPConfig)
 		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)
 		otlpTestHandler = http.HandlerFunc(agentsServer.HandleTestOTLPConfig)
+		mcpConfigHandler = http.HandlerFunc(agentsServer.HandleMCPConfig)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
 		// Lifecycle webhooks (POR-78)
