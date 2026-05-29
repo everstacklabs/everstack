@@ -1389,6 +1389,25 @@ message GetSandboxSSHInfoResponse {
   string short_code = 13;
 }
 
+// --- Signed Preview URLs ---
+
+message GetSandboxPreviewUrlRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  // Port to generate the preview URL for (e.g. 3000).
+  int32 port = 3;
+  // How long the signed URL should remain valid (1–86400 seconds). Default: 3600.
+  int32 expires_in_seconds = 4;
+}
+
+message GetSandboxPreviewUrlResponse {
+  // Signed URL embedding the auth token -- no custom headers required.
+  // Share directly or embed in iframes.
+  string url = 1;
+  // RFC 3339 expiry timestamp.
+  string expires_at = 2;
+}
+
 // --- Persistent Agent Memory ---
 
 // AgentMemoryConfig configures persistent memory for an agent.

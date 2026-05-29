@@ -631,7 +631,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
-	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxPreviewURLHandler http.Handler
+	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler http.Handler
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -743,14 +743,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("GET")
 
-	// Signed preview URL generation.
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/preview-url", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxPreviewURLHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
+	// NOTE: POST /v1/sandbox/instances/{sandbox_id}/preview-url is served by the
+	// gRPC Gateway via GetSandboxPreviewUrl RPC (google.api.http annotation in
+	// agents_service.proto). No manual route registration needed.
 
 	// Sandbox shell by sandbox ID or name — allows CLI WebSocket shell access
 	// without needing to resolve a session ID first.
@@ -1680,7 +1675,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
-		sandboxPreviewURLHandler = http.HandlerFunc(agentsServer.HandleGetSandboxPreviewURL)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
 

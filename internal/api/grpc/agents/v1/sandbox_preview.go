@@ -1,15 +1,16 @@
 package v1
 
 import (
-	"encoding/json"
-	"net/http"
+	"context"
+	"fmt"
 	"strconv"
 	"time"
 
-	"github.com/gorilla/mux"
+	"connectrpc.com/connect"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
+	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
 // SetPreviewSigner configures the HMAC signer used to generate signed preview
@@ -22,65 +23,39 @@ func (s *Server) previewSigner() *previewtoken.Signer {
 	return s.previewTokenSigner
 }
 
-// previewURLRequest is the JSON body for POST .../preview-url.
-type previewURLRequest struct {
-	Port            int `json:"port"`
-	ExpiresInSeconds int `json:"expires_in_seconds"`
-}
-
-// previewURLResponse is the JSON response from POST .../preview-url.
-type previewURLResponse struct {
-	URL       string `json:"url"`
-	ExpiresAt string `json:"expires_at"` // RFC 3339
-}
-
-// HandleGetSandboxPreviewURL generates a signed preview URL for a sandbox port.
+// GetSandboxPreviewUrl implements AgentsServiceHandler.GetSandboxPreviewUrl via ConnectRPC.
 //
-// POST /v1/sandbox/instances/{sandbox_id}/preview-url
+// Generates an HMAC-SHA256 signed preview URL for a sandbox port. The token is
+// embedded in the URL itself so it can be shared directly without custom headers
+// (iframe embeds, link sharing, third-party tools).
+//
+// REST: POST /v1/sandbox/instances/{sandbox_id}/preview-url
 // Body: { "port": 3000, "expires_in_seconds": 3600 }
-// Response: { "url": "https://...", "expires_at": "..." }
-func (s *Server) HandleGetSandboxPreviewURL(w http.ResponseWriter, r *http.Request) {
+func (s *Server) GetSandboxPreviewUrl(
+	ctx context.Context,
+	req *connect.Request[agentspb.GetSandboxPreviewUrlRequest],
+) (*connect.Response[agentspb.GetSandboxPreviewUrlResponse], error) {
 	if s.sandboxMgr == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "sandbox feature is not enabled")
-		return
+		return nil, connect.NewError(connect.CodeUnavailable, errSandboxNotEnabled)
 	}
 
 	signer := s.previewSigner()
 	if signer == nil {
-		writeJSONError(w, http.StatusNotImplemented, "signed preview URLs are not configured")
-		return
+		return nil, connect.NewError(connect.CodeUnimplemented,
+			fmt.Errorf("signed preview URLs are not configured (set EVS_SANDBOX_PREVIEW_TOKEN_SECRET)"))
 	}
 
-	sandboxID := mux.Vars(r)["sandbox_id"]
+	sandboxID := req.Msg.GetSandboxId()
 	if sandboxID == "" {
-		writeJSONError(w, http.StatusBadRequest, "sandbox_id is required")
-		return
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("sandbox_id is required"))
 	}
 
-	// Resolve sandbox to get tenant and short code for URL construction.
-	inst, err := s.resolveSandboxInstanceByIDOrName(r.Context(), sandboxID)
-	if err != nil {
-		writeJSONError(w, http.StatusNotFound, "sandbox not found")
-		return
+	port := int(req.Msg.GetPort())
+	if port < 1 || port > 65535 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("port must be between 1 and 65535"))
 	}
 
-	// Authenticate caller.
-	if err := s.authenticateShellRequest(r, inst.ID, inst.TenantID); err != nil {
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized: "+err.Error())
-		return
-	}
-
-	// Parse request body.
-	var req previewURLRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
-		return
-	}
-	if req.Port < 1 || req.Port > 65535 {
-		writeJSONError(w, http.StatusBadRequest, "port must be between 1 and 65535")
-		return
-	}
-	ttlSecs := req.ExpiresInSeconds
+	ttlSecs := int(req.Msg.GetExpiresInSeconds())
 	if ttlSecs <= 0 {
 		ttlSecs = 3600 // default 1 hour
 	}
@@ -89,52 +64,54 @@ func (s *Server) HandleGetSandboxPreviewURL(w http.ResponseWriter, r *http.Reque
 	}
 	ttl := time.Duration(ttlSecs) * time.Second
 
-	// Build the subdomain for this sandbox + port. Mirrors the logic in
-	// sandbox/manager.go: short_code-port when short_code is set, else sbx-{subId}-port.
+	// Resolve sandbox to get tenant and short code for subdomain construction.
+	inst, err := s.resolveSandboxInstanceByIDOrName(ctx, sandboxID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found: %s", sandboxID))
+	}
+
+	// Build subdomain: shortCode-port (e.g. "xK3p9q2A-3000") when shortCode is set,
+	// else sbx-{tail8}-port. Mirrors sandbox/manager.go ExposePort subdomain logic.
 	shortCode := inst.ShortCode
 	var subdomain string
 	if shortCode != "" {
-		subdomain = shortCode + "-" + strconv.Itoa(req.Port)
+		subdomain = shortCode + "-" + strconv.Itoa(port)
 	} else {
-		// Fallback: use the last 8 chars of the sandbox ID.
 		id := inst.ID
 		if len(id) > 8 {
 			id = id[len(id)-8:]
 		}
-		subdomain = "sbx-" + id + "-" + strconv.Itoa(req.Port)
+		subdomain = "sbx-" + id + "-" + strconv.Itoa(port)
 	}
 
-	// Build the full URL (mirrors buildPortURL logic in sandbox_ports.go).
+	// Build base URL from server's port exposure config.
 	baseURL := s.buildPortURLForSubdomain(subdomain)
 
-	// Sign the token.
+	// Sign the token with subdomain, sandbox ID, tenant, port, and expiry.
 	claims := previewtoken.Claims{
 		SandboxID: inst.ID,
 		Subdomain: subdomain,
 		TenantID:  inst.TenantID,
-		Port:      req.Port,
+		Port:      port,
 	}
 	token, err := signer.Sign(claims, ttl)
 	if err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
-			Error("preview_url: sign token failed")
-		writeJSONError(w, http.StatusInternalServerError, "failed to generate token")
-		return
+			Error("GetSandboxPreviewUrl: sign token failed")
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to generate preview token"))
 	}
 
-	// Append token as query parameter.
 	signedURL := baseURL + "?" + previewtoken.QueryParam + "=" + token
 	expiresAt := time.Now().Add(ttl).UTC().Format(time.RFC3339)
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(previewURLResponse{
-		URL:       signedURL,
+	return connect.NewResponse(&agentspb.GetSandboxPreviewUrlResponse{
+		Url:       signedURL,
 		ExpiresAt: expiresAt,
-	})
+	}), nil
 }
 
-// buildPortURLForSubdomain constructs a URL from the subdomain using the
-// server's configured port exposure domain and TLS settings.
+// buildPortURLForSubdomain constructs the preview URL for a given subdomain using
+// the server's configured port exposure domain and TLS settings.
 func (s *Server) buildPortURLForSubdomain(subdomain string) string {
 	scheme := "http"
 	if s.portExposureTLSEnabled {

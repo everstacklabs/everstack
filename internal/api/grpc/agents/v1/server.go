@@ -1142,6 +1142,15 @@ func (g *GrpcServer) GetSandboxSSHInfo(ctx context.Context, req *agentspb.GetSan
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) GetSandboxPreviewUrl(ctx context.Context, req *agentspb.GetSandboxPreviewUrlRequest) (*agentspb.GetSandboxPreviewUrlResponse, error) {
+	cReq := &connect.Request[agentspb.GetSandboxPreviewUrlRequest]{Msg: req}
+	resp, err := g.base.GetSandboxPreviewUrl(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 // Agent Memory GrpcServer wrappers
 
 func (g *GrpcServer) ListAgentMemories(ctx context.Context, req *agentspb.ListAgentMemoriesRequest) (*agentspb.ListAgentMemoriesResponse, error) {
