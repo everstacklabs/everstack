@@ -92,6 +92,7 @@ import (
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
+	sandboxlcwebhooks "github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
@@ -635,6 +636,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
+	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
+	var lcWebhookListHandler, lcWebhookCreateHandler, lcWebhookDeleteHandler, lcWebhookDeliveriesHandler, lcWebhookTestHandler http.Handler
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -735,6 +738,33 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
+
+	// Customer-facing outgoing lifecycle webhooks.
+	router.HandleFunc("/v1/sandbox-webhooks", func(w http.ResponseWriter, r *http.Request) {
+		if h := lcWebhookListHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox-webhooks", func(w http.ResponseWriter, r *http.Request) {
+		if h := lcWebhookCreateHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox-webhooks/{webhook_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := lcWebhookDeleteHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
+	router.HandleFunc("/v1/sandbox-webhooks/{webhook_id}/deliveries", func(w http.ResponseWriter, r *http.Request) {
+		if h := lcWebhookDeliveriesHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox-webhooks/{webhook_id}/test", func(w http.ResponseWriter, r *http.Request) {
+		if h := lcWebhookTestHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
 
 	// Sandbox SSH info — registered directly on the gorilla mux to bypass
 	// API key validation middleware (CLI requests don't have same-origin headers).
@@ -1656,6 +1686,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}()
 			log.Printf("[sandbox] idle checker enabled (interval=%s)", idle.Interval)
 
+			// Lifecycle webhook notifier: scans recently-changed sandboxes
+			// and delivers outgoing webhooks to customer-registered endpoints.
+			if agentsDB != nil {
+				lcRepo := sandboxlcwebhooks.NewRepository(agentsDB)
+				notifier := sandboxlcwebhooks.NewNotifier(lcRepo, agentsServer.EventBus())
+				go notifier.Run(ctx)
+				logger.Info("sandbox_lc_webhook_notifier: started")
+			}
+
 			// ArchiveChecker: scans sleeping rows past auto_archive_after_days
 			// and marks them archived; also auto-deletes rows past
 			// auto_delete_after_days. Runs every 5 min, leader-elected.
@@ -1730,6 +1769,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
+		// Lifecycle webhooks (POR-78)
+		if agentsDB != nil {
+			lcRepo := sandboxlcwebhooks.NewRepository(agentsDB)
+			agentsServer.SetLCWebhookRepository(lcRepo)
+			lcWebhookListHandler = http.HandlerFunc(agentsServer.HandleListLCWebhooks)
+			lcWebhookCreateHandler = http.HandlerFunc(agentsServer.HandleCreateLCWebhook)
+			lcWebhookDeleteHandler = http.HandlerFunc(agentsServer.HandleDeleteLCWebhook)
+			lcWebhookDeliveriesHandler = http.HandlerFunc(agentsServer.HandleListLCWebhookDeliveries)
+			lcWebhookTestHandler = http.HandlerFunc(agentsServer.HandleTestLCWebhook)
+		}
 		// Named snapshots
 		if agentsDB != nil {
 			snapRepo := sandboxsnapshots.NewRepository(agentsDB)

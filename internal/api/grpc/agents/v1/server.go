@@ -25,6 +25,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
@@ -77,6 +78,9 @@ type Server struct {
 
 	// snapshotRepo handles named sandbox snapshot storage (may be nil).
 	snapshotRepo *snapshots.Repository
+
+	// lcWebhookRepo manages customer-facing outgoing lifecycle webhook endpoints (may be nil).
+	lcWebhookRepo *lcwebhooks.Repository
 
 	// GitHub App integration (may be nil if not configured)
 	githubApp   *ghpkg.App
@@ -341,6 +345,16 @@ func (s *Server) SetPortExposureConfig(baseDomain string, tlsEnabled bool, liste
 	s.portExposureBaseDomain = baseDomain
 	s.portExposureTLSEnabled = tlsEnabled
 	s.portExposureListenPort = listenPort
+}
+
+// SetLCWebhookRepository wires the outgoing lifecycle webhook repository.
+func (s *Server) SetLCWebhookRepository(repo *lcwebhooks.Repository) {
+	s.lcWebhookRepo = repo
+}
+
+// EventBus returns the sandbox lifecycle event bus (may be nil).
+func (s *Server) EventBus() *sandboxlc.EventBus {
+	return s.eventBus
 }
 
 // SetSnapshotRepository wires the named snapshot repository.

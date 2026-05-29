@@ -899,6 +899,61 @@ export async function terminateSandbox(
   >('TerminateSandbox', { tenantId, sandboxId })
 }
 
+// ─── Lifecycle Webhooks ──────────────────────────────────────────────────────
+
+export interface LCWebhookEndpoint {
+  id: string
+  tenantId: string
+  url: string
+  events: string[]
+  secret?: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface LCWebhookDelivery {
+  id: number
+  endpointId: string
+  tenantId: string
+  event: string
+  payload: unknown
+  statusCode?: number
+  error?: string
+  durationMs?: number
+  createdAt: string
+}
+
+const _base = (() => typeof window !== 'undefined' ? window.location.origin : '')()
+
+export async function listLCWebhooks(): Promise<{ endpoints: LCWebhookEndpoint[]; total: number }> {
+  const res = await fetch(`${_base}/v1/sandbox-webhooks`, { credentials: 'include' })
+  if (!res.ok) throw new Error(`Failed to list webhooks: ${res.status}`)
+  return res.json()
+}
+
+export async function createLCWebhook(params: { url: string; events: string[]; secret?: string }): Promise<LCWebhookEndpoint> {
+  const res = await fetch(`${_base}/v1/sandbox-webhooks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(params),
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
+export async function deleteLCWebhook(id: string): Promise<void> {
+  const res = await fetch(`${_base}/v1/sandbox-webhooks/${id}`, { method: 'DELETE', credentials: 'include' })
+  if (!res.ok && res.status !== 204) throw new Error(await res.text())
+}
+
+export async function listLCWebhookDeliveries(id: string): Promise<{ deliveries: LCWebhookDelivery[]; total: number }> {
+  const res = await fetch(`${_base}/v1/sandbox-webhooks/${id}/deliveries`, { credentials: 'include' })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
 // ─── Snapshots ──────────────────────────────────────────────────────────────
 
 export interface Snapshot {
