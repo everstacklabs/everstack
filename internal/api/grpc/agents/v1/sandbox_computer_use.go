@@ -85,7 +85,8 @@ func (s *Server) HandleComputerUse(w http.ResponseWriter, r *http.Request) {
 
 	case "mouse/click":
 		var body struct {
-			X, Y   int    `json:"x"`
+			X      int    `json:"x"`
+			Y      int    `json:"y"`
 			Button string `json:"button"`
 			Double bool   `json:"double"`
 		}
@@ -125,7 +126,8 @@ func (s *Server) HandleComputerUse(w http.ResponseWriter, r *http.Request) {
 
 	case "mouse/scroll":
 		var body struct {
-			X, Y      int    `json:"x"`
+			X         int    `json:"x"`
+			Y         int    `json:"y"`
 			Direction string `json:"direction"`
 			Amount    int    `json:"amount"`
 		}
