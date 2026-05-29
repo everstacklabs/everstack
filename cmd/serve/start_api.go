@@ -92,6 +92,7 @@ import (
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
+	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
@@ -641,7 +642,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxFileInfoHandler, sandboxDeleteFilesHandler, sandboxFilePermissionsHandler, sandboxMoveFilesHandler http.Handler
 	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
 	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
-	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
+	var sandboxMetricsHandler, sandboxMetricsHistoryHandler, sandboxMetricsBatchHandler, sandboxRenewExpirationHandler http.Handler
 	var browserStreamHandler, browserStreamByIDHandler http.Handler
 	var userInputHandler, stopTurnHandler, agentCapabilitiesHandler http.Handler
 	var deployInvokeHandler, deployStreamHandler http.Handler
@@ -937,6 +938,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/metrics/history", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxMetricsHistoryHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/metrics/batch", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxMetricsBatchHandler; h != nil {
+			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
 	router.HandleFunc("/v1/sandbox/{sandbox_id}/renew-expiration", func(w http.ResponseWriter, r *http.Request) {
@@ -1699,6 +1710,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxDeleteDirsHandler = http.HandlerFunc(agentsServer.HandleDeleteDirectories)
 		sandboxMetricsHandler = http.HandlerFunc(agentsServer.HandleSandboxMetrics)
 		sandboxRenewExpirationHandler = http.HandlerFunc(agentsServer.HandleRenewExpiration)
+
+		// Metrics history (POR-81)
+		if agentsDB != nil {
+			mRepo := sandboxmetrics.NewRepository(agentsDB)
+			agentsServer.SetMetricsRepository(mRepo)
+			sandboxMetricsHistoryHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsHistory)
+			sandboxMetricsBatchHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsBatch)
+			// Start background collector.
+			mCollector := sandboxmetrics.NewCollector(agentsDB, sandboxMgr)
+			go mCollector.Run(ctx)
+			logger.Info("sandbox_metrics_collector: started")
+		}
 
 		// Configure max ports per sandbox
 		if sandboxCfg != nil && sandboxCfg.PortExposure.MaxPortsPerSandbox > 0 {
