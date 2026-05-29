@@ -689,6 +689,32 @@ service AgentsService {
     };
   }
 
+  rpc ContentSearch(ContentSearchRequest) returns (ContentSearchResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Search file contents inside a sandbox"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/sandbox/instances/{sandbox_id}/files/content-search"
+      body: "*"
+    };
+  }
+
+  rpc GlobalReplace(GlobalReplaceRequest) returns (GlobalReplaceResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Find-and-replace across files inside a sandbox"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/sandbox/instances/{sandbox_id}/files/global-replace"
+      body: "*"
+    };
+  }
+
   // --- Persistent Agent Memory ---
 
   rpc ListAgentMemories(ListAgentMemoriesRequest) returns (ListAgentMemoriesResponse) {
