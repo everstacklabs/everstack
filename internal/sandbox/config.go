@@ -86,6 +86,12 @@ type SandboxConfig struct {
 	// the sandbox. K8s: additional container in the pod. Docker: linked container.
 	BrowserSidecar *BrowserSidecarConfig `json:"browser_sidecar,omitempty"`
 
+	// TailscaleAuthKey, when set, causes the sandbox-agent to join the
+	// customer's Tailnet at boot via `tailscale up --authkey`. The sandbox
+	// appears as a device with a Tailscale IP. Use an ephemeral key so the
+	// device auto-expires when the sandbox is destroyed.
+	TailscaleAuthKey string `json:"tailscale_auth_key,omitempty"`
+
 	// Labels are arbitrary key-value metadata set at sandbox creation time.
 	// Used by agent orchestrators to tag sandboxes by run ID, agent ID, repo,
 	// PR number, etc. Filterable via ListSandboxInstances label_filter.

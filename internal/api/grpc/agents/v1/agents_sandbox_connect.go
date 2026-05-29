@@ -139,6 +139,15 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.NetworkAllowCIDRs = msg.GetNetworkAllowCidrs()
 	}
 
+	// Tailscale VPN: inject auth key as env var for sandbox-agent.
+	if tsKey := msg.GetTailscaleAuthKey(); tsKey != "" {
+		if cfg.EnvVars == nil {
+			cfg.EnvVars = make(map[string]string)
+		}
+		cfg.EnvVars["SANDBOX_TAILSCALE_AUTH_KEY"] = tsKey
+		cfg.TailscaleAuthKey = tsKey
+	}
+
 	s.injectPortExposureDomain(&cfg)
 
 	// Async reconciler path: when the lifecycle repo is wired, write a
