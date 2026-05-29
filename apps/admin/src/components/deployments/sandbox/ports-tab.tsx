@@ -5,6 +5,8 @@ import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { getApiBaseUrl } from '@/lib/api-url'
+import { getSandboxPreviewUrl } from '@/server/sandbox'
+import { useSession } from '@/hooks/auth/use-auth'
 
 const { Button, Input, Label, Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } = ui
 
@@ -60,19 +62,16 @@ async function exposePort(sessionId: string, port: number, protocol: string): Pr
     return res.json()
 }
 
-async function generateSignedPreviewURL(sandboxId: string, port: number, expiresInSeconds = 3600): Promise<string> {
-    const res = await fetch(`${baseUrl}/v1/sandbox/instances/${sandboxId}/preview-url`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ port, expires_in_seconds: expiresInSeconds }),
-    })
-    if (!res.ok) {
-        const text = await res.text()
-        throw new Error(`Failed to generate preview URL: ${text}`)
-    }
-    const data = await res.json()
-    return data.url as string
+// generateSignedPreviewURL uses the ConnectRPC client (same pattern as stopSandbox, reviveSandbox, etc.)
+// so it goes through the correct /everstack.agents.v1.AgentsService/GetSandboxPreviewUrl path.
+async function generateSignedPreviewURL(
+    tenantId: string,
+    sandboxId: string,
+    port: number,
+    expiresInSeconds = 3600,
+): Promise<string> {
+    const result = await getSandboxPreviewUrl(tenantId, sandboxId, port, expiresInSeconds)
+    return result.url
 }
 
 async function unexposePort(sessionId: string, port: number, protocol: string): Promise<void> {
@@ -174,6 +173,8 @@ export function PortsTab() {
     const queryClient = useQueryClient()
     const { activeSessionId: sessionId, activeSandboxId: sandboxId } = useSandboxContext()
     const [sharingPort, setSharingPort] = useState<number | null>(null)
+    const { data: session } = useSession()
+    const orgId = session?.user?.organizations?.[0]?.id ?? ''
 
     const { data: ports, isLoading, error } = useSandboxPorts(sessionId)
     const { data: detectedPorts, isLoading: detectedLoading } = useDetectedPorts(sessionId)
@@ -391,7 +392,7 @@ export function PortsTab() {
                                                                     onClick={async () => {
                                                                         setSharingPort(p.port)
                                                                         try {
-                                                                            const url = await generateSignedPreviewURL(sandboxId, p.port)
+                                                                            const url = await generateSignedPreviewURL(orgId, sandboxId, p.port)
                                                                             await navigator.clipboard.writeText(url)
                                                                             toast.success('Signed preview URL copied (1h)')
                                                                         } catch (e) {

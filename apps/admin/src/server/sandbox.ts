@@ -880,3 +880,17 @@ export async function terminateSandbox(
     { success: boolean }
   >('TerminateSandbox', { tenantId, sandboxId })
 }
+
+// ─── Signed Preview URLs ──────────────────────────────────────────────────────
+
+export async function getSandboxPreviewUrl(
+  tenantId: string,
+  sandboxId: string,
+  port: number,
+  expiresInSeconds = 3600,
+): Promise<{ url: string; expiresAt: string }> {
+  return connectRPC<
+    { tenantId: string; sandboxId: string; port: number; expiresInSeconds: number },
+    { url: string; expiresAt: string }
+  >('GetSandboxPreviewUrl', { tenantId, sandboxId, port, expiresInSeconds })
+}
