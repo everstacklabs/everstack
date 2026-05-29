@@ -754,6 +754,11 @@ message CreateSandboxRequest {
 
   // SSH toggle (Phase 4)
   bool ssh_enabled = 30;
+
+  // Tailscale VPN: join the customer's Tailnet at boot (POR-87).
+  // Pass a Tailscale auth key (ephemeral recommended); the sandbox
+  // appears as a device on the Tailnet with its own IP.
+  string tailscale_auth_key = 31;
 }
 
 message CreateSandboxResponse {

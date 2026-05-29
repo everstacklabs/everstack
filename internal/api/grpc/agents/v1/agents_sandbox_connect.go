@@ -108,6 +108,14 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if reqLabels := msg.GetLabels(); len(reqLabels) > 0 {
 		cfg.Labels = reqLabels
 	}
+	// Tailscale VPN: inject auth key as env var for sandbox-agent.
+	if tsKey := msg.GetTailscaleAuthKey(); tsKey != "" {
+		if cfg.EnvVars == nil {
+			cfg.EnvVars = make(map[string]string)
+		}
+		cfg.EnvVars["SANDBOX_TAILSCALE_AUTH_KEY"] = tsKey
+		cfg.TailscaleAuthKey = tsKey
+	}
 
 	s.injectPortExposureDomain(&cfg)
 
