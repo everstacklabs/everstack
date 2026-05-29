@@ -55,6 +55,15 @@ import {
   type RecreateSandboxParams,
   type CreateCronParams,
   type CreateWebhookParams,
+  listSnapshots,
+  createSnapshot,
+  deleteSnapshot,
+  type Snapshot,
+  type CreateSnapshotParams,
+  listVolumes,
+  createVolume,
+  deleteVolume,
+  type Volume,
 } from '@/server/sandbox'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useState, useCallback, useRef, useEffect } from 'react'
@@ -1675,4 +1684,69 @@ export function readCurrentShellSessionId(sandboxId: string | undefined): string
   } catch {
     return ''
   }
+}
+
+// ─── Snapshots (POR-75) ─────────────────────────────────────────────────────
+// Tenant-scoped resources — no session/org arg needed; the client authenticates
+// via the session cookie and the server scopes by the authenticated tenant.
+
+const SANDBOX_SNAPSHOTS_KEY = ['sandbox-snapshots']
+const SANDBOX_VOLUMES_KEY = ['sandbox-volumes']
+
+export function useSnapshots(): UseQueryResult<{ snapshots: Snapshot[]; total: number }, Error> {
+  return useQuery({
+    queryKey: SANDBOX_SNAPSHOTS_KEY,
+    queryFn: () => listSnapshots(),
+    refetchInterval: 10000,
+  })
+}
+
+export function useCreateSnapshot(): UseMutationResult<Snapshot, Error, CreateSnapshotParams> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: CreateSnapshotParams) => createSnapshot(params),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: SANDBOX_SNAPSHOTS_KEY })
+    },
+  })
+}
+
+export function useDeleteSnapshot(): UseMutationResult<void, Error, string> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => deleteSnapshot(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: SANDBOX_SNAPSHOTS_KEY })
+    },
+  })
+}
+
+// ─── Volumes (POR-77) ────────────────────────────────────────────────────────
+
+export function useVolumes(): UseQueryResult<{ volumes: Volume[]; total: number }, Error> {
+  return useQuery({
+    queryKey: SANDBOX_VOLUMES_KEY,
+    queryFn: () => listVolumes(),
+    refetchInterval: 10000,
+  })
+}
+
+export function useCreateVolume(): UseMutationResult<Volume, Error, { name: string }> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: { name: string }) => createVolume(params),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: SANDBOX_VOLUMES_KEY })
+    },
+  })
+}
+
+export function useDeleteVolume(): UseMutationResult<void, Error, string> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => deleteVolume(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: SANDBOX_VOLUMES_KEY })
+    },
+  })
 }
