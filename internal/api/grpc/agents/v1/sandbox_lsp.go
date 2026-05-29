@@ -1,76 +1,66 @@
 package v1
 
-// LSP capabilities via exec-based approach (POR-84, POR-85).
+// LSP capabilities via exec-based approach (POR-84, POR-85) — ConnectRPC.
 //
-// Language server operations are implemented by running tools inside the
-// sandbox via sandboxMgr.Exec. This avoids needing to reach the in-guest
-// HTTP endpoint from the gateway (which would require going through fcagent).
-//
-// Supported operations:
-//   - Completions: python-lsp-rpc or jedi CLI for Python; tsserver for TypeScript
-//   - Diagnostics: pylint/flake8/pyright (JSON output) for Python; tsc for TypeScript
-//   - Document symbols: ctags or grep-based for both languages
-//   - Hover: jedi CLI for Python
-//
-// This approach works immediately with the existing infrastructure. A
-// future phase can upgrade to the full LSP server via the in-guest HTTP
-// endpoint once the fcagent proxy path is established.
+// Language server operations run tools inside the sandbox via sandboxMgr.Exec.
+// Output is tool-dependent freeform JSON, returned as a raw JSON string.
+// Auth + tenant/instance ownership are enforced by the AgentsService
+// interceptor chain.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/gorilla/mux"
+	"connectrpc.com/connect"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
-// HandleSandboxLSP routes LSP requests to exec-based implementations.
-// GET/POST /v1/sandbox/{sandbox_id}/lsp/{lang}/{op}
-func (s *Server) HandleSandboxLSP(w http.ResponseWriter, r *http.Request) {
+// SandboxLSP runs an exec-based language-server operation and returns the raw
+// JSON output. REST: POST /v1/sandbox/instances/{sandbox_id}/lsp/{lang}/{op}
+func (s *Server) SandboxLSP(
+	ctx context.Context,
+	req *connect.Request[agentspb.SandboxLSPRequest],
+) (*connect.Response[agentspb.SandboxLSPResponse], error) {
 	if s.sandboxMgr == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "sandbox feature is not enabled")
-		return
+		return nil, connect.NewError(connect.CodeUnavailable, errSandboxNotEnabled)
 	}
-	vars := mux.Vars(r)
-	sandboxID := vars["sandbox_id"]
-	lang := vars["lang"]
-	op := vars["op"]
-
-	inst, ok := s.sandboxMgr.GetBySandboxIDOrName(sandboxID)
+	msg := req.Msg
+	inst, ok := s.sandboxMgr.GetBySandboxIDOrName(msg.GetSandboxId())
 	if !ok {
-		writeJSONError(w, http.StatusNotFound, "sandbox not found")
-		return
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found: %s", msg.GetSandboxId()))
 	}
 	sessionID := inst.Config.SessionID
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	execCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	switch lang {
+	var resultJSON string
+	var err error
+	switch msg.GetLang() {
 	case "python":
-		handlePythonLSP(s, ctx, w, r, sessionID, op)
+		resultJSON, err = s.pythonLSP(execCtx, sessionID, msg.GetOp(), msg.GetPath(), msg.GetQuery())
 	case "typescript", "javascript":
-		handleTypeScriptLSP(s, ctx, w, r, sessionID, op)
+		resultJSON, err = s.typeScriptLSP(execCtx, sessionID, msg.GetOp(), msg.GetPath())
 	default:
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("unsupported language: %s", lang))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unsupported language: %s", msg.GetLang()))
 	}
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&agentspb.SandboxLSPResponse{ResultJson: resultJSON}), nil
 }
 
-func handlePythonLSP(s *Server, ctx context.Context, w http.ResponseWriter, r *http.Request, sessionID, op string) {
+func (s *Server) pythonLSP(ctx context.Context, sessionID, op, path, query string) (string, error) {
 	switch op {
 	case "diagnostics":
-		path := r.URL.Query().Get("path")
 		if path == "" {
-			writeJSONError(w, http.StatusBadRequest, "path is required")
-			return
+			return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("path is required"))
 		}
-		// Run pylint/flake8 to get structured diagnostics.
 		cmd := fmt.Sprintf(
 			`if command -v pylint >/dev/null 2>&1; then `+
 				`pylint --output-format=json %q 2>/dev/null || true; `+
@@ -79,20 +69,12 @@ func handlePythonLSP(s *Server, ctx context.Context, w http.ResponseWriter, r *h
 				`else echo "[]"; fi`,
 			path, path,
 		)
-		result, err := s.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
-			Command: []string{"/bin/sh", "-c", cmd}, Timeout: 25 * time.Second,
-		})
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		lspPassThrough(w, result.Stdout, "diagnostics")
+		out, err := s.lspExec(ctx, sessionID, cmd, 25*time.Second)
+		return lspResult(out, "diagnostics"), err
 
 	case "symbols", "document-symbols":
-		path := r.URL.Query().Get("path")
 		if path == "" {
-			writeJSONError(w, http.StatusBadRequest, "path is required")
-			return
+			return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("path is required"))
 		}
 		cmd := fmt.Sprintf(
 			`python3 -c "
@@ -111,18 +93,11 @@ except Exception as e:
     print(json.dumps({'error': str(e)}))
 " 2>/dev/null`, path,
 		)
-		result, err := s.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
-			Command: []string{"/bin/sh", "-c", cmd}, Timeout: 10 * time.Second,
-		})
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		lspPassThrough(w, result.Stdout, "symbols")
+		out, err := s.lspExec(ctx, sessionID, cmd, 10*time.Second)
+		return lspResult(out, "symbols"), err
 
 	case "workspace-symbols":
-		query := r.URL.Query().Get("query")
-		searchPath := r.URL.Query().Get("path")
+		searchPath := path
 		if searchPath == "" {
 			searchPath = "."
 		}
@@ -130,110 +105,89 @@ except Exception as e:
 			`grep -rn "def %s\|class %s" %q 2>/dev/null | head -100 | awk -F: '{print "{\"name\":\""$3"\",\"file\":\""$1"\",\"line\":"$2"}"}' | jq -s '.' 2>/dev/null || echo "[]"`,
 			query, query, searchPath,
 		)
-		result, _ := s.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
-			Command: []string{"/bin/sh", "-c", cmd}, Timeout: 10 * time.Second,
-		})
-		lspPassThrough(w, result.Stdout, "workspace-symbols")
+		out, _ := s.lspExec(ctx, sessionID, cmd, 10*time.Second)
+		return lspResult(out, "workspace-symbols"), nil
 
 	default:
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("unsupported Python LSP op: %s", op))
+		return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unsupported Python LSP op: %s", op))
 	}
 }
 
-func handleTypeScriptLSP(s *Server, ctx context.Context, w http.ResponseWriter, r *http.Request, sessionID, op string) {
+func (s *Server) typeScriptLSP(ctx context.Context, sessionID, op, path string) (string, error) {
 	switch op {
 	case "diagnostics":
-		path := r.URL.Query().Get("path")
 		if path == "" {
-			writeJSONError(w, http.StatusBadRequest, "path is required")
-			return
+			return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("path is required"))
 		}
-		// tsc --noEmit --strict outputs errors to stderr.
 		cmd := fmt.Sprintf(
 			`if command -v tsc >/dev/null 2>&1; then `+
 				`tsc --noEmit %q 2>&1 | head -200 | awk '{print NR": "$0}' | jq -Rn '[inputs | split(": ") | {line: .[0], message: .[1]}]' 2>/dev/null || echo "[]"; `+
 				`else echo "[]"; fi`,
 			path,
 		)
-		result, _ := s.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
-			Command: []string{"/bin/sh", "-c", cmd}, Timeout: 20 * time.Second,
-		})
-		lspPassThrough(w, result.Stdout, "diagnostics")
+		out, _ := s.lspExec(ctx, sessionID, cmd, 20*time.Second)
+		return lspResult(out, "diagnostics"), nil
 
 	case "symbols", "document-symbols":
-		path := r.URL.Query().Get("path")
 		if path == "" {
-			writeJSONError(w, http.StatusBadRequest, "path is required")
-			return
+			return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("path is required"))
 		}
-		// Use grep to find function/class/const/interface declarations.
 		cmd := fmt.Sprintf(
 			`grep -n "^\(export \)\?\(function\|class\|const\|interface\|type\|enum\)" %q 2>/dev/null | `+
 				`awk -F: '{print "{\"name\":\""$2"\",\"line\":"$1"}"}' | `+
 				`jq -s '.' 2>/dev/null || echo "[]"`,
 			path,
 		)
-		result, _ := s.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
-			Command: []string{"/bin/sh", "-c", cmd}, Timeout: 10 * time.Second,
-		})
-		lspPassThrough(w, result.Stdout, "symbols")
+		out, _ := s.lspExec(ctx, sessionID, cmd, 10*time.Second)
+		return lspResult(out, "symbols"), nil
 
 	default:
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("unsupported TypeScript LSP op: %s", op))
+		return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unsupported TypeScript LSP op: %s", op))
 	}
 }
 
-func lspPassThrough(w http.ResponseWriter, output, defaultKey string) {
-	w.Header().Set("Content-Type", "application/json")
+func (s *Server) lspExec(ctx context.Context, sessionID, cmd string, timeout time.Duration) (string, error) {
+	result, err := s.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
+		Command: []string{"/bin/sh", "-c", cmd}, Timeout: timeout,
+	})
+	if err != nil {
+		return "", connect.NewError(connect.CodeInternal, err)
+	}
+	return result.Stdout, nil
+}
+
+// lspResult normalizes tool output into a JSON string: empty -> "[]"; valid
+// JSON -> passthrough; otherwise wrapped as {"<key>": "<raw>"}.
+func lspResult(output, defaultKey string) string {
 	out := strings.TrimSpace(output)
 	if out == "" {
-		_, _ = w.Write([]byte("[]"))
-		return
+		return "[]"
 	}
-	// If it's already valid JSON, pass through. Otherwise wrap.
 	if json.Valid([]byte(out)) {
-		_, _ = w.Write([]byte(out))
-		return
+		return out
 	}
-	// Wrap raw text in a simple object.
-	_ = json.NewEncoder(w).Encode(map[string]string{defaultKey: out})
+	wrapped, _ := json.Marshal(map[string]string{defaultKey: out})
+	return string(wrapped)
 }
 
-// HandleSandboxLSPInfo returns LSP capability info for a sandbox.
-// GET /v1/sandbox/{sandbox_id}/lsp
-func (s *Server) HandleSandboxLSPInfo(w http.ResponseWriter, r *http.Request) {
-	sandboxID := mux.Vars(r)["sandbox_id"]
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"sandbox_id": sandboxID,
-		"languages": []map[string]interface{}{
-			{
-				"language":  "python",
-				"endpoints": lspEndpoints(sandboxID, "python"),
-			},
-			{
-				"language":  "typescript",
-				"endpoints": lspEndpoints(sandboxID, "typescript"),
-			},
-		},
-		"note": "Diagnostics require pylint/flake8 (Python) or tsc (TypeScript) in the sandbox. Use everstack-python or everstack-node images for pre-installed tools.",
-	})
-}
-
-func lspEndpoints(sandboxID, lang string) []string {
-	base := fmt.Sprintf("/v1/sandbox/%s/lsp/%s", sandboxID, lang)
-	ops := []string{"diagnostics", "symbols", "document-symbols", "workspace-symbols"}
-	out := make([]string, len(ops))
-	for i, op := range ops {
-		out[i] = base + "/" + op
+// SandboxLSPInfo returns LSP capability info. REST: GET /v1/sandbox/instances/{sandbox_id}/lsp
+func (s *Server) SandboxLSPInfo(
+	ctx context.Context,
+	req *connect.Request[agentspb.SandboxLSPInfoRequest],
+) (*connect.Response[agentspb.SandboxLSPInfoResponse], error) {
+	sandboxID := req.Msg.GetSandboxId()
+	mk := func(lang string) *agentspb.LSPLanguageInfo {
+		base := fmt.Sprintf("/v1/sandbox/instances/%s/lsp/%s", sandboxID, lang)
+		ops := []string{"diagnostics", "symbols", "document-symbols", "workspace-symbols"}
+		eps := make([]string, len(ops))
+		for i, op := range ops {
+			eps[i] = base + "/" + op
+		}
+		return &agentspb.LSPLanguageInfo{Language: lang, Endpoints: eps}
 	}
-	return out
-}
-
-// handleLSPQueryParams extracts common query params.
-func handleLSPQueryParams(r *http.Request) (path string, line, char int) {
-	path = r.URL.Query().Get("path")
-	line, _ = strconv.Atoi(r.URL.Query().Get("line"))
-	char, _ = strconv.Atoi(r.URL.Query().Get("character"))
-	return
+	return connect.NewResponse(&agentspb.SandboxLSPInfoResponse{
+		SandboxId: sandboxID,
+		Languages: []*agentspb.LSPLanguageInfo{mk("python"), mk("typescript")},
+		Note:      "Diagnostics require pylint/flake8 (Python) or tsc (TypeScript) in the sandbox. Use everstack-python or everstack-node images for pre-installed tools.",
+	}), nil
 }

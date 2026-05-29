@@ -1537,6 +1537,41 @@ message GlobalReplaceResponse {
   int32 exit_code = 6;
 }
 
+// SandboxLSP runs an exec-based language-server operation (#295). The op output
+// is tool-dependent freeform JSON (diagnostics array, symbols array, etc.), so
+// it is returned as a raw JSON string rather than a fixed schema.
+message SandboxLSPRequest {
+  string sandbox_id = 1;
+  // "python" | "typescript" | "javascript".
+  string lang = 2;
+  // "diagnostics" | "symbols" | "document-symbols" | "workspace-symbols".
+  string op = 3;
+  // File path the op targets (required for diagnostics/symbols).
+  string path = 4;
+  // Query string (workspace-symbols).
+  string query = 5;
+}
+
+message SandboxLSPResponse {
+  // Raw JSON produced by the underlying tool (array or object).
+  string result_json = 1;
+}
+
+message SandboxLSPInfoRequest {
+  string sandbox_id = 1;
+}
+
+message LSPLanguageInfo {
+  string language = 1;
+  repeated string endpoints = 2;
+}
+
+message SandboxLSPInfoResponse {
+  string sandbox_id = 1;
+  repeated LSPLanguageInfo languages = 2;
+  string note = 3;
+}
+
 // --- Persistent Agent Memory ---
 
 // AgentMemoryConfig configures persistent memory for an agent.

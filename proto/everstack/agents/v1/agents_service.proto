@@ -715,6 +715,29 @@ service AgentsService {
     };
   }
 
+  rpc SandboxLSP(SandboxLSPRequest) returns (SandboxLSPResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Run a language-server operation inside a sandbox"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/sandbox/instances/{sandbox_id}/lsp/{lang}/{op}"
+      body: "*"
+    };
+  }
+
+  rpc SandboxLSPInfo(SandboxLSPInfoRequest) returns (SandboxLSPInfoResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List LSP capabilities for a sandbox"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/instances/{sandbox_id}/lsp"};
+  }
+
   // --- Persistent Agent Memory ---
 
   rpc ListAgentMemories(ListAgentMemoriesRequest) returns (ListAgentMemoriesResponse) {
