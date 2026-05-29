@@ -639,6 +639,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
 	var lcWebhookListHandler, lcWebhookCreateHandler, lcWebhookDeleteHandler, lcWebhookDeliveriesHandler, lcWebhookTestHandler http.Handler
+	var imageBuildHandler http.Handler
+	// Image build endpoint (POR-86)
+	router.HandleFunc("/v1/images/build", func(w http.ResponseWriter, r *http.Request) {
+		if h := imageBuildHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -1827,6 +1834,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
+		imageBuildHandler = http.HandlerFunc(agentsServer.HandleBuildImage)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
 		// Lifecycle webhooks (POR-78)
