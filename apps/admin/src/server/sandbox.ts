@@ -1018,6 +1018,50 @@ export async function deleteSnapshot(id: string): Promise<void> {
   }
 }
 
+// ─── Volumes ──────────────────────────────────────────────────────────────────
+// Tenant-scoped persistent volumes (POR-77). The backend handler returns Go
+// snake_case JSON, so this interface mirrors the wire shape exactly.
+
+export interface Volume {
+  id: string
+  tenant_id: string
+  name: string
+  size_bytes: number
+  created_at: string
+  updated_at: string
+}
+
+export async function listVolumes(): Promise<{ volumes: Volume[]; total: number }> {
+  const res = await fetch(`${BASE}/v1/volumes`, { credentials: 'include' })
+  if (!res.ok) throw new Error(`Failed to list volumes: ${res.status}`)
+  return res.json()
+}
+
+export async function createVolume(params: { name: string }): Promise<Volume> {
+  const res = await fetch(`${BASE}/v1/volumes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(params),
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`Failed to create volume: ${text}`)
+  }
+  return res.json()
+}
+
+export async function deleteVolume(id: string): Promise<void> {
+  const res = await fetch(`${BASE}/v1/volumes/${id}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  })
+  if (!res.ok && res.status !== 204) {
+    const text = await res.text()
+    throw new Error(`Failed to delete volume: ${text}`)
+  }
+}
+
 // ─── Signed Preview URLs ──────────────────────────────────────────────────────
 
 export async function getSandboxPreviewUrl(
