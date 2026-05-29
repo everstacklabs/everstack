@@ -86,10 +86,24 @@ type SandboxConfig struct {
 	// the sandbox. K8s: additional container in the pod. Docker: linked container.
 	BrowserSidecar *BrowserSidecarConfig `json:"browser_sidecar,omitempty"`
 
+	// StorageMounts lists external storage (S3, R2, GCS, Azure) to FUSE-mount at boot.
+	// Injected as SANDBOX_MOUNTS_JSON env var for the sandbox-agent.
+	StorageMounts []StorageMountConfig `json:"storage_mounts,omitempty"`
+
 	// Labels are arbitrary key-value metadata set at sandbox creation time.
 	// Used by agent orchestrators to tag sandboxes by run ID, agent ID, repo,
 	// PR number, etc. Filterable via ListSandboxInstances label_filter.
 	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// StorageMountConfig describes an external storage bucket to FUSE-mount inside a sandbox.
+type StorageMountConfig struct {
+	Type      string `json:"type"`       // "s3" | "r2" | "gcs" | "azure"
+	Bucket    string `json:"bucket"`     // bucket/container name
+	MountPath string `json:"mount_path"` // absolute path inside sandbox
+	Endpoint  string `json:"endpoint,omitempty"` // custom S3-compatible endpoint
+	SubPath   string `json:"subpath,omitempty"`  // subpath within bucket
+	ReadOnly  bool   `json:"read_only,omitempty"`
 }
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).

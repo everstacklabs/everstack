@@ -109,6 +109,28 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.Labels = reqLabels
 	}
 
+	// Storage mounts: serialize to JSON and inject as env var.
+	if protoMounts := msg.GetMounts(); len(protoMounts) > 0 {
+		mounts := make([]sandbox.StorageMountConfig, 0, len(protoMounts))
+		for _, m := range protoMounts {
+			mounts = append(mounts, sandbox.StorageMountConfig{
+				Type:      m.GetType(),
+				Bucket:    m.GetBucket(),
+				MountPath: m.GetMountPath(),
+				Endpoint:  m.GetEndpoint(),
+				SubPath:   m.GetSubpath(),
+				ReadOnly:  m.GetReadOnly(),
+			})
+		}
+		if mountJSON, merr := json.Marshal(mounts); merr == nil {
+			if cfg.EnvVars == nil {
+				cfg.EnvVars = make(map[string]string)
+			}
+			cfg.EnvVars["SANDBOX_MOUNTS_JSON"] = string(mountJSON)
+			cfg.StorageMounts = mounts
+		}
+	}
+
 	s.injectPortExposureDomain(&cfg)
 
 	// Async reconciler path: when the lifecycle repo is wired, write a

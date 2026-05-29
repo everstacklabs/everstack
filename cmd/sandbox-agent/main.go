@@ -105,6 +105,9 @@ func main() {
 
 	fmt.Fprintf(os.Stderr, "sandbox-agent: listening on port %d\n", listenPort)
 
+	// Mount external storage (S3, R2, GCS, Azure) from SANDBOX_MOUNTS_JSON.
+	applyStorageMounts()
+
 	// Pre-warm tmux + bash so the user's first shell_open lands on a
 	// hot daemon with already-paged-in profile scripts. Fire-and-
 	// forget; failures degrade to "first shell pays the cold cost
