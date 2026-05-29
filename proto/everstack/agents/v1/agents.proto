@@ -746,6 +746,13 @@ message CreateSandboxRequest {
   // Arbitrary key-value labels for this sandbox. Agents use these to tag
   // sandboxes by run ID, agent ID, repo, PR number, etc.
   map<string, string> labels = 12;
+  // network_block_all blocks all outbound egress when true.
+  // Always-allowed: loopback, link-local, DNS, fcagent TAP range.
+  // Overrides network_mode. Default: false.
+  bool network_block_all = 13;
+  // network_allow_cidrs lists CIDR blocks to permit when network_block_all is true.
+  // Max 10 entries. Example: ["10.0.0.0/8", "192.168.1.5/32"].
+  repeated string network_allow_cidrs = 14;
 
   // Git import fields (Phase 2)
   string git_repo_url = 20;

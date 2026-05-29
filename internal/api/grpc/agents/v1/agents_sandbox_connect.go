@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -108,6 +109,10 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if reqLabels := msg.GetLabels(); len(reqLabels) > 0 {
 		cfg.Labels = reqLabels
 	}
+	if msg.GetNetworkBlockAll() {
+		cfg.NetworkBlockAll = true
+		cfg.NetworkAllowCIDRs = msg.GetNetworkAllowCidrs()
+	}
 
 	s.injectPortExposureDomain(&cfg)
 
@@ -206,6 +211,20 @@ func (s *Server) createSandboxAsync(
 	// the reconciler reads back identical JSON. Image lives separately
 	// in the config so the reconciler step's unmarshalConfig can pick
 	// it up.
+	// Inject network policy env vars so the sandbox-agent can apply
+	// nftables/iptables rules at boot. We merge into EnvVars rather than
+	// replacing it so any caller-supplied env vars are preserved.
+	envVars := cfg.EnvVars
+	if cfg.NetworkBlockAll {
+		if envVars == nil {
+			envVars = make(map[string]string)
+		}
+		envVars["SANDBOX_NETWORK_BLOCK_ALL"] = "1"
+		if len(cfg.NetworkAllowCIDRs) > 0 {
+			envVars["SANDBOX_NETWORK_ALLOW_CIDRS"] = strings.Join(cfg.NetworkAllowCIDRs, ",")
+		}
+	}
+
 	instCfg := sandbox.InstanceConfig{
 		Image:                cfg.Image,
 		CPULimit:             cfg.CPULimit,
@@ -214,7 +233,7 @@ func (s *Server) createSandboxAsync(
 		TimeoutSeconds:       cfg.TimeoutSeconds,
 		NetworkMode:          sandbox.NetworkMode(cfg.NetworkMode),
 		AllowedHosts:         cfg.AllowedHosts,
-		EnvVars:              cfg.EnvVars,
+		EnvVars:              envVars,
 		WorkDir:              "/trooper",
 		TenantID:             tenantID,
 		SessionID:            sessionID,

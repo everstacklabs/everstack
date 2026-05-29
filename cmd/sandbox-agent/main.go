@@ -105,6 +105,11 @@ func main() {
 
 	fmt.Fprintf(os.Stderr, "sandbox-agent: listening on port %d\n", listenPort)
 
+	// Apply egress network policy (SANDBOX_NETWORK_BLOCK_ALL + SANDBOX_NETWORK_ALLOW_CIDRS).
+	// Runs synchronously before any user traffic can flow so the policy is active from t=0.
+	// Best-effort: failures are logged and the agent continues normally.
+	applyNetworkPolicy()
+
 	// Pre-warm tmux + bash so the user's first shell_open lands on a
 	// hot daemon with already-paged-in profile scripts. Fire-and-
 	// forget; failures degrade to "first shell pays the cold cost

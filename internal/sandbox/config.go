@@ -90,6 +90,14 @@ type SandboxConfig struct {
 	// Used by agent orchestrators to tag sandboxes by run ID, agent ID, repo,
 	// PR number, etc. Filterable via ListSandboxInstances label_filter.
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// NetworkBlockAll blocks all outbound egress from the sandbox.
+	// Always-allowed: loopback, link-local, DNS, fcagent TAP range.
+	// Applied by the sandbox-agent at boot via nftables/iptables.
+	NetworkBlockAll bool `json:"network_block_all,omitempty"`
+	// NetworkAllowCIDRs lists CIDR blocks to permit when NetworkBlockAll is true.
+	// Max 10 entries. Injected as SANDBOX_NETWORK_ALLOW_CIDRS env var.
+	NetworkAllowCIDRs []string `json:"network_allow_cidrs,omitempty"`
 }
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).

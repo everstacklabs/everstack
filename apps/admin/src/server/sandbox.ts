@@ -374,6 +374,10 @@ export interface CreateSandboxParams {
   sshEnabled?: boolean
   /** Arbitrary key-value labels for this sandbox. */
   labels?: Record<string, string>
+  /** Block all outbound egress. Always-allowed: loopback, link-local, DNS. */
+  networkBlockAll?: boolean
+  /** CIDR blocks to permit when networkBlockAll is true. Max 10. */
+  networkAllowCidrs?: string[]
 }
 
 export interface CreateSandboxResponse {
