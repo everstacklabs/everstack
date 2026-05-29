@@ -888,3 +888,63 @@ export async function terminateSandbox(
     { success: boolean }
   >('TerminateSandbox', { tenantId, sandboxId })
 }
+
+// ─── Snapshots ──────────────────────────────────────────────────────────────
+
+export interface Snapshot {
+  id: string
+  tenantId: string
+  name: string
+  state: 'pending' | 'building' | 'active' | 'inactive' | 'error'
+  baseImage: string
+  fromSandboxId?: string
+  error?: string
+  sizeBytes: number
+  createdAt: string
+  updatedAt: string
+  lastUsedAt?: string
+}
+
+export interface CreateSnapshotParams {
+  name: string
+  image?: string
+  fromSandboxId?: string
+}
+
+const BASE = (() => {
+  if (typeof window !== 'undefined') {
+    return window.location.origin
+  }
+  return ''
+})()
+
+export async function listSnapshots(): Promise<{ snapshots: Snapshot[]; total: number }> {
+  const res = await fetch(`${BASE}/v1/snapshots`, { credentials: 'include' })
+  if (!res.ok) throw new Error(`Failed to list snapshots: ${res.status}`)
+  return res.json()
+}
+
+export async function createSnapshot(params: CreateSnapshotParams): Promise<Snapshot> {
+  const res = await fetch(`${BASE}/v1/snapshots`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(params),
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`Failed to create snapshot: ${text}`)
+  }
+  return res.json()
+}
+
+export async function deleteSnapshot(id: string): Promise<void> {
+  const res = await fetch(`${BASE}/v1/snapshots/${id}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  })
+  if (!res.ok && res.status !== 204) {
+    const text = await res.text()
+    throw new Error(`Failed to delete snapshot: ${text}`)
+  }
+}

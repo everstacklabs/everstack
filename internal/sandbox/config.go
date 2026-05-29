@@ -90,6 +90,10 @@ type SandboxConfig struct {
 	// Used by agent orchestrators to tag sandboxes by run ID, agent ID, repo,
 	// PR number, etc. Filterable via ListSandboxInstances label_filter.
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// SnapshotID is the named snapshot this sandbox was created from (if any).
+	// Recorded on the sandbox row and included in list responses.
+	SnapshotID string `json:"snapshot_id,omitempty"`
 }
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).

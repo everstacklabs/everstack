@@ -25,6 +25,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
@@ -70,6 +71,9 @@ type Server struct {
 	portExposureBaseDomain string // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool   // Whether port exposure proxy uses TLS
 	portExposureListenPort string // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443
+
+	// snapshotRepo handles named sandbox snapshot storage (may be nil).
+	snapshotRepo *snapshots.Repository
 
 	// GitHub App integration (may be nil if not configured)
 	githubApp   *ghpkg.App
@@ -334,6 +338,11 @@ func (s *Server) SetPortExposureConfig(baseDomain string, tlsEnabled bool, liste
 	s.portExposureBaseDomain = baseDomain
 	s.portExposureTLSEnabled = tlsEnabled
 	s.portExposureListenPort = listenPort
+}
+
+// SetSnapshotRepository wires the named snapshot repository.
+func (s *Server) SetSnapshotRepository(repo *snapshots.Repository) {
+	s.snapshotRepo = repo
 }
 
 // SetScoreRecorder wires the ClickHouse score recorder for auto-scoring.

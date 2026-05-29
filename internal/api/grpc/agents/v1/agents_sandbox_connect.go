@@ -109,6 +109,20 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.Labels = reqLabels
 	}
 
+	// If snapshot_id is specified, resolve the snapshot's base_image and
+	// use it as the sandbox image. This gives the sandbox the pre-baked
+	// environment from the snapshot without needing explicit image knowledge.
+	if snapID := msg.GetSnapshotId(); snapID != "" && s.snapshotRepo != nil {
+		snapImage, snapErr := s.snapshotRepo.ImageForSnapshot(ctx, tenantID, snapID)
+		if snapErr != nil {
+			err := connect.NewError(connect.CodeInvalidArgument,
+				fmt.Errorf("snapshot_id %q: %w", snapID, snapErr))
+			return nil, err
+		}
+		cfg.Image = snapImage
+		cfg.SnapshotID = snapID
+	}
+
 	s.injectPortExposureDomain(&cfg)
 
 	// Async reconciler path: when the lifecycle repo is wired, write a
