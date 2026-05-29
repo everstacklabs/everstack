@@ -762,6 +762,13 @@ message CreateSandboxRequest {
   // Takes precedence over the image field. Renumbered 13->15 to avoid collision
   // with the auto-lifecycle fields above.
   string snapshot_id = 15;
+  // network_block_all blocks all outbound egress when true.
+  // Always-allowed: loopback, link-local, DNS, fcagent TAP range.
+  // Overrides network_mode. Default: false. Renumbered 13->16 to avoid collision.
+  bool network_block_all = 16;
+  // network_allow_cidrs lists CIDR blocks to permit when network_block_all is true.
+  // Max 10 entries. Example: ["10.0.0.0/8", "192.168.1.5/32"]. Renumbered 14->17.
+  repeated string network_allow_cidrs = 17;
 
   // Git import fields (Phase 2)
   string git_repo_url = 20;

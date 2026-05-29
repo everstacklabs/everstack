@@ -100,6 +100,13 @@ type SandboxConfig struct {
 	// AutoDeleteAfterDays: days after which a stopped or archived sandbox is
 	// deleted. -1 = never (default). 0 = delete immediately on stop.
 	AutoDeleteAfterDays int `json:"auto_delete_after_days,omitempty"`
+	// NetworkBlockAll blocks all outbound egress from the sandbox.
+	// Always-allowed: loopback, link-local, DNS, fcagent TAP range.
+	// Applied by the sandbox-agent at boot via nftables/iptables.
+	NetworkBlockAll bool `json:"network_block_all,omitempty"`
+	// NetworkAllowCIDRs lists CIDR blocks to permit when NetworkBlockAll is true.
+	// Max 10 entries. Injected as SANDBOX_NETWORK_ALLOW_CIDRS env var.
+	NetworkAllowCIDRs []string `json:"network_allow_cidrs,omitempty"`
 }
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).

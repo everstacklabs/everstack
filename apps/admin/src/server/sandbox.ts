@@ -384,6 +384,10 @@ export interface CreateSandboxParams {
   autoArchiveAfterDays?: number
   /** Days before auto-delete. -1=never. Default: -1. */
   autoDeleteAfterDays?: number
+  /** Block all outbound egress. Always-allowed: loopback, link-local, DNS. */
+  networkBlockAll?: boolean
+  /** CIDR blocks to permit when networkBlockAll is true. Max 10. */
+  networkAllowCidrs?: string[]
 }
 
 export interface CreateSandboxResponse {
