@@ -31,7 +31,9 @@ func startHTTPServer(ctx context.Context) *http.Server {
 	// the endpoint; fcagent flips its dialer over to it in Phase 5b.
 	// See cmd/sandbox-agent/shell_ws.go for the protocol contract.
 	mux.HandleFunc("/shell", handleShellWS)
-
+	// /computer/* — Computer Use endpoints (screenshot, mouse/keyboard, recordings).
+	// Requires SANDBOX_COMPUTER_USE=1. See computer_use.go.
+	mux.HandleFunc("/computer/", handleComputerUse)
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", httpListenPort),
 		Handler:           mux,

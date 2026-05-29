@@ -108,6 +108,14 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if reqLabels := msg.GetLabels(); len(reqLabels) > 0 {
 		cfg.Labels = reqLabels
 	}
+	// Computer Use: inject env var so sandbox-agent starts Xvfb + XFCE4.
+	if msg.GetComputerUse() {
+		if cfg.EnvVars == nil {
+			cfg.EnvVars = make(map[string]string)
+		}
+		cfg.EnvVars["SANDBOX_COMPUTER_USE"] = "1"
+		cfg.ComputerUse = true
+	}
 
 	s.injectPortExposureDomain(&cfg)
 

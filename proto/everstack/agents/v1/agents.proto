@@ -754,6 +754,11 @@ message CreateSandboxRequest {
 
   // SSH toggle (Phase 4)
   bool ssh_enabled = 30;
+
+  // Computer Use: enable Xvfb + XFCE4 desktop at boot (POR-91).
+  // When true, SANDBOX_COMPUTER_USE=1 is injected and the /computer/*
+  // endpoints (screenshot, mouse/keyboard, screen recording) become available.
+  bool computer_use = 33;
 }
 
 message CreateSandboxResponse {

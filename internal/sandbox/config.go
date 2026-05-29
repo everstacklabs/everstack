@@ -90,6 +90,10 @@ type SandboxConfig struct {
 	// Used by agent orchestrators to tag sandboxes by run ID, agent ID, repo,
 	// PR number, etc. Filterable via ListSandboxInstances label_filter.
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// ComputerUse enables Xvfb + XFCE4 desktop at sandbox boot.
+	// Injected as SANDBOX_COMPUTER_USE=1 env var for sandbox-agent.
+	ComputerUse bool `json:"computer_use,omitempty"`
 }
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).
