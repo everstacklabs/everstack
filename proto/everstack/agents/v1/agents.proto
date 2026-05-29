@@ -664,6 +664,11 @@ message SandboxInstance {
   // labels via UpdateSandbox replaces the full set (PATCH semantics).
   // ListSandboxInstances supports filtering by label containment.
   map<string, string> labels = 80;
+
+  // Auto-lifecycle fields (Phase 7 / POR-72).
+  int32 auto_archive_after_days = 81;
+  int32 auto_delete_after_days = 82;
+  google.protobuf.Timestamp archived_at = 83;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -746,6 +751,10 @@ message CreateSandboxRequest {
   // Arbitrary key-value labels for this sandbox. Agents use these to tag
   // sandboxes by run ID, agent ID, repo, PR number, etc.
   map<string, string> labels = 12;
+  // Auto-archive: days after which a stopped sandbox is archived. 0=disabled. Default: 7.
+  int32 auto_archive_after_days = 13;
+  // Auto-delete: days after which a stopped/archived sandbox is deleted. -1=never. Default: -1.
+  int32 auto_delete_after_days = 14;
 
   // Git import fields (Phase 2)
   string git_repo_url = 20;

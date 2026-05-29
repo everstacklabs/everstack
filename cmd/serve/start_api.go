@@ -630,7 +630,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
-	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler http.Handler
+	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler http.Handler
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -741,6 +741,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
+
+	// Restore a sandbox from archive (archived→running).
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/restore", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxRestoreHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
 
 	// Sandbox shell by sandbox ID or name — allows CLI WebSocket shell access
 	// without needing to resolve a session ID first.
@@ -1609,6 +1618,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			}()
 			log.Printf("[sandbox] idle checker enabled (interval=%s)", idle.Interval)
+
+			// ArchiveChecker: scans sleeping rows past auto_archive_after_days
+			// and marks them archived; also auto-deletes rows past
+			// auto_delete_after_days. Runs every 5 min, leader-elected.
+			archiveChecker := sandboxlc.NewArchiveChecker(agentsDB, repo)
+			go func() {
+				if err := archiveChecker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+					logger.WithError(err).Error("sandbox_archive_checker: stopped with error")
+				}
+			}()
+			log.Printf("[sandbox] archive checker enabled (interval=%s)", archiveChecker.Interval)
 		}
 
 		// Wire trooper manager for trooper provisioning/lifecycle
@@ -1670,6 +1690,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
+		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
 

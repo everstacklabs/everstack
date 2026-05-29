@@ -90,6 +90,13 @@ type SandboxConfig struct {
 	// Used by agent orchestrators to tag sandboxes by run ID, agent ID, repo,
 	// PR number, etc. Filterable via ListSandboxInstances label_filter.
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// AutoArchiveAfterDays: days after which a stopped (sleeping) sandbox is
+	// archived. 0 = disabled (ArchiveChecker skips it). Default: 7.
+	AutoArchiveAfterDays int `json:"auto_archive_after_days,omitempty"`
+	// AutoDeleteAfterDays: days after which a stopped or archived sandbox is
+	// deleted. -1 = never (default). 0 = delete immediately on stop.
+	AutoDeleteAfterDays int `json:"auto_delete_after_days,omitempty"`
 }
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).
