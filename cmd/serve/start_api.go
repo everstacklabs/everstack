@@ -631,6 +631,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
 	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler http.Handler
+	// MCP setup endpoint (POR-95): GET /v1/mcp/config?client=claude
+	var mcpConfigHandler http.Handler
+	router.HandleFunc("/v1/mcp/config", func(w http.ResponseWriter, r *http.Request) {
+		if h := mcpConfigHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -1670,6 +1677,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
+		mcpConfigHandler = http.HandlerFunc(agentsServer.HandleMCPConfig)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
 
