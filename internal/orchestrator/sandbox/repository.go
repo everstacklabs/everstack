@@ -16,6 +16,7 @@ package lifecycle
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -49,6 +50,7 @@ type Row struct {
 	AgentID           sql.NullString `db:"agent_id"`
 	Persistent        bool           `db:"persistent"`
 	Config            []byte         `db:"config"` // serialized SandboxConfig JSON
+	Labels            []byte         `db:"labels"` // arbitrary k/v metadata, serialized as JSON object
 	CreatedAt         time.Time      `db:"created_at"`
 	UpdatedAt         time.Time      `db:"updated_at"`
 	ShortCode         sql.NullString `db:"short_code"`
@@ -88,11 +90,11 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 		INSERT INTO sandbox_instances (
 			id, session_id, tenant_id, backend, image, status, config,
 			lifecycle_state, desired_state, name, created_at, updated_at,
-			reconcile_after, reconcile_attempts, persistent, short_code
+			reconcile_after, reconcile_attempts, persistent, short_code, labels
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7,
 			$8, $9, $10, NOW(), NOW(),
-			NOW(), 0, $11, $12
+			NOW(), 0, $11, $12, $13
 		)
 		ON CONFLICT (id) DO NOTHING
 		RETURNING id`
@@ -107,13 +109,19 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 		row.ShortCode = sql.NullString{String: code, Valid: true}
 	}
 
+	// Default labels to an empty JSON object if not supplied so the
+	// NOT NULL DEFAULT '{}' constraint is satisfied on insert.
+	if len(row.Labels) == 0 {
+		row.Labels = []byte("{}")
+	}
+
 	var insertedID string
 	var err error
 	for attempt := 0; attempt < 5; attempt++ {
 		err = r.db.QueryRowxContext(ctx, insertQ,
 			row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
 			row.Status, row.Config, row.LifecycleState, row.DesiredState,
-			row.Name, row.Persistent, row.ShortCode,
+			row.Name, row.Persistent, row.ShortCode, row.Labels,
 		).Scan(&insertedID)
 		if !isShortCodeCollision(err) {
 			break
@@ -538,6 +546,19 @@ func (r *Repository) ListByTenant(
 	tenantID string,
 	limit, offset int,
 ) ([]Row, int, error) {
+	return r.ListByTenantFiltered(ctx, tenantID, limit, offset, nil)
+}
+
+// ListByTenantFiltered extends ListByTenant with optional label containment
+// filtering. labelFilter is a map of required key=value pairs; only sandboxes
+// that have ALL supplied pairs in their labels column are returned.
+// A nil or empty labelFilter behaves identically to ListByTenant.
+func (r *Repository) ListByTenantFiltered(
+	ctx context.Context,
+	tenantID string,
+	limit, offset int,
+	labelFilter map[string]string,
+) ([]Row, int, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -545,19 +566,42 @@ func (r *Repository) ListByTenant(
 		limit = 500
 	}
 
-	const q = selectColumns + `
-		WHERE tenant_id = $1
-		ORDER BY created_at DESC
-		LIMIT $2 OFFSET $3`
-	var rows []Row
-	if err := r.db.SelectContext(ctx, &rows, q, tenantID, limit, offset); err != nil {
-		return nil, 0, fmt.Errorf("ListByTenant: %w", err)
+	var (
+		rows  []Row
+		total int
+	)
+
+	if len(labelFilter) == 0 {
+		const q = selectColumns + `
+			WHERE tenant_id = $1
+			ORDER BY created_at DESC
+			LIMIT $2 OFFSET $3`
+		if err := r.db.SelectContext(ctx, &rows, q, tenantID, limit, offset); err != nil {
+			return nil, 0, fmt.Errorf("ListByTenantFiltered: %w", err)
+		}
+		const countQ = `SELECT COUNT(*) FROM sandbox_instances WHERE tenant_id = $1`
+		if err := r.db.GetContext(ctx, &total, countQ, tenantID); err != nil {
+			return rows, len(rows), fmt.Errorf("ListByTenantFiltered: count: %w", err)
+		}
+		return rows, total, nil
 	}
 
-	const countQ = `SELECT COUNT(*) FROM sandbox_instances WHERE tenant_id = $1`
-	var total int
-	if err := r.db.GetContext(ctx, &total, countQ, tenantID); err != nil {
-		return rows, len(rows), fmt.Errorf("ListByTenant: count: %w", err)
+	// Marshal the label filter to JSON for the @> containment operator.
+	// labels @> '{"key":"val"}'::jsonb means "labels contains all these pairs."
+	filterJSON, err := json.Marshal(labelFilter)
+	if err != nil {
+		return nil, 0, fmt.Errorf("ListByTenantFiltered: marshal label filter: %w", err)
+	}
+	const q = selectColumns + `
+		WHERE tenant_id = $1 AND labels @> $4::jsonb
+		ORDER BY created_at DESC
+		LIMIT $2 OFFSET $3`
+	if err := r.db.SelectContext(ctx, &rows, q, tenantID, limit, offset, filterJSON); err != nil {
+		return nil, 0, fmt.Errorf("ListByTenantFiltered: %w", err)
+	}
+	const countQ = `SELECT COUNT(*) FROM sandbox_instances WHERE tenant_id = $1 AND labels @> $2::jsonb`
+	if err := r.db.GetContext(ctx, &total, countQ, tenantID, filterJSON); err != nil {
+		return rows, len(rows), fmt.Errorf("ListByTenantFiltered: count: %w", err)
 	}
 	return rows, total, nil
 }
@@ -593,6 +637,7 @@ const selectColumns = `
 	       COALESCE(name, '') AS name, COALESCE(image, '') AS image,
 	       agent_id, COALESCE(persistent, false) AS persistent,
 	       COALESCE(config, '{}'::jsonb) AS config,
+	       COALESCE(labels, '{}'::jsonb) AS labels,
 	       created_at, COALESCE(updated_at, created_at) AS updated_at,
 	       short_code
 	FROM sandbox_instances`

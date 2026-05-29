@@ -150,7 +150,7 @@ func runShellSession(params shellOpenParams, ack func(*shellOpenResponse, error)
 
 	// Wait-for-exit channel. The reaper goroutine reports the attach
 	// client's exit code once Wait() returns. Note that the tmux
-	// attach client exiting does NOT mean the session terminated —
+	// attach client exiting does NOT mean the session terminated --
 	// it just means this particular attachment ended (detach,
 	// SIGHUP, or session_kill). The session itself may or may not
 	// still exist; we re-check via sessionExists below.
@@ -176,6 +176,17 @@ func runShellSession(params shellOpenParams, ack func(*shellOpenResponse, error)
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		return shellframe.WriteFrame(w, t, p)
+	}
+
+	// On reattach, replay the last 500 lines of tmux scrollback so
+	// the client's xterm.js sees continuity instead of a blank screen.
+	// Sent before the live pump goroutine starts so scrollback bytes
+	// arrive first. Failures are non-fatal -- a missed scrollback is
+	// cosmetic, not a session-killer.
+	if resolved.Reattached {
+		if scrollback := captureScrollback(resolved.SessionID); len(scrollback) > 0 {
+			_ = writeFrame(shellframe.TypeScrollback, scrollback)
+		}
 	}
 
 	// Pump PTY master → conn as TypeStdout frames. Exits cleanly on
@@ -368,6 +379,33 @@ func pumpInputFrames(r io.Reader, ptmx *os.File, proc *os.Process) error {
 		}
 		_ = proc // referenced for clarity; signal handling happens via the wait goroutine
 	}
+}
+
+// captureScrollback returns the last 500 lines of a tmux session's
+// scrollback history using `tmux capture-pane`. The output is the raw
+// terminal content that was visible in the pane — suitable for replaying
+// directly into xterm.js.
+//
+// Flags:
+//   -p  print to stdout (don't create a new window)
+//   -N  preserve trailing newlines
+//   -J  join wrapped lines (avoids artificial line breaks at pane width)
+//   -S -500  start at 500 lines above the visible screen
+//   -t  target pane/session
+//
+// Returns nil on any error (capture is best-effort; a failed capture
+// just means the user sees a blank terminal on reconnect, not a broken
+// session).
+func captureScrollback(sessionID string) []byte {
+	out, err := tmuxAs(
+		"capture-pane", "-p", "-N", "-J",
+		"-S", "-500",
+		"-t", sessionID,
+	)
+	if err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func nonZeroOrDefault(v, def uint16) uint16 {

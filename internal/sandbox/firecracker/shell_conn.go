@@ -172,6 +172,19 @@ func (c *firecrackerShellConn) readLoop() {
 					Line:      stripControl(f.Payload),
 				})
 			}
+		case shellframe.TypeScrollback:
+			// Write scrollback bytes directly to the pipe as-is. These are
+			// pre-existing terminal history from tmux capture-pane, sent
+			// once by the guest right after the ack on a reattach. The
+			// gateway forwards them verbatim to xterm.js, which re-renders
+			// the last N lines so the user sees continuity across a reconnect.
+			// We do NOT tee into the log buffer — these bytes are replayed
+			// history, not new activity.
+			if len(f.Payload) > 0 {
+				if _, err := c.readPipeW.Write(f.Payload); err != nil {
+					return
+				}
+			}
 		case shellframe.TypeExit:
 			code, _ := shellframe.DecodeExit(f.Payload)
 			c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{

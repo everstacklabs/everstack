@@ -222,6 +222,9 @@ export function CreateSandboxPage({
   const [allowedHosts, setAllowedHosts] = useState<string[]>([])
   const [hostInput, setHostInput] = useState('')
   const [sshEnabled, setSshEnabled] = useState(false)
+  const [labels, setLabels] = useState<Array<{ key: string; value: string }>>([])
+  const [labelKeyInput, setLabelKeyInput] = useState('')
+  const [labelValueInput, setLabelValueInput] = useState('')
 
   // File upload for sandbox
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -370,6 +373,9 @@ export function CreateSandboxPage({
       idleRetentionSeconds: ttlOption?.seconds,
       name: sandboxName.trim() || undefined,
       sshEnabled: sshEnabled || undefined,
+      labels: labels.length > 0
+        ? Object.fromEntries(labels.filter(l => l.key.trim()).map(l => [l.key.trim(), l.value]))
+        : undefined,
     }
     toast.info(`Creating sandbox with ${resolvedImage}...`)
     createMutation.mutate(params, {

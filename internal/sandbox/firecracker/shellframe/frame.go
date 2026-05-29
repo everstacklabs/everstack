@@ -39,6 +39,13 @@ const (
 	// receipt as authoritative and close the conn; the guest closes
 	// immediately after sending.
 	TypeExit Type = 0x04
+	// TypeScrollback is sent guest → host immediately after the
+	// shellOpenResponse ack, but only on reattach. Payload is raw PTY
+	// output from `tmux capture-pane` — the last N lines of terminal
+	// history. The host writes these bytes to xterm.js before switching
+	// to live TypeStdout output so the user sees continuity across a
+	// reconnect rather than a blank terminal.
+	TypeScrollback Type = 0x05
 )
 
 // MaxPayload caps a single frame at 1 MiB. PTY chunks are typically

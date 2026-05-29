@@ -81,6 +81,12 @@ export interface SandboxInstance {
    */
   agentHealthy?: boolean
   /**
+   * Arbitrary key-value metadata. Agent orchestrators tag sandboxes by
+   * run ID, agent ID, repo, PR number, etc. Setting labels via create
+   * replaces the full set. Filterable via ListSandboxInstances.
+   */
+  labels?: Record<string, string>
+  /**
    * Public bitly-style short code (e.g. "xK3p9q2A"). Used as the SSH
    * username and as the preview-URL subdomain on *.evs.run. Stable for
    * the sandbox's lifetime. Empty for legacy rows that predate the
@@ -366,6 +372,8 @@ export interface CreateSandboxParams {
   gitInstallationId?: number
   /** Enable SSH access for this sandbox. */
   sshEnabled?: boolean
+  /** Arbitrary key-value labels for this sandbox. */
+  labels?: Record<string, string>
 }
 
 export interface CreateSandboxResponse {
