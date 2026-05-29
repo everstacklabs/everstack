@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -133,6 +134,51 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.SnapshotID = snapID
 	}
 
+	if msg.GetNetworkBlockAll() {
+		cfg.NetworkBlockAll = true
+		cfg.NetworkAllowCIDRs = msg.GetNetworkAllowCidrs()
+	}
+
+	// Tailscale VPN: inject auth key as env var for sandbox-agent.
+	if tsKey := msg.GetTailscaleAuthKey(); tsKey != "" {
+		if cfg.EnvVars == nil {
+			cfg.EnvVars = make(map[string]string)
+		}
+		cfg.EnvVars["SANDBOX_TAILSCALE_AUTH_KEY"] = tsKey
+		cfg.TailscaleAuthKey = tsKey
+	}
+
+	// Storage mounts: serialize to JSON and inject as env var.
+	if protoMounts := msg.GetMounts(); len(protoMounts) > 0 {
+		mounts := make([]sandbox.StorageMountConfig, 0, len(protoMounts))
+		for _, m := range protoMounts {
+			mounts = append(mounts, sandbox.StorageMountConfig{
+				Type:      m.GetType(),
+				Bucket:    m.GetBucket(),
+				MountPath: m.GetMountPath(),
+				Endpoint:  m.GetEndpoint(),
+				SubPath:   m.GetSubpath(),
+				ReadOnly:  m.GetReadOnly(),
+			})
+		}
+		if mountJSON, merr := json.Marshal(mounts); merr == nil {
+			if cfg.EnvVars == nil {
+				cfg.EnvVars = make(map[string]string)
+			}
+			cfg.EnvVars["SANDBOX_MOUNTS_JSON"] = string(mountJSON)
+			cfg.StorageMounts = mounts
+		}
+	}
+
+	// Computer Use: inject env var so sandbox-agent starts Xvfb + XFCE4.
+	if msg.GetComputerUse() {
+		if cfg.EnvVars == nil {
+			cfg.EnvVars = make(map[string]string)
+		}
+		cfg.EnvVars["SANDBOX_COMPUTER_USE"] = "1"
+		cfg.ComputerUse = true
+	}
+
 	s.injectPortExposureDomain(&cfg)
 
 	// Async reconciler path: when the lifecycle repo is wired, write a
@@ -230,6 +276,20 @@ func (s *Server) createSandboxAsync(
 	// the reconciler reads back identical JSON. Image lives separately
 	// in the config so the reconciler step's unmarshalConfig can pick
 	// it up.
+	// Inject network policy env vars so the sandbox-agent can apply
+	// nftables/iptables rules at boot. We merge into EnvVars rather than
+	// replacing it so any caller-supplied env vars are preserved.
+	envVars := cfg.EnvVars
+	if cfg.NetworkBlockAll {
+		if envVars == nil {
+			envVars = make(map[string]string)
+		}
+		envVars["SANDBOX_NETWORK_BLOCK_ALL"] = "1"
+		if len(cfg.NetworkAllowCIDRs) > 0 {
+			envVars["SANDBOX_NETWORK_ALLOW_CIDRS"] = strings.Join(cfg.NetworkAllowCIDRs, ",")
+		}
+	}
+
 	instCfg := sandbox.InstanceConfig{
 		Image:                cfg.Image,
 		CPULimit:             cfg.CPULimit,
@@ -238,7 +298,7 @@ func (s *Server) createSandboxAsync(
 		TimeoutSeconds:       cfg.TimeoutSeconds,
 		NetworkMode:          sandbox.NetworkMode(cfg.NetworkMode),
 		AllowedHosts:         cfg.AllowedHosts,
-		EnvVars:              cfg.EnvVars,
+		EnvVars:              envVars,
 		WorkDir:              "/trooper",
 		TenantID:             tenantID,
 		SessionID:            sessionID,

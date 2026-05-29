@@ -93,6 +93,7 @@ import (
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
 	sandboxlcwebhooks "github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
+	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
@@ -638,6 +639,57 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
 	var lcWebhookListHandler, lcWebhookCreateHandler, lcWebhookDeleteHandler, lcWebhookDeliveriesHandler, lcWebhookTestHandler http.Handler
+	var imageBuildHandler http.Handler
+	// Image build endpoint (POR-86)
+	router.HandleFunc("/v1/images/build", func(w http.ResponseWriter, r *http.Request) {
+		if h := imageBuildHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	// OTLP export config (POR-90)
+	var otlpGetHandler, otlpUpsertHandler, otlpTestHandler http.Handler
+	router.HandleFunc("/v1/settings/otlp", func(w http.ResponseWriter, r *http.Request) {
+		if h := otlpGetHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/settings/otlp", func(w http.ResponseWriter, r *http.Request) {
+		if h := otlpUpsertHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("PUT")
+	router.HandleFunc("/v1/settings/otlp/test", func(w http.ResponseWriter, r *http.Request) {
+		if h := otlpTestHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	// Computer Use (POR-91-94) and LSP (POR-84, POR-85) handlers.
+	// Registered inside the agents server block below (need agentsServer).
+	var computerUseHandler, computerUseInfoHandler http.Handler
+	// MCP setup endpoint (POR-95): GET /v1/mcp/config?client=claude
+	var mcpConfigHandler http.Handler
+	router.HandleFunc("/v1/mcp/config", func(w http.ResponseWriter, r *http.Request) {
+		if h := mcpConfigHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	// Volume handlers (POR-77)
+	var volumeListHandler, volumeCreateHandler, volumeDeleteHandler http.Handler
+	router.HandleFunc("/v1/volumes", func(w http.ResponseWriter, r *http.Request) {
+		if h := volumeListHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/volumes", func(w http.ResponseWriter, r *http.Request) {
+		if h := volumeCreateHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/volumes/{volume_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := volumeDeleteHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -647,8 +699,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxInterruptCodeHandler http.Handler
 	var sandboxFileInfoHandler, sandboxDeleteFilesHandler, sandboxFilePermissionsHandler, sandboxMoveFilesHandler http.Handler
 	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
+	var sandboxContentSearchHandler, sandboxGlobalReplaceHandler, sandboxBulkUploadHandler http.Handler
 	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
-	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
+	var sandboxMetricsHandler, sandboxMetricsHistoryHandler, sandboxMetricsBatchHandler, sandboxRenewExpirationHandler http.Handler
 	var browserStreamHandler, browserStreamByIDHandler http.Handler
 	var userInputHandler, stopTurnHandler, agentCapabilitiesHandler http.Handler
 	var deployInvokeHandler, deployStreamHandler http.Handler
@@ -657,6 +710,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
 	})
+	// Computer Use routes (POR-91-94) -- registered after sandboxNotReady is declared.
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/computer", func(w http.ResponseWriter, r *http.Request) {
+		if h := computerUseInfoHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/computer/{op:.*}", func(w http.ResponseWriter, r *http.Request) {
+		if h := computerUseHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET", "POST", "DELETE")
 	router.HandleFunc("/v1/sandbox/{session_id}/shell", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxShellHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -768,6 +834,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Sandbox SSH info — registered directly on the gorilla mux to bypass
 	// API key validation middleware (CLI requests don't have same-origin headers).
+	// Dynamic resize (POR-83)
+	var sandboxResizeHandler http.Handler
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxResizeHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("PATCH")
+
 	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/ssh-info", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxSSHInfoHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -966,6 +1042,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
+	// LSP endpoints (POR-84 Python, POR-85 TypeScript)
+	var sandboxLSPHandler, sandboxLSPInfoHandler http.Handler
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/lsp", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxLSPInfoHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/lsp/{lang}/{op}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxLSPHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET", "POST")
+
 	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/search", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxSearchFilesExecdHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -973,6 +1064,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
+	// Content search (grep inside files), global replace, and bulk upload (POR-79)
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/content-search", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxContentSearchHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/global-replace", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxGlobalReplaceHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/bulk-upload", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxBulkUploadHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
 	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/replace", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxReplaceFileHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1013,6 +1126,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/metrics/history", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxMetricsHistoryHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/metrics/batch", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxMetricsBatchHandler; h != nil {
+			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
 	router.HandleFunc("/v1/sandbox/{sandbox_id}/renew-expiration", func(w http.ResponseWriter, r *http.Request) {
@@ -1764,9 +1887,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFilesHandler = http.HandlerFunc(agentsServer.HandleSandboxFilesHTTP)
 		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
+		sandboxResizeHandler = http.HandlerFunc(agentsServer.HandleResizeSandbox)
+		computerUseHandler = http.HandlerFunc(agentsServer.HandleComputerUse)
+		computerUseInfoHandler = http.HandlerFunc(agentsServer.HandleComputerUseInfo)
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
+		imageBuildHandler = http.HandlerFunc(agentsServer.HandleBuildImage)
+		otlpGetHandler = http.HandlerFunc(agentsServer.HandleGetOTLPConfig)
+		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)
+		otlpTestHandler = http.HandlerFunc(agentsServer.HandleTestOTLPConfig)
+		mcpConfigHandler = http.HandlerFunc(agentsServer.HandleMCPConfig)
+		volumeListHandler = http.HandlerFunc(agentsServer.HandleListVolumes)
+		volumeCreateHandler = http.HandlerFunc(agentsServer.HandleCreateVolume)
+		volumeDeleteHandler = http.HandlerFunc(agentsServer.HandleDeleteVolume)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
 		// Lifecycle webhooks (POR-78)
@@ -1808,6 +1942,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFilePermissionsHandler = http.HandlerFunc(agentsServer.HandleFilePermissions)
 		sandboxMoveFilesHandler = http.HandlerFunc(agentsServer.HandleMoveFiles)
 		sandboxSearchFilesExecdHandler = http.HandlerFunc(agentsServer.HandleSearchFilesExecd)
+		sandboxContentSearchHandler = http.HandlerFunc(agentsServer.HandleContentSearch)
+		sandboxGlobalReplaceHandler = http.HandlerFunc(agentsServer.HandleGlobalReplace)
+		sandboxBulkUploadHandler = http.HandlerFunc(agentsServer.HandleBulkUpload)
+		sandboxLSPHandler = http.HandlerFunc(agentsServer.HandleSandboxLSP)
+		sandboxLSPInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxLSPInfo)
 		sandboxReplaceFileHandler = http.HandlerFunc(agentsServer.HandleReplaceFileContent)
 		sandboxUploadFileHandler = http.HandlerFunc(agentsServer.HandleUploadFile)
 		sandboxDownloadFileHandler = http.HandlerFunc(agentsServer.HandleDownloadFile)
@@ -1815,6 +1954,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxDeleteDirsHandler = http.HandlerFunc(agentsServer.HandleDeleteDirectories)
 		sandboxMetricsHandler = http.HandlerFunc(agentsServer.HandleSandboxMetrics)
 		sandboxRenewExpirationHandler = http.HandlerFunc(agentsServer.HandleRenewExpiration)
+
+		// Metrics history (POR-81)
+		if agentsDB != nil {
+			mRepo := sandboxmetrics.NewRepository(agentsDB)
+			agentsServer.SetMetricsRepository(mRepo)
+			sandboxMetricsHistoryHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsHistory)
+			sandboxMetricsBatchHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsBatch)
+			// Start background collector.
+			mCollector := sandboxmetrics.NewCollector(agentsDB, sandboxMgr)
+			go mCollector.Run(ctx)
+			logger.Info("sandbox_metrics_collector: started")
+		}
 
 		// Configure max ports per sandbox
 		if sandboxCfg != nil && sandboxCfg.PortExposure.MaxPortsPerSandbox > 0 {

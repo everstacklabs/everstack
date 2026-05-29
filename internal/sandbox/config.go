@@ -86,6 +86,15 @@ type SandboxConfig struct {
 	// the sandbox. K8s: additional container in the pod. Docker: linked container.
 	BrowserSidecar *BrowserSidecarConfig `json:"browser_sidecar,omitempty"`
 
+	// TailscaleAuthKey, when set, causes the sandbox-agent to join the
+	// customer's Tailnet at boot via `tailscale up --authkey`. The sandbox
+	// appears as a device with a Tailscale IP. Use an ephemeral key so the
+	// device auto-expires when the sandbox is destroyed.
+	TailscaleAuthKey string `json:"tailscale_auth_key,omitempty"`
+	// StorageMounts lists external storage (S3, R2, GCS, Azure) to FUSE-mount at boot.
+	// Injected as SANDBOX_MOUNTS_JSON env var for the sandbox-agent.
+	StorageMounts []StorageMountConfig `json:"storage_mounts,omitempty"`
+
 	// Labels are arbitrary key-value metadata set at sandbox creation time.
 	// Used by agent orchestrators to tag sandboxes by run ID, agent ID, repo,
 	// PR number, etc. Filterable via ListSandboxInstances label_filter.
@@ -100,6 +109,26 @@ type SandboxConfig struct {
 	// AutoDeleteAfterDays: days after which a stopped or archived sandbox is
 	// deleted. -1 = never (default). 0 = delete immediately on stop.
 	AutoDeleteAfterDays int `json:"auto_delete_after_days,omitempty"`
+	// NetworkBlockAll blocks all outbound egress from the sandbox.
+	// Always-allowed: loopback, link-local, DNS, fcagent TAP range.
+	// Applied by the sandbox-agent at boot via nftables/iptables.
+	NetworkBlockAll bool `json:"network_block_all,omitempty"`
+	// NetworkAllowCIDRs lists CIDR blocks to permit when NetworkBlockAll is true.
+	// Max 10 entries. Injected as SANDBOX_NETWORK_ALLOW_CIDRS env var.
+	NetworkAllowCIDRs []string `json:"network_allow_cidrs,omitempty"`
+	// ComputerUse enables Xvfb + XFCE4 desktop at sandbox boot.
+	// Injected as SANDBOX_COMPUTER_USE=1 env var for sandbox-agent.
+	ComputerUse bool `json:"computer_use,omitempty"`
+}
+
+// StorageMountConfig describes an external storage bucket to FUSE-mount inside a sandbox.
+type StorageMountConfig struct {
+	Type      string `json:"type"`       // "s3" | "r2" | "gcs" | "azure"
+	Bucket    string `json:"bucket"`     // bucket/container name
+	MountPath string `json:"mount_path"` // absolute path inside sandbox
+	Endpoint  string `json:"endpoint,omitempty"` // custom S3-compatible endpoint
+	SubPath   string `json:"subpath,omitempty"`  // subpath within bucket
+	ReadOnly  bool   `json:"read_only,omitempty"`
 }
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).

@@ -26,6 +26,7 @@ import (
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
+	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
@@ -81,6 +82,9 @@ type Server struct {
 
 	// lcWebhookRepo manages customer-facing outgoing lifecycle webhook endpoints (may be nil).
 	lcWebhookRepo *lcwebhooks.Repository
+
+	// metricsRepo stores time-series sandbox resource metrics (may be nil).
+	metricsRepo *sandboxmetrics.Repository
 
 	// GitHub App integration (may be nil if not configured)
 	githubApp   *ghpkg.App
@@ -360,6 +364,11 @@ func (s *Server) EventBus() *sandboxlc.EventBus {
 // SetSnapshotRepository wires the named snapshot repository.
 func (s *Server) SetSnapshotRepository(repo *snapshots.Repository) {
 	s.snapshotRepo = repo
+}
+
+// SetMetricsRepository wires the sandbox metrics history repository.
+func (s *Server) SetMetricsRepository(repo *sandboxmetrics.Repository) {
+	s.metricsRepo = repo
 }
 
 // SetScoreRecorder wires the ClickHouse score recorder for auto-scoring.

@@ -762,6 +762,13 @@ message CreateSandboxRequest {
   // Takes precedence over the image field. Renumbered 13->15 to avoid collision
   // with the auto-lifecycle fields above.
   string snapshot_id = 15;
+  // network_block_all blocks all outbound egress when true.
+  // Always-allowed: loopback, link-local, DNS, fcagent TAP range.
+  // Overrides network_mode. Default: false. Renumbered 13->16 to avoid collision.
+  bool network_block_all = 16;
+  // network_allow_cidrs lists CIDR blocks to permit when network_block_all is true.
+  // Max 10 entries. Example: ["10.0.0.0/8", "192.168.1.5/32"]. Renumbered 14->17.
+  repeated string network_allow_cidrs = 17;
 
   // Git import fields (Phase 2)
   string git_repo_url = 20;
@@ -770,6 +777,34 @@ message CreateSandboxRequest {
 
   // SSH toggle (Phase 4)
   bool ssh_enabled = 30;
+
+  // Tailscale VPN: join the customer's Tailnet at boot (POR-87).
+  // Pass a Tailscale auth key (ephemeral recommended); the sandbox
+  // appears as a device on the Tailnet with its own IP.
+  string tailscale_auth_key = 31;
+  // External storage mounts (POR-88, POR-89).
+  // Each mount is FUSE-mounted at boot by the sandbox-agent.
+  repeated StorageMount mounts = 32;
+  // Computer Use: enable Xvfb + XFCE4 desktop at boot (POR-91).
+  // When true, SANDBOX_COMPUTER_USE=1 is injected and the /computer/*
+  // endpoints (screenshot, mouse/keyboard, screen recording) become available.
+  bool computer_use = 33;
+}
+
+// StorageMount configures a FUSE-based external storage mount inside a sandbox.
+message StorageMount {
+  // Type: "s3" | "r2" | "gcs" | "azure"
+  string type = 1;
+  // Bucket (S3/R2/GCS) or container (Azure) name.
+  string bucket = 2;
+  // Absolute path inside the sandbox where the storage is mounted.
+  string mount_path = 3;
+  // Optional endpoint override (for R2, MinIO, or custom S3-compatible).
+  string endpoint = 4;
+  // Subpath within the bucket to expose (optional, for isolation).
+  string subpath = 5;
+  // Mount as read-only (default: false).
+  bool read_only = 6;
 }
 
 message CreateSandboxResponse {

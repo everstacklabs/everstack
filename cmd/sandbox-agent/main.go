@@ -105,6 +105,20 @@ func main() {
 
 	fmt.Fprintf(os.Stderr, "sandbox-agent: listening on port %d\n", listenPort)
 
+	// Apply egress network policy (SANDBOX_NETWORK_BLOCK_ALL + SANDBOX_NETWORK_ALLOW_CIDRS).
+	// Runs synchronously before any user traffic can flow so the policy is active from t=0.
+	// Best-effort: failures are logged and the agent continues normally.
+	applyNetworkPolicy()
+
+	// Join customer Tailnet if SANDBOX_TAILSCALE_AUTH_KEY is set.
+	applyTailscaleVPN()
+
+	// Mount external storage (S3, R2, GCS, Azure) from SANDBOX_MOUNTS_JSON.
+	applyStorageMounts()
+
+	// Start Computer Use (Xvfb + XFCE4) if SANDBOX_COMPUTER_USE=1.
+	startComputerUse()
+
 	// Pre-warm tmux + bash so the user's first shell_open lands on a
 	// hot daemon with already-paged-in profile scripts. Fire-and-
 	// forget; failures degrade to "first shell pays the cold cost

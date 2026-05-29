@@ -932,6 +932,258 @@ func (s *Server) HandleDeleteDirectories(w http.ResponseWriter, r *http.Request)
 }
 
 // -------------------------------------------------------------------
+// Bulk & Content Operations (POR-79)
+// -------------------------------------------------------------------
+
+// HandleContentSearch searches file contents inside a sandbox using ripgrep
+// (rg) if available, falling back to grep -rn. Returns structured results
+// with file path, line number, and matched text.
+//
+// GET /v1/sandbox/{sandbox_id}/files/content-search?pattern=foo&path=/repo&recursive=true
+func (s *Server) HandleContentSearch(w http.ResponseWriter, r *http.Request) {
+	if s.sandboxMgr == nil {
+		sandboxNotEnabled(w)
+		return
+	}
+	sandboxID := mux.Vars(r)["sandbox_id"]
+	_, sessionID, err := s.resolveSandbox(sandboxID)
+	if err != nil {
+		sandboxJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	pattern := r.URL.Query().Get("pattern")
+	if pattern == "" {
+		sandboxJSONError(w, http.StatusBadRequest, "pattern parameter is required")
+		return
+	}
+	searchPath := r.URL.Query().Get("path")
+	if searchPath == "" {
+		searchPath = "."
+	}
+
+	// Try ripgrep (rg) first for speed; fall back to grep if rg is absent.
+	// --json output is machine-parseable; we translate it to our own schema.
+	// Limit to 500 matches to keep response size bounded.
+	rgCmd := fmt.Sprintf(
+		`if command -v rg >/dev/null 2>&1; then `+
+			`rg --json -n -m 500 %q %q 2>/dev/null | head -c 8388608; `+
+			`else grep -rn --include="*" -m 500 %q %q 2>/dev/null | head -c 8388608; fi`,
+		pattern, searchPath, pattern, searchPath,
+	)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	result, err := s.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
+		Command: []string{"/bin/sh", "-c", rgCmd},
+		Timeout: 25,
+	})
+	if err != nil {
+		sandboxJSONError(w, http.StatusInternalServerError, "search failed: "+err.Error())
+		return
+	}
+
+	// Parse the output into a structured response.
+	// rg --json produces one JSON object per line; grep produces "path:line:text".
+	var matches []map[string]interface{}
+	lines := strings.Split(strings.TrimSpace(result.Stdout), "\n")
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		// Try rg JSON format first.
+		var rgMsg map[string]interface{}
+		if json.Unmarshal([]byte(line), &rgMsg) == nil {
+			if rgMsg["type"] == "match" {
+				if data, ok := rgMsg["data"].(map[string]interface{}); ok {
+					path := ""
+					if p, ok := data["path"].(map[string]interface{}); ok {
+						path, _ = p["text"].(string)
+					}
+					lineNum := 0
+					if ln, ok := data["line_number"].(float64); ok {
+						lineNum = int(ln)
+					}
+					matchText := ""
+					if lt, ok := data["lines"].(map[string]interface{}); ok {
+						matchText, _ = lt["text"].(string)
+					}
+					matches = append(matches, map[string]interface{}{
+						"path": path, "line": lineNum,
+						"match_text": strings.TrimRight(matchText, "\n"),
+					})
+				}
+			}
+			continue
+		}
+		// Fallback: parse grep output (path:line:text).
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) == 3 {
+			lineNum, _ := strconv.Atoi(parts[1])
+			matches = append(matches, map[string]interface{}{
+				"path": parts[0], "line": lineNum,
+				"match_text": strings.TrimRight(parts[2], "\n"),
+			})
+		}
+	}
+	if matches == nil {
+		matches = []map[string]interface{}{}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"matches": matches,
+		"total":   len(matches),
+		"pattern": pattern,
+		"path":    searchPath,
+	})
+}
+
+// HandleGlobalReplace performs a find-and-replace across files inside a sandbox.
+// Supports dry_run mode (returns a preview without making changes).
+//
+// POST /v1/sandbox/{sandbox_id}/files/global-replace
+// Body: { "path": "/repo", "pattern": "foo", "replacement": "bar", "recursive": true, "dry_run": false }
+func (s *Server) HandleGlobalReplace(w http.ResponseWriter, r *http.Request) {
+	if s.sandboxMgr == nil {
+		sandboxNotEnabled(w)
+		return
+	}
+	sandboxID := mux.Vars(r)["sandbox_id"]
+	_, sessionID, err := s.resolveSandbox(sandboxID)
+	if err != nil {
+		sandboxJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	var body struct {
+		Path        string `json:"path"`
+		Pattern     string `json:"pattern"`
+		Replacement string `json:"replacement"`
+		Recursive   bool   `json:"recursive"`
+		DryRun      bool   `json:"dry_run"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sandboxJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if body.Pattern == "" {
+		sandboxJSONError(w, http.StatusBadRequest, "pattern is required")
+		return
+	}
+	searchPath := body.Path
+	if searchPath == "" {
+		searchPath = "."
+	}
+
+	var cmd string
+	if body.DryRun {
+		// Preview: show what would change without modifying files.
+		cmd = fmt.Sprintf(
+			`grep -rn %q %q 2>/dev/null | head -200`,
+			body.Pattern, searchPath,
+		)
+	} else {
+		// Apply: use perl for safe in-place regex replacement (works on Linux without GNU sed extensions).
+		cmd = fmt.Sprintf(
+			`find %q -type f | xargs -r perl -pi -e 's/%s/%s/g' 2>/dev/null && echo "done"`,
+			searchPath, body.Pattern, body.Replacement,
+		)
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	result, err := s.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
+		Command: []string{"/bin/sh", "-c", cmd},
+		Timeout: 55,
+	})
+	if err != nil {
+		sandboxJSONError(w, http.StatusInternalServerError, "replace failed: "+err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"dry_run":     body.DryRun,
+		"pattern":     body.Pattern,
+		"replacement": body.Replacement,
+		"path":        searchPath,
+		"output":      strings.TrimSpace(result.Stdout),
+		"exit_code":   result.ExitCode,
+	})
+}
+
+// HandleBulkUpload uploads multiple files to a sandbox in one call.
+// POST /v1/sandbox/{sandbox_id}/files/bulk-upload (multipart form)
+// Each file field maps to a path. The path can be specified in a "path:{filename}" form field.
+func (s *Server) HandleBulkUpload(w http.ResponseWriter, r *http.Request) {
+	if s.sandboxMgr == nil {
+		sandboxNotEnabled(w)
+		return
+	}
+	sandboxID := mux.Vars(r)["sandbox_id"]
+	_, sessionID, err := s.resolveSandbox(sandboxID)
+	if err != nil {
+		sandboxJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	if err := r.ParseMultipartForm(256 << 20); err != nil { // 256 MB max total
+		sandboxJSONError(w, http.StatusBadRequest, "failed to parse multipart form: "+err.Error())
+		return
+	}
+
+	baseDir := r.FormValue("base_dir")
+	if baseDir == "" {
+		baseDir = "/repo"
+	}
+
+	var uploaded []string
+	var failed []map[string]string
+
+	for fieldName, fileHeaders := range r.MultipartForm.File {
+		for _, fh := range fileHeaders {
+			destPath := r.FormValue("path_" + fieldName)
+			if destPath == "" {
+				destPath = baseDir + "/" + fh.Filename
+			}
+
+			f, err := fh.Open()
+			if err != nil {
+				failed = append(failed, map[string]string{"file": fh.Filename, "error": err.Error()})
+				continue
+			}
+			content, err := io.ReadAll(f)
+			f.Close()
+			if err != nil {
+				failed = append(failed, map[string]string{"file": fh.Filename, "error": err.Error()})
+				continue
+			}
+
+			if err := s.sandboxMgr.WriteFile(r.Context(), sessionID, destPath, content); err != nil {
+				failed = append(failed, map[string]string{"file": fh.Filename, "path": destPath, "error": err.Error()})
+				continue
+			}
+			uploaded = append(uploaded, destPath)
+		}
+	}
+
+	if uploaded == nil {
+		uploaded = []string{}
+	}
+	if failed == nil {
+		failed = []map[string]string{}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"uploaded": uploaded,
+		"failed":   failed,
+		"total":    len(uploaded) + len(failed),
+	})
+}
+
+// -------------------------------------------------------------------
 // Metrics
 // -------------------------------------------------------------------
 
@@ -1003,6 +1255,63 @@ func (s *Server) HandleSandboxMetricsStream(w http.ResponseWriter, r *http.Reque
 			flusher.Flush()
 		}
 	}
+}
+
+// HandleSandboxMetricsHistory returns stored time-series metric snapshots.
+// GET /v1/sandbox/{sandbox_id}/metrics/history?limit=120
+func (s *Server) HandleSandboxMetricsHistory(w http.ResponseWriter, r *http.Request) {
+	if s.metricsRepo == nil {
+		sandboxJSONError(w, http.StatusServiceUnavailable, "metrics history not configured")
+		return
+	}
+	sandboxID := mux.Vars(r)["sandbox_id"]
+	if _, _, err := s.resolveSandbox(sandboxID); err != nil {
+		sandboxJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	limit := 120
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	snaps, err := s.metricsRepo.History(r.Context(), sandboxID, limit)
+	if err != nil {
+		sandboxJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"snapshots": snaps, "total": len(snaps)})
+}
+
+// HandleSandboxMetricsBatch returns the latest metrics snapshot for multiple sandboxes.
+// GET /v1/sandbox/metrics/batch?ids=id1,id2,id3
+func (s *Server) HandleSandboxMetricsBatch(w http.ResponseWriter, r *http.Request) {
+	if s.metricsRepo == nil {
+		sandboxJSONError(w, http.StatusServiceUnavailable, "metrics history not configured")
+		return
+	}
+	rawIDs := r.URL.Query().Get("ids")
+	if rawIDs == "" {
+		sandboxJSONError(w, http.StatusBadRequest, "ids parameter is required")
+		return
+	}
+	ids := strings.Split(rawIDs, ",")
+	if len(ids) > 50 {
+		ids = ids[:50] // cap to avoid overloading the query
+	}
+	snaps, err := s.metricsRepo.LatestBatch(r.Context(), ids)
+	if err != nil {
+		sandboxJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Index by sandbox_id for easy client-side lookup.
+	byID := make(map[string]interface{}, len(snaps))
+	for _, s := range snaps {
+		byID[s.SandboxID] = s
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"metrics": byID})
 }
 
 // -------------------------------------------------------------------
