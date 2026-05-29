@@ -2,10 +2,13 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 
 	"connectrpc.com/connect"
+	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
@@ -146,6 +149,45 @@ func (s *Server) TerminateSandbox(ctx context.Context, req *connect.Request[agen
 		Success: true,
 		Message: "Sandbox terminated",
 	}), nil
+}
+
+// HandleRestoreFromArchive restores an archived sandbox back to running.
+// Uses the same SetDesiredState('running') path as ReviveSandbox --
+// the reconciler handles archived→reviving→running transitions.
+//
+// POST /v1/sandbox/instances/{sandbox_id}/restore
+func (s *Server) HandleRestoreFromArchive(w http.ResponseWriter, r *http.Request) {
+	if s.lifecycleRepo == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "reconciler not enabled")
+		return
+	}
+	sandboxID := mux.Vars(r)["sandbox_id"]
+	if sandboxID == "" {
+		writeJSONError(w, http.StatusBadRequest, "sandbox_id is required")
+		return
+	}
+
+	ctx := r.Context()
+	if err := s.lifecycleRepo.SetDesiredState(ctx, sandboxID, sandboxlc.DesireRunning); err != nil {
+		if errors.Is(err, sandboxlc.ErrNotFound) {
+			writeJSONError(w, http.StatusNotFound, "sandbox not found")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "restore failed: "+err.Error())
+		return
+	}
+	row, err := s.lifecycleRepo.GetByID(ctx, sandboxID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"id":              row.ID,
+		"lifecycle_state": row.LifecycleState,
+		"status":          row.Status,
+		"message":         "Restore requested; reconciler will converge archived→reviving→running",
+	})
 }
 
 func mapLifecycleError(err error) error {

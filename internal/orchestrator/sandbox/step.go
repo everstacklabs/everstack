@@ -31,16 +31,19 @@ const (
 	StateStopping    = "stopping"
 	StateSleeping    = "sleeping"
 	StateReviving    = "reviving"
+	StateArchiving   = "archiving"   // sleeping → archiving: state-only transition (VM already gone)
+	StateArchived    = "archived"    // parked: no VM, workspace snapshot preserved
 	StateTerminating = "terminating"
 	StateTerminated  = "terminated"
 	StateFailed      = "failed"
 )
 
-// Desired states. Only three: what the user wants the system to
+// Desired states. Only four: what the user wants the system to
 // converge to. Reconciler diffs current vs desired.
 const (
 	DesireRunning    = "running"
 	DesireSleeping   = "sleeping"
+	DesireArchived   = "archived"   // ArchiveChecker sets this on eligible sleeping rows
 	DesireTerminated = "terminated"
 )
 
@@ -119,7 +122,7 @@ func AgentLifecycleFor(sandboxState string) string {
 		// flips to 'running' when a turn starts. The SQL guard
 		// prevents the reconciler from demoting an active turn.
 		return AgentStateIdle
-	case StateStopping, StateSleeping:
+	case StateStopping, StateSleeping, StateArchiving, StateArchived:
 		return AgentStateSleeping
 	case StateReviving:
 		return AgentStateWaking
@@ -234,6 +237,16 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 			next.Status = StateReviving
 			next.ReconcileAfter = time.Now()
 			return next, nil
+		case DesireArchived:
+			// Archive transition: the VM is already gone (stopped in
+			// StateStopping). Archiving is purely a state label change
+			// that records when the row was archived and blocks it from
+			// waking on idle-revive. No backend call needed.
+			next := row
+			next.LifecycleState = StateArchiving
+			next.Status = StateArchiving
+			next.ReconcileAfter = time.Now() // claim immediately on next tick
+			return next, nil
 		case DesireTerminated:
 			next := row
 			next.LifecycleState = StateTerminating
@@ -242,6 +255,38 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 			return next, nil
 		default:
 			return parkRow(row, 24*time.Hour), nil
+		}
+
+	case StateArchiving:
+		// Archiving completes immediately -- it's a state-label promotion
+		// from sleeping with no backend side effects (VM was already
+		// destroyed when the row entered sleeping). Park the archived row
+		// far in the future; only DesireRunning or DesireTerminated
+		// transitions will wake it.
+		next := row
+		next.LifecycleState = StateArchived
+		next.Status = StateArchived
+		next.ReconcileAfter = parkUntil(30 * 24 * time.Hour)
+		return next, nil
+
+	case StateArchived:
+		switch row.DesiredState {
+		case DesireRunning:
+			// Restore: transition to reviving. The backend's Create path
+			// will restore from workspace_snapshot_ref if present.
+			next := row
+			next.LifecycleState = StateReviving
+			next.Status = StateReviving
+			next.ReconcileAfter = time.Now()
+			return next, nil
+		case DesireTerminated:
+			next := row
+			next.LifecycleState = StateTerminating
+			next.Status = StateTerminating
+			next.ReconcileAfter = time.Now()
+			return next, nil
+		default:
+			return parkRow(row, 30*24*time.Hour), nil
 		}
 
 	case StateReviving:

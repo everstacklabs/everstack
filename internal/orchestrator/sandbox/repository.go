@@ -51,9 +51,13 @@ type Row struct {
 	Persistent        bool           `db:"persistent"`
 	Config            []byte         `db:"config"` // serialized SandboxConfig JSON
 	Labels            []byte         `db:"labels"` // arbitrary k/v metadata, serialized as JSON object
-	CreatedAt         time.Time      `db:"created_at"`
-	UpdatedAt         time.Time      `db:"updated_at"`
-	ShortCode         sql.NullString `db:"short_code"`
+	// Auto-lifecycle fields (POR-72): auto-archive and auto-delete thresholds.
+	AutoArchiveAfterDays int          `db:"auto_archive_after_days"` // days before sleeping→archived; 0=disabled
+	AutoDeleteAfterDays  int          `db:"auto_delete_after_days"`  // days before →terminated; -1=never
+	ArchivedAt           sql.NullTime `db:"archived_at"`
+	CreatedAt            time.Time    `db:"created_at"`
+	UpdatedAt            time.Time    `db:"updated_at"`
+	ShortCode            sql.NullString `db:"short_code"`
 }
 
 // Repository is the only file in the new system that touches SQL.
@@ -90,11 +94,13 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 		INSERT INTO sandbox_instances (
 			id, session_id, tenant_id, backend, image, status, config,
 			lifecycle_state, desired_state, name, created_at, updated_at,
-			reconcile_after, reconcile_attempts, persistent, short_code, labels
+			reconcile_after, reconcile_attempts, persistent, short_code, labels,
+			auto_archive_after_days, auto_delete_after_days
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7,
 			$8, $9, $10, NOW(), NOW(),
-			NOW(), 0, $11, $12, $13
+			NOW(), 0, $11, $12, $13,
+			$14, $15
 		)
 		ON CONFLICT (id) DO NOTHING
 		RETURNING id`
@@ -122,6 +128,7 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 			row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
 			row.Status, row.Config, row.LifecycleState, row.DesiredState,
 			row.Name, row.Persistent, row.ShortCode, row.Labels,
+			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
 		).Scan(&insertedID)
 		if !isShortCodeCollision(err) {
 			break
@@ -368,6 +375,7 @@ func (r *Repository) ApplyTransition(ctx context.Context, tx *sqlx.Tx, next Row)
 		    reconcile_attempts  = 0,
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
+		    archived_at         = CASE WHEN $2 = 'archived' THEN NOW() ELSE archived_at END,
 		    updated_at          = NOW()
 		WHERE id = $1`
 	if _, err := tx.ExecContext(ctx, q,
@@ -514,15 +522,17 @@ func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) er
 		UPDATE sandbox_instances
 		SET desired_state = $2,
 		    lifecycle_state = CASE
-		        WHEN $2 = 'sleeping'   AND lifecycle_state = 'running'  THEN 'stopping'
-		        WHEN $2 = 'running'    AND lifecycle_state = 'sleeping' THEN 'reviving'
-		        WHEN $2 = 'terminated' AND lifecycle_state IN ('running', 'sleeping') THEN 'terminating'
+		        WHEN $2 = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
+		        WHEN $2 = 'archived'   AND lifecycle_state = 'sleeping'          THEN 'archiving'
+		        WHEN $2 = 'running'    AND lifecycle_state IN ('sleeping','archived') THEN 'reviving'
+		        WHEN $2 = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'archived') THEN 'terminating'
 		        ELSE lifecycle_state
 		    END,
 		    status = CASE
-		        WHEN $2 = 'sleeping'   AND lifecycle_state = 'running'  THEN 'stopping'
-		        WHEN $2 = 'running'    AND lifecycle_state = 'sleeping' THEN 'reviving'
-		        WHEN $2 = 'terminated' AND lifecycle_state IN ('running', 'sleeping') THEN 'terminating'
+		        WHEN $2 = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
+		        WHEN $2 = 'archived'   AND lifecycle_state = 'sleeping'          THEN 'archiving'
+		        WHEN $2 = 'running'    AND lifecycle_state IN ('sleeping','archived') THEN 'reviving'
+		        WHEN $2 = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'archived') THEN 'terminating'
 		        ELSE status
 		    END,
 		    reconcile_after = NOW(),
@@ -638,6 +648,9 @@ const selectColumns = `
 	       agent_id, COALESCE(persistent, false) AS persistent,
 	       COALESCE(config, '{}'::jsonb) AS config,
 	       COALESCE(labels, '{}'::jsonb) AS labels,
+	       COALESCE(auto_archive_after_days, 7)  AS auto_archive_after_days,
+	       COALESCE(auto_delete_after_days,  -1) AS auto_delete_after_days,
+	       archived_at,
 	       created_at, COALESCE(updated_at, created_at) AS updated_at,
 	       short_code
 	FROM sandbox_instances`

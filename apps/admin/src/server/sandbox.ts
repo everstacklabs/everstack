@@ -86,6 +86,12 @@ export interface SandboxInstance {
    * replaces the full set. Filterable via ListSandboxInstances.
    */
   labels?: Record<string, string>
+  /** Days after which a stopped sandbox is auto-archived. 0=disabled. Default: 7. */
+  autoArchiveAfterDays?: number
+  /** Days after which a stopped/archived sandbox is auto-deleted. -1=never. Default: -1. */
+  autoDeleteAfterDays?: number
+  /** When the sandbox was archived (ISO 8601). */
+  archivedAt?: string
   /**
    * Public bitly-style short code (e.g. "xK3p9q2A"). Used as the SSH
    * username and as the preview-URL subdomain on *.evs.run. Stable for
@@ -374,6 +380,10 @@ export interface CreateSandboxParams {
   sshEnabled?: boolean
   /** Arbitrary key-value labels for this sandbox. */
   labels?: Record<string, string>
+  /** Days before auto-archive. 0=disabled. Default: 7. */
+  autoArchiveAfterDays?: number
+  /** Days before auto-delete. -1=never. Default: -1. */
+  autoDeleteAfterDays?: number
 }
 
 export interface CreateSandboxResponse {
