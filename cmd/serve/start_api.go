@@ -978,6 +978,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
+	// LSP endpoints (POR-84 Python, POR-85 TypeScript)
+	var sandboxLSPHandler, sandboxLSPInfoHandler http.Handler
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/lsp", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxLSPInfoHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/sandbox/{sandbox_id}/lsp/{lang}/{op}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxLSPHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET", "POST")
+
 	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/search", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxSearchFilesExecdHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1856,6 +1871,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxContentSearchHandler = http.HandlerFunc(agentsServer.HandleContentSearch)
 		sandboxGlobalReplaceHandler = http.HandlerFunc(agentsServer.HandleGlobalReplace)
 		sandboxBulkUploadHandler = http.HandlerFunc(agentsServer.HandleBulkUpload)
+		sandboxLSPHandler = http.HandlerFunc(agentsServer.HandleSandboxLSP)
+		sandboxLSPInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxLSPInfo)
 		sandboxReplaceFileHandler = http.HandlerFunc(agentsServer.HandleReplaceFileContent)
 		sandboxUploadFileHandler = http.HandlerFunc(agentsServer.HandleUploadFile)
 		sandboxDownloadFileHandler = http.HandlerFunc(agentsServer.HandleDownloadFile)

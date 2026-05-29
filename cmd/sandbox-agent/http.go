@@ -31,6 +31,11 @@ func startHTTPServer(ctx context.Context) *http.Server {
 	// the endpoint; fcagent flips its dialer over to it in Phase 5b.
 	// See cmd/sandbox-agent/shell_ws.go for the protocol contract.
 	mux.HandleFunc("/shell", handleShellWS)
+	// /lsp/{lang}/{op} — Language Server Protocol endpoints.
+	// Starts a language server (pylsp, typescript-language-server) on demand
+	// and proxies LSP JSON-RPC requests over HTTP.
+	// See cmd/sandbox-agent/lsp.go for the full implementation.
+	mux.HandleFunc("/lsp/", handleLSP)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", httpListenPort),
@@ -42,7 +47,7 @@ func startHTTPServer(ctx context.Context) *http.Server {
 		// in their own context budgets rather than relaxing the
 		// server defaults — the rest of the surface stays small.
 		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
+		WriteTimeout: 30 * time.Second, // LSP operations (initialize, completions) can take up to 10s
 		IdleTimeout:  60 * time.Second,
 	}
 
