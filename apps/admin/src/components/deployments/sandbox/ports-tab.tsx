@@ -60,6 +60,21 @@ async function exposePort(sessionId: string, port: number, protocol: string): Pr
     return res.json()
 }
 
+async function generateSignedPreviewURL(sandboxId: string, port: number, expiresInSeconds = 3600): Promise<string> {
+    const res = await fetch(`${baseUrl}/v1/sandbox/instances/${sandboxId}/preview-url`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ port, expires_in_seconds: expiresInSeconds }),
+    })
+    if (!res.ok) {
+        const text = await res.text()
+        throw new Error(`Failed to generate preview URL: ${text}`)
+    }
+    const data = await res.json()
+    return data.url as string
+}
+
 async function unexposePort(sessionId: string, port: number, protocol: string): Promise<void> {
     const res = await fetch(`${baseUrl}/v1/sandbox/${sessionId}/ports/${port}?protocol=${protocol}`, {
         method: 'DELETE',
@@ -157,7 +172,8 @@ export function PortsTab() {
     const newProtocol = 'tcp'
 
     const queryClient = useQueryClient()
-    const { activeSessionId: sessionId } = useSandboxContext()
+    const { activeSessionId: sessionId, activeSandboxId: sandboxId } = useSandboxContext()
+    const [sharingPort, setSharingPort] = useState<number | null>(null)
 
     const { data: ports, isLoading, error } = useSandboxPorts(sessionId)
     const { data: detectedPorts, isLoading: detectedLoading } = useDetectedPorts(sessionId)
@@ -369,6 +385,27 @@ export function PortsTab() {
                                                             >
                                                                 <Iconify.Icon icon="heroicons:arrow-top-right-on-square" className="size-3.5" />
                                                             </a>
+                                                            {sandboxId && (
+                                                                <button
+                                                                    disabled={sharingPort === p.port}
+                                                                    onClick={async () => {
+                                                                        setSharingPort(p.port)
+                                                                        try {
+                                                                            const url = await generateSignedPreviewURL(sandboxId, p.port)
+                                                                            await navigator.clipboard.writeText(url)
+                                                                            toast.success('Signed preview URL copied (1h)')
+                                                                        } catch (e) {
+                                                                            toast.error('Failed to generate signed URL')
+                                                                        } finally {
+                                                                            setSharingPort(null)
+                                                                        }
+                                                                    }}
+                                                                    className="p-0.5 rounded text-white/40 hover:text-brand-secondary-400 hover:bg-white/5 transition-colors shrink-0 disabled:opacity-40"
+                                                                    title="Copy signed share URL (1h expiry)"
+                                                                >
+                                                                    <Iconify.Icon icon={sharingPort === p.port ? 'heroicons:arrow-path' : 'heroicons:share'} className="size-3.5" />
+                                                                </button>
+                                                            )}
                                                         </div>
                                                     ) : (
                                                         <span className="text-white/30 text-xs">--</span>

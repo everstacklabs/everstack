@@ -25,6 +25,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
@@ -67,9 +68,10 @@ type Server struct {
 	memoryEmbeddingModel     string                   // Configured embedding model name
 	memoryEmbeddingDimension int                      // Configured embedding dimension
 
-	portExposureBaseDomain string // Base domain for sandbox port URLs (e.g., "sandbox.run")
-	portExposureTLSEnabled bool   // Whether port exposure proxy uses TLS
-	portExposureListenPort string // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443
+	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
+	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS
+	portExposureListenPort string               // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443
+	previewTokenSigner     *previewtoken.Signer // HMAC signer for signed preview URL tokens (may be nil)
 
 	// GitHub App integration (may be nil if not configured)
 	githubApp   *ghpkg.App
