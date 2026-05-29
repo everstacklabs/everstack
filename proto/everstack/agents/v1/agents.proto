@@ -669,6 +669,9 @@ message SandboxInstance {
   int32 auto_archive_after_days = 81;
   int32 auto_delete_after_days = 82;
   google.protobuf.Timestamp archived_at = 83;
+  // snapshot_id records which named snapshot this sandbox was created from (if any).
+  // Renumbered 81->84 to avoid collision with the auto-lifecycle fields above.
+  string snapshot_id = 84;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -755,6 +758,10 @@ message CreateSandboxRequest {
   int32 auto_archive_after_days = 13;
   // Auto-delete: days after which a stopped/archived sandbox is deleted. -1=never. Default: -1.
   int32 auto_delete_after_days = 14;
+  // snapshot_id, when set, uses the named snapshot's base_image as the sandbox image.
+  // Takes precedence over the image field. Renumbered 13->15 to avoid collision
+  // with the auto-lifecycle fields above.
+  string snapshot_id = 15;
 
   // Git import fields (Phase 2)
   string git_repo_url = 20;

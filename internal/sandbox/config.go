@@ -91,6 +91,9 @@ type SandboxConfig struct {
 	// PR number, etc. Filterable via ListSandboxInstances label_filter.
 	Labels map[string]string `json:"labels,omitempty"`
 
+	// SnapshotID is the named snapshot this sandbox was created from (if any).
+	// Recorded on the sandbox row and included in list responses.
+	SnapshotID string `json:"snapshot_id,omitempty"`
 	// AutoArchiveAfterDays: days after which a stopped (sleeping) sandbox is
 	// archived. 0 = disabled (ArchiveChecker skips it). Default: 7.
 	AutoArchiveAfterDays int `json:"auto_archive_after_days,omitempty"`

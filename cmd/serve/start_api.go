@@ -94,6 +94,7 @@ import (
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
+	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
@@ -632,6 +633,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
 	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler http.Handler
+	// Snapshot handlers (POR-75: named sandbox snapshots)
+	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -743,6 +746,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("GET")
 
+	// Named sandbox snapshots.
+	router.HandleFunc("/v1/snapshots", func(w http.ResponseWriter, r *http.Request) {
+		if h := snapshotListHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/snapshots", func(w http.ResponseWriter, r *http.Request) {
+		if h := snapshotCreateHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
 	// Restore a sandbox from archive (archived→running).
 	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/restore", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxRestoreHandler; h != nil {
@@ -751,6 +769,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
+	router.HandleFunc("/v1/snapshots/{snapshot_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := snapshotGetHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/snapshots/{snapshot_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := snapshotDeleteHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
 
 	// NOTE: POST /v1/sandbox/instances/{sandbox_id}/preview-url is served by the
 	// gRPC Gateway via GetSandboxPreviewUrl RPC (google.api.http annotation in
@@ -1697,6 +1729,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
+
+		// Named snapshots
+		if agentsDB != nil {
+			snapRepo := sandboxsnapshots.NewRepository(agentsDB)
+			agentsServer.SetSnapshotRepository(snapRepo)
+			snapshotListHandler = http.HandlerFunc(agentsServer.HandleListSnapshots)
+			snapshotCreateHandler = http.HandlerFunc(agentsServer.HandleCreateSnapshot)
+			snapshotGetHandler = http.HandlerFunc(agentsServer.HandleGetSnapshot)
+			snapshotDeleteHandler = http.HandlerFunc(agentsServer.HandleDeleteSnapshot)
+		}
 		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
 
 		sandboxCommandHandler = http.HandlerFunc(agentsServer.HandleSandboxCommand)
