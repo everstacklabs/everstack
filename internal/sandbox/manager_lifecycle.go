@@ -769,6 +769,14 @@ func (m *SandboxManager) GetBySandboxID(sandboxID string) (*Instance, bool) {
 
 // GetBySandboxIDOrName returns the instance matching a sandbox ID or name.
 // Tries exact ID match first, then falls back to name search.
+//
+// SECURITY: this lookup is NOT tenant-scoped — the in-memory map holds every
+// tenant/instance's sandboxes in a shared gateway process, and the name match
+// is "first running wins" across all of them. Callers that serve an
+// authenticated request MUST use GetBySandboxIDOrNameScoped so a caller cannot
+// resolve another tenant/instance's sandbox by id or by a colliding name. This
+// unscoped form is retained only for internal/system callers that have no
+// tenant context (reconciler, sweepers).
 func (m *SandboxManager) GetBySandboxIDOrName(idOrName string) (*Instance, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -778,6 +786,41 @@ func (m *SandboxManager) GetBySandboxIDOrName(idOrName string) (*Instance, bool)
 	}
 	// Name match (first running instance wins)
 	for _, inst := range m.instancesBySandbox {
+		if inst.Name == idOrName && (inst.LifecycleState == "" || inst.LifecycleState == LifecycleRunning) {
+			return inst, true
+		}
+	}
+	return nil, false
+}
+
+// GetBySandboxIDOrNameScoped is the tenant-scoped form of GetBySandboxIDOrName.
+// It only returns an instance whose Config.TenantID equals tenantID, so a
+// caller authenticated for one tenant/instance cannot resolve another's
+// sandbox — neither by exact id nor by a colliding name. The name match
+// remains "first running wins", but only among instances in the caller's
+// tenant, so collisions across tenants are no longer reachable.
+//
+// In cloud multi-instance mode the context tenant_id is the instance_id, so
+// scoping by it enforces instance isolation; in self-hosted it is the org id.
+//
+// If tenantID is empty the lookup fails closed (returns false): an
+// authenticated request must carry a resolved tenant, and an empty value must
+// never match a row whose tenant is also empty.
+func (m *SandboxManager) GetBySandboxIDOrNameScoped(idOrName, tenantID string) (*Instance, bool) {
+	if tenantID == "" {
+		return nil, false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	// Exact ID match, scoped to the caller's tenant.
+	if inst, ok := m.instancesBySandbox[idOrName]; ok && inst.Config.TenantID == tenantID {
+		return inst, true
+	}
+	// Name match (first running instance wins) within the caller's tenant.
+	for _, inst := range m.instancesBySandbox {
+		if inst.Config.TenantID != tenantID {
+			continue
+		}
 		if inst.Name == idOrName && (inst.LifecycleState == "" || inst.LifecycleState == LifecycleRunning) {
 			return inst, true
 		}
