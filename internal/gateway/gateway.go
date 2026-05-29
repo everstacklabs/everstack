@@ -41,6 +41,9 @@ func New(cfg Config, lookup PortMappingLookup, webhookHandler http.Handler, sess
 
 	router := NewRouteResolver(cfg.BaseDomain, cfg.EnableSessionRouting)
 	proxy := NewProxyHandler(lookup, pool)
+	if cfg.PreviewSigner != nil {
+		proxy.SetPreviewSigner(cfg.PreviewSigner)
+	}
 
 	var webhook *WebhookHandler
 	if webhookHandler != nil {
@@ -62,9 +65,16 @@ func New(cfg Config, lookup PortMappingLookup, webhookHandler http.Handler, sess
 	}, nil
 }
 
+
 // TLSEnabled returns whether TLS is configured.
 func (g *Gateway) TLSEnabled() bool {
 	return g.config.TLS.Enabled
+}
+
+// Proxy returns the underlying ProxyHandler so callers can configure it
+// after construction (e.g. SetPreviewSigner).
+func (g *Gateway) Proxy() *ProxyHandler {
+	return g.proxy
 }
 
 // Config returns the gateway configuration (for callers that need base domain, port, etc.).

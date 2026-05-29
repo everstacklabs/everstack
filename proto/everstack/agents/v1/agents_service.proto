@@ -660,6 +660,22 @@ service AgentsService {
     option (google.api.http) = {get: "/v1/sandbox/{sandbox_id}/ssh/info"};
   }
 
+  // GetSandboxPreviewUrl generates a signed preview URL for a sandbox port.
+  // The URL embeds an HMAC-SHA256 auth token so it can be shared directly
+  // without requiring custom HTTP headers (iframe embeds, link sharing).
+  rpc GetSandboxPreviewUrl(GetSandboxPreviewUrlRequest) returns (GetSandboxPreviewUrlResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Generate a signed preview URL for a sandbox port"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/sandbox/instances/{sandbox_id}/preview-url"
+      body: "*"
+    };
+  }
+
   // --- Persistent Agent Memory ---
 
   rpc ListAgentMemories(ListAgentMemoriesRequest) returns (ListAgentMemoriesResponse) {
