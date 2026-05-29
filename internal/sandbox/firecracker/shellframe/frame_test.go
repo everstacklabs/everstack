@@ -17,6 +17,7 @@ func TestFrameRoundTrip(t *testing.T) {
 		{"resize", TypeResize, EncodeResize(40, 132)},
 		{"exit", TypeExit, EncodeExit(0)},
 		{"zero payload", TypeStdin, nil},
+		{"scrollback", TypeScrollback, []byte("$ echo hello\r\nhello\r\n$ ")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
