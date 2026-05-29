@@ -25,6 +25,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
@@ -70,6 +71,9 @@ type Server struct {
 	portExposureBaseDomain string // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool   // Whether port exposure proxy uses TLS
 	portExposureListenPort string // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443
+
+	// lcWebhookRepo manages customer-facing outgoing lifecycle webhook endpoints (may be nil).
+	lcWebhookRepo *lcwebhooks.Repository
 
 	// GitHub App integration (may be nil if not configured)
 	githubApp   *ghpkg.App
@@ -334,6 +338,16 @@ func (s *Server) SetPortExposureConfig(baseDomain string, tlsEnabled bool, liste
 	s.portExposureBaseDomain = baseDomain
 	s.portExposureTLSEnabled = tlsEnabled
 	s.portExposureListenPort = listenPort
+}
+
+// SetLCWebhookRepository wires the outgoing lifecycle webhook repository.
+func (s *Server) SetLCWebhookRepository(repo *lcwebhooks.Repository) {
+	s.lcWebhookRepo = repo
+}
+
+// EventBus returns the sandbox lifecycle event bus (may be nil).
+func (s *Server) EventBus() *sandboxlc.EventBus {
+	return s.eventBus
 }
 
 // SetScoreRecorder wires the ClickHouse score recorder for auto-scoring.
