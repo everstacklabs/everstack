@@ -793,6 +793,15 @@ func (m *SandboxManager) GetBySandboxIDOrName(idOrName string) (*Instance, bool)
 	return nil, false
 }
 
+// SeedInstancesForTest replaces the in-memory instance map. It exists so other
+// packages' tests can exercise the tenant-scoped lookups without standing up a
+// full manager. Not for production use.
+func (m *SandboxManager) SeedInstancesForTest(instances map[string]*Instance) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.instancesBySandbox = instances
+}
+
 // GetBySandboxIDOrNameScoped is the tenant-scoped form of GetBySandboxIDOrName.
 // It only returns an instance whose Config.TenantID equals tenantID, so a
 // caller authenticated for one tenant/instance cannot resolve another's
