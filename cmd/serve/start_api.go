@@ -646,6 +646,23 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
+	// OTLP export config (POR-90)
+	var otlpGetHandler, otlpUpsertHandler, otlpTestHandler http.Handler
+	router.HandleFunc("/v1/settings/otlp", func(w http.ResponseWriter, r *http.Request) {
+		if h := otlpGetHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("GET")
+	router.HandleFunc("/v1/settings/otlp", func(w http.ResponseWriter, r *http.Request) {
+		if h := otlpUpsertHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("PUT")
+	router.HandleFunc("/v1/settings/otlp/test", func(w http.ResponseWriter, r *http.Request) {
+		if h := otlpTestHandler; h != nil {
+			h.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -1835,6 +1852,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
 		imageBuildHandler = http.HandlerFunc(agentsServer.HandleBuildImage)
+		otlpGetHandler = http.HandlerFunc(agentsServer.HandleGetOTLPConfig)
+		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)
+		otlpTestHandler = http.HandlerFunc(agentsServer.HandleTestOTLPConfig)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
 		// Lifecycle webhooks (POR-78)
