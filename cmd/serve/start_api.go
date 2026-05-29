@@ -92,6 +92,7 @@ import (
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
@@ -631,7 +632,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
-	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler http.Handler
+	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
@@ -760,6 +761,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
+	// Restore a sandbox from archive (archived→running).
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/restore", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxRestoreHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
 	router.HandleFunc("/v1/snapshots/{snapshot_id}", func(w http.ResponseWriter, r *http.Request) {
 		if h := snapshotGetHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -774,6 +783,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
+
+	// NOTE: POST /v1/sandbox/instances/{sandbox_id}/preview-url is served by the
+	// gRPC Gateway via GetSandboxPreviewUrl RPC (google.api.http annotation in
+	// agents_service.proto). No manual route registration needed.
 
 	// Sandbox shell by sandbox ID or name — allows CLI WebSocket shell access
 	// without needing to resolve a session ID first.
@@ -1642,6 +1655,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			}()
 			log.Printf("[sandbox] idle checker enabled (interval=%s)", idle.Interval)
+
+			// ArchiveChecker: scans sleeping rows past auto_archive_after_days
+			// and marks them archived; also auto-deletes rows past
+			// auto_delete_after_days. Runs every 5 min, leader-elected.
+			archiveChecker := sandboxlc.NewArchiveChecker(agentsDB, repo)
+			go func() {
+				if err := archiveChecker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+					logger.WithError(err).Error("sandbox_archive_checker: stopped with error")
+				}
+			}()
+			log.Printf("[sandbox] archive checker enabled (interval=%s)", archiveChecker.Interval)
 		}
 
 		// Wire trooper manager for trooper provisioning/lifecycle
@@ -1703,6 +1727,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
+		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
 		// Named snapshots
@@ -1716,7 +1741,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
 
-		// Wire sandbox execution API handlers
 		sandboxCommandHandler = http.HandlerFunc(agentsServer.HandleSandboxCommand)
 		sandboxExecuteCodeHandler = http.HandlerFunc(agentsServer.HandleExecuteCode)
 		sandboxMetricsWatchHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsStream)
@@ -1812,6 +1836,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			var webhookHandler http.Handler
 			if agentsDB != nil {
 				webhookHandler = sandbox.NewWebhookRouter(sandboxMgr)
+			}
+
+			// Wire preview token signer from env var. If not set, a random
+			// ephemeral key is generated (tokens valid only within this process
+			// lifetime -- fine for short-lived preview URLs).
+			previewSecret := []byte(strings.TrimSpace(os.Getenv("EVS_SANDBOX_PREVIEW_TOKEN_SECRET")))
+			if pvSigner, pvErr := previewtoken.NewSigner(previewSecret); pvErr == nil {
+				agentsServer.SetPreviewSigner(pvSigner)
+				gatewayCfg.PreviewSigner = pvSigner
+				logger.Info("gateway: preview token signer initialized")
+			} else {
+				logger.WithError(pvErr).Warn("gateway: preview token signer failed; signed preview URLs disabled")
 			}
 
 			gw, err := ingressgw.New(gatewayCfg, lookup, webhookHandler, nil)

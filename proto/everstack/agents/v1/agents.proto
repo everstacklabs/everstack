@@ -665,8 +665,13 @@ message SandboxInstance {
   // ListSandboxInstances supports filtering by label containment.
   map<string, string> labels = 80;
 
+  // Auto-lifecycle fields (Phase 7 / POR-72).
+  int32 auto_archive_after_days = 81;
+  int32 auto_delete_after_days = 82;
+  google.protobuf.Timestamp archived_at = 83;
   // snapshot_id records which named snapshot this sandbox was created from (if any).
-  string snapshot_id = 81;
+  // Renumbered 81->84 to avoid collision with the auto-lifecycle fields above.
+  string snapshot_id = 84;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -749,9 +754,14 @@ message CreateSandboxRequest {
   // Arbitrary key-value labels for this sandbox. Agents use these to tag
   // sandboxes by run ID, agent ID, repo, PR number, etc.
   map<string, string> labels = 12;
+  // Auto-archive: days after which a stopped sandbox is archived. 0=disabled. Default: 7.
+  int32 auto_archive_after_days = 13;
+  // Auto-delete: days after which a stopped/archived sandbox is deleted. -1=never. Default: -1.
+  int32 auto_delete_after_days = 14;
   // snapshot_id, when set, uses the named snapshot's base_image as the sandbox image.
-  // Takes precedence over the image field.
-  string snapshot_id = 13;
+  // Takes precedence over the image field. Renumbered 13->15 to avoid collision
+  // with the auto-lifecycle fields above.
+  string snapshot_id = 15;
 
   // Git import fields (Phase 2)
   string git_repo_url = 20;
@@ -1405,6 +1415,25 @@ message GetSandboxSSHInfoResponse {
   // SSH info card can render the bitly-style identifier without
   // joining against the instance.
   string short_code = 13;
+}
+
+// --- Signed Preview URLs ---
+
+message GetSandboxPreviewUrlRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  // Port to generate the preview URL for (e.g. 3000).
+  int32 port = 3;
+  // How long the signed URL should remain valid (1–86400 seconds). Default: 3600.
+  int32 expires_in_seconds = 4;
+}
+
+message GetSandboxPreviewUrlResponse {
+  // Signed URL embedding the auth token -- no custom headers required.
+  // Share directly or embed in iframes.
+  string url = 1;
+  // RFC 3339 expiry timestamp.
+  string expires_at = 2;
 }
 
 // --- Persistent Agent Memory ---

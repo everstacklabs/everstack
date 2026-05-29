@@ -4426,6 +4426,11 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 			pb.Labels = labels
 		}
 	}
+	pb.AutoArchiveAfterDays = int32(row.AutoArchiveAfterDays)
+	pb.AutoDeleteAfterDays = int32(row.AutoDeleteAfterDays)
+	if row.ArchivedAt.Valid {
+		pb.ArchivedAt = timestamppb.New(row.ArchivedAt.Time)
+	}
 	return pb
 }
 
@@ -4435,7 +4440,7 @@ func sandboxStatusFromString(s string) agentspb.SandboxStatus {
 		return agentspb.SandboxStatus_SANDBOX_STATUS_PENDING
 	case "running":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_RUNNING
-	case "stopped", "sleeping":
+	case "stopped", "sleeping", "archiving", "archived":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_STOPPED
 	case "failed":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_FAILED

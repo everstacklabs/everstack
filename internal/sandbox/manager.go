@@ -2860,6 +2860,21 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 // Instance from the DB keyed on sandbox id (for ID-or-name shell access
 // when m.instances is empty post-restart).
 func (m *SandboxManager) LookupInstanceByIDFromDB(ctx context.Context, sandboxID string) (*Instance, error) {
+	return m.LookupInstanceByIDFromDBScoped(ctx, sandboxID, "")
+}
+
+// LookupInstanceByIDFromDBScoped is the tenant-scoped form of
+// LookupInstanceByIDFromDB. When tenantID is non-empty the query adds an
+// `AND tenant_id = $2` predicate so a caller cannot resolve another
+// tenant/instance's sandbox by id, name, or short_code (the name/short_code
+// match is otherwise cross-tenant). When tenantID is empty the lookup is
+// unscoped — reserved for internal/system callers (reconciler, sweepers) that
+// have no tenant context. Authenticated request paths MUST pass a non-empty
+// tenantID.
+//
+// In cloud multi-instance mode the context tenant_id is the instance_id, so
+// this enforces instance isolation; in self-hosted it is the org id.
+func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, sandboxID, tenantID string) (*Instance, error) {
 	if m.db == nil {
 		return nil, fmt.Errorf("database not available")
 	}
@@ -2877,12 +2892,23 @@ func (m *SandboxManager) LookupInstanceByIDFromDB(ctx context.Context, sandboxID
 		ShortCode      sql.NullString `db:"short_code"`
 		AgentTarget    sql.NullString `db:"agent_target"`
 	}
-	const q = `
-		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target
-		FROM sandbox_instances
-		WHERE id = $1 OR name = $1 OR short_code = $1
-		LIMIT 1`
-	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
+	var err error
+	if tenantID != "" {
+		const qScoped = `
+			SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target
+			FROM sandbox_instances
+			WHERE (id = $1 OR name = $1 OR short_code = $1) AND tenant_id = $2
+			LIMIT 1`
+		err = m.db.GetContext(ctx, &row, qScoped, sandboxID, tenantID)
+	} else {
+		const q = `
+			SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target
+			FROM sandbox_instances
+			WHERE id = $1 OR name = $1 OR short_code = $1
+			LIMIT 1`
+		err = m.db.GetContext(ctx, &row, q, sandboxID)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("sandbox lookup failed: %w", err)
 	}
 	var cfg InstanceConfig

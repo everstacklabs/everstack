@@ -83,6 +83,8 @@ const LIFECYCLE_STYLES: Record<string, string> = {
     stopping: 'bg-brand-secondary-400/10 text-brand-secondary-300 border-brand-secondary-400/25',
     stopped: 'bg-brand-main-600/40 text-white/55 border-brand-main-500/40',
     reviving: 'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
+    archiving: 'bg-brand-main-700/50 text-white/40 border-brand-main-600/40',
+    archived: 'bg-brand-main-700/60 text-white/35 border-brand-main-600/35',
     terminating: 'bg-brand-main-600/50 text-white/65 border-brand-main-500/50',
     terminated: 'bg-brand-main-600/40 text-white/45 border-brand-main-500/40',
     failed: 'bg-brand-main-600/40 text-white/70 border-brand-main-500/50',
@@ -298,8 +300,10 @@ export function InstancesTab() {
                 // Edit configuration only makes sense for sandboxes that still
                 // exist server-side — terminated rows have no live config to edit.
                 const showEditConfig = !isTerminated
+                const isArchived = inst.lifecycleState === 'archived' || inst.lifecycleState === 'archiving'
                 const showStop = isRunning
-                const showRevive = isStopped
+                const showRevive = isStopped && !isArchived
+                const showRestore = isArchived
                 // Recreate spawns a new sandbox from the stored config — works for any
                 // row whose DB record still exists (legacy stopped/failed + terminated).
                 const showRecreate =
@@ -311,7 +315,7 @@ export function InstancesTab() {
                 const showDelete = isTerminated
 
                 const hasViewActions = showShell || showLogs || showEditConfig
-                const hasLifecycleActions = showStop || showRevive || showRecreate
+                const hasLifecycleActions = showStop || showRevive || showRecreate || showRestore
                 const hasDestructive = showTerminate || showDelete
                 const hasAny = hasViewActions || hasLifecycleActions || hasDestructive
 
@@ -394,6 +398,26 @@ export function InstancesTab() {
                                     >
                                         <Iconify.Icon icon="heroicons:play" className="size-4" />
                                         Revive
+                                    </DropdownMenuItem>
+                                )}
+                                {showRestore && (
+                                    <DropdownMenuItem
+                                        onSelect={async () => {
+                                            try {
+                                                const { getApiBaseUrl } = await import('@/lib/api-url')
+                                                const res = await fetch(`${getApiBaseUrl()}/v1/sandbox/instances/${inst.id}/restore`, {
+                                                    method: 'POST', credentials: 'include',
+                                                })
+                                                if (!res.ok) throw new Error(await res.text())
+                                                toast.success('Sandbox restore initiated')
+                                            } catch (e) {
+                                                toast.error(`Failed to restore: ${e instanceof Error ? e.message : 'unknown'}`)
+                                            }
+                                        }}
+                                        className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                                    >
+                                        <Iconify.Icon icon="heroicons:archive-box-arrow-down" className="size-4" />
+                                        Restore from Archive
                                     </DropdownMenuItem>
                                 )}
                                 {showRecreate && (

@@ -5,6 +5,8 @@ import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { getApiBaseUrl } from '@/lib/api-url'
+import { getSandboxPreviewUrl } from '@/server/sandbox'
+import { useSession } from '@/hooks/auth/use-auth'
 
 const { Button, Input, Label, Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } = ui
 
@@ -58,6 +60,18 @@ async function exposePort(sessionId: string, port: number, protocol: string): Pr
         throw new Error(`Failed to expose port: ${text}`)
     }
     return res.json()
+}
+
+// generateSignedPreviewURL uses the ConnectRPC client (same pattern as stopSandbox, reviveSandbox, etc.)
+// so it goes through the correct /everstack.agents.v1.AgentsService/GetSandboxPreviewUrl path.
+async function generateSignedPreviewURL(
+    tenantId: string,
+    sandboxId: string,
+    port: number,
+    expiresInSeconds = 3600,
+): Promise<string> {
+    const result = await getSandboxPreviewUrl(tenantId, sandboxId, port, expiresInSeconds)
+    return result.url
 }
 
 async function unexposePort(sessionId: string, port: number, protocol: string): Promise<void> {
@@ -157,7 +171,10 @@ export function PortsTab() {
     const newProtocol = 'tcp'
 
     const queryClient = useQueryClient()
-    const { activeSessionId: sessionId } = useSandboxContext()
+    const { activeSessionId: sessionId, activeSandboxId: sandboxId } = useSandboxContext()
+    const [sharingPort, setSharingPort] = useState<number | null>(null)
+    const { data: session } = useSession()
+    const orgId = session?.user?.organizations?.[0]?.id ?? ''
 
     const { data: ports, isLoading, error } = useSandboxPorts(sessionId)
     const { data: detectedPorts, isLoading: detectedLoading } = useDetectedPorts(sessionId)
@@ -369,6 +386,27 @@ export function PortsTab() {
                                                             >
                                                                 <Iconify.Icon icon="heroicons:arrow-top-right-on-square" className="size-3.5" />
                                                             </a>
+                                                            {sandboxId && (
+                                                                <button
+                                                                    disabled={sharingPort === p.port}
+                                                                    onClick={async () => {
+                                                                        setSharingPort(p.port)
+                                                                        try {
+                                                                            const url = await generateSignedPreviewURL(orgId, sandboxId, p.port)
+                                                                            await navigator.clipboard.writeText(url)
+                                                                            toast.success('Signed preview URL copied (1h)')
+                                                                        } catch (e) {
+                                                                            toast.error('Failed to generate signed URL')
+                                                                        } finally {
+                                                                            setSharingPort(null)
+                                                                        }
+                                                                    }}
+                                                                    className="p-0.5 rounded text-white/40 hover:text-brand-secondary-400 hover:bg-white/5 transition-colors shrink-0 disabled:opacity-40"
+                                                                    title="Copy signed share URL (1h expiry)"
+                                                                >
+                                                                    <Iconify.Icon icon={sharingPort === p.port ? 'heroicons:arrow-path' : 'heroicons:share'} className="size-3.5" />
+                                                                </button>
+                                                            )}
                                                         </div>
                                                     ) : (
                                                         <span className="text-white/30 text-xs">--</span>

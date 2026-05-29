@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httputil"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 )
 
 // PortMappingLookup is the interface the gateway uses to resolve routes to backend targets.
@@ -28,6 +30,9 @@ type PortMappingLookup interface {
 type ProxyHandler struct {
 	lookup    PortMappingLookup
 	transport *TransportPool
+	// signer, when non-nil, validates signed preview URL tokens. If nil,
+	// token validation is skipped (all requests pass through as before).
+	signer *previewtoken.Signer
 }
 
 // NewProxyHandler creates a new reverse proxy handler.
@@ -38,8 +43,68 @@ func NewProxyHandler(lookup PortMappingLookup, transport *TransportPool) *ProxyH
 	}
 }
 
+// SetPreviewSigner configures the HMAC signer used to validate signed
+// preview URL tokens. Call this after NewProxyHandler if you want to
+// enable token validation. Passing nil disables validation (all requests
+// are proxied without token checks -- the existing behavior).
+func (h *ProxyHandler) SetPreviewSigner(s *previewtoken.Signer) {
+	h.signer = s
+}
+
 // ServeSubdomain handles subdomain-based routing.
+//
+// If a preview signer is configured, it validates signed preview tokens
+// when the _preview_token query parameter is present. A valid token causes
+// the proxy to set a short-lived browser cookie so subsequent same-session
+// requests (JS imports, images, XHR) don't need to re-verify.
+//
+// Requests without _preview_token are passed through unchanged (existing
+// behavior). Token validation is therefore opt-in -- callers that generate
+// signed URLs get protected sharing; existing direct access is unaffected.
 func (h *ProxyHandler) ServeSubdomain(w http.ResponseWriter, r *http.Request, subdomain string) {
+	// Token validation: only runs when a signer is configured AND the
+	// request carries a _preview_token query parameter. Absent token =
+	// pass-through (preserves existing behavior for non-signed access).
+	if h.signer != nil {
+		tokenStr := r.URL.Query().Get(previewtoken.QueryParam)
+		cookieName := previewtoken.CookiePrefix + subdomain
+		if tokenStr != "" {
+			// Validate the signed token.
+			claims, err := h.signer.Verify(tokenStr)
+			if err != nil {
+				if errors.Is(err, previewtoken.ErrTokenExpired) {
+					http.Error(w, `{"error":"preview token expired"}`, http.StatusUnauthorized)
+					return
+				}
+				http.Error(w, `{"error":"preview token invalid"}`, http.StatusUnauthorized)
+				return
+			}
+			// Ensure the token is bound to this exact subdomain.
+			if claims.Subdomain != subdomain {
+				http.Error(w, `{"error":"preview token subdomain mismatch"}`, http.StatusForbidden)
+				return
+			}
+			// Valid token: set a short-lived browser cookie so subsequent
+			// same-session requests (JS imports, images) don't carry the
+			// token. The MaxAge matches previewtoken.CookieMaxAge.
+			http.SetCookie(w, &http.Cookie{
+				Name:     cookieName,
+				Value:    "1",
+				Path:     "/",
+				MaxAge:   int(previewtoken.CookieMaxAge.Seconds()),
+				HttpOnly: true,
+				SameSite: http.SameSiteStrictMode,
+				Secure:   r.TLS != nil,
+			})
+		} else {
+			// No token in query param: check the browser cookie set by a
+			// prior validated request. If cookie present, allow through.
+			// If neither token nor cookie: pass through (no enforcement yet).
+			_, cookieErr := r.Cookie(cookieName)
+			_ = cookieErr // not enforcing -- token is opt-in for sharing, not mandatory
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
