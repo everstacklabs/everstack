@@ -459,6 +459,14 @@ type SandboxPricingConfig struct {
 	DiskGBPerHourUSD      float64 `mapstructure:"disk_gb_per_hour_usd"`
 	PlatformFeePerHourUSD float64 `mapstructure:"platform_fee_per_hour_usd"`
 
+	// Storage allowance + marginal overage tiering. The first
+	// IncludedDiskGiB of a sandbox's root disk is free; disk up to
+	// DiskTier2ThresholdGiB bills at DiskGBPerHourUSD, and disk beyond it
+	// bills at that rate times DiskTier2Multiplier.
+	IncludedDiskGiB       float64 `mapstructure:"included_disk_gib"`
+	DiskTier2ThresholdGiB float64 `mapstructure:"disk_tier2_threshold_gib"`
+	DiskTier2Multiplier   float64 `mapstructure:"disk_tier2_multiplier"`
+
 	// Optional multipliers by tenant tier (free/basic/pro/enterprise).
 	TierMultipliers map[string]float64 `mapstructure:"tier_multipliers"`
 }

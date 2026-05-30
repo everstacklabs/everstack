@@ -56,6 +56,103 @@ func TestComputeSandboxCost(t *testing.T) {
 	}
 }
 
+// TestTieredDiskCostUSD exercises the included-allowance + marginal tier
+// pricing: 20 GiB free, base rate to 50 GiB, +25% beyond, plus the
+// defensive fallbacks for partial/legacy configs.
+func TestTieredDiskCostUSD(t *testing.T) {
+	const (
+		rate     = 0.000166644 // per GiB-hour
+		included = 20.0
+		tier2at  = 50.0
+		tier2mul = 1.25
+		hours    = 1.0
+		gib      = int64(1024) // MB per GiB
+	)
+
+	cases := []struct {
+		name   string
+		diskMB int64
+		want   float64
+	}{
+		{"below allowance", 10 * gib, 0},
+		{"exactly allowance", 20 * gib, 0},
+		{"tier1 only", 30 * gib, 10 * rate},            // (30-20) at base
+		{"tier1 boundary", 50 * gib, 30 * rate},        // full 20-50 band
+		{"into tier2", 70 * gib, (30 + 20*1.25) * rate}, // 30 base + 20 at 1.25x
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tieredDiskCostUSD(tc.diskMB, hours, rate, included, tier2at, tier2mul)
+			if math.Abs(got-tc.want) > 1e-12 {
+				t.Fatalf("got %.12f, want %.12f", got, tc.want)
+			}
+		})
+	}
+
+	// Defensive: zero allowance + unusable tier-2 config bills every GiB at
+	// the base rate (legacy behavior, never gives storage away).
+	if got, want := tieredDiskCostUSD(4*gib, hours, rate, 0, 0, 0), 4*rate; math.Abs(got-want) > 1e-12 {
+		t.Fatalf("legacy fallback: got %.12f, want %.12f", got, want)
+	}
+	// Zero rate or zero disk → no charge.
+	if got := tieredDiskCostUSD(70*gib, hours, 0, included, tier2at, tier2mul); got != 0 {
+		t.Fatalf("zero rate: got %v, want 0", got)
+	}
+	if got := tieredDiskCostUSD(0, hours, rate, included, tier2at, tier2mul); got != 0 {
+		t.Fatalf("zero disk: got %v, want 0", got)
+	}
+}
+
+// TestMergeSandboxPricing verifies the runtime_config overlay contract that
+// governs whether the live bill picks up the new model. The allowance/tier
+// fields must be inherited from fallback when an (older) operator row omits
+// them — otherwise an existing deployment would silently bill the full root
+// disk from the first GiB. Explicit rates in the row still override fallback,
+// which is precisely why a pre-existing pricing row must be cleared/updated
+// for the new CPU/memory rates to take effect.
+func TestMergeSandboxPricing(t *testing.T) {
+	fallback := SandboxPricingConfig{
+		Enabled:               true,
+		Currency:              "USD",
+		CPUPerHourUSD:         0.0504,
+		MemoryGBPerHourUSD:    0.0162,
+		DiskGBPerHourUSD:      0.000166644,
+		IncludedDiskGiB:       20,
+		DiskTier2ThresholdGiB: 50,
+		DiskTier2Multiplier:   1.25,
+	}
+
+	// Pre-feature operator row: explicit old rates, no allowance fields.
+	legacy := map[string]interface{}{
+		"enabled":                true,
+		"cpu_per_hour_usd":       0.0,
+		"memory_gb_per_hour_usd": 0.0414,
+		"disk_gb_per_hour_usd":   0.000166644,
+	}
+	got := mergeSandboxPricing(fallback, legacy)
+	if got.IncludedDiskGiB != 20 || got.DiskTier2ThresholdGiB != 50 || got.DiskTier2Multiplier != 1.25 {
+		t.Fatalf("allowance/tier must inherit from fallback when row omits them: %+v", got)
+	}
+	if got.CPUPerHourUSD != 0.0 || got.MemoryGBPerHourUSD != 0.0414 {
+		t.Fatalf("explicit legacy rates should override fallback (operator row must be migrated): %+v", got)
+	}
+
+	// New-style row sets allowance + tiering explicitly.
+	full := map[string]interface{}{
+		"included_disk_gib":        30.0,
+		"disk_tier2_threshold_gib": 80.0,
+		"disk_tier2_multiplier":    1.5,
+	}
+	if got := mergeSandboxPricing(fallback, full); got.IncludedDiskGiB != 30 || got.DiskTier2ThresholdGiB != 80 || got.DiskTier2Multiplier != 1.5 {
+		t.Fatalf("explicit allowance/tier not applied: %+v", got)
+	}
+
+	// camelCase keys (admin UI writes these) parse too.
+	if got := mergeSandboxPricing(fallback, map[string]interface{}{"includedDiskGib": 15.0}); got.IncludedDiskGiB != 15 {
+		t.Fatalf("camelCase allowance not applied: got %v", got.IncludedDiskGiB)
+	}
+}
+
 // TestComputeSandboxCost_LedgerLiveParity locks in the property that
 // "Cost so far" cannot jump when a sandbox terminates: the live
 // estimate for an in-flight window must equal the ledger row that

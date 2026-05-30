@@ -80,7 +80,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if msg.GetMemoryMb() >= 64 && msg.GetMemoryMb() <= 8192 {
 		cfg.MemoryMB = msg.GetMemoryMb()
 	}
-	if msg.GetDiskMb() >= 64 && msg.GetDiskMb() <= 10240 {
+	if msg.GetDiskMb() >= 64 && msg.GetDiskMb() <= sandbox.MaxSandboxDiskMB {
 		cfg.DiskMB = msg.GetDiskMb()
 	}
 	if msg.GetTimeoutSeconds() >= 30 && msg.GetTimeoutSeconds() <= 3600 {

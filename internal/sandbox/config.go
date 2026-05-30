@@ -123,9 +123,9 @@ type SandboxConfig struct {
 
 // StorageMountConfig describes an external storage bucket to FUSE-mount inside a sandbox.
 type StorageMountConfig struct {
-	Type      string `json:"type"`       // "s3" | "r2" | "gcs" | "azure"
-	Bucket    string `json:"bucket"`     // bucket/container name
-	MountPath string `json:"mount_path"` // absolute path inside sandbox
+	Type      string `json:"type"`               // "s3" | "r2" | "gcs" | "azure"
+	Bucket    string `json:"bucket"`             // bucket/container name
+	MountPath string `json:"mount_path"`         // absolute path inside sandbox
 	Endpoint  string `json:"endpoint,omitempty"` // custom S3-compatible endpoint
 	SubPath   string `json:"subpath,omitempty"`  // subpath within bucket
 	ReadOnly  bool   `json:"read_only,omitempty"`
@@ -261,13 +261,20 @@ var defaultAllowedHosts = []string{
 	"sum.golang.org",
 }
 
+// MaxSandboxDiskMB is a sanity ceiling on a sandbox's provisioned root disk
+// (1 TiB). It is not a product cap: storage is uncapped and billed per tier
+// (free up to IncludedDiskGiB, base rate to DiskTier2ThresholdGiB, +25%
+// beyond). The ceiling only guards the host from absurd allocations and a
+// typo'd disk_mb from producing a runaway bill. Untyped so it compares
+// cleanly against both int64 and float64 disk values.
+const MaxSandboxDiskMB = 1048576
+
 // DefaultSandboxConfig returns a SandboxConfig with practical VM defaults.
 func DefaultSandboxConfig() SandboxConfig {
 	return SandboxConfig{
 		Enabled:        false,
 		CPULimit:       1.0,
 		MemoryMB:       512,
-		DiskMB:         1024,
 		TimeoutSeconds: 300,
 		NetworkMode:    "allow",
 	}
@@ -309,7 +316,7 @@ func ParseSandboxConfig(config map[string]interface{}) SandboxConfig {
 	if mem, ok := sandboxMap["memory_mb"].(float64); ok && mem >= 64 && mem <= 8192 {
 		cfg.MemoryMB = int64(mem)
 	}
-	if disk, ok := sandboxMap["disk_mb"].(float64); ok && disk >= 64 && disk <= 10240 {
+	if disk, ok := sandboxMap["disk_mb"].(float64); ok && disk >= 64 && disk <= MaxSandboxDiskMB {
 		cfg.DiskMB = int64(disk)
 	}
 	if timeout, ok := sandboxMap["timeout_seconds"].(float64); ok && timeout >= 30 && timeout <= 3600 {
@@ -460,18 +467,31 @@ type SandboxPricingConfig struct {
 	DiskGBPerHourUSD      float64            `json:"disk_gb_per_hour_usd"`
 	PlatformFeePerHourUSD float64            `json:"platform_fee_per_hour_usd"`
 	TierMultipliers       map[string]float64 `json:"tier_multipliers"`
+
+	// Storage allowance + overage tiering. The first IncludedDiskGiB of a
+	// sandbox's root disk is free (dedicated, not billed). Disk above the
+	// allowance and up to DiskTier2ThresholdGiB is billed at DiskGBPerHourUSD;
+	// disk beyond DiskTier2ThresholdGiB is billed at the rate times
+	// DiskTier2Multiplier (marginal tiering — only the portion in each band
+	// is charged at that band's rate).
+	IncludedDiskGiB       float64 `json:"included_disk_gib"`
+	DiskTier2ThresholdGiB float64 `json:"disk_tier2_threshold_gib"`
+	DiskTier2Multiplier   float64 `json:"disk_tier2_multiplier"`
 }
 
 // DefaultGlobalSandboxConfig returns global config with safe defaults.
 func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 	return GlobalSandboxConfig{
-		Enabled:                  false,
-		Backend:                  "docker",
-		MaxSandboxes:             500,
-		DefaultImage:             DefaultBaseImage,
-		MaxCPU:                   4.0,
-		MaxMemoryMB:              4096,
-		MaxDiskMB:                4096,
+		Enabled:      false,
+		Backend:      "docker",
+		MaxSandboxes: 500,
+		DefaultImage: DefaultBaseImage,
+		MaxCPU:       4.0,
+		MaxMemoryMB:  4096,
+		// Storage is uncapped as a product matter (billed per tier); the
+		// sanity ceiling only protects the host. Operators/tenants can set a
+		// smaller per-deployment cap via runtime_config.
+		MaxDiskMB:                MaxSandboxDiskMB,
 		MaxTimeoutSecs:           3600,
 		DefaultIdleRetentionSecs: 1 * 24 * 60 * 60,   // 1 day
 		MaxIdleRetentionSecs:     365 * 24 * 60 * 60, // 1 year
@@ -487,13 +507,21 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		Pricing: SandboxPricingConfig{
 			Enabled:  true,
 			Currency: "USD",
-			// Blaxel-aligned baseline:
-			// sandbox runtime: $0.0000115 / GB-second => $0.0414 / GB-hour
-			// volume runtime:  $0.00000004629 / GB-second => $0.000166644 / GB-hour
-			CPUPerHourUSD:         0.0,
-			MemoryGBPerHourUSD:    0.0414,
+			// Compute rates (vCPU/memory) are Daytona-aligned; storage keeps
+			// the Blaxel-aligned volume-runtime rate.
+			//   vCPU:    $0.0504 / vCPU-hour
+			//   memory:  $0.0162 / GiB-hour
+			//   storage: $0.00000004629 / GiB-second => $0.000166644 / GiB-hour
+			CPUPerHourUSD:         0.0504,
+			MemoryGBPerHourUSD:    0.0162,
 			DiskGBPerHourUSD:      0.000166644,
 			PlatformFeePerHourUSD: 0.0,
+			// Each sandbox gets 20 GiB of dedicated storage free. Storage
+			// from 20-50 GiB is billed at the base rate; beyond 50 GiB the
+			// marginal rate rises 25%.
+			IncludedDiskGiB:       20.0,
+			DiskTier2ThresholdGiB: 50.0,
+			DiskTier2Multiplier:   1.25,
 			TierMultipliers: map[string]float64{
 				"free":       1.0,
 				"basic":      1.0,
