@@ -236,6 +236,8 @@ export function SandboxForm({
 
     const cpuHourlyRaw = cpu * sandboxPricing.cpuPerHourUsd
     const memoryHourlyRaw = memoryGb * sandboxPricing.memoryGbPerHourUsd
+    // Tiered: first includedDiskGib free, +25% beyond the tier-2 threshold.
+    const diskHourlyRaw = estimateDiskHourlyUsd(diskGb, sandboxPricing)
     const platformHourlyRaw = sandboxPricing.platformFeePerHourUsd
     const subtotalHourlyRaw =
       cpuHourlyRaw + memoryHourlyRaw + diskHourlyRaw + platformHourlyRaw

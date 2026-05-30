@@ -3545,6 +3545,19 @@ func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath s
 	dst.MemoryGBPerHourUSD = pricing.MemoryPerGiBHour
 	dst.DiskGBPerHourUSD = pricing.DiskPerGiBHour
 	dst.PlatformFeePerHourUSD = pricing.PlatformPerSandboxHour
+	// Storage allowance + tiering. Guarded with >0 so a plans.json that
+	// omits these can't silently zero the included allowance (which would
+	// bill the full root disk from the first GiB); the DefaultGlobalSandboxConfig
+	// seed (20 GiB free, 50 GiB tier-2 threshold, 1.25x) stays in effect.
+	if pricing.IncludedDiskGiB > 0 {
+		dst.IncludedDiskGiB = pricing.IncludedDiskGiB
+	}
+	if pricing.DiskTier2ThresholdGiB > 0 {
+		dst.DiskTier2ThresholdGiB = pricing.DiskTier2ThresholdGiB
+	}
+	if pricing.DiskTier2Multiplier > 0 {
+		dst.DiskTier2Multiplier = pricing.DiskTier2Multiplier
+	}
 	return nil
 }
 
@@ -3572,6 +3585,15 @@ func applySandboxPricingOverrides(dst *sandbox.SandboxPricingConfig, src validat
 	}
 	if src.PlatformFeePerHourUSD > 0 {
 		dst.PlatformFeePerHourUSD = src.PlatformFeePerHourUSD
+	}
+	if src.IncludedDiskGiB > 0 {
+		dst.IncludedDiskGiB = src.IncludedDiskGiB
+	}
+	if src.DiskTier2ThresholdGiB > 0 {
+		dst.DiskTier2ThresholdGiB = src.DiskTier2ThresholdGiB
+	}
+	if src.DiskTier2Multiplier > 0 {
+		dst.DiskTier2Multiplier = src.DiskTier2Multiplier
 	}
 	if len(src.TierMultipliers) > 0 {
 		dst.TierMultipliers = src.TierMultipliers

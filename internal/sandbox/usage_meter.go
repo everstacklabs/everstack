@@ -87,6 +87,9 @@ func (m *SandboxManager) recordUsageSnapshot(
 		"memory_gb_per_hour_usd":    memRate,
 		"disk_gb_per_hour_usd":      diskRate,
 		"platform_fee_per_hour_usd": platformRate,
+		"included_disk_gib":         pricing.IncludedDiskGiB,
+		"disk_tier2_threshold_gib":  pricing.DiskTier2ThresholdGiB,
+		"disk_tier2_multiplier":     pricing.DiskTier2Multiplier,
 		"tier_multipliers":          pricing.TierMultipliers,
 		// New fields — the resolved tier and applied multiplier are
 		// recorded explicitly so a future audit can answer "why was
@@ -208,6 +211,16 @@ func (m *SandboxManager) resolvePricingFromRuntimeConfig(ctx context.Context, fa
 		return fallback
 	}
 
+}
+
+// mergeSandboxPricing overlays an operator-set pricing block (the parsed
+// runtime_config sandbox.pricing object) onto a fallback config. Only keys
+// present in pricingRaw take effect; everything else — crucially the
+// IncludedDiskGiB allowance and tier-2 fields, which existing rows predate —
+// is inherited from fallback. Pulled out as a pure function so the overlay
+// contract is unit-testable without a database. snake_case and camelCase
+// keys are both accepted (admin UI writes camelCase; configs use snake_case).
+func mergeSandboxPricing(fallback SandboxPricingConfig, pricingRaw map[string]interface{}) SandboxPricingConfig {
 	merged := fallback
 	if v, ok := pricingRaw["enabled"].(bool); ok {
 		merged.Enabled = v
@@ -226,6 +239,15 @@ func (m *SandboxManager) resolvePricingFromRuntimeConfig(ctx context.Context, fa
 	}
 	if v, ok := toFloat(pricingRaw["platform_fee_per_hour_usd"], pricingRaw["platformFeePerHourUsd"]); ok {
 		merged.PlatformFeePerHourUSD = v
+	}
+	if v, ok := toFloat(pricingRaw["included_disk_gib"], pricingRaw["includedDiskGib"]); ok {
+		merged.IncludedDiskGiB = v
+	}
+	if v, ok := toFloat(pricingRaw["disk_tier2_threshold_gib"], pricingRaw["diskTier2ThresholdGib"]); ok {
+		merged.DiskTier2ThresholdGiB = v
+	}
+	if v, ok := toFloat(pricingRaw["disk_tier2_multiplier"], pricingRaw["diskTier2Multiplier"]); ok {
+		merged.DiskTier2Multiplier = v
 	}
 	if tierMap, ok := pricingRaw["tier_multipliers"].(map[string]interface{}); ok {
 		merged.TierMultipliers = mergeTierMultipliers(merged.TierMultipliers, tierMap)

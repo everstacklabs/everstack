@@ -216,7 +216,7 @@ export function CreateSandboxPage({
   const [sandboxName, setSandboxName] = useState('')
   const [cpuLimit, setCpuLimit] = useState(1)
   const [memoryMb, setMemoryMb] = useState(512)
-  const [diskMb, setDiskMb] = useState(1024)
+  const [diskMb, setDiskMb] = useState(20480) // 20 GiB dedicated storage, included free
   const [timeoutSeconds, setTimeoutSeconds] = useState(300)
   const [networkMode, setNetworkMode] = useState('allow')
   const [allowedHosts, setAllowedHosts] = useState<string[]>([])

@@ -416,7 +416,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	if body.MemoryMB >= 64 && body.MemoryMB <= 8192 {
 		cfg.MemoryMB = int64(body.MemoryMB)
 	}
-	if body.DiskMB >= 64 && body.DiskMB <= 10240 {
+	if body.DiskMB >= 64 && body.DiskMB <= sandbox.MaxSandboxDiskMB {
 		cfg.DiskMB = int64(body.DiskMB)
 	}
 	if body.TimeoutSeconds >= 30 && body.TimeoutSeconds <= 3600 {
@@ -523,7 +523,7 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	if body.MemoryMb >= 64 && body.MemoryMb <= 8192 {
 		cfg.MemoryMB = int64(body.MemoryMb)
 	}
-	if body.DiskMb >= 64 && body.DiskMb <= 10240 {
+	if body.DiskMb >= 64 && body.DiskMb <= sandbox.MaxSandboxDiskMB {
 		cfg.DiskMB = int64(body.DiskMb)
 	}
 	if body.TimeoutSeconds >= 30 && body.TimeoutSeconds <= 3600 {
