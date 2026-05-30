@@ -738,6 +738,49 @@ service AgentsService {
     option (google.api.http) = {get: "/v1/sandbox/instances/{sandbox_id}/lsp"};
   }
 
+  rpc SandboxMetricsHistory(SandboxMetricsHistoryRequest) returns (SandboxMetricsHistoryResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Time-series resource metrics for a sandbox"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/instances/{sandbox_id}/metrics/history"};
+  }
+
+  rpc SandboxMetricsBatch(SandboxMetricsBatchRequest) returns (SandboxMetricsBatchResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Latest metrics snapshot for multiple sandboxes"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/metrics/batch"};
+  }
+
+  rpc ComputerUse(ComputerUseRequest) returns (ComputerUseResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Computer Use op (screenshot, mouse/keyboard, recording)"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/sandbox/instances/{sandbox_id}/computer/{op=**}"
+      body: "*"
+    };
+  }
+
+  rpc ComputerUseInfo(ComputerUseInfoRequest) returns (ComputerUseInfoResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List Computer Use capabilities for a sandbox"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/instances/{sandbox_id}/computer"};
+  }
+
   // --- Persistent Agent Memory ---
 
   rpc ListAgentMemories(ListAgentMemoriesRequest) returns (ListAgentMemoriesResponse) {

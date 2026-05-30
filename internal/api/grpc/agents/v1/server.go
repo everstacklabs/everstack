@@ -1233,6 +1233,42 @@ func (g *GrpcServer) SandboxLSPInfo(ctx context.Context, req *agentspb.SandboxLS
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) SandboxMetricsHistory(ctx context.Context, req *agentspb.SandboxMetricsHistoryRequest) (*agentspb.SandboxMetricsHistoryResponse, error) {
+	cReq := &connect.Request[agentspb.SandboxMetricsHistoryRequest]{Msg: req}
+	resp, err := g.base.SandboxMetricsHistory(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) SandboxMetricsBatch(ctx context.Context, req *agentspb.SandboxMetricsBatchRequest) (*agentspb.SandboxMetricsBatchResponse, error) {
+	cReq := &connect.Request[agentspb.SandboxMetricsBatchRequest]{Msg: req}
+	resp, err := g.base.SandboxMetricsBatch(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ComputerUse(ctx context.Context, req *agentspb.ComputerUseRequest) (*agentspb.ComputerUseResponse, error) {
+	cReq := &connect.Request[agentspb.ComputerUseRequest]{Msg: req}
+	resp, err := g.base.ComputerUse(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ComputerUseInfo(ctx context.Context, req *agentspb.ComputerUseInfoRequest) (*agentspb.ComputerUseInfoResponse, error) {
+	cReq := &connect.Request[agentspb.ComputerUseInfoRequest]{Msg: req}
+	resp, err := g.base.ComputerUseInfo(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 // Agent Memory GrpcServer wrappers
 
 func (g *GrpcServer) ListAgentMemories(ctx context.Context, req *agentspb.ListAgentMemoriesRequest) (*agentspb.ListAgentMemoriesResponse, error) {

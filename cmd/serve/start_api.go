@@ -664,8 +664,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 	// Computer Use (POR-91-94) and LSP (POR-84, POR-85) handlers.
-	// Registered inside the agents server block below (need agentsServer).
-	var computerUseHandler, computerUseInfoHandler http.Handler
+	// Computer Use + LSP are served via ConnectRPC (see agents_service.proto).
 	// MCP setup endpoint (POR-95): GET /v1/mcp/config?client=claude
 	var mcpConfigHandler http.Handler
 	router.HandleFunc("/v1/mcp/config", func(w http.ResponseWriter, r *http.Request) {
@@ -701,7 +700,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
 	var sandboxBulkUploadHandler http.Handler
 	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
-	var sandboxMetricsHandler, sandboxMetricsHistoryHandler, sandboxMetricsBatchHandler, sandboxRenewExpirationHandler http.Handler
+	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
 	var browserStreamHandler, browserStreamByIDHandler http.Handler
 	var userInputHandler, stopTurnHandler, agentCapabilitiesHandler http.Handler
 	var deployInvokeHandler, deployStreamHandler http.Handler
@@ -710,19 +709,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
 	})
-	// Computer Use routes (POR-91-94) -- registered after sandboxNotReady is declared.
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/computer", func(w http.ResponseWriter, r *http.Request) {
-		if h := computerUseInfoHandler; h != nil {
-			h.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/computer/{op:.*}", func(w http.ResponseWriter, r *http.Request) {
-		if h := computerUseHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET", "POST", "DELETE")
+	// Computer Use (POR-91-94) is served by the gRPC Gateway via the ComputerUse /
+	// ComputerUseInfo RPCs (POST /v1/sandbox/instances/{sandbox_id}/computer/{op=**},
+	// GET .../computer), behind the AgentsService interceptor chain.
 	router.HandleFunc("/v1/sandbox/{session_id}/shell", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxShellHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1094,16 +1083,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/metrics/history", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxMetricsHistoryHandler; h != nil {
-			h.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/metrics/batch", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxMetricsBatchHandler; h != nil {
-			h.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
+	// metrics/history and metrics/batch are served by the gRPC Gateway via the
+	// SandboxMetricsHistory / SandboxMetricsBatch RPCs (agents_service.proto),
+	// behind the AgentsService interceptor chain. The point-in-time /metrics and
+	// the SSE /metrics/watch stream stay raw (streaming).
 	router.HandleFunc("/v1/sandbox/{sandbox_id}/renew-expiration", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxRenewExpirationHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1853,8 +1836,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFilesHandler = http.HandlerFunc(agentsServer.HandleSandboxFilesHTTP)
 		sandboxFileSearchHandler = http.HandlerFunc(agentsServer.HandleSearchSandboxFilesHTTP)
 		sandboxSSHInfoHandler = http.HandlerFunc(agentsServer.HandleSandboxSSHInfoHTTP)
-		computerUseHandler = http.HandlerFunc(agentsServer.HandleComputerUse)
-		computerUseInfoHandler = http.HandlerFunc(agentsServer.HandleComputerUseInfo)
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
@@ -1920,8 +1901,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if agentsDB != nil {
 			mRepo := sandboxmetrics.NewRepository(agentsDB)
 			agentsServer.SetMetricsRepository(mRepo)
-			sandboxMetricsHistoryHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsHistory)
-			sandboxMetricsBatchHandler = http.HandlerFunc(agentsServer.HandleSandboxMetricsBatch)
+			// history + batch are served via ConnectRPC (SandboxMetricsHistory /
+			// SandboxMetricsBatch). Only the background collector is wired here.
 			// Start background collector.
 			mCollector := sandboxmetrics.NewCollector(agentsDB, sandboxMgr)
 			go mCollector.Run(ctx)

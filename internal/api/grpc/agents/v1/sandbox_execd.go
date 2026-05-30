@@ -1080,63 +1080,6 @@ func (s *Server) HandleSandboxMetricsStream(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// HandleSandboxMetricsHistory returns stored time-series metric snapshots.
-// GET /v1/sandbox/{sandbox_id}/metrics/history?limit=120
-func (s *Server) HandleSandboxMetricsHistory(w http.ResponseWriter, r *http.Request) {
-	if s.metricsRepo == nil {
-		sandboxJSONError(w, http.StatusServiceUnavailable, "metrics history not configured")
-		return
-	}
-	sandboxID := mux.Vars(r)["sandbox_id"]
-	if _, _, err := s.resolveSandbox(sandboxID); err != nil {
-		sandboxJSONError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	limit := 120
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			limit = n
-		}
-	}
-	snaps, err := s.metricsRepo.History(r.Context(), sandboxID, limit)
-	if err != nil {
-		sandboxJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"snapshots": snaps, "total": len(snaps)})
-}
-
-// HandleSandboxMetricsBatch returns the latest metrics snapshot for multiple sandboxes.
-// GET /v1/sandbox/metrics/batch?ids=id1,id2,id3
-func (s *Server) HandleSandboxMetricsBatch(w http.ResponseWriter, r *http.Request) {
-	if s.metricsRepo == nil {
-		sandboxJSONError(w, http.StatusServiceUnavailable, "metrics history not configured")
-		return
-	}
-	rawIDs := r.URL.Query().Get("ids")
-	if rawIDs == "" {
-		sandboxJSONError(w, http.StatusBadRequest, "ids parameter is required")
-		return
-	}
-	ids := strings.Split(rawIDs, ",")
-	if len(ids) > 50 {
-		ids = ids[:50] // cap to avoid overloading the query
-	}
-	snaps, err := s.metricsRepo.LatestBatch(r.Context(), ids)
-	if err != nil {
-		sandboxJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// Index by sandbox_id for easy client-side lookup.
-	byID := make(map[string]interface{}, len(snaps))
-	for _, s := range snaps {
-		byID[s.SandboxID] = s
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"metrics": byID})
-}
-
 // -------------------------------------------------------------------
 // TTL Renewal
 // -------------------------------------------------------------------
