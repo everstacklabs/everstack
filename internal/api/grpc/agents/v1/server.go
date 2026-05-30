@@ -1197,6 +1197,42 @@ func (g *GrpcServer) ResizeSandbox(ctx context.Context, req *agentspb.ResizeSand
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) ContentSearch(ctx context.Context, req *agentspb.ContentSearchRequest) (*agentspb.ContentSearchResponse, error) {
+	cReq := &connect.Request[agentspb.ContentSearchRequest]{Msg: req}
+	resp, err := g.base.ContentSearch(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GlobalReplace(ctx context.Context, req *agentspb.GlobalReplaceRequest) (*agentspb.GlobalReplaceResponse, error) {
+	cReq := &connect.Request[agentspb.GlobalReplaceRequest]{Msg: req}
+	resp, err := g.base.GlobalReplace(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) SandboxLSP(ctx context.Context, req *agentspb.SandboxLSPRequest) (*agentspb.SandboxLSPResponse, error) {
+	cReq := &connect.Request[agentspb.SandboxLSPRequest]{Msg: req}
+	resp, err := g.base.SandboxLSP(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) SandboxLSPInfo(ctx context.Context, req *agentspb.SandboxLSPInfoRequest) (*agentspb.SandboxLSPInfoResponse, error) {
+	cReq := &connect.Request[agentspb.SandboxLSPInfoRequest]{Msg: req}
+	resp, err := g.base.SandboxLSPInfo(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 // Agent Memory GrpcServer wrappers
 
 func (g *GrpcServer) ListAgentMemories(ctx context.Context, req *agentspb.ListAgentMemoriesRequest) (*agentspb.ListAgentMemoriesResponse, error) {

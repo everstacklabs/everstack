@@ -1494,6 +1494,84 @@ message ResizeSandboxResponse {
   string note = 7;
 }
 
+// ContentSearch greps file contents inside a sandbox (POR-?? / #290).
+message ContentSearchRequest {
+  string sandbox_id = 1;
+  // Regex/literal pattern to search for.
+  string pattern = 2;
+  // Directory to search in (default ".").
+  string path = 3;
+}
+
+message SearchMatch {
+  string path = 1;
+  int32 line = 2;
+  string match_text = 3;
+}
+
+message ContentSearchResponse {
+  repeated SearchMatch matches = 1;
+  int32 total = 2;
+  string pattern = 3;
+  string path = 4;
+}
+
+// GlobalReplace performs find-and-replace across files in a sandbox (#290).
+message GlobalReplaceRequest {
+  string sandbox_id = 1;
+  // Directory to operate in (default ".").
+  string path = 2;
+  string pattern = 3;
+  string replacement = 4;
+  bool recursive = 5;
+  // When true, returns a preview without modifying files.
+  bool dry_run = 6;
+}
+
+message GlobalReplaceResponse {
+  bool dry_run = 1;
+  string pattern = 2;
+  string replacement = 3;
+  string path = 4;
+  string output = 5;
+  int32 exit_code = 6;
+}
+
+// SandboxLSP runs an exec-based language-server operation (#295). The op output
+// is tool-dependent freeform JSON (diagnostics array, symbols array, etc.), so
+// it is returned as a raw JSON string rather than a fixed schema.
+message SandboxLSPRequest {
+  string sandbox_id = 1;
+  // "python" | "typescript" | "javascript".
+  string lang = 2;
+  // "diagnostics" | "symbols" | "document-symbols" | "workspace-symbols".
+  string op = 3;
+  // File path the op targets (required for diagnostics/symbols).
+  string path = 4;
+  // Query string (workspace-symbols).
+  string query = 5;
+}
+
+message SandboxLSPResponse {
+  // Raw JSON produced by the underlying tool (array or object).
+  string result_json = 1;
+}
+
+message SandboxLSPInfoRequest {
+  string sandbox_id = 1;
+}
+
+message LSPLanguageInfo {
+  string language = 1;
+  repeated string endpoints = 2;
+}
+
+message SandboxLSPInfoResponse {
+  string sandbox_id = 1;
+  repeated LSPLanguageInfo languages = 2;
+  string note = 3;
+}
+
 // --- Persistent Agent Memory ---
 
 // AgentMemoryConfig configures persistent memory for an agent.
