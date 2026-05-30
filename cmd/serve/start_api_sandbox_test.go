@@ -104,17 +104,26 @@ func TestApplySandboxPricingFromPlans(t *testing.T) {
 	if pricing.Currency != "USD" {
 		t.Fatalf("currency = %q, want USD", pricing.Currency)
 	}
-	if pricing.CPUPerHourUSD != 0 {
-		t.Fatalf("cpu rate = %v, want 0", pricing.CPUPerHourUSD)
+	if pricing.CPUPerHourUSD != 0.0504 {
+		t.Fatalf("cpu rate = %v, want 0.0504", pricing.CPUPerHourUSD)
 	}
-	if pricing.MemoryGBPerHourUSD != 0.0414 {
-		t.Fatalf("memory rate = %v, want 0.0414", pricing.MemoryGBPerHourUSD)
+	if pricing.MemoryGBPerHourUSD != 0.0162 {
+		t.Fatalf("memory rate = %v, want 0.0162", pricing.MemoryGBPerHourUSD)
 	}
 	if pricing.DiskGBPerHourUSD != 0.000166644 {
 		t.Fatalf("disk rate = %v, want 0.000166644", pricing.DiskGBPerHourUSD)
 	}
 	if pricing.PlatformFeePerHourUSD != 0 {
 		t.Fatalf("platform rate = %v, want 0", pricing.PlatformFeePerHourUSD)
+	}
+	if pricing.IncludedDiskGiB != 20 {
+		t.Fatalf("included disk = %v, want 20", pricing.IncludedDiskGiB)
+	}
+	if pricing.DiskTier2ThresholdGiB != 50 {
+		t.Fatalf("tier2 threshold = %v, want 50", pricing.DiskTier2ThresholdGiB)
+	}
+	if pricing.DiskTier2Multiplier != 1.25 {
+		t.Fatalf("tier2 multiplier = %v, want 1.25", pricing.DiskTier2Multiplier)
 	}
 }
 
