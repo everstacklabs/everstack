@@ -375,7 +375,7 @@ func (r *Repository) ApplyTransition(ctx context.Context, tx *sqlx.Tx, next Row)
 		    reconcile_attempts  = 0,
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
-		    archived_at         = CASE WHEN $2 = 'archived' THEN NOW() ELSE archived_at END,
+		    archived_at         = CASE WHEN $2::text = 'archived' THEN NOW() ELSE archived_at END,
 		    updated_at          = NOW()
 		WHERE id = $1`
 	if _, err := tx.ExecContext(ctx, q,
@@ -522,17 +522,17 @@ func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) er
 		UPDATE sandbox_instances
 		SET desired_state = $2,
 		    lifecycle_state = CASE
-		        WHEN $2 = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
-		        WHEN $2 = 'archived'   AND lifecycle_state = 'sleeping'          THEN 'archiving'
-		        WHEN $2 = 'running'    AND lifecycle_state IN ('sleeping','archived') THEN 'reviving'
-		        WHEN $2 = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'archived') THEN 'terminating'
+		        WHEN $2::text = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
+		        WHEN $2::text = 'archived'   AND lifecycle_state = 'sleeping'          THEN 'archiving'
+		        WHEN $2::text = 'running'    AND lifecycle_state IN ('sleeping','archived') THEN 'reviving'
+		        WHEN $2::text = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'archived') THEN 'terminating'
 		        ELSE lifecycle_state
 		    END,
 		    status = CASE
-		        WHEN $2 = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
-		        WHEN $2 = 'archived'   AND lifecycle_state = 'sleeping'          THEN 'archiving'
-		        WHEN $2 = 'running'    AND lifecycle_state IN ('sleeping','archived') THEN 'reviving'
-		        WHEN $2 = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'archived') THEN 'terminating'
+		        WHEN $2::text = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
+		        WHEN $2::text = 'archived'   AND lifecycle_state = 'sleeping'          THEN 'archiving'
+		        WHEN $2::text = 'running'    AND lifecycle_state IN ('sleeping','archived') THEN 'reviving'
+		        WHEN $2::text = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'archived') THEN 'terminating'
 		        ELSE status
 		    END,
 		    reconcile_after = NOW(),

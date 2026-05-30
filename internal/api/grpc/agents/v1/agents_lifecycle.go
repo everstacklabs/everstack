@@ -918,7 +918,14 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 		FROM agent_definitions ad
 		LEFT JOIN sandbox_instances si ON si.id = COALESCE(NULLIF(ad.sandbox_id, ''), 'wks_' || ad.id)
 		WHERE ad.lifecycle_mode = 'persistent'
-		  AND ad.lifecycle_status IN ('created', 'idle', 'running', 'sleeping', 'provisioning')
+		  -- 'sleeping' is intentionally excluded: a sleeping agent was
+		  -- hibernated on purpose (the reaper stopped its sandbox for
+		  -- idleness), so its destroyed VM is the correct resting state,
+		  -- not an orphan. Waking is demand-driven (AgentMessageBus
+		  -- auto-wakes on SendMessage; WakeAgent RPC for explicit wake).
+		  -- Reviving sleeping agents here re-provisions the VM every tick
+		  -- and fights the reaper, producing a ~2-min sleep/wake flap.
+		  AND ad.lifecycle_status IN ('created', 'idle', 'running', 'provisioning')
 		  AND ad.deleted_at IS NULL
 		  -- Skip agents currently being provisioned (updated within the last 4 min).
 		  -- This prevents concurrent reprovision attempts from the periodic loop.
