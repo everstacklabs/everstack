@@ -365,7 +365,7 @@ func (r *Repository) RollbackClaim(tx *sqlx.Tx) error {
 func (r *Repository) ApplyTransition(ctx context.Context, tx *sqlx.Tx, next Row) error {
 	const q = `
 		UPDATE sandbox_instances
-		SET lifecycle_state     = $2,
+		SET lifecycle_state     = $2::text,
 		    status              = $3,
 		    desired_state       = $4,
 		    container_id        = $5,
@@ -520,7 +520,7 @@ func (r *Repository) RecordFailure(
 func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) error {
 	const q = `
 		UPDATE sandbox_instances
-		SET desired_state = $2,
+		SET desired_state = $2::text,
 		    lifecycle_state = CASE
 		        WHEN $2::text = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
 		        WHEN $2::text = 'archived'   AND lifecycle_state = 'sleeping'          THEN 'archiving'
