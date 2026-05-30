@@ -6,6 +6,11 @@ export interface SandboxPricingConfig {
   memoryGbPerHourUsd: number
   diskGbPerHourUsd: number
   platformFeePerHourUsd: number
+  includedDiskGib: number
+  /** GiB above which the marginal storage rate rises. */
+  diskTier2ThresholdGib: number
+  /** Multiplier applied to the storage rate beyond the tier-2 threshold. */
+  diskTier2Multiplier: number
   tierMultipliers: Record<string, number>
 }
 
@@ -41,6 +46,16 @@ const DEFAULT_SANDBOX_PRICING: SandboxPricingConfig = {
   tierMultipliers: DEFAULT_TIER_MULTIPLIERS,
 }
 
+export function estimateDiskHourlyUsd(
+  diskGib: number,
+  pricing: SandboxPricingConfig,
+): number {
+  const included = Math.max(0, pricing.includedDiskGib)
+
+  const threshold = pricing.diskTier2ThresholdGib
+  const mult = pricing.diskTier2Multiplier
+}
+
 export function resolveSandboxPricing(
   featuresConfig: unknown,
 ): SandboxPricingConfig {
@@ -67,6 +82,15 @@ export function resolveSandboxPricing(
     ),
     platformFeePerHourUsd: toNumber(
       DEFAULT_SANDBOX_PRICING.platformFeePerHourUsd,
+    ),
+    includedDiskGib: toNumber(
+      DEFAULT_SANDBOX_PRICING.includedDiskGib,
+    ),
+    diskTier2ThresholdGib: toNumber(
+      DEFAULT_SANDBOX_PRICING.diskTier2ThresholdGib,
+    ),
+    diskTier2Multiplier: toNumber(
+      DEFAULT_SANDBOX_PRICING.diskTier2Multiplier,
     ),
     tierMultipliers: parseTierMultipliers(
     ),
