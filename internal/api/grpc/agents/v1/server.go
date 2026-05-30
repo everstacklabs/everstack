@@ -29,6 +29,7 @@ import (
 	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshots"
+	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	"github.com/everstacklabs/everstack/internal/storage"
@@ -91,6 +92,10 @@ type Server struct {
 	// storage (reuses the sandbox R2 store). nil/empty = metadata-only volumes.
 	volumeStore  storage.ObjectStore
 	volumeBucket string
+
+	// volumeProvisioner mints per-tenant R2 buckets + bucket-scoped credentials
+	// for everstack-volume mounts (may be nil when R2/CF is unconfigured).
+	volumeProvisioner *volstore.Provisioner
 
 	// GitHub App integration (may be nil if not configured)
 	githubApp   *ghpkg.App

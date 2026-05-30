@@ -129,6 +129,12 @@ type StorageMountConfig struct {
 	Endpoint  string `json:"endpoint,omitempty"` // custom S3-compatible endpoint
 	SubPath   string `json:"subpath,omitempty"`  // subpath within bucket
 	ReadOnly  bool   `json:"read_only,omitempty"`
+	// Per-mount S3/R2 credentials (optional). Set by the everstack-volume
+	// rewrite to a tenant-scoped, bucket-scoped R2 token; applied to the mount
+	// subprocess env only. Empty = inherit the agent env (legacy s3/r2 mounts).
+	AccessKeyID     string `json:"access_key_id,omitempty"`
+	SecretAccessKey string `json:"secret_access_key,omitempty"`
+	SessionToken    string `json:"session_token,omitempty"`
 }
 
 // BrowserConfig controls browser automation via CDP (Chrome DevTools Protocol).

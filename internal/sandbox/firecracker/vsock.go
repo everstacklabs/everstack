@@ -170,6 +170,21 @@ func (c *VsockClient) WriteFile(ctx context.Context, path string, content []byte
 	return err
 }
 
+// ConfigureMountsCommand asks the guest agent to FUSE-mount the given storage
+// mounts. Firecracker delivers no environment to the guest, so mounts (and
+// their per-mount scoped credentials) are pushed over vsock after boot rather
+// than read from SANDBOX_MOUNTS_JSON. The StorageMountConfig JSON shape matches
+// the guest agent's mountConfig (kept in sync by hand, like the other types).
+type ConfigureMountsCommand struct {
+	Mounts []sandbox.StorageMountConfig `json:"mounts"`
+}
+
+// ConfigureMounts pushes storage mounts to the guest agent.
+func (c *VsockClient) ConfigureMounts(ctx context.Context, mounts []sandbox.StorageMountConfig) error {
+	_, err := c.call(ctx, "configure_mounts", ConfigureMountsCommand{Mounts: mounts})
+	return err
+}
+
 // ReadFile reads content from a file in the guest VM.
 func (c *VsockClient) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	resp, err := c.call(ctx, "read_file", ReadFileCommand{Path: path})

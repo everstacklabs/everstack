@@ -12,10 +12,16 @@ package main
 //   gcs  — Google Cloud Storage via `gcsfuse`
 //   azure — Azure Blob Storage via `blobfuse2`
 //
-// Credentials are passed via env vars set by the gateway:
-//   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (S3/R2)
-//   GOOGLE_APPLICATION_CREDENTIALS           (GCS)
-//   AZURE_STORAGE_ACCOUNT, AZURE_STORAGE_KEY  (Azure)
+// Credentials: S3/R2 mounts may carry per-mount credentials inline
+// (access_key_id / secret_access_key / session_token). When present, those are
+// applied to the mount subprocess's environment ONLY — not the agent's process
+// env — so an unrelated tenant exec doesn't inherit them. When absent, the
+// mount falls back to inheriting the agent's environment (legacy behavior).
+// GCS/Azure still read GOOGLE_APPLICATION_CREDENTIALS / AZURE_STORAGE_* from env.
+//
+// Note: a credential delivered into a sandbox is ultimately readable by the
+// (root) tenant — isolation comes from SCOPING the credential (a per-tenant,
+// bucket-scoped R2 token), not from hiding it.
 
 import (
 	"encoding/json"
@@ -32,6 +38,38 @@ type mountConfig struct {
 	Endpoint  string `json:"endpoint,omitempty"`
 	SubPath   string `json:"subpath,omitempty"`
 	ReadOnly  bool   `json:"read_only,omitempty"`
+	// Per-mount S3/R2 credentials (optional). Applied to the mount subprocess
+	// env only; empty = inherit the agent env (legacy).
+	AccessKeyID     string `json:"access_key_id,omitempty"`
+	SecretAccessKey string `json:"secret_access_key,omitempty"`
+	SessionToken    string `json:"session_token,omitempty"`
+}
+
+// s3MountEnv builds the environment for an S3/R2 mount subprocess. With
+// per-mount credentials, it starts from a copy of the agent env with any
+// inherited AWS_* creds stripped, then injects only this mount's creds — so the
+// long-lived mount daemon holds exactly this volume's (tenant-scoped) token and
+// nothing else. Without per-mount creds, it inherits the agent env unchanged.
+func s3MountEnv(m mountConfig) []string {
+	if m.AccessKeyID == "" && m.SecretAccessKey == "" {
+		return os.Environ()
+	}
+	base := os.Environ()
+	env := make([]string, 0, len(base)+3)
+	for _, e := range base {
+		if strings.HasPrefix(e, "AWS_ACCESS_KEY_ID=") ||
+			strings.HasPrefix(e, "AWS_SECRET_ACCESS_KEY=") ||
+			strings.HasPrefix(e, "AWS_SESSION_TOKEN=") {
+			continue
+		}
+		env = append(env, e)
+	}
+	env = append(env, "AWS_ACCESS_KEY_ID="+m.AccessKeyID)
+	env = append(env, "AWS_SECRET_ACCESS_KEY="+m.SecretAccessKey)
+	if m.SessionToken != "" {
+		env = append(env, "AWS_SESSION_TOKEN="+m.SessionToken)
+	}
+	return env
 }
 
 // applyStorageMounts reads SANDBOX_MOUNTS_JSON and mounts each configured store.
@@ -87,7 +125,7 @@ func mountS3(m mountConfig) error {
 		args = append([]string{"--read-only"}, args...)
 	}
 	cmd := exec.Command(bin, args...)
-	cmd.Env = os.Environ()
+	cmd.Env = s3MountEnv(m)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("mount-s3: %w", err)
@@ -171,7 +209,8 @@ func mountViaRclone(m mountConfig) error {
 		args = append(args, "--read-only")
 	}
 	cmd := exec.Command(bin, args...)
-	cmd.Env = os.Environ()
+	// rclone's :s3: backend reads AWS_ACCESS_KEY_ID/SECRET/SESSION_TOKEN.
+	cmd.Env = s3MountEnv(m)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("rclone mount: %w", err)

@@ -224,9 +224,30 @@ func handleRequest(req rpcRequest) rpcResponse {
 		return handleSessionList(req.Params)
 	case "session_kill":
 		return handleSessionKill(req.Params)
+	case "configure_mounts":
+		return handleConfigureMounts(req.Params)
 	default:
 		return rpcResponse{Error: fmt.Sprintf("unknown method: %s", req.Method)}
 	}
+}
+
+// handleConfigureMounts applies storage mounts pushed by the host over vsock.
+// This is how Firecracker guests get mounts: there's no env-injection path, so
+// SANDBOX_MOUNTS_JSON is empty in the VM and the host delivers mounts (incl.
+// per-mount scoped creds) here after boot.
+func handleConfigureMounts(params json.RawMessage) rpcResponse {
+	var cmd struct {
+		Mounts []mountConfig `json:"mounts"`
+	}
+	if err := json.Unmarshal(params, &cmd); err != nil {
+		return rpcResponse{Error: "invalid configure_mounts params: " + err.Error()}
+	}
+	for _, m := range cmd.Mounts {
+		if err := applyMount(m); err != nil {
+			fmt.Fprintf(os.Stderr, "sandbox-agent: mount %s@%s: %v\n", m.Type, m.MountPath, err)
+		}
+	}
+	return rpcResponse{Result: "ok"}
 }
 
 func handleExec(params json.RawMessage) rpcResponse {

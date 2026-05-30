@@ -210,11 +210,11 @@ func (b *FirecrackerBackend) getOrCreateLogs(id string) *logbuffer.Buffer {
 // Create provisions a new Firecracker microVM for the sandbox.
 func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 
 	// Try to acquire a warm VM from the pool
 	vm, err := b.pool.Acquire(ctx, id, config)
 	if err != nil {
+		b.mu.Unlock()
 		return nil, fmt.Errorf("failed to create VM: %w", err)
 	}
 
@@ -244,6 +244,33 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 	if err := writeVMState(vm); err != nil {
 		logger.WithFields("sandbox_id", id, "error", err.Error()).
 			Warn("firecracker_sandbox: failed to persist VM state; agent restart will lose this VM")
+	}
+
+	// Release the backend lock BEFORE any vsock I/O so a slow/hung guest can't
+	// stall concurrent sandbox creates.
+	b.mu.Unlock()
+
+	// Deliver storage mounts to the guest over vsock. Firecracker has no
+	// env-injection path (unlike docker/k8s, which read SANDBOX_MOUNTS_JSON
+	// from the container env), so the mounts — including the per-mount,
+	// tenant-scoped R2 credentials set by the everstack-volume rewrite — are
+	// parsed from the same env var and pushed over vsock after acquire. Covers
+	// both cold and warm-pool VMs since every sandbox passes through Create.
+	// Best-effort: a failure is logged but doesn't fail creation.
+	if raw := config.EnvVars["SANDBOX_MOUNTS_JSON"]; raw != "" && vm.Vsock != nil {
+		var mounts []sandbox.StorageMountConfig
+		if err := json.Unmarshal([]byte(raw), &mounts); err != nil {
+			logger.WithFields("sandbox_id", id, "error", err.Error()).
+				Warn("firecracker_sandbox: invalid SANDBOX_MOUNTS_JSON")
+		} else if len(mounts) > 0 {
+			if werr := vm.Vsock.WaitReady(ctx, 10*time.Second); werr != nil {
+				logger.WithFields("sandbox_id", id, "error", werr.Error()).
+					Warn("firecracker_sandbox: guest not ready for mount config")
+			} else if merr := vm.Vsock.ConfigureMounts(ctx, mounts); merr != nil {
+				logger.WithFields("sandbox_id", id, "error", merr.Error()).
+					Warn("firecracker_sandbox: failed to configure storage mounts")
+			}
+		}
 	}
 
 	return &sandbox.Instance{

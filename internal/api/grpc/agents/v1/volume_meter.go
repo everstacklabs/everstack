@@ -8,6 +8,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
 	"github.com/everstacklabs/everstack/internal/storage"
 	"github.com/everstacklabs/everstack/internal/usage"
 )
@@ -78,8 +79,12 @@ func (m *VolumeUsageMeter) sweepOnce(ctx context.Context) {
 // meterVolume measures one volume, persists a usage record for the GiB-hours
 // accrued since its last measurement, and updates the stored measurement.
 func (m *VolumeUsageMeter) meterVolume(ctx context.Context, repo *volumeRepo, v *Volume, now time.Time) {
-	prefix := volumeObjectPrefix(v.TenantID, v.ID)
-	objs, err := m.store.List(ctx, m.bucket, prefix)
+	// Per-tenant bucket layout: measure the volume's prefix inside the tenant's
+	// own bucket. The meter's store uses account-level R2 creds, so it can list
+	// any tenant bucket.
+	bucket := volstore.BucketName(v.TenantID)
+	prefix := volumeObjectPrefix(v.ID)
+	objs, err := m.store.List(ctx, bucket, prefix)
 	if err != nil {
 		logger.WithFields("volume_id", v.ID, "error", err.Error()).Warn("volume_meter: measure failed")
 		return

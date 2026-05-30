@@ -12,6 +12,8 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
 	"github.com/everstacklabs/everstack/internal/storage"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
@@ -28,11 +30,13 @@ type Volume struct {
 	UsageMeasuredAt sql.NullTime `db:"usage_measured_at" json:"usage_measured_at"`
 }
 
-// volumeObjectPrefix is the object-storage key prefix that backs a volume.
-// Shared by the metering sweep, delete cleanup, and (later) the attach path so
-// they all agree on where a volume's bytes live.
-func volumeObjectPrefix(tenantID, volumeID string) string {
-	return fmt.Sprintf("tenants/%s/volumes/%s/", tenantID, volumeID)
+// volumeObjectPrefix is the object-storage key prefix that backs a volume,
+// within its tenant's bucket (volstore.BucketName(tenant)). Shared by the
+// metering sweep, delete cleanup, and the attach mount rewrite so they all
+// agree on where a volume's bytes live. The tenant is encoded in the bucket,
+// so the prefix is just volumes/{id}/.
+func volumeObjectPrefix(volumeID string) string {
+	return fmt.Sprintf("volumes/%s/", volumeID)
 }
 
 // volumeRepo handles volume DB operations.
@@ -214,11 +218,14 @@ func (s *Server) DeleteSandboxVolume(
 // purgeVolumeObjects deletes every object under a volume's prefix. No-op when
 // no volume object store is configured (self-hosted without R2).
 func (s *Server) purgeVolumeObjects(ctx context.Context, tenantID, volumeID string) {
-	store, bucket := s.volumeStore, s.volumeBucket
-	if store == nil || bucket == "" {
+	store := s.volumeStore
+	if store == nil {
 		return
 	}
-	prefix := volumeObjectPrefix(tenantID, volumeID)
+	// Per-tenant bucket layout: the account-cred store lists/deletes within
+	// the tenant's own bucket.
+	bucket := volstore.BucketName(tenantID)
+	prefix := volumeObjectPrefix(volumeID)
 	objs, err := store.List(ctx, bucket, prefix)
 	if err != nil {
 		logger.WithFields("volume_id", volumeID, "error", err.Error()).
@@ -245,4 +252,50 @@ func (s *Server) SetVolumeStore(store storage.ObjectStore, bucket string) {
 // metering sweep. Returns (nil, "") when volume backing is not configured.
 func (s *Server) VolumeStore() (storage.ObjectStore, string) {
 	return s.volumeStore, s.volumeBucket
+}
+
+// SetVolumeProvisioner wires the per-tenant R2 bucket/token provisioner used to
+// resolve everstack-volume mounts. nil disables volume attach (metadata only).
+func (s *Server) SetVolumeProvisioner(p *volstore.Provisioner) {
+	s.volumeProvisioner = p
+}
+
+// resolveVolumeMount turns an "everstack-volume" mount (bucket = volume_id) into
+// a concrete, credentialed r2 mount. It enforces tenant ISOLATION: the volume
+// is looked up scoped to the sandbox's tenant, so a volume owned by a different
+// tenant simply isn't found and the mount is dropped. Returns ok=false (mount
+// skipped, logged) on any failure — a missing mount must never silently become
+// access to the wrong data. The credential is a long-lived, bucket-scoped R2
+// token for the tenant's own bucket.
+func (s *Server) resolveVolumeMount(ctx context.Context, tenantID, volumeID, mountPath string, readOnly bool) (sandbox.StorageMountConfig, bool) {
+	if s.db == nil {
+		return sandbox.StorageMountConfig{}, false
+	}
+	if s.volumeProvisioner == nil {
+		logger.WithFields("volume_id", volumeID).
+			Warn("everstack-volume: volume storage not configured; skipping mount")
+		return sandbox.StorageMountConfig{}, false
+	}
+	vol, err := (&volumeRepo{db: s.db}).get(tenantID, volumeID)
+	if err != nil || vol == nil {
+		logger.WithFields("volume_id", volumeID, "tenant_id", tenantID).
+			Warn("everstack-volume: not found or not owned by tenant; skipping mount")
+		return sandbox.StorageMountConfig{}, false
+	}
+	tb, err := s.volumeProvisioner.Resolve(ctx, tenantID)
+	if err != nil {
+		logger.WithFields("volume_id", volumeID, "tenant_id", tenantID, "error", err.Error()).
+			Warn("everstack-volume: bucket provisioning failed; skipping mount")
+		return sandbox.StorageMountConfig{}, false
+	}
+	return sandbox.StorageMountConfig{
+		Type:            "r2",
+		Bucket:          tb.BucketName,
+		MountPath:       mountPath,
+		Endpoint:        tb.Endpoint,
+		SubPath:         "volumes/" + volumeID,
+		ReadOnly:        readOnly,
+		AccessKeyID:     tb.AccessKeyID,
+		SecretAccessKey: tb.SecretAccessKey,
+	}, true
 }

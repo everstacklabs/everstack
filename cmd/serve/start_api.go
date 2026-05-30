@@ -97,6 +97,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
+	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
@@ -1680,10 +1681,27 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// Persistent volumes share the sandbox R2 store. Wire it
 					// for create/delete purge + start the hourly usage-metering
 					// sweep (POR-77). Meter is nil (no-op) if store/bucket unset.
+					//
+					// REQUIREMENT: for metering/purge to see per-tenant volume
+					// buckets (created by the CF provisioner, not this store's
+					// key), the EVS_SANDBOX_R2_* key MUST be account-scoped — a
+					// key scoped only to the snapshot bucket makes every volume
+					// measurement return 0 (under-billing, logged not errored).
 					agentsServer.SetVolumeStore(objectStore, bucket)
 					if vm := agents.NewVolumeUsageMeter(agentsDB, objectStore, bucket, sandboxMgr.EffectiveDiskRateUSD); vm != nil {
 						go vm.Run(ctx)
 						logger.WithFields("bucket", bucket).Info("sandbox: volume usage meter started")
+					}
+
+					// Per-tenant R2 bucket/token provisioner for everstack-volume
+					// mounts. Needs a Cloudflare account id + API token (token +
+					// bucket create/list perms); nil when unset (attach disabled).
+					if prov := volstore.New(agentsDB, volstore.Config{
+						AccountID: os.Getenv("EVS_SANDBOX_R2_ACCOUNT_ID"),
+						APIToken:  os.Getenv("EVS_SANDBOX_R2_CF_API_TOKEN"),
+					}); prov != nil {
+						agentsServer.SetVolumeProvisioner(prov)
+						logger.Info("sandbox: volume bucket provisioner enabled")
 					}
 				}
 			}

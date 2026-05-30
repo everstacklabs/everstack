@@ -152,6 +152,16 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if protoMounts := msg.GetMounts(); len(protoMounts) > 0 {
 		mounts := make([]sandbox.StorageMountConfig, 0, len(protoMounts))
 		for _, m := range protoMounts {
+			// everstack-volume (bucket = volume_id) is rewritten into a
+			// concrete, credentialed r2 mount against the tenant's own bucket,
+			// with a tenant-isolation check. A volume not owned by this tenant
+			// is dropped (resolveVolumeMount returns false), never mounted.
+			if strings.EqualFold(m.GetType(), "everstack-volume") {
+				if rewritten, ok := s.resolveVolumeMount(ctx, tenantID, m.GetBucket(), m.GetMountPath(), m.GetReadOnly()); ok {
+					mounts = append(mounts, rewritten)
+				}
+				continue
+			}
 			mounts = append(mounts, sandbox.StorageMountConfig{
 				Type:      m.GetType(),
 				Bucket:    m.GetBucket(),
