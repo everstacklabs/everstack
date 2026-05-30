@@ -70,6 +70,30 @@ func (s *Server) GetSandboxPreviewUrl(
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found: %s", sandboxID))
 	}
 
+	// Tenant-ownership enforcement (defense-in-depth). resolveSandboxInstanceByIDOrName
+	// looks up by id/name/short_code with no tenant predicate (both the in-memory
+	// map and the DB query), so without this check a caller could mint a signed
+	// preview URL for another tenant's sandbox -- trivially via a colliding name,
+	// since the in-memory name match is "first running instance wins" across all
+	// tenants. Compare the authenticated tenant against the resolved sandbox's
+	// tenant and refuse on a definite mismatch.
+	//
+	// We do not deny when inst.TenantID is empty: dedicated single-tenant
+	// deployments may not stamp it, and resolveTenantID returns the fallback
+	// tenant there, so denying would break legitimate access without preventing
+	// any cross-tenant leak (there is no other tenant to leak to). Return
+	// NotFound rather than PermissionDenied so we do not confirm the existence
+	// of another tenant's sandbox.
+	callerTenant, tErr := s.resolveTenantID(ctx, "")
+	if tErr != nil {
+		return nil, tErr
+	}
+	if inst.TenantID != "" && inst.TenantID != callerTenant {
+		logger.WithFields("sandbox_id", inst.ID, "caller_tenant", callerTenant, "sandbox_tenant", inst.TenantID).
+			Warn("GetSandboxPreviewUrl: tenant ownership mismatch; refusing")
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found: %s", sandboxID))
+	}
+
 	// Build subdomain: shortCode-port (e.g. "xK3p9q2A-3000") when shortCode is set,
 	// else sbx-{tail8}-port. Mirrors sandbox/manager.go ExposePort subdomain logic.
 	shortCode := inst.ShortCode
