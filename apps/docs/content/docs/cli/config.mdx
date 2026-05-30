@@ -49,7 +49,7 @@ Prints the value of a single config key from the active profile.
 
 ```bash
 evs config get api_url
-# https://api.everstack.ai
+# https://auth.everstack.ai
 ```
 
 ### list
@@ -61,7 +61,7 @@ evs config list
 Prints the resolved config for the active profile, including values from environment variables and defaults.
 
 ```yaml
-api_url: https://api.everstack.ai
+api_url: https://auth.everstack.ai
 context: default
 org: my-org
 output: table
@@ -107,7 +107,7 @@ Each profile stores a set of connection and display settings. A typical multi-en
 active_context: prod
 contexts:
   default:
-    api_url: https://api.everstack.ai
+    api_url: https://auth.everstack.ai
     org: my-org
   prod:
     api_url: https://api.your-domain.com

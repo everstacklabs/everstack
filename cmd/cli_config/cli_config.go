@@ -28,7 +28,7 @@ func newSetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "set <key> <value>",
 		Short: "Set a config value in the active profile",
-		Example: `  evs config set api_url https://api.everstack.ai
+		Example: `  evs config set api_url https://auth.everstack.ai
   evs config set org myorg
   evs config set output json`,
 		Args: cobra.ExactArgs(2),

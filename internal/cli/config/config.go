@@ -9,11 +9,11 @@ import (
 )
 
 const (
-	defaultAPIURL   = "https://api.everstack.ai"
-	defaultOutput   = "table"
+	defaultAPIURL    = "https://auth.everstack.ai"
+	defaultOutput    = "table"
 	defaultTransport = "grpc"
-	configDir       = ".config/everstack"
-	configFile      = "config.yaml"
+	configDir        = ".config/everstack"
+	configFile       = "config.yaml"
 )
 
 // Config holds the full CLI config file contents.

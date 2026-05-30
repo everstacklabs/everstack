@@ -17,7 +17,7 @@ const defaultTimeout = 30 * time.Second
 
 // Options configure the client factory.
 type Options struct {
-	// APIURL is the base URL of the Everstack API (e.g. https://api.everstack.ai).
+	// APIURL is the base URL of the Everstack API (e.g. https://auth.everstack.ai).
 	APIURL string
 	// AccessToken is a Bearer JWT from device-auth.
 	AccessToken string
