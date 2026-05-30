@@ -1019,47 +1019,48 @@ export async function deleteSnapshot(id: string): Promise<void> {
 }
 
 // ─── Volumes ──────────────────────────────────────────────────────────────────
-// Tenant-scoped persistent volumes (POR-77). The backend handler returns Go
-// snake_case JSON, so this interface mirrors the wire shape exactly.
+// Tenant-scoped persistent volumes (POR-77), served via ConnectRPC. The Connect
+// endpoint returns camelCase JSON and omits proto3 zero values, so numeric/
+// optional fields may be absent and default to 0 / undefined.
 
 export interface Volume {
   id: string
-  tenant_id: string
+  tenantId: string
   name: string
-  size_bytes: number
-  created_at: string
-  updated_at: string
+  // Optional capacity quota in bytes (0/omitted = unlimited).
+  sizeBytes?: number
+  // Last measured bytes stored (omitted until first measurement).
+  usedBytes?: number
+  createdAt: string
+  updatedAt: string
+  // RFC 3339 timestamp of the last usage measurement (omitted if never run).
+  usageMeasuredAt?: string
 }
 
 export async function listVolumes(): Promise<{ volumes: Volume[]; total: number }> {
-  const res = await fetch(`${BASE}/v1/volumes`, { credentials: 'include' })
-  if (!res.ok) throw new Error(`Failed to list volumes: ${res.status}`)
-  return res.json()
+  const res = await connectRPC<
+    Record<string, never>,
+    { volumes?: Volume[]; total?: number }
+  >('ListSandboxVolumes', {})
+  return { volumes: res.volumes ?? [], total: res.total ?? 0 }
 }
 
-export async function createVolume(params: { name: string }): Promise<Volume> {
-  const res = await fetch(`${BASE}/v1/volumes`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify(params),
-  })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`Failed to create volume: ${text}`)
-  }
-  return res.json()
+export async function createVolume(params: {
+  name: string
+  sizeGb?: number
+}): Promise<Volume> {
+  const res = await connectRPC<
+    { name: string; sizeGb?: number },
+    { volume: Volume }
+  >('CreateSandboxVolume', params)
+  return res.volume
 }
 
 export async function deleteVolume(id: string): Promise<void> {
-  const res = await fetch(`${BASE}/v1/volumes/${id}`, {
-    method: 'DELETE',
-    credentials: 'include',
-  })
-  if (!res.ok && res.status !== 204) {
-    const text = await res.text()
-    throw new Error(`Failed to delete volume: ${text}`)
-  }
+  await connectRPC<{ volumeId: string }, Record<string, never>>(
+    'DeleteSandboxVolume',
+    { volumeId: id },
+  )
 }
 
 // ─── Signed Preview URLs ──────────────────────────────────────────────────────

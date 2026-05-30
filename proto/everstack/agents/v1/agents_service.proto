@@ -1301,4 +1301,38 @@ service AgentsService {
     };
     option (google.api.http) = {get: "/v1/troopers/{trooper_id}/channels"};
   }
+
+  // Persistent sandbox volumes (POR-77).
+  rpc ListSandboxVolumes(ListSandboxVolumesRequest) returns (ListSandboxVolumesResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List persistent volumes for the tenant"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/volumes"};
+  }
+
+  rpc CreateSandboxVolume(CreateSandboxVolumeRequest) returns (CreateSandboxVolumeResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a persistent volume"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/volumes"
+      body: "*"
+    };
+  }
+
+  rpc DeleteSandboxVolume(DeleteSandboxVolumeRequest) returns (DeleteSandboxVolumeResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Delete a persistent volume"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/volumes/{volume_id}"};
+  }
 }

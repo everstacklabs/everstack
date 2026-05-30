@@ -31,6 +31,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
+	"github.com/everstacklabs/everstack/internal/storage"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	"github.com/everstacklabs/everstack/internal/trooper"
@@ -85,6 +86,11 @@ type Server struct {
 
 	// metricsRepo stores time-series sandbox resource metrics (may be nil).
 	metricsRepo *sandboxmetrics.Repository
+
+	// volumeStore/volumeBucket back persistent sandbox volumes with object
+	// storage (reuses the sandbox R2 store). nil/empty = metadata-only volumes.
+	volumeStore  storage.ObjectStore
+	volumeBucket string
 
 	// GitHub App integration (may be nil if not configured)
 	githubApp   *ghpkg.App
@@ -1191,6 +1197,33 @@ func (g *GrpcServer) GetSandboxPreviewUrl(ctx context.Context, req *agentspb.Get
 func (g *GrpcServer) ResizeSandbox(ctx context.Context, req *agentspb.ResizeSandboxRequest) (*agentspb.ResizeSandboxResponse, error) {
 	cReq := &connect.Request[agentspb.ResizeSandboxRequest]{Msg: req}
 	resp, err := g.base.ResizeSandbox(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListSandboxVolumes(ctx context.Context, req *agentspb.ListSandboxVolumesRequest) (*agentspb.ListSandboxVolumesResponse, error) {
+	cReq := &connect.Request[agentspb.ListSandboxVolumesRequest]{Msg: req}
+	resp, err := g.base.ListSandboxVolumes(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) CreateSandboxVolume(ctx context.Context, req *agentspb.CreateSandboxVolumeRequest) (*agentspb.CreateSandboxVolumeResponse, error) {
+	cReq := &connect.Request[agentspb.CreateSandboxVolumeRequest]{Msg: req}
+	resp, err := g.base.CreateSandboxVolume(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) DeleteSandboxVolume(ctx context.Context, req *agentspb.DeleteSandboxVolumeRequest) (*agentspb.DeleteSandboxVolumeResponse, error) {
+	cReq := &connect.Request[agentspb.DeleteSandboxVolumeRequest]{Msg: req}
+	resp, err := g.base.DeleteSandboxVolume(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}

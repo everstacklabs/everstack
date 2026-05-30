@@ -1,39 +1,38 @@
 package v1
 
-// Persistent sandbox volumes (POR-77).
-//
-// Volumes are named persistent storage units backed by S3-compatible object
-// storage (via FUSE mount). Multiple sandboxes can mount the same volume
-// simultaneously. Subpath isolation prevents cross-sandbox contamination.
-//
-// API:
-//   POST   /v1/volumes          -- create volume
-//   GET    /v1/volumes          -- list volumes
-//   DELETE /v1/volumes/{id}     -- delete volume
-//
-// Volume attachment is specified at sandbox creation time in the existing
-// mounts field (type="everstack-volume", bucket=volume_id).
-
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
-	"net/http"
+	"fmt"
 	"time"
 
-	"github.com/gorilla/mux"
+	"connectrpc.com/connect"
 	"github.com/jmoiron/sqlx"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/storage"
+	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
 // Volume is a persistent storage unit.
 type Volume struct {
-	ID        string    `db:"id"         json:"id"`
-	TenantID  string    `db:"tenant_id"  json:"tenant_id"`
-	Name      string    `db:"name"       json:"name"`
-	SizeBytes int64     `db:"size_bytes" json:"size_bytes"`
-	CreatedAt time.Time `db:"created_at" json:"created_at"`
-	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
+	ID              string       `db:"id"                json:"id"`
+	TenantID        string       `db:"tenant_id"         json:"tenant_id"`
+	Name            string       `db:"name"              json:"name"`
+	SizeBytes       int64        `db:"size_bytes"        json:"size_bytes"`
+	UsedBytes       int64        `db:"used_bytes"        json:"used_bytes"`
+	CreatedAt       time.Time    `db:"created_at"        json:"created_at"`
+	UpdatedAt       time.Time    `db:"updated_at"        json:"updated_at"`
+	UsageMeasuredAt sql.NullTime `db:"usage_measured_at" json:"usage_measured_at"`
+}
+
+// volumeObjectPrefix is the object-storage key prefix that backs a volume.
+// Shared by the metering sweep, delete cleanup, and (later) the attach path so
+// they all agree on where a volume's bytes live.
+func volumeObjectPrefix(tenantID, volumeID string) string {
+	return fmt.Sprintf("tenants/%s/volumes/%s/", tenantID, volumeID)
 }
 
 // volumeRepo handles volume DB operations.
@@ -41,14 +40,14 @@ type volumeRepo struct {
 	db *sqlx.DB
 }
 
-func (r *volumeRepo) create(tenantID, name string) (*Volume, error) {
+func (r *volumeRepo) create(tenantID, name string, sizeBytes int64) (*Volume, error) {
 	id := "vol_" + volRandomHex(10)
 	const q = `
-		INSERT INTO sandbox_volumes (id, tenant_id, name, created_at, updated_at)
-		VALUES ($1, $2, $3, NOW(), NOW())
+		INSERT INTO sandbox_volumes (id, tenant_id, name, size_bytes, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, NOW(), NOW())
 		RETURNING *`
 	var v Volume
-	if err := r.db.Get(&v, q, id, tenantID, name); err != nil {
+	if err := r.db.Get(&v, q, id, tenantID, name, sizeBytes); err != nil {
 		return nil, err
 	}
 	return &v, nil
@@ -64,6 +63,37 @@ func (r *volumeRepo) list(tenantID string) ([]Volume, error) {
 		vs = []Volume{}
 	}
 	return vs, nil
+}
+
+// get fetches a single volume scoped to its tenant (nil if not found).
+func (r *volumeRepo) get(tenantID, id string) (*Volume, error) {
+	const q = `SELECT * FROM sandbox_volumes WHERE id = $1 AND tenant_id = $2`
+	var v Volume
+	if err := r.db.Get(&v, q, id, tenantID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &v, nil
+}
+
+// listAll returns every volume across tenants — used only by the metering
+// sweep, which must measure all volumes regardless of caller.
+func (r *volumeRepo) listAll() ([]Volume, error) {
+	const q = `SELECT * FROM sandbox_volumes ORDER BY updated_at DESC`
+	var vs []Volume
+	if err := r.db.Select(&vs, q); err != nil {
+		return nil, err
+	}
+	return vs, nil
+}
+
+// updateUsage records a fresh measurement of bytes stored for a volume.
+func (r *volumeRepo) updateUsage(id string, usedBytes int64) error {
+	const q = `UPDATE sandbox_volumes SET used_bytes = $2, usage_measured_at = NOW(), updated_at = NOW() WHERE id = $1`
+	_, err := r.db.Exec(q, id, usedBytes)
+	return err
 }
 
 func (r *volumeRepo) delete(tenantID, id string) error {
@@ -85,70 +115,134 @@ func volRandomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// HandleListVolumes serves GET /v1/volumes.
-func (s *Server) HandleListVolumes(w http.ResponseWriter, r *http.Request) {
-	if s.db == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "database not configured")
-		return
+func volumeToProto(v *Volume) *agentspb.SandboxVolume {
+	measuredAt := ""
+	if v.UsageMeasuredAt.Valid {
+		measuredAt = v.UsageMeasuredAt.Time.Format(time.RFC3339)
 	}
-	tenantID, _ := s.resolveTenantID(r.Context(), r.URL.Query().Get("tenant_id"))
+	return &agentspb.SandboxVolume{
+		Id:              v.ID,
+		TenantId:        v.TenantID,
+		Name:            v.Name,
+		SizeBytes:       v.SizeBytes,
+		UsedBytes:       v.UsedBytes,
+		CreatedAt:       v.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:       v.UpdatedAt.Format(time.RFC3339),
+		UsageMeasuredAt: measuredAt,
+	}
+}
+
+// ListSandboxVolumes implements AgentsServiceHandler.ListSandboxVolumes.
+func (s *Server) ListSandboxVolumes(
+	ctx context.Context,
+	_ *connect.Request[agentspb.ListSandboxVolumesRequest],
+) (*connect.Response[agentspb.ListSandboxVolumesResponse], error) {
+	if s.db == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("database not configured"))
+	}
+	// Tenant resolves from context, never client input (isolation).
+	tenantID, _ := s.resolveTenantID(ctx, "")
 	repo := &volumeRepo{db: s.db}
 	vols, err := repo.list(tenantID)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"volumes": vols, "total": len(vols)})
+	out := make([]*agentspb.SandboxVolume, len(vols))
+	for i := range vols {
+		out[i] = volumeToProto(&vols[i])
+	}
+	return connect.NewResponse(&agentspb.ListSandboxVolumesResponse{
+		Volumes: out,
+		Total:   int32(len(out)),
+	}), nil
 }
 
-// HandleCreateVolume serves POST /v1/volumes.
-// Body: { "name": string, "tenant_id"?: string }
-func (s *Server) HandleCreateVolume(w http.ResponseWriter, r *http.Request) {
+// CreateSandboxVolume implements AgentsServiceHandler.CreateSandboxVolume.
+func (s *Server) CreateSandboxVolume(
+	ctx context.Context,
+	req *connect.Request[agentspb.CreateSandboxVolumeRequest],
+) (*connect.Response[agentspb.CreateSandboxVolumeResponse], error) {
 	if s.db == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "database not configured")
-		return
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("database not configured"))
 	}
-	var body struct {
-		Name     string `json:"name"`
-		TenantID string `json:"tenant_id"`
+	name := req.Msg.GetName()
+	if name == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("name is required"))
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
-		return
+	sizeBytes := req.Msg.GetSizeGb() * 1024 * 1024 * 1024
+	if sizeBytes < 0 {
+		sizeBytes = 0
 	}
-	if body.Name == "" {
-		writeJSONError(w, http.StatusBadRequest, "name is required")
-		return
-	}
-	tenantID, _ := s.resolveTenantID(r.Context(), body.TenantID)
+	tenantID, _ := s.resolveTenantID(ctx, "")
 	repo := &volumeRepo{db: s.db}
-	vol, err := repo.create(tenantID, body.Name)
+	vol, err := repo.create(tenantID, name, sizeBytes)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(vol)
+	return connect.NewResponse(&agentspb.CreateSandboxVolumeResponse{
+		Volume: volumeToProto(vol),
+	}), nil
 }
 
-// HandleDeleteVolume serves DELETE /v1/volumes/{volume_id}.
-func (s *Server) HandleDeleteVolume(w http.ResponseWriter, r *http.Request) {
+func (s *Server) DeleteSandboxVolume(
+	ctx context.Context,
+	req *connect.Request[agentspb.DeleteSandboxVolumeRequest],
+) (*connect.Response[agentspb.DeleteSandboxVolumeResponse], error) {
 	if s.db == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "database not configured")
-		return
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("database not configured"))
 	}
-	tenantID, _ := s.resolveTenantID(r.Context(), r.URL.Query().Get("tenant_id"))
-	id := mux.Vars(r)["volume_id"]
+	id := req.Msg.GetVolumeId()
+	if id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("volume_id is required"))
+	}
+	tenantID, _ := s.resolveTenantID(ctx, "")
 	repo := &volumeRepo{db: s.db}
+
+	// Best-effort purge of stored objects before the row is gone. Failures are
+	// logged but don't block deletion — a periodic GC can reclaim stragglers.
+	s.purgeVolumeObjects(ctx, tenantID, id)
+
 	if err := repo.delete(tenantID, id); err != nil {
 		if err == sql.ErrNoRows {
-			writeJSONError(w, http.StatusNotFound, "volume not found")
-			return
+			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("volume not found"))
 		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&agentspb.DeleteSandboxVolumeResponse{}), nil
+}
+
+// purgeVolumeObjects deletes every object under a volume's prefix. No-op when
+// no volume object store is configured (self-hosted without R2).
+func (s *Server) purgeVolumeObjects(ctx context.Context, tenantID, volumeID string) {
+	store, bucket := s.volumeStore, s.volumeBucket
+	if store == nil || bucket == "" {
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	prefix := volumeObjectPrefix(tenantID, volumeID)
+	objs, err := store.List(ctx, bucket, prefix)
+	if err != nil {
+		logger.WithFields("volume_id", volumeID, "error", err.Error()).
+			Warn("volume_delete: failed to list objects for purge")
+		return
+	}
+	for _, o := range objs {
+		if derr := store.Delete(ctx, bucket, o.Key); derr != nil {
+			logger.WithFields("volume_id", volumeID, "key", o.Key, "error", derr.Error()).
+				Warn("volume_delete: failed to delete object")
+		}
+	}
+}
+
+// SetVolumeStore wires the object store + bucket that back persistent volumes.
+// Reuses the sandbox R2 store. nil/empty disables volume backing (metadata
+// only) — create/list/delete still work; measurement and purge become no-ops.
+func (s *Server) SetVolumeStore(store storage.ObjectStore, bucket string) {
+	s.volumeStore = store
+	s.volumeBucket = bucket
+}
+
+// VolumeStore exposes the configured volume object store + bucket for the
+// metering sweep. Returns (nil, "") when volume backing is not configured.
+func (s *Server) VolumeStore() (storage.ObjectStore, string) {
+	return s.volumeStore, s.volumeBucket
 }

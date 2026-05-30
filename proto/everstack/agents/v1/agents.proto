@@ -1494,6 +1494,54 @@ message ResizeSandboxResponse {
   string note = 7;
 }
 
+// Persistent sandbox volume (POR-77). Object-storage-backed; usage-metered.
+message SandboxVolume {
+  string id = 1;
+  string tenant_id = 2;
+  string name = 3;
+  // Optional capacity quota in bytes (0 = unlimited).
+  int64 size_bytes = 4;
+  // Last measured bytes stored under the volume's object-storage prefix.
+  int64 used_bytes = 5;
+  // RFC 3339 timestamp.
+  string created_at = 6;
+  // RFC 3339 timestamp.
+  string updated_at = 7;
+  // RFC 3339 timestamp of the last usage measurement (empty if never measured).
+  string usage_measured_at = 8;
+}
+
+message ListSandboxVolumesRequest {
+  // Optional; defaults to the caller's tenant resolved from context.
+  string tenant_id = 1;
+}
+
+message ListSandboxVolumesResponse {
+  repeated SandboxVolume volumes = 1;
+  int32 total = 2;
+}
+
+message CreateSandboxVolumeRequest {
+  string name = 1;
+  // Optional; defaults to the caller's tenant resolved from context.
+  string tenant_id = 2;
+  // Optional capacity quota in GiB (0 = unlimited). Volumes are usage-billed
+  // regardless of quota; this only caps how large the volume may grow.
+  int64 size_gb = 3;
+}
+
+message CreateSandboxVolumeResponse {
+  SandboxVolume volume = 1;
+}
+
+message DeleteSandboxVolumeRequest {
+  string volume_id = 1;
+  // Optional; defaults to the caller's tenant resolved from context.
+  string tenant_id = 2;
+}
+
+message DeleteSandboxVolumeResponse {}
+
 // ContentSearch greps file contents inside a sandbox (POR-?? / #290).
 message ContentSearchRequest {
   string sandbox_id = 1;

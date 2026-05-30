@@ -26,6 +26,7 @@ function formatBytes(bytes: number): string {
 export function VolumesTab() {
     const [dialogOpen, setDialogOpen] = useState(false)
     const [newName, setNewName] = useState('')
+    const [newSizeGb, setNewSizeGb] = useState('')
 
     const { data, isLoading, error } = useVolumes()
     const volumes = data?.volumes ?? []
@@ -37,13 +38,18 @@ export function VolumesTab() {
             toast.error('Name is required')
             return
         }
+        const sizeGb = Number(newSizeGb)
         createMutation.mutate(
-            { name: newName.trim() },
+            {
+                name: newName.trim(),
+                sizeGb: Number.isFinite(sizeGb) && sizeGb > 0 ? sizeGb : undefined,
+            },
             {
                 onSuccess: () => {
                     toast.success(`Volume "${newName}" created`)
                     setDialogOpen(false)
                     setNewName('')
+                    setNewSizeGb('')
                 },
                 onError: (err) => toast.error(err.message),
             },
@@ -102,7 +108,8 @@ export function VolumesTab() {
                                 <tr className="border-b border-brand-main-600 text-white/40 text-xs uppercase">
                                     <th className="text-left py-2 px-3 font-medium">Name</th>
                                     <th className="text-left py-2 px-3 font-medium">ID</th>
-                                    <th className="text-left py-2 px-3 font-medium">Size</th>
+                                    <th className="text-left py-2 px-3 font-medium">Used</th>
+                                    <th className="text-left py-2 px-3 font-medium">Quota</th>
                                     <th className="text-left py-2 px-3 font-medium">Created</th>
                                     <th className="text-right py-2 px-3 font-medium">Actions</th>
                                 </tr>
@@ -112,8 +119,9 @@ export function VolumesTab() {
                                     <tr key={vol.id} className="border-b border-brand-main-700/50 hover:bg-brand-main-800/50">
                                         <td className="py-2.5 px-3 text-white/80 font-medium">{vol.name}</td>
                                         <td className="py-2.5 px-3 font-mono text-xs text-white/40 max-w-[180px] truncate" title={vol.id}>{vol.id}</td>
-                                        <td className="py-2.5 px-3 text-white/50 text-xs">{formatBytes(vol.size_bytes)}</td>
-                                        <td className="py-2.5 px-3 text-white/50 text-xs">{formatDate(vol.created_at)}</td>
+                                        <td className="py-2.5 px-3 text-white/50 text-xs">{formatBytes(vol.usedBytes ?? 0)}</td>
+                                        <td className="py-2.5 px-3 text-white/50 text-xs">{vol.sizeBytes ? formatBytes(vol.sizeBytes) : 'Unlimited'}</td>
+                                        <td className="py-2.5 px-3 text-white/50 text-xs">{formatDate(vol.createdAt)}</td>
                                         <td className="py-2.5 px-3 text-right">
                                             <button
                                                 onClick={() => handleDelete(vol.id, vol.name)}
@@ -143,6 +151,11 @@ export function VolumesTab() {
                             <Label htmlFor="volumeName" className="text-xs text-white/60">Name</Label>
                             <Input id="volumeName" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. shared-data" className="w-full" />
                             <p className="text-[10px] text-white/30">Mount it into a sandbox at create time via the volume mounts field.</p>
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="volumeSize" className="text-xs text-white/60">Capacity quota (GiB, optional)</Label>
+                            <Input id="volumeSize" type="number" min={0} value={newSizeGb} onChange={(e) => setNewSizeGb(e.target.value)} placeholder="Unlimited" className="w-full" />
+                            <p className="text-[10px] text-white/30">Storage is billed by measured usage; the quota only caps growth.</p>
                         </div>
                     </div>
                     <DialogFooter>

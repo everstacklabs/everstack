@@ -672,23 +672,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	// Volume handlers (POR-77)
-	var volumeListHandler, volumeCreateHandler, volumeDeleteHandler http.Handler
-	router.HandleFunc("/v1/volumes", func(w http.ResponseWriter, r *http.Request) {
-		if h := volumeListHandler; h != nil {
-			h.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/volumes", func(w http.ResponseWriter, r *http.Request) {
-		if h := volumeCreateHandler; h != nil {
-			h.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/volumes/{volume_id}", func(w http.ResponseWriter, r *http.Request) {
-		if h := volumeDeleteHandler; h != nil {
-			h.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
+	// Volumes (POR-77) are served via ConnectRPC / grpc-gateway at
+	// /v1/volumes (ListSandboxVolumes / CreateSandboxVolume /
+	// DeleteSandboxVolume), not raw mux routes.
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
@@ -1690,6 +1676,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					sandboxMgr.SetSnapshotStore(snapshot.NewFromObjectStore(objectStore, bucket))
 					sandboxMgr.StartSnapshotGC()
 					logger.WithFields("bucket", bucket).Info("sandbox: R2 snapshot store enabled")
+
+					// Persistent volumes share the sandbox R2 store. Wire it
+					// for create/delete purge + start the hourly usage-metering
+					// sweep (POR-77). Meter is nil (no-op) if store/bucket unset.
+					agentsServer.SetVolumeStore(objectStore, bucket)
+					if vm := agents.NewVolumeUsageMeter(agentsDB, objectStore, bucket, sandboxMgr.EffectiveDiskRateUSD); vm != nil {
+						go vm.Run(ctx)
+						logger.WithFields("bucket", bucket).Info("sandbox: volume usage meter started")
+					}
 				}
 			}
 		}
@@ -1844,9 +1839,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)
 		otlpTestHandler = http.HandlerFunc(agentsServer.HandleTestOTLPConfig)
 		mcpConfigHandler = http.HandlerFunc(agentsServer.HandleMCPConfig)
-		volumeListHandler = http.HandlerFunc(agentsServer.HandleListVolumes)
-		volumeCreateHandler = http.HandlerFunc(agentsServer.HandleCreateVolume)
-		volumeDeleteHandler = http.HandlerFunc(agentsServer.HandleDeleteVolume)
+		// Volumes (POR-77) migrated to ConnectRPC — no raw handler wiring.
 		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
 		// Lifecycle webhooks (POR-78)

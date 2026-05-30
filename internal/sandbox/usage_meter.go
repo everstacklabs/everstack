@@ -21,6 +21,23 @@ type sandboxUsageCostBreakdown struct {
 	TotalUSD    float64 `json:"total_usd"`
 }
 
+func (m *SandboxManager) EffectiveDiskRateUSD(ctx context.Context, tenantID string) float64 {
+	if m == nil {
+		return 0
+	}
+	pricing := m.resolvePricingFromRuntimeConfig(ctx, m.globalConfig.Pricing)
+	if !pricing.Enabled {
+		return 0
+	}
+	rate := pricing.DiskGBPerHourUSD
+	if tenantID != "" {
+		if mul, ok := pricing.TierMultipliers[tier]; ok && mul > 0 {
+			rate *= mul
+		}
+	}
+	return rate
+}
+
 func (m *SandboxManager) LiveAccruedCost(ctx context.Context, tenantID string) (costUSD float64, computeSeconds int64) {
 
 	pricing := m.resolvePricingFromRuntimeConfig(ctx, m.globalConfig.Pricing)

@@ -1731,10 +1731,15 @@ export function useVolumes(): UseQueryResult<{ volumes: Volume[]; total: number 
   })
 }
 
-export function useCreateVolume(): UseMutationResult<Volume, Error, { name: string }> {
+export function useCreateVolume(): UseMutationResult<
+  Volume,
+  Error,
+  { name: string; sizeGb?: number }
+> {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (params: { name: string }) => createVolume(params),
+    mutationFn: (params: { name: string; sizeGb?: number }) =>
+      createVolume(params),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_VOLUMES_KEY })
     },
