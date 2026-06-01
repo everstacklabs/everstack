@@ -160,12 +160,23 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 		return fmt.Errorf("failed to marshal JSONB: %w", err)
 	}
 
+	// This writes instance-level (non-tenant) providers: organization_id is
+	// never set here, so every row lands with organization_id IS NULL.
+	// The matching arbiter is the partial unique index
+	//   provider_configurations_nontenant_provider_unique
+	//     ON (provider_name) WHERE organization_id IS NULL
+	// (migration provider_configurations_nontenant_unique_20260601202607).
+	// A bare ON CONFLICT (provider_name) cannot infer a partial index and
+	// fails with SQLSTATE 42P10 since the global UNIQUE(provider_name) was
+	// dropped by the org-scope migration; the predicate below is required.
+	// Tenant writes go through UpsertForOrg and a separate index, so this
+	// never touches per-tenant rows.
 	query := `
-		INSERT INTO provider_configurations 
-		(id, provider_name, api_key_encrypted, api_key_source, enabled_models, custom_base_url, 
+		INSERT INTO provider_configurations
+		(id, provider_name, api_key_encrypted, api_key_source, enabled_models, custom_base_url,
 		 custom_settings, is_active, created_at, updated_at, last_used_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		ON CONFLICT (provider_name) 
+		ON CONFLICT (provider_name) WHERE organization_id IS NULL
 		DO UPDATE SET
 			api_key_encrypted = EXCLUDED.api_key_encrypted,
 			api_key_source = EXCLUDED.api_key_source,
@@ -356,16 +367,17 @@ func (c *Configuration) unmarshalJSONB() error {
 
 // UpsertFromCatalog inserts or updates a provider from catalog sync.
 //
-// Conflict target is the partial unique index
-// `provider_configurations_catalog_provider_unique` defined in migration
-// provider_configurations_catalog_unique_20260506190541. The index covers
-// `(provider_name) WHERE is_from_catalog = true AND organization_id IS
-// NULL`, which is the exact shape of every row this function writes —
-// catalog metadata is global, never tenant-scoped. Targeting that index
-// (rather than a bare `(provider_name)`) keeps the upsert orthogonal to
-// the per-tenant unique index added in the org-scope migration, so two
-// tenants can each have their own row for the same provider without
-// colliding with the catalog row.
+// Catalog metadata is global (organization_id IS NULL), so this shares ONE
+// non-tenant row per provider with the YAML/instance config written by
+// Upsert. The conflict target is the partial unique index
+// `provider_configurations_nontenant_provider_unique` defined in migration
+// provider_configurations_nontenant_unique_20260601202607:
+//   (provider_name) WHERE organization_id IS NULL.
+// Using the same arbiter as Upsert restores the pre-org-scope invariant that
+// readers assume (one non-tenant row per provider). The DO UPDATE below only
+// touches catalog fields, so a real API key set by Upsert survives a later
+// catalog sync. The predicate still excludes organization_id IS NOT NULL, so
+// per-tenant rows keep their own index and never collide with this row.
 func (r *Repository) UpsertFromCatalog(ctx context.Context, providerName string, catalogStatus string) error {
 	now := time.Now()
 
@@ -379,7 +391,7 @@ func (r *Repository) UpsertFromCatalog(ctx context.Context, providerName string,
 			false, $3, true, $4,
 			$5, $6
 		)
-		ON CONFLICT (provider_name) WHERE is_from_catalog = true AND organization_id IS NULL
+		ON CONFLICT (provider_name) WHERE organization_id IS NULL
 		DO UPDATE SET
 			catalog_status = $3,
 			is_from_catalog = true,
