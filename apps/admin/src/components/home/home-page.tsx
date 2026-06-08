@@ -16,6 +16,8 @@ import { RecentSessions } from './recent-sessions'
 import { getOrCreatePlatformAgent } from '@/server/platform-agent'
 import { createSession } from '@/server/agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
+import { LaunchCenter } from '@/components/onboarding/launch-center'
+import { useOnboarding } from '@/hooks/use-onboarding'
 
 const quickTopics = [
   { label: 'Agents', icon: 'lucide:bot' },
@@ -28,6 +30,12 @@ const quickTopics = [
 
 export function HomePage() {
   const { data: session } = useSession()
+  const {
+    launchAllComplete,
+    dismissed: onboardingDismissed,
+    celebrationShown,
+    hydrated: onboardingHydrated,
+  } = useOnboarding()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const composerRef = useRef<MentionComposerInputHandle>(null)
@@ -89,6 +97,24 @@ export function HomePage() {
   const handleInputChange = useCallback((value: string, _cursor: number) => {
     setUserInput(value)
   }, [])
+
+  // Hold the onboarding decision until server state has hydrated. Guessing
+  // before the GET resolves would flash the wrong screen (and on a fresh device
+  // could show the launch center to an already-onboarded user).
+  if (!onboardingHydrated) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Loader2 className="size-5 animate-spin text-white/40" />
+      </div>
+    )
+  }
+
+  // Keep the launch center mounted through its completion screen: hide it only
+  // once the user has dismissed it, or once setup is complete AND the "you're
+  // live" moment has been acknowledged (celebrationShown).
+  if (!onboardingDismissed && !(launchAllComplete && celebrationShown)) {
+    return <LaunchCenter />
+  }
 
   return (
     <div className="flex h-full flex-col items-center justify-center overflow-y-auto scrollbar-macos">

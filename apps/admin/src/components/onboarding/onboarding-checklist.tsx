@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion } from 'framer-motion'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { useOnboarding } from '@/hooks/use-onboarding'
@@ -26,66 +26,29 @@ const {
 export function OnboardingChecklist() {
     const {
         steps,
-        completedCount,
-        allComplete,
+        launchSteps,
+        launchCompletedCount,
+        launchAllComplete,
         minimized,
-        celebrationShown,
         isLoading,
         firstAgentId,
         hasOpenAI,
     } = useOnboarding()
     const dismiss = useOnboardingStore((s) => s.dismiss)
     const toggleMinimized = useOnboardingStore((s) => s.toggleMinimized)
-    const markCelebrationShown = useOnboardingStore((s) => s.markCelebrationShown)
     const [snippetSheetOpen, setSnippetSheetOpen] = useState(false)
 
-    const totalSteps = steps.length
+    const displaySteps = launchSteps.length > 0 ? launchSteps : steps
+    const completedCount = launchSteps.length > 0 ? launchCompletedCount : steps.filter((s) => s.complete).length
+    const allComplete = launchAllComplete
+    const totalSteps = displaySteps.length
     const progressPercent = (completedCount / totalSteps) * 100
-
-    // Auto-dismiss celebration after delay
-    const celebrationTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
-    useEffect(() => {
-        if (allComplete && !celebrationShown) {
-            celebrationTimerRef.current = setTimeout(() => {
-                markCelebrationShown()
-            }, 4000)
-        }
-        return () => {
-            if (celebrationTimerRef.current) clearTimeout(celebrationTimerRef.current)
-        }
-    }, [allComplete, celebrationShown, markCelebrationShown])
 
     // Don't render while loading
     if (isLoading) return null
 
-    // All complete + celebration already shown = auto-dismiss
-    if (allComplete && celebrationShown) return null
-
-    // Completion celebration
-    if (allComplete && !celebrationShown) {
-        return (
-            <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
-                className="mx-2 mb-2 rounded-sm bg-brand-secondary-700/10 border border-brand-secondary-600/20 p-3 relative overflow-hidden"
-            >
-                <CelebrationParticles />
-                <div className="flex flex-col items-center text-center py-2 relative z-10">
-                    <motion.div
-                        initial={{ scale: 0 }}
-                        animate={{ scale: 1 }}
-                        transition={{ type: 'spring', stiffness: 300, damping: 15 }}
-                        className="flex size-8 items-center justify-center rounded-lg bg-emerald-500/20 mb-2"
-                    >
-                        <Iconify.Icon icon="lucide:sparkles" className="size-4 text-emerald-400" />
-                    </motion.div>
-                    <span className="text-sm font-medium text-white">All set!</span>
-                    <span className="text-xs text-white/50 mt-0.5">You're ready to go</span>
-                </div>
-            </motion.div>
-        )
-    }
+    // Setup complete: the home-page launch center owns the "you're live" moment.
+    if (allComplete) return null
 
     // Minimized state
     if (minimized) {
@@ -110,7 +73,8 @@ export function OnboardingChecklist() {
     }
 
     // Find current (first incomplete) step
-    const currentStepIndex = steps.findIndex((s) => !s.complete)
+    const currentStepIndex = displaySteps.findIndex((s) => !s.complete)
+    const currentStep = displaySteps[currentStepIndex] ?? displaySteps[displaySteps.length - 1]!
 
 }
 
@@ -302,7 +266,7 @@ function CodeExampleBlock({ code, language }: { code: string; language: string }
                             {item.code}
                         </CodeBlockContent>
                         <div className="absolute right-2 top-2">
-                            <CodeBlockCopyButton size="sm" />
+                            <CodeBlockCopyButton />
                         </div>
                     </CodeBlockItem>
                 )}
@@ -316,12 +280,12 @@ function CodeExampleBlock({ code, language }: { code: string; language: string }
 function getOpenAISnippets(baseUrl: string, agentId: string | null) {
     const invokeUrl = agentId ? `${baseUrl}/v1/deploy/${agentId}/invoke` : null
     const agentCurl = invokeUrl
-        ? `\n\n# Or invoke your agent directly:\ncurl -X POST ${invokeUrl} \\\n  -H "Authorization: Bearer <YOUR_KEY>" \\\n  -H "Content-Type: application/json" \\\n  -d '{"message": "Hello"}'`
+        ? `\n\n# Or invoke your agent directly:\ncurl -X POST ${invokeUrl} \\\n  -H "x-evs-api-key: <YOUR_KEY>" \\\n  -H "Content-Type: application/json" \\\n  -d '{"message": "Hello"}'`
         : ''
 
     return {
         curl: `curl ${baseUrl}/v1/responses \\
-  -H "Authorization: Bearer <YOUR_KEY>" \\
+  -H "x-evs-api-key: <YOUR_KEY>" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "gpt-4o",
@@ -361,12 +325,12 @@ print(response.output_text)`,
 function getChatCompletionsSnippets(baseUrl: string, agentId: string | null) {
     const invokeUrl = agentId ? `${baseUrl}/v1/deploy/${agentId}/invoke` : null
     const agentCurl = invokeUrl
-        ? `\n\n# Or invoke your agent directly:\ncurl -X POST ${invokeUrl} \\\n  -H "Authorization: Bearer <YOUR_KEY>" \\\n  -H "Content-Type: application/json" \\\n  -d '{"message": "Hello"}'`
+        ? `\n\n# Or invoke your agent directly:\ncurl -X POST ${invokeUrl} \\\n  -H "x-evs-api-key: <YOUR_KEY>" \\\n  -H "Content-Type: application/json" \\\n  -d '{"message": "Hello"}'`
         : ''
 
     return {
         curl: `curl ${baseUrl}/v1/chat/completions \\
-  -H "Authorization: Bearer <YOUR_KEY>" \\
+  -H "x-evs-api-key: <YOUR_KEY>" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "claude-sonnet-4-20250514",
@@ -378,7 +342,7 @@ function getChatCompletionsSnippets(baseUrl: string, agentId: string | null) {
         javascript: `const response = await fetch('${baseUrl}/v1/chat/completions', {
   method: 'POST',
   headers: {
-    'Authorization': 'Bearer <YOUR_KEY>',
+    'x-evs-api-key': '<YOUR_KEY>',
     'Content-Type': 'application/json',
   },
   body: JSON.stringify({
@@ -397,7 +361,7 @@ console.log(data.choices[0].message.content)`,
 response = requests.post(
     "${baseUrl}/v1/chat/completions",
     headers={
-        "Authorization": "Bearer <YOUR_KEY>",
+        "x-evs-api-key": "<YOUR_KEY>",
         "Content-Type": "application/json",
     },
     json={
@@ -412,46 +376,3 @@ print(response.json()["choices"][0]["message"]["content"])`,
     }
 }
 
-// ─── Celebration Particles ─────────────────────────────────────────
-
-function CelebrationParticles() {
-    return (
-        <div className="absolute inset-0 pointer-events-none overflow-hidden">
-            {Array.from({ length: 12 }).map((_, i) => (
-                <span
-                    key={i}
-                    className="absolute rounded-full animate-celebration-particle"
-                    style={{
-                        width: `${3 + Math.random() * 4}px`,
-                        height: `${3 + Math.random() * 4}px`,
-                        left: `${10 + Math.random() * 80}%`,
-                        bottom: '0%',
-                        backgroundColor: PARTICLE_COLORS[i % PARTICLE_COLORS.length],
-                        animationDelay: `${Math.random() * 0.6}s`,
-                        animationDuration: `${1 + Math.random() * 1}s`,
-                        opacity: 0,
-                    }}
-                />
-            ))}
-            <style>{`
-                @keyframes celebration-particle {
-                    0% { transform: translateY(0) scale(0); opacity: 0; }
-                    20% { opacity: 0.8; transform: translateY(-10px) scale(1); }
-                    100% { transform: translateY(-60px) translateX(${Math.random() > 0.5 ? '' : '-'}15px) scale(0); opacity: 0; }
-                }
-                .animate-celebration-particle {
-                    animation: celebration-particle 1.5s ease-out forwards;
-                }
-            `}</style>
-        </div>
-    )
-}
-
-const PARTICLE_COLORS = [
-    '#a78bfa', // violet
-    '#818cf8', // indigo
-    '#34d399', // emerald
-    '#60a5fa', // blue
-    '#f472b6', // pink
-    '#fbbf24', // amber
-]

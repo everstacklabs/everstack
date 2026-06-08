@@ -45,6 +45,7 @@ import (
 	memorysvc "github.com/everstacklabs/everstack/internal/api/grpc/memory/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	observability "github.com/everstacklabs/everstack/internal/api/grpc/observability/v1"
+	onboardingsvc "github.com/everstacklabs/everstack/internal/api/grpc/onboarding/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	grpcmw "github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
@@ -1457,6 +1458,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Register ApiKey gRPC service with same context (for CQRS access)
 	apikeyServer := api_key.CreateServerWithContext(ctx)
 	if err := apis.RegisterService(ctx, apikeyServer); err != nil {
+		return nil, err
+	}
+
+	// Register Onboarding gRPC service. Persists tenant-scoped launch-center
+	// state so it survives a cleared browser cache. Connect-only. Always
+	// registered so the ConnectRPC path exists (avoids a 404 in the admin UI);
+	// handlers return CodeUnavailable until the Postgres connection is wired.
+	onboardingServer := onboardingsvc.CreateServer(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		onboardingServer.SetDB(initRes.Primary.RW)
+	}
+	if err := apis.RegisterService(ctx, onboardingServer); err != nil {
 		return nil, err
 	}
 
