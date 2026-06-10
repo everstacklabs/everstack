@@ -320,7 +320,7 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 		// failure means the host can still create new sessions, just
 		// without the "you have N pre-existing sessions" UX hint.
 		probeCtx, probeCancel := context.WithTimeout(ctx, 3*time.Second)
-		sessions, sErr := vsockClient.ListSessions(probeCtx)
+		sessions, sErr := vm.ToolboxListSessions(probeCtx)
 		probeCancel()
 
 		// Surface the recovery in the per-VM log so operators viewing

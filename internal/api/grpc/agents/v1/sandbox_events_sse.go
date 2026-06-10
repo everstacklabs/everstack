@@ -10,6 +10,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
@@ -20,9 +21,10 @@ import (
 //
 // Endpoint: GET /v1/sandboxes/events
 // Tenant   : resolved from request ctx (tenant_middleware sets it
-//            from the authenticated cookie). No tenantId query
-//            param — that would let any caller subscribe to any
-//            tenant's stream.
+//
+//	from the authenticated cookie). No tenantId query
+//	param — that would let any caller subscribe to any
+//	tenant's stream.
 func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 	// Reconciler-flag gate. Without the reconciler, no NOTIFY trigger
 	// is firing, so this endpoint would just hang. Return 503 fast so
@@ -142,6 +144,8 @@ func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 				// EventBus closed the channel (e.g. shutdown).
 				return
 			}
+			evt.LifecycleState = sandbox.PublicLifecycleState(evt.LifecycleState, sandbox.Status(evt.Status))
+			evt.Status = publicSandboxEventStatus(evt.Status)
 			payload, err := json.Marshal(evt)
 			if err != nil {
 				continue
@@ -157,6 +161,21 @@ func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			flusher.Flush()
 		}
+	}
+}
+
+func publicSandboxEventStatus(status string) string {
+	switch status {
+	case "pending", "creating", "provisioning", "stopping", "reviving", "restoring":
+		return "pending"
+	case "running":
+		return "running"
+	case "stopped", "sleeping", "archiving", "archived", "terminating", "terminated", "deleting", "deleted":
+		return "stopped"
+	case "failed", "error":
+		return "failed"
+	default:
+		return status
 	}
 }
 

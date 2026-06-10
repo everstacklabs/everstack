@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,12 +18,12 @@ import (
 
 // ProxyConfig holds configuration for the SSH proxy server.
 type ProxyConfig struct {
-	ListenAddr          string
-	HostKeySigner       ssh.Signer
-	KeyStore            *KeyStore
-	SandboxManager      *sandbox.SandboxManager
+	ListenAddr            string
+	HostKeySigner         ssh.Signer
+	KeyStore              *KeyStore
+	SandboxManager        *sandbox.SandboxManager
 	MaxSessionsPerSandbox int
-	ConnRatePerIP       int // connections per minute per IP
+	ConnRatePerIP         int // connections per minute per IP
 }
 
 // Proxy is a Go SSH server that routes connections to sandbox shells.
@@ -68,7 +69,7 @@ type banEntry struct {
 // the customer want" — same reason we hard-code the rate limit.
 const (
 	failureWindow        = 5 * time.Minute
-	maxFailuresPerWindow = 5  // 5 bad keys in 5 min and the IP is hot
+	maxFailuresPerWindow = 5 // 5 bad keys in 5 min and the IP is hot
 	banDuration          = 30 * time.Minute
 )
 
@@ -259,7 +260,8 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 	}
 
 	sshConfig := &ssh.ServerConfig{
-		PublicKeyCallback: p.publicKeyCallback,
+		PublicKeyCallback:           p.publicKeyCallback,
+		KeyboardInteractiveCallback: p.keyboardInteractiveCallback,
 	}
 	sshConfig.AddHostKey(p.config.HostKeySigner)
 
@@ -321,52 +323,240 @@ func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Look up sandbox by id or name in the in-memory cache, then fall
-	// back to the DB so short_code-based lookups (and post-restart
-	// caches that haven't repopulated yet) still resolve. The DB query
-	// matches id, name, OR short_code in a single LIKE-free index hit.
-	inst, ok := p.config.SandboxManager.GetBySandboxIDOrName(idOrName)
-	if !ok {
-		dbInst, dbErr := p.config.SandboxManager.LookupInstanceByIDFromDB(ctx, idOrName)
-		if dbErr != nil {
-			logger.WithFields("user", idOrName).Warn("ssh auth: sandbox not found")
+	if IsSandboxSSHTokenValue(idOrName) {
+		p.logSSHAudit("ssh_token_username_rejected",
+			"user", tokenLogPrefix(idOrName),
+			"remote", connMeta.RemoteAddr().String(),
+		).Warn("ssh audit: token username rejected")
+		return nil, fmt.Errorf("auth failed")
+	}
+
+	keys, err := p.config.KeyStore.LookupKeysByFingerprint(ctx, fingerprint)
+	if err != nil {
+		logger.WithFields("user", idOrName, "fingerprint", fingerprint, "error", err.Error()).Warn("ssh auth: key lookup failed")
+		return nil, fmt.Errorf("auth failed")
+	}
+	if len(keys) == 0 {
+		logger.WithFields("user", idOrName, "fingerprint", fingerprint).Warn("ssh auth: key not found")
+		return nil, fmt.Errorf("auth failed")
+	}
+
+	for i := range keys {
+		sshKey := &keys[i]
+		scope := sandbox.TenantInstanceScope{
+			OrganizationID: sshKey.TenantID,
+			TenantID:       sshKey.TenantID,
+			InstanceID:     sshKey.TenantID,
+		}
+		inst, ok := p.lookupSandboxByIdentifierInScope(ctx, idOrName, scope)
+		if !ok || inst == nil {
+			continue
+		}
+		if !isSandboxRunningForSSH(inst) {
+			logger.WithFields("user", idOrName, "sandbox_id", inst.ID, "status", inst.Status, "lifecycle", inst.LifecycleState).Warn("ssh auth: sandbox not running")
+			continue
+		}
+
+		sandboxID := inst.ID
+		tenantID := inst.Config.TenantID
+		if tenantID == "" {
+			tenantID = scope.SandboxTenantID()
+		}
+
+		hasAccess, accessErr := p.config.KeyStore.CheckAccess(ctx, sandboxID, sshKey.UserID, tenantID)
+		if accessErr != nil || !hasAccess {
+			p.logSSHAudit("ssh_key_auth_denied",
+				"user", idOrName,
+				"sandbox_id", sandboxID,
+				"tenant_id", tenantID,
+				"ssh_user_id", sshKey.UserID,
+				"has_access", hasAccess,
+			).Warn("ssh audit: key auth denied")
+			continue
+		}
+
+		go p.config.KeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
+		p.logSSHAudit("ssh_key_auth_succeeded",
+			"user", idOrName,
+			"sandbox_id", sandboxID,
+			"tenant_id", tenantID,
+			"ssh_user_id", sshKey.UserID,
+			"key_id", sshKey.ID,
+		).Info("ssh audit: key auth succeeded")
+
+		return &ssh.Permissions{
+			Extensions: map[string]string{
+				"user_id":    sshKey.UserID,
+				"tenant_id":  tenantID,
+				"sandbox_id": sandboxID,
+			},
+		}, nil
+	}
+
+	logger.WithFields("user", idOrName, "fingerprint", fingerprint).Warn("ssh auth: no scoped sandbox access matched")
+	return nil, fmt.Errorf("auth failed")
+}
+
+func (p *Proxy) keyboardInteractiveCallback(connMeta ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+	idOrName := connMeta.User()
+	if !IsSandboxSSHTokenValue(idOrName) {
+		answers, err := challenge(
+			"Everstack temporary SSH token",
+			"Paste the temporary SSH token generated for this sandbox.",
+			[]string{"Token: "},
+			[]bool{false},
+		)
+		if err != nil || len(answers) != 1 || strings.TrimSpace(answers[0]) == "" {
+			p.logSSHAudit("ssh_token_prompt_failed",
+				"user", idOrName,
+				"remote", connMeta.RemoteAddr().String(),
+			).Warn("ssh audit: token prompt failed")
 			return nil, fmt.Errorf("auth failed")
 		}
-		inst = dbInst
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return p.tokenPermissions(ctx, connMeta, strings.TrimSpace(answers[0]), idOrName)
 	}
+	p.logSSHAudit("ssh_token_username_rejected",
+		"user", tokenLogPrefix(idOrName),
+		"remote", connMeta.RemoteAddr().String(),
+	).Warn("ssh audit: token username rejected")
+	return nil, fmt.Errorf("auth failed")
+}
 
-	if inst.LifecycleState != "" && inst.LifecycleState != sandbox.LifecycleRunning {
-		logger.WithFields("user", idOrName, "sandbox_id", inst.ID, "lifecycle", inst.LifecycleState).Warn("ssh auth: sandbox not running")
-		return nil, fmt.Errorf("auth failed")
-	}
-
-	sandboxID := inst.ID
-	tenantID := inst.Config.TenantID
-
-	// Find key by fingerprint within tenant
-	sshKey, err := p.config.KeyStore.LookupKeyByFingerprint(ctx, tenantID, fingerprint)
+func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata, rawToken, idOrName string) (*ssh.Permissions, error) {
+	token, err := p.config.KeyStore.LookupActiveSandboxSSHToken(ctx, rawToken)
 	if err != nil {
-		logger.WithFields("user", idOrName, "sandbox_id", sandboxID, "fingerprint", fingerprint, "error", err.Error()).Warn("ssh auth: key lookup failed")
+		p.logSSHAudit("ssh_token_auth_failed",
+			"token_prefix", tokenLogPrefix(rawToken),
+			"user", idOrName,
+			"remote", connMeta.RemoteAddr().String(),
+			"reason", "lookup_failed",
+			"error", err.Error(),
+		).Warn("ssh audit: token auth failed")
 		return nil, fmt.Errorf("auth failed")
 	}
 
-	// Check ACL
-	hasAccess, err := p.config.KeyStore.CheckAccess(ctx, sandboxID, sshKey.UserID, tenantID)
-	if err != nil || !hasAccess {
-		logger.WithFields("user", idOrName, "sandbox_id", sandboxID, "user_id", sshKey.UserID, "has_access", hasAccess).Warn("ssh auth: access denied")
+	scope := sandbox.SandboxScope{
+		OrganizationID: token.OrganizationID,
+		TenantID:       token.TenantID,
+		InstanceID:     token.InstanceID,
+		SandboxID:      token.SandboxID,
+	}.Normalize()
+	if !scope.Complete() {
+		p.logSSHAudit("ssh_token_auth_failed",
+			"sandbox_id", token.SandboxID,
+			"token_id", token.ID,
+			"token_prefix", token.TokenPrefix,
+			"reason", "scope_incomplete",
+		).Warn("ssh audit: token auth failed")
 		return nil, fmt.Errorf("auth failed")
 	}
 
-	// Update last used
-	go p.config.KeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
+	inst, ok := p.lookupSandboxByIdentifierInScope(ctx, token.SandboxID, scope.TenantInstance())
+	if !ok {
+		p.logSSHAudit("ssh_token_auth_failed",
+			"sandbox_id", token.SandboxID,
+			"token_id", token.ID,
+			"token_prefix", token.TokenPrefix,
+			"reason", "sandbox_not_found",
+		).Warn("ssh audit: token auth failed")
+		return nil, fmt.Errorf("auth failed")
+	}
+	if idOrName != "" {
+		requested, requestedOK := p.lookupSandboxByIdentifierInScope(ctx, idOrName, scope.TenantInstance())
+		if !requestedOK || requested == nil || requested.ID != token.SandboxID {
+			p.logSSHAudit("ssh_token_auth_failed",
+				"user", idOrName,
+				"sandbox_id", token.SandboxID,
+				"token_id", token.ID,
+				"token_prefix", token.TokenPrefix,
+				"reason", "username_scope_mismatch",
+			).Warn("ssh audit: token auth failed")
+			return nil, fmt.Errorf("auth failed")
+		}
+	}
+	if !isSandboxRunningForSSH(inst) {
+		p.logSSHAudit("ssh_token_auth_failed",
+			"sandbox_id", inst.ID,
+			"token_id", token.ID,
+			"token_prefix", token.TokenPrefix,
+			"status", inst.Status,
+			"lifecycle", inst.LifecycleState,
+			"reason", "sandbox_not_running",
+		).Warn("ssh audit: token auth failed")
+		return nil, fmt.Errorf("auth failed")
+	}
+	if !scope.MatchesInstance(inst) {
+		p.logSSHAudit("ssh_token_auth_failed",
+			"sandbox_id", inst.ID,
+			"token_id", token.ID,
+			"token_prefix", token.TokenPrefix,
+			"reason", "sandbox_scope_mismatch",
+		).Warn("ssh audit: token auth failed")
+		return nil, fmt.Errorf("auth failed")
+	}
+
+	remoteIP, _, _ := net.SplitHostPort(connMeta.RemoteAddr().String())
+	go p.config.KeyStore.TouchSandboxSSHToken(context.Background(), token.ID, remoteIP)
+	p.logSSHAudit("ssh_token_auth_succeeded",
+		"organization_id", token.OrganizationID,
+		"tenant_id", token.TenantID,
+		"instance_id", token.InstanceID,
+		"sandbox_id", token.SandboxID,
+		"token_id", token.ID,
+		"token_prefix", token.TokenPrefix,
+		"created_by", token.CreatedBy,
+		"remote_ip", remoteIP,
+	).Info("ssh audit: token auth succeeded")
 
 	return &ssh.Permissions{
 		Extensions: map[string]string{
-			"user_id":    sshKey.UserID,
-			"tenant_id":  tenantID,
-			"sandbox_id": sandboxID,
+			"auth_method":     "ssh_token",
+			"token_id":        token.ID,
+			"user_id":         token.CreatedBy,
+			"organization_id": token.OrganizationID,
+			"tenant_id":       token.TenantID,
+			"instance_id":     token.InstanceID,
+			"sandbox_id":      token.SandboxID,
 		},
 	}, nil
+}
+
+func isSandboxRunningForSSH(inst *sandbox.Instance) bool {
+	if inst == nil {
+		return false
+	}
+	if inst.LifecycleState != "" {
+		return inst.LifecycleState == sandbox.LifecycleRunning
+	}
+	return inst.Status == sandbox.StatusRunning
+}
+
+func (p *Proxy) lookupSandboxByIdentifierInScope(ctx context.Context, idOrName string, scope sandbox.TenantInstanceScope) (*sandbox.Instance, bool) {
+	if p.config.SandboxManager == nil || !scope.HasSandboxTenant() {
+		return nil, false
+	}
+	inst, ok := p.config.SandboxManager.GetBySandboxIDOrNameInScope(idOrName, scope)
+	if ok && inst != nil {
+		return inst, true
+	}
+	dbInst, dbErr := p.config.SandboxManager.LookupInstanceByIDFromDBInScope(ctx, idOrName, scope)
+	if dbErr != nil || dbInst == nil {
+		return nil, false
+	}
+	return dbInst, true
+}
+
+func (p *Proxy) logSSHAudit(event string, fields ...interface{}) *logger.Entry {
+	return logger.WithFields(fields...).WithLogEvent(event)
+}
+
+func tokenLogPrefix(rawToken string) string {
+	if len(rawToken) <= 12 {
+		return rawToken
+	}
+	return rawToken[:12]
 }
 
 // handleSession handles an SSH session channel (shell request).
@@ -407,7 +597,7 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 			// the backend create a fresh one. A future revision can
 			// pipe a per-SSH-key session map so reconnects land back
 			// in the same tmux session.
-			sess, err := p.config.SandboxManager.ShellBySandboxID(ctx, sandboxID, []string{"/bin/sh"}, "")
+			sess, err := p.config.SandboxManager.ShellBySandboxID(ctx, sandboxID, []string{"/bin/sh", "-lc", "if command -v bash >/dev/null 2>&1; then exec bash -l; fi; exec /bin/sh"}, "")
 			if err != nil {
 				logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).Warn("ssh proxy: failed to open shell")
 				if req.WantReply {

@@ -1,5 +1,5 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
-import { X, Upload, Loader2, Paperclip } from 'lucide-react'
+import { useState, useMemo, useEffect, useRef } from 'react'
+import { X } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
@@ -11,12 +11,7 @@ import {
 } from '@/hooks/deployments/use-sandbox'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import type { CreateSandboxParams, SandboxTemplate } from '@/server/sandbox'
-import { ObjectPurpose } from '@/server/storage'
 import { EnvironmentCard } from './environment-card'
-import {
-  useFileUpload,
-  getReadableUploadErrorMessage,
-} from '@/hooks/storage/use-file-upload'
 
 const {
   Button,
@@ -50,7 +45,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'JavaScript/TypeScript runtime',
     icon: 'simple-icons:nodedotjs',
     iconColor: '#5FA04E',
-    image: 'node:24-slim',
+    image: 'ghcr.io/everstacklabs/sandbox:node',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -65,7 +60,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Secure TypeScript runtime',
     icon: 'simple-icons:deno',
     iconColor: '#70FFAF',
-    image: 'denoland/deno:latest',
+    image: 'ghcr.io/everstacklabs/sandbox:deno',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -80,7 +75,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Python 3 with pip',
     icon: 'simple-icons:python',
     iconColor: '#3776AB',
-    image: 'python:3.12-slim',
+    image: 'ghcr.io/everstacklabs/sandbox:python',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -95,7 +90,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Rust with cargo',
     icon: 'simple-icons:rust',
     iconColor: '#DEA584',
-    image: 'rust:1-slim',
+    image: 'ghcr.io/everstacklabs/sandbox:rust',
     cpuLimit: 2,
     memoryMb: 1024,
     diskMb: 2048,
@@ -110,7 +105,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Go with modules',
     icon: 'simple-icons:go',
     iconColor: '#00ADD8',
-    image: 'golang:1.23-bookworm',
+    image: 'ghcr.io/everstacklabs/sandbox:go',
     cpuLimit: 2,
     memoryMb: 1024,
     diskMb: 2048,
@@ -122,10 +117,10 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     id: 'tpl_ubuntu',
     name: 'Ubuntu',
     slug: 'ubuntu',
-    description: 'General-purpose Linux',
+    description: 'General-purpose Linux with Node.js and Python',
     icon: 'simple-icons:ubuntu',
     iconColor: '#E95420',
-    image: 'ubuntu:24.04',
+    image: 'ghcr.io/everstacklabs/sandbox:fullstack',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -225,41 +220,6 @@ export function CreateSandboxPage({
   const [labels, setLabels] = useState<Array<{ key: string; value: string }>>([])
   const [labelKeyInput, setLabelKeyInput] = useState('')
   const [labelValueInput, setLabelValueInput] = useState('')
-
-  // File upload for sandbox
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const { upload: uploadFile } = useFileUpload()
-  const [uploadedFiles, setUploadedFiles] = useState<
-    Array<{ name: string; objectId?: string; uploading?: boolean }>
-  >([])
-
-  const handleFilesSelected = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files
-      if (!files?.length) return
-      for (const file of Array.from(files)) {
-        const entry = { name: file.name, uploading: true }
-        setUploadedFiles((prev) => [...prev, entry])
-        try {
-          const result = await uploadFile(file, ObjectPurpose.UPLOAD, 'sandbox')
-          setUploadedFiles((prev) =>
-            prev.map((f) =>
-              f === entry
-                ? { ...f, objectId: result.objectId, uploading: false }
-                : f,
-            ),
-          )
-        } catch (err) {
-          setUploadedFiles((prev) => prev.filter((f) => f !== entry))
-          const msg = getReadableUploadErrorMessage(err)
-          toast.error(`Failed to upload ${file.name}: ${msg}`)
-          console.error('Sandbox file upload error:', err)
-        }
-      }
-      if (fileInputRef.current) fileInputRef.current.value = ''
-    },
-    [uploadFile],
-  )
 
   const ttlOptions = useMemo(() => getTtlOptionsForTier(tier), [tier])
   const [selectedTtl, setSelectedTtl] = useState<string>(
@@ -379,14 +339,12 @@ export function CreateSandboxPage({
     }
     toast.info(`Creating sandbox with ${resolvedImage}...`)
     createMutation.mutate(params, {
-      onSuccess: () => toast.success('Sandbox created successfully'),
+      onSuccess: () => {
+        toast.success('Sandbox created successfully')
+        navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
+      },
       onError: () => toast.error('Failed to create sandbox'),
     })
-    // Navigate immediately — the placeholder row is already in the cache via
-    // onMutate, so the user sees the new sandbox land instantly instead of
-    // staring at a "Creating..." spinner while the backend pulls the image
-    // and starts the container.
-    navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
   }
 
 }

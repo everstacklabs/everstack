@@ -177,6 +177,7 @@ export interface FeaturesConfig extends ProtoFeaturesConfig {
       baseDomain?: string
       listenAddr?: string
       maxPortsPerSandbox?: number
+      requirePreviewToken?: boolean
       requestTimeoutSeconds?: number
       maxRequestBodyMb?: number
       tls?: {

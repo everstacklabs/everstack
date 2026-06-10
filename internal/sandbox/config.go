@@ -6,10 +6,14 @@ import "strings"
 // Used as the single source of truth for image references across the codebase.
 const DefaultImageBase = "ghcr.io/everstacklabs/sandbox"
 
-// DefaultBaseImage is the default sandbox base image. Used for the
-// "ubuntu" general-purpose template and as the fallback for sandboxes
-// that don't pin an image.
+// DefaultBaseImage is the minimal foundational sandbox image. It remains
+// available for internal helper containers and operators who want a small base.
 const DefaultBaseImage = DefaultImageBase + ":base"
+
+// DefaultDevImage is the general-purpose interactive development image. Manual
+// sandboxes should feel like Daytona-style dev boxes, so they default to the
+// fullstack image instead of the minimal base image.
+const DefaultDevImage = DefaultImageBase + ":fullstack"
 
 // DefaultBrowserImage is the default browser sidecar image.
 const DefaultBrowserImage = DefaultImageBase + ":browser"
@@ -20,11 +24,12 @@ const DefaultBrowserImage = DefaultImageBase + ":browser"
 // (firecracker-agent). When the per-template rootfs pipeline lands
 // these become real and the existing wiring just works.
 const (
-	NodeImage   = DefaultImageBase + ":node"
-	DenoImage   = DefaultImageBase + ":deno"
-	PythonImage = DefaultImageBase + ":python"
-	GoImage     = DefaultImageBase + ":go"
-	RustImage   = DefaultImageBase + ":rust"
+	NodeImage      = DefaultImageBase + ":node"
+	DenoImage      = DefaultImageBase + ":deno"
+	PythonImage    = DefaultImageBase + ":python"
+	FullstackImage = DefaultDevImage
+	GoImage        = DefaultImageBase + ":go"
+	RustImage      = DefaultImageBase + ":rust"
 )
 
 // SandboxConfig is parsed from an agent definition's config JSONB.
@@ -491,7 +496,7 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		Enabled:      false,
 		Backend:      "docker",
 		MaxSandboxes: 500,
-		DefaultImage: DefaultBaseImage,
+		DefaultImage: DefaultDevImage,
 		MaxCPU:       4.0,
 		MaxMemoryMB:  4096,
 		// Storage is uncapped as a product matter (billed per tier); the
@@ -509,7 +514,7 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 		MaxConcurrentCreates:    5,
 		DefaultKeepWarmIdleSecs: 300,
 		DefaultIdleSleepSecs:    30 * 60, // 30 min — even "Never expire" sandboxes sleep when idle
-		WarmImages:              []string{DefaultBaseImage},
+		WarmImages:              []string{DefaultDevImage},
 		Pricing: SandboxPricingConfig{
 			Enabled:  true,
 			Currency: "USD",

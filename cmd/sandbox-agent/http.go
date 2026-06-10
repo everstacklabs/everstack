@@ -7,17 +7,23 @@ package main
 // keeps the "vsock wedged" failure class from masquerading as agent
 // death.
 //
-// Phase 1 surface area: GET /health only. Future phases will add
-// /exec, /logs, /metrics, /ports, /shell to this same listener as
-// capabilities are migrated off vsock.
+// Surface area: GET /health, WebSocket /shell, /lsp/*, /computer/*, and
+// /toolbox/* JSON endpoints for exec/files/mounts. Host callers can migrate
+// module by module from legacy vsock to this listener.
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox/toolbox"
 )
+
+const maxHTTPToolboxBody = 16 << 20
 
 // startHTTPServer brings up the HTTP control plane on httpListenPort.
 // Returns the *http.Server so main() can Shutdown() it cleanly on
@@ -40,18 +46,26 @@ func startHTTPServer(ctx context.Context) *http.Server {
 	// /computer/* — Computer Use endpoints (screenshot, mouse/keyboard, recordings).
 	// Requires SANDBOX_COMPUTER_USE=1. See computer_use.go.
 	mux.HandleFunc("/computer/", handleComputerUse)
+
+	// /toolbox/* — HTTP toolbox surface using the same request/response wire
+	// types as the legacy vsock JSON-RPC path. Host callers can migrate module by
+	// module without changing guest-side behavior.
+	mux.HandleFunc("/toolbox/exec", handleHTTPToolboxRPC(toolbox.MethodExec))
+	mux.HandleFunc("/toolbox/files/write", handleHTTPToolboxRPC(toolbox.MethodWriteFile))
+	mux.HandleFunc("/toolbox/files/read", handleHTTPToolboxRPC(toolbox.MethodReadFile))
+	mux.HandleFunc("/toolbox/files/list", handleHTTPToolboxRPC(toolbox.MethodListFiles))
+	mux.HandleFunc("/toolbox/sessions/list", handleHTTPToolboxRPC(toolbox.MethodSessionList))
+	mux.HandleFunc("/toolbox/sessions/kill", handleHTTPToolboxRPC(toolbox.MethodSessionKill))
+	mux.HandleFunc("/toolbox/mounts/configure", handleHTTPToolboxRPC(toolbox.MethodConfigureMounts))
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", httpListenPort),
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
-		// Keep handler timeouts tight; this listener exists for
-		// liveness probes and short RPCs, not long uploads. When we
-		// add /logs (SSE) and /shell (WS) we'll wrap those handlers
-		// in their own context budgets rather than relaxing the
-		// server defaults — the rest of the surface stays small.
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 30 * time.Second, // LSP operations (initialize, completions) can take up to 10s
-		IdleTimeout:  60 * time.Second,
+		// The toolbox exec endpoint can legitimately run for minutes. It enforces
+		// its own per-command timeout, so the server write side must not impose a
+		// shorter blanket deadline.
+		ReadTimeout: 10 * time.Second,
+		IdleTimeout: 60 * time.Second,
 	}
 
 	go func() {
@@ -74,4 +88,34 @@ func startHTTPServer(ctx context.Context) *http.Server {
 // Matches e2b's pattern (their /health is 204 too).
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func handleHTTPToolboxRPC(method string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+		defer r.Body.Close()
+
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxHTTPToolboxBody+1))
+		if err != nil {
+			http.Error(w, `{"error":"failed to read request body"}`, http.StatusBadRequest)
+			return
+		}
+		if len(body) > maxHTTPToolboxBody {
+			http.Error(w, `{"error":"request body too large"}`, http.StatusRequestEntityTooLarge)
+			return
+		}
+
+		resp := handleRequest(rpcRequest{Method: method, Params: json.RawMessage(body)})
+		status := http.StatusOK
+		if resp.Error != "" {
+			status = http.StatusBadRequest
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(resp)
+	}
 }

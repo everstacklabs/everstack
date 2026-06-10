@@ -44,6 +44,7 @@ import type {
   RunTurnParams,
   RunTurnResult,
   RunTurnStreamParams,
+  SandboxLifecycleState,
   SandboxStatusLiteral,
   Session,
   SessionStatus,
@@ -62,84 +63,168 @@ import type {
 
 function toProtoAgentMode(mode?: AgentMode): ProtoAgentMode {
   switch (mode) {
-    case "primary": return ProtoAgentMode.PRIMARY;
-    case "subagent": return ProtoAgentMode.SUBAGENT;
-    default: return ProtoAgentMode.UNSPECIFIED;
+    case "primary":
+      return ProtoAgentMode.PRIMARY;
+    case "subagent":
+      return ProtoAgentMode.SUBAGENT;
+    default:
+      return ProtoAgentMode.UNSPECIFIED;
   }
 }
 
 function fromProtoAgentMode(mode: ProtoAgentMode): AgentMode {
   switch (mode) {
-    case ProtoAgentMode.PRIMARY: return "primary";
-    case ProtoAgentMode.SUBAGENT: return "subagent";
-    default: return "primary";
+    case ProtoAgentMode.PRIMARY:
+      return "primary";
+    case ProtoAgentMode.SUBAGENT:
+      return "subagent";
+    default:
+      return "primary";
   }
 }
 
 function toProtoLifecycleMode(mode?: LifecycleMode): ProtoLifecycleMode {
   switch (mode) {
-    case "ephemeral": return ProtoLifecycleMode.EPHEMERAL;
-    case "persistent": return ProtoLifecycleMode.PERSISTENT;
-    default: return ProtoLifecycleMode.UNSPECIFIED;
+    case "ephemeral":
+      return ProtoLifecycleMode.EPHEMERAL;
+    case "persistent":
+      return ProtoLifecycleMode.PERSISTENT;
+    default:
+      return ProtoLifecycleMode.UNSPECIFIED;
   }
 }
 
 function fromProtoLifecycleMode(mode: ProtoLifecycleMode): LifecycleMode {
   switch (mode) {
-    case ProtoLifecycleMode.PERSISTENT: return "persistent";
-    default: return "ephemeral";
+    case ProtoLifecycleMode.PERSISTENT:
+      return "persistent";
+    default:
+      return "ephemeral";
   }
 }
 
 function toProtoTaskPermission(mode?: TaskPermission): ProtoTaskPermission {
   switch (mode) {
-    case "ask": return ProtoTaskPermission.ASK;
-    case "always": return ProtoTaskPermission.ALWAYS;
-    case "deny": return ProtoTaskPermission.DENY;
-    default: return ProtoTaskPermission.UNSPECIFIED;
+    case "ask":
+      return ProtoTaskPermission.ASK;
+    case "always":
+      return ProtoTaskPermission.ALWAYS;
+    case "deny":
+      return ProtoTaskPermission.DENY;
+    default:
+      return ProtoTaskPermission.UNSPECIFIED;
   }
 }
 
 function fromProtoTaskPermission(mode: ProtoTaskPermission): TaskPermission {
   switch (mode) {
-    case ProtoTaskPermission.ASK: return "ask";
-    case ProtoTaskPermission.ALWAYS: return "always";
-    case ProtoTaskPermission.DENY: return "deny";
-    default: return "ask";
+    case ProtoTaskPermission.ASK:
+      return "ask";
+    case ProtoTaskPermission.ALWAYS:
+      return "always";
+    case ProtoTaskPermission.DENY:
+      return "deny";
+    default:
+      return "ask";
   }
 }
 
 function fromProtoSessionStatus(s: ProtoSessionStatus): SessionStatus {
   switch (s) {
-    case ProtoSessionStatus.CREATED: return "created";
-    case ProtoSessionStatus.RUNNING: return "running";
-    case ProtoSessionStatus.WAITING_FOR_INPUT: return "waiting_for_input";
-    case ProtoSessionStatus.WAITING_FOR_APPROVAL: return "waiting_for_approval";
-    case ProtoSessionStatus.COMPLETED: return "completed";
-    case ProtoSessionStatus.FAILED: return "failed";
-    case ProtoSessionStatus.CANCELLED: return "cancelled";
-    case ProtoSessionStatus.HIBERNATED: return "hibernated";
-    default: return "created";
+    case ProtoSessionStatus.CREATED:
+      return "created";
+    case ProtoSessionStatus.RUNNING:
+      return "running";
+    case ProtoSessionStatus.WAITING_FOR_INPUT:
+      return "waiting_for_input";
+    case ProtoSessionStatus.WAITING_FOR_APPROVAL:
+      return "waiting_for_approval";
+    case ProtoSessionStatus.COMPLETED:
+      return "completed";
+    case ProtoSessionStatus.FAILED:
+      return "failed";
+    case ProtoSessionStatus.CANCELLED:
+      return "cancelled";
+    case ProtoSessionStatus.HIBERNATED:
+      return "hibernated";
+    default:
+      return "created";
   }
 }
 
 function fromProtoTurnStatus(s: ProtoTurnStatus): TurnStatus {
   switch (s) {
-    case ProtoTurnStatus.PENDING: return "pending";
-    case ProtoTurnStatus.RUNNING: return "running";
-    case ProtoTurnStatus.COMPLETED: return "completed";
-    case ProtoTurnStatus.FAILED: return "failed";
-    default: return "pending";
+    case ProtoTurnStatus.PENDING:
+      return "pending";
+    case ProtoTurnStatus.RUNNING:
+      return "running";
+    case ProtoTurnStatus.COMPLETED:
+      return "completed";
+    case ProtoTurnStatus.FAILED:
+      return "failed";
+    default:
+      return "pending";
   }
 }
 
 function fromProtoSandboxStatus(s: ProtoSandboxStatus): SandboxStatusLiteral {
   switch (s) {
-    case ProtoSandboxStatus.PENDING: return "pending";
-    case ProtoSandboxStatus.RUNNING: return "running";
-    case ProtoSandboxStatus.STOPPED: return "stopped";
-    case ProtoSandboxStatus.FAILED: return "failed";
-    default: return "pending";
+    case ProtoSandboxStatus.PENDING:
+      return "pending";
+    case ProtoSandboxStatus.RUNNING:
+      return "running";
+    case ProtoSandboxStatus.STOPPED:
+      return "stopped";
+    case ProtoSandboxStatus.FAILED:
+      return "failed";
+    default:
+      return "pending";
+  }
+}
+
+function fromProtoSandboxLifecycleState(
+  s: string,
+  status: SandboxStatusLiteral,
+): SandboxLifecycleState {
+  switch ((s || "").trim().toLowerCase()) {
+    case "pending":
+    case "provisioning":
+    case "creating":
+      return "creating";
+    case "running":
+      return "running";
+    case "stopping":
+      return "stopping";
+    case "sleeping":
+    case "stopped":
+      return "stopped";
+    case "archiving":
+      return "archiving";
+    case "archived":
+      return "archived";
+    case "reviving":
+    case "restoring":
+      return "restoring";
+    case "terminating":
+    case "deleting":
+      return "deleting";
+    case "terminated":
+    case "deleted":
+      return "deleted";
+    case "failed":
+    case "error":
+      return "failed";
+    default:
+      switch (status) {
+        case "running":
+          return "running";
+        case "stopped":
+          return "stopped";
+        case "failed":
+          return "failed";
+        default:
+          return "creating";
+      }
   }
 }
 
@@ -208,23 +293,27 @@ function fromProtoAgent(p: ProtoAgentDef): Agent {
     icon: p.icon ?? null,
     sandbox_id: p.sandboxId,
     primary_session_id: p.primarySessionId,
-    identity: p.identity ? {
-      soul_md: p.identity.soulMd,
-      identity_md: p.identity.identityMd,
-      user_md: p.identity.userMd,
-      role_md: p.identity.roleMd,
-    } : { soul_md: "", identity_md: "", user_md: "", role_md: "" },
-    sandbox_config: p.sandboxConfig ? {
-      image: p.sandboxConfig.image,
-      cpu_limit: p.sandboxConfig.cpuLimit,
-      memory_mb: Number(p.sandboxConfig.memoryMb),
-      disk_mb: Number(p.sandboxConfig.diskMb),
-      timeout_seconds: p.sandboxConfig.timeoutSeconds,
-      network_mode: p.sandboxConfig.networkMode,
-      ssh_enabled: p.sandboxConfig.sshEnabled,
-      git_repo_url: p.sandboxConfig.gitRepoUrl,
-      git_branch: p.sandboxConfig.gitBranch,
-    } : {},
+    identity: p.identity
+      ? {
+          soul_md: p.identity.soulMd,
+          identity_md: p.identity.identityMd,
+          user_md: p.identity.userMd,
+          role_md: p.identity.roleMd,
+        }
+      : { soul_md: "", identity_md: "", user_md: "", role_md: "" },
+    sandbox_config: p.sandboxConfig
+      ? {
+          image: p.sandboxConfig.image,
+          cpu_limit: p.sandboxConfig.cpuLimit,
+          memory_mb: Number(p.sandboxConfig.memoryMb),
+          disk_mb: Number(p.sandboxConfig.diskMb),
+          timeout_seconds: p.sandboxConfig.timeoutSeconds,
+          network_mode: p.sandboxConfig.networkMode,
+          ssh_enabled: p.sandboxConfig.sshEnabled,
+          git_repo_url: p.sandboxConfig.gitRepoUrl,
+          git_branch: p.sandboxConfig.gitBranch,
+        }
+      : {},
   };
 }
 
@@ -266,7 +355,10 @@ function fromProtoSession(p: ProtoSession): Session {
   };
 }
 
-function fromProtoSandboxInstance(p: ProtoSandboxInstance): SandboxInstanceType {
+function fromProtoSandboxInstance(
+  p: ProtoSandboxInstance,
+): SandboxInstanceType {
+  const status = fromProtoSandboxStatus(p.status);
   return {
     id: p.id,
     session_id: p.sessionId,
@@ -274,7 +366,7 @@ function fromProtoSandboxInstance(p: ProtoSandboxInstance): SandboxInstanceType 
     backend: p.backend,
     container_id: p.containerId,
     image: p.image,
-    status: fromProtoSandboxStatus(p.status),
+    status,
     created_at: ts(p.createdAt),
     expires_at: ts(p.expiresAt),
     name: p.name,
@@ -284,12 +376,13 @@ function fromProtoSandboxInstance(p: ProtoSandboxInstance): SandboxInstanceType 
     git_repo_url: p.gitRepoUrl,
     git_branch: p.gitBranch,
     git_commit_sha: p.gitCommitSha,
-    lifecycle_state: p.lifecycleState,
+    lifecycle_state: fromProtoSandboxLifecycleState(p.lifecycleState, status),
     ssh_enabled: p.sshEnabled,
     persistent: p.persistent,
     agent_id: p.agentId,
     short_code: p.shortCode,
-    agent_healthy: (p as Record<string, unknown>).agentHealthy as boolean ?? true,
+    agent_healthy:
+      ((p as Record<string, unknown>).agentHealthy as boolean) ?? true,
   };
 }
 
@@ -351,7 +444,7 @@ function classifyEvent(raw: ProtoAgentEvent): AgentStreamEvent {
     return {
       ...base,
       type: "turn.end" as const,
-      turn: raw.turn ? fromProtoTurn(raw.turn) : undefined as unknown as Turn,
+      turn: raw.turn ? fromProtoTurn(raw.turn) : (undefined as unknown as Turn),
       finish_reason: raw.finishReason,
       prompt_tokens: raw.promptTokens,
       completion_tokens: raw.completionTokens,
@@ -962,39 +1055,52 @@ export class Agents {
       lifecycleMode: toProtoLifecycleMode(params.lifecycle_mode),
       icon: params.icon,
       autoProvision: params.auto_provision ?? false,
-      executionPolicy: params.execution_policy ? {
-        taskPermissionMode: toProtoTaskPermission(params.execution_policy.task_permission_mode),
-        maxSteps: params.execution_policy.max_steps,
-        workingDirectory: params.execution_policy.working_directory,
-      } : undefined,
-      identity: params.identity ? {
-        soulMd: params.identity.soul_md ?? "",
-        identityMd: params.identity.identity_md ?? "",
-        userMd: params.identity.user_md ?? "",
-        roleMd: params.identity.role_md ?? "",
-      } : undefined,
-      sandboxConfig: params.sandbox_config ? {
-        image: params.sandbox_config.image ?? "",
-        cpuLimit: params.sandbox_config.cpu_limit ?? 0,
-        memoryMb: BigInt(params.sandbox_config.memory_mb ?? 0),
-        diskMb: BigInt(params.sandbox_config.disk_mb ?? 0),
-        timeoutSeconds: params.sandbox_config.timeout_seconds ?? 0,
-        networkMode: params.sandbox_config.network_mode ?? "",
-        allowedHosts: params.sandbox_config.allowed_hosts ?? [],
-        envVars: params.sandbox_config.env_vars ?? {},
-        sshEnabled: params.sandbox_config.ssh_enabled ?? false,
-        gitRepoUrl: params.sandbox_config.git_repo_url ?? "",
-        gitBranch: params.sandbox_config.git_branch ?? "",
-        linkedSessionId: params.sandbox_config.linked_session_id,
-      } : undefined,
-      databaseConfig: params.database_config ? {
-        sqlitePath: params.database_config.sqlite_path ?? "",
-        lancedbPath: params.database_config.lancedb_path ?? "",
-        redbPath: params.database_config.redb_path ?? "",
-      } : undefined,
-      workersConfig: params.workers_config ? {
-        maxConcurrentWorkers: params.workers_config.max_concurrent_workers ?? 0,
-      } : undefined,
+      executionPolicy: params.execution_policy
+        ? {
+            taskPermissionMode: toProtoTaskPermission(
+              params.execution_policy.task_permission_mode,
+            ),
+            maxSteps: params.execution_policy.max_steps,
+            workingDirectory: params.execution_policy.working_directory,
+          }
+        : undefined,
+      identity: params.identity
+        ? {
+            soulMd: params.identity.soul_md ?? "",
+            identityMd: params.identity.identity_md ?? "",
+            userMd: params.identity.user_md ?? "",
+            roleMd: params.identity.role_md ?? "",
+          }
+        : undefined,
+      sandboxConfig: params.sandbox_config
+        ? {
+            image: params.sandbox_config.image ?? "",
+            cpuLimit: params.sandbox_config.cpu_limit ?? 0,
+            memoryMb: BigInt(params.sandbox_config.memory_mb ?? 0),
+            diskMb: BigInt(params.sandbox_config.disk_mb ?? 0),
+            timeoutSeconds: params.sandbox_config.timeout_seconds ?? 0,
+            networkMode: params.sandbox_config.network_mode ?? "",
+            allowedHosts: params.sandbox_config.allowed_hosts ?? [],
+            envVars: params.sandbox_config.env_vars ?? {},
+            sshEnabled: params.sandbox_config.ssh_enabled ?? false,
+            gitRepoUrl: params.sandbox_config.git_repo_url ?? "",
+            gitBranch: params.sandbox_config.git_branch ?? "",
+            linkedSessionId: params.sandbox_config.linked_session_id,
+          }
+        : undefined,
+      databaseConfig: params.database_config
+        ? {
+            sqlitePath: params.database_config.sqlite_path ?? "",
+            lancedbPath: params.database_config.lancedb_path ?? "",
+            redbPath: params.database_config.redb_path ?? "",
+          }
+        : undefined,
+      workersConfig: params.workers_config
+        ? {
+            maxConcurrentWorkers:
+              params.workers_config.max_concurrent_workers ?? 0,
+          }
+        : undefined,
     });
     return fromProtoAgent(res.agent!);
   }
@@ -1010,7 +1116,9 @@ export class Agents {
   /**
    * List agents.
    */
-  async list(params?: ListAgentsParams): Promise<{ agents: Agent[]; total: number }> {
+  async list(
+    params?: ListAgentsParams,
+  ): Promise<{ agents: Agent[]; total: number }> {
     const res = await this._callRaw("listAgents", {
       tenantId: this.tid,
       enabled: params?.enabled,
@@ -1054,23 +1162,27 @@ export class Agents {
       lifecycleMode: params.lifecycle_mode
         ? toProtoLifecycleMode(params.lifecycle_mode)
         : undefined,
-      identity: params.identity ? {
-        soulMd: params.identity.soul_md ?? "",
-        identityMd: params.identity.identity_md ?? "",
-        userMd: params.identity.user_md ?? "",
-        roleMd: params.identity.role_md ?? "",
-      } : undefined,
-      sandboxConfig: params.sandbox_config ? {
-        image: params.sandbox_config.image ?? "",
-        cpuLimit: params.sandbox_config.cpu_limit ?? 0,
-        memoryMb: BigInt(params.sandbox_config.memory_mb ?? 0),
-        diskMb: BigInt(params.sandbox_config.disk_mb ?? 0),
-        timeoutSeconds: params.sandbox_config.timeout_seconds ?? 0,
-        networkMode: params.sandbox_config.network_mode ?? "",
-        sshEnabled: params.sandbox_config.ssh_enabled ?? false,
-        gitRepoUrl: params.sandbox_config.git_repo_url ?? "",
-        gitBranch: params.sandbox_config.git_branch ?? "",
-      } : undefined,
+      identity: params.identity
+        ? {
+            soulMd: params.identity.soul_md ?? "",
+            identityMd: params.identity.identity_md ?? "",
+            userMd: params.identity.user_md ?? "",
+            roleMd: params.identity.role_md ?? "",
+          }
+        : undefined,
+      sandboxConfig: params.sandbox_config
+        ? {
+            image: params.sandbox_config.image ?? "",
+            cpuLimit: params.sandbox_config.cpu_limit ?? 0,
+            memoryMb: BigInt(params.sandbox_config.memory_mb ?? 0),
+            diskMb: BigInt(params.sandbox_config.disk_mb ?? 0),
+            timeoutSeconds: params.sandbox_config.timeout_seconds ?? 0,
+            networkMode: params.sandbox_config.network_mode ?? "",
+            sshEnabled: params.sandbox_config.ssh_enabled ?? false,
+            gitRepoUrl: params.sandbox_config.git_repo_url ?? "",
+            gitBranch: params.sandbox_config.git_branch ?? "",
+          }
+        : undefined,
     });
     return fromProtoAgent(res.agent!);
   }
@@ -1163,7 +1275,9 @@ export class Agents {
    * });
    * ```
    */
-  async createSandbox(params: CreateSandboxParams): Promise<CreateSandboxResult> {
+  async createSandbox(
+    params: CreateSandboxParams,
+  ): Promise<CreateSandboxResult> {
     const res = await this._callRaw("createSandbox", {
       tenantId: this.tid,
       sessionId: params.session_id,

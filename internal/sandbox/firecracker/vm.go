@@ -575,9 +575,9 @@ func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *V
 		netCfg.GuestIP, mtu, netCfg.HostIP,
 	)
 	if res, err := vsockClient.Exec(ctx, ExecCommand{
-		ID:      "net-setup",
-		Command: []string{"sh", "-c", netCmd},
-		Timeout: 5000,
+		ID:        "net-setup",
+		Command:   []string{"sh", "-c", netCmd},
+		TimeoutMS: 5000,
 	}); err != nil {
 		return fmt.Errorf("configure eth0: %w", err)
 	} else if res != nil && res.ExitCode != 0 {

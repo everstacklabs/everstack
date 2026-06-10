@@ -517,6 +517,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if initRes.Primary.RW != nil {
 			ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
 		}
+		if router != nil {
+		}
 
 	}
 
@@ -1182,9 +1184,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
-	apis.SetRegistry(registry.New(registry.AuthPolicy{
+	serviceRegistry := registry.New(registry.AuthPolicy{
 		JWTServices: []string{""},
-	}))
+	})
+	serviceRegistry.SetSharedMode(sharedMode)
+	if initRes != nil && initRes.Primary != nil {
+		serviceRegistry.SetDatabase(initRes.Primary, nil)
+	}
+	apis.SetRegistry(serviceRegistry)
 
 	if err := apis.RegisterService(ctx, everstackv1.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
 		return nil, err
@@ -1962,6 +1969,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				gatewayCfg.MaxPortsPerSandbox = sandboxCfg.PortExposure.MaxPortsPerSandbox
 			}
 			if sandboxCfg != nil {
+				gatewayCfg.RequirePreviewToken = sandboxCfg.PortExposure.RequirePreviewToken
 				gatewayCfg.TLS = ingressgw.TLSConfig{
 					Enabled:     sandboxCfg.PortExposure.TLS.Enabled,
 					CertPath:    sandboxCfg.PortExposure.TLS.CertPath,
@@ -1990,6 +1998,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 				gatewayCfg.RequestTimeoutSecs = sandboxCfg.PortExposure.RequestTimeoutSecs
 				gatewayCfg.MaxRequestBodyMB = sandboxCfg.PortExposure.MaxRequestBodyMB
+			}
+			if v, ok := envBoolValue("EVS_SANDBOX_PREVIEW_REQUIRE_TOKEN"); ok {
+				gatewayCfg.RequirePreviewToken = v
 			}
 
 			// Build lookup adapter
@@ -2963,13 +2974,28 @@ func getEnvOrDefault(key, defaultVal string) string {
 	return defaultVal
 }
 
+func envBoolValue(key string) (bool, bool) {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
+	if v == "" {
+		return false, false
+	}
+	switch v {
+	case "1", "true", "yes", "on":
+		return true, true
+	case "0", "false", "no", "off":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
 // reconcilerEnabled reports whether the async sandbox lifecycle
 // reconciler should be wired up. Off by default; flip
 // EVS_SANDBOX_RECONCILER_ENABLED=true to opt in. Behind a flag so
 // dev can iterate independently of production rollout.
 func reconcilerEnabled() bool {
-	v := strings.TrimSpace(strings.ToLower(os.Getenv("EVS_SANDBOX_RECONCILER_ENABLED")))
-	return v == "1" || v == "true" || v == "yes" || v == "on"
+	enabled, _ := envBoolValue("EVS_SANDBOX_RECONCILER_ENABLED")
+	return enabled
 }
 
 // postgresDSNForListener returns the connection string for the

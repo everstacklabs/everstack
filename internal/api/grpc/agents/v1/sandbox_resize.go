@@ -18,7 +18,6 @@ package v1
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"connectrpc.com/connect"
 
@@ -51,47 +50,14 @@ func (s *Server) ResizeSandbox(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("memory_mb exceeds maximum (8192)"))
 	}
 
-	liveInst, ok := s.sandboxMgr.GetBySandboxIDOrName(sandboxID)
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	liveInst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(sandboxID, scope)
 	if !ok {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found: %s", sandboxID))
 	}
-	isRunning := string(liveInst.Status) == "running"
-
-	// Downscales require the sandbox to be stopped.
-	if isRunning {
-		currentCPUMillicores := int64(liveInst.Config.CPULimit * 1000)
-		currentMemoryMB := liveInst.Config.MemoryMB
-		if msg.GetCpuMillicores() > 0 && msg.GetCpuMillicores() < currentCPUMillicores {
-			return nil, connect.NewError(connect.CodeFailedPrecondition,
-				fmt.Errorf("CPU downscale requires sandbox to be stopped first"))
-		}
-		if msg.GetMemoryMb() > 0 && msg.GetMemoryMb() < currentMemoryMB {
-			return nil, connect.NewError(connect.CodeFailedPrecondition,
-				fmt.Errorf("memory downscale requires sandbox to be stopped first"))
-		}
-	}
-
-	effectiveAt := "immediately"
-	if !isRunning {
-		effectiveAt = "on next start"
-	}
-
-	newCPU := liveInst.Config.CPULimit
-	newMem := liveInst.Config.MemoryMB
-	if msg.GetCpuMillicores() > 0 {
-		newCPU = float64(msg.GetCpuMillicores()) / 1000.0
-	}
-	if msg.GetMemoryMb() > 0 {
-		newMem = msg.GetMemoryMb()
-	}
-
-	return connect.NewResponse(&agentspb.ResizeSandboxResponse{
-		SandboxId:   liveInst.ID,
-		CpuLimit:    newCPU,
-		MemoryMb:    newMem,
-		IsRunning:   isRunning,
-		EffectiveAt: effectiveAt,
-		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
-		Note:        "Firecracker hot-resize via PATCH /machine-config is tracked for follow-up. Current release validates and acknowledges the resize request.",
-	}), nil
+	return nil, connect.NewError(connect.CodeUnimplemented,
+		fmt.Errorf("sandbox resize is not implemented yet for sandbox %s; runtime resize support is tracked for follow-up", liveInst.ID))
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
@@ -77,13 +78,21 @@ func (s *Server) resolveUserID(ctx context.Context) string {
 		userID = "admin"
 	}
 
+	// Warn only when a request carried some auth signal but still landed on the
+	// admin fallback. Plain standalone self-hosted traffic is expected to resolve
+	// this way and should not spam warning logs.
 	if userID == "admin" {
-		logger.WithFields(
+		fields := []interface{}{
 			"direct_user_id", directUserID,
 			"cloud_user_id", cloudUserID,
 			"extracted_user_id", extracted,
 			"api_key_hash_present", apiKeyHash != "",
-		).Warn("resolveUserID: fell through to admin fallback")
+		}
+		if directUserID != "" || cloudUserID != "" || apiKeyHash != "" || (extracted != "" && extracted != "anonymous") {
+			logger.WithFields(fields...).Warn("resolveUserID: fell through to admin fallback")
+		} else {
+			logger.WithFields(fields...).Debug("resolveUserID: using standalone admin fallback")
+		}
 	}
 	return userID
 }
@@ -1025,7 +1034,7 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 				Warn("agents: sandbox referenced in DB no longer exists, re-provisioning")
 			if s.db != nil {
 				s.db.ExecContext(ctx, `UPDATE agent_definitions SET sandbox_id = NULL, lifecycle_status = 'created', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, rm.ID, tenantID)
-				s.db.ExecContext(ctx, `UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, rm.SandboxID.String, tenantID)
+				s.db.ExecContext(ctx, `UPDATE sandbox_instances SET lifecycle_state = 'terminated', status = 'terminated', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, rm.SandboxID.String, tenantID)
 			}
 			go func() {
 				time.Sleep(500 * time.Millisecond)
@@ -3731,19 +3740,32 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 	hasMemory := false
 	hasSpawn := false
 	hasBrowser := false
+	hasStorage := false
+	hasHumanInteraction := false
+	hasPlatformMutation := false
 
 	for _, t := range tools {
-		switch {
-		case strings.HasPrefix(t, "sandbox_"):
+		switch agenttools.ToolCapabilityForName(t) {
+		case agenttools.ToolCapabilityFilesystem, agenttools.ToolCapabilityProcess, agenttools.ToolCapabilitySandboxRuntime, agenttools.ToolCapabilityRepository:
 			hasSandbox = true
-		case strings.HasPrefix(t, "browser_"):
+		case agenttools.ToolCapabilityNetwork:
+			if t == "web_search" || t == "web_fetch" {
+				hasWebSearch = true
+			} else if strings.HasPrefix(t, "sandbox_") {
+				hasSandbox = true
+			}
+		case agenttools.ToolCapabilityBrowser:
 			hasBrowser = true
-		case t == "web_search" || t == "web_fetch":
-			hasWebSearch = true
-		case t == "memory_store" || t == "memory_query":
+		case agenttools.ToolCapabilityMemory:
 			hasMemory = true
-		case t == "spawn_agent" || t == "check_job":
+		case agenttools.ToolCapabilityAgentDelegation:
 			hasSpawn = true
+		case agenttools.ToolCapabilityStorage:
+			hasStorage = true
+		case agenttools.ToolCapabilityHumanInteraction:
+			hasHumanInteraction = true
+		case agenttools.ToolCapabilityPlatformMutation:
+			hasPlatformMutation = true
 		}
 	}
 
@@ -3758,6 +3780,15 @@ func augmentToolCapabilitiesPrompt(base string, tools []string) string {
 	}
 	if hasSpawn {
 		capabilities = append(capabilities, "- **Sub-agents**: You can spawn specialized sub-agents for parallel tasks.")
+	}
+	if hasStorage {
+		capabilities = append(capabilities, "- **Artifacts**: You can upload, download, and list generated artifacts in tenant-scoped storage.")
+	}
+	if hasHumanInteraction {
+		capabilities = append(capabilities, "- **Human interaction**: You can ask the user for input or coordinate with configured channels/peer agents when those tools are available.")
+	}
+	if hasPlatformMutation {
+		capabilities = append(capabilities, "- **Platform mutation**: You can create, update, or delete platform resources exposed by your enabled tools. Use these only when explicitly relevant to the task.")
 	}
 	if hasBrowser {
 		capabilities = append(capabilities, `- **Browser automation**: You can control a Chromium browser. Workflow:
@@ -4406,7 +4437,7 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 		Status:         sandboxStatusFromString(row.Status),
 		CreatedAt:      timestamppb.New(row.CreatedAt),
 		Name:           row.Name,
-		LifecycleState: row.LifecycleState,
+		LifecycleState: sandbox.PublicLifecycleState(row.LifecycleState, sandbox.Status(row.Status)),
 		// agent_healthy is a real-time signal, not persisted in the
 		// DB. DB-row reads are typically used for listing terminated
 		// sandboxes where in-guest health is irrelevant; we report
@@ -4436,19 +4467,14 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 
 func sandboxStatusFromString(s string) agentspb.SandboxStatus {
 	switch s {
-	case "pending", "creating":
+	case "pending", "creating", "provisioning", "stopping", "reviving", "restoring":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_PENDING
 	case "running":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_RUNNING
-	case "stopped", "sleeping", "archiving", "archived":
+	case "stopped", "sleeping", "archiving", "archived", "terminating", "terminated", "deleting", "deleted":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_STOPPED
 	case "failed":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_FAILED
-	case "terminated":
-		// Proto has no STATUS_TERMINATED; FE treats this as STOPPED
-		// for visualization, the lifecycle_state field carries the
-		// canonical "terminated" string for filters that need it.
-		return agentspb.SandboxStatus_SANDBOX_STATUS_STOPPED
 	}
 	return agentspb.SandboxStatus_SANDBOX_STATUS_UNSPECIFIED
 }
@@ -4493,43 +4519,17 @@ func (s *Server) DestroySandbox(ctx context.Context, req *connect.Request[agents
 		return nil, err
 	}
 
-	if s.sandboxMgr == nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
-	}
-
-	sessionID := req.Msg.GetSessionId()
-	if sessionID == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("session_id is required"))
-	}
-
-	// Purge path for lifecycle-managed sandboxes: when a row in
-	// sandbox_instances exists (even after the runtime entry has been
-	// dropped from the in-memory map on terminate), this RPC permanently
-	// DELETEs the record + dependent rows. PurgeTerminatedSandbox itself
-	// gates on lifecycle_state='terminated' so a live sandbox cannot be
-	// erased through this path. This is the FE "Delete" action; it is
-	// strictly separate from TerminateSandbox, which is now idempotent.
-	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if row, lookupErr := s.sandboxMgr.LookupInstanceBySession(lookupCtx, sessionID); lookupErr == nil && row != nil {
-		if err := s.sandboxMgr.PurgeTerminatedSandbox(ctx, row.ID); err != nil {
-			return nil, mapLifecycleError(err)
+	result, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Destroy(ctx, req.Msg.GetSessionId())
+	if err != nil {
+		if errors.Is(err, sandboxcp.ErrLifecycleSessionIDRequired) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
-		return connect.NewResponse(&agentspb.DestroySandboxResponse{
-			Success: true,
-			Message: "sandbox record deleted",
-		}), nil
-	}
-
-	// Legacy fallback: ephemeral sandboxes that were never persisted to the
-	// lifecycle table — destroy via the in-memory map only.
-	if err := s.sandboxMgr.Destroy(ctx, sessionID); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, mapLifecycleError(err)
 	}
 
 	return connect.NewResponse(&agentspb.DestroySandboxResponse{
-		Success: true,
-		Message: "sandbox destroyed",
+		Success: result.Success,
+		Message: result.Message,
 	}), nil
 }
 
@@ -5442,7 +5442,7 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		GitRepoUrl:        inst.GitRepoURL,
 		GitBranch:         inst.GitBranch,
 		GitCommitSha:      inst.GitCommitSHA,
-		LifecycleState:    inst.LifecycleState,
+		LifecycleState:    sandbox.PublicLifecycleState(inst.LifecycleState, inst.Status),
 		SshEnabled:        inst.Config.SSHEnabled,
 		Persistent:        inst.Persistent,
 		AgentId:           inst.AgentID,
@@ -5460,6 +5460,23 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 	}
 	if !inst.StoppedAt.IsZero() {
 		pi.StoppedAt = utils.ParseTimestamp(inst.StoppedAt.Format(time.RFC3339))
+	}
+	configMap := map[string]interface{}{
+		"cpu_limit":       inst.Config.CPULimit,
+		"cpuLimit":        inst.Config.CPULimit,
+		"memory_mb":       inst.Config.MemoryMB,
+		"memoryMb":        inst.Config.MemoryMB,
+		"disk_mb":         inst.Config.DiskMB,
+		"diskMb":          inst.Config.DiskMB,
+		"timeout_seconds": inst.Config.TimeoutSeconds,
+		"timeoutSeconds":  inst.Config.TimeoutSeconds,
+		"network_mode":    string(inst.Config.NetworkMode),
+		"networkMode":     string(inst.Config.NetworkMode),
+		"work_dir":        inst.Config.WorkDir,
+		"workDir":         inst.Config.WorkDir,
+	}
+	if cfg, err := structpb.NewStruct(configMap); err == nil {
+		pi.Config = cfg
 	}
 	return pi
 }
@@ -5506,9 +5523,11 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 	if rm.GitCommitSHA.Valid {
 		pi.GitCommitSha = rm.GitCommitSHA.String
 	}
+	lifecycleState := ""
 	if rm.LifecycleState.Valid {
-		pi.LifecycleState = rm.LifecycleState.String
+		lifecycleState = rm.LifecycleState.String
 	}
+	pi.LifecycleState = sandbox.PublicLifecycleState(lifecycleState, sandbox.Status(rm.Status))
 	if rm.RevivableUntil.Valid {
 		pi.RevivableUntil = utils.ParseTimestamp(rm.RevivableUntil.String)
 	}
@@ -5523,6 +5542,14 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 	}
 	if rm.ShortCode.Valid {
 		pi.ShortCode = rm.ShortCode.String
+	}
+	if len(rm.Config) > 0 {
+		var configMap map[string]interface{}
+		if err := json.Unmarshal(rm.Config, &configMap); err == nil {
+			if cfg, err := structpb.NewStruct(configMap); err == nil {
+				pi.Config = cfg
+			}
+		}
 	}
 	return pi
 }

@@ -68,4 +68,13 @@ func TestSandboxOwnershipInterceptor(t *testing.T) {
 			t.Fatalf("audit mode must not reject, got %v", err)
 		}
 	})
+
+	t.Run("default constructor enforces", func(t *testing.T) {
+		s := CreateServer()
+		s.SetSandboxManager(ownershipTestManager())
+		_, err := call(s, "tenant-a", "sbx-b")
+		if connect.CodeOf(err) != connect.CodeNotFound {
+			t.Fatalf("default server should enforce ownership, got %v", err)
+		}
+	})
 }

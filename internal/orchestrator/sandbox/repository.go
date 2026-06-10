@@ -52,11 +52,11 @@ type Row struct {
 	Config            []byte         `db:"config"` // serialized SandboxConfig JSON
 	Labels            []byte         `db:"labels"` // arbitrary k/v metadata, serialized as JSON object
 	// Auto-lifecycle fields (POR-72): auto-archive and auto-delete thresholds.
-	AutoArchiveAfterDays int          `db:"auto_archive_after_days"` // days before sleeping→archived; 0=disabled
-	AutoDeleteAfterDays  int          `db:"auto_delete_after_days"`  // days before →terminated; -1=never
-	ArchivedAt           sql.NullTime `db:"archived_at"`
-	CreatedAt            time.Time    `db:"created_at"`
-	UpdatedAt            time.Time    `db:"updated_at"`
+	AutoArchiveAfterDays int            `db:"auto_archive_after_days"` // days before sleeping→archived; 0=disabled
+	AutoDeleteAfterDays  int            `db:"auto_delete_after_days"`  // days before →terminated; -1=never
+	ArchivedAt           sql.NullTime   `db:"archived_at"`
+	CreatedAt            time.Time      `db:"created_at"`
+	UpdatedAt            time.Time      `db:"updated_at"`
 	ShortCode            sql.NullString `db:"short_code"`
 }
 
@@ -300,13 +300,13 @@ func (r *Repository) ClaimDue(ctx context.Context, leaderKey, leaderID string, l
 
 	const claimQ = selectColumns + `
 		WHERE reconcile_after <= NOW()
-		  AND lifecycle_state IN ('pending', 'creating', 'stopping', 'reviving', 'terminating')
+		  AND lifecycle_state = ANY($2::text[])
 		ORDER BY reconcile_after ASC
 		LIMIT $1
 		FOR UPDATE SKIP LOCKED`
 
 	var rows []Row
-	if err := tx.SelectContext(ctx, &rows, claimQ, limit); err != nil {
+	if err := tx.SelectContext(ctx, &rows, claimQ, limit, pq.Array(claimableStates)); err != nil {
 		_ = tx.Rollback()
 		return nil, nil, fmt.Errorf("ClaimDue: select: %w", err)
 	}
@@ -375,7 +375,16 @@ func (r *Repository) ApplyTransition(ctx context.Context, tx *sqlx.Tx, next Row)
 		    reconcile_attempts  = 0,
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
-		    archived_at         = CASE WHEN $2::text = 'archived' THEN NOW() ELSE archived_at END,
+		    stopped_at          = CASE
+		        WHEN $2::text = 'sleeping' THEN NOW()
+		        WHEN $2::text = 'running' THEN NULL
+		        ELSE stopped_at
+		    END,
+		    archived_at         = CASE
+		        WHEN $2::text = 'archived' THEN NOW()
+		        WHEN $2::text = 'running' THEN NULL
+		        ELSE archived_at
+		    END,
 		    updated_at          = NOW()
 		WHERE id = $1`
 	if _, err := tx.ExecContext(ctx, q,
@@ -496,7 +505,7 @@ func (r *Repository) RecordFailure(
 // transitional state.
 //
 // Why the atomic lifecycle_state advance: the reconciler's partial
-// index covers only pending/creating/stopping/reviving/terminating.
+// index covers only pending/creating/stopping/reviving/archiving/terminating.
 // Running and sleeping rows are NEVER claimed by the reconciler.
 // Without bumping lifecycle_state here, calling Stop on a running row
 // would set desired_state='sleeping' but the row would stay in
@@ -507,7 +516,8 @@ func (r *Repository) RecordFailure(
 //
 //	desired=sleeping   + current=running  → lifecycle=stopping
 //	desired=running    + current=sleeping → lifecycle=reviving
-//	desired=terminated + current in (running, sleeping) → lifecycle=terminating
+//	desired=archived   + current=sleeping → lifecycle=archiving
+//	desired=terminated + current in (running, sleeping, archived) → lifecycle=terminating
 //
 // All other (current, desired) combinations leave lifecycle_state
 // unchanged: the reconciler is already converging it, OR the row is

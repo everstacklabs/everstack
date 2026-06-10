@@ -3,12 +3,10 @@ package v1
 import (
 	"context"
 	"fmt"
-	"strconv"
-	"time"
 
 	"connectrpc.com/connect"
 
-	"github.com/everstacklabs/everstack/internal/lib/logger"
+	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
@@ -55,102 +53,30 @@ func (s *Server) GetSandboxPreviewUrl(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("port must be between 1 and 65535"))
 	}
 
-	ttlSecs := int(req.Msg.GetExpiresInSeconds())
-	if ttlSecs <= 0 {
-		ttlSecs = 3600 // default 1 hour
-	}
-	if ttlSecs > 86400 {
-		ttlSecs = 86400 // max 24 hours
-	}
-	ttl := time.Duration(ttlSecs) * time.Second
-
-	// Resolve sandbox to get tenant and short code for subdomain construction.
-	inst, err := s.resolveSandboxInstanceByIDOrName(ctx, sandboxID)
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, req.Msg.GetTenantId())
 	if err != nil {
+		return nil, err
+	}
+	resolved := s.resolveSandboxInfoInScope(ctx, sandboxID, scope)
+	if !resolved.found {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found: %s", sandboxID))
 	}
-
-	// Tenant-ownership enforcement (defense-in-depth). resolveSandboxInstanceByIDOrName
-	// looks up by id/name/short_code with no tenant predicate (both the in-memory
-	// map and the DB query), so without this check a caller could mint a signed
-	// preview URL for another tenant's sandbox -- trivially via a colliding name,
-	// since the in-memory name match is "first running instance wins" across all
-	// tenants. Compare the authenticated tenant against the resolved sandbox's
-	// tenant and refuse on a definite mismatch.
-	//
-	// We do not deny when inst.TenantID is empty: dedicated single-tenant
-	// deployments may not stamp it, and resolveTenantID returns the fallback
-	// tenant there, so denying would break legitimate access without preventing
-	// any cross-tenant leak (there is no other tenant to leak to). Return
-	// NotFound rather than PermissionDenied so we do not confirm the existence
-	// of another tenant's sandbox.
-	callerTenant, tErr := s.resolveTenantID(ctx, "")
-	if tErr != nil {
-		return nil, tErr
-	}
-	if inst.TenantID != "" && inst.TenantID != callerTenant {
-		logger.WithFields("sandbox_id", inst.ID, "caller_tenant", callerTenant, "sandbox_tenant", inst.TenantID).
-			Warn("GetSandboxPreviewUrl: tenant ownership mismatch; refusing")
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found: %s", sandboxID))
-	}
-
-	// Build subdomain: shortCode-port (e.g. "xK3p9q2A-3000") when shortCode is set,
-	// else sbx-{tail8}-port. Mirrors sandbox/manager.go ExposePort subdomain logic.
-	shortCode := inst.ShortCode
-	var subdomain string
-	if shortCode != "" {
-		subdomain = shortCode + "-" + strconv.Itoa(port)
-	} else {
-		id := inst.ID
-		if len(id) > 8 {
-			id = id[len(id)-8:]
-		}
-		subdomain = "sbx-" + id + "-" + strconv.Itoa(port)
-	}
-
-	// Build base URL from server's port exposure config.
-	baseURL := s.buildPortURLForSubdomain(subdomain)
-
-	// Sign the token with subdomain, sandbox ID, tenant, port, and expiry.
-	claims := previewtoken.Claims{
-		SandboxID: inst.ID,
-		Subdomain: subdomain,
-		TenantID:  inst.TenantID,
-		Port:      port,
-	}
-	token, err := signer.Sign(claims, ttl)
+	issued, err := sandboxcp.NewPreviewService(signer, sandboxcp.PreviewURLConfig{
+		BaseDomain: s.portExposureBaseDomain,
+		TLSEnabled: s.portExposureTLSEnabled,
+		ListenPort: s.portExposureListenPort,
+	}).IssuePreviewURL(sandboxcp.IssuePreviewURLRequest{
+		Scope:            scope.WithSandbox(resolved.sandboxID),
+		ShortCode:        resolved.user,
+		Port:             port,
+		ExpiresInSeconds: req.Msg.GetExpiresInSeconds(),
+	})
 	if err != nil {
-		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
-			Error("GetSandboxPreviewUrl: sign token failed")
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to generate preview token"))
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-
-	signedURL := baseURL + "?" + previewtoken.QueryParam + "=" + token
-	expiresAt := time.Now().Add(ttl).UTC().Format(time.RFC3339)
 
 	return connect.NewResponse(&agentspb.GetSandboxPreviewUrlResponse{
-		Url:       signedURL,
-		ExpiresAt: expiresAt,
+		Url:       issued.URL,
+		ExpiresAt: issued.ExpiresAt,
 	}), nil
-}
-
-// buildPortURLForSubdomain constructs the preview URL for a given subdomain using
-// the server's configured port exposure domain and TLS settings.
-func (s *Server) buildPortURLForSubdomain(subdomain string) string {
-	scheme := "http"
-	if s.portExposureTLSEnabled {
-		scheme = "https"
-	}
-	baseDomain := s.portExposureBaseDomain
-	if baseDomain == "" {
-		baseDomain = "localhost"
-	}
-	defaultPort := "80"
-	if s.portExposureTLSEnabled {
-		defaultPort = "443"
-	}
-	if s.portExposureListenPort != "" && s.portExposureListenPort != defaultPort {
-		return scheme + "://" + subdomain + "." + baseDomain + ":" + s.portExposureListenPort
-	}
-	return scheme + "://" + subdomain + "." + baseDomain
 }

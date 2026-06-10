@@ -1452,6 +1452,56 @@ message GetSandboxSSHInfoResponse {
   string short_code = 13;
 }
 
+// SandboxSSHToken is the non-secret metadata for a temporary SSH bearer token.
+// The raw token is returned only from CreateSandboxSSHTokenResponse.raw_token.
+message SandboxSSHToken {
+  string id = 1;
+  string sandbox_id = 2;
+  string tenant_id = 3;
+  string token_prefix = 4;
+  string created_by = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  google.protobuf.Timestamp revoked_at = 8;
+  google.protobuf.Timestamp last_used_at = 9;
+  string last_used_ip = 10;
+  string organization_id = 11;
+  string instance_id = 12;
+}
+
+message CreateSandboxSSHTokenRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  // Token lifetime in minutes. Defaults to 60. Maximum is 1440 (24h).
+  int32 expires_in_minutes = 3;
+}
+
+message CreateSandboxSSHTokenResponse {
+  SandboxSSHToken token = 1;
+  // Raw token. Store safely; it is not retrievable again.
+  string raw_token = 2;
+  string connection_string = 3;
+}
+
+message ListSandboxSSHTokensRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+}
+
+message ListSandboxSSHTokensResponse {
+  repeated SandboxSSHToken tokens = 1;
+}
+
+message RevokeSandboxSSHTokenRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  string token_id = 3;
+}
+
+message RevokeSandboxSSHTokenResponse {
+  bool success = 1;
+}
+
 // --- Signed Preview URLs ---
 
 message GetSandboxPreviewUrlRequest {

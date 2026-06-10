@@ -8,6 +8,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/jmoiron/sqlx"
 )
 
 type AuthPolicy struct {
@@ -21,6 +22,7 @@ type Registry struct {
 	DBConn *database.Conn
 	Writer database.Writer
 	LP     *apilic.Policy
+	Shared bool
 }
 
 func New(policy AuthPolicy) *Registry {
@@ -54,6 +56,10 @@ func (r *Registry) SetDatabase(conn *database.Conn, writer database.Writer) {
 	r.Writer = writer
 }
 
+func (r *Registry) SetSharedMode(shared bool) {
+	r.Shared = shared
+}
+
 func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect.Interceptor {
 	// Use DB-backed session interceptor for self-hosted (validates session cookies
 	// directly against the sessions table), or standard policy-only interceptor
@@ -63,6 +69,7 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 	} else {
 		apiKeyInterceptor = middleware.NewAPIKeyInterceptorWithPolicy(false, r.LP)
 	}
+	db := dbFromConn(r.DBConn)
 	base := []connect.Interceptor{
 		apiKeyInterceptor,
 	}
@@ -88,4 +95,11 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 	// }
 
 	return base
+}
+
+func dbFromConn(conn *database.Conn) *sqlx.DB {
+	if conn == nil {
+		return nil
+	}
+	return conn.RW
 }

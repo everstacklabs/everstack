@@ -164,7 +164,7 @@ func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.Instance
 			for _, ns := range vm.Network.GuestResolvers() {
 				resolv.WriteString("nameserver " + ns + "\n")
 			}
-			if err := vm.Vsock.WriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
+			if err := vm.ToolboxWriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
 				p.Release(context.Background(), vm)
 				return nil, fmt.Errorf("failed to refresh warm VM DNS config: %w", err)
 			}

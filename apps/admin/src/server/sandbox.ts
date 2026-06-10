@@ -92,6 +92,8 @@ export interface SandboxInstance {
   autoDeleteAfterDays?: number
   /** When the sandbox was archived (ISO 8601). */
   archivedAt?: string
+  /** Snapshot this sandbox was created from, if any. */
+  snapshotId?: string
   /**
    * Public bitly-style short code (e.g. "xK3p9q2A"). Used as the SSH
    * username and as the preview-URL subdomain on *.evs.run. Stable for

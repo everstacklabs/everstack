@@ -151,27 +151,27 @@ type shellError struct{ msg string }
 
 func (e *shellError) Error() string { return e.msg }
 
-func TestSelectShellTransport_DefaultsToVsock(t *testing.T) {
+func TestSelectShellTransport_DefaultsToWS(t *testing.T) {
 	t.Setenv("FCAGENT_SHELL_TRANSPORT", "")
 	vm := &MicroVM{Network: &NetworkConfig{GuestIP: "10.0.1.2"}}
-	if got := selectShellTransport(vm); got != shellTransportVsock {
-		t.Fatalf("default = %q, want %q", got, shellTransportVsock)
+	if got := selectShellTransport(vm); got != shellTransportWS {
+		t.Fatalf("default = %q, want %q", got, shellTransportWS)
 	}
 }
 
-func TestSelectShellTransport_HonorsWS(t *testing.T) {
-	t.Setenv("FCAGENT_SHELL_TRANSPORT", "ws")
+func TestSelectShellTransport_HonorsVsock(t *testing.T) {
+	t.Setenv("FCAGENT_SHELL_TRANSPORT", "vsock")
 	vm := &MicroVM{Network: &NetworkConfig{GuestIP: "10.0.1.2"}}
-	if got := selectShellTransport(vm); got != shellTransportWS {
-		t.Fatalf("ws env override = %q, want %q", got, shellTransportWS)
+	if got := selectShellTransport(vm); got != shellTransportVsock {
+		t.Fatalf("vsock env override = %q, want %q", got, shellTransportVsock)
 	}
 }
 
 func TestSelectShellTransport_CaseInsensitive(t *testing.T) {
-	t.Setenv("FCAGENT_SHELL_TRANSPORT", "WS")
+	t.Setenv("FCAGENT_SHELL_TRANSPORT", "VSOCK")
 	vm := &MicroVM{Network: &NetworkConfig{GuestIP: "10.0.1.2"}}
-	if got := selectShellTransport(vm); got != shellTransportWS {
-		t.Fatalf("uppercase WS = %q, want %q", got, shellTransportWS)
+	if got := selectShellTransport(vm); got != shellTransportVsock {
+		t.Fatalf("uppercase VSOCK = %q, want %q", got, shellTransportVsock)
 	}
 }
 

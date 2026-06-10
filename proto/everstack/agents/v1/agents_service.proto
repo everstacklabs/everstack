@@ -660,6 +660,39 @@ service AgentsService {
     option (google.api.http) = {get: "/v1/sandbox/{sandbox_id}/ssh/info"};
   }
 
+  rpc CreateSandboxSSHToken(CreateSandboxSSHTokenRequest) returns (CreateSandboxSSHTokenResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create a temporary SSH token for a sandbox"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/sandbox/{sandbox_id}/ssh-tokens"
+      body: "*"
+    };
+  }
+
+  rpc ListSandboxSSHTokens(ListSandboxSSHTokensRequest) returns (ListSandboxSSHTokensResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List active temporary SSH tokens for a sandbox"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/sandbox/{sandbox_id}/ssh-tokens"};
+  }
+
+  rpc RevokeSandboxSSHToken(RevokeSandboxSSHTokenRequest) returns (RevokeSandboxSSHTokenResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Revoke a temporary SSH token for a sandbox"}
+      }
+    };
+    option (google.api.http) = {delete: "/v1/sandbox/{sandbox_id}/ssh-tokens/{token_id}"};
+  }
+
   // GetSandboxPreviewUrl generates a signed preview URL for a sandbox port.
   // The URL embeds an HMAC-SHA256 auth token so it can be shared directly
   // without requiring custom HTTP headers (iframe embeds, link sharing).
