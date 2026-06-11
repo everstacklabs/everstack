@@ -30,7 +30,7 @@ type shellMessage struct {
 // when the parse fails (matching the existing best-effort path on the
 // client→server direction).
 type shellServerEvent struct {
-	Type string `json:"type"` // "session", "session_gone"
+	Type string `json:"type"` // "session", "session_gone", "sandbox_gone"
 	// SessionID is the persistent shell session ID assigned/resumed
 	// by the backend. The client stores this in sessionStorage so a
 	// reconnect can pass it back via the shell_session query param.
@@ -196,6 +196,19 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 				Message: "your shell session ended; start a new one",
 			})
 			conn.Close(websocket.StatusGoingAway, "shell session is gone")
+			return
+		}
+		// The whole sandbox is gone (VM dead on every fcagent), not
+		// just one tmux session. Tell the client explicitly so it can
+		// stop its reconnect loop and render a terminal "reprovision"
+		// state. Without this the client saw a generic 1011 close and
+		// retried a dead sandbox forever.
+		if isSandboxGoneError(err) {
+			_ = writeShellEvent(ctx, conn, shellServerEvent{
+				Type:    "sandbox_gone",
+				Message: "this sandbox is no longer running; reprovision to continue",
+			})
+			conn.Close(websocket.StatusGoingAway, "sandbox_gone")
 			return
 		}
 		conn.Close(websocket.StatusInternalError, "failed to open shell: "+err.Error())

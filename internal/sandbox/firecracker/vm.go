@@ -173,6 +173,11 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		vcpus++
 	}
 
+	if memoryMB < 2048 {
+		logger.WithFields("sandbox_id", id, "memory_mb", memoryMB).
+			Warn("firecracker: guest memory below 2048MB, the default Ubuntu rootfs (systemd+dockerd) may OOM under load")
+	}
+
 	// Launch firecracker via the dispatcher. Goes through the
 	// host-side supervisor when FC_SUPERVISOR_SOCKET is set and
 	// the supervisor is reachable; falls back to direct exec

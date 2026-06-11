@@ -91,7 +91,14 @@ func defaultSupervisorOpts() supervisorOpts {
 // responses without parsing the underlying systemd error text.
 func spawnVM(ctx context.Context, opts supervisorOpts, req SpawnRequest) (*SpawnResponse, error) {
 	unit := scopeNameForSandbox(req.SandboxID)
-	memBytes := req.MemoryMB * 1024 * 1024
+	// The scope holds the firecracker VMM process, whose resident
+	// memory is the guest RAM (every page the guest touches) PLUS the
+	// VMM's own overhead: heap, virtio queues, page tables. Capping at
+	// exactly the guest size OOM-kills the VMM the moment the guest
+	// touches all of its pages, which a busy guest does within minutes
+	// of boot. 10% + 128MB of headroom covers the observed overhead
+	// with margin while keeping the blast radius predictable.
+	memBytes := (req.MemoryMB + req.MemoryMB/10 + 128) * 1024 * 1024
 	cpuQuota := req.VCPUs * 100 // N vCPUs ⇒ N*100% of one CPU
 
 	args := []string{

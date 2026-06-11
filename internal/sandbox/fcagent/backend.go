@@ -335,6 +335,28 @@ func withRoute[T any](
 	if err == nil {
 		return out, nil
 	}
+	if isVMNotFoundRPCError(err) {
+		// The routed agent answered, but it has no VM for this sandbox.
+		// Either the route is stale (the VM lives on a different agent)
+		// or the VM is genuinely gone (process died, host rebooted). One
+		// discovery pass across all agents settles which: if another
+		// agent has it, retry there; if nobody has it, return an error
+		// wrapped in ErrSandboxRouteMissing that still carries the
+		// "VM not found" text, which is exactly the shape
+		// isSandboxGoneError in the gateway HTTP layer maps to a
+		// terminal 410 instead of a retryable 502. Before this branch,
+		// a cached route meant the raw Unknown error escaped unwrapped
+		// and the admin UI retried a dead sandbox forever.
+		b.clearRoute(id)
+		if b.discovery != nil {
+			_ = b.discovery.RefreshNow()
+		}
+		recoveredCli, _, routeErr := b.discoverRoute(ctx, id)
+		if routeErr != nil {
+			return zero, fmt.Errorf("%v; route_recovery=%w", err, routeErr)
+		}
+		return fn(recoveredCli)
+	}
 	if !isRouteRecoverableRPCError(err) {
 		return zero, err
 	}
@@ -399,6 +421,20 @@ func withRoute[T any](
 func isRouteRecoverableRPCError(err error) bool {
 	code := status.Code(err)
 	return code == codes.Unavailable || code == codes.DeadlineExceeded || code == codes.Canceled
+}
+
+// isVMNotFoundRPCError reports whether the agent authoritatively said
+// it has no VM for this sandbox. Newer agents return a typed
+// codes.NotFound; older ones return codes.Unknown with the backend's
+// "VM not found for sandbox <id>" text, so match both.
+func isVMNotFoundRPCError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if status.Code(err) == codes.NotFound {
+		return true
+	}
+	return strings.Contains(err.Error(), "VM not found")
 }
 
 // Create provisions a new sandbox on a selected agent. Returns the

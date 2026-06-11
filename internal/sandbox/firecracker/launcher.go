@@ -21,6 +21,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -158,16 +159,58 @@ func launchViaSupervisor(opts LaunchOptions) (*launchResult, error) {
 }
 
 // launchViaDirectExec is the legacy fcagent-as-parent launcher.
-// Behaviorally identical to the pre-supervisor world.
+// Behaviorally identical to the pre-supervisor world, with two
+// additions: the guest serial console is captured to a file, and the
+// child is reaped (and its exit logged) the moment it dies.
 func launchViaDirectExec(cfg FirecrackerConfig, opts LaunchOptions) (*launchResult, error) {
 	cmd := exec.Command(opts.BinaryPath,
 		"--api-sock", opts.APISocket,
 		"--level", "Warning",
 	)
 	cmd.Dir = opts.WorkDir
+
+	// Guest console (console=ttyS0 lands on firecracker's stdout) plus
+	// firecracker's own stderr go to <workdir>/console.log. Without
+	// this the console went to /dev/null, and since the boot args use
+	// "panic=1 reboot=k" (any guest panic or reboot exits the VMM),
+	// every in-guest crash was invisible: the VM just vanished and the
+	// only trace was a health-probe miss up to 20s later.
+	consolePath := filepath.Join(opts.WorkDir, "console.log")
+	console, consoleErr := os.OpenFile(consolePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if consoleErr != nil {
+		log.Printf("firecracker: cannot open %s: %v (guest console will be discarded)", consolePath, consoleErr)
+	} else {
+		cmd.Stdout = console
+		cmd.Stderr = console
+	}
+
 	if err := cmd.Start(); err != nil {
+		if console != nil {
+			_ = console.Close()
+		}
 		return nil, fmt.Errorf("start firecracker: %w", err)
 	}
+
+	// Reap the child as soon as it exits. This avoids zombie
+	// firecracker processes (nothing else Waits until Destroy) and,
+	// more importantly, records the exact death time + exit status of
+	// VMs that die outside our control (guest panic, host OOM kill).
+	waitDone := make(chan struct{})
+	go func() {
+		defer close(waitDone)
+		waitErr := cmd.Wait()
+		if console != nil {
+			_ = console.Close()
+		}
+		if waitErr != nil {
+			log.Printf("firecracker: VM process for sandbox %s exited: %v (guest console: %s)",
+				opts.SandboxID, waitErr, consolePath)
+		} else {
+			log.Printf("firecracker: VM process for sandbox %s exited with status 0, guest-initiated shutdown or reboot (guest console: %s)",
+				opts.SandboxID, consolePath)
+		}
+	}()
+
 	// Reference cfg so any future use of legacy-path-specific
 	// fields (e.g., binary path overrides via cfg) compiles
 	// without churn. Today the only field we need is BinaryPath
@@ -177,7 +220,9 @@ func launchViaDirectExec(cfg FirecrackerConfig, opts LaunchOptions) (*launchResu
 		Process: cmd.Process,
 		killAndReap: func() {
 			_ = cmd.Process.Kill()
-			_, _ = cmd.Process.Wait()
+			// The wait goroutine above is the single reaper; block
+			// until it has collected the exit status.
+			<-waitDone
 		},
 	}, nil
 }

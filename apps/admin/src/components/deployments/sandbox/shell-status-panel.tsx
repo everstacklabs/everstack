@@ -10,35 +10,51 @@
 interface ShellStatusPanelProps {
     isConnected: boolean
     isReconnecting: boolean
+    // Terminal state: the gateway reported the sandbox VM is gone on
+    // every fcagent. Reconnecting cannot help; the user has to
+    // reprovision. Suppresses the Reconnect affordance and the
+    // yellow "Reconnecting" treatment.
+    isGone?: boolean
     onReconnect: () => void
 }
 
 export function ShellStatusPanel({
     isConnected,
     isReconnecting,
+    isGone = false,
     onReconnect,
 }: ShellStatusPanelProps) {
-    const stateColor = isConnected
-        ? 'bg-green-500'
-        : isReconnecting
-          ? 'bg-yellow-500 animate-pulse'
-          : 'bg-red-500'
+    const stateColor = isGone
+        ? 'bg-red-500'
+        : isConnected
+          ? 'bg-green-500'
+          : isReconnecting
+            ? 'bg-yellow-500 animate-pulse'
+            : 'bg-red-500'
 
-    const stateLabel = isConnected
-        ? 'Connected'
-        : isReconnecting
-          ? 'Reconnecting…'
-          : 'Disconnected'
+    const stateLabel = isGone
+        ? 'Sandbox no longer running'
+        : isConnected
+          ? 'Connected'
+          : isReconnecting
+            ? 'Reconnecting…'
+            : 'Disconnected'
 
     return (
         <div className="flex items-center gap-2 px-4 py-1 bg-brand-main-900 border-b border-brand-main-700">
             <div className={`w-2 h-2 rounded-full ${stateColor}`} />
             <span className="text-xs text-white/70 font-medium">{stateLabel}</span>
+            {isGone && (
+                <span className="text-xs text-white/40">
+                    Reprovision it from the Instances tab to start a new shell.
+                </span>
+            )}
 
             <div className="flex-1" />
 
-            {/* Reconnect affordance only when fully stopped (not retrying). */}
-            {!isConnected && !isReconnecting && (
+            {/* Reconnect affordance only when fully stopped (not retrying
+                and not terminally gone). */}
+            {!isConnected && !isReconnecting && !isGone && (
                 <button
                     onClick={onReconnect}
                     className="text-xs text-brand-secondary-400 hover:text-brand-secondary-300"
