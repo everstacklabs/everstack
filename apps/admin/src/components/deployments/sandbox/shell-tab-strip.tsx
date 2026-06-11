@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import {
     useSandboxShellSessions,
     useKillShellSession,
+    SANDBOX_GONE_ERROR,
     type ShellSessionRow,
 } from '@/hooks/deployments/use-sandbox'
 import { Iconify } from '@everstack/ui/icons'
@@ -38,8 +39,9 @@ export function ShellTabStrip({
     onSelect,
     onCreate,
 }: ShellTabStripProps) {
-    const { data: sessions = [], isLoading } = useSandboxShellSessions(sandboxId)
+    const { data: sessions = [], isLoading, error } = useSandboxShellSessions(sandboxId)
     const killMutation = useKillShellSession(sandboxId)
+    const isSandboxGone = (error as Error | null)?.message === SANDBOX_GONE_ERROR
 
     const handleKill = useCallback(
         (e: React.MouseEvent, shellSessionId: string) => {
@@ -54,6 +56,21 @@ export function ShellTabStrip({
         },
         [killMutation],
     )
+
+    // Terminal state: the gateway confirmed the sandbox VM is gone on
+    // every fcagent (410). Polling has already stopped; minting a new
+    // shell cannot work either, so disable the "+" button too.
+    if (isSandboxGone) {
+        return (
+            <div className="flex items-center gap-1 px-3 py-1 bg-brand-main-900/60 border-b border-brand-main-700">
+                <span className="text-[10px] uppercase tracking-wider text-white/30 px-2">
+                    Sandbox no longer running
+                </span>
+                <div className="flex-1" />
+                <NewShellButton onClick={onCreate} disabled />
+            </div>
+        )
+    }
 
     // While the session list is loading, render a stable placeholder
     // strip with just the "+" button so the layout doesn't pop in

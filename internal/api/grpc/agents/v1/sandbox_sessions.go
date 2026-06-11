@@ -267,14 +267,15 @@ func writeJSONError(w http.ResponseWriter, statusCode int, msg string) {
 // combination is terminal: the firecracker process is gone and there's
 // nothing to recover.
 //
-// Two conditions must hold:
+// The message must contain "VM not found" (a clean "I don't have this
+// sandbox" answer from an fcagent, not a transport error), combined
+// with either of:
 //
-//  1. The outer error is wrapped in sandbox.ErrSandboxRouteMissing —
-//     means withRoute exhausted discoverRoute across every target.
-//  2. The error message contains "VM not found" — means at least one
-//     probe got a clean "I don't have this sandbox" response from
-//     fcagent (not a network error). Combined with (1), every probe
-//     reported the sandbox missing, so the VM is gone everywhere.
+//  1. The outer error is wrapped in sandbox.ErrSandboxRouteMissing,
+//     meaning withRoute exhausted discoverRoute across every target
+//     and every probe reported the sandbox missing.
+//  2. The error carries gRPC codes.NotFound, meaning the routed agent
+//     answered authoritatively that the VM does not exist.
 //
 // We accept the substring match because the fcagent backend formats
 // the wrapped errors with a "%v" verb that loses the typed-error
@@ -285,10 +286,18 @@ func isSandboxGoneError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if !errors.Is(err, sandbox.ErrSandboxRouteMissing) {
+	if !strings.Contains(err.Error(), "VM not found") {
 		return false
 	}
-	return strings.Contains(err.Error(), "VM not found")
+	if errors.Is(err, sandbox.ErrSandboxRouteMissing) {
+		return true
+	}
+	// Newer fcagents return a typed NotFound for a missing VM. When
+	// the status survives to this layer unwrapped (single-agent
+	// deployments where the route was valid and the agent answered
+	// authoritatively), that is just as terminal as the route-missing
+	// wrap above.
+	return status.Code(err) == codes.NotFound
 }
 
 // isTransientUnavailable returns true for gRPC errors that mean

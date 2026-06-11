@@ -1108,7 +1108,7 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
 // (binary frames or non-JSON text) is shell stdout passed through to
 // xterm verbatim.
 type ShellServerEvent = {
-  type: 'session' | 'session_gone' | 'pong'
+  type: 'session' | 'session_gone' | 'sandbox_gone' | 'pong'
   session_id?: string
   reattached?: boolean
   // Transport that carried this shell: "vsock" (legacy) or "ws"
@@ -1161,6 +1161,14 @@ export function useSandboxShell(sandboxId: string | undefined) {
   const [lastCloseReason, setLastCloseReason] = useState<string>('')
   const [connectedAtMs, setConnectedAtMs] = useState<number | null>(null)
   const [shellSessionId, setShellSessionId] = useState<string>('')
+  // isGone: the gateway told us the sandbox's VM no longer exists on
+  // any fcagent (a "sandbox_gone" control event or close reason).
+  // Terminal for this sandbox: the reconnect loop stops, and the UI
+  // should offer reprovisioning instead of "Reconnecting...". The ref
+  // mirrors the state so socket callbacks can read it without stale
+  // closures.
+  const [isGone, setIsGone] = useState(false)
+  const goneRef = useRef(false)
   const wsRef = useRef<WebSocket | null>(null)
   // Active connection callbacks. Kept on a ref so the auto-reconnect
   // loop can re-invoke connect() with the same handlers without the
@@ -1343,6 +1351,23 @@ export function useSandboxShell(sandboxId: string | undefined) {
               }
               return
             }
+            if (ev.type === 'sandbox_gone') {
+              // The VM behind this sandbox is gone on every fcagent.
+              // Unlike session_gone (one dead tmux session, fixable by
+              // minting a new one), this is terminal: mark gone so the
+              // close handler skips the reconnect loop, and clear the
+              // stored session id so a future reprovision starts clean.
+              goneRef.current = true
+              setIsGone(true)
+              clearStoredShellSession()
+              setShellSessionId('')
+              try {
+                ws.close(1000, 'sandbox_gone')
+              } catch {
+                // best-effort; the server closes its side anyway.
+              }
+              return
+            }
             if (ev.type === 'session_gone') {
               // Server told us our persisted session is dead (reaper
               // got it, fcagent restart cleared it, user killed it
@@ -1375,6 +1400,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
       const scheduleReconnect = () => {
         if (connectionGenerationRef.current !== generation) return
         if (userDisconnectedRef.current) return
+        if (goneRef.current) return
         if (reconnectTimerRef.current !== null) return
         stopHeartbeat()
         const base = reconnectDelayRef.current
@@ -1414,6 +1440,13 @@ export function useSandboxShell(sandboxId: string | undefined) {
           setLastCloseReason(event.reason || '')
           wsRef.current = null
         }
+        // Server-side close carrying the terminal marker. Covers the
+        // case where the close frame arrives without (or before) the
+        // sandbox_gone control event.
+        if (event.reason === 'sandbox_gone') {
+          goneRef.current = true
+          setIsGone(true)
+        }
         // Fire the user-supplied onClose ONCE per top-level
         // connect() call so the component can show a banner. The
         // auto-reconnect loop replaces the socket; subsequent
@@ -1447,6 +1480,11 @@ export function useSandboxShell(sandboxId: string | undefined) {
     (onData: (data: string) => void, onClose?: () => void) => {
       if (!sandboxId || wsRef.current) return
       userDisconnectedRef.current = false
+      // An explicit connect() is a fresh start: clear the terminal
+      // gone state so a user retrying after a reprovision gets one
+      // real attempt (the server re-marks gone if it still is).
+      goneRef.current = false
+      setIsGone(false)
       reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS
       setReattached(false)
       // Always send a client-minted id (or persisted one). The server
@@ -1509,6 +1547,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
     disconnect,
     isConnected,
     isReconnecting,
+    isGone,
     reattached,
     transport,
     reconnectAttempt,

@@ -107,8 +107,8 @@ func main() {
 	ready := &readiness{}
 
 	grpcOpts := []grpc.ServerOption{
-		grpc.UnaryInterceptor(notReadyUnaryInterceptor(ready)),
-		grpc.StreamInterceptor(notReadyStreamInterceptor(ready)),
+		grpc.ChainUnaryInterceptor(notReadyUnaryInterceptor(ready), vmNotFoundUnaryInterceptor()),
+		grpc.ChainStreamInterceptor(notReadyStreamInterceptor(ready), vmNotFoundStreamInterceptor()),
 	}
 	if tlsOpt, err := serverCredentials(); err != nil {
 		log.Fatalf("tls: %v", err)

@@ -2099,7 +2099,14 @@ func (m *SandboxManager) TouchActivity(sessionID, reason string) {
 // different network mode or allowed-hosts list than the running instance,
 // meaning the sandbox must be recreated for the change to take effect.
 func networkConfigChanged(inst *Instance, config SandboxConfig) bool {
-	if string(inst.Config.NetworkMode) != config.NetworkMode {
+	// Compare normalized modes. An unset mode means "allow" (the
+	// backends normalize it the same way at create time), so "" vs
+	// "allow" is NOT a change. Comparing the raw strings here put
+	// sandboxes whose stored config and caller disagree only on
+	// spelling into a permanent destroy+recreate loop: every
+	// GetOrCreate call saw a "changed" network config and rebuilt the
+	// VM from scratch.
+	if normalizedNetworkMode(string(inst.Config.NetworkMode)) != normalizedNetworkMode(config.NetworkMode) {
 		return true
 	}
 	// Compare allowed hosts (order-insensitive).
@@ -2118,6 +2125,16 @@ func networkConfigChanged(inst *Instance, config SandboxConfig) bool {
 		}
 	}
 	return false
+}
+
+// normalizedNetworkMode maps the empty string onto the default mode
+// ("allow") so config comparisons treat unset and explicit-default as
+// equal. Mirrors normalizeNetworkMode in the firecracker backend.
+func normalizedNetworkMode(mode string) string {
+	if mode == "" {
+		return string(NetworkAllow)
+	}
+	return mode
 }
 
 // resolveRetention determines the idle retention in seconds for a new sandbox.
