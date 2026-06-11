@@ -10,7 +10,16 @@ import {
   useSandboxTemplates,
 } from '@/hooks/deployments/use-sandbox'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
-import type { CreateSandboxParams, SandboxTemplate } from '@/server/sandbox'
+import {
+  useGitHubInstallations,
+  useGitHubRepositories,
+  useGitHubBranches,
+} from '@/hooks/integrations/use-github'
+import type {
+  CreateSandboxParams,
+  SandboxStorageMount,
+  SandboxTemplate,
+} from '@/server/sandbox'
 import { EnvironmentCard } from './environment-card'
 
 const {
@@ -171,6 +180,50 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
+/** Parse an owner/repo or https://github.com/owner/repo string. */
+function parseGitHubRepo(
+  value: string,
+): { owner: string; repo: string; fullName: string } | null {
+  const raw = value.trim()
+  if (!raw) return null
+  let normalized = raw
+  const githubPrefix = 'https://github.com/'
+  if (normalized.startsWith(githubPrefix)) {
+    normalized = normalized.slice(githubPrefix.length)
+  }
+  normalized = normalized.replace(/\.git$/, '').replace(/^\/+|\/+$/g, '')
+  const parts = normalized.split('/')
+  if (parts.length < 2) return null
+  const owner = parts[0]
+  const repo = parts[1]
+  if (!owner || !repo) return null
+  return { owner, repo, fullName: `${owner}/${repo}` }
+}
+
+/** A single CIDR is a rough IPv4/prefix shape check; backend re-validates. */
+function isLikelyCidr(value: string): boolean {
+  return /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(value.trim())
+}
+
+const STORAGE_MOUNT_TYPES = [
+  { value: 's3', label: 'Amazon S3' },
+  { value: 'r2', label: 'Cloudflare R2' },
+  { value: 'gcs', label: 'Google Cloud Storage' },
+  { value: 'azure', label: 'Azure Blob' },
+] as const
+
+/** Empty storage-mount draft used when the user adds a new mount row. */
+function emptyMount(): SandboxStorageMount {
+  return {
+    type: 's3',
+    bucket: '',
+    mountPath: '',
+    endpoint: '',
+    subpath: '',
+    readOnly: false,
+  }
+}
+
 export function CreateSandboxPage({
   recreateFromSandboxId,
 }: { recreateFromSandboxId?: string } = {}) {
@@ -199,6 +252,10 @@ export function CreateSandboxPage({
       ? (v as string[])
       : undefined
   }
+  const sourceBool = (key: string): boolean | undefined => {
+    const v = sourceConfig[key]
+    return typeof v === 'boolean' ? v : undefined
+  }
 
   // Use API templates when available, fall back to hardcoded list
   const templates =
@@ -220,6 +277,25 @@ export function CreateSandboxPage({
   const [labels, setLabels] = useState<Array<{ key: string; value: string }>>([])
   const [labelKeyInput, setLabelKeyInput] = useState('')
   const [labelValueInput, setLabelValueInput] = useState('')
+
+  // Block-all egress + CIDR allowlist (orthogonal to networkMode). The
+  // backend accepts network_allow_cidrs only when network_block_all=true and
+  // caps the list at 10 entries.
+  const [networkBlockAll, setNetworkBlockAll] = useState(false)
+  const [allowCidrs, setAllowCidrs] = useState<string[]>([])
+  const [cidrInput, setCidrInput] = useState('')
+
+  // Computer use (desktop/browser automation) + Tailscale tailnet join.
+  const [computerUse, setComputerUse] = useState(false)
+  const [tailscaleAuthKey, setTailscaleAuthKey] = useState('')
+
+  // Object-storage mounts (S3/R2/GCS/Azure).
+  const [mounts, setMounts] = useState<SandboxStorageMount[]>([])
+
+  // Git import (installation → repo → branch).
+  const [gitInstallationId, setGitInstallationId] = useState('')
+  const [gitRepoUrl, setGitRepoUrl] = useState('')
+  const [gitBranch, setGitBranch] = useState('')
 
   const ttlOptions = useMemo(() => getTtlOptionsForTier(tier), [tier])
   const [selectedTtl, setSelectedTtl] = useState<string>(
@@ -279,6 +355,23 @@ export function CreateSandboxPage({
     if (hosts && hosts.length > 0) setAllowedHosts(hosts)
     if (sourceSandbox.sshEnabled != null) setSshEnabled(!!sourceSandbox.sshEnabled)
 
+    const blockAll =
+      sourceBool('network_block_all') ?? sourceBool('networkBlockAll')
+    if (blockAll != null) setNetworkBlockAll(blockAll)
+    const cidrs =
+      sourceStrArray('network_allow_cidrs') ??
+      sourceStrArray('networkAllowCidrs')
+    if (cidrs && cidrs.length > 0) setAllowCidrs(cidrs)
+    const compUse = sourceBool('computer_use') ?? sourceBool('computerUse')
+    if (compUse != null) setComputerUse(compUse)
+    const repoUrl = sourceStr('git_repo_url') ?? sourceStr('gitRepoUrl')
+    if (repoUrl) setGitRepoUrl(repoUrl)
+    const branch = sourceStr('git_branch') ?? sourceStr('gitBranch')
+    if (branch) setGitBranch(branch)
+    const installId =
+      sourceNum('git_installation_id') ?? sourceNum('gitInstallationId')
+    if (installId && installId > 0) setGitInstallationId(String(installId))
+
     setStep(2)
   }, [isRecreate, sourceSandbox])
 
@@ -305,6 +398,48 @@ export function CreateSandboxPage({
 
   const canContinue =
     selectedId !== null && (!isCustom || customImage.trim().length > 0)
+
+  // ─── GitHub source pickers ─────────────────────────────────────────
+  const { data: gitHubInstallations = [], isLoading: installationsLoading } =
+    useGitHubInstallations()
+  const selectedInstallationId = Number(gitInstallationId)
+  const parsedRepo = useMemo(() => parseGitHubRepo(gitRepoUrl), [gitRepoUrl])
+  const repoQueryOptions = useMemo(() => ({ page: 1, perPage: 50 }), [])
+  const { data: gitHubReposData, isLoading: reposLoading } =
+    useGitHubRepositories(
+      Number.isFinite(selectedInstallationId) ? selectedInstallationId : 0,
+      repoQueryOptions,
+    )
+  const branchOptions = useMemo(() => ({ page: 1, perPage: 100 }), [])
+  const { data: gitHubBranches = [], isLoading: branchesLoading } =
+    useGitHubBranches(
+      Number.isFinite(selectedInstallationId) ? selectedInstallationId : 0,
+      parsedRepo?.owner ?? '',
+      parsedRepo?.repo ?? '',
+      branchOptions,
+    )
+  const gitHubRepos = gitHubReposData?.repositories ?? []
+  const selectedRepoInList = useMemo(
+    () =>
+      !!parsedRepo &&
+      gitHubRepos.some((repo) => repo.fullName === parsedRepo.fullName),
+    [gitHubRepos, parsedRepo],
+  )
+
+  // A mount only ships if it has both a bucket and an absolute mount path.
+  const validMounts = useMemo(
+    () =>
+      mounts.filter(
+        (m) => m.bucket.trim().length > 0 && m.mountPath.trim().length > 0,
+      ),
+    [mounts],
+  )
+
+  const updateMount = (index: number, patch: Partial<SandboxStorageMount>) => {
+    setMounts((prev) =>
+      prev.map((m, i) => (i === index ? { ...m, ...patch } : m)),
+    )
+  }
 
   // Resolve icon/name for header display
   const selectedIcon = isCustom ? CUSTOM_OPTION.icon : selectedTemplate?.icon
@@ -336,6 +471,26 @@ export function CreateSandboxPage({
       labels: labels.length > 0
         ? Object.fromEntries(labels.filter(l => l.key.trim()).map(l => [l.key.trim(), l.value]))
         : undefined,
+      networkBlockAll: networkBlockAll || undefined,
+      networkAllowCidrs:
+        networkBlockAll && allowCidrs.length > 0 ? allowCidrs : undefined,
+      computerUse: computerUse || undefined,
+      tailscaleAuthKey: tailscaleAuthKey.trim() || undefined,
+      mounts:
+        validMounts.length > 0
+          ? validMounts.map((m) => ({
+              type: m.type,
+              bucket: m.bucket.trim(),
+              mountPath: m.mountPath.trim(),
+              endpoint: m.endpoint?.trim() || undefined,
+              subpath: m.subpath?.trim() || undefined,
+              readOnly: m.readOnly || undefined,
+            }))
+          : undefined,
+      gitRepoUrl: gitRepoUrl.trim() || undefined,
+      gitBranch: gitBranch.trim() || undefined,
+      gitInstallationId:
+        selectedInstallationId > 0 ? selectedInstallationId : undefined,
     }
     toast.info(`Creating sandbox with ${resolvedImage}...`)
     createMutation.mutate(params, {

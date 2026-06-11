@@ -355,6 +355,19 @@ export async function getSandboxStats(
 
 // ─── CreateSandbox (ConnectRPC) ──────────────────────────────────────
 
+/**
+ * Object-storage mount attached to a sandbox at creation time. Mirrors the
+ * StorageMount proto message. `type` is one of "s3" | "r2" | "gcs" | "azure".
+ */
+export interface SandboxStorageMount {
+  type: string
+  bucket: string
+  mountPath: string
+  endpoint?: string
+  subpath?: string
+  readOnly?: boolean
+}
+
 export interface CreateSandboxParams {
   tenantId?: string
   sessionId?: string
@@ -390,6 +403,12 @@ export interface CreateSandboxParams {
   networkBlockAll?: boolean
   /** CIDR blocks to permit when networkBlockAll is true. Max 10. */
   networkAllowCidrs?: string[]
+  /** Tailscale auth key to join the sandbox to a tailnet. */
+  tailscaleAuthKey?: string
+  /** Enable computer-use (desktop/browser automation) support. */
+  computerUse?: boolean
+  /** Object-storage mounts (S3/R2/GCS/Azure) to attach at creation. */
+  mounts?: SandboxStorageMount[]
 }
 
 export interface CreateSandboxResponse {
