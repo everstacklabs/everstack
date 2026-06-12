@@ -592,6 +592,19 @@ service AgentsService {
     };
   }
 
+  rpc UpdateSandboxAutoIntervals(UpdateSandboxAutoIntervalsRequest) returns (UpdateSandboxAutoIntervalsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Update the auto-stop/auto-archive/auto-delete intervals on a sandbox"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/sandbox/instances/{sandbox_id}/auto-intervals"
+      body: "*"
+    };
+  }
+
   // --- SSH Key Management ---
 
   rpc AddSSHKey(AddSSHKeyRequest) returns (AddSSHKeyResponse) {

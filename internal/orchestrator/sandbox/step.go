@@ -393,6 +393,36 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 	return row, fmt.Errorf("step: unknown lifecycle state %q", row.LifecycleState)
 }
 
+// PublicState maps the internal lifecycle vocabulary onto the
+// Daytona-style labels exposed in the public API and UI. The DB keeps
+// its names (a rename would touch every query, trigger, and migration
+// for zero functional value); clients branch on these labels.
+func PublicState(internal string) string {
+	switch internal {
+	case StatePending, StateCreating, "provisioning":
+		return "creating"
+	case StateRunning:
+		return "started"
+	case StateStopping:
+		return "stopping"
+	case StateSleeping, "stopped":
+		return "stopped"
+	case StateReviving:
+		return "starting"
+	case StateArchiving:
+		return "archiving"
+	case StateArchived:
+		return "archived"
+	case StateTerminating:
+		return "destroying"
+	case StateTerminated:
+		return "destroyed"
+	case StateError, StateFailed:
+		return "error"
+	}
+	return internal
+}
+
 // parkUntil returns a far-future timestamp for non-convergence rows.
 // 24h is large enough that the reconciler won't waste cycles on
 // converged rows, but small enough that a row whose reconcile_after

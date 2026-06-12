@@ -447,6 +447,58 @@ func (m *SandboxManager) ExecuteTerminate(ctx context.Context, sandboxID string)
 	return nil
 }
 
+// ExecBySandboxID runs a one-shot command in a sandbox addressed by
+// its concrete id (the REST fs/process surface). Survives gateway
+// restarts via the DB fallback; records the exec event and touches
+// activity like the session-keyed Exec.
+func (m *SandboxManager) ExecBySandboxID(ctx context.Context, sandboxID string, req ExecRequest) (*ExecResult, error) {
+	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	m.TouchActivityBySandboxID(sandboxID, "exec")
+	start := time.Now()
+	result, execErr := m.backend.Exec(ctx, sandboxID, req)
+	durationMs := time.Since(start).Milliseconds()
+	cmdStr := strings.Join(req.Command, " ")
+	if execErr != nil {
+		m.recordEvent(sandboxID, inst.Config.SessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": execErr.Error()}, &durationMs, execErr.Error())
+		return nil, execErr
+	}
+	m.recordEvent(sandboxID, inst.Config.SessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
+		"command":   cmdStr,
+		"exit_code": result.ExitCode,
+		"timed_out": result.TimedOut,
+	}, &durationMs, "")
+	return result, nil
+}
+
+// ReadFileBySandboxID reads a file from a sandbox addressed by id.
+func (m *SandboxManager) ReadFileBySandboxID(ctx context.Context, sandboxID, path string) ([]byte, error) {
+	if _, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID); err != nil {
+		return nil, err
+	}
+	m.TouchActivityBySandboxID(sandboxID, "file_read")
+	return m.backend.ReadFile(ctx, sandboxID, path)
+}
+
+// WriteFileBySandboxID writes a file into a sandbox addressed by id.
+func (m *SandboxManager) WriteFileBySandboxID(ctx context.Context, sandboxID, path string, content []byte) error {
+	if _, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID); err != nil {
+		return err
+	}
+	m.TouchActivityBySandboxID(sandboxID, "file_write")
+	return m.backend.WriteFile(ctx, sandboxID, path, content)
+}
+
+// ListFilesBySandboxID lists a directory in a sandbox addressed by id.
+func (m *SandboxManager) ListFilesBySandboxID(ctx context.Context, sandboxID, path string) ([]FileInfo, error) {
+	if _, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID); err != nil {
+		return nil, err
+	}
+	return m.backend.ListFiles(ctx, sandboxID, path)
+}
+
 // registerInstanceInMemory inserts an instance into the manager's
 // routing caches (session map, sandbox-id map, troopers map). The
 // caches are routing/config lookups only; lifecycle truth lives in the

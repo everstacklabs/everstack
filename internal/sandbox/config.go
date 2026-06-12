@@ -126,6 +126,15 @@ type SandboxConfig struct {
 	// AutoDeleteAfterDays: days after which a stopped or archived sandbox is
 	// deleted. -1 = never (default). 0 = delete immediately on stop.
 	AutoDeleteAfterDays int `json:"auto_delete_after_days,omitempty"`
+	// Daytona-style minute intervals (canonical going forward). Nil
+	// pointers mean "not supplied": auto_stop falls back to the plan
+	// tier default, archive/delete fall back to the day fields above.
+	//   AutoStopMinutes:    0 = disabled
+	//   AutoArchiveMinutes: 0 = disabled
+	//   AutoDeleteMinutes:  -1 = never, 0 = ephemeral (delete on stop)
+	AutoStopMinutes    *int `json:"auto_stop_minutes,omitempty"`
+	AutoArchiveMinutes *int `json:"auto_archive_minutes,omitempty"`
+	AutoDeleteMinutes  *int `json:"auto_delete_minutes,omitempty"`
 	// NetworkBlockAll blocks all outbound egress from the sandbox.
 	// Always-allowed: loopback, link-local, DNS, fcagent TAP range.
 	// Applied by the sandbox-agent at boot via nftables/iptables.

@@ -4462,6 +4462,30 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	if row.ArchivedAt.Valid {
 		pb.ArchivedAt = timestamppb.New(row.ArchivedAt.Time)
 	}
+
+	// Daytona-style public surface: clients branch on `state` (label
+	// vocabulary) and the minute intervals; lifecycle_state and the
+	// day-granularity fields above remain for backward compatibility.
+	pb.State = sandboxlc.PublicState(row.LifecycleState)
+	pb.DesiredState = row.DesiredState
+	if row.ErrorReason.Valid {
+		pb.ErrorReason = row.ErrorReason.String
+	}
+	if row.AutoStopMinutes.Valid {
+		pb.AutoStopInterval = int32(row.AutoStopMinutes.Int64)
+	}
+	if row.AutoArchiveMinutes.Valid {
+		pb.AutoArchiveInterval = int32(row.AutoArchiveMinutes.Int64)
+	} else if row.AutoArchiveAfterDays > 0 {
+		pb.AutoArchiveInterval = int32(row.AutoArchiveAfterDays) * 1440
+	}
+	if row.AutoDeleteMinutes.Valid {
+		pb.AutoDeleteInterval = int32(row.AutoDeleteMinutes.Int64)
+	} else if row.AutoDeleteAfterDays >= 0 {
+		pb.AutoDeleteInterval = int32(row.AutoDeleteAfterDays) * 1440
+	} else {
+		pb.AutoDeleteInterval = -1
+	}
 	return pb
 }
 
@@ -5460,6 +5484,13 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 	}
 	if !inst.StoppedAt.IsZero() {
 		pi.StoppedAt = utils.ParseTimestamp(inst.StoppedAt.Format(time.RFC3339))
+	}
+	// Public Daytona-style label derived from lifecycle (or status when
+	// the in-memory instance predates lifecycle tracking).
+	if inst.LifecycleState != "" {
+		pi.State = sandboxlc.PublicState(inst.LifecycleState)
+	} else {
+		pi.State = sandboxlc.PublicState(string(inst.Status))
 	}
 	configMap := map[string]interface{}{
 		"cpu_limit":       inst.Config.CPULimit,

@@ -95,6 +95,30 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if msg.GetIdleRetentionSeconds() != 0 {
 		cfg.IdleRetentionSeconds = int(msg.GetIdleRetentionSeconds())
 	}
+	// Daytona-style minute intervals (canonical; win over the legacy
+	// day/second fields when both are supplied). Zero semantics are
+	// per-field, documented on the proto.
+	if v := msg.GetAutoStopInterval(); v != 0 {
+		mins := int(v)
+		if mins < 0 {
+			mins = 0 // negative request = auto-stop disabled
+		}
+		cfg.AutoStopMinutes = &mins
+	}
+	if v := msg.GetAutoArchiveInterval(); v != 0 {
+		mins := int(v)
+		if mins < 0 {
+			mins = 0
+		}
+		cfg.AutoArchiveMinutes = &mins
+	}
+	if msg.AutoDeleteInterval != nil {
+		mins := int(msg.GetAutoDeleteInterval())
+		if mins < -1 {
+			mins = -1
+		}
+		cfg.AutoDeleteMinutes = &mins
+	}
 	if msg.GetName() != "" {
 		cfg.Name = msg.GetName()
 	}
@@ -411,6 +435,17 @@ func (s *Server) createSandboxAsync(
 	autoDeleteMinutes := sql.NullInt64{Int64: -1, Valid: true}
 	if autoDeleteDays >= 0 {
 		autoDeleteMinutes = sql.NullInt64{Int64: int64(autoDeleteDays) * 1440, Valid: true}
+	}
+	// Explicit minute intervals from the request override the values
+	// derived from the legacy fields above.
+	if cfg.AutoStopMinutes != nil {
+		autoStopMinutes = sql.NullInt64{Int64: int64(*cfg.AutoStopMinutes), Valid: true}
+	}
+	if cfg.AutoArchiveMinutes != nil {
+		autoArchiveMinutes = sql.NullInt64{Int64: int64(*cfg.AutoArchiveMinutes), Valid: true}
+	}
+	if cfg.AutoDeleteMinutes != nil {
+		autoDeleteMinutes = sql.NullInt64{Int64: int64(*cfg.AutoDeleteMinutes), Valid: true}
 	}
 
 	now := time.Now()

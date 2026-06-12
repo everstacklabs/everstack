@@ -568,6 +568,27 @@ func (r *Repository) Recover(ctx context.Context, id string) error {
 	return nil
 }
 
+// UpdateAutoIntervals changes the Daytona-style auto-lifecycle
+// intervals on a live sandbox. Nil pointers leave the corresponding
+// column untouched. Returns ErrNotFound for unknown ids.
+func (r *Repository) UpdateAutoIntervals(ctx context.Context, id string, stop, archive, del *int32) error {
+	const q = `
+		UPDATE sandbox_instances
+		SET auto_stop_minutes    = COALESCE($2, auto_stop_minutes),
+		    auto_archive_minutes = COALESCE($3, auto_archive_minutes),
+		    auto_delete_minutes  = COALESCE($4, auto_delete_minutes),
+		    updated_at = NOW()
+		WHERE id = $1`
+	res, err := r.db.ExecContext(ctx, q, id, stop, archive, del)
+	if err != nil {
+		return fmt.Errorf("UpdateAutoIntervals: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // MarkError flips a row into the recoverable error state with a reason.
 // Used by the health sweeper when the backend reports the VM gone for
 // a row the DB believes is running. desired_state is preserved.
