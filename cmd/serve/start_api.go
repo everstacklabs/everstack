@@ -1505,6 +1505,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
 	agentsServer.SetProviderRefresher(gwServer)
 
+	// Sandbox ownership enforcement: reject (instead of audit-logging)
+	// cross-tenant sandbox RPCs. Default stays audit-only so production
+	// can observe would-reject logs before the env flip.
+	if sandboxOwnershipEnforceEnabled() {
+		agentsServer.SetSandboxOwnershipEnforce(true)
+		logger.Info("sandbox ownership: hard enforcement enabled")
+	}
+
 	// Initialize persistent agent memory store
 	if agentsDB != nil {
 		agentMemStore := agentmem.NewPostgresStore(agentsDB)
@@ -2956,6 +2964,11 @@ func getEnvOrDefault(key, defaultVal string) string {
 // dev can iterate independently of production rollout.
 func reconcilerEnabled() bool {
 	v := strings.TrimSpace(strings.ToLower(os.Getenv("EVS_SANDBOX_RECONCILER_ENABLED")))
+	return v == "1" || v == "true" || v == "yes" || v == "on"
+}
+
+func sandboxOwnershipEnforceEnabled() bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv("EVS_SANDBOX_OWNERSHIP_ENFORCE")))
 	return v == "1" || v == "true" || v == "yes" || v == "on"
 }
 
