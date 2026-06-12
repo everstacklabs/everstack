@@ -5,7 +5,8 @@ import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
-import { Check, AlertCircle, CheckCircle2, Layers, Zap } from 'lucide-react'
+import { Check, AlertCircle, CheckCircle2, GitCompare, Layers, Zap } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
 import { Route } from '@/routes/observability/traces'
 import { NavigationButtons } from '../common/navigation-buttons'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
@@ -534,6 +535,15 @@ export const TracesTable = ({
                                                     <Check className='size-3 text-green-500' />
                                                 </div>
                                             )}
+                                            <Link
+                                                to="/observability/traces/compare"
+                                                search={{ a: selectedTraceId }}
+                                                className="inline-flex items-center gap-1 text-[11px] font-normal text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
+                                                title="Compare this trace with another"
+                                            >
+                                                <GitCompare className="h-3 w-3" />
+                                                Compare
+                                            </Link>
                                         </div>
                                     )}
                                 </SheetTitle>

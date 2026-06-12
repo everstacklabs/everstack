@@ -1,9 +1,18 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import { Eraser, GitCompare, Loader2, Play, Plus, Square } from 'lucide-react'
+import {
+    BookOpen,
+    Eraser,
+    GitCompare,
+    Loader2,
+    Play,
+    Plus,
+    Save,
+    Square,
+} from 'lucide-react'
 import { listGatewayModels } from '@/server/gateway'
 import type { PlaygroundMessage } from '@/server/playground'
 import { usePlaygroundRun } from '@/hooks/evaluations/use-playground-run'
@@ -14,6 +23,11 @@ import {
 import { MessageComposer } from '@/components/playground/message-composer'
 import { VariantColumn } from '@/components/playground/variant-column'
 import { parseMessagesAttribute } from '@/components/playground/prefill'
+import { LoadPromptDialog, SavePromptDialog } from '@/components/playground/prompt-dialogs'
+import {
+    AddToDatasetDialog,
+    type AddToDatasetPayload,
+} from '@/components/evaluations/add-to-dataset-dialog'
 
 const { Button, Card, Kbd } = ui
 
@@ -43,6 +57,10 @@ function EvaluationsPlaygroundPage() {
 
     const { runs, runAll, runVariant, stop, stopAll, clear, anyRunning } =
         usePlaygroundRun()
+
+    const [loadPromptOpen, setLoadPromptOpen] = useState(false)
+    const [savePromptOpen, setSavePromptOpen] = useState(false)
+    const [datasetPayload, setDatasetPayload] = useState<AddToDatasetPayload | null>(null)
 
     // Hydrate composer from URL params once (trace re-run / shared links).
     // After mount the store is the source of truth.
@@ -143,9 +161,24 @@ function EvaluationsPlaygroundPage() {
                 <Card className="border-brand-main-500 bg-brand-main-900/40 w-[380px] shrink-0 overflow-hidden flex flex-col">
                     <div className="flex items-center justify-between px-3 py-2 border-b border-brand-main-700">
                         <span className="text-sm font-medium text-white">Conversation</span>
-                        <span className="text-[10px] text-white/30">
-                            shared across all variants
-                        </span>
+                        <div className="flex items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={() => setLoadPromptOpen(true)}
+                                className="p-1 rounded text-white/40 hover:text-white hover:bg-brand-main-700/60 transition-colors"
+                                title="Load a prompt from the library"
+                            >
+                                <BookOpen className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSavePromptOpen(true)}
+                                className="p-1 rounded text-white/40 hover:text-white hover:bg-brand-main-700/60 transition-colors"
+                                title="Save the conversation to the prompt library"
+                            >
+                                <Save className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
                     </div>
                     <div className="flex-1 overflow-auto p-3">
                         <MessageComposer />
@@ -198,6 +231,24 @@ function EvaluationsPlaygroundPage() {
                                 void runVariant(variant, runMessages, buildMetadata())
                             }}
                             onStop={() => stop(variant.id)}
+                            onAddToDataset={() => {
+                                const run = runs[variant.id]
+                                if (!run?.text) return
+                                setDatasetPayload({
+                                    input: {
+                                        messages: runMessages.map((m) => ({
+                                            role: m.role,
+                                            content: m.text,
+                                        })),
+                                    },
+                                    expectedOutput: { output: run.text },
+                                    metadata: {
+                                        source: 'playground',
+                                        model: variant.model,
+                                    },
+                                    sourceTraceId: run.traceId,
+                                })
+                            }}
                         />
                     ))}
                     {variants.length < MAX_VARIANTS && (
@@ -227,6 +278,19 @@ function EvaluationsPlaygroundPage() {
                     </Link>
                 </div>
             )}
+
+            <LoadPromptDialog open={loadPromptOpen} onOpenChange={setLoadPromptOpen} />
+            <SavePromptDialog
+                open={savePromptOpen}
+                onOpenChange={setSavePromptOpen}
+                configVariant={variants[0]}
+            />
+            <AddToDatasetDialog
+                open={datasetPayload !== null}
+                onOpenChange={(open) => !open && setDatasetPayload(null)}
+                payload={datasetPayload}
+                sourceLabel="playground run"
+            />
         </div>
     )
 }

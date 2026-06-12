@@ -4,6 +4,7 @@ import { toast } from '@everstack/ui/components'
 import {
     Check,
     Copy,
+    Database,
     Loader2,
     Play,
     SlidersHorizontal,
@@ -39,6 +40,7 @@ type VariantColumnProps = {
     onRemove: () => void
     onRun: () => void
     onStop: () => void
+    onAddToDataset?: () => void
 }
 
 function ParamsPopover({
@@ -128,6 +130,7 @@ export function VariantColumn({
     onRemove,
     onRun,
     onStop,
+    onAddToDataset,
 }: VariantColumnProps) {
     const [copied, setCopied] = useState(false)
     const status = run?.status ?? 'idle'
@@ -264,6 +267,16 @@ export function VariantColumn({
                         >
                             trace {run.traceId.slice(0, 8)}…
                         </Link>
+                    )}
+                    {run?.text && !streaming && onAddToDataset && (
+                        <button
+                            type="button"
+                            onClick={onAddToDataset}
+                            className="p-0.5 rounded hover:text-white transition-colors"
+                            title="Add this run to a dataset"
+                        >
+                            <Database className="h-3 w-3" />
+                        </button>
                     )}
                     {run?.text && !streaming && (
                         <button

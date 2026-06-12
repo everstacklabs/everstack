@@ -55,6 +55,11 @@ import {
     safeBigIntToNumber
 } from '@/utils/trace-formatters'
 import { AttributeDisplay } from './attribute-display'
+import {
+    AddToDatasetDialog,
+    type AddToDatasetPayload,
+} from '@/components/evaluations/add-to-dataset-dialog'
+import type { JsonObject } from '@/server/datasets'
 import { ScoresPanel } from './scores-panel'
 import { TraceCostTreemap } from './trace-cost-treemap'
 import { GenerationPlayback, isPlaybackable } from './generation-playback'
@@ -1453,8 +1458,25 @@ function MetricsCard({
     )
 }
 
+// Best-effort decode of a span attribute (JSON array/object or plain text)
+// into a dataset-item field.
+function attrToJsonObject(raw: string, key: string): JsonObject {
+    const trimmed = raw.trim()
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+        try {
+            const parsed = JSON.parse(trimmed)
+            if (Array.isArray(parsed)) return { [key]: parsed }
+            if (parsed && typeof parsed === 'object') return parsed as JsonObject
+        } catch {
+            // fall through to plain text
+        }
+    }
+    return { [key]: raw }
+}
+
 function SpanDetailView({ span }: { span: Span }) {
     const navigate = Route.useNavigate()
+    const [datasetPayload, setDatasetPayload] = useState<AddToDatasetPayload | null>(null)
 
     const displayConfig = getSpanDisplayConfig(span)
     const isCached = getAttr(span, 'cache.hit') === 'true'
@@ -1580,35 +1602,77 @@ function SpanDetailView({ span }: { span: Span }) {
                 <ErrorDeepDivePanel span={span} />
             </div>
 
-            {/* Re-run in playground link for generation spans */}
+            {/* Span actions: re-run, add to dataset, compare */}
             {(() => {
                 const isGen =
                     getAttr(span, 'observation.type') === 'GENERATION' ||
                     span.spanName?.startsWith('provider.')
-                if (!isGen) return null
                 const model = getAttr(span, 'llm.model') || getAttr(span, 'gen_ai.response.model')
+                // Prefer the structured request messages so the playground can
+                // rebuild the full conversation; fall back to the flat input.
                 const userPrompt =
-                    getAttr(span, 'trace.input') ||
                     getAttr(span, 'llm.request.messages') ||
+                    getAttr(span, 'trace.input') ||
                     ''
+                const rawInput =
+                    getAttr(span, 'llm.request.messages') || getAttr(span, 'trace.input') || ''
+                const rawOutput =
+                    getAttr(span, 'trace.output') || getAttr(span, 'llm.response.choices') || ''
                 return (
-                    <div className="shrink-0 px-3 pt-2 flex items-center justify-end">
+                    <div className="shrink-0 px-3 pt-2 flex items-center justify-end gap-2">
                         <Link
-                            to="/evaluations/playground"
-                            search={{
-                                model,
-                                user: userPrompt,
-                                fromTrace: span.traceId,
-                                fromSpan: span.spanId,
-                            }}
+                            to="/observability/traces/compare"
+                            search={{ a: span.traceId }}
                             className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
                         >
-                            <Play className="h-3 w-3" />
-                            Re-run in playground
+                            <GitCompare className="h-3 w-3" />
+                            Compare trace
                         </Link>
+                        {isGen && rawInput && (
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setDatasetPayload({
+                                        input: attrToJsonObject(rawInput, 'messages'),
+                                        expectedOutput: rawOutput
+                                            ? attrToJsonObject(rawOutput, 'output')
+                                            : undefined,
+                                        metadata: model ? { model } : undefined,
+                                        sourceTraceId: span.traceId,
+                                        sourceObservationId: span.spanId,
+                                    })
+                                }
+                                className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
+                            >
+                                <Database className="h-3 w-3" />
+                                Add to dataset
+                            </button>
+                        )}
+                        {isGen && (
+                            <Link
+                                to="/evaluations/playground"
+                                search={{
+                                    model,
+                                    user: userPrompt,
+                                    fromTrace: span.traceId,
+                                    fromSpan: span.spanId,
+                                }}
+                                className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
+                            >
+                                <Play className="h-3 w-3" />
+                                Re-run in playground
+                            </Link>
+                        )}
                     </div>
                 )
             })()}
+
+            <AddToDatasetDialog
+                open={datasetPayload !== null}
+                onOpenChange={(open) => !open && setDatasetPayload(null)}
+                payload={datasetPayload}
+                sourceLabel="trace span"
+            />
 
             {/* Streaming playback (only shown when TTFT + per-token timings present) */}
             {isPlaybackable(span) && (
