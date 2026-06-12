@@ -637,6 +637,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
 	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
 	var sandboxStartVerbHandler, sandboxStopVerbHandler, sandboxArchiveVerbHandler, sandboxDeleteVerbHandler http.Handler
+	var sandboxFSListHandler, sandboxFSUploadHandler, sandboxFSDownloadHandler, sandboxFSMkdirHandler, sandboxFSDeleteHandler, sandboxFSMoveHandler, sandboxFSPermissionsHandler http.Handler
+	var sandboxProcessSessionsHandler, sandboxProcessSessionHandler, sandboxProcessExecHandler, sandboxProcessCommandHandler, sandboxProcessLogsHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
@@ -879,6 +881,30 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
+	// File system API (Daytona parity): list/upload/download/mkdir/
+	// delete/move/permissions inside the sandbox.
+	registerOptionalRoute := func(pattern, method string, h *http.Handler) {
+		router.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if handler := *h; handler != nil {
+				handler.ServeHTTP(w, r)
+			} else {
+				sandboxNotReady.ServeHTTP(w, r)
+			}
+		}).Methods(method)
+	}
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/list", "GET", &sandboxFSListHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/upload", "POST", &sandboxFSUploadHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/download", "GET", &sandboxFSDownloadHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/mkdir", "POST", &sandboxFSMkdirHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/delete", "POST", &sandboxFSDeleteHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/move", "POST", &sandboxFSMoveHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/permissions", "POST", &sandboxFSPermissionsHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "POST", &sandboxProcessSessionsHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "GET", &sandboxProcessSessionsHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}", "DELETE", &sandboxProcessSessionHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/exec", "POST", &sandboxProcessExecHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}", "GET", &sandboxProcessCommandHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}/logs", "GET", &sandboxProcessLogsHandler)
 	router.HandleFunc("/v1/snapshots/{snapshot_id}", func(w http.ResponseWriter, r *http.Request) {
 		if h := snapshotGetHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1928,6 +1954,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxStopVerbHandler = http.HandlerFunc(agentsServer.HandleStopSandboxVerb)
 		sandboxArchiveVerbHandler = http.HandlerFunc(agentsServer.HandleArchiveSandbox)
 		sandboxDeleteVerbHandler = http.HandlerFunc(agentsServer.HandleDeleteSandboxVerb)
+		sandboxFSListHandler = http.HandlerFunc(agentsServer.HandleSandboxFSList)
+		sandboxFSUploadHandler = http.HandlerFunc(agentsServer.HandleSandboxFSUpload)
+		sandboxFSDownloadHandler = http.HandlerFunc(agentsServer.HandleSandboxFSDownload)
+		sandboxFSMkdirHandler = http.HandlerFunc(agentsServer.HandleSandboxFSMkdir)
+		sandboxFSDeleteHandler = http.HandlerFunc(agentsServer.HandleSandboxFSDelete)
+		sandboxFSMoveHandler = http.HandlerFunc(agentsServer.HandleSandboxFSMove)
+		sandboxFSPermissionsHandler = http.HandlerFunc(agentsServer.HandleSandboxFSPermissions)
+		sandboxProcessSessionsHandler = http.HandlerFunc(agentsServer.HandleProcessSessions)
+		sandboxProcessSessionHandler = http.HandlerFunc(agentsServer.HandleProcessSessionDelete)
+		sandboxProcessExecHandler = http.HandlerFunc(agentsServer.HandleProcessSessionExec)
+		sandboxProcessCommandHandler = http.HandlerFunc(agentsServer.HandleProcessCommandStatus)
+		sandboxProcessLogsHandler = http.HandlerFunc(agentsServer.HandleProcessCommandLogs)
 		imageBuildHandler = http.HandlerFunc(agentsServer.HandleBuildImage)
 		otlpGetHandler = http.HandlerFunc(agentsServer.HandleGetOTLPConfig)
 		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)
