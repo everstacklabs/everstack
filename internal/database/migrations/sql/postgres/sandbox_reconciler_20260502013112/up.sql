@@ -28,7 +28,8 @@ ALTER TABLE sandbox_instances
     -- Bounded retry counter. After N consecutive failures on a
     -- convergence-driving state (creating, stopping, reviving,
     -- terminating) the row transitions to terminal `failed` with the
-    -- last error string. Running rows never increment this — see
+    -- last error string. State-only archiving is also claimable, but it
+    -- does not call a backend. Running rows never increment this — see
     -- step()'s critical corollary.
 
     ADD COLUMN IF NOT EXISTS reconcile_locked_by TEXT,
@@ -51,7 +52,7 @@ ALTER TABLE sandbox_instances
 -- reconcile_after sits far in the future.
 CREATE INDEX IF NOT EXISTS idx_sandbox_instances_reconcile_due
     ON sandbox_instances (reconcile_after)
-    WHERE lifecycle_state IN ('pending', 'creating', 'stopping', 'reviving', 'terminating');
+    WHERE lifecycle_state IN ('pending', 'creating', 'stopping', 'reviving', 'archiving', 'terminating');
 
 -- NOTIFY trigger: every state-changing UPDATE / INSERT pushes a
 -- compact JSON payload onto the 'sandbox_events' channel. The gateway's

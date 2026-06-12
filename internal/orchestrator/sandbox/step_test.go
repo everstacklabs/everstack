@@ -223,6 +223,34 @@ func TestStep_Sleeping_DesireRunning_TransitionsToReviving(t *testing.T) {
 	}
 }
 
+func TestStep_Sleeping_DesireArchived_TransitionsToArchiving(t *testing.T) {
+	row := newRow(StateSleeping, DesireArchived)
+	got, err := Step(context.Background(), &fakeBackend{}, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got.LifecycleState != StateArchiving {
+		t.Fatalf("want LifecycleState=archiving; got %q", got.LifecycleState)
+	}
+	if got.Status != StateArchiving {
+		t.Fatalf("want Status=archiving; got %q", got.Status)
+	}
+}
+
+func TestStep_Archiving_TransitionsToArchived(t *testing.T) {
+	row := newRow(StateArchiving, DesireArchived)
+	got, err := Step(context.Background(), &fakeBackend{}, row)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got.LifecycleState != StateArchived {
+		t.Fatalf("want LifecycleState=archived; got %q", got.LifecycleState)
+	}
+	if got.Status != StateArchived {
+		t.Fatalf("want Status=archived; got %q", got.Status)
+	}
+}
+
 func TestStep_Reviving_CallsCreateAndTransitionsToRunning(t *testing.T) {
 	b := &fakeBackend{
 		createFn: func(ctx context.Context, id string, cfg sandbox.InstanceConfig) (*sandbox.Instance, error) {
@@ -282,17 +310,6 @@ func TestStep_Stopping_PersistsWorkspaceSnapshotRef(t *testing.T) {
 	}
 	if got.WorkspaceSnapshotRef.String != "/data/sbx_test/trooper.tar.gz" {
 		t.Fatalf("want snapshot ref persisted; got %q", got.WorkspaceSnapshotRef.String)
-	}
-}
-
-func TestStep_Sleeping_DesireArchived_TransitionsToArchiving(t *testing.T) {
-	row := newRow(StateSleeping, DesireArchived)
-	got, err := Step(context.Background(), &fakeBackend{}, row)
-	if err != nil {
-		t.Fatalf("unexpected err: %v", err)
-	}
-	if got.LifecycleState != StateArchiving {
-		t.Fatalf("want LifecycleState=archiving; got %q", got.LifecycleState)
 	}
 }
 
@@ -410,6 +427,8 @@ func TestAgentLifecycleFor(t *testing.T) {
 		{StateRunning, AgentStateIdle}, // running ↔ idle is owned by turn handlers; SQL guard prevents clobber
 		{StateStopping, AgentStateSleeping},
 		{StateSleeping, AgentStateSleeping},
+		{StateArchiving, AgentStateSleeping},
+		{StateArchived, AgentStateSleeping},
 		{StateReviving, AgentStateWaking},
 		{StateTerminating, AgentStateTerminated},
 		{StateTerminated, AgentStateTerminated},
@@ -438,6 +457,7 @@ func TestIsConvergenceState(t *testing.T) {
 		{StateRunning, false}, // CRITICAL: running rows never enter failure path
 		{StateStopping, true},
 		{StateSleeping, false},
+		{StateArchived, false},
 		{StateReviving, true},
 		{StateArchiving, true}, // real work (R2 upload) since the executor change
 		{StateTerminating, true},
@@ -452,4 +472,19 @@ func TestIsConvergenceState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClaimableStatesIncludeStateOnlyTransitions(t *testing.T) {
+	if !containsLifecycleState(claimableStates, StateArchiving) {
+		t.Fatalf("claimableStates must include %q so sleeping to archiving can converge", StateArchiving)
+	}
+}
+
+func containsLifecycleState(states []string, want string) bool {
+	for _, state := range states {
+		if state == want {
+			return true
+		}
+	}
+	return false
 }

@@ -120,6 +120,22 @@ func New(cfg DockerConfig) (*DockerBackend, error) {
 
 func (b *DockerBackend) Name() string { return "docker" }
 
+func (b *DockerBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
+	return sandbox.RunnerCapabilities{
+		Target:    b.Name(),
+		Placement: sandbox.RunnerPlacementLocal,
+		Health:    sandbox.RunnerHealthDockerDaemon,
+		Features: sandbox.RunnerFeatures{
+			WorkspaceSnapshot: true,
+			DockerCPSnapshot:  true,
+			GitImport:         true,
+			PortExposure:      true,
+			PortDetection:     true,
+			ComputerUse:       true,
+		},
+	}
+}
+
 // SetEgressController sets the egress sidecar controller.
 // When set, whitelist-mode sandboxes get a DNS-proxy sidecar for egress enforcement.
 func (b *DockerBackend) SetEgressController(ctrl egress.Controller) {
@@ -298,16 +314,12 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	logger.WithFields("sandbox_id", id, "container_id", resp.ID[:12], "image", imageName).
 		Info("docker_sandbox: container created and started")
 
-	// Start egress sidecar for whitelist mode
-	if b.egress != nil && config.NetworkMode == sandbox.NetworkWhitelist {
-		if err := b.egress.Start(ctx, id, egress.EgressConfig{
-			Mode:         egress.EgressWhitelist,
-			AllowedHosts: config.AllowedHosts,
-			DNSServers:   config.DNSServers,
-		}); err != nil {
-			logger.WithFields("sandbox_id", id, "error", err.Error()).
-				Warn("docker_sandbox: egress sidecar failed, continuing with unrestricted bridge")
-		}
+	// Start egress sidecar for whitelist mode. Whitelist is a restricted-network
+	// request; fail closed if enforcement cannot start instead of silently leaving
+	// the container on unrestricted bridge.
+	if err := b.startEgressControl(ctx, id, config); err != nil {
+		_ = b.client.ContainerRemove(ctx, resp.ID, container.RemoveOptions{Force: true})
+		return nil, err
 	}
 
 	// Initialize the application-level log buffer for this sandbox
@@ -328,6 +340,23 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		LastUsedAt:  now,
 		Backend:     "docker",
 	}, nil
+}
+
+func (b *DockerBackend) startEgressControl(ctx context.Context, id string, config sandbox.InstanceConfig) error {
+	if config.NetworkMode != sandbox.NetworkWhitelist {
+		return nil
+	}
+	if b.egress == nil {
+		return fmt.Errorf("docker whitelist egress controller not configured")
+	}
+	if err := b.egress.Start(ctx, id, egress.EgressConfig{
+		Mode:         egress.EgressWhitelist,
+		AllowedHosts: config.AllowedHosts,
+		DNSServers:   config.DNSServers,
+	}); err != nil {
+		return fmt.Errorf("docker whitelist egress enforcement: %w", err)
+	}
+	return nil
 }
 
 // resolveContainerNetworkMode picks the Docker network mode for new sandbox containers.

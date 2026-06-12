@@ -10,14 +10,15 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -159,9 +160,20 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.SnapshotID = snapID
 	}
 
+	if len(msg.GetNetworkAllowCidrs()) > 0 && !msg.GetNetworkBlockAll() {
+		err := connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("network_allow_cidrs requires network_block_all=true"))
+		telemetry.RecordError(span, err)
+		return nil, err
+	}
 	if msg.GetNetworkBlockAll() {
+		allowCIDRs, cidrErr := sandbox.NormalizeNetworkAllowCIDRs(msg.GetNetworkAllowCidrs())
+		if cidrErr != nil {
+			err := connect.NewError(connect.CodeInvalidArgument, cidrErr)
+			telemetry.RecordError(span, err)
+			return nil, err
+		}
 		cfg.NetworkBlockAll = true
-		cfg.NetworkAllowCIDRs = msg.GetNetworkAllowCidrs()
+		cfg.NetworkAllowCIDRs = allowCIDRs
 	}
 
 	// Tailscale VPN: inject auth key as env var for sandbox-agent.
@@ -177,22 +189,48 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if protoMounts := msg.GetMounts(); len(protoMounts) > 0 {
 		mounts := make([]sandbox.StorageMountConfig, 0, len(protoMounts))
 		for _, m := range protoMounts {
+			mountType := strings.ToLower(strings.TrimSpace(m.GetType()))
+			bucket := strings.TrimSpace(m.GetBucket())
 			// everstack-volume (bucket = volume_id) is rewritten into a
 			// concrete, credentialed r2 mount against the tenant's own bucket,
-			// with a tenant-isolation check. A volume not owned by this tenant
-			// is dropped (resolveVolumeMount returns false), never mounted.
-			if strings.EqualFold(m.GetType(), "everstack-volume") {
-				if rewritten, ok := s.resolveVolumeMount(ctx, tenantID, m.GetBucket(), m.GetMountPath(), m.GetReadOnly()); ok {
+			// with a tenant-isolation check. Invalid mount arguments fail the
+			// request; a volume not owned by this tenant is dropped
+			// (resolveVolumeMount returns false), never mounted.
+			if mountType == "everstack-volume" {
+				if bucket == "" {
+					return nil, connect.NewError(connect.CodeInvalidArgument, sandboxcp.ErrVolumeIDRequired)
+				}
+				mountPath, pathErr := sandboxcp.NormalizeVolumeMountPath(m.GetMountPath())
+				if pathErr != nil {
+					return nil, connect.NewError(connect.CodeInvalidArgument, pathErr)
+				}
+				if rewritten, ok := s.resolveVolumeMount(ctx, tenantID, bucket, mountPath, m.GetReadOnly()); ok {
 					mounts = append(mounts, rewritten)
 				}
 				continue
 			}
+			switch mountType {
+			case "s3", "r2", "gcs", "azure":
+			default:
+				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unsupported storage mount type %q", m.GetType()))
+			}
+			if bucket == "" {
+				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("storage mount bucket is required"))
+			}
+			mountPath, pathErr := sandboxcp.NormalizeVolumeMountPath(m.GetMountPath())
+			if pathErr != nil {
+				return nil, connect.NewError(connect.CodeInvalidArgument, pathErr)
+			}
+			subPath, subPathErr := sandboxcp.NormalizeVolumeSubPath(m.GetSubpath())
+			if subPathErr != nil {
+				return nil, connect.NewError(connect.CodeInvalidArgument, subPathErr)
+			}
 			mounts = append(mounts, sandbox.StorageMountConfig{
-				Type:      m.GetType(),
-				Bucket:    m.GetBucket(),
-				MountPath: m.GetMountPath(),
-				Endpoint:  m.GetEndpoint(),
-				SubPath:   m.GetSubpath(),
+				Type:      mountType,
+				Bucket:    bucket,
+				MountPath: mountPath,
+				Endpoint:  strings.TrimSpace(m.GetEndpoint()),
+				SubPath:   subPath,
 				ReadOnly:  m.GetReadOnly(),
 			})
 		}
@@ -326,23 +364,23 @@ func (s *Server) createSandboxAsync(
 	}
 
 	instCfg := sandbox.InstanceConfig{
-		Image:                cfg.Image,
-		CPULimit:             cfg.CPULimit,
-		MemoryMB:             cfg.MemoryMB,
-		DiskMB:               cfg.DiskMB,
-		TimeoutSeconds:       cfg.TimeoutSeconds,
-		NetworkMode:          sandbox.NetworkMode(cfg.NetworkMode),
-		AllowedHosts:         cfg.AllowedHosts,
-		EnvVars:              envVars,
-		WorkDir:              "/trooper",
-		TenantID:             tenantID,
-		SessionID:            sessionID,
-		Name:                 cfg.Name,
-		GitRepoURL:           cfg.GitRepoURL,
-		GitBranch:            cfg.GitBranch,
-		GitInstallationID:    cfg.GitInstallationID,
-		SSHEnabled:           cfg.SSHEnabled,
-		BrowserSidecar:       cfg.BrowserSidecar,
+		Image:             cfg.Image,
+		CPULimit:          cfg.CPULimit,
+		MemoryMB:          cfg.MemoryMB,
+		DiskMB:            cfg.DiskMB,
+		TimeoutSeconds:    cfg.TimeoutSeconds,
+		NetworkMode:       sandbox.NetworkMode(cfg.NetworkMode),
+		AllowedHosts:      cfg.AllowedHosts,
+		EnvVars:           envVars,
+		WorkDir:           "/trooper",
+		TenantID:          tenantID,
+		SessionID:         sessionID,
+		Name:              cfg.Name,
+		GitRepoURL:        cfg.GitRepoURL,
+		GitBranch:         cfg.GitBranch,
+		GitInstallationID: cfg.GitInstallationID,
+		SSHEnabled:        cfg.SSHEnabled,
+		BrowserSidecar:    cfg.BrowserSidecar,
 	}
 	configJSON, err := json.Marshal(instCfg)
 	if err != nil {
@@ -429,8 +467,8 @@ func (s *Server) createSandboxAsync(
 		AutoArchiveMinutes:   autoArchiveMinutes,
 		AutoDeleteMinutes:    autoDeleteMinutes,
 		ReconcileAfter:       now,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		CreatedAt:            now,
+		UpdatedAt:            now,
 	}
 
 	insCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -547,33 +585,18 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
-	// Load the expired instance's config from DB
-	instCfg, _, err := s.sandboxMgr.GetInstanceConfig(ctx, msg.GetSandboxId())
-	if err != nil {
-		telemetry.RecordError(span, err)
-		return nil, connect.NewError(connect.CodeNotFound, err)
-	}
-
-	sandboxCfg := sandbox.SandboxConfig{
-		Enabled:        true,
-		Image:          instCfg.Image,
-		CPULimit:       instCfg.CPULimit,
-		MemoryMB:       instCfg.MemoryMB,
-		DiskMB:         instCfg.DiskMB,
-		TimeoutSeconds: instCfg.TimeoutSeconds,
-		NetworkMode:    string(instCfg.NetworkMode),
-		AllowedHosts:   instCfg.AllowedHosts,
-		EnvVars:        instCfg.EnvVars,
-	}
-
-	// Same 90s bound as CreateSandbox above — see the comment there.
-	recreateCtx, recreateCancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
-	defer recreateCancel()
-	inst, err := s.sandboxMgr.GetOrCreate(recreateCtx, sessionID, tenantID, sandboxCfg)
+	inst, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Recreate(ctx, sandboxcp.RecreateRequest{
+		SandboxID: msg.GetSandboxId(),
+		SessionID: sessionID,
+		TenantID:  tenantID,
+	})
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("RecreateSandbox: failed to recreate sandbox")
 		telemetry.RecordError(span, err)
-		return nil, connect.NewError(connect.CodeInternal, err)
+		if strings.Contains(strings.ToLower(err.Error()), "not found") {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
+		return nil, mapLifecycleError(err)
 	}
 	span.SetAttributes(
 		attribute.String(attrs.SandboxID, inst.ID),

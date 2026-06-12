@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/toolbox"
 )
 
 const guestAgentPort = 1024
@@ -30,51 +31,25 @@ func (c *VsockClient) GuestCID() uint32 { return c.guestCID }
 // JSON-RPC message types for host↔guest communication.
 
 // ExecCommand requests the guest agent to execute a command.
-type ExecCommand struct {
-	ID      string            `json:"id"`
-	Command []string          `json:"command"`
-	WorkDir string            `json:"work_dir"`
-	Env     map[string]string `json:"env"`
-	Timeout int               `json:"timeout_ms"`
-}
+type ExecCommand = toolbox.ExecRequest
 
 // ExecResponse is the guest agent's response to an exec command.
-type ExecResponse struct {
-	ID       string `json:"id"`
-	ExitCode int    `json:"exit_code"`
-	Stdout   string `json:"stdout"`
-	Stderr   string `json:"stderr"`
-	Duration int64  `json:"duration_ms"`
-	TimedOut bool   `json:"timed_out"`
-}
+type ExecResponse = toolbox.ExecResponse
 
 // WriteFileCommand requests the guest agent to write a file.
-type WriteFileCommand struct {
-	Path    string `json:"path"`
-	Content string `json:"content"` // base64 encoded
-}
+type WriteFileCommand = toolbox.WriteFileRequest
 
 // ReadFileCommand requests the guest agent to read a file.
-type ReadFileCommand struct {
-	Path string `json:"path"`
-}
+type ReadFileCommand = toolbox.ReadFileRequest
 
 // ReadFileResponse is the guest agent's response to a read file command.
-type ReadFileResponse struct {
-	Content string `json:"content"` // base64 encoded
-	Size    int64  `json:"size"`
-}
+type ReadFileResponse = toolbox.ReadFileResponse
 
 // ListFilesCommand requests the guest agent to list a directory.
-type ListFilesCommand struct {
-	Path      string `json:"path"`
-	Recursive bool   `json:"recursive"`
-}
+type ListFilesCommand = toolbox.ListFilesRequest
 
 // ListFilesResponse is the guest agent's response to a list files command.
-type ListFilesResponse struct {
-	Files []sandbox.FileInfo `json:"files"`
-}
+type ListFilesResponse = toolbox.ListFilesResponse
 
 // rpcRequest wraps a command for the JSON-RPC protocol.
 type rpcRequest struct {
@@ -113,7 +88,7 @@ func (c *VsockClient) WaitReady(ctx context.Context, timeout time.Duration) erro
 		}
 
 		// Send ping
-		req := rpcRequest{Method: "ping"}
+		req := rpcRequest{Method: toolbox.MethodPing}
 		encoder := json.NewEncoder(conn)
 		decoder := json.NewDecoder(conn)
 
@@ -142,7 +117,7 @@ func (c *VsockClient) WaitReady(ctx context.Context, timeout time.Duration) erro
 
 // Exec executes a command in the guest VM.
 func (c *VsockClient) Exec(ctx context.Context, cmd ExecCommand) (*sandbox.ExecResult, error) {
-	resp, err := c.call(ctx, "exec", cmd)
+	resp, err := c.call(ctx, toolbox.MethodExec, cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -156,14 +131,14 @@ func (c *VsockClient) Exec(ctx context.Context, cmd ExecCommand) (*sandbox.ExecR
 		ExitCode:   execResp.ExitCode,
 		Stdout:     execResp.Stdout,
 		Stderr:     execResp.Stderr,
-		DurationMs: execResp.Duration,
+		DurationMs: execResp.DurationMS,
 		TimedOut:   execResp.TimedOut,
 	}, nil
 }
 
 // WriteFile writes content to a file in the guest VM.
 func (c *VsockClient) WriteFile(ctx context.Context, path string, content []byte) error {
-	_, err := c.call(ctx, "write_file", WriteFileCommand{
+	_, err := c.call(ctx, toolbox.MethodWriteFile, WriteFileCommand{
 		Path:    path,
 		Content: base64.StdEncoding.EncodeToString(content),
 	})
@@ -173,21 +148,36 @@ func (c *VsockClient) WriteFile(ctx context.Context, path string, content []byte
 // ConfigureMountsCommand asks the guest agent to FUSE-mount the given storage
 // mounts. Firecracker delivers no environment to the guest, so mounts (and
 // their per-mount scoped credentials) are pushed over vsock after boot rather
-// than read from SANDBOX_MOUNTS_JSON. The StorageMountConfig JSON shape matches
-// the guest agent's mountConfig (kept in sync by hand, like the other types).
-type ConfigureMountsCommand struct {
-	Mounts []sandbox.StorageMountConfig `json:"mounts"`
-}
+// than read from SANDBOX_MOUNTS_JSON.
+type ConfigureMountsCommand = toolbox.ConfigureMountsRequest
 
 // ConfigureMounts pushes storage mounts to the guest agent.
 func (c *VsockClient) ConfigureMounts(ctx context.Context, mounts []sandbox.StorageMountConfig) error {
-	_, err := c.call(ctx, "configure_mounts", ConfigureMountsCommand{Mounts: mounts})
+	_, err := c.call(ctx, toolbox.MethodConfigureMounts, ConfigureMountsCommand{Mounts: toolboxMounts(mounts)})
 	return err
+}
+
+func toolboxMounts(mounts []sandbox.StorageMountConfig) []toolbox.MountConfig {
+	out := make([]toolbox.MountConfig, 0, len(mounts))
+	for _, m := range mounts {
+		out = append(out, toolbox.MountConfig{
+			Type:            m.Type,
+			Bucket:          m.Bucket,
+			MountPath:       m.MountPath,
+			Endpoint:        m.Endpoint,
+			SubPath:         m.SubPath,
+			ReadOnly:        m.ReadOnly,
+			AccessKeyID:     m.AccessKeyID,
+			SecretAccessKey: m.SecretAccessKey,
+			SessionToken:    m.SessionToken,
+		})
+	}
+	return out
 }
 
 // ReadFile reads content from a file in the guest VM.
 func (c *VsockClient) ReadFile(ctx context.Context, path string) ([]byte, error) {
-	resp, err := c.call(ctx, "read_file", ReadFileCommand{Path: path})
+	resp, err := c.call(ctx, toolbox.MethodReadFile, ReadFileCommand{Path: path})
 	if err != nil {
 		return nil, err
 	}
@@ -239,27 +229,13 @@ var ErrSessionGone = fmt.Errorf("shell session is gone")
 // session_list. Used by the host to repopulate its in-memory session
 // registry on fcagent restart and to render the admin UI's session
 // list per sandbox.
-type SessionInfo struct {
-	ID               string `json:"id"`
-	Attached         bool   `json:"attached"`
-	CreatedUnix      int64  `json:"created_unix"`
-	LastActivityUnix int64  `json:"last_activity_unix"`
-}
+type SessionInfo = toolbox.SessionInfo
 
 // SessionListResponse is the guest agent's response to session_list.
-type SessionListResponse struct {
-	Sessions []SessionInfo `json:"sessions"`
-	// NowUnix is the guest's wall-clock time at the moment the
-	// response was assembled. Pair with each session's
-	// LastActivityUnix to compute idle duration in guest-clock terms
-	// (avoids host/guest drift on long-running VMs).
-	NowUnix int64 `json:"now_unix"`
-}
+type SessionListResponse = toolbox.SessionListResponse
 
 // SessionKillCommand is the host's request to terminate a session.
-type SessionKillCommand struct {
-	SessionID string `json:"session_id"`
-}
+type SessionKillCommand = toolbox.SessionKillRequest
 
 // OpenShell starts a PTY-backed interactive shell in the guest and
 // returns the raw vsock conn plus session metadata. After the
@@ -300,7 +276,7 @@ func (c *VsockClient) OpenShell(ctx context.Context, params ShellOpenParams) (ne
 		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	}
 	enc := json.NewEncoder(conn)
-	if err := enc.Encode(rpcRequest{Method: "shell_open", Params: params}); err != nil {
+	if err := enc.Encode(rpcRequest{Method: toolbox.MethodShellOpen, Params: params}); err != nil {
 		conn.Close()
 		return nil, ShellOpenResult{}, fmt.Errorf("vsock shell_open send: %w", err)
 	}
@@ -366,7 +342,7 @@ func (c *VsockClient) ListSessions(ctx context.Context) ([]SessionInfo, error) {
 // compute idle duration in guest-clock terms — avoids the long-tail
 // host/guest skew that accumulates on multi-day VMs.
 func (c *VsockClient) ListSessionsRaw(ctx context.Context) (SessionListResponse, error) {
-	raw, err := c.call(ctx, "session_list", struct{}{})
+	raw, err := c.call(ctx, toolbox.MethodSessionList, struct{}{})
 	if err != nil {
 		return SessionListResponse{}, err
 	}
@@ -380,7 +356,7 @@ func (c *VsockClient) ListSessionsRaw(ctx context.Context) (SessionListResponse,
 // KillSession terminates a persistent shell session inside the guest.
 // Idempotent — killing a missing session is treated as success.
 func (c *VsockClient) KillSession(ctx context.Context, sessionID string) error {
-	if _, err := c.call(ctx, "session_kill", SessionKillCommand{SessionID: sessionID}); err != nil {
+	if _, err := c.call(ctx, toolbox.MethodSessionKill, SessionKillCommand{SessionID: sessionID}); err != nil {
 		return err
 	}
 	return nil
@@ -411,7 +387,7 @@ func drainJSONTrailer(r io.Reader) {
 
 // ListFiles lists directory contents in the guest VM.
 func (c *VsockClient) ListFiles(ctx context.Context, path string) ([]sandbox.FileInfo, error) {
-	resp, err := c.call(ctx, "list_files", ListFilesCommand{Path: path})
+	resp, err := c.call(ctx, toolbox.MethodListFiles, ListFilesCommand{Path: path})
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +397,16 @@ func (c *VsockClient) ListFiles(ctx context.Context, path string) ([]sandbox.Fil
 		return nil, fmt.Errorf("failed to decode list_files response: %w", err)
 	}
 
-	return listResp.Files, nil
+	files := make([]sandbox.FileInfo, 0, len(listResp.Files))
+	for _, f := range listResp.Files {
+		files = append(files, sandbox.FileInfo{
+			Name:  f.Name,
+			Path:  f.Path,
+			Size:  f.Size,
+			IsDir: f.IsDir,
+		})
+	}
+	return files, nil
 }
 
 // call makes a JSON-RPC call to the guest agent over vsock.

@@ -132,7 +132,7 @@ func resolveImageRef(spec ImageBuildSpec) string {
 		if spec.Base != "" {
 			return spec.Base
 		}
-		return "ghcr.io/everstacklabs/sandbox:base"
+		return "ghcr.io/everstacklabs/sandbox:fullstack"
 	}
 }
 

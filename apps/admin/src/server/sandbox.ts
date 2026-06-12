@@ -92,6 +92,8 @@ export interface SandboxInstance {
   autoDeleteAfterDays?: number
   /** When the sandbox was archived (ISO 8601). */
   archivedAt?: string
+  /** Snapshot this sandbox was created from, if any. */
+  snapshotId?: string
   /**
    * Public bitly-style short code (e.g. "xK3p9q2A"). Used as the SSH
    * username and as the preview-URL subdomain on *.evs.run. Stable for
@@ -369,6 +371,19 @@ export async function getSandboxStats(
 
 // ─── CreateSandbox (ConnectRPC) ──────────────────────────────────────
 
+/**
+ * Object-storage mount attached to a sandbox at creation time. Mirrors the
+ * StorageMount proto message. `type` is one of "s3" | "r2" | "gcs" | "azure".
+ */
+export interface SandboxStorageMount {
+  type: string
+  bucket: string
+  mountPath: string
+  endpoint?: string
+  subpath?: string
+  readOnly?: boolean
+}
+
 export interface CreateSandboxParams {
   tenantId?: string
   sessionId?: string
@@ -404,6 +419,12 @@ export interface CreateSandboxParams {
   networkBlockAll?: boolean
   /** CIDR blocks to permit when networkBlockAll is true. Max 10. */
   networkAllowCidrs?: string[]
+  /** Tailscale auth key to join the sandbox to a tailnet. */
+  tailscaleAuthKey?: string
+  /** Enable computer-use (desktop/browser automation) support. */
+  computerUse?: boolean
+  /** Object-storage mounts (S3/R2/GCS/Azure) to attach at creation. */
+  mounts?: SandboxStorageMount[]
 }
 
 export interface CreateSandboxResponse {

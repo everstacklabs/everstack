@@ -70,6 +70,10 @@ func ExtractUserID(ctx context.Context, apiKeyHash string) string {
 
 // ExtractTenantID extracts tenant/organization ID from context/headers.
 func ExtractTenantID(ctx context.Context) string {
+	if tenantID := GetTenantID(ctx); tenantID != "" {
+		return tenantID
+	}
+
 	// 1. Try to get from context (if already extracted)
 	if tenantID, ok := ctx.Value(TenantIDKey).(string); ok && tenantID != "" {
 		return tenantID

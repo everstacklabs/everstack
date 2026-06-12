@@ -11,6 +11,8 @@ import (
 	"github.com/gorilla/mux"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	sandboxpkg "github.com/everstacklabs/everstack/internal/sandbox"
+	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
@@ -177,7 +179,11 @@ func (s *Server) GetSandboxSSHInfo(ctx context.Context, req *connect.Request[age
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
-	resolved := s.resolveSandboxInfo(ctx, identifier)
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+	resolved := s.resolveSandboxInfoInScope(ctx, identifier, scope)
 	if !resolved.found {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %q not found", identifier))
 	}
@@ -218,7 +224,7 @@ func (s *Server) GetSandboxSSHInfo(ctx context.Context, req *connect.Request[age
 		Enabled:          true,
 		Host:             s.sshHost,
 		Port:             int32(s.sshPort),
-		ConnectionString: fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", resolved.user, s.sshHost, s.sshPort),
+		ConnectionString: formatSSHConnectionString(resolved.user, s.sshHost, s.sshPort),
 		HostFingerprint:  s.sshHostKeyFingerprint,
 		SandboxId:        resolved.sandboxID,
 		SessionId:        resolved.sessionID,
@@ -228,6 +234,107 @@ func (s *Server) GetSandboxSSHInfo(ctx context.Context, req *connect.Request[age
 		Region:           s.region,
 		ShortCode:        resolved.user,
 	}), nil
+}
+
+// CreateSandboxSSHToken creates a short-lived SSH bearer token for a sandbox.
+func (s *Server) CreateSandboxSSHToken(ctx context.Context, req *connect.Request[agentspb.CreateSandboxSSHTokenRequest]) (*connect.Response[agentspb.CreateSandboxSSHTokenResponse], error) {
+	if s.sshKeyStore == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, ErrSSHNotConfigured)
+	}
+	if !s.sshEndpointConfigured {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("SSH proxy is not configured"))
+	}
+
+	msg := req.Msg
+	if msg.SandboxId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
+	}
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+	resolved := s.resolveSandboxInfoInScope(ctx, msg.SandboxId, scope)
+	if !resolved.found {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %q not found", msg.SandboxId))
+	}
+	if !resolved.running {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("sandbox is not running"))
+	}
+	createdBy := s.resolveUserID(ctx)
+	created, err := sandboxcp.NewSSHService(s.sshKeyStore).CreateToken(ctx, sandboxcp.CreateSSHTokenRequest{
+		Scope:            scope.WithSandbox(resolved.sandboxID),
+		CreatedBy:        createdBy,
+		SSHUser:          resolved.user,
+		SSHHost:          s.sshHost,
+		SSHPort:          s.sshPort,
+		ExpiresInMinutes: msg.ExpiresInMinutes,
+	})
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&agentspb.CreateSandboxSSHTokenResponse{
+		Token:            sshTokenToProto(created.Token),
+		RawToken:         created.RawToken,
+		ConnectionString: created.ConnectionString,
+	}), nil
+}
+
+// ListSandboxSSHTokens lists active temporary SSH tokens for a sandbox.
+func (s *Server) ListSandboxSSHTokens(ctx context.Context, req *connect.Request[agentspb.ListSandboxSSHTokensRequest]) (*connect.Response[agentspb.ListSandboxSSHTokensResponse], error) {
+	if s.sshKeyStore == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, ErrSSHNotConfigured)
+	}
+	msg := req.Msg
+	if msg.SandboxId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
+	}
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+	resolved := s.resolveSandboxInfoInScope(ctx, msg.SandboxId, scope)
+	if !resolved.found {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %q not found", msg.SandboxId))
+	}
+	tokens, err := sandboxcp.NewSSHService(s.sshKeyStore).ListTokens(ctx, sandboxcp.ListSSHTokensRequest{
+		Scope:       scope.WithSandbox(resolved.sandboxID),
+		RequestedBy: s.resolveUserID(ctx),
+	})
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	pbTokens := make([]*agentspb.SandboxSSHToken, 0, len(tokens))
+	for i := range tokens {
+		pbTokens = append(pbTokens, sshTokenToProto(&tokens[i]))
+	}
+	return connect.NewResponse(&agentspb.ListSandboxSSHTokensResponse{Tokens: pbTokens}), nil
+}
+
+// RevokeSandboxSSHToken revokes a temporary SSH token for a sandbox.
+func (s *Server) RevokeSandboxSSHToken(ctx context.Context, req *connect.Request[agentspb.RevokeSandboxSSHTokenRequest]) (*connect.Response[agentspb.RevokeSandboxSSHTokenResponse], error) {
+	if s.sshKeyStore == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, ErrSSHNotConfigured)
+	}
+	msg := req.Msg
+	if msg.SandboxId == "" || msg.TokenId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("sandbox_id and token_id are required"))
+	}
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+	resolved := s.resolveSandboxInfoInScope(ctx, msg.SandboxId, scope)
+	if !resolved.found {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox %q not found", msg.SandboxId))
+	}
+	if err := sandboxcp.NewSSHService(s.sshKeyStore).RevokeToken(ctx, sandboxcp.RevokeSSHTokenRequest{
+		Scope:       scope.WithSandbox(resolved.sandboxID),
+		TokenID:     msg.TokenId,
+		RequestedBy: s.resolveUserID(ctx),
+	}); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&agentspb.RevokeSandboxSSHTokenResponse{Success: true}), nil
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────
@@ -250,6 +357,40 @@ func sshKeyToProto(k *sshpkg.UserSSHKey) *agentspb.SSHKey {
 		}
 	}
 	return pb
+}
+
+func sshTokenToProto(t *sshpkg.SandboxSSHToken) *agentspb.SandboxSSHToken {
+	if t == nil {
+		return nil
+	}
+	pb := &agentspb.SandboxSSHToken{
+		Id:             t.ID,
+		SandboxId:      t.SandboxID,
+		TenantId:       t.TenantID,
+		TokenPrefix:    t.TokenPrefix,
+		CreatedBy:      t.CreatedBy,
+		CreatedAt:      timestamppb.New(t.CreatedAt),
+		ExpiresAt:      timestamppb.New(t.ExpiresAt),
+		OrganizationId: t.OrganizationID,
+		InstanceId:     t.InstanceID,
+	}
+	if t.RevokedAt.Valid {
+		pb.RevokedAt = timestamppb.New(t.RevokedAt.Time)
+	}
+	if t.LastUsedAt.Valid {
+		pb.LastUsedAt = timestamppb.New(t.LastUsedAt.Time)
+	}
+	if t.LastUsedIP.Valid {
+		pb.LastUsedIp = t.LastUsedIP.String
+	}
+	return pb
+}
+
+func formatSSHConnectionString(user, host string, port int) string {
+	if port == 22 {
+		return fmt.Sprintf("ssh %s@%s", user, host)
+	}
+	return fmt.Sprintf("ssh %s@%s -p %d", user, host, port)
 }
 
 // HandleSandboxSSHInfoHTTP handles GET /v1/sandbox/instances/{sandbox_id}/ssh-info.
@@ -290,7 +431,7 @@ func (s *Server) HandleSandboxSSHInfoHTTP(w http.ResponseWriter, r *http.Request
 		"short_code":       resolved.user,
 	}
 	if resolved.running {
-		resp["connection_string"] = fmt.Sprintf("ssh %s@%s -p %d -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", resolved.user, s.sshHost, s.sshPort)
+		resp["connection_string"] = formatSSHConnectionString(resolved.user, s.sshHost, s.sshPort)
 	} else {
 		resp["disabled_reason"] = "Sandbox is not running"
 	}
@@ -355,9 +496,6 @@ func (s *Server) resolveSSHUser(ctx context.Context, identifier string) (string,
 		if user == "" {
 			user = inst.ID
 		}
-		if inst.Name != "" && user == inst.ID {
-			user = inst.Name
-		}
 		if user == "" {
 			user = identifier
 		}
@@ -387,6 +525,7 @@ type sandboxResolved struct {
 	status         string
 	lifecycleState string
 	tenantID       string
+	instanceID     string
 	running        bool
 	found          bool
 }
@@ -429,11 +568,12 @@ func (s *Server) resolveSandboxInfo(ctx context.Context, identifier string) sand
 		if user == "" {
 			user = inst.ID
 		}
-		if inst.Name != "" && user == inst.ID {
-			user = inst.Name
-		}
 		if user == "" {
 			user = identifier
+		}
+		instanceID := inst.InstanceID
+		if instanceID == "" {
+			instanceID = inst.Config.TenantID
 		}
 		resultCh <- sandboxResolved{
 			user:           user,
@@ -442,8 +582,9 @@ func (s *Server) resolveSandboxInfo(ctx context.Context, identifier string) sand
 			name:           inst.Name,
 			image:          inst.Config.Image,
 			status:         string(inst.Status),
-			lifecycleState: inst.LifecycleState,
+			lifecycleState: sandboxpkg.PublicLifecycleState(inst.LifecycleState, inst.Status),
 			tenantID:       inst.Config.TenantID,
+			instanceID:     instanceID,
 			running:        sandboxInstanceIsRunning(inst),
 			found:          true,
 		}
@@ -459,5 +600,72 @@ func (s *Server) resolveSandboxInfo(ctx context.Context, identifier string) sand
 		return sandboxResolved{user: identifier, sandboxID: identifier, running: true, found: true}
 	case <-timer.C:
 		return sandboxResolved{user: identifier, sandboxID: identifier, running: true, found: true}
+	}
+}
+
+// resolveSandboxInfoInScope resolves sandbox metadata without ever falling back
+// to an unscoped sandbox_id/name/short_code lookup. Public authenticated paths
+// should use this helper so identifier collisions cannot cross tenant/instance
+// boundaries.
+func (s *Server) resolveSandboxInfoInScope(ctx context.Context, identifier string, scope sandboxpkg.TenantInstanceScope) sandboxResolved {
+	if s.sandboxMgr == nil || !scope.HasSandboxTenant() {
+		return sandboxResolved{}
+	}
+
+	resultCh := make(chan sandboxResolved, 1)
+	go func() {
+		inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(identifier, scope)
+		if !ok || inst == nil {
+			dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, identifier, scope); dbErr == nil && dbInst != nil {
+				inst = dbInst
+				ok = true
+			}
+		}
+		if !ok || inst == nil {
+			resultCh <- sandboxResolved{}
+			return
+		}
+		resultCh <- sandboxResolvedFromInstance(identifier, inst)
+	}()
+
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
+
+	select {
+	case res := <-resultCh:
+		return res
+	case <-ctx.Done():
+		return sandboxResolved{}
+	case <-timer.C:
+		return sandboxResolved{}
+	}
+}
+
+func sandboxResolvedFromInstance(identifier string, inst *sandboxpkg.Instance) sandboxResolved {
+	user := inst.ShortCode
+	if user == "" {
+		user = inst.ID
+	}
+	if user == "" {
+		user = identifier
+	}
+	instanceID := inst.InstanceID
+	if instanceID == "" {
+		instanceID = inst.Config.TenantID
+	}
+	return sandboxResolved{
+		user:           user,
+		sessionID:      inst.Config.SessionID,
+		sandboxID:      inst.ID,
+		name:           inst.Name,
+		image:          inst.Config.Image,
+		status:         string(inst.Status),
+		lifecycleState: sandboxpkg.PublicLifecycleState(inst.LifecycleState, inst.Status),
+		tenantID:       inst.Config.TenantID,
+		instanceID:     instanceID,
+		running:        sandboxInstanceIsRunning(inst),
+		found:          true,
 	}
 }

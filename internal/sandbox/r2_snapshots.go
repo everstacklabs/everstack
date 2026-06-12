@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -72,9 +73,12 @@ func (m *SandboxManager) SaveR2Snapshot(ctx context.Context, sandboxID, trigger 
 	if _, disabled := store.(*snapshot.Disabled); disabled {
 		return nil, nil
 	}
+	if !CapabilitiesForBackend(m.backend).Features.VMSnapshot {
+		return nil, nil
+	}
 	vmSnapshotter, ok := m.backend.(VMSnapshotter)
 	if !ok {
-		return nil, nil
+		return nil, fmt.Errorf("backend %s advertises VM snapshots but does not implement them", m.backend.Name())
 	}
 	inst := m.findInstanceBySandboxID(sandboxID)
 	if inst == nil || inst.Status != StatusRunning {
@@ -108,9 +112,12 @@ func (m *SandboxManager) RestoreFromR2Snapshot(ctx context.Context, sandboxID, s
 	if _, disabled := store.(*snapshot.Disabled); disabled {
 		return nil, nil
 	}
+	if !CapabilitiesForBackend(m.backend).Features.VMRestore {
+		return nil, nil
+	}
 	restorer, ok := m.backend.(VMRestorer)
 	if !ok {
-		return nil, nil
+		return nil, fmt.Errorf("backend %s advertises VM restore but does not implement it", m.backend.Name())
 	}
 	inst, err := restorer.RestoreVMSnapshot(ctx, sandboxID, tenantID, agentID, store)
 	if err != nil {
@@ -182,7 +189,7 @@ func (m *SandboxManager) snapshotRunningSandboxes(ctx context.Context) {
 	if _, disabled := store.(*snapshot.Disabled); disabled {
 		return
 	}
-	if _, ok := m.backend.(VMSnapshotter); !ok {
+	if !CapabilitiesForBackend(m.backend).Features.VMSnapshot {
 		return
 	}
 

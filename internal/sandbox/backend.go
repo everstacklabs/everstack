@@ -148,6 +148,7 @@ type Instance struct {
 	LastUsedAt        time.Time      `json:"last_used_at"`
 	IdleRetentionSecs int            `json:"idle_retention_secs"`
 	Backend           string         `json:"backend"`
+	InstanceID        string         `json:"instance_id,omitempty"`
 	// AgentTarget is the host:port of the specific firecracker-agent
 	// pod that owns this sandbox. Populated by the fcagent backend's
 	// Create after the load balancer picks a target; left empty by
