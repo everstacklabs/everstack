@@ -72,6 +72,15 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	tenantID := inst.Config.TenantID
 	wasRunning := inst.Status == StatusRunning
 
+	// Execution-time re-check of the trooper turn guard: the idle
+	// policy checks this when MARKING the row for sleep, but a turn can
+	// start in the window before the reconciler executes. Erroring here
+	// makes the convergence retry later, by which time the turn has
+	// ended (or activity moved last_used_at and the user revives).
+	if inst.Persistent && inst.AgentID != "" && m.hasActiveTrooperSession(inst.AgentID) {
+		return "", fmt.Errorf("trooper %s has an active session; stop deferred", inst.AgentID)
+	}
+
 	if err := m.ensureDataDirWritable(); err != nil {
 		return "", fmt.Errorf("prepare sandbox data dir for snapshot: %w", err)
 	}

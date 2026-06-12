@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useSandboxInstances, useRecreateSandbox, useStopSandbox, useReviveSandbox, useTerminateSandbox, useDestroySandbox } from '@/hooks/deployments/use-sandbox'
+import { useSandboxInstances, useRecreateSandbox, useStopSandbox, useReviveSandbox, useTerminateSandbox, useDestroySandbox, useRecoverSandbox } from '@/hooks/deployments/use-sandbox'
 import { useSandboxSSHInfo } from '@/hooks/deployments/use-sandbox-ssh'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -7,7 +7,7 @@ import { ui } from '@everstack/ui'
 import type { SandboxInstance } from '@/server/sandbox'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { useNavigate, type NavigateOptions } from '@tanstack/react-router'
-import { isSandboxIntermediate, isSandboxRunning, isSandboxStopped, sandboxLifecycle } from './lifecycle'
+import { isSandboxIntermediate, isSandboxRunning, isSandboxStopped, sandboxLifecycle, sandboxStatusLabel } from './lifecycle'
 
 const {
     DropdownMenu,
@@ -82,12 +82,17 @@ const LIFECYCLE_STYLES: Record<string, string> = {
     running: 'bg-brand-secondary-400/20 text-brand-secondary-200 border-brand-secondary-400/40',
     stopping: 'bg-brand-secondary-400/10 text-brand-secondary-300 border-brand-secondary-400/25',
     stopped: 'bg-brand-main-600/40 text-white/55 border-brand-main-500/40',
+    // 'sleeping' is the reconciler's stopped vocabulary; same visual.
+    sleeping: 'bg-brand-main-600/40 text-white/55 border-brand-main-500/40',
     reviving: 'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
     archiving: 'bg-brand-main-700/50 text-white/40 border-brand-main-600/40',
     archived: 'bg-brand-main-700/60 text-white/35 border-brand-main-600/35',
     terminating: 'bg-brand-main-600/50 text-white/65 border-brand-main-500/50',
     terminated: 'bg-brand-main-600/40 text-white/45 border-brand-main-500/40',
     failed: 'bg-brand-main-600/40 text-white/70 border-brand-main-500/50',
+    // Recoverable problem state: needs attention, so it pops harder
+    // than terminal states while staying inside the brand palette.
+    error: 'bg-brand-secondary-500/15 text-brand-secondary-100 border-brand-secondary-500/50',
 }
 
 function formatTimeUntil(dateStr: string): string {
@@ -108,6 +113,7 @@ export function InstancesTab() {
     const stopMutation = useStopSandbox()
     const reviveMutation = useReviveSandbox()
     const terminateMutation = useTerminateSandbox()
+    const recoverMutation = useRecoverSandbox()
     const destroyMutation = useDestroySandbox()
     const navigate = useNavigate()
     // Holds the row queued for permanent deletion. Set when the user picks
@@ -203,7 +209,7 @@ export function InstancesTab() {
                 if (lifecycle && lifecycle !== 'running') {
                     return (
                         <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border ${LIFECYCLE_STYLES[lifecycle] ?? LIFECYCLE_STYLES.running}`}>
-                            {lifecycle}
+                            {sandboxStatusLabel(inst)}
                         </span>
                     )
                 }
@@ -271,7 +277,7 @@ export function InstancesTab() {
                 // overwritten on terminate, so a row that was failed→terminated
                 // kept status='failed' and slipped past the showTerminate gate.
                 const isFailed = inst.lifecycleState
-                    ? lifecycle === 'failed'
+                    ? lifecycle === 'failed' || lifecycle === 'error'
                     : inst.status === 'failed'
 
                 // Intermediate states (provisioning/terminating/etc.) have no actions
@@ -304,6 +310,9 @@ export function InstancesTab() {
                 const showStop = isRunning
                 const showRevive = isStopped && !isArchived
                 const showRestore = isArchived
+                // Recover re-enters convergence for error rows: the VM died
+                // or convergence exhausted retries; desired_state preserved.
+                const showRecover = lifecycle === 'error' || lifecycle === 'failed'
                 // Recreate spawns a new sandbox from the stored config — works for any
                 // row whose DB record still exists (legacy stopped/failed + terminated).
                 const showRecreate =
@@ -315,7 +324,7 @@ export function InstancesTab() {
                 const showDelete = isTerminated
 
                 const hasViewActions = showShell || showLogs || showEditConfig
-                const hasLifecycleActions = showStop || showRevive || showRecreate || showRestore
+                const hasLifecycleActions = showStop || showRevive || showRecreate || showRestore || showRecover
                 const hasDestructive = showTerminate || showDelete
                 const hasAny = hasViewActions || hasLifecycleActions || hasDestructive
 
@@ -323,7 +332,7 @@ export function InstancesTab() {
                     return <div className="flex items-center justify-end pr-1" />
                 }
 
-                const pending = stopMutation.isPending || reviveMutation.isPending || terminateMutation.isPending || recreateMutation.isPending
+                const pending = stopMutation.isPending || reviveMutation.isPending || terminateMutation.isPending || recreateMutation.isPending || recoverMutation.isPending
 
                 return (
                     <div className="flex items-center justify-end" data-row-actions>
@@ -398,6 +407,20 @@ export function InstancesTab() {
                                     >
                                         <Iconify.Icon icon="heroicons:play" className="size-4" />
                                         Revive
+                                    </DropdownMenuItem>
+                                )}
+                                {showRecover && (
+                                    <DropdownMenuItem
+                                        onSelect={() =>
+                                            recoverMutation.mutate(inst.id, {
+                                                onSuccess: () => toast.success('Recovery started'),
+                                                onError: (e) => toast.error(`Failed to recover: ${e.message}`),
+                                            })
+                                        }
+                                        className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                                    >
+                                        <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
+                                        Recover
                                     </DropdownMenuItem>
                                 )}
                                 {showRestore && (

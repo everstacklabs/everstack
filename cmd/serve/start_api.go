@@ -635,7 +635,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
-	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler http.Handler
+	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
@@ -834,6 +834,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Restore a sandbox from archive (archived→running).
 	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/restore", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxRestoreHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	// Recover a sandbox from the error state (re-enter convergence
+	// toward its desired state; Daytona's recover()).
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/recover", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxRecoverHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
@@ -1778,6 +1787,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// 'sleeping' on idle ones, and lets the reconciler converge.
 			// Decoupled so policy changes don't touch the state machine.
 			idle := sandboxlc.NewIdleChecker(agentsDB, repo)
+			// Persistent troopers and keep-warm sandboxes have idle
+			// policy the SQL pass can't express (active-session and
+			// trigger checks); the manager supplies those candidates.
+			idle.SpecialCandidates = sandboxMgr.IdleSleepCandidatesSpecial
 			go func() {
 				if err := idle.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 					logger.WithError(err).Error("sandbox_idle_checker: stopped with error")
@@ -1879,6 +1892,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
+		sandboxRecoverHandler = http.HandlerFunc(agentsServer.HandleRecoverSandbox)
 		imageBuildHandler = http.HandlerFunc(agentsServer.HandleBuildImage)
 		otlpGetHandler = http.HandlerFunc(agentsServer.HandleGetOTLPConfig)
 		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)

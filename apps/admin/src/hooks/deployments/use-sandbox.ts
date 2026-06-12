@@ -30,6 +30,7 @@ import {
   stopSandbox,
   reviveSandbox,
   terminateSandbox,
+  recoverSandbox,
   listSandboxFiles,
   searchSandboxFiles,
   getGatewayStatus,
@@ -402,6 +403,23 @@ export function useTerminateSandbox(): UseMutationResult<void, Error, string> {
 
   return useMutation({
     mutationFn: (sandboxId: string) => terminateSandbox(orgId, sandboxId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
+    },
+  })
+}
+
+// useRecoverSandbox re-enters convergence for a sandbox in the
+// recoverable error state. The reconciler resumes toward the
+// sandbox's desired state (typically recreating a dead VM and
+// restoring its workspace snapshot).
+export function useRecoverSandbox(): UseMutationResult<void, Error, string> {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (sandboxId: string) => recoverSandbox(sandboxId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })

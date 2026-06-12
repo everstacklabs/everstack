@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -348,6 +349,32 @@ func (s *Server) createSandboxAsync(
 		autoDeleteDays = -1 // server default: never auto-delete
 	}
 
+	// Daytona-style minute intervals (the canonical columns going
+	// forward; the day-granularity fields above are kept in lockstep
+	// for legacy readers). auto_stop derives from the legacy
+	// idle_retention_seconds knob: 0 = "not supplied" (NULL, plan-tier
+	// default applies), negative = disabled, positive = ceiling to
+	// whole minutes.
+	var autoStopMinutes sql.NullInt64
+	if cfg.IdleRetentionSeconds != 0 {
+		mins := int64(0) // negative request = never auto-stop
+		if cfg.IdleRetentionSeconds > 0 {
+			mins = int64((cfg.IdleRetentionSeconds + 59) / 60)
+			if mins < 1 {
+				mins = 1
+			}
+		}
+		autoStopMinutes = sql.NullInt64{Int64: mins, Valid: true}
+	}
+	autoArchiveMinutes := sql.NullInt64{Int64: 0, Valid: true}
+	if autoArchiveDays > 0 {
+		autoArchiveMinutes = sql.NullInt64{Int64: int64(autoArchiveDays) * 1440, Valid: true}
+	}
+	autoDeleteMinutes := sql.NullInt64{Int64: -1, Valid: true}
+	if autoDeleteDays >= 0 {
+		autoDeleteMinutes = sql.NullInt64{Int64: int64(autoDeleteDays) * 1440, Valid: true}
+	}
+
 	now := time.Now()
 	row := sandboxlc.Row{
 		ID:                   "sbx_" + sessionID,
@@ -363,6 +390,9 @@ func (s *Server) createSandboxAsync(
 		Labels:               labelsJSON,
 		AutoArchiveAfterDays: autoArchiveDays,
 		AutoDeleteAfterDays:  autoDeleteDays,
+		AutoStopMinutes:      autoStopMinutes,
+		AutoArchiveMinutes:   autoArchiveMinutes,
+		AutoDeleteMinutes:    autoDeleteMinutes,
 		ReconcileAfter:       now,
 		CreatedAt:      now,
 		UpdatedAt:      now,

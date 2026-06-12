@@ -32,6 +32,13 @@ type IdleChecker struct {
 	// Tunables.
 	Interval           time.Duration // how often to scan
 	DefaultIdleMinutes int           // tier fallback when row's auto_stop_minutes is NULL
+
+	// SpecialCandidates returns sandbox IDs whose idle policy the SQL
+	// pass cannot express: persistent troopers (active-session check +
+	// plan-tier window) and keep-warm sandboxes (trigger check). The
+	// manager implements this (IdleSleepCandidatesSpecial); the legacy
+	// reaper's Pass 1 used to own these rows.
+	SpecialCandidates func() []string
 }
 
 // NewIdleChecker returns an IdleChecker with sensible defaults.
@@ -128,12 +135,10 @@ func (i *IdleChecker) tick(ctx context.Context) {
 			Warn("sandbox_idle_checker: query failed")
 		return
 	}
-	if len(rows) == 0 {
-		return
+	if len(rows) > 0 {
+		logger.WithFields("count", len(rows)).
+			Info("sandbox_idle_checker: marking idle sandboxes for sleep")
 	}
-
-	logger.WithFields("count", len(rows)).
-		Info("sandbox_idle_checker: marking idle sandboxes for sleep")
 
 	for _, row := range rows {
 		if err := i.repo.SetDesiredState(ctx, row.ID, DesireSleeping); err != nil {
@@ -148,6 +153,21 @@ func (i *IdleChecker) tick(ctx context.Context) {
 			"sandbox_id", row.ID,
 			"tenant_id", row.TenantID,
 		).Info("sandbox_idle_checker: marked idle → desired_state=sleeping")
+	}
+
+	// Special rows (persistent troopers, keep-warm) come from the
+	// manager's in-memory policy hook. SetDesiredState only advances
+	// running rows, so duplicates and stale candidates are no-ops.
+	if i.SpecialCandidates != nil {
+		for _, id := range i.SpecialCandidates() {
+			if err := i.repo.SetDesiredState(ctx, id, DesireSleeping); err != nil {
+				logger.WithFields("sandbox_id", id, "error", err.Error()).
+					Warn("sandbox_idle_checker: special candidate SetDesiredState failed")
+				continue
+			}
+			logger.WithFields("sandbox_id", id).
+				Info("sandbox_idle_checker: trooper/keep-warm idle → desired_state=sleeping")
+		}
 	}
 }
 

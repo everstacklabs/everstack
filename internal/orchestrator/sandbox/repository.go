@@ -106,12 +106,14 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 			id, session_id, tenant_id, backend, image, status, config,
 			lifecycle_state, desired_state, name, created_at, updated_at,
 			reconcile_after, reconcile_attempts, persistent, short_code, labels,
-			auto_archive_after_days, auto_delete_after_days
+			auto_archive_after_days, auto_delete_after_days,
+			auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7,
 			$8, $9, $10, NOW(), NOW(),
 			NOW(), 0, $11, $12, $13,
-			$14, $15
+			$14, $15,
+			$16, $17, $18
 		)
 		ON CONFLICT (id) DO NOTHING
 		RETURNING id`
@@ -140,6 +142,7 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 			row.Status, row.Config, row.LifecycleState, row.DesiredState,
 			row.Name, row.Persistent, row.ShortCode, row.Labels,
 			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
+			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes,
 		).Scan(&insertedID)
 		if !isShortCodeCollision(err) {
 			break
