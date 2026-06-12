@@ -73,7 +73,9 @@ import { useState, useCallback, useRef, useEffect } from 'react'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 const SANDBOX_OVERVIEW_KEY = ['sandbox-overview']
-const SANDBOX_INSTANCES_KEY = ['sandbox-instances']
+// Exported so the topbar Refresh action can invalidate the same cache
+// the instances list reads.
+export const SANDBOX_INSTANCES_KEY = ['sandbox-instances']
 const SANDBOX_EXECUTIONS_KEY = ['sandbox-executions']
 const SANDBOX_TEMPLATES_KEY = ['sandbox-templates']
 const SANDBOX_TRIGGERS_KEY = ['sandbox-triggers']

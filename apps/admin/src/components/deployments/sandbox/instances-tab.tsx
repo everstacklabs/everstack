@@ -1067,7 +1067,7 @@ function SandboxDetailsSheet({
 }
 
 export function InstancesTab() {
-  const { data, isLoading, error, refetch } = useSandboxInstances()
+  const { data, isLoading, error } = useSandboxInstances()
   const recreateMutation = useRecreateSandbox()
   const stopMutation = useStopSandbox()
   const reviveMutation = useReviveSandbox()
@@ -1497,28 +1497,8 @@ export function InstancesTab() {
 
   return (
     <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
-      {/* Inventory toolbar: count, manual refresh, create. */}
-      <div className="flex items-center gap-2 px-3 py-2">
-        <span className="text-xs text-white/45">
-          {instances.length} sandbox{instances.length === 1 ? '' : 'es'}
-        </span>
-        <div className="flex-1" />
-        <button
-          onClick={() => refetch()}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border border-brand-main-600 text-white/70 hover:text-white hover:bg-brand-main-700/60"
-          title="Refresh"
-        >
-          <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
-          Refresh
-        </button>
-        <button
-          onClick={() => navigate({ to: '/deployments/sandboxes/new' })}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded bg-brand-secondary-600/20 border border-brand-secondary-500/40 text-brand-secondary-200 hover:bg-brand-secondary-600/30"
-        >
-          <Iconify.Icon icon="heroicons:plus" className="size-4" />
-          Create sandbox
-        </button>
-      </div>
+      {/* Refresh + Create live in the topbar (see topbar/routes/
+          deployments/sandboxes.tsx), like every other route. */}
       <ResponsiveTable
         columns={columns}
         data={instances}

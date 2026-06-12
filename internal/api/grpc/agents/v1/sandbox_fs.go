@@ -50,11 +50,21 @@ func cleanSandboxPath(p string) (string, error) {
 	if !strings.HasPrefix(p, "/") {
 		return "", fmt.Errorf("path must be absolute")
 	}
-	cleaned := path.Clean(p)
+	// '/' itself is allowed: the file browser navigates to and lists
+	// the root. Destructive operations (delete, move source) guard
+	// against '/' explicitly via refuseRootPath — refusing it here too
+	// broke listing the root with "refusing to operate on /".
+	return path.Clean(p), nil
+}
+
+// refuseRootPath rejects the filesystem root for destructive
+// operations. Listing and downloading '/' are fine; deleting or moving
+// it is not.
+func refuseRootPath(cleaned string) error {
 	if cleaned == "/" {
-		return "", fmt.Errorf("refusing to operate on /")
+		return fmt.Errorf("refusing to operate on /")
 	}
-	return cleaned, nil
+	return nil
 }
 
 // fsRequestContext resolves the sandbox id and enforces ownership.
@@ -266,6 +276,10 @@ func (s *Server) HandleSandboxFSDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := refuseRootPath(cleaned); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	argv := []string{"rm", "-f"}
 	if body.Recursive {
 		argv = []string{"rm", "-rf"}
@@ -297,8 +311,16 @@ func (s *Server) HandleSandboxFSMove(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "source: "+err.Error())
 		return
 	}
+	if err := refuseRootPath(src); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "source: "+err.Error())
+		return
+	}
 	dst, err := cleanSandboxPath(body.Destination)
 	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "destination: "+err.Error())
+		return
+	}
+	if err := refuseRootPath(dst); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "destination: "+err.Error())
 		return
 	}

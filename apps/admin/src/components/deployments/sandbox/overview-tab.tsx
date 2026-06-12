@@ -260,12 +260,12 @@ export function OverviewTab() {
           <button
             onClick={() =>
               navigate({
-                search: (prev) => ({ ...prev, tab: 'events' as const }),
+                search: (prev) => ({ ...prev, tab: 'instances' as const }),
               })
             }
             className="text-xs text-brand-secondary-300 hover:text-brand-secondary-200"
           >
-            View events
+            View sandboxes
           </button>
         </div>
         {recent.length === 0 ? (

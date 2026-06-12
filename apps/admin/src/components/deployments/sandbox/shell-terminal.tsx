@@ -193,16 +193,22 @@ export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResol
                 onReconnect={handleReconnect}
             />
 
-            {/* Terminal container — min-h-0 is required for flex children to
-                properly compute height; without it xterm's canvas and hidden
-                textarea can end up at 0px, preventing keyboard focus/input.
-                The click handler re-focuses the terminal when the user clicks
-                anywhere in the terminal area (including the gutter/padding). */}
+            {/* Terminal container. The padding lives on this WRAPPER, not
+                on the xterm target: FitAddon measures its target element
+                to compute rows/cols, and padding on that element made it
+                overcount, clipping the bottom lines and breaking
+                scroll-to-bottom. The inner div is a clean, full-size
+                surface xterm owns; min-h-0 lets the flex child shrink so
+                the xterm viewport gets a real height (and thus a working
+                scrollbar / wheel scroll through the 5000-line scrollback).
+                The click handler re-focuses the terminal anywhere in the
+                area, including the padding gutter. */}
             <div
-                ref={termRef}
-                className="flex-1 min-h-0 bg-[#0d1117] pl-3 pt-2"
+                className="flex-1 min-h-0 bg-[#0d1117] p-2 overflow-hidden"
                 onClick={() => terminalRef.current?.focus()}
-            />
+            >
+                <div ref={termRef} className="h-full w-full" />
+            </div>
         </div>
     )
 }
