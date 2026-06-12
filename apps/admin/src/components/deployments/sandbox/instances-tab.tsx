@@ -1067,7 +1067,7 @@ function SandboxDetailsSheet({
 }
 
 export function InstancesTab() {
-  const { data, isLoading, error } = useSandboxInstances()
+  const { data, isLoading, error, refetch } = useSandboxInstances()
   const recreateMutation = useRecreateSandbox()
   const stopMutation = useStopSandbox()
   const reviveMutation = useReviveSandbox()
@@ -1232,12 +1232,14 @@ export function InstancesTab() {
         }
 
         const goShell: NavigateOptions = {
-          to: '/deployments/sandboxes',
-          search: { tab: 'shell', sessionId: inst.sessionId },
+          to: '/deployments/sandboxes/$sandboxId',
+          params: { sandboxId: inst.id },
+          search: { tab: 'terminal' },
         }
         const goLogs: NavigateOptions = {
-          to: '/deployments/sandboxes',
-          search: { tab: 'logs', sessionId: inst.sessionId },
+          to: '/deployments/sandboxes/$sandboxId',
+          params: { sandboxId: inst.id },
+          search: { tab: 'logs' },
         }
         // Sandbox config lives on the owning agent's read model for
         // agent-owned sandboxes (single source of truth), but orphan
@@ -1320,6 +1322,13 @@ export function InstancesTab() {
                 onClick={(event) => event.stopPropagation()}
                 className="w-44 bg-brand-main-800 border border-brand-main-600 text-brand-main-100 p-1 shadow-xl shadow-black/40"
               >
+                <DropdownMenuItem
+                  onSelect={() => setSelectedSandboxId(inst.id)}
+                  className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                >
+                  <Iconify.Icon icon="heroicons:eye" className="size-4" />
+                  Quick view
+                </DropdownMenuItem>
                 {showShell && (
                   <DropdownMenuItem
                     onSelect={() => navigate(goShell)}
@@ -1488,6 +1497,28 @@ export function InstancesTab() {
 
   return (
     <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
+      {/* Inventory toolbar: count, manual refresh, create. */}
+      <div className="flex items-center gap-2 px-3 py-2">
+        <span className="text-xs text-white/45">
+          {instances.length} sandbox{instances.length === 1 ? '' : 'es'}
+        </span>
+        <div className="flex-1" />
+        <button
+          onClick={() => refetch()}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border border-brand-main-600 text-white/70 hover:text-white hover:bg-brand-main-700/60"
+          title="Refresh"
+        >
+          <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
+          Refresh
+        </button>
+        <button
+          onClick={() => navigate({ to: '/deployments/sandboxes/new' })}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded bg-brand-secondary-600/20 border border-brand-secondary-500/40 text-brand-secondary-200 hover:bg-brand-secondary-600/30"
+        >
+          <Iconify.Icon icon="heroicons:plus" className="size-4" />
+          Create sandbox
+        </button>
+      </div>
       <ResponsiveTable
         columns={columns}
         data={instances}
@@ -1513,7 +1544,12 @@ export function InstancesTab() {
           </div>
         }
         rowKey={(inst) => inst.id}
-        onRowClick={(inst) => setSelectedSandboxId(inst.id)}
+        onRowClick={(inst) =>
+          navigate({
+            to: '/deployments/sandboxes/$sandboxId',
+            params: { sandboxId: inst.id },
+          })
+        }
       />
 
       <SandboxDetailsSheet
@@ -1525,15 +1561,17 @@ export function InstancesTab() {
         onOpenShell={(inst) => {
           setSelectedSandboxId(null)
           navigate({
-            to: '/deployments/sandboxes',
-            search: { tab: 'shell', sessionId: inst.sessionId },
+            to: '/deployments/sandboxes/$sandboxId',
+            params: { sandboxId: inst.id },
+            search: { tab: 'terminal' },
           })
         }}
         onViewLogs={(inst) => {
           setSelectedSandboxId(null)
           navigate({
-            to: '/deployments/sandboxes',
-            search: { tab: 'logs', sessionId: inst.sessionId },
+            to: '/deployments/sandboxes/$sandboxId',
+            params: { sandboxId: inst.id },
+            search: { tab: 'logs' },
           })
         }}
         onEditConfig={(inst) => {

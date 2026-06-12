@@ -31,6 +31,8 @@ import {
   reviveSandbox,
   terminateSandbox,
   recoverSandbox,
+  archiveSandbox,
+  updateSandboxAutoIntervals,
   listSandboxFiles,
   searchSandboxFiles,
   getGatewayStatus,
@@ -425,6 +427,39 @@ export function useRecoverSandbox(): UseMutationResult<void, Error, string> {
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
+    },
+  })
+}
+
+// useArchiveSandbox moves a stopped sandbox's workspace to object
+// storage (Daytona archive).
+export function useArchiveSandbox(): UseMutationResult<void, Error, string> {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (sandboxId: string) => archiveSandbox(sandboxId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+    },
+  })
+}
+
+// useUpdateSandboxAutoIntervals changes the auto-stop/archive/delete
+// intervals (minutes) on a live sandbox.
+export function useUpdateSandboxAutoIntervals(): UseMutationResult<
+  SandboxInstance,
+  Error,
+  { sandboxId: string; autoStopInterval?: number; autoArchiveInterval?: number; autoDeleteInterval?: number }
+> {
+  const queryClient = useQueryClient()
+  const orgId = useOrganizationId()
+
+  return useMutation({
+    mutationFn: ({ sandboxId, ...intervals }) =>
+      updateSandboxAutoIntervals(orgId, sandboxId, intervals),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
     },
   })
 }

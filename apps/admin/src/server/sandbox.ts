@@ -101,6 +101,22 @@ export interface SandboxInstance {
    * backfill.
    */
   shortCode?: string
+  /**
+   * Public Daytona-style lifecycle label (creating/starting/started/
+   * stopping/stopped/archiving/archived/destroying/destroyed/error).
+   * Server-derived; prefer this over lifecycleState for display.
+   */
+  state?: string
+  /** What the reconciler is converging toward (running/sleeping/archived/terminated). */
+  desiredState?: string
+  /** Set when state == "error" (e.g. "vm_not_found"). */
+  errorReason?: string
+  /** Auto-stop interval in minutes. 0 = disabled. */
+  autoStopInterval?: number
+  /** Auto-archive interval in minutes. 0 = disabled. */
+  autoArchiveInterval?: number
+  /** Auto-delete interval in minutes. -1 = never, 0 = ephemeral. */
+  autoDeleteInterval?: number
 }
 
 export interface SandboxTemplate {
@@ -940,6 +956,193 @@ export async function recoverSandbox(sandboxId: string): Promise<void> {
     const text = await res.text().catch(() => '')
     throw new Error(`recover failed (${res.status}): ${text}`)
   }
+}
+
+// archiveSandbox moves a stopped sandbox's workspace to object storage
+// and frees the host-disk copy.
+export async function archiveSandbox(sandboxId: string): Promise<void> {
+  const baseUrl = getApiBaseUrl()
+  const res = await fetch(
+    `${baseUrl}/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/archive`,
+    { method: 'POST', credentials: 'include' },
+  )
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`archive failed (${res.status}): ${text}`)
+  }
+}
+
+// updateSandboxAutoIntervals changes the Daytona-style auto-lifecycle
+// intervals (minutes) on a live sandbox. Only supplied fields change.
+export async function updateSandboxAutoIntervals(
+  tenantId: string,
+  sandboxId: string,
+  intervals: { autoStopInterval?: number; autoArchiveInterval?: number; autoDeleteInterval?: number },
+): Promise<SandboxInstance> {
+  const resp = await connectRPC<
+    { tenantId: string; sandboxId: string; autoStopInterval?: number; autoArchiveInterval?: number; autoDeleteInterval?: number },
+    { instance: SandboxInstance }
+  >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals })
+  return resp.instance
+}
+
+// ─── File System API ─────────────────────────────────────────────────
+
+export interface SandboxFsEntry {
+  name: string
+  path?: string
+  size?: number
+  is_dir?: boolean
+  isDir?: boolean
+  mode?: string
+  mod_time?: string
+  modTime?: string
+}
+
+async function sandboxFsFetch(path: string, init?: RequestInit): Promise<Response> {
+  const baseUrl = getApiBaseUrl()
+  const res = await fetch(`${baseUrl}${path}`, { credentials: 'include', ...init })
+  if (!res.ok) {
+    let detail = ''
+    try {
+      const body = (await res.json()) as { error?: string }
+      detail = body.error ?? ''
+    } catch {
+      detail = await res.text().catch(() => '')
+    }
+    throw new Error(detail || `request failed (${res.status})`)
+  }
+  return res
+}
+
+export async function listSandboxFs(
+  sandboxId: string,
+  path: string,
+): Promise<{ path: string; files: SandboxFsEntry[] }> {
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/list?path=${encodeURIComponent(path)}`,
+  )
+  return res.json()
+}
+
+export async function uploadSandboxFile(
+  sandboxId: string,
+  destPath: string,
+  file: Blob,
+): Promise<void> {
+  await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/upload?path=${encodeURIComponent(destPath)}`,
+    { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file },
+  )
+}
+
+export async function downloadSandboxFile(sandboxId: string, path: string): Promise<Blob> {
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/download?path=${encodeURIComponent(path)}`,
+  )
+  return res.blob()
+}
+
+export async function mkdirSandboxFs(sandboxId: string, path: string): Promise<void> {
+  await sandboxFsFetch(`/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/mkdir`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  })
+}
+
+export async function deleteSandboxFs(
+  sandboxId: string,
+  path: string,
+  recursive: boolean,
+): Promise<void> {
+  await sandboxFsFetch(`/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path, recursive }),
+  })
+}
+
+// ─── Exec Sessions (process API) ─────────────────────────────────────
+
+export interface ExecSessionCommandResult {
+  session_id: string
+  command_id: string
+  exit_code?: number
+  timed_out?: boolean
+  output?: string
+  running?: boolean
+}
+
+export async function listExecSessions(sandboxId: string): Promise<string[]> {
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions`,
+  )
+  const body = (await res.json()) as { sessions?: string[] }
+  return body.sessions ?? []
+}
+
+export async function createExecSession(sandboxId: string, sessionId?: string): Promise<string> {
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sessionId ? { session_id: sessionId } : {}),
+    },
+  )
+  const body = (await res.json()) as { session_id: string }
+  return body.session_id
+}
+
+export async function deleteExecSession(sandboxId: string, sessionId: string): Promise<void> {
+  await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function executeExecSessionCommand(
+  sandboxId: string,
+  sessionId: string,
+  command: string,
+  opts?: { runAsync?: boolean; timeoutSeconds?: number },
+): Promise<ExecSessionCommandResult> {
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions/${encodeURIComponent(sessionId)}/exec`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        command,
+        run_async: opts?.runAsync ?? false,
+        timeout_seconds: opts?.timeoutSeconds,
+      }),
+    },
+  )
+  return res.json()
+}
+
+export async function getExecCommandLogs(
+  sandboxId: string,
+  sessionId: string,
+  commandId: string,
+): Promise<string> {
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions/${encodeURIComponent(sessionId)}/commands/${encodeURIComponent(commandId)}/logs`,
+  )
+  return res.text()
+}
+
+export async function getExecCommandStatus(
+  sandboxId: string,
+  sessionId: string,
+  commandId: string,
+): Promise<{ running: boolean; exit_code?: string }> {
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions/${encodeURIComponent(sessionId)}/commands/${encodeURIComponent(commandId)}`,
+  )
+  return res.json()
 }
 
 // ─── Lifecycle Webhooks ──────────────────────────────────────────────────────
