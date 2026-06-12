@@ -16,6 +16,7 @@ import (
 	embeddingHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/embedding"
 	lbHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/load_balancer"
 	modelsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/models"
+	promptsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/prompts"
 	storageHandler "github.com/everstacklabs/everstack/internal/commands/handlers/storage"
 	troopersHandler "github.com/everstacklabs/everstack/internal/commands/handlers/troopers"
 	usageHandler "github.com/everstacklabs/everstack/internal/commands/handlers/usage"
@@ -35,6 +36,7 @@ import (
 	analyticsHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/analytics"
 	errorRatesHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/error_rates"
 	realTimeHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/real_time"
+	promptsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/prompts"
 	storageQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/storage"
 	tracesQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	enhancedHandler "github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
@@ -188,6 +190,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		s.CommandBus.RegisterHandler(annotationsHandler.NewAnnotationsCommandHandler())
 		s.CommandBus.RegisterHandler(datasetsHandler.NewDatasetsCommandHandler())
 		s.CommandBus.RegisterHandler(datasetsHandler.NewEvalCommandHandler())
+		s.CommandBus.RegisterHandler(promptsHandler.NewPromptsCommandHandler())
 		s.CommandBus.RegisterHandler(troopersHandler.NewTroopersCommandHandler()) // Deprecated: trooper handlers kept as shims during migration to unified agents
 	}
 
@@ -283,6 +286,11 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewGetEvalRunQueryHandler(db))
 			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewListEvalRunsQueryHandler(db))
 			s.QueryBus.RegisterHandler(datasetsQueryHandler.NewListEvalRunItemsQueryHandler(db))
+			// Prompt library query handlers
+			s.QueryBus.RegisterHandler(promptsQueryHandler.NewGetPromptQueryHandler(db))
+			s.QueryBus.RegisterHandler(promptsQueryHandler.NewListPromptsQueryHandler(db))
+			s.QueryBus.RegisterHandler(promptsQueryHandler.NewListPromptVersionsQueryHandler(db))
+			s.QueryBus.RegisterHandler(promptsQueryHandler.NewGetPromptVersionQueryHandler(db))
 			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewWorkflowVersionHistoryQueryHandler(analyticsDB, analyticsDialect))
 			s.QueryBus.RegisterHandler(workflowsQueryHandler.NewWorkflowAtVersionQueryHandler(analyticsDB, analyticsDialect))
 		}

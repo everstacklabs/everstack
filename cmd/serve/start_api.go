@@ -46,6 +46,7 @@ import (
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	observability "github.com/everstacklabs/everstack/internal/api/grpc/observability/v1"
 	onboardingsvc "github.com/everstacklabs/everstack/internal/api/grpc/onboarding/v1"
+	prompts "github.com/everstacklabs/everstack/internal/api/grpc/prompts/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	grpcmw "github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
@@ -2768,6 +2769,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		evalServer.SetSamplingRunner(evalRunner)
 	}
 	if err := apis.RegisterService(ctx, evalServer); err != nil {
+		return nil, err
+	}
+
+	// Register Prompts gRPC service (Connect) - gated by prompt management feature
+	promptServer := prompts.CreatePromptServerWithContext(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		promptServer.SetDB(initRes.Primary.RW)
+	}
+	promptServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"prompt_management",
+		"Prompt Management",
+		enterprise.Edition(),
+	))
+	if err := apis.RegisterService(ctx, promptServer); err != nil {
 		return nil, err
 	}
 
