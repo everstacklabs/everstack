@@ -10,15 +10,30 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
-// Backend is the subset of sandbox.Backend the reconciler needs.
-// Defined locally so step() tests can mock without importing the full
-// backend package, and so future per-fcagent reconciler placement
-// (Phase 5 of the plan) can reuse step() unchanged.
-type Backend interface {
-	Create(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error)
-	Destroy(ctx context.Context, id string) error
-	Status(ctx context.Context, id string) (*sandbox.Instance, error)
-	Name() string
+// Executor is the side-effect layer step() drives. Implemented by
+// *sandbox.SandboxManager (manager_executor.go), which wraps the raw
+// backend with workspace snapshot/restore, R2 archive, usage metering,
+// event recording, and in-memory cache upkeep. Defined locally so
+// step() tests can mock without importing the manager.
+//
+// History: step() used to call the raw backend directly, which meant a
+// reconciler-driven stop destroyed the VM WITHOUT snapshotting /trooper
+// and a revive recreated a blank workspace. Data loss, fixed by moving
+// all side effects behind this interface.
+type Executor interface {
+	ExecuteCreate(ctx context.Context, id string, config sandbox.InstanceConfig) (*sandbox.Instance, error)
+	// ExecuteStop snapshots the workspace, destroys the VM, and
+	// returns the local tarball path ("" when none could be taken).
+	ExecuteStop(ctx context.Context, id string) (snapshotRef string, err error)
+	// ExecuteRevive recreates the VM and restores the workspace from
+	// the local tarball or, when archived, from object storage.
+	ExecuteRevive(ctx context.Context, id, snapshotRef, archiveRef string) (*sandbox.Instance, error)
+	// ExecuteArchive uploads the workspace tarball to object storage
+	// and deletes the local copy. Returns the archive ref ("" when
+	// archiving degraded to label-only).
+	ExecuteArchive(ctx context.Context, id, snapshotRef string) (archiveRef string, err error)
+	ExecuteTerminate(ctx context.Context, id string) error
+	BackendStatus(ctx context.Context, id string) (*sandbox.Instance, error)
 }
 
 // Lifecycle states. Mirror the existing constants in
@@ -35,7 +50,14 @@ const (
 	StateArchived    = "archived"  // parked: no VM, workspace snapshot preserved
 	StateTerminating = "terminating"
 	StateTerminated  = "terminated"
-	StateFailed      = "failed"
+	StateFailed      = "failed" // legacy terminal; superseded by StateError
+	// StateError is the recoverable problem state (Daytona-style):
+	// convergence exhausted its retries or the health sweeper found the
+	// VM dead. Exits ONLY via Recover() (re-enter convergence toward
+	// desired_state) or terminate. Unlike the legacy 'failed', error
+	// rows are never auto-terminated by a sweep; they persist until
+	// the user acts or auto_delete_minutes elapses.
+	StateError = "error"
 )
 
 // Desired states. Only four: what the user wants the system to
@@ -70,6 +92,7 @@ var convergenceStates = map[string]bool{
 	StateCreating:    true,
 	StateStopping:    true,
 	StateReviving:    true,
+	StateArchiving:   true, // real work since the R2 upload: retry with backoff
 	StateTerminating: true,
 }
 
@@ -83,9 +106,11 @@ func IsConvergenceState(s string) bool {
 
 // IsTerminal reports whether a row should never be claimed by the
 // reconciler again. Terminal rows are dropped from the partial index
-// at the schema layer; this is just a Go-side mirror.
+// at the schema layer; this is just a Go-side mirror. StateError is
+// included: error rows are parked until Recover() or terminate flips
+// their lifecycle_state back into a claimable convergence state.
 func IsTerminal(s string) bool {
-	return s == StateFailed || s == StateTerminated
+	return s == StateFailed || s == StateTerminated || s == StateError
 }
 
 // Agent lifecycle states (mirrors agent_definitions.lifecycle_status
@@ -137,7 +162,7 @@ func AgentLifecycleFor(sandboxState string) string {
 		return AgentStateWaking
 	case StateTerminating, StateTerminated:
 		return AgentStateTerminated
-	case StateFailed:
+	case StateFailed, StateError:
 		return AgentStateFailed
 	}
 	// Unknown sandbox state — leave the agent row alone rather than
@@ -156,7 +181,7 @@ func AgentLifecycleFor(sandboxState string) string {
 //   - Step never holds a lock or touches the DB. Pure function.
 //   - For non-convergence states, Step returns a Row with
 //     ReconcileAfter set far in the future (see parkUntil).
-func Step(ctx context.Context, b Backend, row Row) (Row, error) {
+func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 	switch row.LifecycleState {
 	case StatePending:
 		// Optimistic transition: just flip to creating. The next tick
@@ -183,9 +208,9 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 		if cfg.SessionID == "" {
 			cfg.SessionID = row.SessionID
 		}
-		inst, err := b.Create(ctx, row.ID, cfg)
+		inst, err := ex.ExecuteCreate(ctx, row.ID, cfg)
 		if err != nil {
-			return row, fmt.Errorf("creating: backend.Create: %w", err)
+			return row, fmt.Errorf("creating: ExecuteCreate: %w", err)
 		}
 		next := row
 		next.LifecycleState = StateRunning
@@ -228,13 +253,18 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 		}
 
 	case StateStopping:
-		if err := b.Destroy(ctx, row.ID); err != nil {
-			return row, fmt.Errorf("stopping: backend.Destroy: %w", err)
+		// ExecuteStop snapshots /trooper BEFORE destroying the VM and
+		// returns the tarball ref to persist; a reconciler-driven stop
+		// is data-preserving exactly like the user-facing one.
+		snapshotRef, err := ex.ExecuteStop(ctx, row.ID)
+		if err != nil {
+			return row, fmt.Errorf("stopping: ExecuteStop: %w", err)
 		}
 		next := row
 		next.LifecycleState = StateSleeping
 		next.Status = "stopped"
 		next.ContainerID = sqlNullStringEmpty()
+		next.WorkspaceSnapshotRef = nullable(snapshotRef)
 		next.ReconcileAfter = parkUntil(24 * time.Hour)
 		return next, nil
 
@@ -267,14 +297,22 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 		}
 
 	case StateArchiving:
-		// Archiving completes immediately -- it's a state-label promotion
-		// from sleeping with no backend side effects (VM was already
-		// destroyed when the row entered sleeping). Park the archived row
-		// far in the future; only DesireRunning or DesireTerminated
-		// transitions will wake it.
+		// Real archive: move the workspace tarball to object storage
+		// and free the host-disk copy (Daytona semantics: archived =
+		// filesystem in object storage). Degrades to a label-only
+		// transition when R2 is unconfigured or there is no snapshot,
+		// in which case the local tar (if any) is kept.
+		archiveRef, err := ex.ExecuteArchive(ctx, row.ID, row.WorkspaceSnapshotRef.String)
+		if err != nil {
+			return row, fmt.Errorf("archiving: ExecuteArchive: %w", err)
+		}
 		next := row
 		next.LifecycleState = StateArchived
 		next.Status = StateArchived
+		if archiveRef != "" {
+			next.WorkspaceArchiveRef = nullable(archiveRef)
+			next.WorkspaceSnapshotRef = sqlNullStringEmpty() // local copy deleted
+		}
 		next.ReconcileAfter = parkUntil(30 * 24 * time.Hour)
 		return next, nil
 
@@ -299,19 +337,13 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 		}
 
 	case StateReviving:
-		cfg, err := unmarshalConfig(row.Config)
+		// ExecuteRevive recreates the VM AND restores /trooper from the
+		// local tarball, or from object storage when the row was
+		// archived. Config parsing lives in the executor (it loads the
+		// saved config from the DB row itself).
+		inst, err := ex.ExecuteRevive(ctx, row.ID, row.WorkspaceSnapshotRef.String, row.WorkspaceArchiveRef.String)
 		if err != nil {
-			return row, fmt.Errorf("reviving: parse config: %w", err)
-		}
-		if cfg.TenantID == "" {
-			cfg.TenantID = row.TenantID
-		}
-		if cfg.SessionID == "" {
-			cfg.SessionID = row.SessionID
-		}
-		inst, err := b.Create(ctx, row.ID, cfg)
-		if err != nil {
-			return row, fmt.Errorf("reviving: backend.Create: %w", err)
+			return row, fmt.Errorf("reviving: ExecuteRevive: %w", err)
 		}
 		next := row
 		next.LifecycleState = StateRunning
@@ -322,16 +354,20 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 				next.AgentTarget = nullable(inst.AgentTarget)
 			}
 		}
+		// The workspace is live inside the VM again; the consumed refs
+		// are cleared so the next stop records a fresh snapshot.
+		next.WorkspaceSnapshotRef = sqlNullStringEmpty()
+		next.WorkspaceArchiveRef = sqlNullStringEmpty()
 		next.ReconcileAfter = parkUntil(24 * time.Hour)
 		return next, nil
 
 	case StateTerminating:
-		if err := b.Destroy(ctx, row.ID); err != nil {
+		if err := ex.ExecuteTerminate(ctx, row.ID); err != nil {
 			// fcagent returns NotFound when the VM was already gone —
 			// treat that as success so re-runs of Terminate don't loop.
 			// All other errors retry via the convergence-state path.
 			if !isNotFoundErr(err) {
-				return row, fmt.Errorf("terminating: backend.Destroy: %w", err)
+				return row, fmt.Errorf("terminating: ExecuteTerminate: %w", err)
 			}
 		}
 		next := row
@@ -340,6 +376,12 @@ func Step(ctx context.Context, b Backend, row Row) (Row, error) {
 		next.ContainerID = sqlNullStringEmpty()
 		next.ReconcileAfter = parkUntil(365 * 24 * time.Hour)
 		return next, nil
+
+	case StateError:
+		// Recoverable problem state. Only Recover() (re-enters a
+		// convergence state) or SetDesiredState(terminated) moves it;
+		// the reconciler itself never auto-exits error. Park.
+		return parkRow(row, 365*24*time.Hour), nil
 
 	case StateFailed, StateTerminated:
 		// Terminal. Reconciler should not have picked this up; the

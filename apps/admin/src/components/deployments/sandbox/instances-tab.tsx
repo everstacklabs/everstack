@@ -6,6 +6,7 @@ import {
   useReviveSandbox,
   useTerminateSandbox,
   useDestroySandbox,
+  useRecoverSandbox,
 } from '@/hooks/deployments/use-sandbox'
 import {
   useCreateSandboxSSHToken,
@@ -24,6 +25,7 @@ import {
   isSandboxRunning,
   isSandboxStopped,
   sandboxLifecycle,
+  sandboxStatusLabel,
 } from './lifecycle'
 
 const {
@@ -490,6 +492,16 @@ const LIFECYCLE_STYLES: Record<string, string> = {
   deleting: 'bg-brand-main-600/50 text-white/65 border-brand-main-500/50',
   deleted: 'bg-brand-main-600/40 text-white/45 border-brand-main-500/40',
   failed: 'bg-brand-main-600/40 text-white/70 border-brand-main-500/50',
+  // Reconciler vocabulary (sleeping = stopped; reviving/terminating
+  // mirror restoring/deleting) plus the recoverable error state, which
+  // pops harder than terminal states while staying in the palette.
+  sleeping: 'bg-brand-main-600/40 text-white/55 border-brand-main-500/40',
+  reviving:
+    'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
+  terminating: 'bg-brand-main-600/50 text-white/65 border-brand-main-500/50',
+  terminated: 'bg-brand-main-600/40 text-white/45 border-brand-main-500/40',
+  error:
+    'bg-brand-secondary-500/15 text-brand-secondary-100 border-brand-secondary-500/50',
 }
 
 function formatTimeUntil(dateStr: string): string {
@@ -724,7 +736,7 @@ function SandboxStatusBadge({ instance }: { instance: SandboxInstance }) {
       <span
         className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border ${LIFECYCLE_STYLES[lifecycle] ?? LIFECYCLE_STYLES.running}`}
       >
-        {lifecycle}
+        {sandboxStatusLabel(instance)}
       </span>
     )
   }
@@ -1060,6 +1072,7 @@ export function InstancesTab() {
   const stopMutation = useStopSandbox()
   const reviveMutation = useReviveSandbox()
   const terminateMutation = useTerminateSandbox()
+  const recoverMutation = useRecoverSandbox()
   const destroyMutation = useDestroySandbox()
   const navigate = useNavigate()
   // Holds the row queued for permanent deletion. Set when the user picks
@@ -1199,7 +1212,9 @@ export function InstancesTab() {
         const lifecycle = sandboxLifecycle(inst)
         const isRunning = isSandboxRunning(inst)
         const isStopped = isSandboxStopped(inst)
-        const isDeleted = lifecycle === 'deleted'
+        // The backend writes 'terminated'; 'deleted' is tolerated for
+        // forward compatibility with the public-label vocabulary.
+        const isDeleted = lifecycle === 'terminated' || lifecycle === 'deleted'
         const isIntermediate = isSandboxIntermediate(inst)
         // Lifecycle is authoritative when present — falling back to
         // inst.status with an OR was the bug behind "I can delete
@@ -1207,7 +1222,7 @@ export function InstancesTab() {
         // overwritten on delete, so a row that was failed→deleted
         // kept status='failed' and slipped past the showTerminate gate.
         const isFailed = inst.lifecycleState
-          ? lifecycle === 'failed'
+          ? lifecycle === 'failed' || lifecycle === 'error'
           : inst.status === 'failed'
 
         // Intermediate states (creating/deleting/etc.) have no actions
@@ -1252,6 +1267,9 @@ export function InstancesTab() {
         const showStop = isRunning
         const showRevive = isStopped && !isArchived
         const showRestore = isArchived
+        // Recover re-enters convergence for error rows: the VM died
+        // or convergence exhausted retries; desired_state preserved.
+        const showRecover = lifecycle === 'error' || lifecycle === 'failed'
         // Recreate spawns a new sandbox from the stored config — works for any
         // row whose DB record still exists (legacy stopped/failed + deleted).
         const showRecreate =
@@ -1266,7 +1284,7 @@ export function InstancesTab() {
 
         const hasViewActions = showShell || showLogs || showEditConfig
         const hasLifecycleActions =
-          showStop || showRevive || showRecreate || showRestore
+          showStop || showRevive || showRecreate || showRestore || showRecover
         const hasDestructive = showTerminate || showDelete
         const hasAny = hasViewActions || hasLifecycleActions || hasDestructive
 
@@ -1369,6 +1387,21 @@ export function InstancesTab() {
                   >
                     <Iconify.Icon icon="heroicons:play" className="size-4" />
                     Revive
+                  </DropdownMenuItem>
+                )}
+                {showRecover && (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      recoverMutation.mutate(inst.id, {
+                        onSuccess: () => toast.success('Recovery started'),
+                        onError: (e) =>
+                          toast.error(`Failed to recover: ${e.message}`),
+                      })
+                    }
+                    className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                  >
+                    <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
+                    Recover
                   </DropdownMenuItem>
                 )}
                 {showRestore && (

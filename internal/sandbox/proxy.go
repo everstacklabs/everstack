@@ -290,6 +290,11 @@ func (p *SandboxProxy) serveProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Preview traffic is user activity (Daytona parity): a request to
+	// an exposed port resets the sandbox's auto-stop clock. Internally
+	// rate-limited, so high-traffic previews don't hammer the DB.
+	p.manager.TouchActivityBySandboxID(mapping.SandboxID, "preview_request")
+
 	target, err := url.Parse("http://" + mapping.BackendTarget)
 	if err != nil {
 		http.Error(w, `{"error":"invalid backend target"}`, http.StatusInternalServerError)

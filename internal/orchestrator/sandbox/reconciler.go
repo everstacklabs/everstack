@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -12,43 +13,55 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// Reconciler drives the sandbox lifecycle state machine. One per
-// gateway pod, leader-elected via Postgres advisory lock so only one
-// instance does work at a time. Each tick claims a batch of due rows,
-// runs Step on each (with a per-row timeout), and writes the result
-// via the Repository.
+// Reconciler drives the sandbox lifecycle state machine. Rows are
+// LEASED (claim stamps reconcile_locked_by/at and commits immediately)
+// and processed by a bounded worker pool, so one slow VM create no
+// longer serializes every other lifecycle operation behind it. The
+// advisory lock only serializes claiming, held for milliseconds; with
+// multiple gateway pods, whichever pod claims first runs the row and
+// expired leases are reclaimable by anyone.
 //
 // Failures during convergence states (creating/stopping/reviving/
-// terminating) increment reconcile_attempts with backoff. Failures on
-// any other state (running/sleeping) are NEVER allowed to flip the row
-// to `failed` — see the "Critical corollary" in
+// archiving/terminating) increment reconcile_attempts with backoff and
+// land in the recoverable 'error' state after the cap. Failures on any
+// other state (running/sleeping) are NEVER allowed to flip the row to
+// error — see the "Critical corollary" in
 // docs/design/sandbox-reconciler-plan.md.
 type Reconciler struct {
-	repo    *Repository
-	backend Backend
-	db      *sqlx.DB
+	repo     *Repository
+	executor Executor
+	db       *sqlx.DB
 
 	// Tunables — exported so callers (start_api.go) can override for
 	// dev / tests without re-building.
-	Interval       time.Duration
-	BatchSize      int
-	PerRowTimeout  time.Duration
-	MaxAttempts    int
-	LeaderLockKey  string
-	LeaderID       string
-	OnTransition   func(row Row) // optional hook for tests / metrics
+	Interval      time.Duration
+	BatchSize     int
+	Workers       int           // max rows in flight at once
+	PerRowTimeout time.Duration // Step budget per row
+	LeaseTimeout  time.Duration // lease validity; expired leases are reclaimable
+	MaxAttempts   int
+	LeaderLockKey string
+	LeaderID      string
+	OnTransition  func(row Row) // optional hook for tests / metrics
+
+	inflight atomic.Int64
 }
 
 // NewReconciler returns a Reconciler with sensible production defaults.
 // Callers can override fields on the returned struct before calling Run.
-func NewReconciler(repo *Repository, backend Backend, db *sqlx.DB) *Reconciler {
+func NewReconciler(repo *Repository, executor Executor, db *sqlx.DB) *Reconciler {
 	return &Reconciler{
-		repo:          repo,
-		backend:       backend,
-		db:            db,
-		Interval:      200 * time.Millisecond,
-		BatchSize:     20,
-		PerRowTimeout: 60 * time.Second,
+		repo:     repo,
+		executor: executor,
+		db:       db,
+		Interval: 200 * time.Millisecond,
+		BatchSize: 20,
+		Workers:   4,
+		// 90s covers the worst observed fcagent create (rootfs clone +
+		// boot under load); the lease outlives the row budget so a
+		// healthy in-flight step is never reclaimed mid-run.
+		PerRowTimeout: 90 * time.Second,
+		LeaseTimeout:  2 * time.Minute,
 		MaxAttempts:   6,
 		LeaderLockKey: "sandbox-reconciler",
 		LeaderID:      defaultLeaderID(),
@@ -67,27 +80,24 @@ func defaultLeaderID() string {
 }
 
 // Run blocks until ctx is cancelled. Each tick:
-//  1. ClaimDue tries to acquire the leader xact-lock and claim one
-//     due row. If another pod holds the lock, this tick is a no-op.
-//  2. If a row is claimed, run Step on it with a bounded ctx, then
-//     ApplyTransition or RecordFailure (depending on whether the
-//     state is a convergence state).
+//  1. Compute free worker capacity; skip the tick when saturated.
+//  2. ClaimDue leases up to that many due rows (commit immediately).
+//  3. Dispatch each row to a goroutine; processRow runs Step with a
+//     bounded ctx and writes back via lease-guarded ApplyTransition /
+//     RecordFailure.
 //
-// Step calls run synchronously in the tick goroutine and the leader
-// lock is held for the full Step duration. This is intentional: we
-// process one row per tick to keep the design simple, and the tx
-// scope is naturally bounded by Step's PerRowTimeout. Throughput is
-// ~1 row per Step duration (10–30s for fcagent.Create) per leader.
-// Acceptable for the current sandbox volume; scale by adding pods
-// (FOR UPDATE SKIP LOCKED makes that safe) before redesigning.
+// The ticker keeps claiming while workers run, so a slow create on
+// one row no longer blocks stop/terminate on every other row.
 //
-// A panic in Step or in the post-Step transition code is caught at
-// the tick boundary so the reconciler goroutine survives bad rows.
+// A panic in any row's processing is caught per-row so the reconciler
+// goroutine survives bad rows; the panicked row's lease expires and it
+// is reclaimed on a later tick.
 func (r *Reconciler) Run(ctx context.Context) error {
 	logger.WithFields(
 		"leader_id", r.LeaderID,
 		"interval_ms", r.Interval.Milliseconds(),
 		"batch_size", r.BatchSize,
+		"workers", r.Workers,
 	).Info("sandbox_reconciler: starting")
 
 	t := time.NewTicker(r.Interval)
@@ -99,61 +109,59 @@ func (r *Reconciler) Run(ctx context.Context) error {
 			logger.Info("sandbox_reconciler: stopping")
 			return ctx.Err()
 		case <-t.C:
-			r.safeTick(ctx)
+			r.tick(ctx)
 		}
 	}
 }
 
-// safeTick wraps tick with a panic recovery. A panic anywhere in the
-// state machine path (e.g., a nil deref in a backend) shouldn't take
-// down the reconciler — the next tick fires 200ms later and tries
-// again. The original row stays locked until its tx is rolled back,
-// which the runtime does when our goroutine panics out of the Tx
-// scope (sqlx.Tx finalizer + DB-side detection).
-func (r *Reconciler) safeTick(ctx context.Context) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			logger.WithFields(
-				"panic", fmt.Sprintf("%v", rec),
-				"leader_id", r.LeaderID,
-			).Error("sandbox_reconciler: recovered from panic in tick")
-		}
-	}()
-	r.tick(ctx)
-}
-
-// tick claims one due row and processes it within the claim tx.
-// The leader xact-lock and row-level FOR UPDATE lock are both
-// released when the tx commits or rolls back inside ApplyTransition
-// or RecordFailure.
+// tick leases due rows up to free worker capacity and dispatches them.
 func (r *Reconciler) tick(ctx context.Context) {
-	rows, tx, err := r.repo.ClaimDue(ctx, r.LeaderLockKey, r.LeaderID, r.BatchSize)
+	workers := r.Workers
+	if workers <= 0 {
+		workers = 1
+	}
+	free := workers - int(r.inflight.Load())
+	if free <= 0 {
+		return
+	}
+	limit := r.BatchSize
+	if limit > free {
+		limit = free
+	}
+
+	rows, err := r.repo.ClaimDue(ctx, r.LeaderLockKey, r.LeaderID, limit, r.LeaseTimeout)
 	if err != nil {
 		if errors.Is(err, ErrNotLeader) {
-			// Another pod is the leader this tick — quiet skip.
+			// Another pod is claiming right now — quiet skip.
 			return
 		}
 		logger.WithFields("error", err.Error()).
 			Warn("sandbox_reconciler: claim failed")
 		return
 	}
-	if tx == nil {
-		// Got the lock but nothing due. ClaimDue already rolled back.
-		return
+	for _, row := range rows {
+		r.inflight.Add(1)
+		go func(row Row) {
+			defer r.inflight.Add(-1)
+			defer func() {
+				if rec := recover(); rec != nil {
+					logger.WithFields(
+						"panic", fmt.Sprintf("%v", rec),
+						"sandbox_id", row.ID,
+						"leader_id", r.LeaderID,
+					).Error("sandbox_reconciler: recovered from panic in row processing")
+				}
+			}()
+			r.processRow(ctx, row)
+		}(row)
 	}
-	if len(rows) == 0 {
-		_ = tx.Rollback()
-		return
-	}
+}
 
-	// We process one row per tick — the first claimed. Rows 2..N
-	// were optimistically locked under FOR UPDATE SKIP LOCKED and
-	// will be released when this tx finishes; the next tick claims
-	// them again. With a 200ms tick that's a few hundred extra
-	// micro-second SELECTs per second, which is negligible compared
-	// to actual VM operations.
-	row := rows[0]
-
+// processRow runs Step on one leased row and writes the result back.
+// All write-backs are guarded by lease ownership; ErrLeaseLost means
+// another claimer took over after our lease expired and our result is
+// discarded (steps are idempotent, so the new owner converges).
+func (r *Reconciler) processRow(ctx context.Context, row Row) {
 	rctx, cancel := context.WithTimeout(ctx, r.PerRowTimeout)
 	defer cancel()
 
@@ -164,13 +172,18 @@ func (r *Reconciler) tick(ctx context.Context) {
 		"attempts", row.ReconcileAttempts,
 	).Info("sandbox_reconciler: stepping row")
 
-	next, err := Step(rctx, r.backend, row)
+	next, err := Step(rctx, r.executor, row)
 	if err != nil {
 		// Convergence states retry with backoff; non-convergence
 		// states just park (the row's actual VM is fine, we just
 		// couldn't probe it this time, no reason to escalate).
 		if IsConvergenceState(row.LifecycleState) {
-			if recErr := r.repo.RecordFailure(ctx, tx, row, err, r.MaxAttempts); recErr != nil {
+			if recErr := r.repo.RecordFailure(ctx, r.LeaderID, row, err, r.MaxAttempts); recErr != nil {
+				if errors.Is(recErr, ErrLeaseLost) {
+					logger.WithFields("sandbox_id", row.ID).
+						Info("sandbox_reconciler: lease lost during failure record; discarding")
+					return
+				}
 				logger.WithFields("sandbox_id", row.ID, "error", recErr.Error()).
 					Warn("sandbox_reconciler: RecordFailure failed")
 			}
@@ -185,7 +198,7 @@ func (r *Reconciler) tick(ctx context.Context) {
 		// Non-convergence error: park the row and move on. Don't
 		// touch reconcile_attempts.
 		parked := parkRow(row, 30*time.Second)
-		if applyErr := r.repo.ApplyTransition(ctx, tx, parked); applyErr != nil {
+		if applyErr := r.repo.ApplyTransition(ctx, r.LeaderID, parked); applyErr != nil && !errors.Is(applyErr, ErrLeaseLost) {
 			logger.WithFields("sandbox_id", row.ID, "error", applyErr.Error()).
 				Warn("sandbox_reconciler: park ApplyTransition failed")
 		}
@@ -197,7 +210,12 @@ func (r *Reconciler) tick(ctx context.Context) {
 		return
 	}
 
-	if err := r.repo.ApplyTransition(ctx, tx, next); err != nil {
+	if err := r.repo.ApplyTransition(ctx, r.LeaderID, next); err != nil {
+		if errors.Is(err, ErrLeaseLost) {
+			logger.WithFields("sandbox_id", row.ID).
+				Info("sandbox_reconciler: lease lost during write-back; discarding result")
+			return
+		}
 		logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
 			Warn("sandbox_reconciler: ApplyTransition failed")
 		return

@@ -58,6 +58,17 @@ type Row struct {
 	CreatedAt            time.Time      `db:"created_at"`
 	UpdatedAt            time.Time      `db:"updated_at"`
 	ShortCode            sql.NullString `db:"short_code"`
+	// Workspace data refs threaded through stop/archive/revive so the
+	// reconciler-driven lifecycle is data-preserving.
+	WorkspaceSnapshotRef sql.NullString `db:"workspace_snapshot_ref"` // local tarball path written at stop
+	WorkspaceArchiveRef  sql.NullString `db:"workspace_archive_ref"`  // object-storage marker written at archive
+	// Recoverable error state plumbing.
+	ErrorReason sql.NullString `db:"error_reason"`
+	ErrorAt     sql.NullTime   `db:"error_at"`
+	// Daytona-style minute intervals (NULL auto_stop = plan-tier default).
+	AutoStopMinutes    sql.NullInt64 `db:"auto_stop_minutes"`
+	AutoArchiveMinutes sql.NullInt64 `db:"auto_archive_minutes"`
+	AutoDeleteMinutes  sql.NullInt64 `db:"auto_delete_minutes"`
 }
 
 // Repository is the only file in the new system that touches SQL.
@@ -95,12 +106,14 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 			id, session_id, tenant_id, backend, image, status, config,
 			lifecycle_state, desired_state, name, created_at, updated_at,
 			reconcile_after, reconcile_attempts, persistent, short_code, labels,
-			auto_archive_after_days, auto_delete_after_days
+			auto_archive_after_days, auto_delete_after_days,
+			auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7,
 			$8, $9, $10, NOW(), NOW(),
 			NOW(), 0, $11, $12, $13,
-			$14, $15
+			$14, $15,
+			$16, $17, $18
 		)
 		ON CONFLICT (id) DO NOTHING
 		RETURNING id`
@@ -129,6 +142,7 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 			row.Status, row.Config, row.LifecycleState, row.DesiredState,
 			row.Name, row.Persistent, row.ShortCode, row.Labels,
 			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
+			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes,
 		).Scan(&insertedID)
 		if !isShortCodeCollision(err) {
 			break
@@ -257,70 +271,64 @@ func isShortCodeCollision(err error) bool {
 // pod's reconciler is currently running.
 var ErrNotLeader = errors.New("not the reconciler leader this tick")
 
-// ClaimDue acquires the leader advisory lock and returns up to `limit`
-// due rows in a single transaction. Rows are locked FOR UPDATE SKIP
-// LOCKED. The lock is released automatically when the tx commits or
-// rolls back (pg_try_advisory_xact_lock).
+// ErrLeaseLost is returned by the write-back paths when the row's
+// lease no longer belongs to this leader (the lease expired and
+// another claimer took over). The caller discards its result; the
+// current lease owner re-runs the idempotent step.
+var ErrLeaseLost = errors.New("reconcile lease lost")
+
+// ClaimDue leases up to `limit` due rows and returns them. Unlike the
+// original design (claim tx held open across the whole Step, leader
+// lock serialized ALL lifecycle work behind the slowest VM operation),
+// the claim now stamps a lease (reconcile_locked_by/at) and COMMITS
+// IMMEDIATELY. Claimed rows are processed concurrently by the caller;
+// write-back is guarded by lease ownership (see ApplyTransition).
 //
-// The transaction is owned by the caller; rows stay locked until tx
-// is committed or rolled back. The caller MUST call ApplyTransition,
-// RecordFailure, or RollbackClaim on the returned tx — leaving it
-// open will hold a connection AND the leader lock indefinitely.
+// A row whose lease is older than leaseTimeout is reclaimable: the
+// previous owner crashed mid-step or is wedged. Steps are idempotent,
+// so a re-run after lease expiry converges instead of double-applying.
+//
+// The advisory xact-lock only serializes the claim itself (held for
+// milliseconds), not the work.
 //
 // Returns:
 //
-//	(rows, tx, nil)         — got the lock, here are due rows
-//	(nil, nil, ErrNotLeader) — another pod has the lock; skip this tick
-//	(nil, nil, err)         — DB error; skip this tick, log
-//
-// Why pg_try_advisory_xact_lock instead of session-level lock: in a
-// connection pool, an acquire on conn1 with a release on conn2 fails
-// silently — the session lock is owned by conn1's session. Using the
-// xact-scoped variant ties the lock to this exact tx; commit/rollback
-// always releases on the same connection that acquired it.
-func (r *Repository) ClaimDue(ctx context.Context, leaderKey, leaderID string, limit int) ([]Row, *sqlx.Tx, error) {
+//	(rows, nil)          — leased rows (possibly empty)
+//	(nil, ErrNotLeader)  — another pod is claiming right now; skip
+//	(nil, err)           — DB error; skip this tick, log
+func (r *Repository) ClaimDue(ctx context.Context, leaderKey, leaderID string, limit int, leaseTimeout time.Duration) ([]Row, error) {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("ClaimDue: begin: %w", err)
+		return nil, fmt.Errorf("ClaimDue: begin: %w", err)
 	}
+	defer func() { _ = tx.Rollback() }()
 
 	var locked bool
 	if err := tx.GetContext(ctx, &locked,
 		`SELECT pg_try_advisory_xact_lock(hashtext($1))`, leaderKey); err != nil {
-		_ = tx.Rollback()
-		return nil, nil, fmt.Errorf("ClaimDue: try lock: %w", err)
+		return nil, fmt.Errorf("ClaimDue: try lock: %w", err)
 	}
 	if !locked {
-		// Another pod's reconciler holds the lock for this tick. Roll
-		// back so we don't sit on an idle tx; caller skips and retries
-		// next tick.
-		_ = tx.Rollback()
-		return nil, nil, ErrNotLeader
+		return nil, ErrNotLeader
 	}
 
-	const claimQ = selectColumns + `
+	claimQ := selectColumns + `
 		WHERE reconcile_after <= NOW()
 		  AND lifecycle_state = ANY($2::text[])
+		  AND (reconcile_locked_at IS NULL
+		       OR reconcile_locked_at < NOW() - make_interval(secs => $3))
 		ORDER BY reconcile_after ASC
 		LIMIT $1
 		FOR UPDATE SKIP LOCKED`
 
 	var rows []Row
-	if err := tx.SelectContext(ctx, &rows, claimQ, limit, pq.Array(claimableStates)); err != nil {
-		_ = tx.Rollback()
-		return nil, nil, fmt.Errorf("ClaimDue: select: %w", err)
+	if err := tx.SelectContext(ctx, &rows, claimQ, limit, pq.Array(claimableStates), leaseTimeout.Seconds()); err != nil {
+		return nil, fmt.Errorf("ClaimDue: select: %w", err)
 	}
-
 	if len(rows) == 0 {
-		// Got the lock but nothing due. Roll back to release the lock
-		// + connection immediately so the next tick can run cleanly.
-		_ = tx.Rollback()
-		return nil, nil, nil
+		return nil, nil
 	}
 
-	// Mark each claimed row as locked by us — useful for ops to find
-	// stale claims via 'WHERE reconcile_locked_at < NOW() - interval
-	// '5 min''.
 	const stampQ = `
 		UPDATE sandbox_instances
 		SET reconcile_locked_by = $1, reconcile_locked_at = NOW()
@@ -330,39 +338,49 @@ func (r *Repository) ClaimDue(ctx context.Context, leaderKey, leaderID string, l
 		ids[i] = rows[i].ID
 	}
 	if _, err := tx.ExecContext(ctx, stampQ, leaderID, pq.Array(ids)); err != nil {
-		_ = tx.Rollback()
-		return nil, nil, fmt.Errorf("ClaimDue: stamp: %w", err)
+		return nil, fmt.Errorf("ClaimDue: stamp: %w", err)
 	}
-
-	return rows, tx, nil
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("ClaimDue: commit: %w", err)
+	}
+	return rows, nil
 }
 
-// RollbackClaim aborts a claim tx without applying any transition.
-// Use when the reconciler decides not to act on the claimed rows
-// (e.g., backend unhealthy, ctx cancelled before Step). Releases
-// both the row locks and the leader advisory lock.
-func (r *Repository) RollbackClaim(tx *sqlx.Tx) error {
-	if tx == nil {
-		return nil
-	}
-	return tx.Rollback()
+// ReleaseLease clears a lease without applying a transition. Used when
+// the reconciler decides not to act on a claimed row (e.g. shutdown
+// mid-batch) so the row is immediately reclaimable instead of waiting
+// out the lease timeout.
+func (r *Repository) ReleaseLease(ctx context.Context, id, leaderID string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE sandbox_instances
+		SET reconcile_locked_by = NULL, reconcile_locked_at = NULL
+		WHERE id = $1 AND reconcile_locked_by = $2`, id, leaderID)
+	return err
 }
 
-// ApplyTransition writes the new state inside the open tx and commits.
-// Resets reconcile_attempts on success and clears the lock fingerprint.
+// ApplyTransition writes the new state in its own transaction, guarded
+// by lease ownership: the UPDATE only applies while reconcile_locked_by
+// still equals leaderID. A lost lease (expired and reclaimed by another
+// pod) returns ErrLeaseLost and the result is discarded; the current
+// owner re-runs the idempotent step.
 //
-// When the row carries a non-empty agent_id, this also writes the
-// matching agent_definitions.lifecycle_status in the same transaction.
-// This implements the issue-9 invariant: agent lifecycle is a derived
-// view of sandbox lifecycle, never a parallel state machine. The
-// per-turn 'running' vs 'idle' distinction is orthogonal — turn-start
-// / turn-end handlers flip a separate flag, and we preserve that
-// flag's effect by leaving running rows in their existing agent state
-// when the mapping resolves to idle.
+// Resets reconcile_attempts, clears the lease and any error breadcrumbs,
+// and stamps the lifecycle timestamps:
+//   - stopped_at set when entering sleeping, cleared when running
+//   - last_used_at reset when entering running so the idle clock
+//     restarts after a revive
+//   - archived_at set when entering archived
 //
-// This is the ONLY path that should commit a claim tx in the success
-// case. RecordFailure handles the error case.
-func (r *Repository) ApplyTransition(ctx context.Context, tx *sqlx.Tx, next Row) error {
+// When the row carries a non-empty agent_id, the matching
+// agent_definitions.lifecycle_status is derived in the same tx
+// (issue-9 invariant: agent lifecycle is a view of sandbox lifecycle).
+func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next Row) error {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("ApplyTransition: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	const q = `
 		UPDATE sandbox_instances
 		SET lifecycle_state     = $2::text,
@@ -372,28 +390,36 @@ func (r *Repository) ApplyTransition(ctx context.Context, tx *sqlx.Tx, next Row)
 		    agent_target        = $6,
 		    error               = $7,
 		    reconcile_after     = $8,
+		    workspace_snapshot_ref = $9,
+		    workspace_archive_ref  = $10,
 		    reconcile_attempts  = 0,
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
+		    error_reason        = NULL,
+		    error_at            = NULL,
 		    stopped_at          = CASE
 		        WHEN $2::text = 'sleeping' THEN NOW()
-		        WHEN $2::text = 'running' THEN NULL
-		        ELSE stopped_at
-		    END,
+		        WHEN $2::text = 'running'  THEN NULL
+		        ELSE stopped_at END,
 		    archived_at         = CASE
 		        WHEN $2::text = 'archived' THEN NOW()
-		        WHEN $2::text = 'running' THEN NULL
-		        ELSE archived_at
-		    END,
+		        WHEN $2::text = 'running'  THEN NULL
+		        ELSE archived_at END,
+		    last_used_at        = CASE WHEN $2::text = 'running' THEN NOW() ELSE last_used_at END,
 		    updated_at          = NOW()
-		WHERE id = $1`
-	if _, err := tx.ExecContext(ctx, q,
+		WHERE id = $1 AND ($11 = '' OR reconcile_locked_by = $11)`
+	res, err := tx.ExecContext(ctx, q,
 		next.ID, next.LifecycleState, next.Status, next.DesiredState,
 		next.ContainerID, next.AgentTarget, next.Error,
 		next.ReconcileAfter,
-	); err != nil {
-		_ = tx.Rollback()
+		next.WorkspaceSnapshotRef, next.WorkspaceArchiveRef,
+		leaderID,
+	)
+	if err != nil {
 		return fmt.Errorf("ApplyTransition: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrLeaseLost
 	}
 
 	// Issue-9: derive agent lifecycle from sandbox lifecycle. Best-
@@ -447,15 +473,18 @@ func (r *Repository) applyAgentLifecycleInTx(
 	return err
 }
 
-// RecordFailure increments attempts, sets reconcile_after with backoff,
-// and transitions to terminal `failed` if the cap is hit. Commits the
-// open tx.
+// RecordFailure increments attempts and sets reconcile_after with
+// backoff. After maxAttempts the row enters the recoverable 'error'
+// state (NOT the legacy terminal 'failed'): error_reason/error_at are
+// stamped, desired_state is PRESERVED so Recover() can re-converge,
+// and no sweep auto-terminates it.
 //
-// Backoff: min(15s, 2^attempts s). After maxAttempts (default 6) the
-// row is parked in `failed` with the last error.
+// Lease-guarded like ApplyTransition: a lost lease returns ErrLeaseLost.
+//
+// Backoff: min(15s, 2^attempts s).
 func (r *Repository) RecordFailure(
 	ctx context.Context,
-	tx *sqlx.Tx,
+	leaderID string,
 	row Row,
 	cause error,
 	maxAttempts int,
@@ -470,31 +499,96 @@ func (r *Repository) RecordFailure(
 		    lifecycle_state    = $4,
 		    status             = $5,
 		    error              = $6,
+		    error_reason       = CASE WHEN $7 THEN $6 ELSE error_reason END,
+		    error_at           = CASE WHEN $7 THEN NOW() ELSE error_at END,
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
 		    updated_at         = NOW()
-		WHERE id = $1`
+		WHERE id = $1 AND ($8 = '' OR reconcile_locked_by = $8)`
 
 	state := row.LifecycleState
 	status := row.Status
 	if terminal {
-		state = "failed"
-		status = "failed"
+		state = StateError
+		status = StateError
 	}
 
-	if _, err := tx.ExecContext(ctx, q,
+	res, err := r.db.ExecContext(ctx, q,
 		row.ID,
 		nextAttempt,
 		nextBackoffAt(nextAttempt),
 		state,
 		status,
 		cause.Error(),
-	); err != nil {
-		_ = tx.Rollback()
+		terminal,
+		leaderID,
+	)
+	if err != nil {
 		return fmt.Errorf("RecordFailure: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("RecordFailure: commit: %w", err)
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+// Recover re-enters convergence for a row in the error (or legacy
+// failed) state, toward its preserved desired_state. The reconciler
+// picks the row up on its next tick. Returns ErrNotFound when the row
+// doesn't exist or isn't in a recoverable state.
+func (r *Repository) Recover(ctx context.Context, id string) error {
+	const q = `
+		UPDATE sandbox_instances
+		SET lifecycle_state = CASE desired_state
+		        WHEN 'running'  THEN 'reviving'
+		        WHEN 'sleeping' THEN 'stopping'
+		        WHEN 'archived' THEN 'archiving'
+		        ELSE 'terminating' END,
+		    status = CASE desired_state
+		        WHEN 'running'  THEN 'reviving'
+		        WHEN 'sleeping' THEN 'stopping'
+		        WHEN 'archived' THEN 'archiving'
+		        ELSE 'terminating' END,
+		    reconcile_attempts  = 0,
+		    reconcile_after     = NOW(),
+		    reconcile_locked_by = NULL,
+		    reconcile_locked_at = NULL,
+		    error               = NULL,
+		    error_reason        = NULL,
+		    error_at            = NULL,
+		    updated_at          = NOW()
+		WHERE id = $1 AND lifecycle_state IN ('error', 'failed')`
+	res, err := r.db.ExecContext(ctx, q, id)
+	if err != nil {
+		return fmt.Errorf("Recover: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// MarkError flips a row into the recoverable error state with a reason.
+// Used by the health sweeper when the backend reports the VM gone for
+// a row the DB believes is running. desired_state is preserved.
+func (r *Repository) MarkError(ctx context.Context, id, reason string) error {
+	const q = `
+		UPDATE sandbox_instances
+		SET lifecycle_state = 'error',
+		    status          = 'error',
+		    error           = $2,
+		    error_reason    = $2,
+		    error_at        = NOW(),
+		    reconcile_locked_by = NULL,
+		    reconcile_locked_at = NULL,
+		    updated_at      = NOW()
+		WHERE id = $1 AND lifecycle_state = 'running'`
+	res, err := r.db.ExecContext(ctx, q, id, reason)
+	if err != nil {
+		return fmt.Errorf("MarkError: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
 	}
 	return nil
 }
@@ -533,16 +627,16 @@ func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) er
 		SET desired_state = $2::text,
 		    lifecycle_state = CASE
 		        WHEN $2::text = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
-		        WHEN $2::text = 'archived'   AND lifecycle_state = 'sleeping'          THEN 'archiving'
-		        WHEN $2::text = 'running'    AND lifecycle_state IN ('sleeping','archived') THEN 'reviving'
-		        WHEN $2::text = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'archived') THEN 'terminating'
+		        WHEN $2::text = 'archived'   AND lifecycle_state IN ('sleeping','stopped') THEN 'archiving'
+		        WHEN $2::text = 'running'    AND lifecycle_state IN ('sleeping','stopped','archived') THEN 'reviving'
+		        WHEN $2::text = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'stopped', 'archived', 'error', 'failed') THEN 'terminating'
 		        ELSE lifecycle_state
 		    END,
 		    status = CASE
 		        WHEN $2::text = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
-		        WHEN $2::text = 'archived'   AND lifecycle_state = 'sleeping'          THEN 'archiving'
-		        WHEN $2::text = 'running'    AND lifecycle_state IN ('sleeping','archived') THEN 'reviving'
-		        WHEN $2::text = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'archived') THEN 'terminating'
+		        WHEN $2::text = 'archived'   AND lifecycle_state IN ('sleeping','stopped') THEN 'archiving'
+		        WHEN $2::text = 'running'    AND lifecycle_state IN ('sleeping','stopped','archived') THEN 'reviving'
+		        WHEN $2::text = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'stopped', 'archived', 'error', 'failed') THEN 'terminating'
 		        ELSE status
 		    END,
 		    reconcile_after = NOW(),
@@ -662,5 +756,8 @@ const selectColumns = `
 	       COALESCE(auto_delete_after_days,  -1) AS auto_delete_after_days,
 	       archived_at,
 	       created_at, COALESCE(updated_at, created_at) AS updated_at,
-	       short_code
+	       short_code,
+	       workspace_snapshot_ref, workspace_archive_ref,
+	       error_reason, error_at,
+	       auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
 	FROM sandbox_instances`

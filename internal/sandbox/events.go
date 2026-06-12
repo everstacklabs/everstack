@@ -42,6 +42,8 @@ const (
 	EventSandboxStopped    EventType = "sandbox.stopped"
 	EventSandboxRevived    EventType = "sandbox.revived"
 	EventSandboxTerminated EventType = "sandbox.terminated"
+	EventSandboxArchived   EventType = "sandbox.archived"
+	EventSandboxError      EventType = "sandbox.error"
 
 	// SSH events
 	EventSSHReady   EventType = "ssh.ready"

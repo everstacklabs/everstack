@@ -638,7 +638,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
-	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler http.Handler
+	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
@@ -837,6 +837,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Restore a sandbox from archive (archived→running).
 	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/restore", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxRestoreHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	// Recover a sandbox from the error state (re-enter convergence
+	// toward its desired state; Daytona's recover()).
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/recover", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxRecoverHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			sandboxNotReady.ServeHTTP(w, r)
@@ -1525,6 +1534,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
 	agentsServer.SetProviderRefresher(gwServer)
 
+	// Sandbox ownership enforcement: reject (instead of audit-logging)
+	// cross-tenant sandbox RPCs. Default stays audit-only so production
+	// can observe would-reject logs before the env flip.
+	if sandboxOwnershipEnforceEnabled() {
+		agentsServer.SetSandboxOwnershipEnforce(true)
+		logger.Info("sandbox ownership: hard enforcement enabled")
+	}
+
 	// Initialize persistent agent memory store
 	if agentsDB != nil {
 		agentMemStore := agentmem.NewPostgresStore(agentsDB)
@@ -1736,7 +1753,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// until phase 3 cutover.
 		if reconcilerEnabled() && agentsDB != nil {
 			repo := sandboxlc.NewRepository(agentsDB)
-			rec := sandboxlc.NewReconciler(repo, sandboxMgr.Backend(), agentsDB)
+			// The reconciler drives the MANAGER's executor methods, not
+			// the raw backend: stop snapshots /trooper before destroy,
+			// revive restores it, archive moves it to object storage.
+			// Wiring the raw backend here (the original phase-1 shape)
+			// silently lost workspace data on every reconciler-driven
+			// stop/revive cycle.
+			rec := sandboxlc.NewReconciler(repo, sandboxMgr, agentsDB)
 			agentsServer.SetLifecycleRepo(repo)
 
 			// One-shot backfill: assign short_code to legacy rows that
@@ -1784,6 +1807,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// 'sleeping' on idle ones, and lets the reconciler converge.
 			// Decoupled so policy changes don't touch the state machine.
 			idle := sandboxlc.NewIdleChecker(agentsDB, repo)
+			// Persistent troopers and keep-warm sandboxes have idle
+			// policy the SQL pass can't express (active-session and
+			// trigger checks); the manager supplies those candidates.
+			idle.SpecialCandidates = sandboxMgr.IdleSleepCandidatesSpecial
 			go func() {
 				if err := idle.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 					logger.WithError(err).Error("sandbox_idle_checker: stopped with error")
@@ -1810,6 +1837,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			}()
 			log.Printf("[sandbox] archive checker enabled (interval=%s)", archiveChecker.Interval)
+
+			// HealthSweeper: detects VMs that died outside our control
+			// (guest crash, OOM, host loss) by probing running rows via
+			// backend Status. Confirmed-dead rows move to the recoverable
+			// 'error' state with error_reason='vm_not_found' instead of
+			// staying 'running' forever.
+			healthSweeper := sandboxlc.NewHealthSweeper(agentsDB, repo, sandboxMgr)
+			go func() {
+				if err := healthSweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+					logger.WithError(err).Error("sandbox_health_sweeper: stopped with error")
+				}
+			}()
+			log.Printf("[sandbox] health sweeper enabled (interval=%s)", healthSweeper.Interval)
 		}
 
 		// Wire trooper manager for trooper provisioning/lifecycle
@@ -1872,6 +1912,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
+		sandboxRecoverHandler = http.HandlerFunc(agentsServer.HandleRecoverSandbox)
 		imageBuildHandler = http.HandlerFunc(agentsServer.HandleBuildImage)
 		otlpGetHandler = http.HandlerFunc(agentsServer.HandleGetOTLPConfig)
 		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)
@@ -2996,6 +3037,11 @@ func envBoolValue(key string) (bool, bool) {
 func reconcilerEnabled() bool {
 	enabled, _ := envBoolValue("EVS_SANDBOX_RECONCILER_ENABLED")
 	return enabled
+}
+
+func sandboxOwnershipEnforceEnabled() bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv("EVS_SANDBOX_OWNERSHIP_ENFORCE")))
+	return v == "1" || v == "true" || v == "yes" || v == "on"
 }
 
 // postgresDSNForListener returns the connection string for the

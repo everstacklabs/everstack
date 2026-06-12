@@ -1,6 +1,18 @@
 package sandbox
 
-import "strings"
+import (
+	"os"
+	"strings"
+)
+
+// ReconcilerEnabled reports whether the async sandbox lifecycle
+// reconciler (internal/orchestrator/sandbox) is the lifecycle driver.
+// Mirrors cmd/serve's flag read so the manager can gate the legacy
+// reaper and delegate lifecycle mutations without importing cmd/serve.
+func ReconcilerEnabled() bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv("EVS_SANDBOX_RECONCILER_ENABLED")))
+	return v == "1" || v == "true" || v == "yes" || v == "on"
+}
 
 // DefaultImageBase is the GHCR image prefix for all sandbox images.
 // Used as the single source of truth for image references across the codebase.

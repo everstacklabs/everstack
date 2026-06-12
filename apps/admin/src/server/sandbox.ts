@@ -924,6 +924,24 @@ export async function terminateSandbox(
   >('TerminateSandbox', { tenantId, sandboxId })
 }
 
+// recoverSandbox re-enters convergence for a sandbox in the
+// recoverable error state (VM died, or convergence exhausted its
+// retries). The reconciler resumes toward the sandbox's desired state.
+export async function recoverSandbox(sandboxId: string): Promise<void> {
+  const baseUrl = getApiBaseUrl()
+  const res = await fetch(
+    `${baseUrl}/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/recover`,
+    {
+      method: 'POST',
+      credentials: 'include',
+    },
+  )
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`recover failed (${res.status}): ${text}`)
+  }
+}
+
 // ─── Lifecycle Webhooks ──────────────────────────────────────────────────────
 
 export interface LCWebhookEndpoint {

@@ -120,6 +120,49 @@ func (s *Server) HandleRestoreFromArchive(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// HandleRecoverSandbox re-enters convergence for a sandbox in the
+// recoverable 'error' state (Daytona's recover()): convergence resumes
+// toward the row's preserved desired_state with the attempt counter
+// reset. A sandbox whose VM died (error_reason=vm_not_found) and whose
+// desired_state is running is recreated and its workspace restored
+// from the stop-time snapshot.
+//
+// POST /v1/sandbox/instances/{sandbox_id}/recover
+func (s *Server) HandleRecoverSandbox(w http.ResponseWriter, r *http.Request) {
+	if s.lifecycleRepo == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "reconciler not enabled")
+		return
+	}
+	sandboxID := mux.Vars(r)["sandbox_id"]
+	if sandboxID == "" {
+		writeJSONError(w, http.StatusBadRequest, "sandbox_id is required")
+		return
+	}
+
+	ctx := r.Context()
+	if err := s.lifecycleRepo.Recover(ctx, sandboxID); err != nil {
+		if errors.Is(err, sandboxlc.ErrNotFound) {
+			writeJSONError(w, http.StatusConflict, "sandbox is not in a recoverable state")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "recover failed: "+err.Error())
+		return
+	}
+	row, err := s.lifecycleRepo.GetByID(ctx, sandboxID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"id":              row.ID,
+		"lifecycle_state": row.LifecycleState,
+		"status":          row.Status,
+		"desired_state":   row.DesiredState,
+		"message":         "Recover requested; reconciler will re-converge toward the desired state",
+	})
+}
+
 func mapLifecycleError(err error) error {
 	switch {
 	case errors.Is(err, sandboxcp.ErrLifecycleNotConfigured):

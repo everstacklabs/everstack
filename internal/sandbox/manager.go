@@ -31,7 +31,9 @@ type SandboxManager struct {
 	instancesBySandbox map[string]*Instance // sandboxID → Instance
 	mu                 sync.RWMutex
 	reaper             *Reaper
-	db                 *sqlx.DB // optional; when set, instances are persisted to the DB
+	lastUsedFlushStop  context.CancelFunc // stops the standalone last_used_at flusher
+	lastTouchWrite     sync.Map           // sandboxID -> time.Time of last write-through
+	db                 *sqlx.DB           // optional; when set, instances are persisted to the DB
 	retentionResolver  RetentionResolver
 	maxPortsPerSandbox int // max exposed ports per sandbox; 0 = unlimited
 	lazyGitClone       bool
@@ -121,7 +123,20 @@ func NewManager(backend Backend, config GlobalSandboxConfig) *SandboxManager {
 
 	m.restoreInstances()
 
-	m.reaper = NewReaper(m, 60*time.Second)
+	// The legacy reaper and the desired-state reconciler are mutually
+	// exclusive lifecycle drivers. Running both raced: the reaper's
+	// stuck-state pass force-failed rows the reconciler was still
+	// converging, and its stop pass wrote 'stopped' while the
+	// reconciler wrote 'sleeping'.
+	if !ReconcilerEnabled() {
+		m.reaper = NewReaper(m, 60*time.Second)
+	} else {
+		logger.Info("sandbox_manager: legacy reaper disabled; reconciler owns the lifecycle")
+	}
+	// The last_used_at flusher used to live inside the reaper sweep,
+	// which silently broke idle detection when the reaper was disabled.
+	// It runs unconditionally now.
+	m.startLastUsedFlusher()
 	m.startEventWriter()
 
 	logger.WithFields(
@@ -2044,6 +2059,9 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 	if m.reaper != nil {
 		m.reaper.Stop()
 	}
+	if m.lastUsedFlushStop != nil {
+		m.lastUsedFlushStop()
+	}
 
 	var lastErr error
 	stopped := 0
@@ -2087,12 +2105,58 @@ func (m *SandboxManager) touchLastUsed(sessionID string) {
 
 // TouchActivity records user or agent activity for a sandbox session. Passive
 // observation paths such as stats, logs, and overview polling should not call it.
+//
+// Besides the in-memory timestamp (flushed in batch every 30s), a
+// rate-limited write-through pushes last_used_at straight to the DB so
+// idle detection stays correct when the touch lands on a pod that is
+// not the IdleChecker leader, or right before a pod restart drops the
+// in-memory map.
 func (m *SandboxManager) TouchActivity(sessionID, reason string) {
+	var sandboxID string
 	m.mu.Lock()
 	if inst, ok := m.instances[sessionID]; ok {
 		inst.LastUsedAt = time.Now()
+		sandboxID = inst.ID
 	}
 	m.mu.Unlock()
+	m.writeThroughLastUsed(sandboxID)
+}
+
+// TouchActivityBySandboxID is the sandbox-id variant for activity
+// sources that do not carry a session id (the preview proxy).
+func (m *SandboxManager) TouchActivityBySandboxID(sandboxID, reason string) {
+	m.mu.Lock()
+	if inst, ok := m.instancesBySandbox[sandboxID]; ok {
+		inst.LastUsedAt = time.Now()
+	}
+	m.mu.Unlock()
+	m.writeThroughLastUsed(sandboxID)
+}
+
+// writeThroughLastUsed pushes last_used_at to the DB at most once per
+// 15s per sandbox (in-memory limiter first, WHERE clause as the
+// cross-pod backstop). Asynchronous and best-effort: the batch flusher
+// still runs every 30s.
+func (m *SandboxManager) writeThroughLastUsed(sandboxID string) {
+	if m.db == nil || sandboxID == "" {
+		return
+	}
+	if v, ok := m.lastTouchWrite.Load(sandboxID); ok {
+		if t, ok := v.(time.Time); ok && time.Since(t) < 15*time.Second {
+			return
+		}
+	}
+	m.lastTouchWrite.Store(sandboxID, time.Now())
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = m.db.ExecContext(ctx, `
+			UPDATE sandbox_instances
+			SET last_used_at = NOW()
+			WHERE id = $1
+			  AND lifecycle_state = 'running'
+			  AND (last_used_at IS NULL OR last_used_at < NOW() - interval '15 seconds')`, sandboxID)
+	}()
 }
 
 // networkConfigChanged returns true when the requested sandbox config has a
@@ -2178,9 +2242,32 @@ func (m *SandboxManager) clampRetention(secs int) int {
 	return secs
 }
 
+// startLastUsedFlusher runs flushLastUsedTimestamps on a fixed 30s
+// cadence, independent of the legacy reaper. The flush used to be a
+// side effect of the reaper sweep, so disabling the reaper (reconciler
+// mode) would have starved the IdleChecker of fresh last_used_at data
+// and idle-stopped active sandboxes.
+func (m *SandboxManager) startLastUsedFlusher() {
+	ctx, cancel := context.WithCancel(context.Background())
+	m.lastUsedFlushStop = cancel
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m.flushLastUsedTimestamps()
+			}
+		}
+	}()
+}
+
 // flushLastUsedTimestamps batch-updates last_used_at in the database for all
-// active instances. Called periodically by the reaper (every 60s) so individual
-// operations never hit the DB for timestamp updates.
+// active instances. Called periodically by the flusher (every 30s, plus the
+// legacy reaper sweep when that is enabled) so individual operations never
+// hit the DB for timestamp updates.
 func (m *SandboxManager) flushLastUsedTimestamps() {
 	if m.db == nil {
 		return
@@ -3219,6 +3306,59 @@ func (m *SandboxManager) AggregateStats(ctx context.Context) *ContainerStats {
 //
 // Keep-warm sandboxes (KeepWarm=true) use DefaultKeepWarmIdleSecs as their
 // idle timeout and are skipped entirely when they still have active triggers.
+// IdleSleepCandidatesSpecial returns sandbox IDs for the rows the
+// reconciler IdleChecker's SQL pass intentionally excludes: persistent
+// troopers (tier-resolved idle window, never while a turn is active)
+// and keep-warm sandboxes (longer window, skipped while triggers
+// exist). The IdleChecker calls this hook each tick and writes
+// desired_state='sleeping' for the returned IDs; SetDesiredState only
+// advances running rows, so a stale candidate is a harmless no-op.
+func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	now := time.Now()
+	var out []string
+	for _, inst := range m.instances {
+		if inst.LifecycleState != "" && inst.LifecycleState != LifecycleRunning {
+			continue
+		}
+		if inst.Status != StatusRunning {
+			continue
+		}
+		switch {
+		case inst.Persistent:
+			if m.hasActiveTrooperSession(inst.AgentID) {
+				continue
+			}
+			tier := "free"
+			if m.trooperLimitResolver != nil {
+				tier = m.trooperLimitResolver.ResolvePlanTier(inst.Config.TenantID)
+			}
+			idleTimeout := ResolveTrooperIdleTimeout(tier)
+			if idleTimeout == 0 {
+				continue
+			}
+			if !inst.LastUsedAt.IsZero() && now.After(inst.LastUsedAt.Add(idleTimeout)) {
+				out = append(out, inst.ID)
+			}
+		case inst.KeepWarm:
+			keepWarmSecs := m.globalConfig.DefaultKeepWarmIdleSecs
+			if keepWarmSecs <= 0 {
+				keepWarmSecs = 300
+			}
+			if !inst.LastUsedAt.IsZero() && now.Before(inst.LastUsedAt.Add(time.Duration(keepWarmSecs)*time.Second)) {
+				continue
+			}
+			if m.hasActiveTriggers(inst.ID) {
+				continue
+			}
+			out = append(out, inst.ID)
+		}
+	}
+	return out
+}
+
 func (m *SandboxManager) GetExpiredInstances() []string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

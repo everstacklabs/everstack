@@ -33,11 +33,90 @@ const (
 	LifecycleFailed           = "failed"
 )
 
+// delegateLifecycleToReconciler reports whether user-facing lifecycle
+// mutations should write desired_state and let the reconciler converge,
+// instead of running the legacy synchronous claim cascade below. Under
+// the reconciler every caller of StopSandbox/ReviveSandbox/
+// TerminateSandbox (CLI server, trooper wake, agent reprovision) is
+// transparently routed through desired-state, so there is exactly one
+// lifecycle writer in the system.
+func (m *SandboxManager) delegateLifecycleToReconciler() bool {
+	return ReconcilerEnabled() && m.db != nil
+}
+
+// setDesiredStateSQL writes desired_state and atomically advances
+// lifecycle_state from a quiescent state to the matching transitional
+// one. MUST stay in lockstep with the reconciler repository's
+// SetDesiredState (internal/orchestrator/sandbox/repository.go); the
+// SQL is duplicated here because importing the orchestrator package
+// from the manager would create an import cycle.
+func (m *SandboxManager) setDesiredStateSQL(ctx context.Context, sandboxID, desired string) error {
+	res, err := m.db.ExecContext(ctx, `
+		UPDATE sandbox_instances
+		SET desired_state = $2::text,
+		    lifecycle_state = CASE
+		        WHEN $2::text = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
+		        WHEN $2::text = 'archived'   AND lifecycle_state IN ('sleeping','stopped') THEN 'archiving'
+		        WHEN $2::text = 'running'    AND lifecycle_state IN ('sleeping','stopped','archived') THEN 'reviving'
+		        WHEN $2::text = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'stopped', 'archived', 'error', 'failed') THEN 'terminating'
+		        ELSE lifecycle_state
+		    END,
+		    status = CASE
+		        WHEN $2::text = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
+		        WHEN $2::text = 'archived'   AND lifecycle_state IN ('sleeping','stopped') THEN 'archiving'
+		        WHEN $2::text = 'running'    AND lifecycle_state IN ('sleeping','stopped','archived') THEN 'reviving'
+		        WHEN $2::text = 'terminated' AND lifecycle_state IN ('running', 'sleeping', 'stopped', 'archived', 'error', 'failed') THEN 'terminating'
+		        ELSE status
+		    END,
+		    reconcile_after = NOW(),
+		    updated_at = NOW()
+		WHERE id = $1`, sandboxID, desired)
+	if err != nil {
+		return fmt.Errorf("set desired state: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: sandbox not found", ErrLifecycleTransitionRejected)
+	}
+	return nil
+}
+
+// waitForLifecycleState polls the DB until the sandbox reaches the
+// wanted lifecycle_state or the timeout elapses. Used by callers that
+// need a converged sandbox before proceeding (trooper wake).
+func (m *SandboxManager) waitForLifecycleState(ctx context.Context, sandboxID, want string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		var state string
+		if err := m.db.QueryRowxContext(ctx,
+			`SELECT COALESCE(lifecycle_state, '') FROM sandbox_instances WHERE id = $1`,
+			sandboxID).Scan(&state); err == nil {
+			switch state {
+			case want:
+				return nil
+			case LifecycleFailed, "error":
+				return fmt.Errorf("sandbox entered %s while waiting for %s", state, want)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("timed out waiting for sandbox %s to reach %s", sandboxID, want)
+}
+
 // StopSandbox stops a running sandbox: snapshots /trooper, destroys the container,
 // but preserves the host-side data dir (repo clone + snapshot) for revival.
+//
+// Reconciler mode: writes desired_state='sleeping' and returns; the
+// reconciler executes the stop (snapshot + destroy) asynchronously.
 func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) error {
 	if m.db == nil {
 		return fmt.Errorf("lifecycle operations require a database connection")
+	}
+	if m.delegateLifecycleToReconciler() {
+		return m.setDesiredStateSQL(ctx, sandboxID, "sleeping")
 	}
 
 	// Phase 1: Claim (running → stopping). Some older/self-healed rows may have
@@ -276,9 +355,26 @@ finalize:
 }
 
 // ReviveSandbox restores a stopped sandbox from its trooper snapshot.
+//
+// Reconciler mode: writes desired_state='running', waits for the
+// reconciler to converge the row to running (callers exec into the
+// sandbox immediately after), and returns the live instance.
 func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*Instance, error) {
 	if m.db == nil {
 		return nil, fmt.Errorf("lifecycle operations require a database connection")
+	}
+	if m.delegateLifecycleToReconciler() {
+		if err := m.setDesiredStateSQL(ctx, sandboxID, "running"); err != nil {
+			return nil, err
+		}
+		if err := m.waitForLifecycleState(ctx, sandboxID, LifecycleRunning, 90*time.Second); err != nil {
+			return nil, err
+		}
+		inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
+		if err != nil {
+			return nil, err
+		}
+		return inst, nil
 	}
 
 	// Phase 1: Claim (stopped → reviving, also check revivable_until).
@@ -450,9 +546,23 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 }
 
 // TerminateSandbox permanently destroys a sandbox and all its data.
+//
+// Reconciler mode: writes desired_state='terminated' and returns; the
+// reconciler executes the destroy + data cleanup asynchronously.
+// Idempotent like the legacy path: terminating an already-terminated
+// sandbox is a no-op success.
 func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string) error {
 	if m.db == nil {
 		return fmt.Errorf("lifecycle operations require a database connection")
+	}
+	if m.delegateLifecycleToReconciler() {
+		err := m.setDesiredStateSQL(ctx, sandboxID, "terminated")
+		if errors.Is(err, ErrLifecycleTransitionRejected) {
+			// Row missing entirely: fall through to the legacy best-effort
+			// cleanup so terminate stays usable for orphaned runtimes.
+			return m.terminateWithoutLifecycleRow(ctx, sandboxID)
+		}
+		return err
 	}
 
 	// Phase 1: Claim (running/stopped/failed → terminating)
