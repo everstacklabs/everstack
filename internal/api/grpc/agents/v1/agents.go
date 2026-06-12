@@ -4497,7 +4497,13 @@ func sandboxStatusFromString(s string) agentspb.SandboxStatus {
 		return agentspb.SandboxStatus_SANDBOX_STATUS_RUNNING
 	case "stopped", "sleeping", "archiving", "archived", "terminating", "terminated", "deleting", "deleted":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_STOPPED
-	case "failed":
+	// 'error' is the recoverable failure state the reconciler writes to
+	// the status column on terminal convergence failure / VM death. It
+	// MUST map to a non-zero enum: SANDBOX_STATUS_UNSPECIFIED (0) is
+	// omitted by proto-JSON, which surfaced as status===undefined on the
+	// client and crashed the instances list
+	// (normalizeStatus(undefined).startsWith).
+	case "failed", "error":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_FAILED
 	}
 	return agentspb.SandboxStatus_SANDBOX_STATUS_UNSPECIFIED
@@ -5667,7 +5673,8 @@ func stringToSandboxStatus(s string) agentspb.SandboxStatus {
 		return agentspb.SandboxStatus_SANDBOX_STATUS_RUNNING
 	case "stopped":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_STOPPED
-	case "failed":
+	// See sandboxStatusFromString: 'error' must not map to the zero enum.
+	case "failed", "error":
 		return agentspb.SandboxStatus_SANDBOX_STATUS_FAILED
 	default:
 		return agentspb.SandboxStatus_SANDBOX_STATUS_UNSPECIFIED

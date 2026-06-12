@@ -296,7 +296,13 @@ export async function getSandboxOverview(
 }
 
 // Normalize proto enum status (e.g., "SANDBOX_STATUS_RUNNING") to lowercase (e.g., "running")
-function normalizeStatus(status: string): string {
+//
+// Defensive against undefined: proto-JSON omits a zero-valued enum, so
+// a sandbox whose status maps to SANDBOX_STATUS_UNSPECIFIED arrives with
+// status === undefined. Without this guard the whole instances list
+// threw "Cannot read properties of undefined (reading 'startsWith')".
+function normalizeStatus(status: string | undefined): string {
+  if (!status) return 'unknown'
   if (status.startsWith('SANDBOX_STATUS_')) {
     return status.replace('SANDBOX_STATUS_', '').toLowerCase()
   }
