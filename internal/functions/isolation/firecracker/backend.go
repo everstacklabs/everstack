@@ -209,10 +209,10 @@ func (b *Backend) executeInVM(ctx context.Context, vm *sandboxfirecracker.MicroV
 		workDir = path.Join(b.config.GuestWorkDir, safeID(uuid.NewString()))
 	}
 
-	if _, err := vm.Vsock.Exec(ctx, sandboxfirecracker.ExecCommand{
-		ID:      "mkdir",
-		Command: []string{"mkdir", "-p", workDir},
-		Timeout: 5000,
+	if _, err := vm.ToolboxExec(ctx, sandboxfirecracker.ExecCommand{
+		ID:        "mkdir",
+		Command:   []string{"mkdir", "-p", workDir},
+		TimeoutMS: 5000,
 	}); err != nil {
 		return &isolation.ExecutionResult{
 			Success:    false,
@@ -226,10 +226,10 @@ func (b *Backend) executeInVM(ctx context.Context, vm *sandboxfirecracker.MicroV
 		defer func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_, _ = vm.Vsock.Exec(cleanupCtx, sandboxfirecracker.ExecCommand{
-				ID:      "cleanup",
-				Command: []string{"rm", "-rf", workDir},
-				Timeout: 5000,
+			_, _ = vm.ToolboxExec(cleanupCtx, sandboxfirecracker.ExecCommand{
+				ID:        "cleanup",
+				Command:   []string{"rm", "-rf", workDir},
+				TimeoutMS: 5000,
 			})
 		}()
 	}
@@ -245,7 +245,7 @@ func (b *Backend) executeInVM(ctx context.Context, vm *sandboxfirecracker.MicroV
 	}
 
 	codePath := path.Join(workDir, runtimeCfg.CodeFilename)
-	if err := vm.Vsock.WriteFile(ctx, codePath, []byte(req.Code)); err != nil {
+	if err := vm.ToolboxWriteFile(ctx, codePath, []byte(req.Code)); err != nil {
 		return &isolation.ExecutionResult{
 			Success:    false,
 			Error:      fmt.Sprintf("failed to write code file: %v", err),
@@ -267,7 +267,7 @@ func (b *Backend) executeInVM(ctx context.Context, vm *sandboxfirecracker.MicroV
 
 	wrapperPath := path.Join(workDir, runtimeCfg.WrapperFilename)
 	wrapper := runtimeCfg.WrapperSource
-	if err := vm.Vsock.WriteFile(ctx, wrapperPath, []byte(wrapper)); err != nil {
+	if err := vm.ToolboxWriteFile(ctx, wrapperPath, []byte(wrapper)); err != nil {
 		return &isolation.ExecutionResult{
 			Success:    false,
 			Error:      fmt.Sprintf("failed to write runtime wrapper: %v", err),
@@ -278,12 +278,12 @@ func (b *Backend) executeInVM(ctx context.Context, vm *sandboxfirecracker.MicroV
 
 	argsJSON, _ := json.Marshal(req.Arguments)
 	cmd, env := runtimeCfg.BuildCommand(codePath, wrapperPath, string(argsJSON), req)
-	execResult, err := vm.Vsock.Exec(ctx, sandboxfirecracker.ExecCommand{
-		ID:      "run",
-		Command: cmd,
-		WorkDir: workDir,
-		Env:     env,
-		Timeout: req.TimeoutMS,
+	execResult, err := vm.ToolboxExec(ctx, sandboxfirecracker.ExecCommand{
+		ID:        "run",
+		Command:   cmd,
+		WorkDir:   workDir,
+		Env:       env,
+		TimeoutMS: req.TimeoutMS,
 	})
 	if err != nil {
 		return &isolation.ExecutionResult{
@@ -303,15 +303,15 @@ func (b *Backend) installPackages(ctx context.Context, vm *sandboxfirecracker.Mi
 	switch req.Runtime {
 	case isolation.RuntimeNodeJS20:
 		pkgJSON := `{"name":"function","type":"module"}`
-		if err := vm.Vsock.WriteFile(ctx, path.Join(workDir, "package.json"), []byte(pkgJSON)); err != nil {
+		if err := vm.ToolboxWriteFile(ctx, path.Join(workDir, "package.json"), []byte(pkgJSON)); err != nil {
 			return fmt.Errorf("failed to write package.json: %w", err)
 		}
 		cmd := append([]string{"npm", "install", "--prefix", workDir}, req.Packages...)
-		res, err := vm.Vsock.Exec(ctx, sandboxfirecracker.ExecCommand{
-			ID:      "npm-install",
-			Command: cmd,
-			WorkDir: workDir,
-			Timeout: installTimeoutMs(req.TimeoutMS),
+		res, err := vm.ToolboxExec(ctx, sandboxfirecracker.ExecCommand{
+			ID:        "npm-install",
+			Command:   cmd,
+			WorkDir:   workDir,
+			TimeoutMS: installTimeoutMs(req.TimeoutMS),
 		})
 		if err != nil {
 			return fmt.Errorf("npm install failed: %w", err)
@@ -322,11 +322,11 @@ func (b *Backend) installPackages(ctx context.Context, vm *sandboxfirecracker.Mi
 	case isolation.RuntimePython3:
 		cmd := []string{"python3", "-m", "pip", "install", "--target", workDir}
 		cmd = append(cmd, req.Packages...)
-		res, err := vm.Vsock.Exec(ctx, sandboxfirecracker.ExecCommand{
-			ID:      "pip-install",
-			Command: cmd,
-			WorkDir: workDir,
-			Timeout: installTimeoutMs(req.TimeoutMS),
+		res, err := vm.ToolboxExec(ctx, sandboxfirecracker.ExecCommand{
+			ID:        "pip-install",
+			Command:   cmd,
+			WorkDir:   workDir,
+			TimeoutMS: installTimeoutMs(req.TimeoutMS),
 		})
 		if err != nil {
 			return fmt.Errorf("pip install failed: %w", err)

@@ -175,6 +175,22 @@ func New(cfg Config) (*FCAgentBackend, error) {
 // Name returns the backend identifier.
 func (b *FCAgentBackend) Name() string { return "firecracker-agent" }
 
+func (b *FCAgentBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
+	return sandbox.RunnerCapabilities{
+		Target:    b.Name(),
+		Placement: sandbox.RunnerPlacementRemoteAgent,
+		Health:    sandbox.RunnerHealthRemoteAgent,
+		Features: sandbox.RunnerFeatures{
+			WorkspaceSnapshot: true,
+			PortExposure:      true,
+			PersistentShell:   true,
+			SSH:               true,
+			Volumes:           true,
+			ComputerUse:       true,
+		},
+	}
+}
+
 var _ sandbox.PortExposer = (*FCAgentBackend)(nil)
 var _ sandbox.BackendTargeter = (*FCAgentBackend)(nil)
 

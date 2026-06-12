@@ -36,10 +36,18 @@ export type TurnStatus = "pending" | "running" | "completed" | "failed";
 
 export type TaskPermission = "ask" | "always" | "deny";
 
-export type SandboxStatusLiteral =
-  | "pending"
+export type SandboxStatusLiteral = "pending" | "running" | "stopped" | "failed";
+
+export type SandboxLifecycleState =
+  | "creating"
   | "running"
+  | "stopping"
   | "stopped"
+  | "archiving"
+  | "archived"
+  | "restoring"
+  | "deleting"
+  | "deleted"
   | "failed";
 
 // ---------------------------------------------------------------------------
@@ -410,7 +418,7 @@ export interface SandboxInstance {
   git_repo_url: string;
   git_branch: string;
   git_commit_sha: string;
-  lifecycle_state: string;
+  lifecycle_state: SandboxLifecycleState;
   ssh_enabled: boolean;
   persistent: boolean;
   agent_id: string;

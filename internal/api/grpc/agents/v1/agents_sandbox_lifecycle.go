@@ -13,6 +13,7 @@ import (
 
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
@@ -28,28 +29,13 @@ func (s *Server) StopSandbox(ctx context.Context, req *connect.Request[agentspb.
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
-	if s.LifecycleRepoEnabled() {
-		if err := s.lifecycleRepo.SetDesiredState(ctx, sandboxID, sandboxlc.DesireSleeping); err != nil {
-			if errors.Is(err, sandboxlc.ErrNotFound) {
-				return nil, connect.NewError(connect.CodeNotFound, err)
-			}
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-		return connect.NewResponse(&agentspb.StopSandboxResponse{
-			Success: true,
-			Message: "Sandbox stop requested (reconciler will converge)",
-		}), nil
-	}
-
-	if s.sandboxMgr == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
-	}
-	if err := s.sandboxMgr.StopSandbox(ctx, sandboxID); err != nil {
+	result, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Stop(ctx, sandboxID)
+	if err != nil {
 		return nil, mapLifecycleError(err)
 	}
 	return connect.NewResponse(&agentspb.StopSandboxResponse{
-		Success: true,
-		Message: "Sandbox stopped",
+		Success: result.Success,
+		Message: result.Message,
 	}), nil
 }
 
@@ -64,53 +50,12 @@ func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentsp
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
-	if s.LifecycleRepoEnabled() {
-		if err := s.lifecycleRepo.SetDesiredState(ctx, sandboxID, sandboxlc.DesireRunning); err != nil {
-			if errors.Is(err, sandboxlc.ErrNotFound) {
-				return nil, connect.NewError(connect.CodeNotFound, err)
-			}
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-		// Read back the row so the response carries the latest state.
-		row, err := s.lifecycleRepo.GetByID(ctx, sandboxID)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-		return connect.NewResponse(&agentspb.ReviveSandboxResponse{
-			Instance: &agentspb.SandboxInstance{
-				Id:             row.ID,
-				Backend:        publicBackendLabel(row.Backend),
-				ContainerId:    row.ContainerID.String,
-				Image:          row.Image,
-				Status:         agentspb.SandboxStatus_SANDBOX_STATUS_PENDING,
-				CreatedAt:      timestamppb.New(row.CreatedAt),
-				Name:           row.Name,
-				LifecycleState: row.LifecycleState,
-			},
-		}), nil
-	}
-
-	if s.sandboxMgr == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
-	}
-	inst, err := s.sandboxMgr.ReviveSandbox(ctx, sandboxID)
+	result, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Revive(ctx, sandboxID)
 	if err != nil {
 		return nil, mapLifecycleError(err)
 	}
-	pbInst := &agentspb.SandboxInstance{
-		Id:             inst.ID,
-		Backend:        publicBackendLabel(inst.Backend),
-		ContainerId:    inst.ContainerID,
-		Image:          inst.Config.Image,
-		Status:         agentspb.SandboxStatus_SANDBOX_STATUS_RUNNING,
-		CreatedAt:      timestamppb.New(inst.CreatedAt),
-		ExpiresAt:      timestamppb.New(inst.ExpiresAt),
-		Name:           inst.Name,
-		LifecycleState: inst.LifecycleState,
-		AgentHealthy:   inst.AgentHealthy,
-	}
 	return connect.NewResponse(&agentspb.ReviveSandboxResponse{
-		Instance: pbInst,
+		Instance: lifecycleInstanceToProto(result.Instance),
 	}), nil
 }
 
@@ -126,28 +71,13 @@ func (s *Server) TerminateSandbox(ctx context.Context, req *connect.Request[agen
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
 
-	if s.LifecycleRepoEnabled() {
-		if err := s.lifecycleRepo.SetDesiredState(ctx, sandboxID, sandboxlc.DesireTerminated); err != nil {
-			if errors.Is(err, sandboxlc.ErrNotFound) {
-				return nil, connect.NewError(connect.CodeNotFound, err)
-			}
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-		return connect.NewResponse(&agentspb.TerminateSandboxResponse{
-			Success: true,
-			Message: "Sandbox terminate requested (reconciler will converge)",
-		}), nil
-	}
-
-	if s.sandboxMgr == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
-	}
-	if err := s.sandboxMgr.TerminateSandbox(ctx, sandboxID); err != nil {
+	result, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Terminate(ctx, sandboxID)
+	if err != nil {
 		return nil, mapLifecycleError(err)
 	}
 	return connect.NewResponse(&agentspb.TerminateSandboxResponse{
-		Success: true,
-		Message: "Sandbox terminated",
+		Success: result.Success,
+		Message: result.Message,
 	}), nil
 }
 
@@ -184,9 +114,9 @@ func (s *Server) HandleRestoreFromArchive(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"id":              row.ID,
-		"lifecycle_state": row.LifecycleState,
+		"lifecycle_state": sandbox.PublicLifecycleState(row.LifecycleState, sandbox.Status(row.Status)),
 		"status":          row.Status,
-		"message":         "Restore requested; reconciler will converge archived→reviving→running",
+		"message":         "Restore requested; reconciler will converge archived to restoring to running",
 	})
 }
 
@@ -276,6 +206,10 @@ func (s *Server) HandleRecoverSandbox(w http.ResponseWriter, r *http.Request) {
 
 func mapLifecycleError(err error) error {
 	switch {
+	case errors.Is(err, sandboxcp.ErrLifecycleNotConfigured):
+		return connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
+	case errors.Is(err, sandboxlc.ErrNotFound):
+		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, sandbox.ErrLifecycleTransitionRejected):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, sandbox.ErrUnsupportedBackend):
@@ -285,4 +219,25 @@ func mapLifecycleError(err error) error {
 	default:
 		return connect.NewError(connect.CodeInternal, err)
 	}
+}
+
+func lifecycleInstanceToProto(inst *sandboxcp.LifecycleInstance) *agentspb.SandboxInstance {
+	if inst == nil {
+		return nil
+	}
+	pb := &agentspb.SandboxInstance{
+		Id:             inst.ID,
+		Backend:        publicBackendLabel(inst.Backend),
+		ContainerId:    inst.ContainerID,
+		Image:          inst.Image,
+		Status:         sandboxStatusFromString(inst.Status),
+		CreatedAt:      timestamppb.New(inst.CreatedAt),
+		Name:           inst.Name,
+		LifecycleState: sandbox.PublicLifecycleState(inst.LifecycleState, sandbox.Status(inst.Status)),
+		AgentHealthy:   inst.AgentHealthy,
+	}
+	if !inst.ExpiresAt.IsZero() {
+		pb.ExpiresAt = timestamppb.New(inst.ExpiresAt)
+	}
+	return pb
 }

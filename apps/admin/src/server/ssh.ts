@@ -39,6 +39,25 @@ export interface SSHInfo {
     shortCode?: string
 }
 
+export interface SandboxSSHToken {
+    id: string
+    sandboxId: string
+    tenantId: string
+    tokenPrefix: string
+    createdBy: string
+    createdAt?: string
+    expiresAt?: string
+    revokedAt?: string
+    lastUsedAt?: string
+    lastUsedIp?: string
+}
+
+export interface CreateSandboxSSHTokenResponse {
+    token: SandboxSSHToken
+    rawToken: string
+    connectionString: string
+}
+
 // ─── Key Management ─────────────────────────────────────────────────
 
 export async function addSSHKey(name: string, publicKey: string): Promise<{ key: SSHKey }> {
@@ -125,6 +144,53 @@ export async function getSandboxSSHInfo(sandboxId: string): Promise<SSHInfo> {
     if (!res.ok) {
         const body = await res.json().catch(() => ({}))
         throw new Error(body.message || `Failed to get SSH info: ${res.status}`)
+    }
+    return res.json()
+}
+
+// ─── Temporary SSH Tokens ────────────────────────────────────────────
+
+export async function createSandboxSSHToken(
+    sandboxId: string,
+    expiresInMinutes: number,
+): Promise<CreateSandboxSSHTokenResponse> {
+    const res = await fetch(`${rpcBase}/CreateSandboxSSHToken`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ sandboxId, expiresInMinutes }),
+    })
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.message || `Failed to create SSH token: ${res.status}`)
+    }
+    return res.json()
+}
+
+export async function listSandboxSSHTokens(sandboxId: string): Promise<{ tokens: SandboxSSHToken[] }> {
+    const res = await fetch(`${rpcBase}/ListSandboxSSHTokens`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ sandboxId }),
+    })
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.message || `Failed to list SSH tokens: ${res.status}`)
+    }
+    return res.json()
+}
+
+export async function revokeSandboxSSHToken(sandboxId: string, tokenId: string): Promise<{ success: boolean }> {
+    const res = await fetch(`${rpcBase}/RevokeSandboxSSHToken`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ sandboxId, tokenId }),
+    })
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.message || `Failed to revoke SSH token: ${res.status}`)
     }
     return res.json()
 }

@@ -44,13 +44,13 @@ type McpGatewayFeaturesConfig struct {
 // the validator package doesn't pull in handlers/gateway/compact and
 // we keep the import graph one-way.
 type CompactFeaturesConfig struct {
-	Enabled              bool     `mapstructure:"enabled"`
-	MaxContextTokens     int      `mapstructure:"max_context_tokens"`
-	BackgroundThreshold  float64  `mapstructure:"background_threshold"`
-	AggressiveThreshold  float64  `mapstructure:"aggressive_threshold"`
-	EmergencyThreshold   float64  `mapstructure:"emergency_threshold"`
-	SummarizationModel   string   `mapstructure:"summarization_model"`
-	EnabledForProviders  []string `mapstructure:"enabled_for_providers"`
+	Enabled             bool     `mapstructure:"enabled"`
+	MaxContextTokens    int      `mapstructure:"max_context_tokens"`
+	BackgroundThreshold float64  `mapstructure:"background_threshold"`
+	AggressiveThreshold float64  `mapstructure:"aggressive_threshold"`
+	EmergencyThreshold  float64  `mapstructure:"emergency_threshold"`
+	SummarizationModel  string   `mapstructure:"summarization_model"`
+	EnabledForProviders []string `mapstructure:"enabled_for_providers"`
 }
 
 // EdgeFeaturesConfig configures edge-distributed feature flags via Cloudflare KV
@@ -524,10 +524,11 @@ type SandboxSSHConfig struct {
 
 // SandboxPortExposureConfig configures subdomain-based port exposure for sandboxes.
 type SandboxPortExposureConfig struct {
-	Enabled            bool   `mapstructure:"enabled"`
-	BaseDomain         string `mapstructure:"base_domain"`           // e.g., "evs.run"
-	ListenAddr         string `mapstructure:"listen_addr"`           // e.g., ":8443"
-	MaxPortsPerSandbox int    `mapstructure:"max_ports_per_sandbox"` // default: 5
+	Enabled             bool   `mapstructure:"enabled"`
+	BaseDomain          string `mapstructure:"base_domain"`           // e.g., "evs.run"
+	ListenAddr          string `mapstructure:"listen_addr"`           // e.g., ":8443"
+	MaxPortsPerSandbox  int    `mapstructure:"max_ports_per_sandbox"` // default: 5
+	RequirePreviewToken bool   `mapstructure:"require_preview_token"` // require signed preview token for subdomain access
 
 	// TLS configuration for the port exposure proxy
 	TLS SandboxPortExposureTLS `mapstructure:"tls"`

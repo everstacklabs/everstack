@@ -7,19 +7,20 @@ import (
 
 	"github.com/gorilla/mux"
 
+	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 )
 
 // HandleListSnapshots serves GET /v1/snapshots.
 func (s *Server) HandleListSnapshots(w http.ResponseWriter, r *http.Request) {
-	if s.snapshotRepo == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "snapshots not configured")
+	scope, err := s.resolveSandboxTenantInstanceScope(r.Context(), r.URL.Query().Get("tenant_id"))
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
-	tenantID, _ := s.resolveTenantID(r.Context(), r.URL.Query().Get("tenant_id"))
-	snaps, err := s.snapshotRepo.ListByTenant(r.Context(), tenantID)
+	snaps, err := sandboxcp.NewSnapshotService(s.snapshotRepo).ListSnapshots(r.Context(), scope)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeSnapshotError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -32,10 +33,6 @@ func (s *Server) HandleListSnapshots(w http.ResponseWriter, r *http.Request) {
 // HandleCreateSnapshot serves POST /v1/snapshots.
 // Body: { "name": string, "image"?: string, "from_sandbox_id"?: string, "tenant_id"?: string }
 func (s *Server) HandleCreateSnapshot(w http.ResponseWriter, r *http.Request) {
-	if s.snapshotRepo == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "snapshots not configured")
-		return
-	}
 	var body struct {
 		Name          string `json:"name"`
 		Image         string `json:"image"`
@@ -46,28 +43,19 @@ func (s *Server) HandleCreateSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	tenantID, _ := s.resolveTenantID(r.Context(), body.TenantID)
-	if body.Name == "" {
-		writeJSONError(w, http.StatusBadRequest, "name is required")
+	scope, err := s.resolveSandboxTenantInstanceScope(r.Context(), body.TenantID)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
-	if body.Image == "" && body.FromSandboxID == "" {
-		writeJSONError(w, http.StatusBadRequest, "image or from_sandbox_id is required")
-		return
-	}
-
-	snap, err := s.snapshotRepo.Create(r.Context(), snapshots.CreateParams{
-		TenantID:      tenantID,
+	snap, err := sandboxcp.NewSnapshotService(s.snapshotRepo).CreateSnapshot(r.Context(), sandboxcp.CreateSnapshotRequest{
+		Scope:         scope,
 		Name:          body.Name,
 		Image:         body.Image,
 		FromSandboxID: body.FromSandboxID,
 	})
 	if err != nil {
-		if errors.Is(err, snapshots.ErrDuplicateName) {
-			writeJSONError(w, http.StatusConflict, "a snapshot with this name already exists")
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeSnapshotError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -77,19 +65,15 @@ func (s *Server) HandleCreateSnapshot(w http.ResponseWriter, r *http.Request) {
 
 // HandleGetSnapshot serves GET /v1/snapshots/{snapshot_id}.
 func (s *Server) HandleGetSnapshot(w http.ResponseWriter, r *http.Request) {
-	if s.snapshotRepo == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "snapshots not configured")
+	scope, err := s.resolveSandboxTenantInstanceScope(r.Context(), r.URL.Query().Get("tenant_id"))
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
-	tenantID, _ := s.resolveTenantID(r.Context(), r.URL.Query().Get("tenant_id"))
 	id := mux.Vars(r)["snapshot_id"]
-	snap, err := s.snapshotRepo.GetByID(r.Context(), tenantID, id)
+	snap, err := sandboxcp.NewSnapshotService(s.snapshotRepo).GetSnapshot(r.Context(), scope, id)
 	if err != nil {
-		if errors.Is(err, snapshots.ErrNotFound) {
-			writeJSONError(w, http.StatusNotFound, "snapshot not found")
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeSnapshotError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -98,19 +82,32 @@ func (s *Server) HandleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 
 // HandleDeleteSnapshot serves DELETE /v1/snapshots/{snapshot_id}.
 func (s *Server) HandleDeleteSnapshot(w http.ResponseWriter, r *http.Request) {
-	if s.snapshotRepo == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "snapshots not configured")
+	scope, err := s.resolveSandboxTenantInstanceScope(r.Context(), r.URL.Query().Get("tenant_id"))
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
-	tenantID, _ := s.resolveTenantID(r.Context(), r.URL.Query().Get("tenant_id"))
 	id := mux.Vars(r)["snapshot_id"]
-	if err := s.snapshotRepo.Delete(r.Context(), tenantID, id); err != nil {
-		if errors.Is(err, snapshots.ErrNotFound) {
-			writeJSONError(w, http.StatusNotFound, "snapshot not found")
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+	if err := sandboxcp.NewSnapshotService(s.snapshotRepo).DeleteSnapshot(r.Context(), scope, id); err != nil {
+		writeSnapshotError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeSnapshotError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, sandboxcp.ErrSnapshotsNotConfigured):
+		writeJSONError(w, http.StatusServiceUnavailable, "snapshots not configured")
+	case errors.Is(err, sandboxcp.ErrSnapshotNameRequired):
+		writeJSONError(w, http.StatusBadRequest, "name is required")
+	case errors.Is(err, sandboxcp.ErrSnapshotImageRequired):
+		writeJSONError(w, http.StatusBadRequest, "image or from_sandbox_id is required")
+	case errors.Is(err, snapshots.ErrDuplicateName):
+		writeJSONError(w, http.StatusConflict, "a snapshot with this name already exists")
+	case errors.Is(err, snapshots.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "snapshot not found")
+	default:
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+	}
 }

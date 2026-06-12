@@ -1,5 +1,5 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
-import { X, Upload, Loader2, Paperclip } from 'lucide-react'
+import { useState, useMemo, useEffect, useRef } from 'react'
+import { X } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
@@ -10,13 +10,17 @@ import {
   useSandboxTemplates,
 } from '@/hooks/deployments/use-sandbox'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
-import type { CreateSandboxParams, SandboxTemplate } from '@/server/sandbox'
-import { ObjectPurpose } from '@/server/storage'
-import { EnvironmentCard } from './environment-card'
 import {
-  useFileUpload,
-  getReadableUploadErrorMessage,
-} from '@/hooks/storage/use-file-upload'
+  useGitHubInstallations,
+  useGitHubRepositories,
+  useGitHubBranches,
+} from '@/hooks/integrations/use-github'
+import type {
+  CreateSandboxParams,
+  SandboxStorageMount,
+  SandboxTemplate,
+} from '@/server/sandbox'
+import { EnvironmentCard } from './environment-card'
 
 const {
   Button,
@@ -50,7 +54,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'JavaScript/TypeScript runtime',
     icon: 'simple-icons:nodedotjs',
     iconColor: '#5FA04E',
-    image: 'node:24-slim',
+    image: 'ghcr.io/everstacklabs/sandbox:node',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -65,7 +69,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Secure TypeScript runtime',
     icon: 'simple-icons:deno',
     iconColor: '#70FFAF',
-    image: 'denoland/deno:latest',
+    image: 'ghcr.io/everstacklabs/sandbox:deno',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -80,7 +84,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Python 3 with pip',
     icon: 'simple-icons:python',
     iconColor: '#3776AB',
-    image: 'python:3.12-slim',
+    image: 'ghcr.io/everstacklabs/sandbox:python',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -95,7 +99,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Rust with cargo',
     icon: 'simple-icons:rust',
     iconColor: '#DEA584',
-    image: 'rust:1-slim',
+    image: 'ghcr.io/everstacklabs/sandbox:rust',
     cpuLimit: 2,
     memoryMb: 1024,
     diskMb: 2048,
@@ -110,7 +114,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     description: 'Go with modules',
     icon: 'simple-icons:go',
     iconColor: '#00ADD8',
-    image: 'golang:1.23-bookworm',
+    image: 'ghcr.io/everstacklabs/sandbox:go',
     cpuLimit: 2,
     memoryMb: 1024,
     diskMb: 2048,
@@ -122,10 +126,10 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     id: 'tpl_ubuntu',
     name: 'Ubuntu',
     slug: 'ubuntu',
-    description: 'General-purpose Linux',
+    description: 'General-purpose Linux with Node.js and Python',
     icon: 'simple-icons:ubuntu',
     iconColor: '#E95420',
-    image: 'ubuntu:24.04',
+    image: 'ghcr.io/everstacklabs/sandbox:fullstack',
     cpuLimit: 1,
     memoryMb: 512,
     diskMb: 1024,
@@ -176,6 +180,50 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
+/** Parse an owner/repo or https://github.com/owner/repo string. */
+function parseGitHubRepo(
+  value: string,
+): { owner: string; repo: string; fullName: string } | null {
+  const raw = value.trim()
+  if (!raw) return null
+  let normalized = raw
+  const githubPrefix = 'https://github.com/'
+  if (normalized.startsWith(githubPrefix)) {
+    normalized = normalized.slice(githubPrefix.length)
+  }
+  normalized = normalized.replace(/\.git$/, '').replace(/^\/+|\/+$/g, '')
+  const parts = normalized.split('/')
+  if (parts.length < 2) return null
+  const owner = parts[0]
+  const repo = parts[1]
+  if (!owner || !repo) return null
+  return { owner, repo, fullName: `${owner}/${repo}` }
+}
+
+/** A single CIDR is a rough IPv4/prefix shape check; backend re-validates. */
+function isLikelyCidr(value: string): boolean {
+  return /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(value.trim())
+}
+
+const STORAGE_MOUNT_TYPES = [
+  { value: 's3', label: 'Amazon S3' },
+  { value: 'r2', label: 'Cloudflare R2' },
+  { value: 'gcs', label: 'Google Cloud Storage' },
+  { value: 'azure', label: 'Azure Blob' },
+] as const
+
+/** Empty storage-mount draft used when the user adds a new mount row. */
+function emptyMount(): SandboxStorageMount {
+  return {
+    type: 's3',
+    bucket: '',
+    mountPath: '',
+    endpoint: '',
+    subpath: '',
+    readOnly: false,
+  }
+}
+
 export function CreateSandboxPage({
   recreateFromSandboxId,
 }: { recreateFromSandboxId?: string } = {}) {
@@ -204,6 +252,10 @@ export function CreateSandboxPage({
       ? (v as string[])
       : undefined
   }
+  const sourceBool = (key: string): boolean | undefined => {
+    const v = sourceConfig[key]
+    return typeof v === 'boolean' ? v : undefined
+  }
 
   // Use API templates when available, fall back to hardcoded list
   const templates =
@@ -226,40 +278,24 @@ export function CreateSandboxPage({
   const [labelKeyInput, setLabelKeyInput] = useState('')
   const [labelValueInput, setLabelValueInput] = useState('')
 
-  // File upload for sandbox
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const { upload: uploadFile } = useFileUpload()
-  const [uploadedFiles, setUploadedFiles] = useState<
-    Array<{ name: string; objectId?: string; uploading?: boolean }>
-  >([])
+  // Block-all egress + CIDR allowlist (orthogonal to networkMode). The
+  // backend accepts network_allow_cidrs only when network_block_all=true and
+  // caps the list at 10 entries.
+  const [networkBlockAll, setNetworkBlockAll] = useState(false)
+  const [allowCidrs, setAllowCidrs] = useState<string[]>([])
+  const [cidrInput, setCidrInput] = useState('')
 
-  const handleFilesSelected = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files
-      if (!files?.length) return
-      for (const file of Array.from(files)) {
-        const entry = { name: file.name, uploading: true }
-        setUploadedFiles((prev) => [...prev, entry])
-        try {
-          const result = await uploadFile(file, ObjectPurpose.UPLOAD, 'sandbox')
-          setUploadedFiles((prev) =>
-            prev.map((f) =>
-              f === entry
-                ? { ...f, objectId: result.objectId, uploading: false }
-                : f,
-            ),
-          )
-        } catch (err) {
-          setUploadedFiles((prev) => prev.filter((f) => f !== entry))
-          const msg = getReadableUploadErrorMessage(err)
-          toast.error(`Failed to upload ${file.name}: ${msg}`)
-          console.error('Sandbox file upload error:', err)
-        }
-      }
-      if (fileInputRef.current) fileInputRef.current.value = ''
-    },
-    [uploadFile],
-  )
+  // Computer use (desktop/browser automation) + Tailscale tailnet join.
+  const [computerUse, setComputerUse] = useState(false)
+  const [tailscaleAuthKey, setTailscaleAuthKey] = useState('')
+
+  // Object-storage mounts (S3/R2/GCS/Azure).
+  const [mounts, setMounts] = useState<SandboxStorageMount[]>([])
+
+  // Git import (installation → repo → branch).
+  const [gitInstallationId, setGitInstallationId] = useState('')
+  const [gitRepoUrl, setGitRepoUrl] = useState('')
+  const [gitBranch, setGitBranch] = useState('')
 
   const ttlOptions = useMemo(() => getTtlOptionsForTier(tier), [tier])
   const [selectedTtl, setSelectedTtl] = useState<string>(
@@ -319,6 +355,23 @@ export function CreateSandboxPage({
     if (hosts && hosts.length > 0) setAllowedHosts(hosts)
     if (sourceSandbox.sshEnabled != null) setSshEnabled(!!sourceSandbox.sshEnabled)
 
+    const blockAll =
+      sourceBool('network_block_all') ?? sourceBool('networkBlockAll')
+    if (blockAll != null) setNetworkBlockAll(blockAll)
+    const cidrs =
+      sourceStrArray('network_allow_cidrs') ??
+      sourceStrArray('networkAllowCidrs')
+    if (cidrs && cidrs.length > 0) setAllowCidrs(cidrs)
+    const compUse = sourceBool('computer_use') ?? sourceBool('computerUse')
+    if (compUse != null) setComputerUse(compUse)
+    const repoUrl = sourceStr('git_repo_url') ?? sourceStr('gitRepoUrl')
+    if (repoUrl) setGitRepoUrl(repoUrl)
+    const branch = sourceStr('git_branch') ?? sourceStr('gitBranch')
+    if (branch) setGitBranch(branch)
+    const installId =
+      sourceNum('git_installation_id') ?? sourceNum('gitInstallationId')
+    if (installId && installId > 0) setGitInstallationId(String(installId))
+
     setStep(2)
   }, [isRecreate, sourceSandbox])
 
@@ -345,6 +398,48 @@ export function CreateSandboxPage({
 
   const canContinue =
     selectedId !== null && (!isCustom || customImage.trim().length > 0)
+
+  // ─── GitHub source pickers ─────────────────────────────────────────
+  const { data: gitHubInstallations = [], isLoading: installationsLoading } =
+    useGitHubInstallations()
+  const selectedInstallationId = Number(gitInstallationId)
+  const parsedRepo = useMemo(() => parseGitHubRepo(gitRepoUrl), [gitRepoUrl])
+  const repoQueryOptions = useMemo(() => ({ page: 1, perPage: 50 }), [])
+  const { data: gitHubReposData, isLoading: reposLoading } =
+    useGitHubRepositories(
+      Number.isFinite(selectedInstallationId) ? selectedInstallationId : 0,
+      repoQueryOptions,
+    )
+  const branchOptions = useMemo(() => ({ page: 1, perPage: 100 }), [])
+  const { data: gitHubBranches = [], isLoading: branchesLoading } =
+    useGitHubBranches(
+      Number.isFinite(selectedInstallationId) ? selectedInstallationId : 0,
+      parsedRepo?.owner ?? '',
+      parsedRepo?.repo ?? '',
+      branchOptions,
+    )
+  const gitHubRepos = gitHubReposData?.repositories ?? []
+  const selectedRepoInList = useMemo(
+    () =>
+      !!parsedRepo &&
+      gitHubRepos.some((repo) => repo.fullName === parsedRepo.fullName),
+    [gitHubRepos, parsedRepo],
+  )
+
+  // A mount only ships if it has both a bucket and an absolute mount path.
+  const validMounts = useMemo(
+    () =>
+      mounts.filter(
+        (m) => m.bucket.trim().length > 0 && m.mountPath.trim().length > 0,
+      ),
+    [mounts],
+  )
+
+  const updateMount = (index: number, patch: Partial<SandboxStorageMount>) => {
+    setMounts((prev) =>
+      prev.map((m, i) => (i === index ? { ...m, ...patch } : m)),
+    )
+  }
 
   // Resolve icon/name for header display
   const selectedIcon = isCustom ? CUSTOM_OPTION.icon : selectedTemplate?.icon
@@ -376,17 +471,35 @@ export function CreateSandboxPage({
       labels: labels.length > 0
         ? Object.fromEntries(labels.filter(l => l.key.trim()).map(l => [l.key.trim(), l.value]))
         : undefined,
+      networkBlockAll: networkBlockAll || undefined,
+      networkAllowCidrs:
+        networkBlockAll && allowCidrs.length > 0 ? allowCidrs : undefined,
+      computerUse: computerUse || undefined,
+      tailscaleAuthKey: tailscaleAuthKey.trim() || undefined,
+      mounts:
+        validMounts.length > 0
+          ? validMounts.map((m) => ({
+              type: m.type,
+              bucket: m.bucket.trim(),
+              mountPath: m.mountPath.trim(),
+              endpoint: m.endpoint?.trim() || undefined,
+              subpath: m.subpath?.trim() || undefined,
+              readOnly: m.readOnly || undefined,
+            }))
+          : undefined,
+      gitRepoUrl: gitRepoUrl.trim() || undefined,
+      gitBranch: gitBranch.trim() || undefined,
+      gitInstallationId:
+        selectedInstallationId > 0 ? selectedInstallationId : undefined,
     }
     toast.info(`Creating sandbox with ${resolvedImage}...`)
     createMutation.mutate(params, {
-      onSuccess: () => toast.success('Sandbox created successfully'),
+      onSuccess: () => {
+        toast.success('Sandbox created successfully')
+        navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
+      },
       onError: () => toast.error('Failed to create sandbox'),
     })
-    // Navigate immediately — the placeholder row is already in the cache via
-    // onMutate, so the user sees the new sandbox land instantly instead of
-    // staring at a "Creating..." spinner while the backend pulls the image
-    // and starts the container.
-    navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
   }
 
 }

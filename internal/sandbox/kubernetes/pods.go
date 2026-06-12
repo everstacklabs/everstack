@@ -103,7 +103,7 @@ func (b *KubernetesBackend) buildPodSpec(id string, config sandbox.InstanceConfi
 
 	imageName := config.Image
 	if imageName == "" {
-		imageName = sandbox.DefaultBaseImage
+		imageName = sandbox.DefaultDevImage
 	}
 
 	falseVal := false

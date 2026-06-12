@@ -233,11 +233,12 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 	//      where we manage containers directly. Kept so single-host
 	//      docker-compose dev setups still snapshot correctly.
 	var snapshotErr error
+	caps := CapabilitiesForBackend(m.backend)
 	switch {
 	case backendImplementsSnapshotter(m.backend):
 		snapshotter := m.backend.(Snapshotter)
 		snapshotErr = snapshotter.Snapshot(snapshotCtx, sandboxID, "/trooper", snapshotPath)
-	case m.backend.Name() == "docker":
+	case caps.Features.DockerCPSnapshot:
 		snapshotErr = m.dockerSnapshot(snapshotCtx, inst.ContainerID, snapshotPath)
 	default:
 		snapshotErr = m.execSnapshot(snapshotCtx, sandboxID, snapshotPath)
@@ -295,7 +296,7 @@ finalize:
 	stoppedAt := time.Now()
 	res, err := m.db.ExecContext(ctx, `
 		UPDATE sandbox_instances
-		SET lifecycle_state = 'stopped', stopped_at = NOW(),
+		SET lifecycle_state = 'stopped', status = 'stopped', stopped_at = NOW(),
 		    workspace_snapshot_ref = $2, revivable_until = $3
 		WHERE id = $1 AND lifecycle_state = 'stopping'`,
 		sandboxID, snapshotPath, revivableUntil)
@@ -384,7 +385,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	var snapshotRef sql.NullString
 	err := m.db.QueryRowxContext(ctx, `
 		UPDATE sandbox_instances
-		SET lifecycle_state = 'reviving'
+		SET lifecycle_state = 'reviving', status = 'reviving'
 		WHERE id = $1 AND lifecycle_state = 'stopped'
 		  AND (revivable_until IS NULL OR revivable_until > NOW())
 		RETURNING workspace_snapshot_ref`, sandboxID).Scan(&snapshotRef)
@@ -452,6 +453,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		} else {
 			restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
+			caps := CapabilitiesForBackend(m.backend)
 
 			// Mirror the snapshot dispatch so revive uses the same
 			// path the stop wrote with. Mismatched paths leave the
@@ -463,7 +465,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 			case backendImplementsSnapshotter(m.backend):
 				snapshotter := m.backend.(Snapshotter)
 				restoreErr = snapshotter.Restore(restoreCtx, sandboxID, snapshotPath, "/trooper")
-			case m.backend.Name() == "docker":
+			case caps.Features.DockerCPSnapshot:
 				restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
 			default:
 				restoreErr = m.execRestore(restoreCtx, sandboxID, snapshotPath)
@@ -499,7 +501,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	// Phase 3: Finalize (reviving → running)
 	res, err := m.db.ExecContext(ctx, `
 		UPDATE sandbox_instances
-		SET lifecycle_state = 'running', container_id = $2,
+		SET lifecycle_state = 'running', status = 'running', container_id = $2,
 		    agent_target = COALESCE($3, agent_target),
 		    stopped_at = NULL, workspace_snapshot_ref = NULL,
 		    created_at = NOW(), last_used_at = NOW(), updated_at = NOW()
@@ -618,7 +620,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 
 	if _, err = tx.ExecContext(ctx, `
 		UPDATE sandbox_instances
-		SET lifecycle_state = 'terminating'
+		SET lifecycle_state = 'terminating', status = 'terminating'
 		WHERE id = $1 AND lifecycle_state = $2`, sandboxID, prevState); err != nil {
 		return fmt.Errorf("failed to claim terminate transition: %w", err)
 	}
@@ -646,7 +648,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	// Phase 4: Finalize (terminating → terminated)
 	res, err := m.db.ExecContext(ctx, `
 		UPDATE sandbox_instances
-		SET lifecycle_state = 'terminated', destroyed_at = NOW(),
+		SET lifecycle_state = 'terminated', status = 'terminated', destroyed_at = NOW(),
 		    destroy_reason = 'terminated'
 		WHERE id = $1 AND lifecycle_state = 'terminating'`,
 		sandboxID)
@@ -945,6 +947,13 @@ func (m *SandboxManager) GetBySandboxIDOrNameScoped(idOrName, tenantID string) (
 		}
 	}
 	return nil, false
+}
+
+// GetBySandboxIDOrNameInScope is the canonical scope-shaped wrapper for public
+// callers. It delegates to the legacy tenant-scoped lookup using the current
+// sandbox table owner (`tenant_id`, or instance_id in cloud deployments).
+func (m *SandboxManager) GetBySandboxIDOrNameInScope(idOrName string, scope TenantInstanceScope) (*Instance, bool) {
+	return m.GetBySandboxIDOrNameScoped(idOrName, scope.SandboxTenantID())
 }
 
 // findInstanceBySandboxID returns the instance for a sandbox ID (unlocked, for internal use).

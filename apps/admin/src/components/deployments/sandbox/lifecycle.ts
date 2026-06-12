@@ -8,12 +8,15 @@ const STOPPED_STATES = new Set(['stopped', 'sleeping'])
 const ERROR_STATES = new Set(['error', 'failed'])
 
 export function sandboxLifecycle(inst: SandboxInstance): string {
-    return inst.lifecycleState?.trim() || (inst.status === 'running' ? 'running' : inst.status)
+  return (
+    inst.lifecycleState?.trim() ||
+    (inst.status === 'running' ? 'running' : inst.status)
+  )
 }
 
 export function isSandboxRunning(inst: SandboxInstance): boolean {
-    const lifecycle = inst.lifecycleState?.trim()
-    return lifecycle ? lifecycle === 'running' : inst.status === 'running'
+  const lifecycle = inst.lifecycleState?.trim()
+  return lifecycle ? lifecycle === 'running' : inst.status === 'running'
 }
 
 export function isSandboxStopped(inst: SandboxInstance): boolean {
@@ -25,7 +28,9 @@ export function isSandboxError(inst: SandboxInstance): boolean {
 }
 
 export function isSandboxIntermediate(inst: SandboxInstance): boolean {
-    return ['pending', 'provisioning', 'creating', 'stopping', 'reviving', 'archiving', 'terminating'].includes(sandboxLifecycle(inst))
+    // Union of the reconciler vocabulary and the labels the control
+    // plane surfaces ('restoring'/'deleting' arrived with the
+    return ['pending', 'provisioning', 'creating', 'stopping', 'reviving', 'restoring', 'archiving', 'terminating', 'deleting'].includes(sandboxLifecycle(inst))
 }
 
 // publicState maps the internal lifecycle vocabulary onto the
@@ -40,9 +45,11 @@ const PUBLIC_STATE: Record<string, string> = {
     stopped: 'stopped',
     sleeping: 'stopped',
     reviving: 'starting',
+    restoring: 'starting',
     archiving: 'archiving',
     archived: 'archived',
     terminating: 'destroying',
+    deleting: 'destroying',
     terminated: 'destroyed',
     failed: 'error',
     error: 'error',

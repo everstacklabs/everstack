@@ -1,6 +1,12 @@
 package sandbox
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jmoiron/sqlx"
+)
 
 // TestGetBySandboxIDOrNameScoped_TenantIsolation proves the scoped in-memory
 // lookup does not let a caller in one tenant resolve another tenant's sandbox
@@ -73,4 +79,105 @@ func TestGetBySandboxIDOrNameScoped_TenantIsolation(t *testing.T) {
 			t.Fatal("unscoped exact-id lookup should still resolve")
 		}
 	})
+}
+
+func TestLookupInstanceByIDFromDBInScope_UsesScopedOwnerForIdentifierShapes(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		identifier string
+		wantID     string
+	}{
+		{name: "exact id", identifier: "sbx-a", wantID: "sbx-a"},
+		{name: "colliding name", identifier: "web", wantID: "sbx-a"},
+		{name: "colliding short code", identifier: "abc123", wantID: "sbx-a"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, mock, closeDB := newScopedLookupDB(t)
+			defer closeDB()
+
+			mock.ExpectQuery(scopedLookupQueryPattern()).
+				WithArgs(tc.identifier, "inst-a").
+				WillReturnRows(sqlmock.NewRows(scopedLookupColumns()).AddRow(
+					tc.wantID,
+					"inst-a",
+					"container-a",
+					"docker",
+					"running",
+					LifecycleRunning,
+					"web",
+					nil,
+					false,
+					[]byte(`{"tenant_id":"inst-a","session_id":"sess-a","image":"alpine"}`),
+					"alpine",
+					"abc123",
+					nil,
+				))
+
+			inst, err := m.LookupInstanceByIDFromDBInScope(context.Background(), tc.identifier, TenantInstanceScope{
+				OrganizationID: "org-a",
+				TenantID:       "workspace-a",
+				InstanceID:     "inst-a",
+			})
+			if err != nil {
+				t.Fatalf("lookup failed: %v", err)
+			}
+			if inst.ID != tc.wantID || inst.InstanceID != "inst-a" || inst.Config.TenantID != "inst-a" || inst.ShortCode != "abc123" {
+				t.Fatalf("unexpected instance: %+v", inst)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("unmet sql expectations: %v", err)
+			}
+		})
+	}
+}
+
+func TestLookupInstanceByIDFromDBInScope_EmptyScopeFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	m, mock, closeDB := newScopedLookupDB(t)
+	defer closeDB()
+
+	if _, err := m.LookupInstanceByIDFromDBInScope(context.Background(), "sbx-a", TenantInstanceScope{}); err == nil {
+		t.Fatal("expected empty scope to fail before querying DB")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unexpected sql query: %v", err)
+	}
+}
+
+func newScopedLookupDB(t *testing.T) (*SandboxManager, sqlmock.Sqlmock, func()) {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("create sqlmock: %v", err)
+	}
+	sqlxDB := sqlx.NewDb(db, "sqlmock")
+	return &SandboxManager{db: sqlxDB}, mock, func() { _ = sqlxDB.Close() }
+}
+
+func scopedLookupColumns() []string {
+	return []string{
+		"id",
+		"instance_id",
+		"container_id",
+		"backend",
+		"status",
+		"lifecycle_state",
+		"name",
+		"agent_id",
+		"persistent",
+		"config",
+		"image",
+		"short_code",
+		"agent_target",
+	}
+}
+
+func scopedLookupQueryPattern() string {
+	return `SELECT id, instance_id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target\s+FROM sandbox_instances\s+WHERE \(id = \$1 OR name = \$1 OR short_code = \$1\) AND tenant_id = \$2\s+LIMIT 1`
 }

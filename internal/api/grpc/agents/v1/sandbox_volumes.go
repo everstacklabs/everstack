@@ -13,6 +13,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
 	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
 	"github.com/everstacklabs/everstack/internal/storage"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
@@ -36,7 +37,7 @@ type Volume struct {
 // agree on where a volume's bytes live. The tenant is encoded in the bucket,
 // so the prefix is just volumes/{id}/.
 func volumeObjectPrefix(volumeID string) string {
-	return fmt.Sprintf("volumes/%s/", volumeID)
+	return sandboxcp.VolumeObjectPrefix(volumeID)
 }
 
 // volumeRepo handles volume DB operations.
@@ -113,6 +114,57 @@ func (r *volumeRepo) delete(tenantID, id string) error {
 	return nil
 }
 
+type volumeControlPlaneRepo struct {
+	repo *volumeRepo
+}
+
+func (r volumeControlPlaneRepo) CreateVolume(_ context.Context, tenantID, name string, sizeBytes int64) (*sandboxcp.Volume, error) {
+	vol, err := r.repo.create(tenantID, name, sizeBytes)
+	if err != nil {
+		return nil, err
+	}
+	return volumeToControlPlane(vol), nil
+}
+
+func (r volumeControlPlaneRepo) ListVolumes(_ context.Context, tenantID string) ([]sandboxcp.Volume, error) {
+	vols, err := r.repo.list(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]sandboxcp.Volume, len(vols))
+	for i := range vols {
+		out[i] = *volumeToControlPlane(&vols[i])
+	}
+	return out, nil
+}
+
+func (r volumeControlPlaneRepo) DeleteVolume(_ context.Context, tenantID, id string) error {
+	if err := r.repo.delete(tenantID, id); err != nil {
+		if err == sql.ErrNoRows {
+			return sandboxcp.ErrVolumeNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func volumeToControlPlane(v *Volume) *sandboxcp.Volume {
+	var measuredAt *time.Time
+	if v.UsageMeasuredAt.Valid {
+		measuredAt = &v.UsageMeasuredAt.Time
+	}
+	return &sandboxcp.Volume{
+		ID:              v.ID,
+		TenantID:        v.TenantID,
+		Name:            v.Name,
+		SizeBytes:       v.SizeBytes,
+		UsedBytes:       v.UsedBytes,
+		CreatedAt:       v.CreatedAt,
+		UpdatedAt:       v.UpdatedAt,
+		UsageMeasuredAt: measuredAt,
+	}
+}
+
 func volRandomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
@@ -136,6 +188,23 @@ func volumeToProto(v *Volume) *agentspb.SandboxVolume {
 	}
 }
 
+func controlPlaneVolumeToProto(v *sandboxcp.Volume) *agentspb.SandboxVolume {
+	measuredAt := ""
+	if v.UsageMeasuredAt != nil {
+		measuredAt = v.UsageMeasuredAt.Format(time.RFC3339)
+	}
+	return &agentspb.SandboxVolume{
+		Id:              v.ID,
+		TenantId:        v.TenantID,
+		Name:            v.Name,
+		SizeBytes:       v.SizeBytes,
+		UsedBytes:       v.UsedBytes,
+		CreatedAt:       v.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:       v.UpdatedAt.Format(time.RFC3339),
+		UsageMeasuredAt: measuredAt,
+	}
+}
+
 // ListSandboxVolumes implements AgentsServiceHandler.ListSandboxVolumes.
 func (s *Server) ListSandboxVolumes(
 	ctx context.Context,
@@ -144,16 +213,17 @@ func (s *Server) ListSandboxVolumes(
 	if s.db == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("database not configured"))
 	}
-	// Tenant resolves from context, never client input (isolation).
-	tenantID, _ := s.resolveTenantID(ctx, "")
-	repo := &volumeRepo{db: s.db}
-	vols, err := repo.list(tenantID)
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	vols, err := sandboxcp.NewVolumeService(volumeControlPlaneRepo{repo: &volumeRepo{db: s.db}}, s.volumeStore).ListVolumes(ctx, scope)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	out := make([]*agentspb.SandboxVolume, len(vols))
 	for i := range vols {
-		out[i] = volumeToProto(&vols[i])
+		out[i] = controlPlaneVolumeToProto(&vols[i])
 	}
 	return connect.NewResponse(&agentspb.ListSandboxVolumesResponse{
 		Volumes: out,
@@ -169,22 +239,23 @@ func (s *Server) CreateSandboxVolume(
 	if s.db == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("database not configured"))
 	}
-	name := req.Msg.GetName()
-	if name == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("name is required"))
-	}
-	sizeBytes := req.Msg.GetSizeGb() * 1024 * 1024 * 1024
-	if sizeBytes < 0 {
-		sizeBytes = 0
-	}
-	tenantID, _ := s.resolveTenantID(ctx, "")
-	repo := &volumeRepo{db: s.db}
-	vol, err := repo.create(tenantID, name, sizeBytes)
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
 	if err != nil {
+		return nil, err
+	}
+	vol, err := sandboxcp.NewVolumeService(volumeControlPlaneRepo{repo: &volumeRepo{db: s.db}}, s.volumeStore).CreateVolume(ctx, sandboxcp.CreateVolumeRequest{
+		Scope:  scope,
+		Name:   req.Msg.GetName(),
+		SizeGB: req.Msg.GetSizeGb(),
+	})
+	if err != nil {
+		if err == sandboxcp.ErrVolumeNameRequired {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	return connect.NewResponse(&agentspb.CreateSandboxVolumeResponse{
-		Volume: volumeToProto(vol),
+		Volume: controlPlaneVolumeToProto(vol),
 	}), nil
 }
 
@@ -195,49 +266,11 @@ func (s *Server) DeleteSandboxVolume(
 	if s.db == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("database not configured"))
 	}
-	id := req.Msg.GetVolumeId()
-	if id == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("volume_id is required"))
-	}
-	tenantID, _ := s.resolveTenantID(ctx, "")
-	repo := &volumeRepo{db: s.db}
-
-	// Best-effort purge of stored objects before the row is gone. Failures are
-	// logged but don't block deletion — a periodic GC can reclaim stragglers.
-	s.purgeVolumeObjects(ctx, tenantID, id)
-
-	if err := repo.delete(tenantID, id); err != nil {
-		if err == sql.ErrNoRows {
-			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("volume not found"))
-		}
-		return nil, connect.NewError(connect.CodeInternal, err)
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
+	if err != nil {
+		return nil, err
 	}
 	return connect.NewResponse(&agentspb.DeleteSandboxVolumeResponse{}), nil
-}
-
-// purgeVolumeObjects deletes every object under a volume's prefix. No-op when
-// no volume object store is configured (self-hosted without R2).
-func (s *Server) purgeVolumeObjects(ctx context.Context, tenantID, volumeID string) {
-	store := s.volumeStore
-	if store == nil {
-		return
-	}
-	// Per-tenant bucket layout: the account-cred store lists/deletes within
-	// the tenant's own bucket.
-	bucket := volstore.BucketName(tenantID)
-	prefix := volumeObjectPrefix(volumeID)
-	objs, err := store.List(ctx, bucket, prefix)
-	if err != nil {
-		logger.WithFields("volume_id", volumeID, "error", err.Error()).
-			Warn("volume_delete: failed to list objects for purge")
-		return
-	}
-	for _, o := range objs {
-		if derr := store.Delete(ctx, bucket, o.Key); derr != nil {
-			logger.WithFields("volume_id", volumeID, "key", o.Key, "error", derr.Error()).
-				Warn("volume_delete: failed to delete object")
-		}
-	}
 }
 
 // SetVolumeStore wires the object store + bucket that back persistent volumes.
@@ -271,6 +304,12 @@ func (s *Server) resolveVolumeMount(ctx context.Context, tenantID, volumeID, mou
 	if s.db == nil {
 		return sandbox.StorageMountConfig{}, false
 	}
+	cleanMountPath, pathErr := sandboxcp.NormalizeVolumeMountPath(mountPath)
+	if pathErr != nil {
+		logger.WithFields("volume_id", volumeID, "mount_path", mountPath, "error", pathErr.Error()).
+			Warn("everstack-volume: invalid mount path; skipping mount")
+		return sandbox.StorageMountConfig{}, false
+	}
 	if s.volumeProvisioner == nil {
 		logger.WithFields("volume_id", volumeID).
 			Warn("everstack-volume: volume storage not configured; skipping mount")
@@ -291,9 +330,9 @@ func (s *Server) resolveVolumeMount(ctx context.Context, tenantID, volumeID, mou
 	return sandbox.StorageMountConfig{
 		Type:            "r2",
 		Bucket:          tb.BucketName,
-		MountPath:       mountPath,
+		MountPath:       cleanMountPath,
 		Endpoint:        tb.Endpoint,
-		SubPath:         "volumes/" + volumeID,
+		SubPath:         sandboxcp.VolumeObjectSubPath(volumeID),
 		ReadOnly:        readOnly,
 		AccessKeyID:     tb.AccessKeyID,
 		SecretAccessKey: tb.SecretAccessKey,

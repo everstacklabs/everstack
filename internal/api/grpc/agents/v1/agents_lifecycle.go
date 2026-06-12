@@ -940,7 +940,7 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 	// These are leftovers from failed provisioning attempts that got persisted
 	// to the DB before backend.Create completed.
 	s.db.ExecContext(ctx, `
-		UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW()
+		UPDATE sandbox_instances SET lifecycle_state = 'terminated', status = 'terminated', updated_at = NOW()
 		WHERE lifecycle_state = 'pending'
 		  AND created_at < NOW() - INTERVAL '5 minutes'
 		  AND agent_id IS NOT NULL AND agent_id != ''
@@ -1356,7 +1356,7 @@ freshProvision:
 
 	// Mark old sandbox_instances rows as terminated so they don't pile up.
 	s.db.ExecContext(context.Background(), `
-		UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW()
+		UPDATE sandbox_instances SET lifecycle_state = 'terminated', status = 'terminated', updated_at = NOW()
 		WHERE agent_id = $1 AND tenant_id = $2 AND lifecycle_state NOT IN ('terminated')
 	`, agentID, tenantID)
 	// Brief wait for the backend to fully release resources
@@ -1479,7 +1479,7 @@ freshProvision:
 // buildProvisionConfigFromReadModel builds a trooper.ProvisionConfig from the
 // agent read model, applying sensible defaults for unset fields.
 func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel, tenantID string) trooper.ProvisionConfig {
-	image := sandbox.DefaultBaseImage
+	image := sandbox.DefaultDevImage
 	if rm.SandboxImage.Valid && rm.SandboxImage.String != "" {
 		image = rm.SandboxImage.String
 	}

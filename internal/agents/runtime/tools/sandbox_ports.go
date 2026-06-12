@@ -10,41 +10,18 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 )
 
 // buildPortURL constructs the URL for an exposed sandbox port.
 // For localhost/loopback domains, uses path-based routing (/_sandbox/{id}/port/{port}/)
 // since wildcard subdomains don't resolve locally. For real domains, uses subdomain routing.
 func buildPortURL(baseDomain string, tlsEnabled bool, listenPort string, subdomain string, sandboxID string, port int) string {
-	if baseDomain == "" {
-		baseDomain = "localhost"
-	}
-
-	scheme := "http"
-	if tlsEnabled {
-		scheme = "https"
-	}
-
-	// For localhost/loopback, use path-based routing since subdomains don't resolve.
-	// Matches "localhost", "*.localhost", "127.0.0.1", "0.0.0.0".
-	isLocal := baseDomain == "localhost" || baseDomain == "127.0.0.1" || baseDomain == "0.0.0.0" ||
-		strings.HasSuffix(baseDomain, ".localhost")
-	if isLocal {
-		host := baseDomain
-		if listenPort != "" && listenPort != "80" && listenPort != "443" {
-			host = fmt.Sprintf("%s:%s", baseDomain, listenPort)
-		}
-		return fmt.Sprintf("%s://%s/_sandbox/%s/port/%d/", scheme, host, sandboxID, port)
-	}
-
-	defaultPort := "80"
-	if tlsEnabled {
-		defaultPort = "443"
-	}
-	if listenPort != "" && listenPort != defaultPort {
-		return fmt.Sprintf("%s://%s.%s:%s", scheme, subdomain, baseDomain, listenPort)
-	}
-	return fmt.Sprintf("%s://%s.%s", scheme, subdomain, baseDomain)
+	return previewurl.DirectURL(previewurl.Config{
+		BaseDomain: baseDomain,
+		TLSEnabled: tlsEnabled,
+		ListenPort: listenPort,
+	}, subdomain, sandboxID, port)
 }
 
 // ============================================================================

@@ -28,6 +28,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
 	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
@@ -68,7 +69,7 @@ type Server struct {
 	db                       *sqlx.DB                 // Database for direct queries (approvals, etc.)
 	providerRefresher        tenantProviderRefresher  // Shared gateway provider refresher (optional)
 	sandboxMgr               *sandbox.SandboxManager  // Sandbox environment manager (may be nil)
-	sandboxOwnershipEnforce  bool                     // When true, the sandbox-ownership interceptor rejects cross-tenant access; when false it audit-logs only (default)
+	sandboxOwnershipEnforce  bool                     // When true, the sandbox-ownership interceptor rejects cross-tenant access; when false it audit-logs only.
 	memoryStore              memory.VectorStore       // Vector memory store (may be nil)
 	memoryEmbedder           memory.EmbedderInterface // Embedding generator for memory (may be nil)
 	memoryEmbeddingModel     string                   // Configured embedding model name
@@ -193,11 +194,11 @@ type tenantProviderRefresher interface {
 }
 
 func CreateServer() *Server {
-	return &Server{}
+	return &Server{sandboxOwnershipEnforce: true}
 }
 
 func CreateServerWithContext(ctx context.Context) *Server {
-	return &Server{ctx: ctx}
+	return &Server{ctx: ctx, sandboxOwnershipEnforce: true}
 }
 
 // CreateServerWithDeps creates a server with gateway dependencies for the runtime engine.
@@ -207,11 +208,12 @@ func CreateServerWithDeps(ctx context.Context, registry *gw.Registry, router *gw
 	engine := agentrt.NewEngine(registry, router, tl)
 	sessionMgr := agentrt.NewSessionManager(engine, tl, sys, db, redisClient...)
 	return &Server{
-		ctx:          ctx,
-		engine:       engine,
-		sessionMgr:   sessionMgr,
-		db:           db,
-		lifecycleBus: agentrt.NewLocalLifecycleBus(),
+		ctx:                     ctx,
+		engine:                  engine,
+		sessionMgr:              sessionMgr,
+		db:                      db,
+		sandboxOwnershipEnforce: true,
+		lifecycleBus:            agentrt.NewLocalLifecycleBus(),
 	}
 }
 
@@ -412,36 +414,11 @@ func (s *Server) injectPortExposureDomain(cfg *sandbox.SandboxConfig) {
 // For localhost/loopback, uses path-based routing (/_sandbox/{id}/port/{port}/)
 // since wildcard subdomains don't resolve locally. For real domains, uses subdomain routing.
 func (s *Server) buildPortURL(subdomain string, sandboxID string, port int) string {
-	baseDomain := s.portExposureBaseDomain
-	if baseDomain == "" {
-		baseDomain = "localhost"
-	}
-
-	scheme := "http"
-	if s.portExposureTLSEnabled {
-		scheme = "https"
-	}
-
-	// For localhost/loopback, use path-based routing since subdomains don't resolve.
-	// Matches "localhost", "*.localhost", "127.0.0.1", "0.0.0.0".
-	isLocal := baseDomain == "localhost" || baseDomain == "127.0.0.1" || baseDomain == "0.0.0.0" ||
-		strings.HasSuffix(baseDomain, ".localhost")
-	if isLocal {
-		host := baseDomain
-		if s.portExposureListenPort != "" && s.portExposureListenPort != "80" && s.portExposureListenPort != "443" {
-			host = fmt.Sprintf("%s:%s", baseDomain, s.portExposureListenPort)
-		}
-		return fmt.Sprintf("%s://%s/_sandbox/%s/port/%d/", scheme, host, sandboxID, port)
-	}
-
-	defaultPort := "80"
-	if s.portExposureTLSEnabled {
-		defaultPort = "443"
-	}
-	if s.portExposureListenPort != "" && s.portExposureListenPort != defaultPort {
-		return fmt.Sprintf("%s://%s.%s:%s", scheme, subdomain, baseDomain, s.portExposureListenPort)
-	}
-	return fmt.Sprintf("%s://%s.%s", scheme, subdomain, baseDomain)
+	return previewurl.DirectURL(previewurl.Config{
+		BaseDomain: s.portExposureBaseDomain,
+		TLSEnabled: s.portExposureTLSEnabled,
+		ListenPort: s.portExposureListenPort,
+	}, subdomain, sandboxID, port)
 }
 
 // GetSessionManager returns the session manager for shutdown hooks.
@@ -457,6 +434,9 @@ func CreateClassicServerWithContext(ctx context.Context) agentspb.AgentsServiceS
 	return &GrpcServer{base: CreateServerWithContext(ctx)}
 }
 
+// SetSandboxOwnershipEnforce toggles hard enforcement of the sandbox-ownership
+// interceptor. Constructors enable enforcement by default; tests and explicit
+// compatibility paths can temporarily disable it to return to audit-log mode.
 func (s *Server) SetSandboxOwnershipEnforce(enforce bool) {
 	s.sandboxOwnershipEnforce = enforce
 }
@@ -1184,6 +1164,33 @@ func (g *GrpcServer) RevokeSandboxSSHAccess(ctx context.Context, req *agentspb.R
 func (g *GrpcServer) GetSandboxSSHInfo(ctx context.Context, req *agentspb.GetSandboxSSHInfoRequest) (*agentspb.GetSandboxSSHInfoResponse, error) {
 	cReq := &connect.Request[agentspb.GetSandboxSSHInfoRequest]{Msg: req}
 	resp, err := g.base.GetSandboxSSHInfo(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) CreateSandboxSSHToken(ctx context.Context, req *agentspb.CreateSandboxSSHTokenRequest) (*agentspb.CreateSandboxSSHTokenResponse, error) {
+	cReq := &connect.Request[agentspb.CreateSandboxSSHTokenRequest]{Msg: req}
+	resp, err := g.base.CreateSandboxSSHToken(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) ListSandboxSSHTokens(ctx context.Context, req *agentspb.ListSandboxSSHTokensRequest) (*agentspb.ListSandboxSSHTokensResponse, error) {
+	cReq := &connect.Request[agentspb.ListSandboxSSHTokensRequest]{Msg: req}
+	resp, err := g.base.ListSandboxSSHTokens(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) RevokeSandboxSSHToken(ctx context.Context, req *agentspb.RevokeSandboxSSHTokenRequest) (*agentspb.RevokeSandboxSSHTokenResponse, error) {
+	cReq := &connect.Request[agentspb.RevokeSandboxSSHTokenRequest]{Msg: req}
+	resp, err := g.base.RevokeSandboxSSHToken(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}

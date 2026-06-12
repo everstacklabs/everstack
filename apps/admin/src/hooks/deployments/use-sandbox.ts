@@ -100,9 +100,10 @@ const PENDING_LIFECYCLE_STATES = new Set([
   'pending',
   'provisioning',
   'creating',
-  'reviving',
+  'restoring',
   'stopping',
-  'terminating',
+  'archiving',
+  'deleting',
 ])
 
 export function useSandboxInstances(opts?: {
@@ -1315,7 +1316,11 @@ export function useSandboxShell(sandboxId: string | undefined) {
       handlersRef.current = { onData, onClose }
 
       ws.onopen = () => {
-        if (connectionGenerationRef.current !== generation || wsRef.current !== ws) return
+        if (
+          connectionGenerationRef.current !== generation ||
+          wsRef.current !== ws
+        )
+          return
         setIsConnected(true)
         setIsReconnecting(false)
         setReconnectAttempt(0)
@@ -1328,7 +1333,11 @@ export function useSandboxShell(sandboxId: string | undefined) {
       }
 
       ws.onmessage = (event) => {
-        if (connectionGenerationRef.current !== generation || wsRef.current !== ws) return
+        if (
+          connectionGenerationRef.current !== generation ||
+          wsRef.current !== ws
+        )
+          return
         if (event.data instanceof ArrayBuffer) {
           onData(new TextDecoder().decode(event.data))
           return
@@ -1426,7 +1435,11 @@ export function useSandboxShell(sandboxId: string | undefined) {
           if (userDisconnectedRef.current) return
           const handlers = handlersRef.current
           if (!handlers) return
-          openSocket(handlers.onData, handlers.onClose, getOrCreateShellSession())
+          openSocket(
+            handlers.onData,
+            handlers.onClose,
+            getOrCreateShellSession(),
+          )
         }, delay)
       }
 
@@ -1471,7 +1484,14 @@ export function useSandboxShell(sandboxId: string | undefined) {
         ws.close()
       }
     },
-    [sandboxId, storeShellSession, clearStoredShellSession, getOrCreateShellSession, startHeartbeat, stopHeartbeat],
+    [
+      sandboxId,
+      storeShellSession,
+      clearStoredShellSession,
+      getOrCreateShellSession,
+      startHeartbeat,
+      stopHeartbeat,
+    ],
   )
 
   const connect = useCallback(
@@ -1590,7 +1610,9 @@ export const SANDBOX_GONE_ERROR = 'sandbox_gone'
 
 export function useSandboxShellSessions(sandboxId: string | undefined) {
   return useQuery({
-    queryKey: sandboxId ? shellSessionsQueryKey(sandboxId) : ['shell-sessions', 'idle'],
+    queryKey: sandboxId
+      ? shellSessionsQueryKey(sandboxId)
+      : ['shell-sessions', 'idle'],
     enabled: Boolean(sandboxId),
     refetchInterval: (query) => {
       // Stop polling once the gateway has confirmed the sandbox is
@@ -1660,9 +1682,14 @@ export function useKillShellSession(
       }
     },
     onMutate: async (shellSessionId) => {
-      if (!sandboxId) return { previous: undefined as ShellSessionRow[] | undefined }
-      await queryClient.cancelQueries({ queryKey: shellSessionsQueryKey(sandboxId) })
-      const previous = queryClient.getQueryData<ShellSessionRow[]>(shellSessionsQueryKey(sandboxId))
+      if (!sandboxId)
+        return { previous: undefined as ShellSessionRow[] | undefined }
+      await queryClient.cancelQueries({
+        queryKey: shellSessionsQueryKey(sandboxId),
+      })
+      const previous = queryClient.getQueryData<ShellSessionRow[]>(
+        shellSessionsQueryKey(sandboxId),
+      )
       if (previous) {
         queryClient.setQueryData<ShellSessionRow[]>(
           shellSessionsQueryKey(sandboxId),
@@ -1673,14 +1700,17 @@ export function useKillShellSession(
     },
     onError: (_err, _shellSessionId, ctx) => {
       if (!sandboxId) return
-      const previous = (ctx as { previous?: ShellSessionRow[] } | undefined)?.previous
+      const previous = (ctx as { previous?: ShellSessionRow[] } | undefined)
+        ?.previous
       if (previous) {
         queryClient.setQueryData(shellSessionsQueryKey(sandboxId), previous)
       }
     },
     onSettled: () => {
       if (!sandboxId) return
-      queryClient.invalidateQueries({ queryKey: shellSessionsQueryKey(sandboxId) })
+      queryClient.invalidateQueries({
+        queryKey: shellSessionsQueryKey(sandboxId),
+      })
     },
   })
 }
@@ -1734,7 +1764,9 @@ export function useNotifyShellSessionCreated(sandboxId: string | undefined) {
 // Helper used by the panel to surface the current tab's shell
 // session ID (the one the user's WebSocket attached to). Stored in
 // sessionStorage by useSandboxShell — keep both in sync.
-export function readCurrentShellSessionId(sandboxId: string | undefined): string {
+export function readCurrentShellSessionId(
+  sandboxId: string | undefined,
+): string {
   if (!sandboxId) return ''
   try {
     return sessionStorage.getItem(shellSessionStorageKey(sandboxId)) ?? ''
@@ -1750,7 +1782,10 @@ export function readCurrentShellSessionId(sandboxId: string | undefined): string
 const SANDBOX_SNAPSHOTS_KEY = ['sandbox-snapshots']
 const SANDBOX_VOLUMES_KEY = ['sandbox-volumes']
 
-export function useSnapshots(): UseQueryResult<{ snapshots: Snapshot[]; total: number }, Error> {
+export function useSnapshots(): UseQueryResult<
+  { snapshots: Snapshot[]; total: number },
+  Error
+> {
   return useQuery({
     queryKey: SANDBOX_SNAPSHOTS_KEY,
     queryFn: () => listSnapshots(),
@@ -1758,7 +1793,11 @@ export function useSnapshots(): UseQueryResult<{ snapshots: Snapshot[]; total: n
   })
 }
 
-export function useCreateSnapshot(): UseMutationResult<Snapshot, Error, CreateSnapshotParams> {
+export function useCreateSnapshot(): UseMutationResult<
+  Snapshot,
+  Error,
+  CreateSnapshotParams
+> {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (params: CreateSnapshotParams) => createSnapshot(params),
@@ -1780,7 +1819,10 @@ export function useDeleteSnapshot(): UseMutationResult<void, Error, string> {
 
 // ─── Volumes (POR-77) ────────────────────────────────────────────────────────
 
-export function useVolumes(): UseQueryResult<{ volumes: Volume[]; total: number }, Error> {
+export function useVolumes(): UseQueryResult<
+  { volumes: Volume[]; total: number },
+  Error
+> {
   return useQuery({
     queryKey: SANDBOX_VOLUMES_KEY,
     queryFn: () => listVolumes(),

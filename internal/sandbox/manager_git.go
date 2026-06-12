@@ -17,8 +17,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
-// ErrUnsupportedBackend is returned when git import is attempted on a non-Docker backend.
-var ErrUnsupportedBackend = fmt.Errorf("git import is only supported on the Docker backend")
+// ErrUnsupportedBackend is returned when git import is attempted on a backend
+// that does not advertise the git_import runner capability.
+var ErrUnsupportedBackend = fmt.Errorf("git import is not supported by this sandbox runner")
 
 // SetGitHubApp sets the GitHub App client for git operations (clone, pre-flight checks).
 func (m *SandboxManager) SetGitHubApp(app *github.App) {
@@ -38,7 +39,7 @@ func (m *SandboxManager) dataDir() string {
 // The clone runs as uid 1000:1000 (the sandbox user) so files have correct ownership.
 // Token is passed via env var (never in URL or args). Returns the actual HEAD SHA and on-disk repo size.
 func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID string, config SandboxConfig) (repoHostPath string, commitSHA string, repoSizeBytes int64, err error) {
-	if m.backend.Name() != "docker" {
+	if !CapabilitiesForBackend(m.backend).Features.GitImport {
 		return "", "", 0, ErrUnsupportedBackend
 	}
 	if err := m.ensureDataDirWritable(); err != nil {

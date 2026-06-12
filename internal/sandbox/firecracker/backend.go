@@ -5,6 +5,7 @@ package firecracker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -134,6 +135,29 @@ func New(cfg FirecrackerConfig) (*FirecrackerBackend, error) {
 
 func (b *FirecrackerBackend) Name() string { return "firecracker" }
 
+func (b *FirecrackerBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
+	caps := sandbox.RunnerCapabilities{
+		Target:    b.Name(),
+		Placement: sandbox.RunnerPlacementLocal,
+		Health:    sandbox.RunnerHealthInGuestAgent,
+		Features: sandbox.RunnerFeatures{
+			WorkspaceSnapshot: true,
+			VMSnapshot:        true,
+			VMRestore:         true,
+			PortExposure:      true,
+			PersistentShell:   true,
+			SSH:               true,
+			Volumes:           true,
+			ComputerUse:       true,
+		},
+	}
+	if b != nil {
+		caps.Capacity.WarmPoolSize = b.config.Pool.MaxSize
+		caps.Capacity.WarmPoolLimit = b.config.Pool.MaxTotal
+	}
+	return caps
+}
+
 // TrackedPIDs returns the PIDs of every VM currently tracked by the
 // backend (active sandboxes + warm pool). The orphan reaper uses
 // this set to decide which child firecracker processes to kill.
@@ -250,12 +274,12 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 	// stall concurrent sandbox creates.
 	b.mu.Unlock()
 
-	// Deliver storage mounts to the guest over vsock. Firecracker has no
+	// Deliver storage mounts to the guest toolbox. Firecracker has no
 	// env-injection path (unlike docker/k8s, which read SANDBOX_MOUNTS_JSON
 	// from the container env), so the mounts — including the per-mount,
 	// tenant-scoped R2 credentials set by the everstack-volume rewrite — are
-	// parsed from the same env var and pushed over vsock after acquire. Covers
-	// both cold and warm-pool VMs since every sandbox passes through Create.
+	// parsed from the same env var and pushed after acquire. Covers both cold
+	// and warm-pool VMs since every sandbox passes through Create.
 	// Best-effort: a failure is logged but doesn't fail creation.
 	if raw := config.EnvVars["SANDBOX_MOUNTS_JSON"]; raw != "" && vm.Vsock != nil {
 		var mounts []sandbox.StorageMountConfig
@@ -263,10 +287,7 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 			logger.WithFields("sandbox_id", id, "error", err.Error()).
 				Warn("firecracker_sandbox: invalid SANDBOX_MOUNTS_JSON")
 		} else if len(mounts) > 0 {
-			if werr := vm.Vsock.WaitReady(ctx, 10*time.Second); werr != nil {
-				logger.WithFields("sandbox_id", id, "error", werr.Error()).
-					Warn("firecracker_sandbox: guest not ready for mount config")
-			} else if merr := vm.Vsock.ConfigureMounts(ctx, mounts); merr != nil {
+			if merr := vm.ToolboxConfigureMounts(ctx, mounts); merr != nil {
 				logger.WithFields("sandbox_id", id, "error", merr.Error()).
 					Warn("firecracker_sandbox: failed to configure storage mounts")
 			}
@@ -284,7 +305,7 @@ func (b *FirecrackerBackend) Create(ctx context.Context, id string, config sandb
 	}, nil
 }
 
-// Exec runs a command inside the microVM via vsock communication.
+// Exec runs a command inside the microVM via the guest toolbox.
 func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	b.mu.RLock()
 	vm, ok := b.vms[id]
@@ -312,12 +333,12 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 		Line:      fmt.Sprintf("$ %s", strings.Join(cmd, " ")),
 	})
 
-	result, err := vm.Vsock.Exec(ctx, ExecCommand{
-		ID:      fmt.Sprintf("exec_%d", time.Now().UnixNano()),
-		Command: cmd,
-		WorkDir: req.WorkDir,
-		Env:     req.Env,
-		Timeout: int(timeout.Milliseconds()),
+	result, err := vm.ToolboxExec(ctx, ExecCommand{
+		ID:        fmt.Sprintf("exec_%d", time.Now().UnixNano()),
+		Command:   cmd,
+		WorkDir:   req.WorkDir,
+		Env:       req.Env,
+		TimeoutMS: int(timeout.Milliseconds()),
 	})
 	if err != nil {
 		sl.Append(logbuffer.Entry{
@@ -352,7 +373,7 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 	return result, nil
 }
 
-// WriteFile writes content to a path inside the VM via vsock.
+// WriteFile writes content to a path inside the VM via the guest toolbox.
 func (b *FirecrackerBackend) WriteFile(ctx context.Context, id string, path string, content []byte) error {
 	b.mu.RLock()
 	vm, ok := b.vms[id]
@@ -362,7 +383,7 @@ func (b *FirecrackerBackend) WriteFile(ctx context.Context, id string, path stri
 		return fmt.Errorf("VM not found for sandbox %s", id)
 	}
 
-	err := vm.Vsock.WriteFile(ctx, path, content)
+	err := vm.ToolboxWriteFile(ctx, path, content)
 	if err != nil {
 		b.getOrCreateLogs(id).Append(logbuffer.Entry{
 			Timestamp: time.Now(),
@@ -373,7 +394,7 @@ func (b *FirecrackerBackend) WriteFile(ctx context.Context, id string, path stri
 	return err
 }
 
-// ReadFile reads content from a path inside the VM via vsock.
+// ReadFile reads content from a path inside the VM via the guest toolbox.
 func (b *FirecrackerBackend) ReadFile(ctx context.Context, id string, path string) ([]byte, error) {
 	b.mu.RLock()
 	vm, ok := b.vms[id]
@@ -383,7 +404,7 @@ func (b *FirecrackerBackend) ReadFile(ctx context.Context, id string, path strin
 		return nil, fmt.Errorf("VM not found for sandbox %s", id)
 	}
 
-	content, err := vm.Vsock.ReadFile(ctx, path)
+	content, err := vm.ToolboxReadFile(ctx, path)
 	if err != nil {
 		b.getOrCreateLogs(id).Append(logbuffer.Entry{
 			Timestamp: time.Now(),
@@ -395,7 +416,7 @@ func (b *FirecrackerBackend) ReadFile(ctx context.Context, id string, path strin
 	return content, nil
 }
 
-// ListFiles lists directory contents inside the VM via vsock.
+// ListFiles lists directory contents inside the VM via the guest toolbox.
 func (b *FirecrackerBackend) ListFiles(ctx context.Context, id string, path string) ([]sandbox.FileInfo, error) {
 	b.mu.RLock()
 	vm, ok := b.vms[id]
@@ -405,7 +426,7 @@ func (b *FirecrackerBackend) ListFiles(ctx context.Context, id string, path stri
 		return nil, fmt.Errorf("VM not found for sandbox %s", id)
 	}
 
-	files, err := vm.Vsock.ListFiles(ctx, path)
+	files, err := vm.ToolboxListFiles(ctx, path)
 	if err != nil {
 		b.getOrCreateLogs(id).Append(logbuffer.Entry{
 			Timestamp: time.Now(),
@@ -493,6 +514,7 @@ func (b *FirecrackerBackend) Status(ctx context.Context, id string) (*sandbox.In
 //   - there's no HealthMonitor (NetworkDeny VMs — no probe to run, so
 //     we report healthy rather than artificially false-alarm); or
 //   - the monitor's atomic flag says the last tick saw 204 No Content.
+//
 // false when the monitor's last tick failed. Lock-free read; safe to
 // call from any goroutine without coordinating with the monitor's
 // own locking.
@@ -577,11 +599,11 @@ func (b *FirecrackerBackend) Stats(ctx context.Context, id string) (*sandbox.Con
 	}
 
 	statsCmd := []string{"sh", "-c", firecrackerStatsScript}
-	result, err := vm.Vsock.Exec(ctx, ExecCommand{
-		ID:      fmt.Sprintf("stats_%d", time.Now().UnixNano()),
-		Command: statsCmd,
-		WorkDir: "/trooper",
-		Timeout: 5000,
+	result, err := vm.ToolboxExec(ctx, ExecCommand{
+		ID:        fmt.Sprintf("stats_%d", time.Now().UnixNano()),
+		Command:   statsCmd,
+		WorkDir:   "/trooper",
+		TimeoutMS: 5000,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to collect guest stats: %w", err)
@@ -710,14 +732,10 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 		Cols:      80,
 	}
 
-	// Phase 5b transport switch. Defaults to vsock so we don't
-	// silently move the production shell path; operators flip the
-	// env to "ws" to migrate per-fcagent. WS is only attempted when
-	// the VM has a routable guest IP (deny-mode sandboxes don't).
-	// On WS dial failure we DO NOT fall back to vsock automatically —
-	// silent fallback would hide regressions during the rollout. If
-	// you flipped the flag and the new path is broken, the operator
-	// sees the WS error directly and can roll back the flag.
+	// Prefer the HTTP/WebSocket toolbox path when the VM has a routable guest IP.
+	// Vsock remains the compatibility fallback for old guests, early boot, and
+	// deny-network sandboxes. Guest-level errors (for example session_gone) are
+	// surfaced directly and do not fall back.
 	var (
 		conn   net.Conn
 		result ShellOpenResult
@@ -727,6 +745,12 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 	switch transport {
 	case shellTransportWS:
 		conn, result, err = OpenShellViaWS(ctx, vm.Network.GuestIP, shellParams)
+		if errors.Is(err, ErrShellWSUnavailable) {
+			logger.WithFields("sandbox_id", id, "error", err.Error()).
+				Debug("firecracker: shell WS unavailable, falling back to vsock")
+			transport = shellTransportVsock
+			conn, result, err = vm.Vsock.OpenShell(ctx, shellParams)
+		}
 	default:
 		conn, result, err = vm.Vsock.OpenShell(ctx, shellParams)
 	}
@@ -768,7 +792,7 @@ func (b *FirecrackerBackend) ListShellSessionsWithClock(ctx context.Context, id 
 	if !ok {
 		return nil, 0, fmt.Errorf("VM not found for sandbox %s", id)
 	}
-	resp, err := vm.Vsock.ListSessionsRaw(ctx)
+	resp, err := vm.ToolboxListSessionsRaw(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -812,7 +836,7 @@ func (b *FirecrackerBackend) KillShellSession(ctx context.Context, id, shellSess
 	if !ok {
 		return fmt.Errorf("VM not found for sandbox %s", id)
 	}
-	return vm.Vsock.KillSession(ctx, shellSessionID)
+	return vm.ToolboxKillSession(ctx, shellSessionID)
 }
 
 // List returns running Firecracker VMs known to this process.

@@ -31,20 +31,6 @@ import (
 	"strings"
 )
 
-type mountConfig struct {
-	Type      string `json:"type"`
-	Bucket    string `json:"bucket"`
-	MountPath string `json:"mount_path"`
-	Endpoint  string `json:"endpoint,omitempty"`
-	SubPath   string `json:"subpath,omitempty"`
-	ReadOnly  bool   `json:"read_only,omitempty"`
-	// Per-mount S3/R2 credentials (optional). Applied to the mount subprocess
-	// env only; empty = inherit the agent env (legacy).
-	AccessKeyID     string `json:"access_key_id,omitempty"`
-	SecretAccessKey string `json:"secret_access_key,omitempty"`
-	SessionToken    string `json:"session_token,omitempty"`
-}
-
 // s3MountEnv builds the environment for an S3/R2 mount subprocess. With
 // per-mount credentials, it starts from a copy of the agent env with any
 // inherited AWS_* creds stripped, then injects only this mount's creds — so the
