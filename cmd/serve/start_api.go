@@ -1724,7 +1724,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// until phase 3 cutover.
 		if reconcilerEnabled() && agentsDB != nil {
 			repo := sandboxlc.NewRepository(agentsDB)
-			rec := sandboxlc.NewReconciler(repo, sandboxMgr.Backend(), agentsDB)
+			// The reconciler drives the MANAGER's executor methods, not
+			// the raw backend: stop snapshots /trooper before destroy,
+			// revive restores it, archive moves it to object storage.
+			// Wiring the raw backend here (the original phase-1 shape)
+			// silently lost workspace data on every reconciler-driven
+			// stop/revive cycle.
+			rec := sandboxlc.NewReconciler(repo, sandboxMgr, agentsDB)
 			agentsServer.SetLifecycleRepo(repo)
 
 			// One-shot backfill: assign short_code to legacy rows that
@@ -1798,6 +1804,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			}()
 			log.Printf("[sandbox] archive checker enabled (interval=%s)", archiveChecker.Interval)
+
+			// HealthSweeper: detects VMs that died outside our control
+			// (guest crash, OOM, host loss) by probing running rows via
+			// backend Status. Confirmed-dead rows move to the recoverable
+			// 'error' state with error_reason='vm_not_found' instead of
+			// staying 'running' forever.
+			healthSweeper := sandboxlc.NewHealthSweeper(agentsDB, repo, sandboxMgr)
+			go func() {
+				if err := healthSweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+					logger.WithError(err).Error("sandbox_health_sweeper: stopped with error")
+				}
+			}()
+			log.Printf("[sandbox] health sweeper enabled (interval=%s)", healthSweeper.Interval)
 		}
 
 		// Wire trooper manager for trooper provisioning/lifecycle

@@ -30,18 +30,21 @@ type IdleChecker struct {
 	leaderKey string
 
 	// Tunables.
-	Interval        time.Duration // how often to scan
-	DefaultIdleSecs int           // fallback when row's idle_retention_secs is 0
+	Interval           time.Duration // how often to scan
+	DefaultIdleMinutes int           // tier fallback when row's auto_stop_minutes is NULL
 }
 
 // NewIdleChecker returns an IdleChecker with sensible defaults.
+// The 15 minute default auto-stop matches Daytona's; per-plan-tier
+// overrides come in via SetIdleWindow / the row's own
+// auto_stop_minutes.
 func NewIdleChecker(db *sqlx.DB, repo *Repository) *IdleChecker {
 	return &IdleChecker{
-		db:              db,
-		repo:            repo,
-		leaderKey:       "sandbox-idle-checker",
-		Interval:        15 * time.Second,
-		DefaultIdleSecs: 1800, // 30 min
+		db:                 db,
+		repo:               repo,
+		leaderKey:          "sandbox-idle-checker",
+		Interval:           15 * time.Second,
+		DefaultIdleMinutes: 15,
 	}
 }
 
@@ -55,7 +58,7 @@ func NewIdleChecker(db *sqlx.DB, repo *Repository) *IdleChecker {
 func (i *IdleChecker) Run(ctx context.Context) error {
 	logger.WithFields(
 		"interval_s", i.Interval.Seconds(),
-		"default_idle_s", i.DefaultIdleSecs,
+		"default_idle_minutes", i.DefaultIdleMinutes,
 	).Info("sandbox_idle_checker: starting")
 
 	t := time.NewTicker(i.Interval)
@@ -67,38 +70,41 @@ func (i *IdleChecker) Run(ctx context.Context) error {
 			logger.Info("sandbox_idle_checker: stopping")
 			return ctx.Err()
 		case <-t.C:
-			if !i.acquireLeaderLock(ctx) {
-				continue
-			}
 			i.tick(ctx)
-			i.releaseLeaderLock(ctx)
 		}
 	}
 }
 
-func (i *IdleChecker) acquireLeaderLock(ctx context.Context) bool {
-	var locked bool
-	if err := i.db.GetContext(ctx, &locked,
-		`SELECT pg_try_advisory_lock(hashtext($1))`, i.leaderKey); err != nil {
-		return false
-	}
-	return locked
-}
-
-func (i *IdleChecker) releaseLeaderLock(ctx context.Context) {
-	_, _ = i.db.ExecContext(ctx,
-		`SELECT pg_advisory_unlock(hashtext($1))`, i.leaderKey)
-}
-
-// tick scans for idle rows and bumps desired_state. Single SQL pass
-// computes the idle window per row using the row's own
-// idle_retention_secs (with the fallback for zero-valued rows).
+// tick scans for idle rows and bumps desired_state. The leader lock
+// uses pg_try_advisory_xact_lock inside the scan transaction: the old
+// session-scoped pg_try_advisory_lock acquired on one pooled
+// connection and released on another, silently leaking the lock and
+// disabling the checker once a second gateway pod existed.
+//
+// Idle window per row: auto_stop_minutes (NULL = the tier default
+// passed in, 0 = auto-stop disabled). The legacy idle_retention_secs
+// semantics had 0 meaning both "disabled" (legacy reaper) and "use
+// default" (old query here); the minutes column makes them distinct.
 //
 // Important: persistent troopers (persistent=true) and rows with
 // keep_warm=true are EXCLUDED here. The trooper layer manages those
 // via its own resolver and a different cadence; double-managing
 // would race.
 func (i *IdleChecker) tick(ctx context.Context) {
+	tx, err := i.db.BeginTxx(ctx, nil)
+	if err != nil {
+		logger.WithFields("error", err.Error()).
+			Warn("sandbox_idle_checker: begin failed")
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var locked bool
+	if err := tx.GetContext(ctx, &locked,
+		`SELECT pg_try_advisory_xact_lock(hashtext($1))`, i.leaderKey); err != nil || !locked {
+		return
+	}
+
 	const q = `
 		SELECT id, tenant_id
 		FROM sandbox_instances
@@ -107,11 +113,8 @@ func (i *IdleChecker) tick(ctx context.Context) {
 		  AND COALESCE(persistent, false) = false
 		  AND COALESCE(keep_warm,  false) = false
 		  AND last_used_at IS NOT NULL
-		  AND CASE
-			WHEN COALESCE(idle_retention_secs, 0) > 0
-				THEN last_used_at < NOW() - make_interval(secs => idle_retention_secs)
-			ELSE last_used_at < NOW() - make_interval(secs => $3)
-		  END
+		  AND COALESCE(auto_stop_minutes, $3) > 0
+		  AND last_used_at < NOW() - make_interval(mins => COALESCE(auto_stop_minutes, $3))
 		LIMIT 100`
 
 	type idleRow struct {
@@ -119,8 +122,8 @@ func (i *IdleChecker) tick(ctx context.Context) {
 		TenantID string `db:"tenant_id"`
 	}
 	var rows []idleRow
-	if err := i.db.SelectContext(ctx, &rows, q,
-		StateRunning, DesireRunning, i.DefaultIdleSecs); err != nil {
+	if err := tx.SelectContext(ctx, &rows, q,
+		StateRunning, DesireRunning, i.DefaultIdleMinutes); err != nil {
 		logger.WithFields("error", err.Error()).
 			Warn("sandbox_idle_checker: query failed")
 		return
@@ -149,13 +152,17 @@ func (i *IdleChecker) tick(ctx context.Context) {
 }
 
 // SetIdleWindow lets callers override the default idle window for
-// rows whose idle_retention_secs is unset. Mostly useful for tests.
+// rows whose auto_stop_minutes is unset. Mostly useful for tests.
 func (i *IdleChecker) SetIdleWindow(d time.Duration) {
-	i.DefaultIdleSecs = int(d.Seconds())
+	mins := int(d.Minutes())
+	if mins < 1 {
+		mins = 1
+	}
+	i.DefaultIdleMinutes = mins
 }
 
 // describe returns a one-line summary for log lines / metrics labels.
 func (i *IdleChecker) describe() string {
-	return fmt.Sprintf("IdleChecker{interval=%s default=%ds}",
-		i.Interval, i.DefaultIdleSecs)
+	return fmt.Sprintf("IdleChecker{interval=%s default=%dm}",
+		i.Interval, i.DefaultIdleMinutes)
 }

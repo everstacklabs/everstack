@@ -51,32 +51,40 @@ func (c *ArchiveChecker) Run(ctx context.Context) error {
 			logger.Info("sandbox_archive_checker: stopping")
 			return ctx.Err()
 		case <-t.C:
-			if !c.acquireLeaderLock(ctx) {
-				continue
-			}
-			c.tickArchive(ctx)
-			c.tickDelete(ctx)
-			c.releaseLeaderLock(ctx)
+			c.withLeaderLock(ctx, func() {
+				c.tickArchive(ctx)
+				c.tickDelete(ctx)
+			})
 		}
 	}
 }
 
-func (c *ArchiveChecker) acquireLeaderLock(ctx context.Context) bool {
-	var locked bool
-	if err := c.db.GetContext(ctx, &locked,
-		`SELECT pg_try_advisory_lock(hashtext($1))`, c.leaderKey); err != nil {
-		return false
+// withLeaderLock runs fn while holding an xact-scoped advisory lock.
+// The previous session-scoped pg_try_advisory_lock acquired on one
+// pooled connection and released on another, silently leaking the lock
+// (and disabling the checker entirely) once more than one gateway pod
+// existed. The xact-scoped variant ties acquire and release to the
+// same connection by construction.
+func (c *ArchiveChecker) withLeaderLock(ctx context.Context, fn func()) {
+	tx, err := c.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return
 	}
-	return locked
+	defer func() { _ = tx.Rollback() }()
+	var locked bool
+	if err := tx.GetContext(ctx, &locked,
+		`SELECT pg_try_advisory_xact_lock(hashtext($1))`, c.leaderKey); err != nil || !locked {
+		return
+	}
+	fn()
 }
 
-func (c *ArchiveChecker) releaseLeaderLock(ctx context.Context) {
-	_, _ = c.db.ExecContext(ctx,
-		`SELECT pg_advisory_unlock(hashtext($1))`, c.leaderKey)
-}
-
-// tickArchive finds sleeping sandboxes past auto_archive_after_days and
-// transitions them to desired_state='archived'.
+// tickArchive finds sleeping sandboxes past their auto-archive window
+// and transitions them to desired_state='archived'.
+//
+// Window resolution: auto_archive_minutes when set (0 = disabled),
+// else legacy auto_archive_after_days for rows that predate the
+// minutes migration.
 func (c *ArchiveChecker) tickArchive(ctx context.Context) {
 	// stopped_at records when the VM was stopped (set during stopping→sleeping).
 	// We use it to measure how long the sandbox has been in the sleeping state.
@@ -86,9 +94,9 @@ func (c *ArchiveChecker) tickArchive(ctx context.Context) {
 		WHERE lifecycle_state          = 'sleeping'
 		  AND desired_state            = 'sleeping'
 		  AND COALESCE(persistent, false) = false
-		  AND auto_archive_after_days  > 0
+		  AND COALESCE(auto_archive_minutes, auto_archive_after_days * 1440, 0) > 0
 		  AND stopped_at IS NOT NULL
-		  AND stopped_at < NOW() - make_interval(days => auto_archive_after_days)
+		  AND stopped_at < NOW() - make_interval(mins => COALESCE(auto_archive_minutes, auto_archive_after_days * 1440))
 		LIMIT 100`
 
 	type row struct {
@@ -112,26 +120,44 @@ func (c *ArchiveChecker) tickArchive(ctx context.Context) {
 	}
 }
 
-// tickDelete finds sleeping or archived sandboxes past auto_delete_after_days
-// and transitions them to desired_state='terminated'.
+// tickDelete finds sandboxes past their auto-delete window and
+// transitions them to desired_state='terminated'.
 //
-// For sleeping rows: elapsed time measured from stopped_at.
-// For archived rows: elapsed time measured from archived_at.
+// Window resolution: auto_delete_minutes when set (-1 = never,
+// 0 = ephemeral: delete as soon as stopped), else legacy
+// auto_delete_after_days.
+//
+// Elapsed time is measured from stopped_at for sleeping rows,
+// archived_at for archived rows, and error_at for error rows (an
+// abandoned error row should not outlive its retention any more than
+// a sleeping one would).
+//
+// Expired legacy revivable_until rows are also covered here: the
+// legacy reaper's Pass 2 used to terminate them; folding the clause in
+// keeps pre-migration rows on their promised retention schedule.
 func (c *ArchiveChecker) tickDelete(ctx context.Context) {
 	const q = `
 		SELECT id, tenant_id
 		FROM sandbox_instances
-		WHERE lifecycle_state IN ('sleeping', 'archived')
-		  AND desired_state   IN ('sleeping', 'archived')
+		WHERE lifecycle_state IN ('sleeping', 'archived', 'error')
+		  AND desired_state   IN ('sleeping', 'archived', 'running')
 		  AND COALESCE(persistent, false) = false
-		  AND auto_delete_after_days >= 0
 		  AND (
-		      (lifecycle_state = 'sleeping'
-		          AND stopped_at IS NOT NULL
-		          AND stopped_at < NOW() - make_interval(days => auto_delete_after_days))
-		   OR (lifecycle_state = 'archived'
-		          AND archived_at IS NOT NULL
-		          AND archived_at < NOW() - make_interval(days => auto_delete_after_days))
+		      (COALESCE(auto_delete_minutes, auto_delete_after_days * 1440, -1) >= 0
+		       AND (
+		           (lifecycle_state = 'sleeping'
+		               AND stopped_at IS NOT NULL
+		               AND stopped_at < NOW() - make_interval(mins => COALESCE(auto_delete_minutes, auto_delete_after_days * 1440)))
+		        OR (lifecycle_state = 'archived'
+		               AND archived_at IS NOT NULL
+		               AND archived_at < NOW() - make_interval(mins => COALESCE(auto_delete_minutes, auto_delete_after_days * 1440)))
+		        OR (lifecycle_state = 'error'
+		               AND error_at IS NOT NULL
+		               AND error_at < NOW() - make_interval(mins => GREATEST(COALESCE(auto_delete_minutes, auto_delete_after_days * 1440), 1440)))
+		       ))
+		   OR (lifecycle_state = 'sleeping'
+		           AND revivable_until IS NOT NULL
+		           AND revivable_until < NOW())
 		  )
 		LIMIT 100`
 
