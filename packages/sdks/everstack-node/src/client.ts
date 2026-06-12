@@ -257,7 +257,12 @@ export class Everstack<TModels extends string = AllModels> {
     this.chat = new Chat<TModels>(this._client);
     this.embeddings = new Embeddings<TModels>(this._client);
     this.models = new Models(this._client);
-    this.agents = new Agents(agentsClient, this._options.orgId);
+    this.agents = new Agents(agentsClient, this._options.orgId, {
+      baseUrl: this._options.baseUrl,
+      apiKey: this._options.apiKey,
+      tenantId: this._options.orgId,
+      headers: this._options.headers,
+    });
     this.channels = new Channels(channelsClient);
     this.datasets = new Datasets(datasetsClient);
     this.evaluations = new Evaluations(evaluationsClient);

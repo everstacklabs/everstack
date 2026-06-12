@@ -1,6 +1,6 @@
 // AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 // Generated from data/catalog/models.yaml
-// Last generated: 2026-05-26T22:53:14.472Z
+// Last generated: 2026-06-12T10:48:20.581Z
 
 /* eslint-disable */
 

@@ -484,6 +484,43 @@ type MethodOutput<K extends keyof AgentsClient> = Awaited<
   ReturnType<AgentsClient[K]>
 >;
 
+/** REST transport options for the non-RPC sandbox surfaces. */
+export interface AgentsRestOptions {
+  baseUrl: string;
+  apiKey: string;
+  tenantId?: string;
+  headers?: Record<string, string>;
+}
+
+/** A directory entry returned by sandboxes.fs.list. */
+export interface SandboxFileInfo {
+  name: string;
+  path?: string;
+  size?: number;
+  is_dir?: boolean;
+  mode?: string;
+  mod_time?: string;
+}
+
+/** Result of a synchronous session command execution. */
+export interface SandboxSessionCommandResult {
+  session_id: string;
+  command_id: string;
+  exit_code?: number;
+  timed_out?: boolean;
+  output?: string;
+  running?: boolean;
+  pid?: string;
+}
+
+/** Status of an asynchronous session command. */
+export interface SandboxSessionCommandStatus {
+  session_id: string;
+  command_id: string;
+  running: boolean;
+  exit_code?: string;
+}
+
 // ---------------------------------------------------------------------------
 // Agents resource class
 // ---------------------------------------------------------------------------
@@ -661,6 +698,115 @@ export class Agents {
       request: MethodInput<"terminateSandbox">,
       options?: MethodOptions<"terminateSandbox">,
     ) => this._callRaw("terminateSandbox", request, options),
+    updateAutoIntervals: (
+      request: MethodInput<"updateSandboxAutoIntervals">,
+      options?: MethodOptions<"updateSandboxAutoIntervals">,
+    ) => this._callRaw("updateSandboxAutoIntervals", request, options),
+
+    // Daytona-style lifecycle verbs (REST). `start` resumes a stopped
+    // or archived sandbox; `archive` moves a stopped sandbox's
+    // filesystem to object storage; `delete` destroys it; `recover`
+    // re-enters convergence from the error state. All are async:
+    // the response carries the accepted state and convergence follows.
+    start: (sandboxId: string) =>
+      this._restJSON("POST", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/start`),
+    archive: (sandboxId: string) =>
+      this._restJSON("POST", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/archive`),
+    delete: (sandboxId: string) =>
+      this._restJSON("DELETE", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}`),
+    recover: (sandboxId: string) =>
+      this._restJSON("POST", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/recover`),
+
+    // File system operations inside a sandbox (Daytona fs parity).
+    fs: {
+      list: (sandboxId: string, path?: string) =>
+        this._restJSON(
+          "GET",
+          `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/list${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+        ) as unknown as Promise<{ path: string; files: SandboxFileInfo[] }>,
+      upload: (sandboxId: string, path: string, content: Uint8Array | string) =>
+        this._restJSON(
+          "POST",
+          `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/upload?path=${encodeURIComponent(path)}`,
+          { rawBody: typeof content === "string" ? new TextEncoder().encode(content) : content },
+        ) as unknown as Promise<{ path: string; size_bytes: number }>,
+      download: async (sandboxId: string, path: string): Promise<Uint8Array> => {
+        const res = await this._restFetch(
+          "GET",
+          `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/download?path=${encodeURIComponent(path)}`,
+        );
+        return new Uint8Array(await res.arrayBuffer());
+      },
+      mkdir: (sandboxId: string, path: string, mode?: string) =>
+        this._restJSON("POST", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/mkdir`, {
+          json: { path, mode },
+        }),
+      delete: (sandboxId: string, path: string, recursive = false) =>
+        this._restJSON("POST", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/delete`, {
+          json: { path, recursive },
+        }),
+      move: (sandboxId: string, source: string, destination: string) =>
+        this._restJSON("POST", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/move`, {
+          json: { source, destination },
+        }),
+      setPermissions: (
+        sandboxId: string,
+        path: string,
+        opts: { mode?: string; owner?: string; group?: string },
+      ) =>
+        this._restJSON("POST", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/permissions`, {
+          json: { path, ...opts },
+        }),
+    },
+
+    // Persistent exec sessions (Daytona process API). Shell state
+    // (cwd + exported env) carries across commands within a session.
+    process: {
+      createSession: (sandboxId: string, sessionId?: string) =>
+        this._restJSON("POST", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions`, {
+          json: sessionId ? { session_id: sessionId } : {},
+        }) as unknown as Promise<{ session_id: string }>,
+      listSessions: (sandboxId: string) =>
+        this._restJSON("GET", `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions`) as unknown as Promise<{
+          sessions: string[];
+        }>,
+      deleteSession: (sandboxId: string, sessionId: string) =>
+        this._restJSON(
+          "DELETE",
+          `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions/${encodeURIComponent(sessionId)}`,
+        ),
+      executeSessionCommand: (
+        sandboxId: string,
+        sessionId: string,
+        command: string,
+        opts?: { runAsync?: boolean; timeoutSeconds?: number; env?: Record<string, string>; cwd?: string },
+      ) =>
+        this._restJSON(
+          "POST",
+          `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions/${encodeURIComponent(sessionId)}/exec`,
+          {
+            json: {
+              command,
+              run_async: opts?.runAsync ?? false,
+              timeout_seconds: opts?.timeoutSeconds,
+              env: opts?.env,
+              cwd: opts?.cwd,
+            },
+          },
+        ) as unknown as Promise<SandboxSessionCommandResult>,
+      getCommandStatus: (sandboxId: string, sessionId: string, commandId: string) =>
+        this._restJSON(
+          "GET",
+          `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions/${encodeURIComponent(sessionId)}/commands/${encodeURIComponent(commandId)}`,
+        ) as unknown as Promise<SandboxSessionCommandStatus>,
+      getCommandLogs: async (sandboxId: string, sessionId: string, commandId: string): Promise<string> => {
+        const res = await this._restFetch(
+          "GET",
+          `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions/${encodeURIComponent(sessionId)}/commands/${encodeURIComponent(commandId)}/logs`,
+        );
+        return res.text();
+      },
+    },
   };
 
   readonly crons = {
@@ -896,9 +1042,66 @@ export class Agents {
   // -----------------------------------------------------------------------
 
   /** @internal */
-  constructor(client: AgentsClient, tenantId?: string) {
+  constructor(client: AgentsClient, tenantId?: string, rest?: AgentsRestOptions) {
     this.raw = client;
     this._tenantId = tenantId ?? "";
+    this._rest = rest;
+  }
+
+  /** @internal REST transport config for the non-RPC sandbox surfaces
+   * (fs, process sessions, lifecycle verbs). Mirrors the Memory
+   * resource's pattern. */
+  private _rest?: AgentsRestOptions;
+
+  /** @internal */
+  private async _restFetch(
+    method: string,
+    path: string,
+    opts?: { json?: unknown; rawBody?: Uint8Array },
+  ): Promise<Response> {
+    if (!this._rest) {
+      throw new Error(
+        "REST sandbox APIs are unavailable: client was constructed without REST options",
+      );
+    }
+    const headers: Record<string, string> = {
+      "x-mf-api-key": this._rest.apiKey,
+    };
+    if (this._rest.tenantId) {
+      headers["x-mf-tenant-id"] = this._rest.tenantId;
+    }
+    if (this._rest.headers) {
+      Object.assign(headers, this._rest.headers);
+    }
+    let body: BodyInit | undefined;
+    if (opts?.json !== undefined) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(opts.json);
+    } else if (opts?.rawBody !== undefined) {
+      headers["Content-Type"] = "application/octet-stream";
+      body = opts.rawBody as unknown as BodyInit;
+    }
+    const res = await fetch(`${this._rest.baseUrl}${path}`, { method, headers, body });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        detail = await res.text();
+      } catch {
+        // body unavailable; status alone will have to do
+      }
+      throw new Error(`sandbox API ${method} ${path} failed (${res.status}): ${detail}`);
+    }
+    return res;
+  }
+
+  /** @internal */
+  private async _restJSON(
+    method: string,
+    path: string,
+    opts?: { json?: unknown; rawBody?: Uint8Array },
+  ): Promise<Record<string, unknown>> {
+    const res = await this._restFetch(method, path, opts);
+    return (await res.json()) as Record<string, unknown>;
   }
 
   // -----------------------------------------------------------------------
