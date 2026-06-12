@@ -5,8 +5,13 @@ import { OverviewTab, InstancesTab, ShellTab, LogsTab, MetricsTab, EventsTab, Po
 
 const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
 
+// Inventory-first (Daytona-style): the instances list is the landing
+// tab; clicking a row opens the sandbox detail page. The remaining
+// tabs here are account-level surfaces (overview tiles, gateway
+// network, snapshots, volumes) plus the legacy per-sandbox tabs which
+// stay routable so old deep links keep working.
 const sandboxSearchSchema = z.object({
-    tab: z.enum(['overview', 'instances', 'shell', 'logs', 'metrics', 'events', 'ports', 'crons', 'webhooks', 'network', 'snapshots', 'volumes']).optional().default('overview'),
+    tab: z.enum(['overview', 'instances', 'shell', 'logs', 'metrics', 'events', 'ports', 'crons', 'webhooks', 'network', 'snapshots', 'volumes']).optional().default('instances'),
     sessionId: z.string().optional(),
     sandboxId: z.string().optional(),
 })

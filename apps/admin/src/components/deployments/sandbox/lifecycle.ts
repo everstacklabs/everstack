@@ -49,6 +49,11 @@ const PUBLIC_STATE: Record<string, string> = {
 }
 
 export function sandboxStatusLabel(inst: SandboxInstance): string {
+    // Prefer the server-derived public label when present (newer
+    // gateways); fall back to the local mapping for older responses.
+    if (inst.state?.trim()) {
+        return inst.state.trim()
+    }
     const internal = sandboxLifecycle(inst)
     return PUBLIC_STATE[internal] ?? internal
 }

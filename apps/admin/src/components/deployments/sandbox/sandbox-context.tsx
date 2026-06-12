@@ -16,6 +16,10 @@ interface SandboxContextValue {
     setSelectedSandboxId: (id: string) => void
     activeSessionId: string | undefined
     activeSandboxId: string | undefined
+    // pinned: the provider is scoped to exactly one sandbox (the
+    // detail page). Pickers render a static label and selection
+    // setters are no-ops.
+    pinned: boolean
 }
 
 const SandboxContext = createContext<SandboxContextValue | null>(null)
@@ -34,9 +38,15 @@ interface SandboxProviderProps {
     children: ReactNode
     initialSessionId?: string
     initialSandboxId?: string
+    // pinned scopes the provider to exactly one sandbox (the detail
+    // page): no fallback-to-first-running, no running requirement
+    // (stopped/error sandboxes have detail pages too), and selection
+    // setters become no-ops so embedded tab components cannot navigate
+    // the user away.
+    pinned?: boolean
 }
 
-export function SandboxProvider({ children, initialSessionId, initialSandboxId }: SandboxProviderProps) {
+export function SandboxProvider({ children, initialSessionId, initialSandboxId, pinned = false }: SandboxProviderProps) {
     const { data, isLoading } = useSandboxInstances()
     const instances = data?.instances ?? []
     const navigate = useNavigate({ from: '/deployments/sandboxes/' })
@@ -45,6 +55,7 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId }
     const selectedSandboxId = initialSandboxId ?? ''
 
     const setSelectedSessionId = (id: string) => {
+        if (pinned) return
         const inst = instances.find((i) => i.sessionId === id)
         navigate({
             search: (prev) => ({
@@ -56,6 +67,7 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId }
     }
 
     const setSelectedSandboxId = (id: string) => {
+        if (pinned) return
         const inst = instances.find((i) => i.id === id)
         navigate({
             search: (prev) => ({
@@ -67,6 +79,15 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId }
     }
 
     const { activeSessionId, activeSandboxId } = useMemo(() => {
+        // Pinned: the sandbox id is authoritative regardless of state.
+        if (pinned && selectedSandboxId) {
+            const inst = instances.find((i) => i.id === selectedSandboxId)
+            return {
+                activeSessionId: inst?.sessionId,
+                activeSandboxId: selectedSandboxId,
+            }
+        }
+
         const runningInstances = instances.filter(isSandboxRunning)
         const runningSessionIds = new Set(runningInstances.map((i) => i.sessionId))
 
@@ -101,7 +122,7 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId }
             activeSessionId: first?.sessionId,
             activeSandboxId: first?.id,
         }
-    }, [instances, selectedSessionId, selectedSandboxId])
+    }, [instances, selectedSessionId, selectedSandboxId, pinned])
 
     const value = useMemo<SandboxContextValue>(
         () => ({
@@ -113,9 +134,10 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId }
             setSelectedSandboxId,
             activeSessionId,
             activeSandboxId,
+            pinned,
         }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [instances, isLoading, selectedSessionId, selectedSandboxId, activeSessionId, activeSandboxId],
+        [instances, isLoading, selectedSessionId, selectedSandboxId, activeSessionId, activeSandboxId, pinned],
     )
 
     return <SandboxContext.Provider value={value}>{children}</SandboxContext.Provider>
@@ -133,8 +155,19 @@ function formatInstanceLabel(inst: SandboxInstance): string {
 }
 
 export function SandboxSessionPicker() {
-    const { instances, activeSandboxId, setSelectedSandboxId } = useSandboxContext()
+    const { instances, activeSandboxId, setSelectedSandboxId, pinned } = useSandboxContext()
     const runningInstances = instances.filter(isSandboxRunning)
+
+    // Detail page: the sandbox is fixed; render a static label instead
+    // of a selector so the tab cannot navigate the user elsewhere.
+    if (pinned) {
+        const inst = instances.find((i) => i.id === activeSandboxId)
+        return (
+            <span className="text-sm text-white/80">
+                {inst ? formatInstanceLabel(inst) : activeSandboxId}
+            </span>
+        )
+    }
 
     return (
         <>
@@ -162,7 +195,16 @@ export function SandboxSessionPicker() {
 // ─── Sandbox Picker (for events tab — selects by sandbox ID) ─────────
 
 export function SandboxPicker() {
-    const { instances, activeSandboxId, setSelectedSandboxId } = useSandboxContext()
+    const { instances, activeSandboxId, setSelectedSandboxId, pinned } = useSandboxContext()
+
+    if (pinned) {
+        const inst = instances.find((i) => i.id === activeSandboxId)
+        return (
+            <span className="text-sm text-white/80">
+                {inst?.name?.trim() || activeSandboxId}
+            </span>
+        )
+    }
 
     return (
         <>

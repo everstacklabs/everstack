@@ -56,6 +56,7 @@ function SSHCell({ sandboxId }: { sandboxId: string }) {
     return (
         <button
             onClick={handleCopy}
+            data-row-actions
             className="inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs font-mono bg-brand-main-700/40 text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-main-700/70 transition-colors max-w-full"
             title={connStr}
         >
@@ -108,7 +109,7 @@ function formatTimeUntil(dateStr: string): string {
 }
 
 export function InstancesTab() {
-    const { data, isLoading, error } = useSandboxInstances()
+    const { data, isLoading, error, refetch } = useSandboxInstances()
     const recreateMutation = useRecreateSandbox()
     const stopMutation = useStopSandbox()
     const reviveMutation = useReviveSandbox()
@@ -188,17 +189,9 @@ export function InstancesTab() {
                 )
             },
         },
-        {
-            id: 'sessionId',
-            header: 'Session',
-            width: 150,
-            minWidth: 120,
-            render: (inst) => (
-                <span className="font-mono text-xs text-white/60" title={inst.sessionId}>
-                    {inst.sessionId.length > 12 ? inst.sessionId.slice(0, 12) + '...' : inst.sessionId}
-                </span>
-            ),
-        },
+        // The legacy session id column is intentionally gone: the UI is
+        // sandbox-centric and the session id lives in the detail page's
+        // troubleshooting block for support correlation.
         {
             id: 'status',
             header: 'Status',
@@ -286,8 +279,8 @@ export function InstancesTab() {
                     return <div aria-hidden className="h-full w-full" />
                 }
 
-                const goShell: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'shell', sessionId: inst.sessionId } }
-                const goLogs: NavigateOptions = { to: '/deployments/sandboxes', search: { tab: 'logs', sessionId: inst.sessionId } }
+                const goShell: NavigateOptions = { to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: inst.id }, search: { tab: 'terminal' } }
+                const goLogs: NavigateOptions = { to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: inst.id }, search: { tab: 'logs' } }
                 // Sandbox config lives on the owning agent's read model for
                 // agent-owned sandboxes (single source of truth), but orphan
                 // sandboxes have no agent to route to. There's no in-place
@@ -491,11 +484,34 @@ export function InstancesTab() {
 
     return (
         <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
+            {/* Inventory toolbar: count, manual refresh, create. */}
+            <div className="flex items-center gap-2 px-3 py-2">
+                <span className="text-xs text-white/45">
+                    {instances.length} sandbox{instances.length === 1 ? '' : 'es'}
+                </span>
+                <div className="flex-1" />
+                <button
+                    onClick={() => refetch()}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border border-brand-main-600 text-white/70 hover:text-white hover:bg-brand-main-700/60"
+                    title="Refresh"
+                >
+                    <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
+                    Refresh
+                </button>
+                <button
+                    onClick={() => navigate({ to: '/deployments/sandboxes/new' })}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded bg-brand-secondary-600/20 border border-brand-secondary-500/40 text-brand-secondary-200 hover:bg-brand-secondary-600/30"
+                >
+                    <Iconify.Icon icon="heroicons:plus" className="size-4" />
+                    Create sandbox
+                </button>
+            </div>
             <ResponsiveTable
                 columns={columns}
                 data={instances}
                 enableResizing={true}
                 minTableWidth="100%"
+                onRowClick={(inst) => navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: inst.id } })}
                 emptyMessage={
                     <div className="flex flex-col items-center justify-center py-12">
                         <div className="relative mb-6">
