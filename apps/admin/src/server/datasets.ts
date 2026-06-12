@@ -55,8 +55,8 @@ import {
     ListBuiltinMetricsRequestSchema,
 } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 
-type JsonObject = { [k: string]: JsonValue }
-type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
+export type JsonObject = { [k: string]: JsonValue }
+export type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
 
 const env = (
     (typeof import.meta !== 'undefined'

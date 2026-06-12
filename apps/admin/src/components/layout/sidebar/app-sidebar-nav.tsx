@@ -196,11 +196,8 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         href: '/evaluations/playground' as const,
                         icon: 'fluent:play-28-regular',
                     },
-                    {
-                        name: 'Prompt Partials',
-                        href: '/evaluations/prompt-partials' as const,
-                        icon: 'material-symbols:radio-button-partial',
-                    },
+                    // Prompt Partials stays out of the nav until the feature
+                    // ships — a permanent "coming soon" entry reads as unfinished.
                 ],
             }] : []),
         ],
