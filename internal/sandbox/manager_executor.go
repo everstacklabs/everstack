@@ -114,13 +114,22 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 		_ = os.Remove(snapshotPath)
 		snapshotPath = ""
 		// A dead VM cannot be snapshotted; that is not a reason to
-		// wedge the stop. Only fail when the VM is still alive (the
-		// snapshot SHOULD have worked).
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+		// wedge the stop. Degrade to "stop without snapshot" when EITHER:
+		//   - the backend reports the VM gone, OR
+		//   - the snapshot error itself is a dead-guest signature
+		//     (vsock socket missing, guest agent unreachable, EOF).
+		// The second clause matters because fcagent's Status can still
+		// report a sandbox as present from a stale route after its
+		// firecracker process died, so relying on Status alone made
+		// ExecuteStop retry the doomed snapshot until reconcile_attempts
+		// hit the cap and the row wedged in error (observed on dev:
+		// "dial unix .../vsock.sock: connect: no such file").
+		_, statusErr := m.backend.Status(ctx, sandboxID)
+		if statusErr == nil && !isDeadGuestSnapshotError(snapshotErr) {
 			return "", fmt.Errorf("snapshot failed: %w", snapshotErr)
 		}
 		logger.WithFields("sandbox_id", sandboxID, "error", snapshotErr.Error()).
-			Warn("sandbox_executor: snapshot failed and VM is gone; stopping without snapshot")
+			Warn("sandbox_executor: snapshot failed and guest is gone; stopping without snapshot")
 	}
 
 	// Best-effort full-VM snapshot for host-loss survival.
@@ -497,6 +506,31 @@ func (m *SandboxManager) ListFilesBySandboxID(ctx context.Context, sandboxID, pa
 		return nil, err
 	}
 	return m.backend.ListFiles(ctx, sandboxID, path)
+}
+
+// isDeadGuestSnapshotError reports whether a snapshot failure is the
+// signature of a guest that is already gone — the in-VM tar can't run
+// because the vsock channel / guest agent is unreachable. Such a stop
+// must proceed without a snapshot rather than retry into the
+// reconcile-attempt cap.
+func isDeadGuestSnapshotError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	for _, sig := range []string{
+		"vsock.sock",
+		"connect: no such file",
+		"failed to connect to guest agent",
+		"connection refused",
+		"use of closed network connection",
+		"EOF",
+	} {
+		if strings.Contains(msg, sig) {
+			return true
+		}
+	}
+	return false
 }
 
 // registerInstanceInMemory inserts an instance into the manager's
