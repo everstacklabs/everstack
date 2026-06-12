@@ -206,10 +206,22 @@ EOF
 # Serial console for Firecracker
 RUN systemctl enable serial-getty@ttyS0.service
 
-# Docker is available for users that need it inside the VM.
-RUN systemctl enable docker.service
+# Docker is installed but NOT auto-started. dockerd in a Firecracker
+# microVM is the single biggest cause of the "VM dies ~5 minutes after
+# boot" failure: its boot unit has no start-timeout ("A start job is
+# running for Container Engine … / no limit"), so when dockerd +
+# containerd hang or exhaust the guest's RAM (the default sandbox is
+# 1024MB Ubuntu), they wedge the whole systemd boot and the guest
+# OOM-freezes mid-boot — observed directly in the captured guest
+# console. Mask the units so the VM boots clean and stays alive; a user
+# who needs Docker can `sudo systemctl unmask --now docker.service`
+# inside the sandbox (and should size the sandbox above 1GB first).
+RUN systemctl disable docker.service docker.socket containerd.service 2>/dev/null || true \
+    && systemctl mask docker.service docker.socket
 
-# Disable some services we don't need inside a microVM
+# Disable services we don't need inside a microVM. snapd, multipathd,
+# and the random-seed/entropy waits all add boot latency or memory in a
+# VM with no hardware to manage; masking them keeps boot fast and lean.
 RUN systemctl mask \
     apt-daily.service \
     apt-daily-upgrade.service \
