@@ -190,6 +190,47 @@ func (s *Server) HandleRestoreFromArchive(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// UpdateSandboxAutoIntervals changes the auto-stop/auto-archive/
+// auto-delete intervals (minutes, Daytona semantics) on a live
+// sandbox. Only supplied fields change. Requires the lifecycle
+// reconciler; the legacy path has no minute-interval storage.
+func (s *Server) UpdateSandboxAutoIntervals(ctx context.Context, req *connect.Request[agentspb.UpdateSandboxAutoIntervalsRequest]) (*connect.Response[agentspb.UpdateSandboxAutoIntervalsResponse], error) {
+	sandboxID := req.Msg.SandboxId
+	if sandboxID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
+	}
+	if !s.LifecycleRepoEnabled() {
+		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("auto intervals require the lifecycle reconciler"))
+	}
+
+	stop := req.Msg.AutoStopInterval
+	archive := req.Msg.AutoArchiveInterval
+	del := req.Msg.AutoDeleteInterval
+	if stop != nil && *stop < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("auto_stop_interval must be >= 0 (0 disables auto-stop)"))
+	}
+	if archive != nil && *archive < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("auto_archive_interval must be >= 0 (0 disables auto-archive)"))
+	}
+	if del != nil && *del < -1 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("auto_delete_interval must be >= -1 (-1 never, 0 ephemeral)"))
+	}
+
+	if err := s.lifecycleRepo.UpdateAutoIntervals(ctx, sandboxID, stop, archive, del); err != nil {
+		if errors.Is(err, sandboxlc.ErrNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	row, err := s.lifecycleRepo.GetByID(ctx, sandboxID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&agentspb.UpdateSandboxAutoIntervalsResponse{
+		Instance: lifecycleRowToProto(&row),
+	}), nil
+}
+
 // HandleRecoverSandbox re-enters convergence for a sandbox in the
 // recoverable 'error' state (Daytona's recover()): convergence resumes
 // toward the row's preserved desired_state with the attempt counter

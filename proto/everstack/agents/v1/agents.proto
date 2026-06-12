@@ -672,6 +672,26 @@ message SandboxInstance {
   // snapshot_id records which named snapshot this sandbox was created from (if any).
   // Renumbered 81->84 to avoid collision with the auto-lifecycle fields above.
   string snapshot_id = 84;
+
+  // state is the PUBLIC lifecycle label (Daytona-style vocabulary):
+  // creating, starting, started, stopping, stopped, archiving,
+  // archived, destroying, destroyed, error. Derived from
+  // lifecycle_state; clients should branch on this rather than the
+  // internal names (lifecycle_state stays for backward compatibility).
+  string state = 90;
+  // desired_state is what the system is converging the sandbox toward:
+  // running, sleeping, archived, terminated.
+  string desired_state = 91;
+  // error_reason is set when state == "error" (e.g. "vm_not_found",
+  // "stuck_creating"). Recover re-enters convergence.
+  string error_reason = 92;
+  // Daytona-style auto-lifecycle intervals, in minutes.
+  //   auto_stop_interval:    0 = disabled; omitted at create = plan-tier default
+  //   auto_archive_interval: 0 = disabled
+  //   auto_delete_interval:  -1 = never, 0 = ephemeral (delete on stop)
+  int32 auto_stop_interval = 93;
+  int32 auto_archive_interval = 94;
+  int32 auto_delete_interval = 95;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -789,6 +809,24 @@ message CreateSandboxRequest {
   // When true, SANDBOX_COMPUTER_USE=1 is injected and the /computer/*
   // endpoints (screenshot, mouse/keyboard, screen recording) become available.
   bool computer_use = 33;
+
+  // Daytona-style auto-lifecycle intervals, in minutes. These are the
+  // canonical knobs going forward; the day/second-granularity fields
+  // above remain accepted for backward compatibility (when both are
+  // supplied, the minute fields win).
+  //   auto_stop_interval:    0 = omitted (plan-tier default, 15m),
+  //                          negative = disabled
+  //   auto_archive_interval: 0 = omitted (default 7 days), negative = disabled
+  //   auto_delete_interval:  0 = ephemeral (delete on stop),
+  //                          negative = never, omitted = never
+  // Note on zero values: proto3 cannot distinguish 0 from absent, so
+  // each field documents its own zero semantics above, mirroring
+  // Daytona's API.
+  int32 auto_stop_interval = 40;
+  int32 auto_archive_interval = 41;
+  // auto_delete_interval uses optional so 0 (ephemeral) is
+  // distinguishable from absent (never).
+  optional int32 auto_delete_interval = 42;
 }
 
 // StorageMount configures a FUSE-based external storage mount inside a sandbox.
@@ -1360,6 +1398,22 @@ message TerminateSandboxRequest {
 message TerminateSandboxResponse {
   bool success = 1;
   string message = 2;
+}
+
+// UpdateSandboxAutoIntervalsRequest changes the Daytona-style
+// auto-lifecycle intervals on a live sandbox. Only supplied fields
+// change (each is optional); values are minutes with the same
+// semantics as on CreateSandboxRequest.
+message UpdateSandboxAutoIntervalsRequest {
+  string tenant_id = 1;
+  string sandbox_id = 2;
+  optional int32 auto_stop_interval = 3;    // 0 = disabled
+  optional int32 auto_archive_interval = 4; // 0 = disabled
+  optional int32 auto_delete_interval = 5;  // -1 = never, 0 = ephemeral
+}
+
+message UpdateSandboxAutoIntervalsResponse {
+  SandboxInstance instance = 1;
 }
 
 // --- SSH Key Management ---
