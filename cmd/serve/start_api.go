@@ -636,6 +636,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
 	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
+	var sandboxStartVerbHandler, sandboxStopVerbHandler, sandboxArchiveVerbHandler, sandboxDeleteVerbHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
@@ -848,6 +849,36 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxNotReady.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
+	// Daytona-style lifecycle verbs (aliases over desired-state):
+	// start, stop, archive, and DELETE on the instance itself.
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/start", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxStartVerbHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/stop", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxStopVerbHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/archive", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxArchiveVerbHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("POST")
+	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}", func(w http.ResponseWriter, r *http.Request) {
+		if h := sandboxDeleteVerbHandler; h != nil {
+			h.ServeHTTP(w, r)
+		} else {
+			sandboxNotReady.ServeHTTP(w, r)
+		}
+	}).Methods("DELETE")
 	router.HandleFunc("/v1/snapshots/{snapshot_id}", func(w http.ResponseWriter, r *http.Request) {
 		if h := snapshotGetHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -1893,6 +1924,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
 		sandboxRestoreHandler = http.HandlerFunc(agentsServer.HandleRestoreFromArchive)
 		sandboxRecoverHandler = http.HandlerFunc(agentsServer.HandleRecoverSandbox)
+		sandboxStartVerbHandler = http.HandlerFunc(agentsServer.HandleStartSandbox)
+		sandboxStopVerbHandler = http.HandlerFunc(agentsServer.HandleStopSandboxVerb)
+		sandboxArchiveVerbHandler = http.HandlerFunc(agentsServer.HandleArchiveSandbox)
+		sandboxDeleteVerbHandler = http.HandlerFunc(agentsServer.HandleDeleteSandboxVerb)
 		imageBuildHandler = http.HandlerFunc(agentsServer.HandleBuildImage)
 		otlpGetHandler = http.HandlerFunc(agentsServer.HandleGetOTLPConfig)
 		otlpUpsertHandler = http.HandlerFunc(agentsServer.HandleUpsertOTLPConfig)
