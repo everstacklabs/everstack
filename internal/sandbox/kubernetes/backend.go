@@ -102,6 +102,20 @@ var _ sandbox.Backend = (*KubernetesBackend)(nil)
 
 func (b *KubernetesBackend) Name() string { return "kubernetes" }
 
+func (b *KubernetesBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
+	return sandbox.RunnerCapabilities{
+		Target:    b.Name(),
+		Placement: sandbox.RunnerPlacementCluster,
+		Health:    sandbox.RunnerHealthKubernetesAPI,
+		Features: sandbox.RunnerFeatures{
+			WorkspaceSnapshot: true,
+			PortExposure:      true,
+			PortDetection:     true,
+			ComputerUse:       true,
+		},
+	}
+}
+
 func (b *KubernetesBackend) DescribePending(ctx context.Context, id string) string {
 	name := podName(id)
 	pod, err := b.clientset.CoreV1().Pods(b.config.Namespace).Get(ctx, name, metav1.GetOptions{})

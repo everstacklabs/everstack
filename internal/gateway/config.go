@@ -43,6 +43,11 @@ type Config struct {
 	// EnableSessionRouting enables {session}.session.{baseDomain} routing.
 	EnableSessionRouting bool `json:"enable_session_routing" mapstructure:"enable_session_routing"`
 
+	// RequirePreviewToken rejects unsigned subdomain preview access when a
+	// preview signer is configured. Leave false for direct/local compatibility;
+	// enable in cloud deployments that only want shareable signed preview URLs.
+	RequirePreviewToken bool `json:"require_preview_token" mapstructure:"require_preview_token"`
+
 	// PreviewSigner, when set, enables signed preview URL validation in
 	// the proxy handler. Not serialized -- set programmatically at startup.
 	// See internal/sandbox/previewtoken for signing/verification details.

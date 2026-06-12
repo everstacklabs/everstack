@@ -344,6 +344,7 @@ export const featuresSchema: JSONSchema7 = {
             baseDomain: { type: 'string' },
             listenAddr: { type: 'string' },
             maxPortsPerSandbox: { type: 'integer' },
+            requirePreviewToken: { type: 'boolean' },
             requestTimeoutSeconds: { type: 'integer' },
             maxRequestBodyMb: { type: 'integer' },
             tls: {

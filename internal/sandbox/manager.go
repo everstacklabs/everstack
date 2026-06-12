@@ -256,23 +256,26 @@ func (m *SandboxManager) warmInstanceCache() {
 	type row struct {
 		ID             string         `db:"id"`
 		SessionID      string         `db:"session_id"`
+		InstanceID     sql.NullString `db:"instance_id"`
 		ContainerID    sql.NullString `db:"container_id"`
 		Backend        string         `db:"backend"`
 		Status         string         `db:"status"`
 		LifecycleState sql.NullString `db:"lifecycle_state"`
+		LastUsedAt     *time.Time     `db:"last_used_at"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
 		Persistent     sql.NullBool   `db:"persistent"`
 		Config         []byte         `db:"config"`
 		Image          string         `db:"image"`
+		ShortCode      sql.NullString `db:"short_code"`
 		AgentTarget    sql.NullString `db:"agent_target"`
 	}
 	var rows []row
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const q = `
-		SELECT id, session_id, container_id, backend, status, lifecycle_state,
-		       name, agent_id, persistent, config, image, agent_target
+		SELECT id, session_id, instance_id, container_id, backend, status, lifecycle_state,
+		       last_used_at, name, agent_id, persistent, config, image, short_code, agent_target
 		FROM sandbox_instances
 		WHERE status IN ('running', 'idle', 'stopped', 'sleeping')
 		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
@@ -296,16 +299,23 @@ func (m *SandboxManager) warmInstanceCache() {
 		if cfg.Image == "" {
 			cfg.Image = r.Image
 		}
+		lastUsedAt := time.Now()
+		if r.LastUsedAt != nil && !r.LastUsedAt.IsZero() {
+			lastUsedAt = *r.LastUsedAt
+		}
 		inst := &Instance{
 			ID:             r.ID,
+			InstanceID:     r.InstanceID.String,
 			ContainerID:    r.ContainerID.String,
 			Backend:        r.Backend,
-			Status:         Status(r.Status),
+			Status:         statusForLifecycle(r.LifecycleState.String, Status(r.Status)),
 			LifecycleState: r.LifecycleState.String,
+			LastUsedAt:     lastUsedAt,
 			Config:         cfg,
 			Name:           r.Name,
 			AgentID:        r.AgentID.String,
 			Persistent:     r.Persistent.Bool,
+			ShortCode:      r.ShortCode.String,
 			AgentTarget:    r.AgentTarget.String,
 		}
 		m.instances[r.SessionID] = inst
@@ -580,7 +590,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 					// Mark as stopped so revive path can pick it up
 					if m.db != nil {
 						m.db.ExecContext(ctx,
-							`UPDATE sandbox_instances SET lifecycle_state = 'stopped', updated_at = NOW() WHERE id = $1`,
+							`UPDATE sandbox_instances SET lifecycle_state = 'stopped', status = 'stopped', updated_at = NOW() WHERE id = $1`,
 							sandboxID)
 					}
 					// Patch stored config with current browser sidecar setting
@@ -615,7 +625,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 
 				if m.db != nil {
 					m.db.ExecContext(ctx,
-						`UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW() WHERE id = $1`,
+						`UPDATE sandbox_instances SET lifecycle_state = 'terminated', status = 'terminated', updated_at = NOW() WHERE id = $1`,
 						sandboxID)
 				}
 
@@ -657,7 +667,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 
 				if m.db != nil {
 					m.db.ExecContext(ctx,
-						`UPDATE sandbox_instances SET lifecycle_state = 'terminated', updated_at = NOW() WHERE id = $1`,
+						`UPDATE sandbox_instances SET lifecycle_state = 'terminated', status = 'terminated', updated_at = NOW() WHERE id = $1`,
 						sandboxID)
 				}
 
@@ -1415,7 +1425,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		m.mu.Unlock()
 		return nil, fmt.Errorf("git_installation_id is required when git_repo_url is set")
 	}
-	if config.GitRepoURL != "" && m.backend.Name() != "docker" {
+	if config.GitRepoURL != "" && !CapabilitiesForBackend(m.backend).Features.GitImport {
 		m.mu.Unlock()
 		return nil, ErrUnsupportedBackend
 	}
@@ -1644,7 +1654,7 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	if inst.Config.RepoHostPath != "" {
 		return inst, nil, nil
 	}
-	if m.backend.Name() != "docker" {
+	if !CapabilitiesForBackend(m.backend).Features.GitImport {
 		return nil, nil, ErrUnsupportedBackend
 	}
 
@@ -2622,34 +2632,44 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 // supports it; falls back to the legacy Shell call otherwise so
 // Docker / Kubernetes backends keep working unchanged.
 func (m *SandboxManager) openShell(ctx context.Context, sandboxID, shellSessionID string, cmd []string) (*ShellSession, error) {
+	caps := CapabilitiesForBackend(m.backend)
+	if !caps.Features.PersistentShell {
+		if shellSessionID != "" {
+			// Caller asked for reattach but backend doesn't know about
+			// sessions. Bubble up as an error rather than silently
+			// starting a fresh shell — otherwise the user would think
+			// they resumed when they didn't.
+			return nil, fmt.Errorf("backend does not support persistent shell sessions")
+		}
+		return m.backend.Shell(ctx, sandboxID, cmd)
+	}
 	if psb, ok := m.backend.(PersistentShellBackend); ok {
 		return psb.ShellWithSession(ctx, sandboxID, shellSessionID, cmd)
 	}
-	if shellSessionID != "" {
-		// Caller asked for reattach but backend doesn't know about
-		// sessions. Bubble up as an error rather than silently
-		// starting a fresh shell — otherwise the user would think
-		// they resumed when they didn't.
-		return nil, fmt.Errorf("backend does not support persistent shell sessions")
-	}
-	return m.backend.Shell(ctx, sandboxID, cmd)
+	return nil, fmt.Errorf("backend advertises persistent shell sessions but does not implement them")
 }
 
 // ListShellSessions returns the persistent shell sessions for a sandbox.
 // Returns an empty slice when the backend doesn't support sessions.
 func (m *SandboxManager) ListShellSessions(ctx context.Context, sandboxID string) ([]ShellSessionInfo, error) {
+	if !CapabilitiesForBackend(m.backend).Features.PersistentShell {
+		return []ShellSessionInfo{}, nil
+	}
 	if psb, ok := m.backend.(PersistentShellBackend); ok {
 		return psb.ListShellSessions(ctx, sandboxID)
 	}
-	return []ShellSessionInfo{}, nil
+	return nil, fmt.Errorf("backend advertises persistent shell sessions but does not implement them")
 }
 
 // KillShellSession terminates a persistent shell session.
 func (m *SandboxManager) KillShellSession(ctx context.Context, sandboxID, shellSessionID string) error {
+	if !CapabilitiesForBackend(m.backend).Features.PersistentShell {
+		return nil
+	}
 	if psb, ok := m.backend.(PersistentShellBackend); ok {
 		return psb.KillShellSession(ctx, sandboxID, shellSessionID)
 	}
-	return nil
+	return fmt.Errorf("backend advertises persistent shell sessions but does not implement them")
 }
 
 type activityConn struct {
@@ -2693,16 +2713,22 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		lifecycleState = LifecycleRunning
 	}
 
+	instanceID := strings.TrimSpace(inst.InstanceID)
+	if instanceID == "" {
+		instanceID = strings.TrimSpace(inst.Config.TenantID)
+	}
+
 	const q = `
 		INSERT INTO sandbox_instances
-			(id, session_id, tenant_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
+			(id, session_id, tenant_id, instance_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
 			 git_repo_url, git_branch, git_commit_sha, git_installation_id, keep_warm,
 			 agent_id, persistent, lifecycle_state, agent_target)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-		        $14, $15, $16, $17, $18,
-		        $19, $20, $21, $22)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+		        $15, $16, $17, $18, $19,
+		        $20, $21, $22, $23)
 		ON CONFLICT (id) DO UPDATE SET
 			status              = EXCLUDED.status,
+			instance_id         = COALESCE(EXCLUDED.instance_id, sandbox_instances.instance_id),
 			container_id        = EXCLUDED.container_id,
 			config              = EXCLUDED.config,
 			expires_at          = EXCLUDED.expires_at,
@@ -2740,6 +2766,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		inst.ID,
 		inst.Config.SessionID,
 		inst.Config.TenantID,
+		nullableString(instanceID),
 		inst.Backend,
 		inst.ContainerID,
 		inst.Config.Image,
@@ -2911,6 +2938,7 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 	canonicalID := "wks_" + agentID
 	var row struct {
 		ID             string         `db:"id"`
+		InstanceID     sql.NullString `db:"instance_id"`
 		ContainerID    sql.NullString `db:"container_id"`
 		Backend        string         `db:"backend"`
 		Status         string         `db:"status"`
@@ -2923,7 +2951,7 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 		AgentTarget    sql.NullString `db:"agent_target"`
 	}
 	const q = `
-		SELECT id, container_id, backend, status, lifecycle_state, name,
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, name,
 		       agent_id, persistent, config, image, agent_target
 		FROM sandbox_instances
 		WHERE id = $1
@@ -2946,6 +2974,7 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 	}
 	inst := &Instance{
 		ID:             row.ID,
+		InstanceID:     row.InstanceID.String,
 		ContainerID:    row.ContainerID.String,
 		Backend:        row.Backend,
 		Status:         Status(row.Status),
@@ -2984,6 +3013,7 @@ func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, san
 	}
 	var row struct {
 		ID             string         `db:"id"`
+		InstanceID     sql.NullString `db:"instance_id"`
 		ContainerID    sql.NullString `db:"container_id"`
 		Backend        string         `db:"backend"`
 		Status         string         `db:"status"`
@@ -2999,14 +3029,14 @@ func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, san
 	var err error
 	if tenantID != "" {
 		const qScoped = `
-			SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target
+			SELECT id, instance_id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target
 			FROM sandbox_instances
 			WHERE (id = $1 OR name = $1 OR short_code = $1) AND tenant_id = $2
 			LIMIT 1`
 		err = m.db.GetContext(ctx, &row, qScoped, sandboxID, tenantID)
 	} else {
 		const q = `
-			SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target
+			SELECT id, instance_id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target
 			FROM sandbox_instances
 			WHERE id = $1 OR name = $1 OR short_code = $1
 			LIMIT 1`
@@ -3024,6 +3054,7 @@ func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, san
 	}
 	inst := &Instance{
 		ID:             row.ID,
+		InstanceID:     row.InstanceID.String,
 		ContainerID:    row.ContainerID.String,
 		Backend:        row.Backend,
 		Status:         Status(row.Status),
@@ -3039,6 +3070,17 @@ func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, san
 	return inst, nil
 }
 
+// LookupInstanceByIDFromDBInScope is the canonical scope-shaped wrapper for
+// public callers. It fails closed when the supplied scope has no effective
+// sandbox owner and otherwise delegates to the legacy tenant-scoped query.
+func (m *SandboxManager) LookupInstanceByIDFromDBInScope(ctx context.Context, sandboxID string, scope TenantInstanceScope) (*Instance, error) {
+	owner := scope.SandboxTenantID()
+	if owner == "" {
+		return nil, fmt.Errorf("sandbox lookup requires tenant or instance scope")
+	}
+	return m.LookupInstanceByIDFromDBScoped(ctx, sandboxID, owner)
+}
+
 // lookupInstanceBySessionFromDB reconstructs a minimal Instance from the DB
 // row keyed on session_id. Used when the in-memory cache is empty (gateway
 // pod restart) but the underlying VM is still alive on fcagent.
@@ -3048,6 +3090,7 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 	}
 	var row struct {
 		ID             string         `db:"id"`
+		InstanceID     sql.NullString `db:"instance_id"`
 		ContainerID    sql.NullString `db:"container_id"`
 		Backend        string         `db:"backend"`
 		Status         string         `db:"status"`
@@ -3060,7 +3103,7 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 		AgentTarget    sql.NullString `db:"agent_target"`
 	}
 	const q = `
-		SELECT id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, agent_target
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, agent_target
 		FROM sandbox_instances
 		WHERE session_id = $1
 		ORDER BY created_at DESC
@@ -3077,6 +3120,7 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 	}
 	inst := &Instance{
 		ID:             row.ID,
+		InstanceID:     row.InstanceID.String,
 		ContainerID:    row.ContainerID.String,
 		Backend:        row.Backend,
 		Status:         Status(row.Status),
@@ -3512,9 +3556,12 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 		}
 	}
 
+	if !CapabilitiesForBackend(m.backend).Features.PortExposure {
+		return nil, fmt.Errorf("backend %s does not support port exposure", m.backend.Name())
+	}
 	exposer, ok := m.backend.(PortExposer)
 	if !ok {
-		return nil, fmt.Errorf("backend %s does not support port exposure", m.backend.Name())
+		return nil, fmt.Errorf("backend %s advertises port exposure but does not implement it", m.backend.Name())
 	}
 
 	if protocol == "" {
@@ -3593,9 +3640,12 @@ func (m *SandboxManager) UnexposePort(ctx context.Context, sessionID string, por
 		return fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if !CapabilitiesForBackend(m.backend).Features.PortExposure {
+		return fmt.Errorf("backend %s does not support port exposure", m.backend.Name())
+	}
 	exposer, ok := m.backend.(PortExposer)
 	if !ok {
-		return fmt.Errorf("backend %s does not support port exposure", m.backend.Name())
+		return fmt.Errorf("backend %s advertises port exposure but does not implement it", m.backend.Name())
 	}
 
 	if err := exposer.UnexposePort(ctx, inst.ID, port); err != nil {
@@ -3726,7 +3776,9 @@ func (m *SandboxManager) restoreOrCloseStalePortMappings() {
 	}
 	m.mu.RUnlock()
 
+	caps := CapabilitiesForBackend(m.backend)
 	exposer, hasExposer := m.backend.(PortExposer)
+	hasExposer = hasExposer && caps.Features.PortExposure
 	var restored, closed int
 
 	for _, pm := range mappings {
@@ -3848,9 +3900,12 @@ func (m *SandboxManager) DetectListeningPorts(ctx context.Context, sessionID str
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if !CapabilitiesForBackend(m.backend).Features.PortDetection {
+		return nil, fmt.Errorf("backend %s does not support port detection", m.backend.Name())
+	}
 	detector, ok := m.backend.(PortDetector)
 	if !ok {
-		return nil, fmt.Errorf("backend %s does not support port detection", m.backend.Name())
+		return nil, fmt.Errorf("backend %s advertises port detection but does not implement it", m.backend.Name())
 	}
 
 	ports, err := detector.DetectListeningPorts(ctx, inst.ID)

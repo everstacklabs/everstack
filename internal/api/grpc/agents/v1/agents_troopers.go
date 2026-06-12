@@ -15,12 +15,12 @@ import (
 
 	"connectrpc.com/connect"
 	trooperscmd "github.com/everstacklabs/everstack/internal/commands/handlers/troopers"
-	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	troopersquery "github.com/everstacklabs/everstack/internal/query/handlers/troopers"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -65,7 +65,7 @@ func (s *Server) CreateTrooper(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	// Defaults
-	image := sandbox.DefaultBaseImage
+	image := sandbox.DefaultDevImage
 	cpuLimit := 1.0
 	var memoryMB int64 = 512
 	var diskMB int64 = 2048
@@ -159,7 +159,7 @@ func (s *Server) CreateTrooper(ctx context.Context, req *connect.Request[agentsp
 		go func() {
 			provCtx := context.Background()
 			_, provErr := s.trooperMgr.Provision(provCtx, trooper.ProvisionConfig{
-				TrooperID: cmd.ID,
+				TrooperID:   cmd.ID,
 				TenantID:    tenantID,
 				Name:        req.Msg.GetName(),
 				Image:       image,
@@ -286,7 +286,7 @@ func (s *Server) ListTroopers(ctx context.Context, req *connect.Request[agentspb
 
 	return connect.NewResponse(&agentspb.ListTroopersResponse{
 		Troopers: protos,
-		Total:      int32(result.Total),
+		Total:    int32(result.Total),
 	}), nil
 }
 
@@ -453,7 +453,7 @@ func (s *Server) ProvisionTrooper(ctx context.Context, req *connect.Request[agen
 	}
 
 	sandboxID, err := s.trooperMgr.Provision(ctx, trooper.ProvisionConfig{
-		TrooperID: req.Msg.GetTrooperId(),
+		TrooperID:   req.Msg.GetTrooperId(),
 		TenantID:    tenantID,
 		Name:        ws.Name,
 		Image:       ws.SandboxImage,
@@ -563,11 +563,11 @@ func (s *Server) CreateTrooperLink(ctx context.Context, req *connect.Request[age
 
 	return connect.NewResponse(&agentspb.CreateTrooperLinkResponse{
 		Link: &agentspb.TrooperLink{
-			Id:                cmd.ID,
-			TenantId:          tenantID,
+			Id:              cmd.ID,
+			TenantId:        tenantID,
 			SourceTrooperId: req.Msg.GetSourceTrooperId(),
-			TargetType:        req.Msg.GetTargetType(),
-			TargetId:          req.Msg.GetTargetId(),
+			TargetType:      req.Msg.GetTargetType(),
+			TargetId:        req.Msg.GetTargetId(),
 		},
 	}), nil
 }
@@ -668,7 +668,7 @@ func (s *Server) BindChannelToTrooper(ctx context.Context, req *connect.Request[
 	return connect.NewResponse(&agentspb.BindChannelToTrooperResponse{
 		Binding: &agentspb.TrooperChannelBinding{
 			Id:              cmd.ID,
-			TrooperId:     req.Msg.GetTrooperId(),
+			TrooperId:       req.Msg.GetTrooperId(),
 			ChannelConfigId: req.Msg.GetChannelConfigId(),
 			Enabled:         true,
 		},
@@ -739,7 +739,7 @@ func (s *Server) ListTrooperChannelBindings(ctx context.Context, req *connect.Re
 	for _, b := range bindings {
 		protos = append(protos, &agentspb.TrooperChannelBinding{
 			Id:              b.ID,
-			TrooperId:     b.TrooperID,
+			TrooperId:       b.TrooperID,
 			ChannelConfigId: b.ChannelConfigID,
 			Enabled:         b.Enabled,
 		})
@@ -913,16 +913,16 @@ func trooperReadModelToProto(rm *troopersquery.TrooperReadModel) *agentspb.Troop
 
 func trooperLinkReadModelToProto(rm *troopersquery.TrooperLinkReadModel) *agentspb.TrooperLink {
 	link := &agentspb.TrooperLink{
-		Id:                rm.ID,
-		TenantId:          rm.TenantID,
+		Id:              rm.ID,
+		TenantId:        rm.TenantID,
 		SourceTrooperId: rm.SourceTrooperID,
-		TargetType:        rm.TargetType,
-		TargetId:          rm.TargetID,
-		LinkType:          stringToProtoTrooperLinkType(rm.LinkType),
-		Protocol:          stringToProtoTrooperLinkProtocol(rm.Protocol),
-		Status:            stringToProtoTrooperLinkStatus(rm.Status),
-		CreatedAt:         parseTimestampStr(rm.CreatedAt),
-		UpdatedAt:         parseTimestampStr(rm.UpdatedAt),
+		TargetType:      rm.TargetType,
+		TargetId:        rm.TargetID,
+		LinkType:        stringToProtoTrooperLinkType(rm.LinkType),
+		Protocol:        stringToProtoTrooperLinkProtocol(rm.Protocol),
+		Status:          stringToProtoTrooperLinkStatus(rm.Status),
+		CreatedAt:       parseTimestampStr(rm.CreatedAt),
+		UpdatedAt:       parseTimestampStr(rm.UpdatedAt),
 	}
 	if rm.TargetName.Valid {
 		link.TargetName = rm.TargetName.String

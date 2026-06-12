@@ -126,7 +126,7 @@ var TemplateCatalog = []Template{
 		Description: "General-purpose Linux — Node.js, Python, Go, Rust, Ruby pre-installed with package registry access",
 		Icon:        "simple-icons:ubuntu",
 		IconColor:   "#E95420",
-		Image:       DefaultBaseImage,
+		Image:       FullstackImage,
 		CPULimit:    1.0,
 		MemoryMB:    1024,
 		DiskMB:      1024,

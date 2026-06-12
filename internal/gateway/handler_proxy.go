@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -16,6 +17,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 )
+
+const routeCookieName = "_sbx_route"
 
 // PortMappingLookup is the interface the gateway uses to resolve routes to backend targets.
 type PortMappingLookup interface {
@@ -30,6 +33,9 @@ type PortMappingLookup interface {
 type ProxyHandler struct {
 	lookup    PortMappingLookup
 	transport *TransportPool
+	// requirePreviewToken makes signed preview tokens mandatory for subdomain
+	// access. Path/direct local routing remains available through ServeByID.
+	requirePreviewToken bool
 	// signer, when non-nil, validates signed preview URL tokens. If nil,
 	// token validation is skipped (all requests pass through as before).
 	signer *previewtoken.Signer
@@ -43,68 +49,24 @@ func NewProxyHandler(lookup PortMappingLookup, transport *TransportPool) *ProxyH
 	}
 }
 
-// SetPreviewSigner configures the HMAC signer used to validate signed
-// preview URL tokens. Call this after NewProxyHandler if you want to
-// enable token validation. Passing nil disables validation (all requests
-// are proxied without token checks -- the existing behavior).
+// SetPreviewSigner configures the HMAC signer used to validate signed preview
+// URL tokens. Passing nil keeps unsigned direct preview access enabled.
 func (h *ProxyHandler) SetPreviewSigner(s *previewtoken.Signer) {
 	h.signer = s
 }
 
+// SetRequirePreviewToken rejects unsigned subdomain preview access when true.
+func (h *ProxyHandler) SetRequirePreviewToken(require bool) {
+	h.requirePreviewToken = require
+}
+
 // ServeSubdomain handles subdomain-based routing.
 //
-// If a preview signer is configured, it validates signed preview tokens
-// when the _preview_token query parameter is present. A valid token causes
-// the proxy to set a short-lived browser cookie so subsequent same-session
-// requests (JS imports, images, XHR) don't need to re-verify.
-//
-// Requests without _preview_token are passed through unchanged (existing
-// behavior). Token validation is therefore opt-in -- callers that generate
-// signed URLs get protected sharing; existing direct access is unaffected.
+// If a preview signer is configured, signed preview tokens are validated against
+// the resolved port mapping: subdomain, sandbox ID, tenant ID, and port must all
+// match. Requests with neither token nor preview cookie continue to serve the
+// standard direct preview URL path unless require_preview_token is enabled.
 func (h *ProxyHandler) ServeSubdomain(w http.ResponseWriter, r *http.Request, subdomain string) {
-	// Token validation: only runs when a signer is configured AND the
-	// request carries a _preview_token query parameter. Absent token =
-	// pass-through (preserves existing behavior for non-signed access).
-	if h.signer != nil {
-		tokenStr := r.URL.Query().Get(previewtoken.QueryParam)
-		cookieName := previewtoken.CookiePrefix + subdomain
-		if tokenStr != "" {
-			// Validate the signed token.
-			claims, err := h.signer.Verify(tokenStr)
-			if err != nil {
-				if errors.Is(err, previewtoken.ErrTokenExpired) {
-					http.Error(w, `{"error":"preview token expired"}`, http.StatusUnauthorized)
-					return
-				}
-				http.Error(w, `{"error":"preview token invalid"}`, http.StatusUnauthorized)
-				return
-			}
-			// Ensure the token is bound to this exact subdomain.
-			if claims.Subdomain != subdomain {
-				http.Error(w, `{"error":"preview token subdomain mismatch"}`, http.StatusForbidden)
-				return
-			}
-			// Valid token: set a short-lived browser cookie so subsequent
-			// same-session requests (JS imports, images) don't carry the
-			// token. The MaxAge matches previewtoken.CookieMaxAge.
-			http.SetCookie(w, &http.Cookie{
-				Name:     cookieName,
-				Value:    "1",
-				Path:     "/",
-				MaxAge:   int(previewtoken.CookieMaxAge.Seconds()),
-				HttpOnly: true,
-				SameSite: http.SameSiteStrictMode,
-				Secure:   r.TLS != nil,
-			})
-		} else {
-			// No token in query param: check the browser cookie set by a
-			// prior validated request. If cookie present, allow through.
-			// If neither token nor cookie: pass through (no enforcement yet).
-			_, cookieErr := r.Cookie(cookieName)
-			_ = cookieErr // not enforcing -- token is opt-in for sharing, not mandatory
-		}
-	}
-
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
@@ -115,8 +77,119 @@ func (h *ProxyHandler) ServeSubdomain(w http.ResponseWriter, r *http.Request, su
 		http.Error(w, `{"error":"port mapping not found"}`, http.StatusNotFound)
 		return
 	}
+	if !h.validatePreviewAccess(w, r, subdomain, mapping) {
+		return
+	}
 
 	h.proxyToBackend(w, r, mapping)
+}
+
+func (h *ProxyHandler) validatePreviewAccess(w http.ResponseWriter, r *http.Request, subdomain string, mapping *sandbox.PortMapping) bool {
+	if h.signer == nil {
+		if h.requirePreviewToken {
+			logPreviewProxyAudit("preview_access_denied", subdomain, mapping, "").
+				Warn("preview audit: signed preview enforcement unavailable")
+			http.Error(w, `{"error":"signed preview enforcement unavailable"}`, http.StatusServiceUnavailable)
+			return false
+		}
+		return true
+	}
+
+	tokenStr := r.URL.Query().Get(previewtoken.QueryParam)
+	tokenSource := "query"
+	if tokenStr == "" {
+		cookie, err := r.Cookie(previewtoken.CookiePrefix + subdomain)
+		if err == nil && cookie.Value != "" {
+			tokenStr = cookie.Value
+			tokenSource = "cookie"
+		}
+	}
+	if tokenStr == "" {
+		if h.requirePreviewToken {
+			logPreviewProxyAudit("preview_access_denied", subdomain, mapping, "").
+				Warn("preview audit: token required")
+			http.Error(w, `{"error":"preview token required"}`, http.StatusUnauthorized)
+			return false
+		}
+		logPreviewProxyAudit("preview_access_unsigned", subdomain, mapping, "").Debug("preview audit: unsigned access")
+		return true
+	}
+
+	claims, err := h.signer.Verify(tokenStr)
+	if err != nil {
+		entry := logPreviewProxyAudit("preview_access_denied", subdomain, mapping, tokenSource)
+		if errors.Is(err, previewtoken.ErrTokenExpired) {
+			entry.Warn("preview audit: token expired")
+			http.Error(w, `{"error":"preview token expired"}`, http.StatusUnauthorized)
+			return false
+		}
+		entry.Warn("preview audit: token invalid")
+		http.Error(w, `{"error":"preview token invalid"}`, http.StatusUnauthorized)
+		return false
+	}
+	if err := validatePreviewClaimsAgainstMapping(claims, subdomain, mapping); err != nil {
+		logPreviewProxyAudit("preview_access_denied", subdomain, mapping, tokenSource).
+			WithField("error", err.Error()).Warn("preview audit: token scope mismatch")
+		http.Error(w, `{"error":"preview token scope mismatch"}`, http.StatusForbidden)
+		return false
+	}
+	if tokenSource == "query" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     previewtoken.CookiePrefix + subdomain,
+			Value:    tokenStr,
+			Path:     "/",
+			MaxAge:   int(previewtoken.CookieMaxAge.Seconds()),
+			HttpOnly: true,
+			SameSite: http.SameSiteStrictMode,
+			Secure:   r.TLS != nil,
+		})
+		stripPreviewTokenQuery(r)
+	}
+	logPreviewProxyAudit("preview_access_allowed", subdomain, mapping, tokenSource).Info("preview audit: access allowed")
+	return true
+}
+
+func validatePreviewClaimsAgainstMapping(claims previewtoken.Claims, subdomain string, mapping *sandbox.PortMapping) error {
+	if mapping == nil {
+		return fmt.Errorf("mapping is required")
+	}
+	if claims.Subdomain != subdomain {
+		return fmt.Errorf("subdomain claim %q does not match %q", claims.Subdomain, subdomain)
+	}
+	if claims.SandboxID != mapping.SandboxID {
+		return fmt.Errorf("sandbox claim %q does not match %q", claims.SandboxID, mapping.SandboxID)
+	}
+	if claims.Port != mapping.Port {
+		return fmt.Errorf("port claim %d does not match %d", claims.Port, mapping.Port)
+	}
+	if claims.TenantID == "" || mapping.TenantID == "" || claims.TenantID != mapping.TenantID {
+		return fmt.Errorf("tenant claim does not match mapping tenant")
+	}
+	return nil
+}
+
+func stripPreviewTokenQuery(r *http.Request) {
+	q := r.URL.Query()
+	if _, ok := q[previewtoken.QueryParam]; !ok {
+		return
+	}
+	q.Del(previewtoken.QueryParam)
+	r.URL.RawQuery = q.Encode()
+}
+
+func logPreviewProxyAudit(event, subdomain string, mapping *sandbox.PortMapping, tokenSource string) *logger.Entry {
+	fields := []interface{}{
+		"subdomain", subdomain,
+		"token_source", tokenSource,
+	}
+	if mapping != nil {
+		fields = append(fields,
+			"sandbox_id", mapping.SandboxID,
+			"tenant_id", mapping.TenantID,
+			"port", mapping.Port,
+		)
+	}
+	return logger.WithFields(fields...).WithLogEvent(event)
 }
 
 // ServeByID handles header-based and path-based routing using sandbox ID + port.
@@ -137,6 +210,10 @@ func (h *ProxyHandler) ServeByID(w http.ResponseWriter, r *http.Request, sandbox
 		http.Error(w, `{"error":"port mapping not found"}`, http.StatusNotFound)
 		return
 	}
+	if rewritePath != "" && h.signer != nil && !isLocalPreviewHost(r.Host) && !h.routeCookieMatchesMapping(r, mapping) {
+		http.Error(w, `{"error":"path preview route requires signed route cookie"}`, http.StatusForbidden)
+		return
+	}
 
 	// Rewrite path for path-based routing — strip the /_sandbox/{id}/port/{port} prefix.
 	if rewritePath != "" {
@@ -144,13 +221,7 @@ func (h *ProxyHandler) ServeByID(w http.ResponseWriter, r *http.Request, sandbox
 
 		// Set a cookie so subsequent root-relative requests (e.g. /@vite/client,
 		// /src/main.js) from the same browser can be routed to this sandbox.
-		http.SetCookie(w, &http.Cookie{
-			Name:     "_sbx_route",
-			Value:    sandboxID + ":" + portStr,
-			Path:     "/",
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-		})
+		h.setRouteCookie(w, r, mapping)
 	}
 
 	h.proxyToBackend(w, r, mapping)
@@ -189,27 +260,11 @@ func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, ma
 // (/@vite/client, /src/main.js, /node_modules/...) regardless of nesting
 // depth, because the cookie persists across all requests from the same origin.
 func (h *ProxyHandler) ServeCookieFallback(w http.ResponseWriter, r *http.Request) bool {
-	cookie, err := r.Cookie("_sbx_route")
-	if err != nil || cookie.Value == "" {
-		return false
-	}
-
-	parts := strings.SplitN(cookie.Value, ":", 2)
-	if len(parts) != 2 {
-		return false
-	}
-
-	sandboxID := parts[0]
-	port, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return false
-	}
-
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	mapping, err := h.lookup.LookupPortMappingByID(ctx, sandboxID, port)
-	if err != nil {
+	mapping, ok := h.lookupRouteCookieMapping(ctx, r)
+	if !ok {
 		return false
 	}
 
@@ -251,9 +306,91 @@ func (h *ProxyHandler) ServeRefererFallback(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return false
 	}
+	if h.signer != nil && !h.routeCookieMatchesMapping(r, mapping) {
+		return false
+	}
 
 	h.proxyToBackend(w, r, mapping)
 	return true
+}
+
+func (h *ProxyHandler) setRouteCookie(w http.ResponseWriter, r *http.Request, mapping *sandbox.PortMapping) {
+	value := mapping.SandboxID + ":" + strconv.Itoa(mapping.Port)
+	if h.signer != nil {
+		token, err := h.signer.Sign(previewtoken.Claims{
+			SandboxID: mapping.SandboxID,
+			Subdomain: mapping.Subdomain,
+			TenantID:  mapping.TenantID,
+			Port:      mapping.Port,
+		}, previewtoken.CookieMaxAge)
+		if err != nil {
+			logger.WithFields("sandbox_id", mapping.SandboxID, "port", mapping.Port, "error", err.Error()).
+				Warn("gateway: failed to sign sandbox route cookie")
+			return
+		}
+		value = token
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     routeCookieName,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   int(previewtoken.CookieMaxAge.Seconds()),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   r.TLS != nil,
+	})
+}
+
+func (h *ProxyHandler) lookupRouteCookieMapping(ctx context.Context, r *http.Request) (*sandbox.PortMapping, bool) {
+	cookie, err := r.Cookie(routeCookieName)
+	if err != nil || cookie.Value == "" {
+		return nil, false
+	}
+
+	if h.signer != nil {
+		claims, err := h.signer.Verify(cookie.Value)
+		if err != nil {
+			return nil, false
+		}
+		mapping, err := h.lookup.LookupPortMappingByID(ctx, claims.SandboxID, claims.Port)
+		if err != nil {
+			return nil, false
+		}
+		if err := validatePreviewClaimsAgainstMapping(claims, claims.Subdomain, mapping); err != nil {
+			return nil, false
+		}
+		return mapping, true
+	}
+
+	parts := strings.SplitN(cookie.Value, ":", 2)
+	if len(parts) != 2 {
+		return nil, false
+	}
+	port, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return nil, false
+	}
+	mapping, err := h.lookup.LookupPortMappingByID(ctx, parts[0], port)
+	if err != nil {
+		return nil, false
+	}
+	return mapping, true
+}
+
+func (h *ProxyHandler) routeCookieMatchesMapping(r *http.Request, mapping *sandbox.PortMapping) bool {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	cookieMapping, ok := h.lookupRouteCookieMapping(ctx, r)
+	return ok && cookieMapping.SandboxID == mapping.SandboxID && cookieMapping.Port == mapping.Port
+}
+
+func isLocalPreviewHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host == "localhost" || host == "127.0.0.1" || host == "0.0.0.0" || strings.HasSuffix(host, ".localhost")
 }
 
 // ServeNotFound returns a 400 for unresolvable requests.

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox/toolbox"
 )
 
 const (
@@ -43,32 +45,9 @@ type sessionCreateResponse struct {
 	SessionID string `json:"session_id"`
 }
 
-type sessionListResponse struct {
-	Sessions []sessionInfo `json:"sessions"`
-	// NowUnix is the guest's wall-clock time at the moment the
-	// response was assembled. The host uses this together with each
-	// session's LastActivityUnix to compute idle duration entirely in
-	// guest-clock terms, sidestepping host/guest clock skew that long-
-	// running Firecracker VMs can accumulate.
-	NowUnix int64 `json:"now_unix"`
-}
-
-type sessionInfo struct {
-	ID       string `json:"id"`
-	Attached bool   `json:"attached"`
-	// CreatedUnix is the tmux session creation time as a Unix
-	// timestamp.
-	CreatedUnix int64 `json:"created_unix"`
-	// LastActivityUnix is tmux's record of the last time any pane in
-	// the session received input or wrote output. Used by the host's
-	// idle-cleanup reaper. Zero means "guest tmux didn't report a
-	// value" — reaper treats that as fail-safe (do not kill).
-	LastActivityUnix int64 `json:"last_activity_unix"`
-}
-
-type sessionKillParams struct {
-	SessionID string `json:"session_id"`
-}
+type sessionListResponse = toolbox.SessionListResponse
+type sessionInfo = toolbox.SessionInfo
+type sessionKillParams = toolbox.SessionKillRequest
 
 // ensureSocketDir makes sure /run/everstack exists with the right
 // ownership before tmux tries to bind its socket there. /run is tmpfs

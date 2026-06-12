@@ -52,11 +52,11 @@ type Row struct {
 	Config            []byte         `db:"config"` // serialized SandboxConfig JSON
 	Labels            []byte         `db:"labels"` // arbitrary k/v metadata, serialized as JSON object
 	// Auto-lifecycle fields (POR-72): auto-archive and auto-delete thresholds.
-	AutoArchiveAfterDays int          `db:"auto_archive_after_days"` // days before sleeping→archived; 0=disabled
-	AutoDeleteAfterDays  int          `db:"auto_delete_after_days"`  // days before →terminated; -1=never
-	ArchivedAt           sql.NullTime `db:"archived_at"`
-	CreatedAt            time.Time    `db:"created_at"`
-	UpdatedAt            time.Time    `db:"updated_at"`
+	AutoArchiveAfterDays int            `db:"auto_archive_after_days"` // days before sleeping→archived; 0=disabled
+	AutoDeleteAfterDays  int            `db:"auto_delete_after_days"`  // days before →terminated; -1=never
+	ArchivedAt           sql.NullTime   `db:"archived_at"`
+	CreatedAt            time.Time      `db:"created_at"`
+	UpdatedAt            time.Time      `db:"updated_at"`
 	ShortCode            sql.NullString `db:"short_code"`
 	// Workspace data refs threaded through stop/archive/revive so the
 	// reconciler-driven lifecycle is data-preserving.
@@ -314,15 +314,15 @@ func (r *Repository) ClaimDue(ctx context.Context, leaderKey, leaderID string, l
 
 	claimQ := selectColumns + `
 		WHERE reconcile_after <= NOW()
-		  AND lifecycle_state IN ('pending', 'creating', 'stopping', 'reviving', 'archiving', 'terminating')
+		  AND lifecycle_state = ANY($2::text[])
 		  AND (reconcile_locked_at IS NULL
-		       OR reconcile_locked_at < NOW() - make_interval(secs => $2))
+		       OR reconcile_locked_at < NOW() - make_interval(secs => $3))
 		ORDER BY reconcile_after ASC
 		LIMIT $1
 		FOR UPDATE SKIP LOCKED`
 
 	var rows []Row
-	if err := tx.SelectContext(ctx, &rows, claimQ, limit, leaseTimeout.Seconds()); err != nil {
+	if err := tx.SelectContext(ctx, &rows, claimQ, limit, pq.Array(claimableStates), leaseTimeout.Seconds()); err != nil {
 		return nil, fmt.Errorf("ClaimDue: select: %w", err)
 	}
 	if len(rows) == 0 {
@@ -397,11 +397,14 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    reconcile_locked_at = NULL,
 		    error_reason        = NULL,
 		    error_at            = NULL,
-		    archived_at         = CASE WHEN $2::text = 'archived' THEN NOW() ELSE archived_at END,
 		    stopped_at          = CASE
 		        WHEN $2::text = 'sleeping' THEN NOW()
 		        WHEN $2::text = 'running'  THEN NULL
 		        ELSE stopped_at END,
+		    archived_at         = CASE
+		        WHEN $2::text = 'archived' THEN NOW()
+		        WHEN $2::text = 'running'  THEN NULL
+		        ELSE archived_at END,
 		    last_used_at        = CASE WHEN $2::text = 'running' THEN NOW() ELSE last_used_at END,
 		    updated_at          = NOW()
 		WHERE id = $1 AND ($11 = '' OR reconcile_locked_by = $11)`
@@ -596,7 +599,7 @@ func (r *Repository) MarkError(ctx context.Context, id, reason string) error {
 // transitional state.
 //
 // Why the atomic lifecycle_state advance: the reconciler's partial
-// index covers only pending/creating/stopping/reviving/terminating.
+// index covers only pending/creating/stopping/reviving/archiving/terminating.
 // Running and sleeping rows are NEVER claimed by the reconciler.
 // Without bumping lifecycle_state here, calling Stop on a running row
 // would set desired_state='sleeping' but the row would stay in
@@ -607,7 +610,8 @@ func (r *Repository) MarkError(ctx context.Context, id, reason string) error {
 //
 //	desired=sleeping   + current=running  → lifecycle=stopping
 //	desired=running    + current=sleeping → lifecycle=reviving
-//	desired=terminated + current in (running, sleeping) → lifecycle=terminating
+//	desired=archived   + current=sleeping → lifecycle=archiving
+//	desired=terminated + current in (running, sleeping, archived) → lifecycle=terminating
 //
 // All other (current, desired) combinations leave lifecycle_state
 // unchanged: the reconciler is already converging it, OR the row is

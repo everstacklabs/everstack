@@ -1123,6 +1123,19 @@ export function SandboxForm({
               }
             />
 
+            <SwitchField
+              label="Require Signed Preview URLs"
+              hint="Reject unsigned subdomain previews; users must open signed preview links"
+              checked={
+                config.sandbox?.portExposure?.requirePreviewToken ?? false
+              }
+              onCheckedChange={(checked) =>
+                updateSandboxNested('portExposure', {
+                  requirePreviewToken: checked,
+                })
+              }
+            />
+
             <div className="grid grid-cols-3 gap-4">
               <Field
                 label="Base Domain"

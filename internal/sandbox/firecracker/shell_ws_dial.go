@@ -3,9 +3,10 @@ package firecracker
 // Host-side shell dialer that talks to the in-guest agent's /shell
 // WebSocket endpoint (Phase 5a, cmd/sandbox-agent/shell_ws.go).
 //
-// Phase 5b switches the default shell transport here. Vsock remains
-// available as a fallback so an operator can roll back to the legacy
-// path without redeploying just by flipping FCAGENT_SHELL_TRANSPORT.
+// Shell opens prefer this HTTP/WebSocket transport when a guest IP is
+// available. Vsock remains available as a fallback so an operator can roll
+// back to the legacy path without redeploying by setting
+// FCAGENT_SHELL_TRANSPORT=vsock.
 //
 // The return type matches the vsock OpenShell exactly (net.Conn +
 // ShellOpenResult) so backend.ShellWithSession swaps transports with
@@ -25,6 +26,8 @@ import (
 
 	"github.com/coder/websocket"
 )
+
+var ErrShellWSUnavailable = errors.New("shell WebSocket unavailable")
 
 // osGetenv is the indirection target envValue routes through. Pulled
 // out so tests can monkey-patch envValue without touching this name.
@@ -47,10 +50,11 @@ const (
 // selectShellTransport returns "vsock" or "ws" for the given VM. The
 // env knob FCAGENT_SHELL_TRANSPORT toggles the default; per-VM rules:
 //
-//   - Deny-mode VMs and VMs without a guest IP always use vsock — the
+//   - Deny-mode VMs and VMs without a guest IP always use vsock -- the
 //     WS path needs a routable TAP IP and the agent's HTTP listener.
-//   - Otherwise we honor the env setting. Default is vsock until 5a/5b
-//     are deployed and the operator opts in by setting the env to "ws".
+//   - FCAGENT_SHELL_TRANSPORT=vsock forces legacy vsock.
+//   - Otherwise the default is ws; ShellWithSession falls back to vsock only
+//     when WS is unavailable at the transport/protocol layer.
 //
 // Kept lowercase + case-insensitive on the env input so a stray
 // `WS` or `Ws` doesn't silently fall back to vsock.
@@ -60,10 +64,10 @@ func selectShellTransport(vm *MicroVM) string {
 	}
 	want := strings.ToLower(strings.TrimSpace(envValue("FCAGENT_SHELL_TRANSPORT")))
 	switch want {
-	case shellTransportWS:
-		return shellTransportWS
-	default:
+	case shellTransportVsock:
 		return shellTransportVsock
+	default:
+		return shellTransportWS
 	}
 }
 
@@ -84,9 +88,9 @@ var envValue = func(key string) string {
 //
 // The guest's WS handler expects:
 //
-//   1. TEXT message: shellOpenParams JSON (sent by this function).
-//   2. TEXT reply:   {session_id, reattached}  OR  {error}.
-//   3. Thereafter:   binary messages carrying shellframe bytes.
+//  1. TEXT message: shellOpenParams JSON (sent by this function).
+//  2. TEXT reply:   {session_id, reattached}  OR  {error}.
+//  3. Thereafter:   binary messages carrying shellframe bytes.
 //
 // We surface ErrSessionGone for the "session_gone" error string so
 // callers don't have to string-match — same convention vsock uses.
@@ -109,7 +113,7 @@ func OpenShellViaWS(ctx context.Context, guestIP string, params ShellOpenParams)
 		HTTPClient: &http.Client{Timeout: 30 * time.Second},
 	})
 	if err != nil {
-		return nil, ShellOpenResult{}, fmt.Errorf("ws dial %s: %w", url, err)
+		return nil, ShellOpenResult{}, fmt.Errorf("%w: ws dial %s: %v", ErrShellWSUnavailable, url, err)
 	}
 
 	// Init handshake. Encode params and send as TEXT.
@@ -120,7 +124,7 @@ func OpenShellViaWS(ctx context.Context, guestIP string, params ShellOpenParams)
 	}
 	if err := c.Write(dialCtx, websocket.MessageText, paramsJSON); err != nil {
 		c.Close(websocket.StatusInternalError, "send init")
-		return nil, ShellOpenResult{}, fmt.Errorf("ws send init: %w", err)
+		return nil, ShellOpenResult{}, fmt.Errorf("%w: ws send init: %v", ErrShellWSUnavailable, err)
 	}
 
 	// Read ack. The server replies with either a success body
@@ -129,11 +133,11 @@ func OpenShellViaWS(ctx context.Context, guestIP string, params ShellOpenParams)
 	typ, raw, err := c.Read(dialCtx)
 	if err != nil {
 		c.Close(websocket.StatusInternalError, "read ack")
-		return nil, ShellOpenResult{}, fmt.Errorf("ws read ack: %w", err)
+		return nil, ShellOpenResult{}, fmt.Errorf("%w: ws read ack: %v", ErrShellWSUnavailable, err)
 	}
 	if typ != websocket.MessageText {
 		c.Close(websocket.StatusUnsupportedData, "non-text ack")
-		return nil, ShellOpenResult{}, fmt.Errorf("ws ack: expected text, got %v", typ)
+		return nil, ShellOpenResult{}, fmt.Errorf("%w: ws ack: expected text, got %v", ErrShellWSUnavailable, typ)
 	}
 
 	var ack struct {
@@ -143,7 +147,7 @@ func OpenShellViaWS(ctx context.Context, guestIP string, params ShellOpenParams)
 	}
 	if err := json.Unmarshal(raw, &ack); err != nil {
 		c.Close(websocket.StatusUnsupportedData, "bad ack json")
-		return nil, ShellOpenResult{}, fmt.Errorf("ws ack unmarshal: %w (%q)", err, raw)
+		return nil, ShellOpenResult{}, fmt.Errorf("%w: ws ack unmarshal: %v (%q)", ErrShellWSUnavailable, err, raw)
 	}
 	if ack.Error != "" {
 		c.Close(websocket.StatusNormalClosure, "guest reported error")

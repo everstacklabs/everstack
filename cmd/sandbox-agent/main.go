@@ -28,6 +28,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox/toolbox"
 )
 
 const (
@@ -46,52 +48,15 @@ type rpcResponse struct {
 	Error  string      `json:"error,omitempty"`
 }
 
-type execCommand struct {
-	ID      string            `json:"id"`
-	Command []string          `json:"command"`
-	WorkDir string            `json:"work_dir"`
-	Env     map[string]string `json:"env"`
-	Timeout int               `json:"timeout_ms"`
-}
-
-type execResponse struct {
-	ID       string `json:"id"`
-	ExitCode int    `json:"exit_code"`
-	Stdout   string `json:"stdout"`
-	Stderr   string `json:"stderr"`
-	Duration int64  `json:"duration_ms"`
-	TimedOut bool   `json:"timed_out"`
-}
-
-type writeFileCommand struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
-}
-
-type readFileCommand struct {
-	Path string `json:"path"`
-}
-
-type readFileResponse struct {
-	Content string `json:"content"`
-	Size    int64  `json:"size"`
-}
-
-type listFilesCommand struct {
-	Path      string `json:"path"`
-	Recursive bool   `json:"recursive"`
-}
-
-type fileInfo struct {
-	Name  string `json:"name"`
-	Path  string `json:"path"`
-	Size  int64  `json:"size"`
-	IsDir bool   `json:"is_dir"`
-}
-
-type listFilesResponse struct {
-	Files []fileInfo `json:"files"`
-}
+type execCommand = toolbox.ExecRequest
+type execResponse = toolbox.ExecResponse
+type writeFileCommand = toolbox.WriteFileRequest
+type readFileCommand = toolbox.ReadFileRequest
+type readFileResponse = toolbox.ReadFileResponse
+type listFilesCommand = toolbox.ListFilesRequest
+type fileInfo = toolbox.FileInfo
+type listFilesResponse = toolbox.ListFilesResponse
+type mountConfig = toolbox.MountConfig
 
 func main() {
 	// Listen on vsock. For Firecracker, vsock is exposed as a virtio device.
@@ -191,7 +156,7 @@ func handleConnection(conn net.Conn) {
 	// drops on every keystroke. Strip leading whitespace from the
 	// buffered tail so the first byte the frame parser sees is the
 	// start of a real frame.
-	if req.Method == "shell_open" {
+	if req.Method == toolbox.MethodShellOpen {
 		buffered, _ := io.ReadAll(decoder.Buffered())
 		trimmed := bytes.TrimLeft(buffered, " \t\r\n")
 		var postInit io.Reader = conn
@@ -208,23 +173,23 @@ func handleConnection(conn net.Conn) {
 
 func handleRequest(req rpcRequest) rpcResponse {
 	switch req.Method {
-	case "ping":
+	case toolbox.MethodPing:
 		return rpcResponse{Result: "pong"}
-	case "exec":
+	case toolbox.MethodExec:
 		return handleExec(req.Params)
-	case "write_file":
+	case toolbox.MethodWriteFile:
 		return handleWriteFile(req.Params)
-	case "read_file":
+	case toolbox.MethodReadFile:
 		return handleReadFile(req.Params)
-	case "list_files":
+	case toolbox.MethodListFiles:
 		return handleListFiles(req.Params)
-	case "session_create":
+	case toolbox.MethodSessionCreate:
 		return handleSessionCreate(req.Params)
-	case "session_list":
+	case toolbox.MethodSessionList:
 		return handleSessionList(req.Params)
-	case "session_kill":
+	case toolbox.MethodSessionKill:
 		return handleSessionKill(req.Params)
-	case "configure_mounts":
+	case toolbox.MethodConfigureMounts:
 		return handleConfigureMounts(req.Params)
 	default:
 		return rpcResponse{Error: fmt.Sprintf("unknown method: %s", req.Method)}
@@ -236,9 +201,7 @@ func handleRequest(req rpcRequest) rpcResponse {
 // SANDBOX_MOUNTS_JSON is empty in the VM and the host delivers mounts (incl.
 // per-mount scoped creds) here after boot.
 func handleConfigureMounts(params json.RawMessage) rpcResponse {
-	var cmd struct {
-		Mounts []mountConfig `json:"mounts"`
-	}
+	var cmd toolbox.ConfigureMountsRequest
 	if err := json.Unmarshal(params, &cmd); err != nil {
 		return rpcResponse{Error: "invalid configure_mounts params: " + err.Error()}
 	}
@@ -261,8 +224,8 @@ func handleExec(params json.RawMessage) rpcResponse {
 	}
 
 	timeout := 30 * time.Second
-	if cmd.Timeout > 0 {
-		timeout = time.Duration(cmd.Timeout) * time.Millisecond
+	if cmd.TimeoutMS > 0 {
+		timeout = time.Duration(cmd.TimeoutMS) * time.Millisecond
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -306,12 +269,12 @@ func handleExec(params json.RawMessage) rpcResponse {
 	}
 
 	return rpcResponse{Result: execResponse{
-		ID:       cmd.ID,
-		ExitCode: exitCode,
-		Stdout:   stdout.String(),
-		Stderr:   stderr.String(),
-		Duration: duration,
-		TimedOut: timedOut,
+		ID:         cmd.ID,
+		ExitCode:   exitCode,
+		Stdout:     stdout.String(),
+		Stderr:     stderr.String(),
+		DurationMS: duration,
+		TimedOut:   timedOut,
 	}}
 }
 
@@ -397,7 +360,6 @@ func handleListFiles(params json.RawMessage) rpcResponse {
 
 	return rpcResponse{Result: listFilesResponse{Files: files}}
 }
-
 
 // limitedWriter caps the amount of data written.
 type limitedWriter struct {

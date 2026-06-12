@@ -103,7 +103,7 @@ func (r *Reaper) sweep() {
 						logger.WithFields("sandbox_id", inst.ID).
 							Warn("sandbox_reaper: stop failed and container is gone for persistent trooper; marking stopped")
 						r.manager.db.ExecContext(ctx,
-							`UPDATE sandbox_instances SET lifecycle_state = 'stopped', stopped_at = NOW(), updated_at = NOW() WHERE id = $1`,
+							`UPDATE sandbox_instances SET lifecycle_state = 'stopped', status = 'stopped', stopped_at = NOW(), updated_at = NOW() WHERE id = $1`,
 							inst.ID)
 						// Update agent lifecycle_status so frontend shows sleeping state
 						if inst.AgentID != "" {
@@ -184,6 +184,7 @@ func (r *Reaper) sweep() {
 					_, _ = r.manager.db.ExecContext(ctx,
 						`UPDATE sandbox_instances
 						 SET lifecycle_state = 'terminated',
+						     status = 'terminated',
 						     updated_at = NOW(),
 						     destroyed_at = COALESCE(destroyed_at, NOW())
 						 WHERE id = $1`, sbxID)

@@ -51,6 +51,9 @@ func (s *SidecarController) Start(ctx context.Context, sandboxID string, cfg Egr
 	if cfg.Mode != EgressWhitelist {
 		return nil // only whitelist mode needs a sidecar
 	}
+	if s == nil || s.docker == nil {
+		return fmt.Errorf("egress sidecar docker client not configured")
+	}
 
 	// Build allowed hosts as comma-separated env var
 	allowedCSV := ""
@@ -99,16 +102,16 @@ func (s *SidecarController) Start(ctx context.Context, sandboxID string, cfg Egr
 	resp, err := s.docker.ContainerCreate(ctx, containerCfg, hostCfg, nil, nil, sidecarName)
 	if err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
-			Warn("egress: failed to create sidecar, falling back to unrestricted bridge")
-		return nil // graceful degradation
+			Warn("egress: failed to create sidecar")
+		return fmt.Errorf("create sidecar: %w", err)
 	}
 
 	if err := s.docker.ContainerStart(ctx, resp.ID, container.StartOptions{}); err != nil {
 		// Clean up
 		_ = s.docker.ContainerRemove(ctx, resp.ID, container.RemoveOptions{Force: true})
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
-			Warn("egress: failed to start sidecar, falling back to unrestricted bridge")
-		return nil // graceful degradation
+			Warn("egress: failed to start sidecar")
+		return fmt.Errorf("start sidecar: %w", err)
 	}
 
 	s.sidecars.Store(sandboxID, resp.ID)

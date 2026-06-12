@@ -41,6 +41,7 @@ func New(cfg Config, lookup PortMappingLookup, webhookHandler http.Handler, sess
 
 	router := NewRouteResolver(cfg.BaseDomain, cfg.EnableSessionRouting)
 	proxy := NewProxyHandler(lookup, pool)
+	proxy.SetRequirePreviewToken(cfg.RequirePreviewToken)
 	if cfg.PreviewSigner != nil {
 		proxy.SetPreviewSigner(cfg.PreviewSigner)
 	}
@@ -64,7 +65,6 @@ func New(cfg Config, lookup PortMappingLookup, webhookHandler http.Handler, sess
 		session: session,
 	}, nil
 }
-
 
 // TLSEnabled returns whether TLS is configured.
 func (g *Gateway) TLSEnabled() bool {

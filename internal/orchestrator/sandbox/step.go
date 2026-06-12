@@ -46,8 +46,8 @@ const (
 	StateStopping    = "stopping"
 	StateSleeping    = "sleeping"
 	StateReviving    = "reviving"
-	StateArchiving   = "archiving"   // sleeping → archiving: state-only transition (VM already gone)
-	StateArchived    = "archived"    // parked: no VM, workspace snapshot preserved
+	StateArchiving   = "archiving" // sleeping → archiving: state-only transition (VM already gone)
+	StateArchived    = "archived"  // parked: no VM, workspace snapshot preserved
 	StateTerminating = "terminating"
 	StateTerminated  = "terminated"
 	StateFailed      = "failed" // legacy terminal; superseded by StateError
@@ -65,9 +65,18 @@ const (
 const (
 	DesireRunning    = "running"
 	DesireSleeping   = "sleeping"
-	DesireArchived   = "archived"   // ArchiveChecker sets this on eligible sleeping rows
+	DesireArchived   = "archived" // ArchiveChecker sets this on eligible sleeping rows
 	DesireTerminated = "terminated"
 )
+
+var claimableStates = []string{
+	StatePending,
+	StateCreating,
+	StateStopping,
+	StateReviving,
+	StateArchiving,
+	StateTerminating,
+}
 
 // convergenceStates are the lifecycle states where step() actively
 // calls the backend. Failures in these states increment

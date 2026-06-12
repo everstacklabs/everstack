@@ -226,6 +226,23 @@ func (s *KeyStore) LookupKeyByFingerprint(ctx context.Context, tenantID, fingerp
 	return &key, nil
 }
 
+// LookupKeysByFingerprint returns every tenant-scoped key row matching a public
+// key fingerprint. SSH proxy public-key auth uses this before sandbox lookup so
+// it can resolve username collisions inside each candidate tenant instead of
+// performing an unscoped sandbox lookup first.
+func (s *KeyStore) LookupKeysByFingerprint(ctx context.Context, fingerprint string) ([]UserSSHKey, error) {
+	var keys []UserSSHKey
+	err := s.db.SelectContext(ctx, &keys, `
+		SELECT id, user_id, tenant_id, name, public_key, fingerprint, key_type, last_used_at, created_at
+		FROM user_ssh_keys
+		WHERE fingerprint = $1
+		ORDER BY created_at DESC`, fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
 // TouchKeyLastUsed updates the last_used_at timestamp for a key.
 //
 // Caller must have validated tenant ownership before invoking — the id-only
