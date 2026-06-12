@@ -51,12 +51,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-server \
     tmux \
     docker.io \
-    nodejs \
-    npm \
     python3 \
     python3-pip \
     python-is-python3 \
   && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
+# Node.js: modern LTS from NodeSource, NOT Ubuntu 22.04's apt `nodejs`
+# (which is 12.22.9, EOL since 2022). Node 12 breaks anything built with
+# a current toolchain: e.g. `npx vite` dies with `SyntaxError: Unexpected
+# token '.'` because Vite's bundle uses optional chaining /
+# `Module.enableCompileCache?.()` that the v12 parser can't read. We pin
+# Node 22 (current LTS) via NodeSource so the sandbox matches what users
+# develop against locally.
+#
+# corepack (bundled with Node) provides pnpm + yarn shims system-wide with
+# no global npm write, so `pnpm install` / `npx vite` work out of the box.
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+  && apt-get install -y --no-install-recommends nodejs \
+  && rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
+  && corepack enable \
+  && corepack prepare pnpm@latest yarn@stable --activate \
+  && node --version && npm --version && pnpm --version
 
 # Guest agent binary
 COPY --from=builder /sandbox-agent /usr/local/bin/sandbox-agent
@@ -113,6 +128,21 @@ RUN useradd -m -s /bin/bash sandbox \
   && mkdir -p /trooper \
   && chown sandbox:sandbox /trooper \
   && chmod 775 /trooper
+
+# Per-user npm global prefix so `npm install -g <pkg>` works WITHOUT sudo.
+# NodeSource installs node into /usr, whose global module dir
+# (/usr/lib/node_modules) is root-only, so `npm i -g pnpm` as the sandbox
+# user fails with `EACCES ... mkdir '/usr/local/lib/node_modules'`, which is
+# exactly what users hit. Pointing npm's prefix at ~/.npm-global and putting
+# its bin on PATH makes global installs land in a user-writable place. The
+# env vars go in /etc/profile.d (login shells) and /home/sandbox/.bashrc
+# (the interactive non-login shells tmux panes use), so both paths agree.
+RUN install -d -o sandbox -g sandbox -m 0755 /home/sandbox/.npm-global \
+  && printf 'export NPM_CONFIG_PREFIX="$HOME/.npm-global"\nexport PATH="$HOME/.npm-global/bin:$PATH"\n' \
+       > /etc/profile.d/90-npm-global.sh \
+  && chmod 0644 /etc/profile.d/90-npm-global.sh \
+  && printf '\n# Everstack: user-writable npm global prefix (no sudo for `npm i -g`)\nexport NPM_CONFIG_PREFIX="$HOME/.npm-global"\nexport PATH="$HOME/.npm-global/bin:$PATH"\n' \
+       >> /home/sandbox/.bashrc
 
 # Stable guest-side hostname. kubelet overwrites /etc/hostname at
 # container-start time with the pod's name (e.g.
