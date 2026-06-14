@@ -30,10 +30,41 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 		return nil, fmt.Errorf("invalid query type for MetricsTimeSeriesHandler")
 	}
 
+	current, err := h.queryWindow(ctx, tsQuery, tsQuery.StartTime, tsQuery.EndTime)
+	if err != nil {
+		return nil, err
+	}
+
+	if !tsQuery.Compare {
+		return current, nil
+	}
+
+	window := tsQuery.EndTime.Sub(tsQuery.StartTime)
+	if window <= 0 {
+		window = time.Hour
+	}
+	previousEnd := tsQuery.StartTime
+	previousStart := previousEnd.Add(-window)
+	previous, err := h.queryWindow(ctx, tsQuery, previousStart, previousEnd)
+	if err != nil {
+		return nil, err
+	}
+
+	return MetricsTimeSeriesCompareResult{
+		Current:  current,
+		Previous: previous,
+	}, nil
+}
+
+func (h *MetricsTimeSeriesHandler) queryWindow(ctx context.Context, tsQuery *MetricsTimeSeriesQuery, startTime, endTime time.Time) ([]MetricsTimeSeriesResult, error) {
 	tenantID := database.TenantSchemaFromContext(ctx)
 	if tenantID == "" {
 		// Fail closed — see metrics_dashboard.go for rationale.
 		return []MetricsTimeSeriesResult{}, nil
+	}
+
+	if tsQuery.Metric == "ttft_p50" || tsQuery.Metric == "ttft_p95" {
+		return h.queryTtftTimeSeries(ctx, tsQuery, startTime, endTime, tenantID)
 	}
 
 	// Determine time bucket function.
@@ -59,6 +90,8 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	switch tsQuery.Metric {
 	case "request_count":
 		valueExpr = "sum(request_count) * 1.0"
+	case "error_count":
+		valueExpr = "sum(error_count) * 1.0"
 	case "avg_latency_ms":
 		valueExpr = "if(sum(request_count) > 0, sum(sum_duration_ns) * 1.0 / sum(request_count) / 1e6, 0.0)"
 	case "total_cost":
@@ -95,7 +128,7 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 
 	// Build WHERE conditions — tenant_id is mandatory (early-return above)
 	conditions := []string{"period >= toStartOfHour(?)", "period <= ?", "tenant_id = ?"}
-	args := []interface{}{tsQuery.StartTime, tsQuery.EndTime, tenantID}
+	args := []interface{}{startTime, endTime, tenantID}
 
 	if len(tsQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(tsQuery.Models))
@@ -215,4 +248,93 @@ func (h *MetricsTimeSeriesHandler) Handle(ctx context.Context, q query.Query) (i
 	}
 
 	return results, nil
+}
+
+func (h *MetricsTimeSeriesHandler) queryTtftTimeSeries(ctx context.Context, tsQuery *MetricsTimeSeriesQuery, startTime, endTime time.Time, tenantID string) ([]MetricsTimeSeriesResult, error) {
+	var timeBucket string
+	switch tsQuery.Granularity {
+	case "6hour":
+		timeBucket = "toStartOfInterval(Timestamp, INTERVAL 6 HOUR)"
+	case "day":
+		timeBucket = "toStartOfDay(Timestamp)"
+	default:
+		timeBucket = "toStartOfHour(Timestamp)"
+	}
+
+	quantile := "0.50"
+	if tsQuery.Metric == "ttft_p95" {
+		quantile = "0.95"
+	}
+
+	conditions := []string{
+		"Timestamp >= ?",
+		"Timestamp <= ?",
+		"ResourceAttributes['tenant.id'] = ?",
+		"SpanAttributes['llm.stream.time_to_first_token_ms'] != ''",
+	}
+	args := []interface{}{startTime, endTime, tenantID}
+
+	if len(tsQuery.Models) > 0 {
+		placeholders := buildPlaceholders(len(tsQuery.Models))
+		conditions = append(conditions, fmt.Sprintf("%s IN (%s)", modelSQL(), placeholders))
+		for _, m := range tsQuery.Models {
+			args = append(args, m)
+		}
+	}
+	if len(tsQuery.Providers) > 0 {
+		placeholders := buildPlaceholders(len(tsQuery.Providers))
+		conditions = append(conditions, fmt.Sprintf("%s IN (%s)", providerSQL(), placeholders))
+		for _, p := range tsQuery.Providers {
+			args = append(args, p)
+		}
+	}
+	if len(tsQuery.Environments) > 0 {
+		placeholders := buildPlaceholders(len(tsQuery.Environments))
+		conditions = append(conditions, fmt.Sprintf("ResourceAttributes['deployment.environment'] IN (%s)", placeholders))
+		for _, e := range tsQuery.Environments {
+			args = append(args, e)
+		}
+	}
+
+	sqlQuery := fmt.Sprintf(`
+		SELECT
+			%s as ts,
+			ifNotFinite(quantile(%s)(toFloat64OrZero(SpanAttributes['llm.stream.time_to_first_token_ms'])), 0) as value
+		FROM otel_traces
+		WHERE %s
+		GROUP BY ts
+		ORDER BY ts ASC
+	`, timeBucket, quantile, joinConditions(conditions))
+
+	rows, err := h.conn.Query(ctx, sqlQuery, args...)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Error("failed to query TTFT time series")
+		return nil, fmt.Errorf("failed to query TTFT time series: %w", err)
+	}
+	defer rows.Close()
+
+	result := MetricsTimeSeriesResult{
+		MetricName: tsQuery.Metric,
+		Buckets:    []TimeSeriesBucketResult{},
+	}
+	for rows.Next() {
+		var period time.Time
+		var value float64
+		if err := rows.Scan(&period, &value); err != nil {
+			logger.WithFields("error", err.Error()).Error("failed to scan TTFT time series row")
+			continue
+		}
+		result.Buckets = append(result.Buckets, TimeSeriesBucketResult{
+			Timestamp: period,
+			Value:     value,
+			Label:     tsQuery.Metric,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating TTFT time series: %w", err)
+	}
+	if len(result.Buckets) == 0 {
+		return []MetricsTimeSeriesResult{}, nil
+	}
+	return []MetricsTimeSeriesResult{result}, nil
 }

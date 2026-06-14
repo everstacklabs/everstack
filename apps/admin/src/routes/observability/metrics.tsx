@@ -1,15 +1,25 @@
 import { useState, useMemo, useEffect } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { z } from 'zod'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import {
   useMetricsDashboard,
   useMetricsTimeSeries,
+  useTtftTimeSeries,
   useMetricsGroupedTimeSeries,
   useMetricsDimensionOptions,
+  useMetricsBreakdown,
+  useEnvironmentOptions,
   type MetricsFilterOptions,
 } from '@/hooks/observability/use-metrics'
+import {
+  MetricsBoard,
+  BOARD_GRAPHS,
+  type BoardGraphKey,
+} from '@/components/observability/metrics/metrics-board'
+import { MetricsToolbar } from '@/components/observability/metrics/metrics-toolbar'
 import { ui, recharts } from '@everstack/ui'
 import {
   Activity,
@@ -17,8 +27,6 @@ import {
   DollarSign,
   AlertTriangle,
   Hash,
-  Box,
-  Cloud,
   Gauge,
   TrendingUp,
   Zap,
@@ -27,9 +35,6 @@ import {
   Timer,
 } from 'lucide-react'
 import dayjs from 'dayjs'
-import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
-import { getProviderAsset } from '@/components/providers/provider-icon'
-import { Iconify } from '@everstack/ui'
 
 type ProtoTimestamp = {
   seconds?: bigint | number
@@ -42,11 +47,6 @@ const {
   CardHeader,
   CardTitle,
   CardContent,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Tabs,
   TabsList,
   TabsTrigger,
@@ -67,9 +67,40 @@ const {
   Legend,
 } = recharts
 
+const metricsSearchSchema = z.object({
+  tab: z
+    .enum(['overview', 'requests', 'performance', 'costs'])
+    .optional()
+    .default('overview'),
+  range: z
+    .enum(['15m', '1h', '24h', '3d', '7d', '14d', '30d', '90d'])
+    .optional()
+    .default('24h'),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  env: z.string().optional(),
+  model: z.string().optional(),
+  provider: z.string().optional(),
+  granularity: z.enum(['hour', '6hour', 'day']).optional(),
+  compare: z.string().optional().default('false'),
+})
+
 export const Route = createFileRoute('/observability/metrics')({
   component: MetricsDashboardPage,
+  validateSearch: metricsSearchSchema,
 })
+
+const GRAPH_STORAGE_KEY = 'metrics.board.graphs.v1'
+
+function defaultVisibleGraphs(): Record<BoardGraphKey, boolean> {
+  return BOARD_GRAPHS.reduce(
+    (acc, graph) => {
+      acc[graph.key] = true
+      return acc
+    },
+    {} as Record<BoardGraphKey, boolean>,
+  )
+}
 
 function tsToISO(ts: ProtoTimestamp | undefined): string {
   if (!ts) return ''
@@ -95,57 +126,9 @@ function formatLatency(ms: number | null | undefined): string {
   // Defensive guard: a NaN/Infinity backend value (e.g. quantile() on an
   // empty tenant window) would otherwise render "NaNms". Belt to the
   // server-side ifNotFinite suspenders.
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—'
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return 'N/A'
   if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
   return `${ms.toFixed(0)}ms`
-}
-
-const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  google: 'Google',
-  azure: 'Azure',
-  'azure-openai': 'Azure OpenAI',
-  aws: 'AWS',
-  'aws-bedrock': 'AWS Bedrock',
-  'vertex-ai': 'Vertex AI',
-  cohere: 'Cohere',
-  mistral: 'Mistral',
-  deepseek: 'DeepSeek',
-  ollama: 'Ollama',
-  openrouter: 'OpenRouter',
-  huggingface: 'Hugging Face',
-  qwen: 'Qwen',
-  minimax: 'MiniMax',
-  moonshot: 'Moonshot',
-  groq: 'Groq',
-  together: 'Together AI',
-  fireworks: 'Fireworks AI',
-  xai: 'xAI',
-  perplexity: 'Perplexity',
-  cerebras: 'Cerebras',
-  'nvidia-nim': 'NVIDIA NIM',
-}
-
-function formatProviderName(name: string): string {
-  return (
-    PROVIDER_DISPLAY_NAMES[name.toLowerCase()] ??
-    name.charAt(0).toUpperCase() + name.slice(1)
-  )
-}
-
-function ProviderOptionLabel({ name }: { name: string }) {
-  const asset = getProviderAsset(name)
-  return (
-    <span className="flex items-center gap-2">
-      {asset.type === 'image' ? (
-        <img src={asset.value} alt={name} className="size-4 object-contain" />
-      ) : (
-        <Iconify.Icon icon={asset.value} className="size-4" />
-      )}
-      {formatProviderName(name)}
-    </span>
-  )
 }
 
 // ─── Color palette for grouped/multi-series charts ──────────────────────────
@@ -260,19 +243,6 @@ function deriveTokenTotals(
     totalTokens:
       dashboardTotal > 0 ? dashboardTotal : dashboardInput + dashboardOutput,
   }
-}
-
-function deriveDivisionSeries(
-  numerator: Array<{ timestamp: number; value: number }>,
-  denominator: Array<{ timestamp: number; value: number }>,
-): Array<{ timestamp: number; value: number }> {
-  const denomMap = new Map(denominator.map((d) => [d.timestamp, d.value]))
-  return numerator
-    .map((n) => {
-      const d = denomMap.get(n.timestamp) ?? 0
-      return { timestamp: n.timestamp, value: d > 0 ? n.value / d : 0 }
-    })
-    .sort((a, b) => a.timestamp - b.timestamp)
 }
 
 function GroupedChart({
@@ -497,10 +467,39 @@ function MetricsDashboardPage() {
 }
 
 function MetricsDashboardPageContent() {
-  const [timeRange, setTimeRange] = useState('24h')
-  const [model, setModel] = useState<string>('all')
-  const [provider, setProvider] = useState<string>('all')
-  const [activeTab, setActiveTab] = useState('overview')
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const timeRange = search.range
+  const model = search.model ?? 'all'
+  const provider = search.provider ?? 'all'
+  const environment = search.env ?? 'all'
+  const activeTab = search.tab
+  const compare = search.compare === 'true'
+  const [visibleGraphs, setVisibleGraphs] = useState<
+    Record<BoardGraphKey, boolean>
+  >(() => {
+    if (typeof window === 'undefined') return defaultVisibleGraphs()
+    try {
+      return {
+        ...defaultVisibleGraphs(),
+        ...JSON.parse(window.localStorage.getItem(GRAPH_STORAGE_KEY) ?? '{}'),
+      }
+    } catch {
+      return defaultVisibleGraphs()
+    }
+  })
+
+  const updateSearch = (
+    patch: Partial<z.infer<typeof metricsSearchSchema>>,
+  ) => {
+    navigate({
+      search: (prev) => ({
+        ...prev,
+        ...patch,
+      }),
+      replace: true,
+    })
+  }
 
   const filters = useMemo(() => {
     const msMap: Record<string, number> = {
@@ -516,27 +515,66 @@ function MetricsDashboardPageContent() {
     const rangeMs = msMap[timeRange] ?? 24 * 60 * 60 * 1000
     const now = new Date()
     now.setSeconds(0, 0)
-    const startTime = new Date(now.getTime() - rangeMs).toISOString()
-    const endTime = now.toISOString()
+    const startTime =
+      search.from && search.to
+        ? search.from
+        : new Date(now.getTime() - rangeMs).toISOString()
+    const endTime = search.from && search.to ? search.to : now.toISOString()
+    const interval =
+      search.granularity ??
+      (rangeMs <= 24 * 60 * 60 * 1000
+        ? 'hour'
+        : rangeMs <= 7 * 24 * 60 * 60 * 1000
+          ? '6hour'
+          : 'day')
 
     return {
       startTime,
       endTime,
       model: model !== 'all' ? model : undefined,
       provider: provider !== 'all' ? provider : undefined,
-      interval:
-        rangeMs <= 6 * 60 * 60 * 1000
-          ? 'hour'
-          : rangeMs <= 24 * 60 * 60 * 1000
-            ? 'hour'
-            : rangeMs <= 7 * 24 * 60 * 60 * 1000
-              ? '6hour'
-              : 'day',
+      environment: environment !== 'all' ? environment : undefined,
+      interval,
+      compare,
     } satisfies MetricsFilterOptions
-  }, [timeRange, model, provider])
+  }, [
+    timeRange,
+    search.from,
+    search.to,
+    search.granularity,
+    model,
+    provider,
+    environment,
+    compare,
+  ])
 
-  const { data: dashboardResp, isLoading } = useMetricsDashboard(filters)
-  const { data: timeseriesResp } = useMetricsTimeSeries(filters)
+  const {
+    data: dashboardResp,
+    isLoading,
+    dataUpdatedAt: dashboardUpdatedAt,
+  } = useMetricsDashboard(filters)
+  const { data: timeseriesResp, dataUpdatedAt: timeseriesUpdatedAt } =
+    useMetricsTimeSeries(filters)
+  const { data: ttftResp, dataUpdatedAt: ttftUpdatedAt } =
+    useTtftTimeSeries(filters)
+  const { data: topModelsByErrors } = useMetricsBreakdown(
+    filters,
+    'errors',
+    'model',
+    5,
+  )
+  const { data: topModelsByRequests } = useMetricsBreakdown(
+    filters,
+    'requests',
+    'model',
+    5,
+  )
+  const { data: topTracesByRequests } = useMetricsBreakdown(
+    filters,
+    'requests',
+    'trace_name',
+    5,
+  )
 
   const { data: modelOptionsResp } = useMetricsDimensionOptions(
     { ...filters, model: undefined },
@@ -546,6 +584,7 @@ function MetricsDashboardPageContent() {
     { ...filters, provider: undefined },
     'provider',
   )
+  const { data: environmentOptionsResp } = useEnvironmentOptions(filters)
 
   const dashboard = dashboardResp?.dashboard
   const series = timeseriesResp?.series ?? []
@@ -559,49 +598,6 @@ function MetricsDashboardPageContent() {
       }))
       .sort((a, b) => a.timestamp - b.timestamp) ?? []
 
-  const combinedSeries = useMemo(() => {
-    const requestData = findSeries('request_count')
-    const latencyData = findSeries('avg_latency_ms')
-    const costData = findSeries('total_cost')
-    const tokensData = findSeries('total_tokens')
-
-    if (requestData.length === 0) return []
-
-    const timeMap = new Map<
-      number,
-      { requests: number; latency: number; cost: number; tokens: number }
-    >()
-
-    const ensureEntry = (timestamp: number) => {
-      const existing = timeMap.get(timestamp)
-      if (existing) return existing
-      const base = { requests: 0, latency: 0, cost: 0, tokens: 0 }
-      timeMap.set(timestamp, base)
-      return base
-    }
-
-    requestData.forEach((d) => {
-      const entry = ensureEntry(d.timestamp)
-      entry.requests = d.value
-    })
-    latencyData.forEach((d) => {
-      const entry = ensureEntry(d.timestamp)
-      entry.latency = d.value
-    })
-    costData.forEach((d) => {
-      const entry = ensureEntry(d.timestamp)
-      entry.cost = d.value
-    })
-    tokensData.forEach((d) => {
-      const entry = ensureEntry(d.timestamp)
-      entry.tokens = d.value
-    })
-
-    return Array.from(timeMap.entries())
-      .map(([timestamp, data]) => ({ timestamp, ...data }))
-      .sort((a, b) => a.timestamp - b.timestamp)
-  }, [series])
-
   const modelOptions = useMemo(() => {
     const options = modelOptionsResp?.series?.map((s) => s.metricName) ?? []
     return options.filter((opt) => opt && opt !== 'unknown').sort()
@@ -612,6 +608,17 @@ function MetricsDashboardPageContent() {
     return options.filter((opt) => opt && opt !== 'unknown').sort()
   }, [providerOptionsResp])
 
+  const environmentOptions = useMemo(() => {
+    const options = environmentOptionsResp?.rows?.map((row) => row.key) ?? []
+    return options.filter((opt) => opt && opt !== 'unknown').sort()
+  }, [environmentOptionsResp])
+
+  const lastUpdatedAt = Math.max(
+    dashboardUpdatedAt,
+    timeseriesUpdatedAt,
+    ttftUpdatedAt,
+  )
+
   // Auto-reset stale selections when the available options change
   // e.g. selecting a provider that doesn't serve the currently selected model
   useEffect(() => {
@@ -620,7 +627,7 @@ function MetricsDashboardPageContent() {
       modelOptions.length > 0 &&
       !modelOptions.includes(model)
     ) {
-      setModel('all')
+      updateSearch({ model: undefined })
     }
   }, [model, modelOptions])
 
@@ -630,9 +637,43 @@ function MetricsDashboardPageContent() {
       providerOptions.length > 0 &&
       !providerOptions.includes(provider)
     ) {
-      setProvider('all')
+      updateSearch({ provider: undefined })
     }
   }, [provider, providerOptions])
+
+  useEffect(() => {
+    if (
+      environment !== 'all' &&
+      environmentOptions.length > 0 &&
+      !environmentOptions.includes(environment)
+    ) {
+      updateSearch({ env: undefined })
+    }
+  }, [environment, environmentOptions])
+
+  const setGraphVisible = (key: BoardGraphKey, value: boolean) => {
+    setVisibleGraphs((prev) => {
+      const next = { ...prev, [key]: value }
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(GRAPH_STORAGE_KEY, JSON.stringify(next))
+      }
+      return next
+    })
+  }
+
+  const exportPayload = {
+    filters,
+    dashboard: dashboardResp?.dashboard,
+    previousDashboard: dashboardResp?.previous,
+    deltas: dashboardResp?.deltas,
+    series: timeseriesResp?.series,
+    previousSeries: timeseriesResp?.previousSeries,
+    ttftSeries: ttftResp?.series,
+    previousTtftSeries: ttftResp?.previousSeries,
+    topModelsByErrors: topModelsByErrors?.rows,
+    topModelsByRequests: topModelsByRequests?.rows,
+    topTracesByRequests: topTracesByRequests?.rows,
+  }
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
@@ -640,7 +681,11 @@ function MetricsDashboardPageContent() {
         <div className="flex items-center justify-between gap-3">
           <Tabs
             value={activeTab}
-            onValueChange={setActiveTab}
+            onValueChange={(tab) =>
+              updateSearch({
+                tab: tab as 'overview' | 'requests' | 'performance' | 'costs',
+              })
+            }
             className="w-auto"
           >
             <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
@@ -671,81 +716,58 @@ function MetricsDashboardPageContent() {
             </TabsList>
           </Tabs>
 
-          <div className="flex items-center gap-2">
-            <Select value={provider} onValueChange={setProvider}>
-              <SelectTrigger className="min-w-[160px] w-auto h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
-                <SelectValue placeholder="All Providers" />
-              </SelectTrigger>
-              <SelectContent className="bg-brand-main-900 border-brand-main-600">
-                <SelectItem
-                  value="all"
-                  className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
-                >
-                  All Providers
-                </SelectItem>
-                {providerOptions.map((opt) => (
-                  <SelectItem
-                    key={opt}
-                    value={opt}
-                    className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
-                  >
-                    <ProviderOptionLabel name={opt} />
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={model} onValueChange={setModel}>
-              <SelectTrigger className="min-w-[180px] w-auto h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
-                <SelectValue placeholder="All Models" />
-              </SelectTrigger>
-              <SelectContent className="w-auto bg-brand-main-900 border-brand-main-600">
-                <SelectItem
-                  value="all"
-                  className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
-                >
-                  All Models
-                </SelectItem>
-                {modelOptions.map((opt) => (
-                  <SelectItem
-                    key={opt}
-                    value={opt}
-                    className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
-                  >
-                    {opt}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={timeRange} onValueChange={setTimeRange}>
-              <SelectTrigger className="w-[160px] h-8 bg-brand-main-800/50 border-brand-main-600 text-white text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-brand-main-900 border-brand-main-600">
-                {Object.entries(TIME_RANGE_LABELS)
-                  .filter(([key]) => key !== 'custom')
-                  .map(([key, label]) => (
-                    <SelectItem
-                      key={key}
-                      value={key}
-                      className="text-white/70 focus:bg-brand-main-800 focus:text-white text-sm"
-                    >
-                      {label}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <MetricsToolbar
+            provider={provider}
+            model={model}
+            environment={environment}
+            granularity={filters.interval ?? 'hour'}
+            compare={compare}
+            timeRange={timeRange}
+            providerOptions={providerOptions}
+            modelOptions={modelOptions}
+            environmentOptions={environmentOptions}
+            visibleGraphs={visibleGraphs}
+            lastUpdatedAt={lastUpdatedAt}
+            exportPayload={exportPayload}
+            onProviderChange={(value) =>
+              updateSearch({ provider: value === 'all' ? undefined : value })
+            }
+            onModelChange={(value) =>
+              updateSearch({ model: value === 'all' ? undefined : value })
+            }
+            onEnvironmentChange={(value) =>
+              updateSearch({ env: value === 'all' ? undefined : value })
+            }
+            onGranularityChange={(value) =>
+              updateSearch({ granularity: value as 'hour' | '6hour' | 'day' })
+            }
+            onCompareChange={(value) =>
+              updateSearch({ compare: value ? 'true' : 'false' })
+            }
+            onTimeRangeChange={(value) =>
+              updateSearch({
+                range: value as typeof timeRange,
+                from: undefined,
+                to: undefined,
+              })
+            }
+            onGraphToggle={setGraphVisible}
+          />
         </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
         {activeTab === 'overview' && (
-          <OverviewTab
-            dashboard={dashboard}
-            isLoading={isLoading}
-            combinedSeries={combinedSeries}
-            timeRange={timeRange}
-            findSeries={findSeries}
+          <MetricsBoard
+            dashboardResp={dashboardResp}
+            timeseriesResp={timeseriesResp}
+            ttftResp={ttftResp}
+            topModelsByErrors={topModelsByErrors}
+            topModelsByRequests={topModelsByRequests}
+            topTracesByRequests={topTracesByRequests}
+            filters={filters}
+            compare={compare}
+            visibleGraphs={visibleGraphs}
           />
         )}
         {activeTab === 'requests' && (
@@ -775,298 +797,6 @@ function MetricsDashboardPageContent() {
             filters={filters}
           />
         )}
-      </div>
-    </div>
-  )
-}
-
-function OverviewTab({
-  dashboard,
-  isLoading,
-  combinedSeries,
-  timeRange,
-  findSeries,
-}: {
-  dashboard?: any
-  isLoading: boolean
-  combinedSeries: Array<{
-    timestamp: number
-    requests: number
-    latency: number
-    cost: number
-    tokens: number
-  }>
-  timeRange: string
-  findSeries: (name: string) => Array<{ timestamp: number; value: number }>
-}) {
-  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(new Set())
-  const tokenTotals = useMemo(
-    () => deriveTokenTotals(findSeries, dashboard),
-    [dashboard, findSeries],
-  )
-
-  const handleLegendClick = (entry: any) => {
-    const key = entry.dataKey as string
-    setHiddenSeries((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) {
-        next.delete(key)
-      } else {
-        next.add(key)
-      }
-      return next
-    })
-  }
-
-  const timeFmt =
-    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
-      ? 'HH:mm'
-      : 'MMM D'
-
-  return (
-    <div className="p-3 space-y-3">
-      <div className="grid grid-cols-3 lg:grid-cols-5 gap-2">
-        <MetricCard
-          icon={<Activity className="h-4 w-4" />}
-          label="Requests"
-          value={formatNumber(Number(dashboard?.totalRequests ?? 0))}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Clock className="h-4 w-4" />}
-          label="Latency (avg)"
-          value={formatLatency(dashboard?.avgLatencyMs ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Gauge className="h-4 w-4" />}
-          label="Latency P95"
-          value={formatLatency(dashboard?.p95LatencyMs ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<DollarSign className="h-4 w-4" />}
-          label="Cost"
-          value={formatCost(dashboard?.totalCost ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<AlertTriangle className="h-4 w-4" />}
-          label="Errors"
-          value={`${((dashboard?.errorRate ?? 0) * 100).toFixed(1)}%`}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Hash className="h-4 w-4" />}
-          label="Tokens"
-          value={formatNumber(tokenTotals.totalTokens)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Hash className="h-4 w-4" />}
-          label="Input Tokens"
-          value={formatNumber(tokenTotals.inputTokens)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Hash className="h-4 w-4" />}
-          label="Output Tokens"
-          value={formatNumber(tokenTotals.outputTokens)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Box className="h-4 w-4" />}
-          label="Models"
-          value={String(dashboard?.uniqueModels ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Cloud className="h-3 w-3" />}
-          label="Providers"
-          value={String(dashboard?.uniqueProviders ?? 0)}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Repeat className="h-4 w-4" />}
-          label="Agent Turns"
-          value={formatNumber(Number(dashboard?.totalAgentTurns ?? 0))}
-          isLoading={isLoading}
-        />
-        <MetricCard
-          icon={<Timer className="h-4 w-4" />}
-          label="Avg Turn Latency"
-          value={formatLatency(dashboard?.avgAgentTurnMs ?? 0)}
-          isLoading={isLoading}
-        />
-      </div>
-
-      <Card className="border-brand-main-600 bg-brand-main-900/50">
-        <CardHeader className="!pb-2">
-          <CardTitle className="text-white text-sm font-medium">
-            Request Volume & Cost Overview
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="!pt-0 !pb-2">
-          <ResponsiveContainer width="100%" height={240}>
-            <ComposedChart
-              data={combinedSeries}
-              margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
-            >
-              <defs>
-                <linearGradient id="colorRequests" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="colorCost" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid
-                strokeDasharray="3 3"
-                stroke="rgba(255,255,255,0.06)"
-              />
-              <XAxis
-                dataKey="timestamp"
-                stroke="rgba(255,255,255,0.4)"
-                fontSize={11}
-                tickLine={false}
-                axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
-                tickFormatter={(value) => dayjs(value).format(timeFmt)}
-              />
-              <YAxis
-                yAxisId="left"
-                stroke="rgba(255,255,255,0.4)"
-                fontSize={11}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={(v) =>
-                  v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v
-                }
-              />
-              <YAxis
-                yAxisId="right"
-                orientation="right"
-                stroke="rgba(255,255,255,0.4)"
-                fontSize={11}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={(v) => `$${v.toFixed(2)}`}
-              />
-              <Tooltip content={<CustomTooltip />} />
-              <Legend
-                wrapperStyle={{ paddingTop: '10px' }}
-                onClick={handleLegendClick}
-                formatter={(value, entry: any) => (
-                  <span
-                    className={`text-xs cursor-pointer select-none ${
-                      hiddenSeries.has(entry.dataKey)
-                        ? 'text-white/30 line-through'
-                        : 'text-white/70'
-                    }`}
-                  >
-                    {value}
-                  </span>
-                )}
-              />
-              <Area
-                yAxisId="left"
-                type="monotone"
-                dataKey="requests"
-                name="Requests"
-                stroke="#3b82f6"
-                fill="url(#colorRequests)"
-                strokeWidth={2}
-                hide={hiddenSeries.has('requests')}
-              />
-              <Area
-                yAxisId="right"
-                type="monotone"
-                dataKey="cost"
-                name="Cost ($)"
-                stroke="#10b981"
-                fill="url(#colorCost)"
-                strokeWidth={2}
-                hide={hiddenSeries.has('cost')}
-              />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </CardContent>
-      </Card>
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-        <MetricChartCard
-          title="Latency Trend"
-          data={findSeries('avg_latency_ms')}
-          color="#f59e0b"
-          timeFmt={timeFmt}
-          yFormatter={(v) => `${v.toFixed(0)}ms`}
-          tooltipFormatter={(v) => formatLatency(v)}
-          summary={formatLatency(dashboard?.avgLatencyMs ?? 0)}
-          summaryLabel="avg"
-        />
-        <MetricChartCard
-          title="Token Usage"
-          data={findSeries('total_tokens')}
-          color="#8b5cf6"
-          timeFmt={timeFmt}
-          yFormatter={(v) =>
-            v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
-          }
-          tooltipFormatter={(v) => formatNumber(v)}
-          summary={formatNumber(tokenTotals.totalTokens)}
-          summaryLabel="total"
-        />
-        <MetricChartCard
-          title="Error Rate"
-          data={findSeries('error_rate')}
-          color="#ef4444"
-          timeFmt={timeFmt}
-          yFormatter={(v) => `${(v * 100).toFixed(1)}%`}
-          tooltipFormatter={(v) => `${(v * 100).toFixed(2)}%`}
-          summary={`${((dashboard?.errorRate ?? 0) * 100).toFixed(1)}%`}
-          summaryLabel="avg"
-        />
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-        <MetricChartCard
-          title="Cost per Request"
-          data={deriveDivisionSeries(
-            findSeries('total_cost'),
-            findSeries('request_count'),
-          )}
-          color="#10b981"
-          timeFmt={timeFmt}
-          yFormatter={(v) => `$${v.toFixed(3)}`}
-          tooltipFormatter={(v) => `$${v.toFixed(4)}`}
-          summary={`$${(Number(dashboard?.totalRequests ?? 0) > 0 ? (dashboard?.totalCost ?? 0) / Number(dashboard?.totalRequests ?? 1) : 0).toFixed(4)}`}
-          summaryLabel="avg"
-        />
-        <MetricChartCard
-          title="Input Tokens"
-          data={deriveTokenSplit(findSeries, dashboard).inputTokens}
-          color="#7c3aed"
-          timeFmt={timeFmt}
-          yFormatter={(v) =>
-            v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
-          }
-          tooltipFormatter={(v) => formatNumber(v)}
-          summary={formatNumber(tokenTotals.inputTokens)}
-          summaryLabel="total"
-        />
-        <MetricChartCard
-          title="Output Tokens"
-          data={deriveTokenSplit(findSeries, dashboard).outputTokens}
-          color="#a78bfa"
-          timeFmt={timeFmt}
-          yFormatter={(v) =>
-            v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
-          }
-          tooltipFormatter={(v) => formatNumber(v)}
-          summary={formatNumber(tokenTotals.outputTokens)}
-          summaryLabel="total"
-        />
       </div>
     </div>
   )
