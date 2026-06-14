@@ -25,6 +25,14 @@ service ObservabilityService {
     };
   }
 
+  // GetMetricsBreakdown returns Top-N grouped metrics for ranked panels.
+  rpc GetMetricsBreakdown(GetMetricsBreakdownRequest) returns (GetMetricsBreakdownResponse) {
+    option (google.api.http) = {
+      post: "/v1/observability/metrics/breakdown"
+      body: "*"
+    };
+  }
+
   // ListTraceSessions returns paginated session aggregations
   rpc ListTraceSessions(ListTraceSessionsRequest) returns (ListTraceSessionsResponse) {
     option (google.api.http) = {
