@@ -2613,25 +2613,49 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				agentRunner = agentrun.New(deployInvoker, agentdeploy.NewPostgresStore(agentsDB))
 			}
 			// ADK runtime: run Google ADK agents in tenant-scoped sandboxes.
-			// OFF BY DEFAULT: run_adk_agent executes arbitrary caller-supplied
-			// code on Everstack infra, so it ships behind an explicit opt-in
-			// (EVS_ENABLE_ADK_RUNTIME=true) pending sandbox-isolation validation.
-			// Egress policy is a separate explicit knob (EVS_ADK_NETWORK_MODE,
-			// e.g. "whitelist"); unset defers to the sandbox manager's default.
+			// ON BY DEFAULT wherever a sandbox backend exists - ADK is a universal
+			// capability, NOT gated by plan or an enable flag, and there is no
+			// off-switch. Egress is the safety control (not a gate): on multi-tenant
+			// cloud (sharedMode) the sandbox is "whitelist"-only - never wide-open
+			// "allow" - so arbitrary caller code can reach only the package
+			// registries + the model endpoint, never the metadata service, internal
+			// cluster, or other sandboxes. Self-hosted is single-tenant, so it
+			// defers to the operator's EVS_ADK_NETWORK_MODE (default = manager's).
 			var adkRuntime *adk.Runtime
-			if sandboxMgr != nil && strings.EqualFold(os.Getenv("EVS_ENABLE_ADK_RUNTIME"), "true") {
-				adkRuntime = adk.New(adk.NewSandboxManagerAdapter(sandboxMgr, "", os.Getenv("EVS_ADK_NETWORK_MODE")))
-				logger.Warn("mcp: run_adk_agent ENABLED (EVS_ENABLE_ADK_RUNTIME=true) — runs arbitrary caller-supplied code in sandboxes; confirm sandbox isolation and set EVS_ADK_NETWORK_MODE to a restricted egress policy before exposing publicly")
+			if sandboxMgr != nil {
+				networkMode := os.Getenv("EVS_ADK_NETWORK_MODE")
+				if sharedMode && networkMode == "" {
+					networkMode = "whitelist" // never wide-open egress on shared infra
+				}
+				// Route ADK model calls through the Everstack gateway so agents reach
+				// the instance's configured providers (with metering + traces) instead
+				// of opening egress to arbitrary model vendors. The sandbox-reachable
+				// gateway URL is deployment-specific config (set by the operator
+				// self-hosted, or the control plane per managed instance - never by an
+				// end user); its host is added to the egress allowlist.
+				var allowedHosts []string
+				var adkEnv map[string]string
+				if base := strings.TrimSpace(os.Getenv("EVS_ADK_MODEL_BASE_URL")); base != "" {
+					adkEnv = map[string]string{"OPENAI_BASE_URL": base, "OPENAI_API_BASE": base}
+					if key := strings.TrimSpace(os.Getenv("EVS_ADK_MODEL_API_KEY")); key != "" {
+						adkEnv["OPENAI_API_KEY"] = key
+					}
+					if u, err := url.Parse(base); err == nil && u.Host != "" {
+						allowedHosts = append(sandbox.DefaultAllowedHosts(), u.Host)
+					}
+				}
+				adkRuntime = adk.New(adk.NewSandboxManagerAdapter(sandboxMgr, adk.AdapterConfig{
+					NetworkMode:  networkMode,
+					AllowedHosts: allowedHosts,
+					EnvVars:      adkEnv,
+				}))
+				logger.Infof("mcp: run_adk_agent enabled (ADK runtime on; network_mode=%q, model_routing=%t)", networkMode, adkEnv != nil)
 			}
 
 			// Interop control plane: per-tenant tool exposure, A2A publish flags,
 			// and the saved-remote registry. Backed by the primary DB (== agentsDB).
 			interopStore := interop.NewStore(agentsDB)
 			agentsServer.SetInteropStore(interopStore)
-			var adkCapability mcpserverprovider.ADKCapabilityResolver
-			if sharedMode {
-				adkCapability = interopStore
-			}
 
 			mcpToolProvider := mcpserverprovider.New(mcpserverprovider.Deps{
 				MemStore:        memStore,
@@ -2645,7 +2669,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				Runner:          agentRunner,
 				ADK:             adkRuntime,
 				ToolSettings:    interopStore,
-				ADKEnabled:      adkCapability,
+				// ADKEnabled deliberately unset: ADK is ungated (universal), so the
+				// provider exposes run_adk_agent whenever the runtime exists.
 			})
 			mcpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
 			mcpInbound := mcpserver.New(mcpToolProvider, mcpAuth, nil)
@@ -2654,7 +2679,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 			// Admin control-plane endpoints for the interop UI (first-party,
 			// tenant resolved from request context).
-			interop.NewHandlers(interopStore, sharedMode).Mount(apis)
+			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).Mount(apis)
 
 			// A2A server: expose deployed Everstack agents as A2A agents so
 			// external A2A clients (Google ADK, ...) can use them as sub-agents.

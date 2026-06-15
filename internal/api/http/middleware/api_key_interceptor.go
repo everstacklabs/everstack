@@ -170,6 +170,23 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 
+		// The inbound MCP server (/mcp) authenticates each request via its own
+		// Bearer path — the tenant's Everstack API key — inside the MCP handler.
+		// Let it through here so the standard Bearer rejection below doesn't 401
+		// external MCP clients (Claude Desktop, Cursor, ADK) before they reach
+		// it. Mirrors the /v1/deploy/ bypass above.
+		if path == "/mcp" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// The A2A server (/a2a/...) likewise authenticates each request via its
+		// own Bearer path (tenant Everstack API key) inside the A2A handlers.
+		if strings.HasPrefix(path, "/a2a/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		// Explicitly reject Authorization header for non-exempt routes
 		if hasAuthBearer(r.Header) {
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid authorization token; use "+common.EverstackApiKey, correlationID)

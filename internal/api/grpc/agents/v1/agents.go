@@ -2672,6 +2672,20 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			})
 		}
 
+		// Register the A2A client tool. Opt-in via the agent's configured tools
+		// list (the interceptor only surfaces synthetic tools the agent lists),
+		// so registering it unconditionally is safe. Lets an agent call remote
+		// A2A agents — Google ADK agents and any A2A-compliant server. When the
+		// interop store is wired, the agent can reference saved remotes by name.
+		var a2aRemotes agenttools.RemoteResolver
+		if s.interopStore != nil {
+			a2aRemotes = interopRemoteResolver{store: s.interopStore, tenant: tenantID}
+		}
+		interceptor.RegisterHandler(&agenttools.A2ACallHandler{
+			HTTPClient: http.DefaultClient,
+			Remotes:    a2aRemotes,
+		})
+
 		// Register memory handlers (always-on when backend is configured)
 		if hasMemory {
 			if isRuntimeToolEnabled("memory_store") {
