@@ -1,5 +1,5 @@
 ---
-title: "PUT Save Workflow Draft"
+title: "PUT Save workflow draft without creating a version event"
 description: "Save workflow draft without creating a version event"
 full: true
 ---
@@ -11,7 +11,7 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Save workflow draft without creating a version event</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-yellow-500/10 text-yellow-600 dark:text-yellow-400">PUT</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/workflows/{'{id}'}/draft</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/workflows/{id}/draft</code>
   </div>
 </div>
 
@@ -21,7 +21,7 @@ full: true
 
 <APIPlayground
   method="put"
-  path="/v1/workflows/{'{id}'}/draft"
+  path="/v1/workflows/{id}/draft"
   parameters={[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}]}
   defaultBody={`{
   "tenantId": "string",

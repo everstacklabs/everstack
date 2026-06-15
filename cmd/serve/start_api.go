@@ -21,6 +21,9 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	a2aserver "github.com/everstacklabs/everstack/internal/a2a/server"
+	adk "github.com/everstacklabs/everstack/internal/adk"
+	"github.com/everstacklabs/everstack/internal/agents/agentrun"
 	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
@@ -75,6 +78,7 @@ import (
 	internalevents "github.com/everstacklabs/everstack/internal/events"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/interop"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
@@ -83,6 +87,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/region"
 	"github.com/everstacklabs/everstack/internal/mcp"
+	mcpserver "github.com/everstacklabs/everstack/internal/mcp/server"
+	mcpserverauth "github.com/everstacklabs/everstack/internal/mcp/serverauth"
+	mcpserverprovider "github.com/everstacklabs/everstack/internal/mcp/serverprovider"
 	"github.com/everstacklabs/everstack/internal/memory"
 	internalnet "github.com/everstacklabs/everstack/internal/net"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
@@ -110,6 +117,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
+	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	"github.com/everstacklabs/everstack/ui"
@@ -2590,6 +2598,83 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		apis.HandleFunc("/mcp/oauth/initiate", mcpServer.HandleOAuthInitiate())
 		apis.HandleFunc("/mcp/oauth/callback", mcpServer.HandleOAuthCallback())
 		logger.Info("mcp: service registered")
+
+		// Expose Everstack itself as an MCP server (inbound counterpart to the
+		// federated client above): external MCP clients (Claude Desktop, Cursor,
+		// Google ADK, ...) connect to /mcp and call a tenant-scoped slice of
+		// Everstack tools. Each request authenticates via the tenant's Everstack
+		// API key as a Bearer token; the memory backend (if configured) adds the
+		// memory_query / memory_store tools on top of the builtins.
+		if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+			// Shared agent runner: lets run_agent (MCP) and the A2A server invoke
+			// deployed agents. Only built when the deployment invoker is wired.
+			var agentRunner *agentrun.Runner
+			if deployInvoker != nil {
+				agentRunner = agentrun.New(deployInvoker, agentdeploy.NewPostgresStore(agentsDB))
+			}
+			// ADK runtime: run Google ADK agents in tenant-scoped sandboxes.
+			// OFF BY DEFAULT: run_adk_agent executes arbitrary caller-supplied
+			// code on Everstack infra, so it ships behind an explicit opt-in
+			// (EVS_ENABLE_ADK_RUNTIME=true) pending sandbox-isolation validation.
+			// Egress policy is a separate explicit knob (EVS_ADK_NETWORK_MODE,
+			// e.g. "whitelist"); unset defers to the sandbox manager's default.
+			var adkRuntime *adk.Runtime
+			if sandboxMgr != nil && strings.EqualFold(os.Getenv("EVS_ENABLE_ADK_RUNTIME"), "true") {
+				adkRuntime = adk.New(adk.NewSandboxManagerAdapter(sandboxMgr, "", os.Getenv("EVS_ADK_NETWORK_MODE")))
+				logger.Warn("mcp: run_adk_agent ENABLED (EVS_ENABLE_ADK_RUNTIME=true) — runs arbitrary caller-supplied code in sandboxes; confirm sandbox isolation and set EVS_ADK_NETWORK_MODE to a restricted egress policy before exposing publicly")
+			}
+
+			// Interop control plane: per-tenant tool exposure, A2A publish flags,
+			// and the saved-remote registry. Backed by the primary DB (== agentsDB).
+			interopStore := interop.NewStore(agentsDB)
+			agentsServer.SetInteropStore(interopStore)
+			var adkCapability mcpserverprovider.ADKCapabilityResolver
+			if sharedMode {
+				adkCapability = interopStore
+			}
+
+			mcpToolProvider := mcpserverprovider.New(mcpserverprovider.Deps{
+				MemStore:        memStore,
+				MemEmbedder:     memEmbedder,
+				MemModel:        memDefaultModel,
+				MemDim:          memDefaultDim,
+				HTTPClient:      http.DefaultClient,
+				WebSearchAPIKey: os.Getenv("EVS_BRAVE_SEARCH_API_KEY"),
+				JinaAPIKey:      os.Getenv("EVS_JINA_API_KEY"),
+				AgentsDB:        agentsDB,
+				Runner:          agentRunner,
+				ADK:             adkRuntime,
+				ToolSettings:    interopStore,
+				ADKEnabled:      adkCapability,
+			})
+			mcpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
+			mcpInbound := mcpserver.New(mcpToolProvider, mcpAuth, nil)
+			apis.HandleFunc("/mcp", mcpInbound.ServeHTTP)
+			logger.Info("mcp: inbound server mounted at /mcp (authenticate with an Everstack API key as a Bearer token)")
+
+			// Admin control-plane endpoints for the interop UI (first-party,
+			// tenant resolved from request context).
+			interop.NewHandlers(interopStore, sharedMode).Mount(apis)
+
+			// A2A server: expose deployed Everstack agents as A2A agents so
+			// external A2A clients (Google ADK, ...) can use them as sub-agents.
+			// A2A is opt-in per agent via the interop publish flag.
+			if agentRunner != nil {
+				a2aSrv := a2aserver.New(a2aserver.Deps{
+					Agents:    a2aserver.NewDBAgentLookup(agentsDB),
+					Runner:    agentRunner,
+					Auth:      mcpAuth,
+					Publisher: interopStore,
+					// PublicURL left empty: Agent Card URLs are derived from the
+					// inbound request (scheme + host), which is correct behind the
+					// reverse proxy without hardcoding a base URL.
+				})
+				a2aSrv.Mount(apis)
+				logger.Info("a2a: server mounted at /a2a (agent cards + message/send; authenticate with an Everstack API key as a Bearer token)")
+			}
+		} else {
+			logger.Warn("mcp: inbound server not mounted (no primary DB for API-key auth)")
+		}
 	}
 
 	// Register Events gRPC service (Connect) — gated by audit_logs feature
@@ -2706,7 +2791,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithError(err).Warn("Failed to open ClickHouse for score recorder")
 		} else {
 			scoreRecorder := scores.NewRecorder(chScoreDB)
+			overlayRecorder := traceoverlays.NewRecorder(chScoreDB)
 			tracesServer.SetScoreRecorder(scoreRecorder)
+			tracesServer.SetOverlayRecorder(overlayRecorder)
 			// Wire auto-scoring into agent turns
 			agentsServer.SetScoreRecorder(scoreRecorder)
 			// Wire the sampling-eval-rules runner so it can write to

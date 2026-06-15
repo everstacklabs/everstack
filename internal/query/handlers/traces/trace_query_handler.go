@@ -38,7 +38,7 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 	if tenantID == "" {
 		// Fail closed — single-row trace lookup must be tenant-scoped
 		// or it will return foreign rows by trace_id collision.
-		return nil, fmt.Errorf("trace not found")
+		return nil, sql.ErrNoRows
 	}
 	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
 	tenantFilter := "AND " + tenantClause
@@ -98,9 +98,8 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 		return nil, fmt.Errorf("error iterating spans: %w", err)
 	}
 
-	// Ensure we return a non-nil slice even if empty
 	if spans == nil {
-		spans = []query.SpanReadModel{}
+		return nil, sql.ErrNoRows
 	}
 
 	return spans, nil
@@ -643,9 +642,16 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("error iterating spans: %w", err)
 	}
+	if len(spans) == 0 {
+		return nil, sql.ErrNoRows
+	}
 
 	// Build tree structure
 	var rootNodes []*query.SpanTreeNode
+	parentBySpanID := make(map[string]string, len(spans))
+	for _, span := range spans {
+		parentBySpanID[span.SpanID] = span.ParentSpanID
+	}
 	for _, span := range spans {
 		node := spanMap[span.SpanID]
 		if span.ParentSpanID == "" {
@@ -654,6 +660,14 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 		} else {
 			// Child span - attach to parent
 			if parent, exists := spanMap[span.ParentSpanID]; exists {
+				if span.ParentSpanID == span.SpanID || traceTreeWouldCycle(span.SpanID, span.ParentSpanID, parentBySpanID) {
+					logger.WithFields(
+						"span_id", span.SpanID,
+						"parent_span_id", span.ParentSpanID,
+					).Warn("cyclic parent span relationship detected, treating as root")
+					rootNodes = append(rootNodes, node)
+					continue
+				}
 				parent.Children = append(parent.Children, node)
 			} else {
 				// Parent not found - treat as root
@@ -667,11 +681,30 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	}
 
 	if len(rootNodes) == 0 {
-		return nil, sql.ErrNoRows
+		first := spans[0]
+		logger.WithFields(
+			"trace_id", treeQuery.TraceID,
+			"span_id", first.SpanID,
+		).Warn("trace tree has no explicit root, using earliest span as root")
+		rootNodes = append(rootNodes, spanMap[first.SpanID])
 	}
 
 	// Return the first root (should only be one in a well-formed trace)
 	return rootNodes[0], nil
+}
+
+func traceTreeWouldCycle(childID, parentID string, parentBySpanID map[string]string) bool {
+	seen := map[string]struct{}{}
+	for current := parentID; current != ""; current = parentBySpanID[current] {
+		if current == childID {
+			return true
+		}
+		if _, ok := seen[current]; ok {
+			return true
+		}
+		seen[current] = struct{}{}
+	}
+	return false
 }
 
 // TraceStatsHandler retrieves aggregate trace statistics

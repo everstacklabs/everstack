@@ -10,7 +10,7 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Delete Agent</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-red-500/10 text-red-600 dark:text-red-400">DELETE</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/agents/{'{id}'}</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/agents/{id}</code>
   </div>
 </div>
 
@@ -20,7 +20,7 @@ full: true
 
 <APIPlayground
   method="delete"
-  path="/v1/agents/{'{id}'}"
+  path="/v1/agents/{id}"
   parameters={[{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"tenantId","in":"query","required":false,"schema":{"type":"string"}}]}
 />
 

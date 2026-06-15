@@ -1,5 +1,5 @@
 ---
-title: "POST Reset Config Section"
+title: "POST Reset Runtime Config Section resets a section to its default values"
 description: "ResetRuntimeConfigSection resets a section to its default values"
 full: true
 ---
@@ -11,7 +11,7 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Reset Runtime Config Section resets a section to its default values</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-blue-500/10 text-blue-600 dark:text-blue-400">POST</span>
-    <code className="text-sm text-fd-muted-foreground">/api/v1/config/runtime/{'{section}'}/reset</code>
+    <code className="text-sm text-fd-muted-foreground">/api/v1/config/runtime/{section}/reset</code>
   </div>
 </div>
 
@@ -21,7 +21,7 @@ full: true
 
 <APIPlayground
   method="post"
-  path="/api/v1/config/runtime/{'{section}'}/reset"
+  path="/api/v1/config/runtime/{section}/reset"
   parameters={[{"name":"section","in":"path","required":true,"schema":{"type":"string"}}]}
 />
 

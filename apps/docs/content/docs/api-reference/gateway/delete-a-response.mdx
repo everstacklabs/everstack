@@ -1,5 +1,5 @@
 ---
-title: "DELETE Delete Response"
+title: "DELETE Delete a response"
 description: "Delete a response"
 full: true
 ---
@@ -11,7 +11,7 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Delete a response</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-red-500/10 text-red-600 dark:text-red-400">DELETE</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/responses/{'{responseId}'}</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/responses/{responseId}</code>
   </div>
 </div>
 
@@ -21,7 +21,7 @@ full: true
 
 <APIPlayground
   method="delete"
-  path="/v1/responses/{'{responseId}'}"
+  path="/v1/responses/{responseId}"
   parameters={[{"name":"responseId","in":"path","required":true,"schema":{"type":"string"}}]}
 />
 

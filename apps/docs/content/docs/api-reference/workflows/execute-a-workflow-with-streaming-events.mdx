@@ -1,5 +1,5 @@
 ---
-title: "POST Execute Workflow Stream"
+title: "POST Execute a workflow with streaming events"
 description: "Execute a workflow with streaming events"
 full: true
 ---
@@ -11,7 +11,7 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Execute a workflow with streaming events</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-blue-500/10 text-blue-600 dark:text-blue-400">POST</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/workflows/{'{workflowId}'}/execute</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/workflows/{workflowId}/execute</code>
   </div>
 </div>
 
@@ -21,7 +21,7 @@ full: true
 
 <APIPlayground
   method="post"
-  path="/v1/workflows/{'{workflowId}'}/execute"
+  path="/v1/workflows/{workflowId}/execute"
   parameters={[{"name":"workflowId","in":"path","required":true,"schema":{"type":"string"}}]}
   defaultBody={`{
   "tenantId": "string",

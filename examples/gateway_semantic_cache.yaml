@@ -121,10 +121,12 @@ gateway:
           max_tokens: 4096
         - provider: cohere
           model:
+            - command-a-reasoning-08-2025
             - command-a-03-2025
           base_url: https://api.cohere.com
           max_tokens: 4096
-          default_alias: command-a-03-2025
+          default: true
+          default_alias: command-a-reasoning-08-2025
         - provider: huggingface
           model:
             - meta-llama/Llama-3.1-8B-Instruct

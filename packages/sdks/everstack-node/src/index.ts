@@ -198,7 +198,8 @@ export { Rerank } from "./resources/rerank.js";
 export { Responses } from "./resources/responses.js";
 export { Observability } from "./resources/observability.js";
 export { Scores } from "./resources/scores.js";
-export { Traces } from "./resources/traces.js";
+export { Traces, TraceSpan } from "./resources/traces.js";
+export type { TraceSpanOptions } from "./resources/traces.js";
 
 // New resource types
 export type {

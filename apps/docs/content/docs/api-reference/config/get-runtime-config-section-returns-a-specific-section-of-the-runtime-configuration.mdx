@@ -1,5 +1,5 @@
 ---
-title: "GET Get Config Section"
+title: "GET Get Runtime Config Section returns a specific section of the runtime configuration"
 description: "GetRuntimeConfigSection returns a specific section of the runtime configuration"
 full: true
 ---
@@ -11,7 +11,7 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">Get Runtime Config Section returns a specific section of the runtime configuration</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-green-500/10 text-green-600 dark:text-green-400">GET</span>
-    <code className="text-sm text-fd-muted-foreground">/api/v1/config/runtime/{'{section}'}</code>
+    <code className="text-sm text-fd-muted-foreground">/api/v1/config/runtime/{section}</code>
   </div>
 </div>
 
@@ -21,7 +21,7 @@ full: true
 
 <APIPlayground
   method="get"
-  path="/api/v1/config/runtime/{'{section}'}"
+  path="/api/v1/config/runtime/{section}"
   parameters={[{"name":"section","in":"path","required":true,"schema":{"type":"string"}}]}
 />
 

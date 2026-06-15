@@ -1,5 +1,5 @@
 ---
-title: "GET List GitHub Branches"
+title: "GET List Git Hub Branches"
 full: true
 ---
 
@@ -10,7 +10,7 @@ full: true
   <h1 className="mb-2 text-2xl font-bold">List Git Hub Branches</h1>
   <div className="flex items-center gap-2">
     <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-green-500/10 text-green-600 dark:text-green-400">GET</span>
-    <code className="text-sm text-fd-muted-foreground">/v1/integrations/github/installations/{'{installationId}'}/repos/{'{owner}'}/{'{repo}'}/branches</code>
+    <code className="text-sm text-fd-muted-foreground">/v1/integrations/github/installations/{installationId}/repos/{owner}/{repo}/branches</code>
   </div>
 </div>
 
@@ -20,7 +20,7 @@ full: true
 
 <APIPlayground
   method="get"
-  path="/v1/integrations/github/installations/{'{installationId}'}/repos/{'{owner}'}/{'{repo}'}/branches"
+  path="/v1/integrations/github/installations/{installationId}/repos/{owner}/{repo}/branches"
   parameters={[{"name":"installationId","in":"path","required":true,"schema":{"type":"string"}},{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"repo","in":"path","required":true,"schema":{"type":"string"}},{"name":"tenantId","in":"query","required":false,"schema":{"type":"string"}},{"name":"page","in":"query","required":false,"schema":{"type":"integer"}},{"name":"perPage","in":"query","required":false,"schema":{"type":"integer"}}]}
 />
 

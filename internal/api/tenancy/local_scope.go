@@ -10,6 +10,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	pkgdb "github.com/everstacklabs/everstack/pkg/database"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
@@ -39,7 +40,10 @@ func (r *LocalScopeResolver) Inject(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if contextkeys.GetTenantID(ctx) != "" {
+	if tenantID := contextkeys.GetTenantID(ctx); tenantID != "" {
+		if pkgdb.TenantSchemaFromContext(ctx) == "" {
+			ctx = pkgdb.WithTenantSchema(ctx, tenantID)
+		}
 		return ctx
 	}
 	if tenant.ConfigFromContext(ctx) != nil {
@@ -48,7 +52,9 @@ func (r *LocalScopeResolver) Inject(ctx context.Context) context.Context {
 	if r == nil || r.sharedMode || sharedGatewayMode(ctx) {
 		return ctx
 	}
-	return contextkeys.WithTenantID(ctx, r.localTenantID())
+	tenantID := r.localTenantID()
+	ctx = contextkeys.WithTenantID(ctx, tenantID)
+	return pkgdb.WithTenantSchema(ctx, tenantID)
 }
 
 func (r *LocalScopeResolver) localTenantID() string {

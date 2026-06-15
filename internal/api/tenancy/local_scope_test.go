@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	pkgdb "github.com/everstacklabs/everstack/pkg/database"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/google/uuid"
 )
@@ -25,6 +26,9 @@ func TestLocalScopeResolverInjectsStandaloneFallback(t *testing.T) {
 	if got := contextkeys.ExtractTenantID(ctx); got != defaultSelfHostedTenantID {
 		t.Fatalf("extracted tenant id = %q, want %q", got, defaultSelfHostedTenantID)
 	}
+	if got := pkgdb.TenantSchemaFromContext(ctx); got != defaultSelfHostedTenantID {
+		t.Fatalf("tenant schema = %q, want %q", got, defaultSelfHostedTenantID)
+	}
 }
 
 func TestLocalScopeResolverKeepsExistingTenant(t *testing.T) {
@@ -34,6 +38,9 @@ func TestLocalScopeResolverKeepsExistingTenant(t *testing.T) {
 
 	if got := contextkeys.GetTenantID(ctx); got != "tenant-real" {
 		t.Fatalf("tenant id = %q, want tenant-real", got)
+	}
+	if got := pkgdb.TenantSchemaFromContext(ctx); got != "tenant-real" {
+		t.Fatalf("tenant schema = %q, want tenant-real", got)
 	}
 }
 

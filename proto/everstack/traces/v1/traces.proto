@@ -213,6 +213,64 @@ message TraceAnalytics {
   map<string, int64> observation_type_durations = 21;
 }
 
+// TraceOverlay contains user/API-authored presentation changes for a trace.
+// It is stored separately from raw OTEL spans so runtime telemetry remains
+// immutable and auditable.
+message TraceOverlay {
+  string trace_id = 1;
+  google.protobuf.Timestamp updated_at = 2;
+  optional string author_user_id = 3;
+  optional string display_name = 4;
+  optional string input_override = 5;
+  optional string output_override = 6;
+  map<string, string> metadata = 7;
+  repeated string tags = 8;
+  repeated string hidden_span_ids = 9;
+}
+
+// CustomObservation is a user/API-authored observation appended to a trace.
+// It renders alongside raw spans but is marked by source and author metadata.
+message CustomObservation {
+  string id = 1;
+  string trace_id = 2;
+  optional string parent_observation_id = 3;
+  string name = 4;
+  string type = 5; // SPAN, GENERATION, EVENT, CHAIN, TOOL
+  string source = 6; // USER, API, SDK
+  google.protobuf.Timestamp start_time = 7;
+  optional google.protobuf.Timestamp end_time = 8;
+  int64 duration = 9;
+  optional string level = 10; // DEBUG, DEFAULT, WARNING, ERROR
+  optional string status_message = 11;
+  optional string model = 12;
+  optional string input_data = 13;
+  optional string output_data = 14;
+  optional string input_mime_type = 15;
+  optional string output_mime_type = 16;
+  optional int64 input_tokens = 17;
+  optional int64 output_tokens = 18;
+  optional int64 total_tokens = 19;
+  optional double input_cost = 20;
+  optional double output_cost = 21;
+  optional double total_cost = 22;
+  map<string, string> metadata = 23;
+  repeated string tags = 24;
+  optional string author_user_id = 25;
+  google.protobuf.Timestamp created_at = 26;
+  google.protobuf.Timestamp updated_at = 27;
+}
+
+// TraceAnnotation is an append-only note attached to a trace or observation.
+message TraceAnnotation {
+  string id = 1;
+  string trace_id = 2;
+  optional string observation_id = 3;
+  string body = 4;
+  map<string, string> metadata = 5;
+  optional string author_user_id = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
 // WorkflowPerformance represents workflow-level performance metrics
 message WorkflowPerformance {
   string workflow_id = 1;
@@ -244,4 +302,3 @@ message StepPerformance {
   optional int64 tokens = 6;
   string status = 7; // "success", "error", "pending"
 }
-

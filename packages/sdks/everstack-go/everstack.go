@@ -31,6 +31,7 @@ type Client struct {
 	Datasets      *DatasetsResource
 	Evaluations   *EvaluationsResource
 	Observability *ObservabilityResource
+	Traces        *TracesResource
 
 	transport *Transport
 }
@@ -62,6 +63,7 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c.Datasets = newDatasetsResource(t)
 	c.Evaluations = newEvaluationsResource(t)
 	c.Observability = newObservabilityResource(t)
+	c.Traces = newTracesResource(t)
 
 	return c
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
+	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
 	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 	tracesconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -25,8 +27,9 @@ import (
 
 // Server implements the TracesService gRPC server
 type Server struct {
-	ctx           context.Context
-	scoreRecorder *scores.Recorder
+	ctx             context.Context
+	scoreRecorder   *scores.Recorder
+	overlayRecorder *traceoverlays.Recorder
 }
 
 // CreateServerWithContext creates a new traces gRPC server with context
@@ -37,6 +40,12 @@ func CreateServerWithContext(ctx context.Context) *Server {
 // SetScoreRecorder sets the score recorder for scoring RPCs
 func (s *Server) SetScoreRecorder(recorder *scores.Recorder) {
 	s.scoreRecorder = recorder
+}
+
+// SetOverlayRecorder sets the append-only recorder for trace overlays and
+// custom observations. Raw OTEL spans remain immutable.
+func (s *Server) SetOverlayRecorder(recorder *traceoverlays.Recorder) {
+	s.overlayRecorder = recorder
 }
 
 // FileDescriptor returns the file descriptor for this service
@@ -273,6 +282,9 @@ func (s *Server) GetTraceByID(
 
 	result, err := sys.QueryBus.Execute(ctx, getByIDQuery)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("trace not found: %s", req.Msg.GetTraceId()))
+		}
 		logger.WithError(err).Error("failed to get trace by ID")
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -290,6 +302,16 @@ func (s *Server) GetTraceByID(
 	pbSpans := make([]*tracespb.Span, len(spans))
 	for i, span := range spans {
 		pbSpans[i] = toProtoSpan(&span)
+	}
+	if s.overlayRecorder != nil {
+		custom, err := s.overlayRecorder.ListObservations(ctx, req.Msg.GetTraceId())
+		if err != nil {
+			logger.WithFields("trace_id", req.Msg.GetTraceId(), "error", err.Error()).Warn("failed to load custom observations")
+		} else {
+			for _, obs := range custom {
+				pbSpans = append(pbSpans, customObservationToSpan(obs))
+			}
+		}
 	}
 
 	return connect.NewResponse(&tracespb.GetTraceByIDResponse{
@@ -316,6 +338,9 @@ func (s *Server) GetTrace(
 	result, err := sys.QueryBus.Execute(ctx, getTraceQuery)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			if trace := s.customOnlyTrace(ctx, req.Msg.GetTraceId()); trace != nil {
+				return connect.NewResponse(&tracespb.GetTraceResponse{Trace: trace}), nil
+			}
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("trace not found: %s", req.Msg.GetTraceId()))
 		}
 		logger.WithError(err).Error("failed to get trace")
@@ -333,6 +358,7 @@ func (s *Server) GetTrace(
 	}
 
 	pbTrace := toProtoTrace(&trace)
+	s.applyOverlayToTrace(ctx, pbTrace)
 
 	return connect.NewResponse(&tracespb.GetTraceResponse{
 		Trace: pbTrace,
@@ -357,6 +383,12 @@ func (s *Server) GetTraceTree(
 
 	result, err := sys.QueryBus.Execute(ctx, treeQuery)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			if root := s.customOnlyTraceTree(ctx, req.Msg.GetTraceId()); root != nil {
+				return connect.NewResponse(&tracespb.GetTraceTreeResponse{Root: root}), nil
+			}
+			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("trace tree not found: %s", req.Msg.GetTraceId()))
+		}
 		logger.WithError(err).Error("failed to get trace tree")
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -372,6 +404,14 @@ func (s *Server) GetTraceTree(
 	}
 
 	pbTreeNode := toProtoSpanTreeNode(treeNode)
+	if s.overlayRecorder != nil {
+		custom, err := s.overlayRecorder.ListObservations(ctx, req.Msg.GetTraceId())
+		if err != nil {
+			logger.WithFields("trace_id", req.Msg.GetTraceId(), "error", err.Error()).Warn("failed to load custom observations")
+		} else {
+			appendCustomObservationsToTree(pbTreeNode, custom)
+		}
+	}
 
 	return connect.NewResponse(&tracespb.GetTraceTreeResponse{
 		Root: pbTreeNode,
@@ -452,6 +492,641 @@ func toProtoSpanTreeNode(node *query.SpanTreeNode) *tracespb.SpanTreeNode {
 	return pbNode
 }
 
+func (s *Server) applyOverlayToTrace(ctx context.Context, trace *tracespb.Trace) {
+	if s.overlayRecorder == nil || trace == nil || trace.TraceId == "" {
+		return
+	}
+	overlay, err := s.overlayRecorder.GetOverlay(ctx, trace.TraceId)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			logger.WithFields("trace_id", trace.TraceId, "error", err.Error()).Warn("failed to load trace overlay")
+		}
+		return
+	}
+	if trace.Metadata == nil {
+		trace.Metadata = map[string]string{}
+	}
+	if overlay.DisplayName != nil && *overlay.DisplayName != "" {
+		trace.Metadata["display_name"] = *overlay.DisplayName
+	}
+	if overlay.InputOverride != nil {
+		trace.TraceInput = *overlay.InputOverride
+	}
+	if overlay.OutputOverride != nil {
+		trace.TraceOutput = *overlay.OutputOverride
+	}
+	for k, v := range overlay.Metadata {
+		trace.Metadata[k] = v
+	}
+	if len(overlay.Tags) > 0 {
+		trace.Metadata["tags"] = strings.Join(overlay.Tags, ",")
+	}
+	if len(overlay.HiddenSpanIDs) > 0 {
+		trace.Metadata["hidden_span_ids"] = strings.Join(overlay.HiddenSpanIDs, ",")
+	}
+}
+
+type customTraceParts struct {
+	overlay      *traceoverlays.Overlay
+	observations []*traceoverlays.Observation
+}
+
+func (s *Server) loadCustomTraceParts(ctx context.Context, traceID string) *customTraceParts {
+	if s.overlayRecorder == nil || traceID == "" {
+		return nil
+	}
+	parts := &customTraceParts{}
+	if overlay, err := s.overlayRecorder.GetOverlay(ctx, traceID); err == nil {
+		parts.overlay = overlay
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		logger.WithFields("trace_id", traceID, "error", err.Error()).Warn("failed to load trace overlay")
+	}
+	if observations, err := s.overlayRecorder.ListObservations(ctx, traceID); err == nil {
+		parts.observations = observations
+	} else {
+		logger.WithFields("trace_id", traceID, "error", err.Error()).Warn("failed to load custom observations")
+	}
+	if parts.overlay == nil && len(parts.observations) == 0 {
+		return nil
+	}
+	return parts
+}
+
+func (s *Server) customOnlyTrace(ctx context.Context, traceID string) *tracespb.Trace {
+	parts := s.loadCustomTraceParts(ctx, traceID)
+	if parts == nil {
+		return nil
+	}
+
+	start, end := customTraceBounds(parts)
+	trace := &tracespb.Trace{
+		TraceId:       traceID,
+		StartTime:     timestamppb.New(start),
+		EndTime:       timestamppb.New(end),
+		TotalDuration: end.Sub(start).Nanoseconds(),
+		SpanCount:     int32(len(parts.observations)),
+		Status:        "success",
+		Metadata: map[string]string{
+			"trace.source": "custom",
+		},
+	}
+	for _, obs := range parts.observations {
+		if strings.EqualFold(obs.Level, "ERROR") {
+			trace.Status = "error"
+			trace.ErrorCount++
+		}
+		if obs.InputTokens != nil && trace.TokenBreakdown == nil {
+			trace.TokenBreakdown = &tracespb.TokenBreakdown{}
+		}
+		if trace.TokenBreakdown != nil {
+			if obs.InputTokens != nil {
+				trace.TokenBreakdown.InputTokens += *obs.InputTokens
+			}
+			if obs.OutputTokens != nil {
+				trace.TokenBreakdown.OutputTokens += *obs.OutputTokens
+			}
+			if obs.TotalTokens != nil {
+				trace.TokenBreakdown.TotalTokens += *obs.TotalTokens
+			}
+		}
+		if obs.TotalCost != nil {
+			trace.TotalCost += *obs.TotalCost
+		}
+	}
+	if parts.overlay != nil {
+		applyOverlayToTrace(trace, parts.overlay)
+	}
+	return trace
+}
+
+func (s *Server) customOnlyTraceTree(ctx context.Context, traceID string) *tracespb.SpanTreeNode {
+	parts := s.loadCustomTraceParts(ctx, traceID)
+	if parts == nil {
+		return nil
+	}
+	start, end := customTraceBounds(parts)
+	name := "custom_trace"
+	if parts.overlay != nil && parts.overlay.DisplayName != nil && *parts.overlay.DisplayName != "" {
+		name = *parts.overlay.DisplayName
+	}
+	root := &tracespb.SpanTreeNode{
+		Span: &tracespb.Span{
+			TraceId:    traceID,
+			SpanId:     traceID + ":custom-root",
+			SpanName:   name,
+			SpanKind:   "SPAN_KIND_INTERNAL",
+			Timestamp:  timestamppb.New(start),
+			Duration:   end.Sub(start).Nanoseconds(),
+			StatusCode: "OK",
+			SpanAttributes: map[string]string{
+				"trace.source":  "custom",
+				"trace.overlay": "true",
+			},
+			ResourceAttributes: map[string]string{
+				"service.name": "everstack-trace-overlay",
+			},
+		},
+	}
+	appendCustomObservationsToTree(root, parts.observations)
+	return root
+}
+
+func (s *Server) customOnlyRichTrace(ctx context.Context, traceID string) *tracespb.RichTrace {
+	parts := s.loadCustomTraceParts(ctx, traceID)
+	if parts == nil {
+		return nil
+	}
+	start, _ := customTraceBounds(parts)
+	trace := &tracespb.RichTrace{
+		Id:           traceID,
+		Timestamp:    timestamppb.New(start),
+		Observations: make([]*tracespb.RichObservation, 0, len(parts.observations)),
+	}
+	for _, obs := range parts.observations {
+		richObs := customObservationToRichObservation(obs)
+		trace.Observations = append(trace.Observations, richObs)
+		if richObs.Latency != nil && *richObs.Latency > trace.Latency {
+			trace.Latency = *richObs.Latency
+		}
+		if richObs.TotalCost != nil {
+			trace.TotalCost += *richObs.TotalCost
+		}
+	}
+	if parts.overlay != nil {
+		applyOverlayToRichTrace(trace, parts.overlay)
+	}
+	return trace
+}
+
+func customTraceBounds(parts *customTraceParts) (time.Time, time.Time) {
+	now := time.Now()
+	start := now
+	end := now
+	if parts != nil && parts.overlay != nil && !parts.overlay.UpdatedAt.IsZero() {
+		start = parts.overlay.UpdatedAt
+		end = parts.overlay.UpdatedAt
+	}
+	if parts != nil {
+		for _, obs := range parts.observations {
+			if obs == nil {
+				continue
+			}
+			if obs.StartTime.Before(start) {
+				start = obs.StartTime
+			}
+			obsEnd := obs.StartTime.Add(time.Duration(obs.Duration))
+			if obs.EndTime != nil {
+				obsEnd = *obs.EndTime
+			}
+			if obsEnd.After(end) {
+				end = obsEnd
+			}
+		}
+	}
+	return start, end
+}
+
+func applyOverlayToTrace(trace *tracespb.Trace, overlay *traceoverlays.Overlay) {
+	if trace == nil || overlay == nil {
+		return
+	}
+	if trace.Metadata == nil {
+		trace.Metadata = map[string]string{}
+	}
+	if overlay.DisplayName != nil && *overlay.DisplayName != "" {
+		trace.Metadata["display_name"] = *overlay.DisplayName
+	}
+	if overlay.InputOverride != nil {
+		trace.TraceInput = *overlay.InputOverride
+	}
+	if overlay.OutputOverride != nil {
+		trace.TraceOutput = *overlay.OutputOverride
+	}
+	for k, v := range overlay.Metadata {
+		trace.Metadata[k] = v
+	}
+	if len(overlay.Tags) > 0 {
+		trace.Metadata["tags"] = strings.Join(overlay.Tags, ",")
+	}
+	if len(overlay.HiddenSpanIDs) > 0 {
+		trace.Metadata["hidden_span_ids"] = strings.Join(overlay.HiddenSpanIDs, ",")
+	}
+}
+
+func customObservationToSpan(obs *traceoverlays.Observation) *tracespb.Span {
+	attrs := map[string]string{
+		"observation.type":   obs.Type,
+		"observation.level":  obs.Level,
+		"observation.source": obs.Source,
+		"trace.overlay":      "true",
+	}
+	for k, v := range obs.Metadata {
+		attrs[k] = v
+	}
+	if obs.Model != "" {
+		attrs["llm.request.model"] = obs.Model
+		attrs["llm.response.model"] = obs.Model
+	}
+	if obs.InputData != "" {
+		attrs["input.value"] = obs.InputData
+	}
+	if obs.OutputData != "" {
+		attrs["output.value"] = obs.OutputData
+	}
+	if obs.InputTokens != nil {
+		attrs["llm.tokens.input"] = fmt.Sprintf("%d", *obs.InputTokens)
+	}
+	if obs.OutputTokens != nil {
+		attrs["llm.tokens.output"] = fmt.Sprintf("%d", *obs.OutputTokens)
+	}
+	if obs.TotalTokens != nil {
+		attrs["llm.tokens.total"] = fmt.Sprintf("%d", *obs.TotalTokens)
+	}
+	if obs.TotalCost != nil {
+		attrs["llm.cost.total"] = fmt.Sprintf("%f", *obs.TotalCost)
+	}
+	return &tracespb.Span{
+		TraceId:        obs.TraceID,
+		SpanId:         obs.ID,
+		ParentSpanId:   obs.ParentObservationID,
+		SpanName:       obs.Name,
+		SpanKind:       "SPAN_KIND_INTERNAL",
+		Timestamp:      timestamppb.New(obs.StartTime),
+		Duration:       obs.Duration,
+		StatusCode:     statusCodeFromObservationLevel(obs.Level),
+		StatusMessage:  obs.StatusMessage,
+		SpanAttributes: attrs,
+		ResourceAttributes: map[string]string{
+			"service.name": "everstack-trace-overlay",
+		},
+	}
+}
+
+func appendCustomObservationsToTree(root *tracespb.SpanTreeNode, observations []*traceoverlays.Observation) {
+	if root == nil || root.Span == nil {
+		return
+	}
+	nodesByID := map[string]*tracespb.SpanTreeNode{}
+	var index func(*tracespb.SpanTreeNode)
+	index = func(node *tracespb.SpanTreeNode) {
+		if node == nil || node.Span == nil {
+			return
+		}
+		nodesByID[node.Span.SpanId] = node
+		for _, child := range node.Children {
+			index(child)
+		}
+	}
+	index(root)
+
+	for _, obs := range observations {
+		node := &tracespb.SpanTreeNode{Span: customObservationToSpan(obs)}
+		parent := root
+		if obs.ParentObservationID != "" {
+			if found := nodesByID[obs.ParentObservationID]; found != nil {
+				parent = found
+			}
+		}
+		parent.Children = append(parent.Children, node)
+		nodesByID[obs.ID] = node
+	}
+}
+
+func customObservationToRichObservation(obs *traceoverlays.Observation) *tracespb.RichObservation {
+	pb := &tracespb.RichObservation{
+		Id:        obs.ID,
+		TraceId:   obs.TraceID,
+		Type:      obs.Type,
+		Name:      &obs.Name,
+		StartTime: timestamppb.New(obs.StartTime),
+	}
+	if obs.EndTime != nil {
+		pb.EndTime = timestamppb.New(*obs.EndTime)
+	}
+	if obs.Duration > 0 {
+		latency := float64(obs.Duration) / 1e9
+		pb.Latency = &latency
+	}
+	if obs.ParentObservationID != "" {
+		pb.ParentObservationId = &obs.ParentObservationID
+	}
+	if obs.Model != "" {
+		pb.Model = &obs.Model
+	}
+	if obs.Level != "" {
+		pb.Level = &obs.Level
+	}
+	if obs.StatusMessage != "" {
+		pb.StatusMessage = &obs.StatusMessage
+	}
+	pb.InputTokens = obs.InputTokens
+	pb.OutputTokens = obs.OutputTokens
+	pb.TotalTokens = obs.TotalTokens
+	pb.InputCost = obs.InputCost
+	pb.OutputCost = obs.OutputCost
+	pb.TotalCost = obs.TotalCost
+	return pb
+}
+
+func customObservationToEnhancedObservation(obs *traceoverlays.Observation) *tracespb.EnhancedObservation {
+	pb := &tracespb.EnhancedObservation{
+		Id:        obs.ID,
+		TraceId:   obs.TraceID,
+		Type:      obs.Type,
+		Name:      &obs.Name,
+		StartTime: timestamppb.New(obs.StartTime),
+		Metadata:  obs.Metadata,
+		Tags:      map[string]string{},
+	}
+	if obs.EndTime != nil {
+		pb.EndTime = timestamppb.New(*obs.EndTime)
+	}
+	if obs.Duration > 0 {
+		latency := float64(obs.Duration) / 1e9
+		pb.Latency = &latency
+	}
+	if obs.ParentObservationID != "" {
+		pb.ParentObservationId = &obs.ParentObservationID
+	}
+	if obs.Model != "" {
+		pb.Model = &obs.Model
+	}
+	if obs.Level != "" {
+		pb.Level = &obs.Level
+	}
+	if obs.StatusMessage != "" {
+		pb.StatusMessage = &obs.StatusMessage
+	}
+	pb.InputTokens = obs.InputTokens
+	pb.OutputTokens = obs.OutputTokens
+	pb.TotalTokens = obs.TotalTokens
+	pb.InputCost = obs.InputCost
+	pb.OutputCost = obs.OutputCost
+	pb.TotalCost = obs.TotalCost
+	if obs.InputData != "" || obs.OutputData != "" {
+		pb.Io = &tracespb.ObservationIO{
+			InputTokens:    obs.InputTokens,
+			OutputTokens:   obs.OutputTokens,
+			TotalTokens:    obs.TotalTokens,
+			InputMimeType:  &obs.InputMimeType,
+			OutputMimeType: &obs.OutputMimeType,
+		}
+		if obs.InputData != "" {
+			pb.Io.InputData = &obs.InputData
+		}
+		if obs.OutputData != "" {
+			pb.Io.OutputData = &obs.OutputData
+		}
+	}
+	for _, tag := range obs.Tags {
+		pb.Tags[tag] = "true"
+	}
+	return pb
+}
+
+func spanToEnhancedObservation(span *query.SpanReadModel) *tracespb.EnhancedObservation {
+	name := span.SpanName
+	obsType := getObservationType(span.SpanAttributes)
+	level := span.SpanAttributes["observation.level"]
+	if level == "" {
+		level = "DEFAULT"
+	}
+	statusMessage := span.StatusMessage
+	pb := &tracespb.EnhancedObservation{
+		Id:            span.SpanID,
+		TraceId:       span.TraceID,
+		Type:          obsType,
+		Name:          &name,
+		StartTime:     timestamppb.New(span.Timestamp),
+		StatusMessage: &statusMessage,
+		Level:         &level,
+		Metadata:      span.SpanAttributes,
+	}
+	endTime := span.Timestamp.Add(time.Duration(span.Duration))
+	pb.EndTime = timestamppb.New(endTime)
+	if span.ParentSpanID != "" {
+		pb.ParentObservationId = &span.ParentSpanID
+	}
+	if span.Duration > 0 {
+		latency := float64(span.Duration) / 1e9
+		pb.Latency = &latency
+	}
+	if stepRaw := firstNonEmpty(span.SpanAttributes["span.step"], span.SpanAttributes["step.number"]); stepRaw != "" {
+		if step, err := parseInt64(stepRaw); err == nil && step >= 0 {
+			stepUint := uint32(step)
+			pb.Step = &stepUint
+		}
+	}
+	if node := span.SpanAttributes["span.node"]; node != "" {
+		pb.Node = &node
+	}
+	if model := firstNonEmpty(span.SpanAttributes["llm.response.model"], span.SpanAttributes["llm.request.model"], span.SpanAttributes["llm.model"]); model != "" {
+		pb.Model = &model
+	}
+	if val, err := parseInt64(firstNonEmpty(span.SpanAttributes["llm.tokens.input"], span.SpanAttributes["agent.tokens.input"])); err == nil {
+		pb.InputTokens = &val
+	}
+	if val, err := parseInt64(firstNonEmpty(span.SpanAttributes["llm.tokens.output"], span.SpanAttributes["agent.tokens.output"])); err == nil {
+		pb.OutputTokens = &val
+	}
+	if val, err := parseInt64(firstNonEmpty(span.SpanAttributes["llm.tokens.total"], span.SpanAttributes["agent.tokens.total"])); err == nil {
+		pb.TotalTokens = &val
+	}
+	if val, err := parseFloat64(span.SpanAttributes["llm.cost.input"]); err == nil {
+		pb.InputCost = &val
+	}
+	if val, err := parseFloat64(span.SpanAttributes["llm.cost.output"]); err == nil {
+		pb.OutputCost = &val
+	}
+	if val, err := parseFloat64(span.SpanAttributes["llm.cost.total"]); err == nil {
+		pb.TotalCost = &val
+	}
+	inputData := firstNonEmpty(span.SpanAttributes["llm.request.messages"], span.SpanAttributes["trace.input"], span.SpanAttributes["input.value"])
+	outputData := firstNonEmpty(span.SpanAttributes["llm.response.choices"], span.SpanAttributes["trace.output"], span.SpanAttributes["output.value"])
+	if inputData != "" || outputData != "" || pb.InputTokens != nil || pb.OutputTokens != nil || pb.TotalTokens != nil {
+		pb.Io = &tracespb.ObservationIO{
+			InputTokens:  pb.InputTokens,
+			OutputTokens: pb.OutputTokens,
+			TotalTokens:  pb.TotalTokens,
+		}
+		if inputData != "" {
+			pb.Io.InputData = &inputData
+		}
+		if outputData != "" {
+			pb.Io.OutputData = &outputData
+		}
+	}
+	return pb
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func applyOverlayToRichTrace(trace *tracespb.RichTrace, overlay *traceoverlays.Overlay) {
+	if trace == nil || overlay == nil {
+		return
+	}
+	if overlay.DisplayName != nil && *overlay.DisplayName != "" {
+		trace.Name = overlay.DisplayName
+	}
+	if len(overlay.Tags) > 0 {
+		trace.Tags = append(trace.Tags, overlay.Tags...)
+	}
+}
+
+func toProtoOverlay(overlay *traceoverlays.Overlay) *tracespb.TraceOverlay {
+	if overlay == nil {
+		return nil
+	}
+	pb := &tracespb.TraceOverlay{
+		TraceId:        overlay.TraceID,
+		UpdatedAt:      timestamppb.New(overlay.UpdatedAt),
+		DisplayName:    overlay.DisplayName,
+		InputOverride:  overlay.InputOverride,
+		OutputOverride: overlay.OutputOverride,
+		Metadata:       overlay.Metadata,
+		Tags:           overlay.Tags,
+		HiddenSpanIds:  overlay.HiddenSpanIDs,
+	}
+	if overlay.AuthorUserID != "" {
+		pb.AuthorUserId = &overlay.AuthorUserID
+	}
+	return pb
+}
+
+func customObservationFromRequest(req *tracespb.CreateCustomObservationRequest) *traceoverlays.Observation {
+	obs := &traceoverlays.Observation{
+		ID:                  req.GetId(),
+		TraceID:             req.GetTraceId(),
+		ParentObservationID: req.GetParentObservationId(),
+		Name:                req.GetName(),
+		Type:                req.GetType(),
+		Source:              req.GetSource(),
+		Duration:            req.GetDuration(),
+		Level:               req.GetLevel(),
+		StatusMessage:       req.GetStatusMessage(),
+		Model:               req.GetModel(),
+		InputData:           req.GetInputData(),
+		OutputData:          req.GetOutputData(),
+		InputMimeType:       req.GetInputMimeType(),
+		OutputMimeType:      req.GetOutputMimeType(),
+		Metadata:            req.GetMetadata(),
+		Tags:                req.GetTags(),
+		InputTokens:         req.InputTokens,
+		OutputTokens:        req.OutputTokens,
+		TotalTokens:         req.TotalTokens,
+		InputCost:           req.InputCost,
+		OutputCost:          req.OutputCost,
+		TotalCost:           req.TotalCost,
+	}
+	if req.GetStartTime() != nil {
+		obs.StartTime = req.GetStartTime().AsTime()
+	}
+	if req.GetEndTime() != nil {
+		endTime := req.GetEndTime().AsTime()
+		obs.EndTime = &endTime
+	}
+	return obs
+}
+
+func toProtoCustomObservation(obs *traceoverlays.Observation) *tracespb.CustomObservation {
+	if obs == nil {
+		return nil
+	}
+	pb := &tracespb.CustomObservation{
+		Id:           obs.ID,
+		TraceId:      obs.TraceID,
+		Name:         obs.Name,
+		Type:         obs.Type,
+		Source:       obs.Source,
+		StartTime:    timestamppb.New(obs.StartTime),
+		Duration:     obs.Duration,
+		Metadata:     obs.Metadata,
+		Tags:         obs.Tags,
+		CreatedAt:    timestamppb.New(obs.CreatedAt),
+		UpdatedAt:    timestamppb.New(obs.UpdatedAt),
+		InputTokens:  obs.InputTokens,
+		OutputTokens: obs.OutputTokens,
+		TotalTokens:  obs.TotalTokens,
+		InputCost:    obs.InputCost,
+		OutputCost:   obs.OutputCost,
+		TotalCost:    obs.TotalCost,
+	}
+	if obs.ParentObservationID != "" {
+		pb.ParentObservationId = &obs.ParentObservationID
+	}
+	if obs.EndTime != nil {
+		pb.EndTime = timestamppb.New(*obs.EndTime)
+	}
+	if obs.Level != "" {
+		pb.Level = &obs.Level
+	}
+	if obs.StatusMessage != "" {
+		pb.StatusMessage = &obs.StatusMessage
+	}
+	if obs.Model != "" {
+		pb.Model = &obs.Model
+	}
+	if obs.InputData != "" {
+		pb.InputData = &obs.InputData
+	}
+	if obs.OutputData != "" {
+		pb.OutputData = &obs.OutputData
+	}
+	if obs.InputMimeType != "" {
+		pb.InputMimeType = &obs.InputMimeType
+	}
+	if obs.OutputMimeType != "" {
+		pb.OutputMimeType = &obs.OutputMimeType
+	}
+	if obs.AuthorUserID != "" {
+		pb.AuthorUserId = &obs.AuthorUserID
+	}
+	return pb
+}
+
+func toProtoAnnotation(annotation *traceoverlays.Annotation) *tracespb.TraceAnnotation {
+	if annotation == nil {
+		return nil
+	}
+	pb := &tracespb.TraceAnnotation{
+		Id:        annotation.ID,
+		TraceId:   annotation.TraceID,
+		Body:      annotation.Body,
+		Metadata:  annotation.Metadata,
+		CreatedAt: timestamppb.New(annotation.CreatedAt),
+	}
+	if annotation.ObservationID != "" {
+		pb.ObservationId = &annotation.ObservationID
+	}
+	if annotation.AuthorUserID != "" {
+		pb.AuthorUserId = &annotation.AuthorUserID
+	}
+	return pb
+}
+
+func statusCodeFromObservationLevel(level string) string {
+	if strings.EqualFold(level, "ERROR") {
+		return "ERROR"
+	}
+	return "OK"
+}
+
 // GetRichTrace retrieves a Langfuse-compatible trace with full details
 func (s *Server) GetRichTrace(
 	ctx context.Context,
@@ -473,6 +1148,12 @@ func (s *Server) GetRichTrace(
 
 	result, err := sys.QueryBus.Execute(ctx, richTraceQuery)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			if trace := s.customOnlyRichTrace(ctx, req.Msg.GetTraceId()); trace != nil {
+				return connect.NewResponse(&tracespb.GetRichTraceResponse{Trace: trace}), nil
+			}
+			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("trace not found: %s", req.Msg.GetTraceId()))
+		}
 		logger.WithError(err).Error("failed to get rich trace")
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -488,11 +1169,25 @@ func (s *Server) GetRichTrace(
 	}
 
 	if len(spans) == 0 {
-		return nil, connect.NewError(connect.CodeNotFound, err)
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("trace not found: %s", req.Msg.GetTraceId()))
 	}
 
 	// Transform spans to rich trace format
 	richTrace := transformToRichTrace(req.Msg.GetTraceId(), spans)
+	if s.overlayRecorder != nil {
+		if overlay, err := s.overlayRecorder.GetOverlay(ctx, req.Msg.GetTraceId()); err == nil {
+			applyOverlayToRichTrace(richTrace, overlay)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			logger.WithFields("trace_id", req.Msg.GetTraceId(), "error", err.Error()).Warn("failed to load trace overlay")
+		}
+		if custom, err := s.overlayRecorder.ListObservations(ctx, req.Msg.GetTraceId()); err == nil {
+			for _, obs := range custom {
+				richTrace.Observations = append(richTrace.Observations, customObservationToRichObservation(obs))
+			}
+		} else {
+			logger.WithFields("trace_id", req.Msg.GetTraceId(), "error", err.Error()).Warn("failed to load custom observations")
+		}
+	}
 
 	return connect.NewResponse(&tracespb.GetRichTraceResponse{
 		Trace: richTrace,
@@ -616,6 +1311,11 @@ func (s *Server) ListRichTraces(
 		if trace.ThreadID != "" {
 			threadID := trace.ThreadID
 			richTrace.ThreadId = &threadID
+		}
+		if s.overlayRecorder != nil {
+			if overlay, err := s.overlayRecorder.GetOverlay(ctx, trace.TraceID); err == nil {
+				applyOverlayToRichTrace(richTrace, overlay)
+			}
 		}
 		richTraces = append(richTraces, richTrace)
 	}
@@ -1060,6 +1760,22 @@ func (s *Server) StreamEnhancedObservations(
 			return err
 		}
 	}
+	if s.overlayRecorder != nil {
+		custom, err := s.overlayRecorder.ListObservations(ctx, req.Msg.GetTraceId())
+		if err != nil {
+			logger.WithFields("trace_id", req.Msg.GetTraceId(), "error", err.Error()).Warn("failed to load custom observations")
+		} else {
+			for _, obs := range custom {
+				if len(req.Msg.GetObservationTypes()) > 0 && !containsString(req.Msg.GetObservationTypes(), obs.Type) {
+					continue
+				}
+				if err := stream.Send(customObservationToEnhancedObservation(obs)); err != nil {
+					logger.WithError(err).Error("failed to send custom enhanced observation to client")
+					return err
+				}
+			}
+		}
+	}
 
 	return nil
 }
@@ -1079,9 +1795,90 @@ func (s *Server) ListObservationsByStep(
 	ctx context.Context,
 	req *connect.Request[tracespb.ListObservationsByStepRequest],
 ) (*connect.Response[tracespb.ListObservationsByStepResponse], error) {
-	// TODO: Implement query for step-based observation listing
-	logger.Warn("ListObservationsByStep not yet fully implemented")
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("ListObservationsByStep not yet implemented"))
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	traceID := req.Msg.GetTraceId()
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+
+	result, err := sys.QueryBus.Execute(ctx, traceshandler.NewGetTraceByIDQuery(traceID, "", ""))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+	spans, ok := response.Data.([]query.SpanReadModel)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	observations := make([]*tracespb.EnhancedObservation, 0, len(spans))
+	for i := range spans {
+		observations = append(observations, spanToEnhancedObservation(&spans[i]))
+	}
+	if s.overlayRecorder != nil {
+		custom, err := s.overlayRecorder.ListObservations(ctx, traceID)
+		if err != nil {
+			logger.WithFields("trace_id", traceID, "error", err.Error()).Warn("failed to load custom observations")
+		} else {
+			for _, obs := range custom {
+				observations = append(observations, customObservationToEnhancedObservation(obs))
+			}
+		}
+	}
+	sort.SliceStable(observations, func(i, j int) bool {
+		leftStep := uint32(0)
+		rightStep := uint32(0)
+		if observations[i].Step != nil {
+			leftStep = *observations[i].Step
+		}
+		if observations[j].Step != nil {
+			rightStep = *observations[j].Step
+		}
+		if leftStep != rightStep {
+			if leftStep == 0 {
+				return false
+			}
+			if rightStep == 0 {
+				return true
+			}
+			return leftStep < rightStep
+		}
+		return observations[i].GetStartTime().AsTime().Before(observations[j].GetStartTime().AsTime())
+	})
+	if !req.Msg.GetAscending() {
+		for i, j := 0, len(observations)-1; i < j; i, j = i+1, j-1 {
+			observations[i], observations[j] = observations[j], observations[i]
+		}
+	}
+	total := len(observations)
+	offset := int(req.Msg.GetOffset())
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > total {
+		offset = total
+	}
+	limit := int(req.Msg.GetLimit())
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return connect.NewResponse(&tracespb.ListObservationsByStepResponse{
+		Observations: observations[offset:end],
+		TotalCount:   int32(total),
+	}), nil
 }
 
 // GetObservationIO retrieves input/output data for specific observations
@@ -1089,9 +1886,48 @@ func (s *Server) GetObservationIO(
 	ctx context.Context,
 	req *connect.Request[tracespb.GetObservationIORequest],
 ) (*connect.Response[tracespb.GetObservationIOResponse], error) {
-	// TODO: Query otel_observation_io table
-	logger.Warn("GetObservationIO not yet fully implemented")
-	return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("GetObservationIO not yet implemented"))
+	result := map[string]*tracespb.ObservationIO{}
+	if s.overlayRecorder == nil {
+		return connect.NewResponse(&tracespb.GetObservationIOResponse{ObservationIo: result}), nil
+	}
+	ids := map[string]struct{}{}
+	for _, id := range req.Msg.GetObservationIds() {
+		if id != "" {
+			ids[id] = struct{}{}
+		}
+	}
+	if len(ids) == 0 {
+		return connect.NewResponse(&tracespb.GetObservationIOResponse{ObservationIo: result}), nil
+	}
+	idList := make([]string, 0, len(ids))
+	for id := range ids {
+		idList = append(idList, id)
+	}
+	custom, err := s.overlayRecorder.ListObservationsByID(ctx, idList)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get custom observation IO: %w", err))
+	}
+	for _, obs := range custom {
+		io := &tracespb.ObservationIO{
+			InputTokens:  obs.InputTokens,
+			OutputTokens: obs.OutputTokens,
+			TotalTokens:  obs.TotalTokens,
+		}
+		if obs.InputData != "" {
+			io.InputData = &obs.InputData
+		}
+		if obs.OutputData != "" {
+			io.OutputData = &obs.OutputData
+		}
+		if obs.InputMimeType != "" {
+			io.InputMimeType = &obs.InputMimeType
+		}
+		if obs.OutputMimeType != "" {
+			io.OutputMimeType = &obs.OutputMimeType
+		}
+		result[obs.ID] = io
+	}
+	return connect.NewResponse(&tracespb.GetObservationIOResponse{ObservationIo: result}), nil
 }
 
 // GetTraceAnalytics retrieves pre-aggregated trace statistics
@@ -1329,6 +2165,173 @@ func (s *Server) DeleteScore(
 	}
 
 	return connect.NewResponse(&tracespb.DeleteScoreResponse{}), nil
+}
+
+// GetTraceOverlay retrieves the latest presentation overlay for a trace.
+func (s *Server) GetTraceOverlay(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetTraceOverlayRequest],
+) (*connect.Response[tracespb.GetTraceOverlayResponse], error) {
+	if s.overlayRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("trace overlay recorder not configured"))
+	}
+	traceID := req.Msg.GetTraceId()
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+	overlay, err := s.overlayRecorder.GetOverlay(ctx, traceID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return connect.NewResponse(&tracespb.GetTraceOverlayResponse{}), nil
+		}
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get trace overlay: %w", err))
+	}
+	return connect.NewResponse(&tracespb.GetTraceOverlayResponse{
+		Overlay: toProtoOverlay(overlay),
+	}), nil
+}
+
+// UpdateTraceOverlay appends a new presentation overlay version for a trace.
+func (s *Server) UpdateTraceOverlay(
+	ctx context.Context,
+	req *connect.Request[tracespb.UpdateTraceOverlayRequest],
+) (*connect.Response[tracespb.UpdateTraceOverlayResponse], error) {
+	if s.overlayRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("trace overlay recorder not configured"))
+	}
+	traceID := req.Msg.GetTraceId()
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+	overlay := &traceoverlays.Overlay{
+		TraceID:        traceID,
+		DisplayName:    req.Msg.DisplayName,
+		InputOverride:  req.Msg.InputOverride,
+		OutputOverride: req.Msg.OutputOverride,
+		Metadata:       req.Msg.GetMetadata(),
+		Tags:           req.Msg.GetTags(),
+		HiddenSpanIDs:  req.Msg.GetHiddenSpanIds(),
+	}
+	if err := s.overlayRecorder.PutOverlay(ctx, overlay); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update trace overlay: %w", err))
+	}
+	return connect.NewResponse(&tracespb.UpdateTraceOverlayResponse{
+		Overlay: toProtoOverlay(overlay),
+	}), nil
+}
+
+// CreateCustomObservation appends a user/API observation to a trace.
+func (s *Server) CreateCustomObservation(
+	ctx context.Context,
+	req *connect.Request[tracespb.CreateCustomObservationRequest],
+) (*connect.Response[tracespb.CreateCustomObservationResponse], error) {
+	if s.overlayRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("trace overlay recorder not configured"))
+	}
+	obs := customObservationFromRequest(req.Msg)
+	if err := s.overlayRecorder.CreateObservation(ctx, obs); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create custom observation: %w", err))
+	}
+	return connect.NewResponse(&tracespb.CreateCustomObservationResponse{
+		Observation: toProtoCustomObservation(obs),
+	}), nil
+}
+
+// BatchCreateCustomObservations appends several user/API observations.
+func (s *Server) BatchCreateCustomObservations(
+	ctx context.Context,
+	req *connect.Request[tracespb.BatchCreateCustomObservationsRequest],
+) (*connect.Response[tracespb.BatchCreateCustomObservationsResponse], error) {
+	if s.overlayRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("trace overlay recorder not configured"))
+	}
+	requests := req.Msg.GetObservations()
+	observations := make([]*traceoverlays.Observation, 0, len(requests))
+	for _, item := range requests {
+		observations = append(observations, customObservationFromRequest(item))
+	}
+	if err := s.overlayRecorder.CreateObservations(ctx, observations); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create custom observations: %w", err))
+	}
+	pb := make([]*tracespb.CustomObservation, 0, len(observations))
+	for _, obs := range observations {
+		pb = append(pb, toProtoCustomObservation(obs))
+	}
+	return connect.NewResponse(&tracespb.BatchCreateCustomObservationsResponse{
+		Observations: pb,
+	}), nil
+}
+
+// ListCustomObservations lists user/API-authored observations for a trace.
+func (s *Server) ListCustomObservations(
+	ctx context.Context,
+	req *connect.Request[tracespb.ListCustomObservationsRequest],
+) (*connect.Response[tracespb.ListCustomObservationsResponse], error) {
+	if s.overlayRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("trace overlay recorder not configured"))
+	}
+	traceID := req.Msg.GetTraceId()
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+	observations, err := s.overlayRecorder.ListObservations(ctx, traceID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list custom observations: %w", err))
+	}
+	pb := make([]*tracespb.CustomObservation, 0, len(observations))
+	for _, obs := range observations {
+		pb = append(pb, toProtoCustomObservation(obs))
+	}
+	return connect.NewResponse(&tracespb.ListCustomObservationsResponse{
+		Observations: pb,
+	}), nil
+}
+
+// CreateTraceAnnotation appends an annotation to a trace or observation.
+func (s *Server) CreateTraceAnnotation(
+	ctx context.Context,
+	req *connect.Request[tracespb.CreateTraceAnnotationRequest],
+) (*connect.Response[tracespb.CreateTraceAnnotationResponse], error) {
+	if s.overlayRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("trace overlay recorder not configured"))
+	}
+	annotation := &traceoverlays.Annotation{
+		TraceID:       req.Msg.GetTraceId(),
+		ObservationID: req.Msg.GetObservationId(),
+		Body:          req.Msg.GetBody(),
+		Metadata:      req.Msg.GetMetadata(),
+	}
+	if err := s.overlayRecorder.CreateAnnotation(ctx, annotation); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create trace annotation: %w", err))
+	}
+	return connect.NewResponse(&tracespb.CreateTraceAnnotationResponse{
+		Annotation: toProtoAnnotation(annotation),
+	}), nil
+}
+
+// ListTraceAnnotations lists annotations for a trace.
+func (s *Server) ListTraceAnnotations(
+	ctx context.Context,
+	req *connect.Request[tracespb.ListTraceAnnotationsRequest],
+) (*connect.Response[tracespb.ListTraceAnnotationsResponse], error) {
+	if s.overlayRecorder == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("trace overlay recorder not configured"))
+	}
+	traceID := req.Msg.GetTraceId()
+	if traceID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("trace_id is required"))
+	}
+	annotations, err := s.overlayRecorder.ListAnnotations(ctx, traceID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list trace annotations: %w", err))
+	}
+	pb := make([]*tracespb.TraceAnnotation, 0, len(annotations))
+	for _, annotation := range annotations {
+		pb = append(pb, toProtoAnnotation(annotation))
+	}
+	return connect.NewResponse(&tracespb.ListTraceAnnotationsResponse{
+		Annotations: pb,
+	}), nil
 }
 
 // toProtoScore converts a score to protobuf Score
