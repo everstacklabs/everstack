@@ -60,6 +60,7 @@ import { TraceCostTreemap } from './trace-cost-treemap'
 import { GenerationPlayback, isPlaybackable } from './generation-playback'
 import { TokenHighlight, isTokenHighlightable } from './token-highlight'
 import { ConversationView, hasStructuredConversation } from './conversation-view'
+import { AgentRunSummary } from './agent-run-summary'
 import {
     groupAttributes as groupAttributesByPrefix,
     getGroupDescription,
@@ -1133,6 +1134,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                                     allSpans={spans}
                                     onSelectSpan={(spanId) => navigate({ search: (prev) => ({ ...prev, span: spanId }) })}
                                 />
+                                <AgentRunSummary spans={spans} />
                                 <CacheSummaryCard spans={spans} />
                             </div>
                         </TabsContent>
