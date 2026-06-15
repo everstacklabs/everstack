@@ -248,6 +248,11 @@ export function parseConversation(raw: unknown): ChatMessage[] {
   const data = tryParse(raw)
   if (data == null) return []
 
+  // A bare string that didn't parse to structured JSON is not a conversation;
+  // let the caller fall back to the legacy text renderer rather than guessing
+  // a role (which would mislabel a plain-text completion as a user message).
+  if (typeof data === 'string') return []
+
   // OpenAI response: { choices: [{ message, finish_reason }] }
   if (!Array.isArray(data) && typeof data === 'object' && Array.isArray((data as any).choices)) {
     return (data as any).choices
