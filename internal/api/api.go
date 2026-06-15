@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -244,6 +245,10 @@ func NewAPI(
 		api.grpcGateway = handler
 
 		api.RegisterHandlerPrefixes(handler, "/v1")
+		// Fully OpenAI-wire-compatible surface (request + response + Bearer auth)
+		// for OpenAI SDK / LiteLLM clients such as ADK agents. Reuses the same
+		// authed + metered /v1 chain; see withOpenAIRoundTrip.
+		api.RegisterHandlerPrefixes(withOpenAIRoundTrip(handler), "/openai/v1")
 	} else {
 		logger.WithError(gwErr).Warn("grpc-gateway initialization failed; continuing without REST gateway")
 	}
@@ -528,6 +533,239 @@ func withOpenAICompatTransform(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// bufferingResponseWriter captures a downstream response so it can be rewritten
+// before being sent to the client (used by the /openai/v1 round-trip surface).
+type bufferingResponseWriter struct {
+	header http.Header
+	buf    bytes.Buffer
+	status int
+}
+
+func (w *bufferingResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = http.Header{}
+	}
+	return w.header
+}
+func (w *bufferingResponseWriter) WriteHeader(s int) { w.status = s }
+func (w *bufferingResponseWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.buf.Write(b)
+}
+
+// withOpenAIRoundTrip exposes a fully OpenAI-wire-compatible surface under
+// /openai/v1/*. The gateway's /v1/chat/completions accepts OpenAI-format requests
+// (via withOpenAICompatTransform) but returns proto-JSON, and it authenticates
+// with x-mf-api-key while rejecting Authorization: Bearer — so a standard OpenAI
+// client (e.g. an ADK agent via LiteLLM) cannot talk to it directly. This wrapper
+// bridges that gap WITHOUT touching the existing /v1 surface (zero blast radius on
+// proto-JSON consumers): it translates Bearer -> x-mf-api-key, rewrites the path to
+// /v1/* so the request flows through the same authed + metered chain, then converts
+// the proto-JSON chat response back to OpenAI JSON. Streaming is disabled (forced
+// to a single JSON response) for now.
+func withOpenAIRoundTrip(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner := strings.TrimPrefix(r.URL.Path, "/openai")
+
+		// OpenAI clients authenticate with Authorization: Bearer <key>; the
+		// gateway expects x-mf-api-key and rejects Bearer. Map it across (the
+		// key is still validated downstream). Only when no x-mf-api-key is set.
+		if r.Header.Get("x-mf-api-key") == "" {
+			if a := r.Header.Get("Authorization"); strings.HasPrefix(a, "Bearer ") {
+				if key := strings.TrimSpace(strings.TrimPrefix(a, "Bearer ")); key != "" {
+					r.Header.Set("x-mf-api-key", key)
+				}
+			}
+		}
+		r.Header.Del("Authorization")
+
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = inner
+		isChat := inner == "/v1/chat/completions"
+
+		// Force non-streaming so we get a single JSON response to convert.
+		if isChat && r2.Body != nil {
+			if b, err := io.ReadAll(r2.Body); err == nil {
+				_ = r2.Body.Close()
+				var m map[string]interface{}
+				if json.Unmarshal(b, &m) == nil {
+					if s, ok := m["stream"].(bool); ok && s {
+						m["stream"] = false
+						if nb, e := json.Marshal(m); e == nil {
+							b = nb
+						}
+					}
+				}
+				r2.Body = io.NopCloser(bytes.NewReader(b))
+				r2.ContentLength = int64(len(b))
+			}
+		}
+
+		rec := &bufferingResponseWriter{}
+		next.ServeHTTP(rec, r2)
+
+		body := rec.buf.Bytes()
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		if isChat && status == http.StatusOK {
+			if conv, ok := protoChatCompletionToOpenAI(body); ok {
+				body = conv
+			}
+		}
+		for k, vs := range rec.Header() {
+			if strings.EqualFold(k, "Content-Length") {
+				continue
+			}
+			for _, v := range vs {
+				w.Header().Add(k, v)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+	})
+}
+
+// protoChatCompletionToOpenAI converts the gateway's proto-JSON chat completion
+// response into the standard OpenAI shape. Returns ok=false (and the caller keeps
+// the original body) when the input does not match the expected proto shape.
+func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
+	// grpc-gateway renders the (server-streaming) ChatCompletion RPC as a sequence
+	// of newline-delimited {"result":{...}} frames where each frame carries a token
+	// DELTA (the final frame is an empty terminator). Accumulate the deltas per
+	// choice index to reconstruct the full message.
+	type frameChoice struct {
+		Message struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
+	}
+	type frame struct {
+		ID      string          `json:"id"`
+		Created json.RawMessage `json:"created"`
+		Model   string          `json:"model"`
+		Choices []frameChoice   `json:"choices"`
+		Usage   json.RawMessage `json:"usage"`
+	}
+
+	texts := map[int]*strings.Builder{}
+	finish := map[int]string{}
+	var id, model string
+	var created, usage json.RawMessage
+	any := false
+
+	for _, line := range bytes.Split(body, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var top map[string]json.RawMessage
+		if json.Unmarshal(line, &top) != nil {
+			continue
+		}
+		raw := line
+		if res, ok := top["result"]; ok {
+			raw = res
+		}
+		var f frame
+		if json.Unmarshal(raw, &f) != nil {
+			continue
+		}
+		any = true
+		if f.ID != "" {
+			id = f.ID
+		}
+		if f.Model != "" {
+			model = f.Model
+		}
+		if len(f.Created) > 0 {
+			created = f.Created
+		}
+		if len(f.Usage) > 0 {
+			usage = f.Usage
+		}
+		for i, c := range f.Choices {
+			if texts[i] == nil {
+				texts[i] = &strings.Builder{}
+			}
+			for _, part := range c.Message.Content {
+				texts[i].WriteString(part.Text)
+			}
+			if c.FinishReason != "" {
+				finish[i] = c.FinishReason
+			}
+		}
+	}
+	if !any || len(texts) == 0 {
+		return nil, false
+	}
+
+	maxIdx := -1
+	for i := range texts {
+		if i > maxIdx {
+			maxIdx = i
+		}
+	}
+	choices := make([]map[string]interface{}, 0, maxIdx+1)
+	for i := 0; i <= maxIdx; i++ {
+		if texts[i] == nil {
+			continue
+		}
+		fr := finish[i]
+		if fr == "" {
+			fr = "stop"
+		}
+		choices = append(choices, map[string]interface{}{
+			"index":         i,
+			"message":       map[string]interface{}{"role": "assistant", "content": texts[i].String()},
+			"finish_reason": fr,
+		})
+	}
+	out := map[string]interface{}{
+		"id":      id,
+		"object":  "chat.completion",
+		"created": parseCreatedUnix(created),
+		"model":   model,
+		"choices": choices,
+	}
+	if len(usage) > 0 {
+		var u interface{}
+		if json.Unmarshal(usage, &u) == nil {
+			out["usage"] = u
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, false
+	}
+	return b, true
+}
+
+// parseCreatedUnix coerces the proto "created" field (which may be a JSON string
+// or number) into a unix-seconds integer, defaulting to 0.
+func parseCreatedUnix(raw json.RawMessage) int64 {
+	if len(raw) == 0 {
+		return 0
+	}
+	var n int64
+	if json.Unmarshal(raw, &n) == nil {
+		return n
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		if v, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return v
+		}
+	}
+	return 0
 }
 
 // transformChatCompletionRequest transforms an OpenAI-compatible chat completion request
