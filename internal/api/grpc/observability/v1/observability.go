@@ -198,6 +198,7 @@ func (s *Server) GetMetricsBreakdown(
 			Value:         row.Value,
 			RequestCount:  int64(row.RequestCount),
 			PreviousValue: row.PreviousValue,
+			Provider:      row.Provider,
 		})
 	}
 

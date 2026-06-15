@@ -116,19 +116,27 @@ func (h *MetricsBreakdownHandler) queryAggregateWindow(ctx context.Context, q *M
 		}
 	}
 
+	// Surface the dominant provider per model so the UI can show a provider
+	// logo. Only meaningful when grouping by model; other dimensions return ''.
+	providerExpr := "''"
+	if q.GroupBy == "model" {
+		providerExpr = "argMax(provider, request_count)"
+	}
+
 	where := joinConditions(conditions)
 	sqlQuery := fmt.Sprintf(`
 		SELECT
 			%s as key,
 			%s as value,
-			sum(request_count) as request_count
+			sum(request_count) as request_count,
+			%s as provider
 		FROM trace_metrics_hourly
 		WHERE %s
 		GROUP BY key
 		HAVING key != ''
 		ORDER BY value DESC
 		LIMIT ?
-	`, dim, valueExpr, where)
+	`, dim, valueExpr, providerExpr, where)
 
 	queryArgs := append([]interface{}{}, args...)
 	if len(restrictKeys) > 0 {
@@ -146,7 +154,7 @@ func (h *MetricsBreakdownHandler) queryAggregateWindow(ctx context.Context, q *M
 	result := MetricsBreakdownResult{Rows: []MetricsBreakdownRowResult{}}
 	for rows.Next() {
 		var row MetricsBreakdownRowResult
-		if err := rows.Scan(&row.Key, &row.Value, &row.RequestCount); err != nil {
+		if err := rows.Scan(&row.Key, &row.Value, &row.RequestCount, &row.Provider); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan metrics breakdown row")
 			continue
 		}

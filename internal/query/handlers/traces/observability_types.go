@@ -56,6 +56,9 @@ type MetricsBreakdownRowResult struct {
 	Value         float64 `json:"value"`
 	RequestCount  uint64  `json:"request_count"`
 	PreviousValue float64 `json:"previous_value"`
+	// Provider is the dominant provider for the row, populated only for
+	// group_by = "model". Empty for other dimensions.
+	Provider string `json:"provider"`
 }
 
 // MetricsBreakdownResult wraps ranked grouped metrics.

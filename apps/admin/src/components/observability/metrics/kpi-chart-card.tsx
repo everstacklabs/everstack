@@ -1,9 +1,10 @@
 import dayjs from 'dayjs'
+import { Info } from 'lucide-react'
 import { ui, recharts } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { formatDelta, type MetricPoint, shiftPreviousSeries } from './format'
 
-const { Card, CardContent, Badge } = ui
+const { Card, CardContent, Badge, Tooltip: InfoTooltip } = ui
 const {
   AreaChart,
   Area,
@@ -16,6 +17,7 @@ const {
 
 export function KpiChartCard({
   title,
+  info,
   value,
   delta,
   data,
@@ -32,6 +34,7 @@ export function KpiChartCard({
   onPointClick,
 }: {
   title: string
+  info?: string
   value: string
   delta?: number
   data: MetricPoint[]
