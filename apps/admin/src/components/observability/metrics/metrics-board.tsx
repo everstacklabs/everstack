@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useNavigate } from '@tanstack/react-router'
+import { ui } from '@everstack/ui'
 import type {
   GetMetricsBreakdownResponse,
   GetMetricsDashboardResponse,
@@ -16,6 +17,21 @@ import {
   seriesToPoints,
   windowMsFromGranularity,
 } from './format'
+
+const { TooltipProvider } = ui
+
+// One-line explanation per panel, shown via an info tooltip on the title.
+const BOARD_INFO: Record<BoardGraphKey, string> = {
+  requests: 'Total gateway requests (chat and embeddings calls) in the selected window.',
+  errors: 'Requests that returned an error status in the window.',
+  errorRate: 'Share of requests that errored, as errors divided by total requests.',
+  cost: 'Estimated total spend across all model calls in the window.',
+  modelsByErrors: 'Models ranked by number of errored requests.',
+  modelsByRequests: 'Models ranked by number of requests.',
+  tracesByRequests: 'Root span names (traces) ranked by request volume.',
+  ttftP50: 'Median time to first token for streaming responses.',
+  ttftP95: '95th percentile time to first token for streaming responses.',
+}
 
 export type MetricsBoardFilters = {
   startTime?: string
@@ -121,10 +137,12 @@ export function MetricsBoard({
   }
 
   return (
-    <div className="p-3 space-y-3">
+    <TooltipProvider>
+      <div className="p-3 space-y-3">
       {visibleGraphs.requests && (
         <KpiChartCard
           title="Requests"
+          info={BOARD_INFO.requests}
           value={formatCompactNumber(Number(dashboard?.totalRequests ?? 0))}
           delta={compare ? deltas?.requests : undefined}
           data={requestData}
@@ -140,10 +158,11 @@ export function MetricsBoard({
         />
       )}
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {visibleGraphs.errors && (
           <KpiChartCard
             title="Errors"
+            info={BOARD_INFO.errors}
             value={formatCompactNumber(Number(dashboard?.totalErrors ?? 0))}
             delta={compare ? deltas?.errors : undefined}
             data={errorData}
@@ -160,6 +179,7 @@ export function MetricsBoard({
         {visibleGraphs.errorRate && (
           <KpiChartCard
             title="Error rate"
+            info={BOARD_INFO.errorRate}
             value={formatPercentRatio(dashboard?.errorRate ?? 0)}
             delta={compare ? deltas?.errorRate : undefined}
             data={errorRateData}
@@ -176,6 +196,7 @@ export function MetricsBoard({
         {visibleGraphs.cost && (
           <KpiChartCard
             title="Cost"
+            info={BOARD_INFO.cost}
             value={formatUsd(dashboard?.totalCost ?? 0)}
             delta={compare ? deltas?.cost : undefined}
             data={costData}
@@ -191,6 +212,7 @@ export function MetricsBoard({
         {visibleGraphs.modelsByErrors && (
           <TopNCard
             title="Top models by errors"
+            info={BOARD_INFO.modelsByErrors}
             rows={topModelsByErrors?.rows ?? []}
             totalGroups={topModelsByErrors?.totalGroups}
             compare={compare}
@@ -200,12 +222,10 @@ export function MetricsBoard({
             }
           />
         )}
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-4">
         {visibleGraphs.modelsByRequests && (
           <TopNCard
             title="Top models by requests"
+            info={BOARD_INFO.modelsByRequests}
             rows={topModelsByRequests?.rows ?? []}
             totalGroups={topModelsByRequests?.totalGroups}
             compare={compare}
@@ -216,6 +236,7 @@ export function MetricsBoard({
         {visibleGraphs.tracesByRequests && (
           <TopNCard
             title="Top traces by requests"
+            info={BOARD_INFO.tracesByRequests}
             rows={topTracesByRequests?.rows ?? []}
             totalGroups={topTracesByRequests?.totalGroups}
             compare={compare}
@@ -226,6 +247,7 @@ export function MetricsBoard({
         {visibleGraphs.ttftP50 && (
           <KpiChartCard
             title="TTFT p50"
+            info={BOARD_INFO.ttftP50}
             value={formatLatency(dashboard?.ttftP50Ms ?? 0)}
             delta={compare ? deltas?.ttftP50 : undefined}
             data={ttftP50Data}
@@ -241,6 +263,7 @@ export function MetricsBoard({
         {visibleGraphs.ttftP95 && (
           <KpiChartCard
             title="TTFT p95"
+            info={BOARD_INFO.ttftP95}
             value={formatLatency(dashboard?.ttftP95Ms ?? 0)}
             delta={compare ? deltas?.ttftP95 : undefined}
             data={ttftP95Data}
@@ -254,6 +277,7 @@ export function MetricsBoard({
           />
         )}
       </div>
-    </div>
+      </div>
+    </TooltipProvider>
   )
 }

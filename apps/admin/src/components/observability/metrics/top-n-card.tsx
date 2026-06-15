@@ -1,18 +1,22 @@
+import { Info } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
+import { ProviderDisplay } from '../../providers/provider-icon'
 import { formatDelta } from './format'
 
-const { Card, CardContent, Badge } = ui
+const { Card, CardContent, Badge, Tooltip } = ui
 
 export type TopNRow = {
   key: string
   value: number
   requestCount?: bigint | number
   previousValue?: number
+  provider?: string
 }
 
 export function TopNCard({
   title,
+  info,
   rows,
   totalGroups,
   valueFormatter,
@@ -20,6 +24,7 @@ export function TopNCard({
   onRowClick,
 }: {
   title: string
+  info?: string
   rows: TopNRow[]
   totalGroups?: bigint | number
   valueFormatter: (value: number) => string
@@ -29,9 +34,22 @@ export function TopNCard({
   const max = Math.max(...rows.map((r) => r.value), 0)
   return (
     <Card className="border-brand-main-700 bg-brand-main-950/80 rounded">
-      <CardContent className="p-3">
+      <CardContent className="px-3">
         <div className="mb-2 flex items-center justify-between gap-3">
-          <div className="text-[11px] uppercase text-white/45">{title}</div>
+          <div className="flex items-center gap-1">
+            <span className="text-[11px] uppercase text-white/45">{title}</span>
+            {info && (
+              <Tooltip
+                content={
+                  <span className="block w-max max-w-[240px] px-2 py-1 text-left text-xs text-white">
+                    {info}
+                  </span>
+                }
+              >
+                <Info className="size-3 shrink-0 text-white/30 transition-colors hover:text-white/60" />
+              </Tooltip>
+            )}
+          </div>
           {totalGroups !== undefined && Number(totalGroups) > rows.length && (
             <span className="text-[10px] text-white/35">
               {Number(totalGroups)} groups
@@ -70,6 +88,15 @@ export function TopNCard({
                       <span className="w-4 shrink-0 text-[10px] text-white/30">
                         {index + 1}
                       </span>
+                      {row.provider && (
+                        <span className="shrink-0">
+                          <ProviderDisplay
+                            providerName={row.provider}
+                            isActive={false}
+                            size="sm"
+                          />
+                        </span>
+                      )}
                       <span className="truncate font-mono text-xs text-white/85">
                         {row.key}
                       </span>

@@ -173,6 +173,9 @@ message BreakdownRow {
   double value = 2;
   int64 request_count = 3;
   double previous_value = 4;
+  // Dominant provider for the row, set only for group_by = "model" (the
+  // provider that served the most requests for this model). Empty otherwise.
+  string provider = 5;
 }
 
 message GetMetricsBreakdownResponse {
