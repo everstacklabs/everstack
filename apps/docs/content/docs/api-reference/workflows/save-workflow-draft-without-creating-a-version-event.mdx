@@ -64,7 +64,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X PUT "https://{instance}.{region}.everstack.ai/v1/workflows/{id}/draft" \
+curl -X PUT "http://localhost:8089/v1/workflows/{id}/draft" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"tenantId":"string","name":"string","description":"string","nodes":[{"id":"string","type":"string","label":"string","position":{"x":0,"y":0}}],"edges":[{"id":"string","source":"string","target":"string","sourceHandle":"string","targetHandle":"string"}],"viewport":{"x":0,"y":0,"zoom":0}}'
@@ -74,7 +74,7 @@ curl -X PUT "https://{instance}.{region}.everstack.ai/v1/workflows/{id}/draft" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/workflows/{id}/draft", {
+const response = await fetch("http://localhost:8089/v1/workflows/{id}/draft", {
   method: "PUT",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -121,7 +121,7 @@ const data = await response.json();
 import requests
 
 response = requests.put(
-    "https://{instance}.{region}.everstack.ai/v1/workflows/{id}/draft",
+    "http://localhost:8089/v1/workflows/{id}/draft",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

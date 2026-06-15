@@ -39,7 +39,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X PATCH "https://{instance}.{region}.everstack.ai/v1/agents/memories/{memoryId}" \
+curl -X PATCH "http://localhost:8089/v1/agents/memories/{memoryId}" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"tenantId":"string","content":"string","factKey":"string","confidence":0}'
@@ -49,7 +49,7 @@ curl -X PATCH "https://{instance}.{region}.everstack.ai/v1/agents/memories/{memo
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/agents/memories/{memoryId}", {
+const response = await fetch("http://localhost:8089/v1/agents/memories/{memoryId}", {
   method: "PATCH",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -72,7 +72,7 @@ const data = await response.json();
 import requests
 
 response = requests.patch(
-    "https://{instance}.{region}.everstack.ai/v1/agents/memories/{memoryId}",
+    "http://localhost:8089/v1/agents/memories/{memoryId}",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

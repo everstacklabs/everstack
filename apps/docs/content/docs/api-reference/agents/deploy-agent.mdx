@@ -44,7 +44,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "https://{instance}.{region}.everstack.ai/v1/agents/{agentId}/deploy" \
+curl -X POST "http://localhost:8089/v1/agents/{agentId}/deploy" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"tenantId":"string","name":"string","description":"string","changelog":"string","rateLimitRpm":0,"maxConcurrentSessions":0,"maxTurnsPerSession":0,"sessionTimeoutSeconds":0,"disableSessionTracking":true}'
@@ -54,7 +54,7 @@ curl -X POST "https://{instance}.{region}.everstack.ai/v1/agents/{agentId}/deplo
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/agents/{agentId}/deploy", {
+const response = await fetch("http://localhost:8089/v1/agents/{agentId}/deploy", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -82,7 +82,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "https://{instance}.{region}.everstack.ai/v1/agents/{agentId}/deploy",
+    "http://localhost:8089/v1/agents/{agentId}/deploy",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

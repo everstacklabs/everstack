@@ -41,7 +41,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "https://{instance}.{region}.everstack.ai/v1/agents/{agentId}/memories" \
+curl -X POST "http://localhost:8089/v1/agents/{agentId}/memories" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"tenantId":"string","memoryType":"string","content":"string","factKey":"string","confidence":0,"scope":"string"}'
@@ -51,7 +51,7 @@ curl -X POST "https://{instance}.{region}.everstack.ai/v1/agents/{agentId}/memor
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/agents/{agentId}/memories", {
+const response = await fetch("http://localhost:8089/v1/agents/{agentId}/memories", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -76,7 +76,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "https://{instance}.{region}.everstack.ai/v1/agents/{agentId}/memories",
+    "http://localhost:8089/v1/agents/{agentId}/memories",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

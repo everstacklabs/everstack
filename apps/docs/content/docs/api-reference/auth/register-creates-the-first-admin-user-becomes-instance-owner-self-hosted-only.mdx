@@ -39,7 +39,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "https://{instance}.{region}.everstack.ai/v1/auth/register" \
+curl -X POST "http://localhost:8089/v1/auth/register" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"email":"string","password":"string","name":"string"}'
@@ -49,7 +49,7 @@ curl -X POST "https://{instance}.{region}.everstack.ai/v1/auth/register" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/auth/register", {
+const response = await fetch("http://localhost:8089/v1/auth/register", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -71,7 +71,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "https://{instance}.{region}.everstack.ai/v1/auth/register",
+    "http://localhost:8089/v1/auth/register",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

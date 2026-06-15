@@ -37,7 +37,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "https://{instance}.{region}.everstack.ai/v1/integrations/github/installations/link" \
+curl -X POST "http://localhost:8089/v1/integrations/github/installations/link" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"tenantId":"string","installationId":"string"}'
@@ -47,7 +47,7 @@ curl -X POST "https://{instance}.{region}.everstack.ai/v1/integrations/github/in
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/integrations/github/installations/link", {
+const response = await fetch("http://localhost:8089/v1/integrations/github/installations/link", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -68,7 +68,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "https://{instance}.{region}.everstack.ai/v1/integrations/github/installations/link",
+    "http://localhost:8089/v1/integrations/github/installations/link",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",
