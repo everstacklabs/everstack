@@ -27,39 +27,43 @@ export const categoryIcons: Record<SpanCategory, LucideIcon> = {
 }
 
 /**
- * Color scheme for each span category
- * Uses Tailwind color classes with opacity variants
+ * Color scheme for each span category (tree badges).
+ *
+ * Muted, brand-leaning family — provider (the LLM call) gets the indigo accent;
+ * the rest stay in a tight cool-plus-one-warm set so the trace tree reads as
+ * harmonised rather than a rainbow. Mirrors the timeline-bar hex map below and
+ * the `trace-viz` tints used across the detail panel.
  */
 export const categoryColors: Record<SpanCategory, { bg: string; text: string; border: string }> = {
     gateway: {
-        bg: 'bg-blue-500/20',
-        text: 'text-blue-400',
-        border: 'border-blue-500/30',
+        bg: 'bg-teal-500/15',
+        text: 'text-teal-300',
+        border: 'border-teal-500/25',
     },
     provider: {
-        bg: 'bg-purple-500/20',
-        text: 'text-purple-400',
-        border: 'border-purple-500/30',
+        bg: 'bg-indigo-500/15',
+        text: 'text-indigo-300',
+        border: 'border-indigo-500/25',
     },
     cache: {
-        bg: 'bg-emerald-500/20',
-        text: 'text-emerald-400',
-        border: 'border-emerald-500/30',
+        bg: 'bg-amber-500/15',
+        text: 'text-amber-300',
+        border: 'border-amber-500/25',
     },
     function: {
-        bg: 'bg-orange-500/20',
-        text: 'text-orange-400',
-        border: 'border-orange-500/30',
+        bg: 'bg-violet-500/15',
+        text: 'text-violet-300',
+        border: 'border-violet-500/25',
     },
     tool_loop: {
-        bg: 'bg-cyan-500/20',
-        text: 'text-cyan-400',
-        border: 'border-cyan-500/30',
+        bg: 'bg-sky-500/15',
+        text: 'text-sky-300',
+        border: 'border-sky-500/25',
     },
     internal: {
-        bg: 'bg-gray-500/20',
-        text: 'text-gray-400',
-        border: 'border-gray-500/30',
+        bg: 'bg-slate-500/15',
+        text: 'text-slate-300',
+        border: 'border-slate-500/25',
     },
 }
 
@@ -76,31 +80,33 @@ export const categoryLabels: Record<SpanCategory, string> = {
 }
 
 /**
- * Timeline bar colors for each category (hex values for inline styles)
+ * Timeline (gantt) bar colors per category — muted hex for inline styles,
+ * desaturated versions of the badge hues above so a bar and its tree badge read
+ * as the same category.
  */
 export const categoryTimelineColors: Record<SpanCategory, { fill: string; border: string }> = {
     gateway: {
-        fill: '#3b82f6',   // blue-500
-        border: '#60a5fa', // blue-400
+        fill: '#3a9d92',   // muted teal
+        border: '#5bbdb0',
     },
     provider: {
-        fill: '#a855f7',   // purple-500
-        border: '#c084fc', // purple-400
+        fill: '#6c70c9',   // muted indigo (primary span)
+        border: '#8e92dd',
     },
     cache: {
-        fill: '#10b981',   // emerald-500
-        border: '#34d399', // emerald-400
+        fill: '#bf9350',   // muted amber
+        border: '#d6ad68',
     },
     function: {
-        fill: '#f97316',   // orange-500
-        border: '#fb923c', // orange-400
+        fill: '#8f73d1',   // muted violet
+        border: '#ab93e1',
     },
     tool_loop: {
-        fill: '#06b6d4',   // cyan-500
-        border: '#22d3ee', // cyan-400
+        fill: '#4f93c4',   // muted sky
+        border: '#6fb0db',
     },
     internal: {
-        fill: '#6b7280',   // gray-500
-        border: '#9ca3af', // gray-400
+        fill: '#647488',   // slate
+        border: '#93a3b6',
     },
 }

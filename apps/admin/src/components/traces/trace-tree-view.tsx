@@ -11,6 +11,7 @@ import { formatDuration, formatCost, calculatePercentage } from '@/utils/trace-f
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { categoryIcons, categoryColors, categoryLabels } from '@/utils/span-display-helpers'
 import { getAttr } from '@/utils/traces-common'
+import { costBadgeCls, statusBadge, statusTint } from './trace-viz'
 import { DollarSign } from 'lucide-react'
 
 const { Badge, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
@@ -171,7 +172,7 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                                     const costTotal = Number(getAttr(span, 'llm.cost.total') || 0)
                                     if (costTotal <= 0) return null
                                     return (
-                                        <Badge className="text-[10px] px-1.5 py-0 h-4 font-normal bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 gap-0.5">
+                                        <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border gap-0.5', costBadgeCls)}>
                                             <DollarSign className="h-2.5 w-2.5" />
                                             {formatCost(costTotal)}
                                         </Badge>
@@ -191,12 +192,12 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                         </div>
                         {showMetadata && <div className="flex items-start justify-start gap-2">
                             {nodeName && (
-                                <Badge className="text-[10px] px-1.5 py-0 h-4 bg-purple-600/20 text-purple-300 border-purple-500/30 font-normal">
+                                <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border', statusBadge('neutral'))}>
                                     {nodeName}
                                 </Badge>
                             )}
                             {observationType && (
-                                <Badge className="text-[10px] px-1.5 py-0 h-4 bg-blue-600/20 text-blue-300 border-blue-500/30 font-normal">
+                                <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border', statusBadge('neutral'))}>
                                     {observationType}
                                 </Badge>
                             )}
@@ -328,7 +329,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
 
         if (error) {
             return (
-                <div className="flex items-center justify-center h-64 text-red-400">
+                <div className={cn('flex items-center justify-center h-64', statusTint.error.text)}>
                     Error loading trace tree: {error instanceof Error ? error.message : 'Unknown error'}
                 </div>
             )

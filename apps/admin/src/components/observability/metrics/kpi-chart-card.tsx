@@ -2,6 +2,7 @@ import dayjs from 'dayjs'
 import { Info } from 'lucide-react'
 import { ui, recharts } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
+import { LightweightAreaChart } from './lightweight-area-chart'
 import { formatDelta, type MetricPoint, shiftPreviousSeries } from './format'
 
 const { Card, CardContent, Badge, Tooltip: InfoTooltip } = ui
@@ -32,6 +33,7 @@ export function KpiChartCard({
   currentStart,
   previousStart,
   onPointClick,
+  engine = 'lightweight',
 }: {
   title: string
   info?: string
@@ -49,6 +51,7 @@ export function KpiChartCard({
   currentStart?: string
   previousStart?: string
   onPointClick?: (timestamp: number) => void
+  engine?: 'recharts' | 'lightweight'
 }) {
   const shiftedPrevious = shiftPreviousSeries(
     previousData,

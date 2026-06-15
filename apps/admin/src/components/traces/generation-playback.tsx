@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Pause, Play, RotateCcw, Zap } from 'lucide-react'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import { cn } from '@everstack/utils/functions/cn'
 import { getAttr } from '@/utils/traces-common'
 import { formatDuration } from '@/utils/trace-formatters'
+import { statusTint } from './trace-viz'
 
 const { Card, CardContent, CardHeader, CardTitle, Button } = ui
 
@@ -116,7 +118,7 @@ export function GenerationPlayback({ span }: GenerationPlaybackProps) {
         <Card className="border-brand-main-500 bg-brand-main-900/40">
             <CardHeader className="!pb-1.5 flex flex-row items-center justify-between">
                 <CardTitle className="text-white text-sm flex items-center gap-1.5">
-                    <Zap className="h-3.5 w-3.5 text-amber-300" />
+                    <Zap className={cn('h-3.5 w-3.5', statusTint.info.text)} />
                     Stream playback
                 </CardTitle>
                 <div className="flex items-center gap-2 text-[10px] text-white/40 font-mono">
@@ -168,8 +170,8 @@ export function GenerationPlayback({ span }: GenerationPlaybackProps) {
 
                 <div className="font-mono text-[12px] leading-relaxed rounded border border-brand-main-700/60 bg-brand-main-950/60 p-3 min-h-[160px] max-h-[320px] overflow-auto">
                     {inTtft ? (
-                        <span className="inline-flex items-center gap-1.5 text-amber-300 animate-pulse text-xs">
-                            <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400" />
+                        <span className={cn('inline-flex items-center gap-1.5 animate-pulse text-xs', statusTint.info.text)}>
+                            <span className={cn('inline-block w-1.5 h-1.5 rounded-full', statusTint.info.dot)} />
                             waiting for first token…
                         </span>
                     ) : (
@@ -181,7 +183,7 @@ export function GenerationPlayback({ span }: GenerationPlaybackProps) {
                                 <span className="inline-block w-1.5 h-3 bg-brand-secondary-400/70 ml-px align-middle animate-pulse" />
                             )}
                             {charsRevealed === totalLen && progressMs >= totalDurationMs && (
-                                <span className="text-emerald-400 text-[10px] ml-1">▶ done</span>
+                                <span className={cn('text-[10px] ml-1', statusTint.success.text)}>▶ done</span>
                             )}
                         </>
                     )}

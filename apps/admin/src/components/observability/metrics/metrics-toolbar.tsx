@@ -4,6 +4,7 @@ import { ui } from '@everstack/ui'
 import { Download, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import type { BoardGraphKey } from './metrics-board'
 import { BOARD_GRAPHS } from './metrics-board'
+import { Badge } from '@everstack/ui/components'
 
 const {
   Button,
@@ -182,9 +183,9 @@ export function MetricsToolbar({
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8 gap-1.5">
+            <Button variant="outline" className="h-8 gap-1.5">
               <SlidersHorizontal className="size-3.5" />
-              Graphs {graphsCount}
+              Graphs <Badge variant="secondary">{graphsCount}</Badge>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -228,7 +229,6 @@ export function MetricsToolbar({
 
         <Button
           variant="outline"
-          size="icon"
           className="h-8 w-8"
           onClick={() =>
             queryClient.invalidateQueries({

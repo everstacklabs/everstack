@@ -16,6 +16,7 @@ import {
 } from '@/utils/attribute-formatter'
 import { safeJsonParse, formatNumber } from '@/utils/trace-formatters'
 import { JsonViewer } from '@/ui/json-viewer'
+import { statusTint, statusBadge } from './trace-viz'
 import dayjs from 'dayjs'
 
 const { Badge, Tooltip } = ui
@@ -58,7 +59,7 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
             href={value}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-xs text-sky-400 hover:text-sky-300 underline flex items-center gap-1 break-all"
+            className={cn('text-xs underline flex items-center gap-1 break-all', statusTint.info.text)}
           >
             {value}
             <ExternalLink className="w-3 h-3 flex-shrink-0" />
@@ -71,13 +72,13 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
           <div className="flex items-center gap-2">
             {isTrue ? (
               <>
-                <CheckCircle className="w-4 h-4 text-emerald-400" />
-                <span className="text-xs text-emerald-400">True</span>
+                <CheckCircle className={cn('w-4 h-4', statusTint.success.text)} />
+                <span className={cn('text-xs', statusTint.success.text)}>True</span>
               </>
             ) : (
               <>
-                <XCircle className="w-4 h-4 text-rose-400" />
-                <span className="text-xs text-rose-400">False</span>
+                <XCircle className={cn('w-4 h-4', statusTint.error.text)} />
+                <span className={cn('text-xs', statusTint.error.text)}>False</span>
               </>
             )}
           </div>
@@ -107,7 +108,7 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
 
       case 'uuid':
         return (
-          <span className="text-xs font-mono text-violet-400 break-all">
+          <span className={cn('text-xs font-mono break-all', statusTint.neutral.text)}>
             {value}
           </span>
         )
@@ -115,7 +116,7 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
       case 'hash':
         return (
           <Tooltip content={value}>
-            <span className="text-xs font-mono text-amber-400">
+            <span className={cn('text-xs font-mono', statusTint.neutral.text)}>
               {value.slice(0, 16)}...
             </span>
           </Tooltip>
@@ -133,14 +134,14 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
 
   const getTypeBadge = (type: AttributeType) => {
     const badges: Record<AttributeType, { color: string; label: string }> = {
-      json: { color: 'bg-violet-500/10 text-violet-400 border-violet-500/30', label: 'JSON' },
-      url: { color: 'bg-sky-500/10 text-sky-400 border-sky-500/30', label: 'URL' },
-      boolean: { color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30', label: 'Bool' },
-      number: { color: 'bg-amber-500/10 text-amber-400 border-amber-500/30', label: 'Number' },
-      timestamp: { color: 'bg-blue-500/10 text-blue-400 border-blue-500/30', label: 'Time' },
-      uuid: { color: 'bg-violet-500/10 text-violet-400 border-violet-500/30', label: 'UUID' },
-      hash: { color: 'bg-amber-500/10 text-amber-400 border-amber-500/30', label: 'Hash' },
-      string: { color: 'bg-zinc-500/10 text-zinc-400 border-zinc-500/30', label: 'Text' },
+      json: { color: statusBadge('neutral'), label: 'JSON' },
+      url: { color: statusBadge('neutral'), label: 'URL' },
+      boolean: { color: statusBadge('neutral'), label: 'Bool' },
+      number: { color: statusBadge('neutral'), label: 'Number' },
+      timestamp: { color: statusBadge('neutral'), label: 'Time' },
+      uuid: { color: statusBadge('neutral'), label: 'UUID' },
+      hash: { color: statusBadge('neutral'), label: 'Hash' },
+      string: { color: statusBadge('neutral'), label: 'Text' },
     }
 
     const badge = badges[type]
@@ -168,7 +169,7 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
           title="Copy value"
         >
           {copied ? (
-            <Check className="w-3 h-3 text-emerald-400" />
+            <Check className={cn('w-3 h-3', statusTint.success.text)} />
           ) : (
             <Copy className="w-3 h-3 text-white/40 hover:text-white/70" />
           )}

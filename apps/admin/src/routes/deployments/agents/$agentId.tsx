@@ -346,7 +346,14 @@ function AgentDetailLayout() {
     sandboxHealth.status !== 'loading'
 
   const tabs: {
-    value: 'chat' | 'overview' | 'settings' | 'memory' | 'automations' | 'api'
+    value:
+      | 'chat'
+      | 'overview'
+      | 'settings'
+      | 'memory'
+      | 'automations'
+      | 'api'
+      | 'a2a'
     to:
       | '/deployments/agents/$agentId/chat'
       | '/deployments/agents/$agentId/overview'
@@ -354,6 +361,7 @@ function AgentDetailLayout() {
       | '/deployments/agents/$agentId/memory'
       | '/deployments/agents/$agentId/automations'
       | '/deployments/agents/$agentId/api'
+      | '/deployments/agents/$agentId/a2a'
     label: string
   }[] = [
     { value: 'chat', to: '/deployments/agents/$agentId/chat', label: 'Chat' },
@@ -382,6 +390,7 @@ function AgentDetailLayout() {
       label: 'Automations',
     },
     { value: 'api', to: '/deployments/agents/$agentId/api', label: 'API' },
+    { value: 'a2a', to: '/deployments/agents/$agentId/a2a', label: 'A2A' },
   ]
 
   const currentTab: (typeof tabs)[number]['value'] =

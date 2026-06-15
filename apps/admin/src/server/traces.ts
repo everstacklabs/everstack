@@ -1,136 +1,292 @@
 import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
+import { createClientFor, create, timestampFromDate } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { TracesService } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import type {
-    Span,
-    SpanTreeNode,
-    Trace,
+  CustomObservation,
+  Span,
+  SpanTreeNode,
+  Trace,
+  TraceAnnotation,
+  TraceOverlay,
 } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import type {
-    ListTracesRequest,
-    Score,
-    RichTrace,
+  ListTracesRequest,
+  Score,
+  RichTrace,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import {
-    GetTraceByIDRequestSchema,
-    GetTraceRequestSchema,
-    GetTraceTreeRequestSchema,
-    GetTraceScoresRequestSchema,
-    CreateScoreRequestSchema,
-    DeleteScoreRequestSchema,
-    ListRichTracesRequestSchema,
+  GetTraceByIDRequestSchema,
+  GetTraceRequestSchema,
+  GetTraceTreeRequestSchema,
+  GetTraceScoresRequestSchema,
+  CreateScoreRequestSchema,
+  DeleteScoreRequestSchema,
+  ListRichTracesRequestSchema,
+  GetTraceOverlayRequestSchema,
+  UpdateTraceOverlayRequestSchema,
+  CreateCustomObservationRequestSchema,
+  ListCustomObservationsRequestSchema,
+  CreateTraceAnnotationRequestSchema,
+  ListTraceAnnotationsRequestSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
-const env = (
-    (typeof import.meta !== 'undefined'
-        ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-        : undefined) ?? {}
-) as Record<string, string | undefined>
+const env = ((typeof import.meta !== 'undefined'
+  ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+  : undefined) ?? {}) as Record<string, string | undefined>
 
 const baseUrl = getApiBaseUrl()
 const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
 
 const transport = createServerTransport(undefined, {
-    baseUrl: `${baseUrl}${connectBase}`,
-    interceptors: [],
+  baseUrl: `${baseUrl}${connectBase}`,
+  interceptors: [],
 })
 const tracesClient = createClientFor(TracesService)(transport)
 
 // Stream traces from the server-streaming ListTraces RPC.
 export async function* streamTraces(
-    req: ListTracesRequest,
-    opts?: { signal?: AbortSignal },
+  req: ListTracesRequest,
+  opts?: { signal?: AbortSignal },
 ): AsyncGenerator<Trace, void, unknown> {
-    const stream = tracesClient.listTraces(req, { signal: opts?.signal })
-    for await (const trace of stream) {
-        if (trace) {
-            yield trace
-        }
+  const stream = tracesClient.listTraces(req, { signal: opts?.signal })
+  for await (const trace of stream) {
+    if (trace) {
+      yield trace
     }
+  }
 }
 
-export async function getTraceByID(traceId: string, opts?: { signal?: AbortSignal }): Promise<Span[]> {
-    const req = create(GetTraceByIDRequestSchema, { traceId })
-    const response = await tracesClient.getTraceByID(req, { signal: opts?.signal })
-    return response.spans
+export async function getTraceByID(
+  traceId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<Span[]> {
+  const req = create(GetTraceByIDRequestSchema, { traceId })
+  const response = await tracesClient.getTraceByID(req, {
+    signal: opts?.signal,
+  })
+  return response.spans
 }
 
-export async function getTrace(traceId: string, opts?: { signal?: AbortSignal }): Promise<Trace | null> {
-    const req = create(GetTraceRequestSchema, { traceId })
-    const response = await tracesClient.getTrace(req, { signal: opts?.signal })
-    return response.trace || null
+export async function getTrace(
+  traceId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<Trace | null> {
+  const req = create(GetTraceRequestSchema, { traceId })
+  const response = await tracesClient.getTrace(req, { signal: opts?.signal })
+  return response.trace || null
 }
 
-export async function getTraceTree(traceId: string, opts?: { signal?: AbortSignal }): Promise<SpanTreeNode | null> {
-    const req = create(GetTraceTreeRequestSchema, { traceId })
-    const response = await tracesClient.getTraceTree(req, { signal: opts?.signal })
-    return response.root || null
+export async function getTraceTree(
+  traceId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<SpanTreeNode | null> {
+  const req = create(GetTraceTreeRequestSchema, { traceId })
+  const response = await tracesClient.getTraceTree(req, {
+    signal: opts?.signal,
+  })
+  return response.root || null
 }
 
-export async function getTraceScores(traceId: string, opts?: { signal?: AbortSignal }): Promise<Score[]> {
-    const req = create(GetTraceScoresRequestSchema, { traceId })
-    const response = await tracesClient.getTraceScores(req, { signal: opts?.signal })
-    return response.scores
+export async function getTraceScores(
+  traceId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<Score[]> {
+  const req = create(GetTraceScoresRequestSchema, { traceId })
+  const response = await tracesClient.getTraceScores(req, {
+    signal: opts?.signal,
+  })
+  return response.scores
 }
 
 export async function createScore(params: {
-    traceId: string
-    name: string
-    source: string
-    dataType: string
-    numericValue?: number
-    stringValue?: string
-    booleanValue?: boolean
-    comment?: string
+  traceId: string
+  name: string
+  source: string
+  dataType: string
+  numericValue?: number
+  stringValue?: string
+  booleanValue?: boolean
+  comment?: string
 }): Promise<Score> {
-    const req = create(CreateScoreRequestSchema, {
-        traceId: params.traceId,
-        name: params.name,
-        source: params.source,
-        dataType: params.dataType,
-        numericValue: params.numericValue,
-        stringValue: params.stringValue,
-        booleanValue: params.booleanValue,
-        comment: params.comment,
-    })
-    const response = await tracesClient.createScore(req)
-    return response.score!
+  const req = create(CreateScoreRequestSchema, {
+    traceId: params.traceId,
+    name: params.name,
+    source: params.source,
+    dataType: params.dataType,
+    numericValue: params.numericValue,
+    stringValue: params.stringValue,
+    booleanValue: params.booleanValue,
+    comment: params.comment,
+  })
+  const response = await tracesClient.createScore(req)
+  return response.score!
 }
 
-export async function deleteScore(scoreId: string, traceId: string): Promise<void> {
-    const req = create(DeleteScoreRequestSchema, { scoreId, traceId })
-    await tracesClient.deleteScore(req)
+export async function deleteScore(
+  scoreId: string,
+  traceId: string,
+): Promise<void> {
+  const req = create(DeleteScoreRequestSchema, { scoreId, traceId })
+  await tracesClient.deleteScore(req)
+}
+
+export async function getTraceOverlay(
+  traceId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<TraceOverlay | null> {
+  const req = create(GetTraceOverlayRequestSchema, { traceId })
+  const response = await tracesClient.getTraceOverlay(req, {
+    signal: opts?.signal,
+  })
+  return response.overlay || null
+}
+
+export async function updateTraceOverlay(params: {
+  traceId: string
+  displayName?: string
+  inputOverride?: string
+  outputOverride?: string
+  metadata?: Record<string, string>
+  tags?: string[]
+  hiddenSpanIds?: string[]
+}): Promise<TraceOverlay> {
+  const req = create(UpdateTraceOverlayRequestSchema, {
+    traceId: params.traceId,
+    displayName: params.displayName,
+    inputOverride: params.inputOverride,
+    outputOverride: params.outputOverride,
+    metadata: params.metadata ?? {},
+    tags: params.tags ?? [],
+    hiddenSpanIds: params.hiddenSpanIds ?? [],
+  })
+  const response = await tracesClient.updateTraceOverlay(req)
+  return response.overlay!
+}
+
+export async function createCustomObservation(params: {
+  traceId: string
+  parentObservationId?: string
+  name: string
+  type?: string
+  source?: string
+  startTime?: Date
+  endTime?: Date
+  duration?: bigint
+  level?: string
+  statusMessage?: string
+  model?: string
+  inputData?: string
+  outputData?: string
+  inputMimeType?: string
+  outputMimeType?: string
+  inputTokens?: bigint
+  outputTokens?: bigint
+  totalTokens?: bigint
+  inputCost?: number
+  outputCost?: number
+  totalCost?: number
+  metadata?: Record<string, string>
+  tags?: string[]
+}): Promise<CustomObservation> {
+  const req = create(CreateCustomObservationRequestSchema, {
+    traceId: params.traceId,
+    parentObservationId: params.parentObservationId,
+    name: params.name,
+    type: params.type ?? 'SPAN',
+    source: params.source ?? 'USER',
+    startTime: params.startTime
+      ? timestampFromDate(params.startTime)
+      : undefined,
+    endTime: params.endTime ? timestampFromDate(params.endTime) : undefined,
+    duration: params.duration,
+    level: params.level,
+    statusMessage: params.statusMessage,
+    model: params.model,
+    inputData: params.inputData,
+    outputData: params.outputData,
+    inputMimeType: params.inputMimeType,
+    outputMimeType: params.outputMimeType,
+    inputTokens: params.inputTokens,
+    outputTokens: params.outputTokens,
+    totalTokens: params.totalTokens,
+    inputCost: params.inputCost,
+    outputCost: params.outputCost,
+    totalCost: params.totalCost,
+    metadata: params.metadata ?? {},
+    tags: params.tags ?? [],
+  })
+  const response = await tracesClient.createCustomObservation(req)
+  return response.observation!
+}
+
+export async function listCustomObservations(
+  traceId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<CustomObservation[]> {
+  const req = create(ListCustomObservationsRequestSchema, { traceId })
+  const response = await tracesClient.listCustomObservations(req, {
+    signal: opts?.signal,
+  })
+  return response.observations
+}
+
+export async function createTraceAnnotation(params: {
+  traceId: string
+  observationId?: string
+  body: string
+  metadata?: Record<string, string>
+}): Promise<TraceAnnotation> {
+  const req = create(CreateTraceAnnotationRequestSchema, {
+    traceId: params.traceId,
+    observationId: params.observationId,
+    body: params.body,
+    metadata: params.metadata ?? {},
+  })
+  const response = await tracesClient.createTraceAnnotation(req)
+  return response.annotation!
+}
+
+export async function listTraceAnnotations(
+  traceId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<TraceAnnotation[]> {
+  const req = create(ListTraceAnnotationsRequestSchema, { traceId })
+  const response = await tracesClient.listTraceAnnotations(req, {
+    signal: opts?.signal,
+  })
+  return response.annotations
 }
 
 export type ListRichTracesParams = {
-    sessionId?: string
-    userId?: string
-    threadId?: string
-    environment?: string
-    tags?: string[]
-    model?: string
-    provider?: string
-    limit?: number
-    offset?: number
+  sessionId?: string
+  userId?: string
+  threadId?: string
+  environment?: string
+  tags?: string[]
+  model?: string
+  provider?: string
+  limit?: number
+  offset?: number
 }
 
 export async function listRichTraces(
-    params: ListRichTracesParams = {},
-    opts?: { signal?: AbortSignal },
+  params: ListRichTracesParams = {},
+  opts?: { signal?: AbortSignal },
 ): Promise<{ traces: RichTrace[]; totalCount: number }> {
-    const req = create(ListRichTracesRequestSchema, {
-        sessionId: params.sessionId,
-        userId: params.userId,
-        threadId: params.threadId,
-        environment: params.environment,
-        tags: params.tags ?? [],
-        model: params.model,
-        provider: params.provider,
-        limit: params.limit ?? 50,
-        offset: params.offset ?? 0,
-    })
-    const response = await tracesClient.listRichTraces(req, { signal: opts?.signal })
-    return { traces: response.traces, totalCount: response.totalCount }
+  const req = create(ListRichTracesRequestSchema, {
+    sessionId: params.sessionId,
+    userId: params.userId,
+    threadId: params.threadId,
+    environment: params.environment,
+    tags: params.tags ?? [],
+    model: params.model,
+    provider: params.provider,
+    limit: params.limit ?? 50,
+    offset: params.offset ?? 0,
+  })
+  const response = await tracesClient.listRichTraces(req, {
+    signal: opts?.signal,
+  })
+  return { traces: response.traces, totalCount: response.totalCount }
 }
-

@@ -1,17 +1,34 @@
 import { Iconify } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 
-// Unified mapping for provider assets - returns either image path or icon name
-export function getProviderAsset(providerName: string): {
+type ProviderAsset = {
   type: 'image' | 'icon'
   value: string
-} {
+  light?: boolean
+}
+
+const LIGHT_IMAGE_PROVIDERS = new Set([
+  'anthropic',
+  'aws',
+  'cerebras',
+  'groq',
+  'ollama',
+  'openai',
+  'openrouter',
+  'moonshot',
+  'xai',
+])
+
+// Unified mapping for provider assets - returns either image path or icon name
+export function getProviderAsset(providerName: string): ProviderAsset {
+  const normalizedProvider = providerName?.trim().toLowerCase()
+
   // Handle empty, null, undefined, or "N/A" cases
-  if (!providerName || providerName.toLowerCase() === 'N/A') {
+  if (!normalizedProvider || normalizedProvider === 'n/a') {
     return { type: 'icon', value: 'hugeicons:ai-cloud' }
   }
 
-  const assetMap: Record<string, { type: 'image' | 'icon'; value: string }> = {
+  const assetMap: Record<string, ProviderAsset> = {
     openai: { type: 'image', value: '/providers/lobehub/openai.svg' },
     anthropic: { type: 'image', value: '/providers/lobehub/anthropic.svg' },
     google: { type: 'image', value: '/providers/lobehub/gemini.svg' },
@@ -38,12 +55,16 @@ export function getProviderAsset(providerName: string): {
     moonshot: { type: 'image', value: '/providers/lobehub/moonshot.svg' },
   }
 
-  return (
-    assetMap[providerName.toLowerCase()] || {
-      type: 'icon',
-      value: 'hugeicons:ai-cloud',
-    }
-  )
+  const asset = assetMap[normalizedProvider] || {
+    type: 'icon',
+    value: 'hugeicons:ai-cloud',
+  }
+
+  if (asset.type === 'image' && LIGHT_IMAGE_PROVIDERS.has(normalizedProvider)) {
+    return { ...asset, light: true }
+  }
+
+  return asset
 }
 
 // Component for provider icons
@@ -100,7 +121,11 @@ export function ProviderImage({
       <img
         src={asset.value}
         alt={`${providerName} logo`}
-        className={cn(sizeClasses[size], 'object-contain')}
+        className={cn(
+          sizeClasses[size],
+          'object-contain',
+          asset.light && 'brightness-0 invert',
+        )}
         onError={(e) => {
           // Hide image and show fallback icon
           const target = e.target as HTMLImageElement

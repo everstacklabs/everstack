@@ -168,6 +168,19 @@ export const TOOL_CATALOG: ToolCategoryDef[] = [
       { name: 'use_skill', label: 'Use Skill', description: 'Execute an installed skill by name' },
     ],
   },
+  {
+    id: 'interop',
+    label: 'Interop',
+    icon: 'lucide:waypoints',
+    description: 'Call external agents over open protocols (A2A).',
+    tools: [
+      {
+        name: 'call_external_agent',
+        label: 'Call External Agent',
+        description: 'Call a remote A2A agent (Google ADK or any A2A server) and use its response',
+      },
+    ],
+  },
 ]
 
 /** Flat set of all built-in tool names for quick lookup. */
