@@ -59,6 +59,7 @@ import { ScoresPanel } from './scores-panel'
 import { TraceCostTreemap } from './trace-cost-treemap'
 import { GenerationPlayback, isPlaybackable } from './generation-playback'
 import { TokenHighlight, isTokenHighlightable } from './token-highlight'
+import { ConversationView, hasStructuredConversation } from './conversation-view'
 import {
     groupAttributes as groupAttributesByPrefix,
     getGroupDescription,
@@ -521,13 +522,15 @@ function extractFormattedContent(data: any): { role?: string; text: string }[] {
     return [{ text: typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2) }]
 }
 
-function IOViewer({ title, icon: Icon, rawData, formattedText, viewMode, isEmbedding = false }: {
+function IOViewer({ title, icon: Icon, rawData, formattedText, viewMode, isEmbedding = false, allSpans, onSelectSpan }: {
     title: string
     icon: any
     rawData: any
     formattedText?: string
     viewMode: 'formatted' | 'json'
     isEmbedding?: boolean
+    allSpans?: Span[]
+    onSelectSpan?: (spanId: string) => void
 }) {
     // For formatted view, use pre-extracted text or extract from raw data
     const formattedContent = formattedText
@@ -656,6 +659,13 @@ function IOViewer({ title, icon: Icon, rawData, formattedText, viewMode, isEmbed
         // For embedding outputs, use special formatting
         if (isEmbedding && title.includes('Output')) {
             return renderEmbeddingFormatted()
+        }
+
+        // Structured conversation view (chat roles, tool calls linked to their
+        // results, multimodal images) when the payload is message-shaped and we
+        // aren't using a pre-extracted string. Falls back to the flat text view.
+        if (!formattedText && !isEmbedding && hasStructuredConversation(rawData)) {
+            return <ConversationView rawData={rawData} allSpans={allSpans} onSelectSpan={onSelectSpan} />
         }
 
         if (!hasContent) {
@@ -970,7 +980,9 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
     ) || spans[0]
 
     // Get raw data for JSON view
-    const inputRaw = getAttr(spans[0], 'trace.input') || getAttr(spans[0], 'input')
+    // Prefer the full normalized message array (chat roles + tool calls) for the
+    // conversation view; fall back to the flattened trace input.
+    const inputRaw = getAttr(primarySpan, 'llm.request.messages') || getAttr(spans[0], 'trace.input') || getAttr(spans[0], 'input')
 
     // For embeddings, try to get the embedding output format first
     const embeddingOutput = isEmbedding ? (
@@ -1109,6 +1121,8 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                                     icon={MessageSquare}
                                     rawData={inputRaw}
                                     viewMode={ioViewMode}
+                                    allSpans={spans}
+                                    onSelectSpan={(spanId) => navigate({ search: (prev) => ({ ...prev, span: spanId }) })}
                                 />
                                 <IOViewer
                                     title={isEmbedding ? "Embedding Output" : "Output"}
@@ -1116,6 +1130,8 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                                     rawData={outputRawJson}
                                     viewMode={ioViewMode}
                                     isEmbedding={isEmbedding}
+                                    allSpans={spans}
+                                    onSelectSpan={(spanId) => navigate({ search: (prev) => ({ ...prev, span: spanId }) })}
                                 />
                                 <CacheSummaryCard spans={spans} />
                             </div>
@@ -1550,7 +1566,7 @@ function SpanDetailView({ span }: { span: Span }) {
                         <p className="text-sm font-mono text-zinc-200 flex items-center gap-1">
                             <Zap className="h-3.5 w-3.5 text-brand-main-200" />
                             {(() => {
-                                const raw = getAttr(span, 'llm.usage.total_tokens')
+                                const raw = getAttr(span, 'llm.tokens.total')
                                 if (!raw) return "—"
                                 const count = parseTokenCount(raw)
                                 return count > 0 ? formatTokens(count) : "—"

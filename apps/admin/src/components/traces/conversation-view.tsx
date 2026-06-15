@@ -1,0 +1,188 @@
+import { useMemo } from 'react'
+import Markdown from 'react-markdown'
+import { User, Bot, Settings, Wrench } from 'lucide-react'
+import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
+
+import { ToolCallCard } from '../deployments/agents/tool-call-card'
+import {
+  parseConversation,
+  messageText,
+  type ChatMessage,
+  type ChatRole,
+  type ContentPart,
+} from '@/utils/trace-messages'
+import { getAttr } from '@/utils/traces-common'
+
+const ROLE_META: Record<
+  ChatRole,
+  { label: string; icon: typeof User; cls: string }
+> = {
+  system: { label: 'System', icon: Settings, cls: 'text-zinc-400 border-zinc-500/20 bg-zinc-500/5' },
+  developer: { label: 'Developer', icon: Settings, cls: 'text-zinc-400 border-zinc-500/20 bg-zinc-500/5' },
+  user: { label: 'User', icon: User, cls: 'text-sky-400 border-sky-500/20 bg-sky-500/5' },
+  assistant: { label: 'Assistant', icon: Bot, cls: 'text-emerald-400 border-emerald-500/20 bg-emerald-500/5' },
+  tool: { label: 'Tool', icon: Wrench, cls: 'text-amber-400 border-amber-500/20 bg-amber-500/5' },
+}
+
+function ContentParts({ parts }: { parts: ContentPart[] }) {
+  return (
+    <div className="space-y-2">
+      {parts.map((part, i) => {
+        if (part.type === 'text') {
+          return (
+            <div key={i} className="prose prose-invert prose-sm max-w-none text-sm text-zinc-200 break-words">
+              <Markdown>{part.text}</Markdown>
+            </div>
+          )
+        }
+        if (part.type === 'image') {
+          return (
+            <a key={i} href={part.url} target="_blank" rel="noopener noreferrer" className="block">
+              <img
+                src={part.url}
+                alt="message attachment"
+                loading="lazy"
+                className="max-h-64 rounded border border-brand-main-600 object-contain"
+              />
+            </a>
+          )
+        }
+        return (
+          <pre key={i} className="text-[11px] font-mono text-white/55 whitespace-pre-wrap break-all rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
+            {JSON.stringify(part.value, null, 2)}
+          </pre>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * Find the tool span matching a tool call so the card can deep-link to it.
+ * Tool spans carry observation.type=TOOL and the tool name in attributes.
+ */
+function findToolSpanId(allSpans: Span[] | undefined, toolName: string): string | undefined {
+  if (!allSpans?.length) return undefined
+  const match = allSpans.find((s) => {
+    const obs = (getAttr(s, 'observation.type') || '').toUpperCase()
+    if (obs !== 'TOOL') return false
+    const name = getAttr(s, 'tool.name') || getAttr(s, 'gen_ai.tool.name') || s.spanName || ''
+    return name === toolName || name.endsWith(toolName)
+  })
+  return match?.spanId || undefined
+}
+
+function MessageRow({
+  msg,
+  resultsByCallId,
+  allSpans,
+  onSelectSpan,
+}: {
+  msg: ChatMessage
+  resultsByCallId: Map<string, ChatMessage>
+  allSpans?: Span[]
+  onSelectSpan?: (spanId: string) => void
+}) {
+  const meta = ROLE_META[msg.role]
+  const Icon = meta.icon
+
+  return (
+    <div className={`rounded-lg border px-3 py-2 ${meta.cls.split(' ').slice(1).join(' ')}`}>
+      <div className="flex items-center gap-1.5 mb-1.5">
+        <Icon className={`h-3.5 w-3.5 ${meta.cls.split(' ')[0]}`} />
+        <span className={`text-[11px] font-medium uppercase tracking-wide ${meta.cls.split(' ')[0]}`}>
+          {msg.name ? `${meta.label} · ${msg.name}` : meta.label}
+        </span>
+        {msg.finishReason && (
+          <span className="ml-auto text-[10px] text-white/30 font-mono">{msg.finishReason}</span>
+        )}
+      </div>
+
+      {msg.content.length > 0 && <ContentParts parts={msg.content} />}
+
+      {msg.toolCalls && msg.toolCalls.length > 0 && (
+        <div className="mt-2 space-y-1.5">
+          {msg.toolCalls.map((tc, i) => {
+            const result = tc.id ? resultsByCallId.get(tc.id) : undefined
+            const spanId = findToolSpanId(allSpans, tc.name)
+            const argsStr = typeof tc.args === 'string' ? tc.args : JSON.stringify(tc.args)
+            return (
+              <div key={tc.id || i}>
+                <ToolCallCard
+                  toolCallId={tc.id}
+                  toolName={tc.name}
+                  toolArgs={argsStr}
+                  toolResult={result ? messageText(result) : undefined}
+                />
+                {spanId && onSelectSpan && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSpan(spanId)}
+                    className="mt-0.5 text-[10px] text-brand-secondary-400/70 hover:text-brand-secondary-300"
+                  >
+                    View tool span →
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Structured conversation renderer. Parses the stored request/response payload
+ * into typed messages and renders them as a chat (roles, tool calls linked to
+ * their results, multimodal images). Returns null when nothing parses so the
+ * caller can fall back to the legacy text/JSON view.
+ */
+export function ConversationView({
+  rawData,
+  allSpans,
+  onSelectSpan,
+}: {
+  rawData: unknown
+  allSpans?: Span[]
+  onSelectSpan?: (spanId: string) => void
+}) {
+  const messages = useMemo(() => parseConversation(rawData), [rawData])
+
+  // Tool-result messages are rendered inside their originating tool-call card;
+  // hide them from the top-level list to avoid duplication.
+  const resultsByCallId = useMemo(() => {
+    const map = new Map<string, ChatMessage>()
+    for (const m of messages) {
+      if (m.role === 'tool' && m.toolCallId) map.set(m.toolCallId, m)
+    }
+    return map
+  }, [messages])
+
+  if (messages.length === 0) return null
+
+  const consumed = new Set<string>()
+  for (const m of messages) {
+    if (m.role === 'assistant' && m.toolCalls) {
+      for (const tc of m.toolCalls) if (tc.id && resultsByCallId.has(tc.id)) consumed.add(tc.id)
+    }
+  }
+
+  const visible = messages.filter((m) => !(m.role === 'tool' && m.toolCallId && consumed.has(m.toolCallId)))
+
+  return (
+    <div className="space-y-2">
+      {visible.map((msg, i) => (
+        <MessageRow
+          key={i}
+          msg={msg}
+          resultsByCallId={resultsByCallId}
+          allSpans={allSpans}
+          onSelectSpan={onSelectSpan}
+        />
+      ))}
+    </div>
+  )
+}
+
+export { hasStructuredConversation } from '@/utils/trace-messages'
