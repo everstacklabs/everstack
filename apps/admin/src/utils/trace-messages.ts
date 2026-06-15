@@ -37,6 +37,14 @@ export interface ChatMessage {
   name?: string
   /** assistant final message finish reason */
   finishReason?: string
+  /**
+   * Model reasoning / extended-thinking text, when the provider returns it
+   * inline. OpenAI-compatible (DeepSeek, Qwen, etc.) put it on
+   * `message.reasoning_content` / `message.reasoning`; Anthropic emits
+   * `{type:'thinking'|'reasoning'}` content blocks. We surface it distinctly
+   * from the final answer.
+   */
+  reasoning?: string
 }
 
 function tryParse(value: unknown): unknown {
@@ -115,8 +123,8 @@ function parseContent(content: unknown): ContentPart[] {
       else parts.push({ type: 'json', value: part.content ?? part })
       continue
     }
-    if (t === 'tool_use') {
-      // Handled by the caller (assistant tool calls); skip here.
+    if (t === 'tool_use' || t === 'thinking' || t === 'reasoning' || t === 'redacted_thinking') {
+      // Handled separately (tool calls / reasoning); skip here.
       continue
     }
     // Unknown block: surface as JSON rather than dropping it.
@@ -166,6 +174,32 @@ function toolResultIdFromContent(msg: any): string | undefined {
   return undefined
 }
 
+/** Extract reasoning / extended-thinking text from a message, when inline. */
+function extractReasoning(raw: any): string | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const direct =
+    (typeof raw.reasoning_content === 'string' && raw.reasoning_content) ||
+    (typeof raw.reasoning === 'string' && raw.reasoning) ||
+    (typeof raw.thinking === 'string' && raw.thinking)
+  if (direct) return direct
+  if (Array.isArray(raw.content)) {
+    const parts: string[] = []
+    for (const block of raw.content) {
+      if (!block || typeof block !== 'object') continue
+      if (block.type === 'thinking' && typeof block.thinking === 'string') {
+        parts.push(block.thinking)
+      } else if (block.type === 'reasoning') {
+        if (typeof block.text === 'string') parts.push(block.text)
+        else if (Array.isArray(block.summary)) {
+          for (const s of block.summary) if (typeof s?.text === 'string') parts.push(s.text)
+        }
+      }
+    }
+    if (parts.length) return parts.join('\n')
+  }
+  return undefined
+}
+
 /** Parse one message-like object into a ChatMessage. */
 function parseMessage(raw: any): ChatMessage | null {
   if (raw == null) return null
@@ -189,14 +223,19 @@ function parseMessage(raw: any): ChatMessage | null {
   const toolCalls = role === 'assistant' ? parseToolCalls(raw) : undefined
   if (toolCalls) msg.toolCalls = toolCalls
 
+  if (role === 'assistant') {
+    const reasoning = extractReasoning(raw)
+    if (reasoning) msg.reasoning = reasoning
+  }
+
   if (role === 'tool') {
     msg.toolCallId = toolResultIdFromContent(raw)
     if (raw.name) msg.name = String(raw.name)
   }
   if (raw.finish_reason) msg.finishReason = String(raw.finish_reason)
 
-  // Drop genuinely empty messages (no text, no images, no tool calls).
-  if (!msg.content.length && !msg.toolCalls) return null
+  // Drop genuinely empty messages (no text, no images, no tool calls, no reasoning).
+  if (!msg.content.length && !msg.toolCalls && !msg.reasoning) return null
   return msg
 }
 

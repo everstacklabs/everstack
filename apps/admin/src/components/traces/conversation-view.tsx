@@ -1,6 +1,6 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import Markdown from 'react-markdown'
-import { User, Bot, Settings, Wrench } from 'lucide-react'
+import { User, Bot, Settings, Wrench, Brain, ChevronRight, ChevronDown } from 'lucide-react'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 
 import { ToolCallCard } from '../deployments/agents/tool-call-card'
@@ -72,6 +72,39 @@ function findToolSpanId(allSpans: Span[] | undefined, toolName: string): string 
   return match?.spanId || undefined
 }
 
+/**
+ * Collapsible reasoning / extended-thinking panel shown above an assistant's
+ * final answer. Collapsed by default so the answer stays prominent.
+ */
+function ReasoningBlock({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="mb-2 rounded-md border border-violet-500/20 bg-violet-500/5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left"
+      >
+        <Brain className="h-3.5 w-3.5 text-violet-400" />
+        <span className="text-[11px] font-medium uppercase tracking-wide text-violet-300">Reasoning</span>
+        <span className="text-[10px] text-white/30">{text.length.toLocaleString()} chars</span>
+        {open ? (
+          <ChevronDown className="ml-auto h-3 w-3 text-white/30" />
+        ) : (
+          <ChevronRight className="ml-auto h-3 w-3 text-white/30" />
+        )}
+      </button>
+      {open && (
+        <div className="border-t border-violet-500/15 px-2.5 py-2">
+          <div className="prose prose-invert prose-sm max-w-none text-[13px] text-violet-100/80 break-words">
+            <Markdown>{text}</Markdown>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function MessageRow({
   msg,
   resultsByCallId,
@@ -97,6 +130,8 @@ function MessageRow({
           <span className="ml-auto text-[10px] text-white/30 font-mono">{msg.finishReason}</span>
         )}
       </div>
+
+      {msg.reasoning && <ReasoningBlock text={msg.reasoning} />}
 
       {msg.content.length > 0 && <ContentParts parts={msg.content} />}
 
