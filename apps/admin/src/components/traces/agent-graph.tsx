@@ -17,10 +17,12 @@ import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { categoryColors, categoryIcons } from '@/utils/span-display-helpers'
 import { formatDuration } from '@/utils/trace-formatters'
+import { getAttr } from '@/utils/traces-common'
+import { analyzeTrajectory, type StepInput, type StepKind } from '@/utils/trajectory'
 
 /**
- * Agent trajectory graph (D4): renders a trace's spans as a node-link tree —
- * LLM calls, tool calls, and sub-agents as nodes, parent→child as edges — with
+ * Agent trajectory graph (D4): renders a trace's spans as a node-link tree.
+ * LLM calls, tool calls, and sub-agents as nodes, parent/child as edges, with
  * **loop detection** (a tool invoked repeatedly) highlighted. Incumbents stop at
  * a nested-span tree; a graph makes agent structure and loops legible at a glance.
  */
@@ -145,6 +147,67 @@ function layout(spans: Span[]): { nodes: Node[]; edges: Edge[]; loopCount: numbe
   return { nodes, edges, loopCount }
 }
 
+/** Map a span's display category to a trajectory step kind. */
+function stepKind(category: string, obsType: string): StepKind {
+  if (obsType === 'GENERATION' || category === 'provider') return 'generation'
+  if (obsType === 'TOOL' || category === 'function' || category === 'tool_loop') return 'tool'
+  return 'other'
+}
+
+/** Adapt spans into ordered trajectory steps for intrinsic-quality signals. */
+function spansToSteps(spans: Span[]): StepInput[] {
+  return spans.map((s) => {
+    const cfg = getSpanDisplayConfig(s)
+    const obsType = (getAttr(s, 'observation.type') || '').toUpperCase()
+    const kind = stepKind(cfg.category, obsType)
+    const name =
+      getAttr(s, 'tool.name') ||
+      getAttr(s, 'gen_ai.tool.name') ||
+      getAttr(s, 'function.name') ||
+      cfg.subtitle ||
+      cfg.title
+    const seconds = Number((s.timestamp?.seconds ?? 0n) as bigint)
+    const nanos = Number((s.timestamp?.nanos ?? 0) as number)
+    return {
+      startNs: seconds * 1_000_000_000 + nanos,
+      kind,
+      name,
+      args: getAttr(s, 'tool.arguments') || getAttr(s, 'function.arguments') || undefined,
+      isError: (s.statusCode || '').toUpperCase().includes('ERROR'),
+    }
+  })
+}
+
+function TrajectorySignals({ spans }: { spans: Span[] }) {
+  const signals = useMemo(() => analyzeTrajectory(spansToSteps(spans)).signals, [spans])
+  if (signals.stepCount === 0) return null
+
+  const stats: Array<{ label: string; value: string; warn?: boolean }> = [
+    { label: 'steps', value: String(signals.stepCount) },
+    { label: 'tool calls', value: String(signals.toolCallCount) },
+    {
+      label: 'tool diversity',
+      value: `${Math.round(signals.toolDiversity * 100)}%`,
+      warn: signals.toolCallCount > 2 && signals.toolDiversity < 0.5,
+    },
+    { label: 'redundant', value: String(signals.redundantSteps), warn: signals.redundantSteps > 0 },
+    { label: 'errors', value: String(signals.errorSteps), warn: signals.errorSteps > 0 },
+  ]
+
+  return (
+    <div className="absolute top-2 right-2 z-10 flex items-center gap-3 rounded border border-brand-main-600 bg-brand-main-900/85 px-2.5 py-1 backdrop-blur-sm">
+      {stats.map((s) => (
+        <div key={s.label} className="flex items-baseline gap-1">
+          <span className={`font-mono text-[12px] ${s.warn ? 'text-amber-300' : 'text-white'}`}>
+            {s.value}
+          </span>
+          <span className="text-[10px] uppercase tracking-wide text-white/40">{s.label}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function AgentGraph({
   spans,
   selectedSpanId,
@@ -172,9 +235,10 @@ export function AgentGraph({
       {loopCount > 0 && (
         <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-300">
           <AlertTriangle className="h-3.5 w-3.5" />
-          {loopCount} repeated tool call{loopCount === 1 ? '' : 's'} — possible loop
+          {loopCount} repeated tool call{loopCount === 1 ? '' : 's'}, possible loop
         </div>
       )}
+      <TrajectorySignals spans={spans} />
       <ReactFlow
         nodes={styledNodes}
         edges={edges}

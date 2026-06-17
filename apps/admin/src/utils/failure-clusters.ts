@@ -1,7 +1,7 @@
 /**
  * failure-clusters: group failing traces into named failure modes (D3).
  *
- * No incumbent makes "what's going wrong, grouped" first-class — they leave you
+ * No incumbent makes "what's going wrong, grouped" first-class. They leave you
  * to read traces one by one. This is the heuristic core: normalize each error
  * into a fingerprint (strip ids/numbers/paths/quoted strings, à la Sentry) and
  * group. A semantic/embedding clustering pass is a backend follow-up; this is
