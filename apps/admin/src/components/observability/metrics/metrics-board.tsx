@@ -143,7 +143,6 @@ export function MetricsBoard({
         <KpiChartCard
           title="Requests"
           info={BOARD_INFO.requests}
-          engine="lightweight"
           value={formatCompactNumber(Number(dashboard?.totalRequests ?? 0))}
           delta={compare ? deltas?.requests : undefined}
           data={requestData}
