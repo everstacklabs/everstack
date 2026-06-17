@@ -146,6 +146,7 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
 
     return (
         <div className="flex-1 min-h-0 overflow-auto p-3 space-y-3">
+            {twoRuns && <OverallVerdict significance={significance} costLatency={costLatency} />}
             <div
                 className="grid gap-3"
                 style={{ gridTemplateColumns: `repeat(${runs.length}, minmax(0, 1fr))` }}
@@ -156,6 +157,52 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
             </div>
             <ScoreMatrix runs={runs} significance={significance} />
             {costLatency && <CostLatencyMatrix cl={costLatency} />}
+        </div>
+    )
+}
+
+/**
+ * One-line headline of the comparison: how many scorers significantly improved /
+ * regressed (CI excludes zero) vs were inconclusive, plus the cost verdict. The
+ * honest summary — a candidate "wins" only if it has significant gains and no
+ * significant regressions.
+ */
+function OverallVerdict({
+    significance,
+    costLatency,
+}: {
+    significance: Record<string, PairedComparison>
+    costLatency: { cost: PairedComparison; latency: PairedComparison } | null
+}) {
+    const verdicts = Object.values(significance)
+    if (verdicts.length === 0) return null
+    const improved = verdicts.filter((s) => s.verdict === 'improvement').length
+    const regressed = verdicts.filter((s) => s.verdict === 'regression').length
+    const inconclusive = verdicts.filter((s) => s.verdict === 'inconclusive' || s.verdict === 'insufficient').length
+    const costUp = costLatency?.cost.verdict === 'improvement' || costLatency?.cost.verdict === 'regression'
+        ? costLatency.cost.meanDiff > 0
+        : null
+
+    const headline =
+        regressed > 0 ? 'Significant regression — do not ship'
+        : improved > 0 ? 'Significant improvement'
+        : 'No significant change'
+    const tone =
+        regressed > 0 ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+        : improved > 0 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+        : 'border-amber-500/25 bg-amber-500/8 text-amber-300/90'
+
+    return (
+        <div className={cn('rounded border px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs', tone)}>
+            <span className="font-medium">{headline}</span>
+            <span className="text-white/55">
+                {improved} improved · {regressed} regressed · {inconclusive} inconclusive
+            </span>
+            {costUp !== null && (
+                <span className="text-white/55">
+                    cost {costUp ? 'up' : 'down'} (significant)
+                </span>
+            )}
         </div>
     )
 }
