@@ -3,6 +3,7 @@ package traces
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -29,6 +30,34 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 		return nil, fmt.Errorf("invalid query type for MetricsDashboardHandler")
 	}
 
+	current, err := h.queryWindow(ctx, dashQuery, dashQuery.StartTime, dashQuery.EndTime)
+	if err != nil {
+		return nil, err
+	}
+
+	if !dashQuery.Compare {
+		return current, nil
+	}
+
+	window := dashQuery.EndTime.Sub(dashQuery.StartTime)
+	if window <= 0 {
+		window = time.Hour
+	}
+	previousEnd := dashQuery.StartTime
+	previousStart := previousEnd.Add(-window)
+	previous, err := h.queryWindow(ctx, dashQuery, previousStart, previousEnd)
+	if err != nil {
+		return nil, err
+	}
+
+	return MetricsDashboardCompareResult{
+		Current:  current,
+		Previous: previous,
+	}, nil
+}
+
+func (h *MetricsDashboardHandler) queryWindow(ctx context.Context, dashQuery *MetricsDashboardQuery, startTime, endTime time.Time) (MetricsDashboardResult, error) {
+
 	// tenant_id from context is mandatory. Pre-fix this handler ran
 	// `if tenantID != ""` and silently skipped the WHERE clause when
 	// the schema was missing — every tenant's metrics flowed back to
@@ -39,7 +68,7 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 	}
 
 	conditions := []string{"period >= toStartOfHour(?)", "period <= ?", "tenant_id = ?"}
-	args := []interface{}{dashQuery.StartTime, dashQuery.EndTime, tenantID}
+	args := []interface{}{startTime, endTime, tenantID}
 
 	if len(dashQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Models))
@@ -73,6 +102,7 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 	kpiSQL := fmt.Sprintf(`
 		SELECT
 			total_requests,
+			total_errors,
 			if(total_requests > 0, total_duration_ns / total_requests / 1e6, 0) as avg_latency_ms,
 			total_cost,
 			if(total_requests > 0, total_errors / total_requests, 0) as error_rate,
@@ -99,7 +129,7 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 	rows, err := h.conn.Query(ctx, kpiSQL, args...)
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to query metrics dashboard KPIs")
-		return nil, fmt.Errorf("failed to query metrics dashboard: %w", err)
+		return MetricsDashboardResult{}, fmt.Errorf("failed to query metrics dashboard: %w", err)
 	}
 	defer rows.Close()
 
@@ -108,6 +138,7 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 		var totalTokens, totalInTokens, totalOutTokens uint64
 		if err := rows.Scan(
 			&result.TotalRequests,
+			&result.TotalErrors,
 			&result.AvgLatencyMs,
 			&result.TotalCost,
 			&result.ErrorRate,
@@ -118,7 +149,7 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 			&result.AvgAgentTurnMs,
 		); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan metrics dashboard KPI row")
-			return nil, fmt.Errorf("failed to scan metrics dashboard: %w", err)
+			return MetricsDashboardResult{}, fmt.Errorf("failed to scan metrics dashboard: %w", err)
 		}
 		result.TotalTokens = int64(totalTokens)
 		result.TotalInputTokens = int64(totalInTokens)
@@ -157,7 +188,7 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 		"ResourceAttributes['tenant.id'] = ?",
 		"Duration > 0",
 	}
-	percentileArgs := []interface{}{dashQuery.StartTime, dashQuery.EndTime, tenantID}
+	percentileArgs := []interface{}{startTime, endTime, tenantID}
 	if len(dashQuery.Models) > 0 {
 		placeholders := buildPlaceholders(len(dashQuery.Models))
 		percentileConditions = append(percentileConditions, fmt.Sprintf("%s IN (%s)", modelSQL(), placeholders))
@@ -188,7 +219,15 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 			-- pattern in outcome_dashboard.go.
 			ifNotFinite(quantile(0.50)(Duration) / 1e6, 0) as p50_ms,
 			ifNotFinite(quantile(0.95)(Duration) / 1e6, 0) as p95_ms,
-			ifNotFinite(quantile(0.99)(Duration) / 1e6, 0) as p99_ms
+			ifNotFinite(quantile(0.99)(Duration) / 1e6, 0) as p99_ms,
+			ifNotFinite(quantileIf(0.50)(
+				toFloat64OrZero(SpanAttributes['llm.stream.time_to_first_token_ms']),
+				SpanAttributes['llm.stream.time_to_first_token_ms'] != ''
+			), 0) as ttft_p50_ms,
+			ifNotFinite(quantileIf(0.95)(
+				toFloat64OrZero(SpanAttributes['llm.stream.time_to_first_token_ms']),
+				SpanAttributes['llm.stream.time_to_first_token_ms'] != ''
+			), 0) as ttft_p95_ms
 		FROM otel_traces
 		WHERE %s
 	`, percentileWhere)
@@ -199,7 +238,7 @@ func (h *MetricsDashboardHandler) Handle(ctx context.Context, q query.Query) (in
 	} else {
 		defer pRows.Close()
 		if pRows.Next() {
-			if err := pRows.Scan(&result.P50LatencyMs, &result.P95LatencyMs, &result.P99LatencyMs); err != nil {
+			if err := pRows.Scan(&result.P50LatencyMs, &result.P95LatencyMs, &result.P99LatencyMs, &result.TtftP50Ms, &result.TtftP95Ms); err != nil {
 				logger.WithFields("error", err.Error()).Warn("failed to scan latency percentile row")
 			}
 		}

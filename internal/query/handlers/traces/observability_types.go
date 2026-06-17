@@ -5,6 +5,7 @@ import "time"
 // MetricsDashboardResult represents the aggregated KPIs for the dashboard
 type MetricsDashboardResult struct {
 	TotalRequests     uint64  `json:"total_requests"`
+	TotalErrors       uint64  `json:"total_errors"`
 	AvgLatencyMs      float64 `json:"avg_latency_ms"`
 	TotalCost         float64 `json:"total_cost"`
 	ErrorRate         float64 `json:"error_rate"`
@@ -20,6 +21,14 @@ type MetricsDashboardResult struct {
 	P50LatencyMs float64 `json:"p50_latency_ms"`
 	P95LatencyMs float64 `json:"p95_latency_ms"`
 	P99LatencyMs float64 `json:"p99_latency_ms"`
+	TtftP50Ms    float64 `json:"ttft_p50_ms"`
+	TtftP95Ms    float64 `json:"ttft_p95_ms"`
+}
+
+// MetricsDashboardCompareResult wraps current and previous windows for compare.
+type MetricsDashboardCompareResult struct {
+	Current  MetricsDashboardResult `json:"current"`
+	Previous MetricsDashboardResult `json:"previous"`
 }
 
 // TimeSeriesBucketResult represents a single time-series data point
@@ -33,6 +42,29 @@ type TimeSeriesBucketResult struct {
 type MetricsTimeSeriesResult struct {
 	MetricName string                   `json:"metric_name"`
 	Buckets    []TimeSeriesBucketResult `json:"buckets"`
+}
+
+// MetricsTimeSeriesCompareResult wraps current and previous windows for compare.
+type MetricsTimeSeriesCompareResult struct {
+	Current  []MetricsTimeSeriesResult `json:"current"`
+	Previous []MetricsTimeSeriesResult `json:"previous"`
+}
+
+// MetricsBreakdownRowResult represents one Top-N grouped metric row.
+type MetricsBreakdownRowResult struct {
+	Key           string  `json:"key"`
+	Value         float64 `json:"value"`
+	RequestCount  uint64  `json:"request_count"`
+	PreviousValue float64 `json:"previous_value"`
+	// Provider is the dominant provider for the row, populated only for
+	// group_by = "model". Empty for other dimensions.
+	Provider string `json:"provider"`
+}
+
+// MetricsBreakdownResult wraps ranked grouped metrics.
+type MetricsBreakdownResult struct {
+	Rows        []MetricsBreakdownRowResult `json:"rows"`
+	TotalGroups uint64                      `json:"total_groups"`
 }
 
 // SessionReadModel represents a row from the trace_sessions table
@@ -81,15 +113,15 @@ type UserListResult struct {
 
 // OutcomeDashboardResult contains aggregated outcome KPIs from auto-scoring
 type OutcomeDashboardResult struct {
-	TaskCompletionRate  float64              `json:"task_completion_rate"`
-	ToolSuccessRate     float64              `json:"tool_success_rate"`
-	PolicyComplianceRate float64             `json:"policy_compliance_rate"`
-	LoopHealthRate      float64              `json:"loop_health_rate"`
-	IterationEfficiency float64              `json:"iteration_efficiency"`
-	SandboxSuccessRate  float64              `json:"sandbox_success_rate"`
-	TotalEvaluations    uint64               `json:"total_evaluations"`
-	UniqueSessions      uint64               `json:"unique_sessions"`
-	Scores              []OutcomeScoreSummary `json:"scores"`
+	TaskCompletionRate   float64               `json:"task_completion_rate"`
+	ToolSuccessRate      float64               `json:"tool_success_rate"`
+	PolicyComplianceRate float64               `json:"policy_compliance_rate"`
+	LoopHealthRate       float64               `json:"loop_health_rate"`
+	IterationEfficiency  float64               `json:"iteration_efficiency"`
+	SandboxSuccessRate   float64               `json:"sandbox_success_rate"`
+	TotalEvaluations     uint64                `json:"total_evaluations"`
+	UniqueSessions       uint64                `json:"unique_sessions"`
+	Scores               []OutcomeScoreSummary `json:"scores"`
 }
 
 // OutcomeScoreSummary provides stats for a single score name

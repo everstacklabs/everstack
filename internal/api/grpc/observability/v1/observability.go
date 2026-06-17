@@ -39,7 +39,7 @@ func (s *Server) GetMetricsDashboard(
 		environments = filter.GetEnvironments()
 	}
 
-	dashQuery := traceshandler.NewMetricsDashboardQuery(startTime, endTime, models, providers, environments)
+	dashQuery := traceshandler.NewMetricsDashboardQuery(startTime, endTime, models, providers, environments, req.Msg.GetCompare())
 
 	result, err := sys.QueryBus.Execute(ctx, dashQuery)
 	if err != nil {
@@ -52,29 +52,19 @@ func (s *Server) GetMetricsDashboard(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
 	}
 
-	dashboard, ok := response.Data.(traceshandler.MetricsDashboardResult)
-	if !ok {
+	resp := &tracespb.GetMetricsDashboardResponse{}
+	switch dashboard := response.Data.(type) {
+	case traceshandler.MetricsDashboardResult:
+		resp.Dashboard = metricsDashboardToProto(dashboard)
+	case traceshandler.MetricsDashboardCompareResult:
+		resp.Dashboard = metricsDashboardToProto(dashboard.Current)
+		resp.Previous = metricsDashboardToProto(dashboard.Previous)
+		resp.Deltas = metricsDeltasToProto(dashboard.Current, dashboard.Previous)
+	default:
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
 	}
 
-	return connect.NewResponse(&tracespb.GetMetricsDashboardResponse{
-		Dashboard: &tracespb.MetricsDashboard{
-			TotalRequests:     int64(dashboard.TotalRequests),
-			AvgLatencyMs:      dashboard.AvgLatencyMs,
-			TotalCost:         dashboard.TotalCost,
-			ErrorRate:         dashboard.ErrorRate,
-			TotalTokens:       int64(dashboard.TotalTokens),
-			TotalInputTokens:  int64(dashboard.TotalInputTokens),
-			TotalOutputTokens: int64(dashboard.TotalOutputTokens),
-			UniqueModels:      int32(dashboard.UniqueModels),
-			UniqueProviders:   int32(dashboard.UniqueProviders),
-			TotalAgentTurns:   int64(dashboard.TotalAgentTurns),
-			AvgAgentTurnMs:    dashboard.AvgAgentTurnMs,
-			P50LatencyMs:      dashboard.P50LatencyMs,
-			P95LatencyMs:      dashboard.P95LatencyMs,
-			P99LatencyMs:      dashboard.P99LatencyMs,
-		},
-	}), nil
+	return connect.NewResponse(resp), nil
 }
 
 // ============================================================================
@@ -113,6 +103,7 @@ func (s *Server) GetMetricsTimeSeries(
 		req.Msg.GetGroupBy(),
 		granularity,
 		models, providers, environments,
+		req.Msg.GetCompare(),
 	)
 
 	result, err := sys.QueryBus.Execute(ctx, tsQuery)
@@ -126,11 +117,98 @@ func (s *Server) GetMetricsTimeSeries(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
 	}
 
-	seriesData, ok := response.Data.([]traceshandler.MetricsTimeSeriesResult)
+	resp := &tracespb.GetMetricsTimeSeriesResponse{}
+	switch seriesData := response.Data.(type) {
+	case []traceshandler.MetricsTimeSeriesResult:
+		resp.Series = metricsTimeSeriesToProto(seriesData)
+	case traceshandler.MetricsTimeSeriesCompareResult:
+		resp.Series = metricsTimeSeriesToProto(seriesData.Current)
+		resp.PreviousSeries = metricsTimeSeriesToProto(seriesData.Previous)
+	default:
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	return connect.NewResponse(resp), nil
+}
+
+// ============================================================================
+// GetMetricsBreakdown
+// ============================================================================
+
+func (s *Server) GetMetricsBreakdown(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetMetricsBreakdownRequest],
+) (*connect.Response[tracespb.GetMetricsBreakdownResponse], error) {
+	sys, err := s.getSystem(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	filter := req.Msg.GetFilter()
+	startTime, endTime := parseFilterTimes(filter)
+
+	var models, providers, environments []string
+	if filter != nil {
+		models = filter.GetModels()
+		providers = filter.GetProviders()
+		environments = filter.GetEnvironments()
+	}
+
+	metric := req.Msg.GetMetric()
+	if metric == "" {
+		metric = "requests"
+	}
+	groupBy := req.Msg.GetGroupBy()
+	if groupBy == "" {
+		groupBy = "model"
+	}
+
+	breakdownQuery := traceshandler.NewMetricsBreakdownQuery(
+		startTime,
+		endTime,
+		metric,
+		groupBy,
+		int(req.Msg.GetLimit()),
+		req.Msg.GetCompare(),
+		models,
+		providers,
+		environments,
+	)
+
+	result, err := sys.QueryBus.Execute(ctx, breakdownQuery)
+	if err != nil {
+		logger.WithError(err).Error("failed to get metrics breakdown")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+
+	breakdown, ok := response.Data.(traceshandler.MetricsBreakdownResult)
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
 	}
 
+	rows := make([]*tracespb.BreakdownRow, 0, len(breakdown.Rows))
+	for _, row := range breakdown.Rows {
+		rows = append(rows, &tracespb.BreakdownRow{
+			Key:           row.Key,
+			Value:         row.Value,
+			RequestCount:  int64(row.RequestCount),
+			PreviousValue: row.PreviousValue,
+			Provider:      row.Provider,
+		})
+	}
+
+	return connect.NewResponse(&tracespb.GetMetricsBreakdownResponse{
+		Rows:        rows,
+		TotalGroups: int64(breakdown.TotalGroups),
+	}), nil
+}
+
+func metricsTimeSeriesToProto(seriesData []traceshandler.MetricsTimeSeriesResult) []*tracespb.MetricsTimeSeries {
 	pbSeries := make([]*tracespb.MetricsTimeSeries, 0, len(seriesData))
 	for _, s := range seriesData {
 		pbBuckets := make([]*tracespb.TimeSeriesBucket, 0, len(s.Buckets))
@@ -146,10 +224,50 @@ func (s *Server) GetMetricsTimeSeries(
 			MetricName: s.MetricName,
 		})
 	}
+	return pbSeries
+}
 
-	return connect.NewResponse(&tracespb.GetMetricsTimeSeriesResponse{
-		Series: pbSeries,
-	}), nil
+func metricsDashboardToProto(dashboard traceshandler.MetricsDashboardResult) *tracespb.MetricsDashboard {
+	return &tracespb.MetricsDashboard{
+		TotalRequests:     int64(dashboard.TotalRequests),
+		AvgLatencyMs:      dashboard.AvgLatencyMs,
+		TotalCost:         dashboard.TotalCost,
+		ErrorRate:         dashboard.ErrorRate,
+		TotalTokens:       int64(dashboard.TotalTokens),
+		TotalInputTokens:  int64(dashboard.TotalInputTokens),
+		TotalOutputTokens: int64(dashboard.TotalOutputTokens),
+		UniqueModels:      int32(dashboard.UniqueModels),
+		UniqueProviders:   int32(dashboard.UniqueProviders),
+		TotalAgentTurns:   int64(dashboard.TotalAgentTurns),
+		AvgAgentTurnMs:    dashboard.AvgAgentTurnMs,
+		P50LatencyMs:      dashboard.P50LatencyMs,
+		P95LatencyMs:      dashboard.P95LatencyMs,
+		P99LatencyMs:      dashboard.P99LatencyMs,
+		TotalErrors:       int64(dashboard.TotalErrors),
+		TtftP50Ms:         dashboard.TtftP50Ms,
+		TtftP95Ms:         dashboard.TtftP95Ms,
+	}
+}
+
+func metricsDeltasToProto(current, previous traceshandler.MetricsDashboardResult) *tracespb.MetricsDeltas {
+	return &tracespb.MetricsDeltas{
+		Requests:   pct(float64(current.TotalRequests), float64(previous.TotalRequests)),
+		Errors:     pct(float64(current.TotalErrors), float64(previous.TotalErrors)),
+		ErrorRate:  pct(current.ErrorRate, previous.ErrorRate),
+		Cost:       pct(current.TotalCost, previous.TotalCost),
+		Tokens:     pct(float64(current.TotalTokens), float64(previous.TotalTokens)),
+		AvgLatency: pct(current.AvgLatencyMs, previous.AvgLatencyMs),
+		P95Latency: pct(current.P95LatencyMs, previous.P95LatencyMs),
+		TtftP50:    pct(current.TtftP50Ms, previous.TtftP50Ms),
+		TtftP95:    pct(current.TtftP95Ms, previous.TtftP95Ms),
+	}
+}
+
+func pct(current, previous float64) float64 {
+	if previous == 0 {
+		return 0
+	}
+	return (current - previous) / previous
 }
 
 // ============================================================================
@@ -417,14 +535,14 @@ func (s *Server) GetOutcomeDashboard(
 
 	return connect.NewResponse(&tracespb.GetOutcomeDashboardResponse{
 		Dashboard: &tracespb.OutcomeDashboard{
-			TaskCompletionRate:  dashboard.TaskCompletionRate,
-			ToolSuccessRate:     dashboard.ToolSuccessRate,
+			TaskCompletionRate:   dashboard.TaskCompletionRate,
+			ToolSuccessRate:      dashboard.ToolSuccessRate,
 			PolicyComplianceRate: dashboard.PolicyComplianceRate,
-			LoopHealthRate:      dashboard.LoopHealthRate,
-			IterationEfficiency: dashboard.IterationEfficiency,
-			SandboxSuccessRate:  dashboard.SandboxSuccessRate,
-			TotalEvaluations:    int64(dashboard.TotalEvaluations),
-			UniqueSessions:      int64(dashboard.UniqueSessions),
+			LoopHealthRate:       dashboard.LoopHealthRate,
+			IterationEfficiency:  dashboard.IterationEfficiency,
+			SandboxSuccessRate:   dashboard.SandboxSuccessRate,
+			TotalEvaluations:     int64(dashboard.TotalEvaluations),
+			UniqueSessions:       int64(dashboard.UniqueSessions),
 		},
 		Scores: pbScores,
 	}), nil

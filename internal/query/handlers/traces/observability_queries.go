@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/google/uuid"
 )
 
 // ============================================================================
@@ -20,9 +20,11 @@ type MetricsDashboardQuery struct {
 	Models       []string  `json:"models,omitempty"`
 	Providers    []string  `json:"providers,omitempty"`
 	Environments []string  `json:"environments,omitempty"`
+	Compare      bool      `json:"compare,omitempty"`
 }
 
-func NewMetricsDashboardQuery(startTime, endTime time.Time, models, providers, environments []string) *MetricsDashboardQuery {
+func NewMetricsDashboardQuery(startTime, endTime time.Time, models, providers, environments []string, compare ...bool) *MetricsDashboardQuery {
+	compareEnabled := len(compare) > 0 && compare[0]
 	return &MetricsDashboardQuery{
 		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
@@ -33,6 +35,7 @@ func NewMetricsDashboardQuery(startTime, endTime time.Time, models, providers, e
 		Models:       models,
 		Providers:    providers,
 		Environments: environments,
+		Compare:      compareEnabled,
 	}
 }
 
@@ -57,15 +60,17 @@ type MetricsTimeSeriesQuery struct {
 	query.BaseQuery
 	StartTime    time.Time `json:"start_time"`
 	EndTime      time.Time `json:"end_time"`
-	Metric       string    `json:"metric"`       // "request_count", "avg_latency_ms", "total_cost", "error_rate", "tokens"
-	GroupBy      string    `json:"group_by"`      // "model", "provider", ""
-	Granularity  string    `json:"granularity"`   // "minute", "hour", "day"
+	Metric       string    `json:"metric"`      // "request_count", "error_count", "avg_latency_ms", "total_cost", "error_rate", "tokens", "ttft_p50", "ttft_p95"
+	GroupBy      string    `json:"group_by"`    // "model", "provider", ""
+	Granularity  string    `json:"granularity"` // "minute", "hour", "day"
 	Models       []string  `json:"models,omitempty"`
 	Providers    []string  `json:"providers,omitempty"`
 	Environments []string  `json:"environments,omitempty"`
+	Compare      bool      `json:"compare,omitempty"`
 }
 
-func NewMetricsTimeSeriesQuery(startTime, endTime time.Time, metric, groupBy, granularity string, models, providers, environments []string) *MetricsTimeSeriesQuery {
+func NewMetricsTimeSeriesQuery(startTime, endTime time.Time, metric, groupBy, granularity string, models, providers, environments []string, compare ...bool) *MetricsTimeSeriesQuery {
+	compareEnabled := len(compare) > 0 && compare[0]
 	return &MetricsTimeSeriesQuery{
 		BaseQuery: query.BaseQuery{
 			ID:        uuid.New().String(),
@@ -79,6 +84,7 @@ func NewMetricsTimeSeriesQuery(startTime, endTime time.Time, metric, groupBy, gr
 		Models:       models,
 		Providers:    providers,
 		Environments: environments,
+		Compare:      compareEnabled,
 	}
 }
 
@@ -92,12 +98,19 @@ func (q MetricsTimeSeriesQuery) Validate() error {
 		return fmt.Errorf("start_time cannot be after end_time")
 	}
 	validMetrics := map[string]bool{
-		"request_count":  true,
-		"avg_latency_ms": true,
-		"total_cost":     true,
-		"error_rate":     true,
-		"tokens":         true,
-		"total_tokens":   true,
+		"request_count":     true,
+		"error_count":       true,
+		"avg_latency_ms":    true,
+		"total_cost":        true,
+		"error_rate":        true,
+		"tokens":            true,
+		"total_tokens":      true,
+		"input_tokens":      true,
+		"output_tokens":     true,
+		"agent_turn_count":  true,
+		"avg_agent_turn_ms": true,
+		"ttft_p50":          true,
+		"ttft_p95":          true,
 	}
 	if !validMetrics[q.Metric] {
 		return fmt.Errorf("invalid metric: %s", q.Metric)
@@ -112,6 +125,82 @@ func (q MetricsTimeSeriesQuery) Validate() error {
 	}
 	if !validGranularities[q.Granularity] {
 		return fmt.Errorf("invalid granularity: %s", q.Granularity)
+	}
+	return nil
+}
+
+// ============================================================================
+// Metrics Breakdown Query
+// ============================================================================
+
+// MetricsBreakdownQuery requests ranked grouped metrics for Top-N panels.
+type MetricsBreakdownQuery struct {
+	query.BaseQuery
+	StartTime    time.Time `json:"start_time"`
+	EndTime      time.Time `json:"end_time"`
+	Metric       string    `json:"metric"`
+	GroupBy      string    `json:"group_by"`
+	Limit        int       `json:"limit"`
+	Compare      bool      `json:"compare,omitempty"`
+	Models       []string  `json:"models,omitempty"`
+	Providers    []string  `json:"providers,omitempty"`
+	Environments []string  `json:"environments,omitempty"`
+}
+
+func NewMetricsBreakdownQuery(startTime, endTime time.Time, metric, groupBy string, limit int, compare bool, models, providers, environments []string) *MetricsBreakdownQuery {
+	if limit <= 0 {
+		limit = 5
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	return &MetricsBreakdownQuery{
+		BaseQuery: query.BaseQuery{
+			ID:        uuid.New().String(),
+			Timestamp: time.Now(),
+			Limit:     limit,
+		},
+		StartTime:    startTime,
+		EndTime:      endTime,
+		Metric:       metric,
+		GroupBy:      groupBy,
+		Limit:        limit,
+		Compare:      compare,
+		Models:       models,
+		Providers:    providers,
+		Environments: environments,
+	}
+}
+
+func (q MetricsBreakdownQuery) QueryType() string { return "GetMetricsBreakdown" }
+
+func (q MetricsBreakdownQuery) Validate() error {
+	if q.StartTime.IsZero() || q.EndTime.IsZero() {
+		return fmt.Errorf("start_time and end_time are required")
+	}
+	if q.StartTime.After(q.EndTime) {
+		return fmt.Errorf("start_time cannot be after end_time")
+	}
+	validMetrics := map[string]bool{
+		"requests": true,
+		"errors":   true,
+		"cost":     true,
+		"tokens":   true,
+	}
+	if !validMetrics[q.Metric] {
+		return fmt.Errorf("invalid breakdown metric: %s", q.Metric)
+	}
+	validGroups := map[string]bool{
+		"model":       true,
+		"provider":    true,
+		"environment": true,
+		"trace_name":  true,
+	}
+	if !validGroups[q.GroupBy] {
+		return fmt.Errorf("invalid breakdown group_by: %s", q.GroupBy)
+	}
+	if q.Limit < 0 || q.Limit > 50 {
+		return fmt.Errorf("limit must be between 0 and 50")
 	}
 	return nil
 }
@@ -293,9 +382,9 @@ type OutcomeTimeSeriesQuery struct {
 	query.BaseQuery
 	StartTime   time.Time `json:"start_time"`
 	EndTime     time.Time `json:"end_time"`
-	ScoreName   string    `json:"score_name"`   // e.g. "task_completion.finished"
-	Aggregation string    `json:"aggregation"`   // "avg", "rate_true", "rate_false", "count"
-	Granularity string    `json:"granularity"`   // "minute", "hour", "day"
+	ScoreName   string    `json:"score_name"`  // e.g. "task_completion.finished"
+	Aggregation string    `json:"aggregation"` // "avg", "rate_true", "rate_false", "count"
+	Granularity string    `json:"granularity"` // "minute", "hour", "day"
 	AgentID     string    `json:"agent_id,omitempty"`
 }
 

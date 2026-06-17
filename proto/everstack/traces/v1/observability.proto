@@ -30,6 +30,26 @@ message MetricsDashboard {
   double p50_latency_ms = 12;
   double p95_latency_ms = 13;
   double p99_latency_ms = 14;
+  int64 total_errors = 15;
+  // Streaming TTFT percentiles in ms, computed from root/provider spans that
+  // carry llm.stream.time_to_first_token_ms. Zero when no streaming traffic
+  // matched the window.
+  double ttft_p50_ms = 16;
+  double ttft_p95_ms = 17;
+}
+
+// MetricsDeltas contains previous-period percentage deltas. Values are
+// (current - previous) / previous, or 0 when the previous value is 0.
+message MetricsDeltas {
+  double requests = 1;
+  double errors = 2;
+  double error_rate = 3;
+  double cost = 4;
+  double tokens = 5;
+  double avg_latency = 6;
+  double p95_latency = 7;
+  double ttft_p50 = 8;
+  double ttft_p95 = 9;
 }
 
 // MetricsFilter defines time range and dimension filters for metrics queries
@@ -104,23 +124,63 @@ message TraceUser {
 
 message GetMetricsDashboardRequest {
   MetricsFilter filter = 1;
+  bool compare = 2;
 }
 
 message GetMetricsDashboardResponse {
   MetricsDashboard dashboard = 1;
+  MetricsDashboard previous = 2;
+  MetricsDeltas deltas = 3;
 }
 
 // --- Metrics Time Series ---
 
 message GetMetricsTimeSeriesRequest {
   MetricsFilter filter = 1;
-  string metric = 2; // "request_count", "avg_latency_ms", "total_cost", "error_rate", "tokens"
+  // Supported values: "request_count", "error_count", "avg_latency_ms",
+  // "total_cost", "error_rate", "total_tokens", "tokens", "input_tokens",
+  // "output_tokens", "agent_turn_count", "avg_agent_turn_ms", "ttft_p50",
+  // "ttft_p95".
+  string metric = 2;
   string group_by = 3; // "model", "provider", "" (no grouping)
-  string granularity = 4; // "hour", "day", "minute"
+  string granularity = 4; // "hour", "6hour", "day"; minute falls back to hourly
+  bool compare = 5;
 }
 
 message GetMetricsTimeSeriesResponse {
   repeated MetricsTimeSeries series = 1;
+  // Previous-period data. Buckets keep their original timestamps; clients may
+  // shift them for visual overlay while retaining true times in tooltips.
+  repeated MetricsTimeSeries previous_series = 2;
+}
+
+// --- Metrics Breakdown ---
+
+message GetMetricsBreakdownRequest {
+  MetricsFilter filter = 1;
+  string metric = 2;   // "requests" | "errors" | "cost" | "tokens"
+  // "model" | "provider" | "environment" | "trace_name".
+  // Future extension point: "prompt_name". For "trace_name", model/provider
+  // filters are ignored in v1 because root spans do not always carry those
+  // dimensions; use trace search for deeper slicing.
+  string group_by = 3;
+  int32 limit = 4;     // default 5, max 50
+  bool compare = 5;    // populate previous_value from preceding window
+}
+
+message BreakdownRow {
+  string key = 1;
+  double value = 2;
+  int64 request_count = 3;
+  double previous_value = 4;
+  // Dominant provider for the row, set only for group_by = "model" (the
+  // provider that served the most requests for this model). Empty otherwise.
+  string provider = 5;
+}
+
+message GetMetricsBreakdownResponse {
+  repeated BreakdownRow rows = 1;
+  int64 total_groups = 2;
 }
 
 // --- Sessions ---
