@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
@@ -6,8 +7,9 @@ import { cn } from '@everstack/utils/functions/cn'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
-import { useCompareEvalRuns } from '@/hooks/evaluations/use-evals'
+import { useCompareEvalRuns, useEvalRunItems } from '@/hooks/evaluations/use-evals'
 import type { EvalRun } from '@/server/evals'
+import { comparePaired, pairItemsByScorer, type PairedComparison } from '@/utils/eval-stats'
 
 const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
 
@@ -101,6 +103,21 @@ function EmptyState() {
 
 function ComparePanels({ runIds }: { runIds: string[] }) {
     const { data, isLoading } = useCompareEvalRuns(runIds)
+    const runs = data?.evalRuns ?? []
+    const twoRuns = runs.length === 2
+
+    // Statistical significance (D1): fetch per-item scores for the two compared
+    // runs, pair by dataset item, and bootstrap a 95% CI on each scorer's mean
+    // delta so we never call a regression on noise. 2-run comparisons only.
+    const itemsA = useEvalRunItems(runs[0]?.id ?? '', twoRuns, 1000)
+    const itemsB = useEvalRunItems(runs[1]?.id ?? '', twoRuns, 1000)
+    const significance = useMemo<Record<string, PairedComparison>>(() => {
+        if (!twoRuns || !itemsA.data || !itemsB.data) return {}
+        const paired = pairItemsByScorer(itemsA.data, itemsB.data)
+        const out: Record<string, PairedComparison> = {}
+        for (const [name, p] of Object.entries(paired)) out[name] = comparePaired(p.a, p.b)
+        return out
+    }, [twoRuns, itemsA.data, itemsB.data])
 
     if (isLoading) {
         return (
@@ -110,7 +127,6 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
         )
     }
 
-    const runs = data?.evalRuns ?? []
     if (runs.length < 2) {
         return (
             <div className="flex-1 flex items-center justify-center text-white/40 text-xs">
@@ -129,7 +145,7 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
                     <RunCard key={run.id} run={run} accent={ACCENTS[i % ACCENTS.length]} />
                 ))}
             </div>
-            <ScoreMatrix runs={runs} />
+            <ScoreMatrix runs={runs} significance={significance} />
         </div>
     )
 }
@@ -180,7 +196,7 @@ function Row({ k, v }: { k: string; v: string }) {
     )
 }
 
-function ScoreMatrix({ runs }: { runs: EvalRun[] }) {
+function ScoreMatrix({ runs, significance }: { runs: EvalRun[]; significance: Record<string, PairedComparison> }) {
     const maps = runs.map(runScoreMap)
     const scorerNames = Array.from(new Set(maps.flatMap((m) => Object.keys(m)))).sort()
 
@@ -219,7 +235,7 @@ function ScoreMatrix({ runs }: { runs: EvalRun[] }) {
                                 </th>
                             ))}
                             {runs.length === 2 && (
-                                <th className="text-right font-normal py-1.5 pl-3">Δ</th>
+                                <th className="text-right font-normal py-1.5 pl-3">Δ (95% CI)</th>
                             )}
                         </tr>
                     </thead>
@@ -251,8 +267,12 @@ function ScoreMatrix({ runs }: { runs: EvalRun[] }) {
                                         </td>
                                     ))}
                                     {runs.length === 2 && (
-                                        <td className="py-1.5 pl-3 text-right font-mono">
-                                            <DeltaCell delta={delta} />
+                                        <td className="py-1.5 pl-3 text-right font-mono align-top">
+                                            {significance[name] ? (
+                                                <SignificanceCell s={significance[name]} />
+                                            ) : (
+                                                <DeltaCell delta={delta} />
+                                            )}
                                         </td>
                                     )}
                                 </tr>
@@ -262,6 +282,39 @@ function ScoreMatrix({ runs }: { runs: EvalRun[] }) {
                 </table>
             </CardContent>
         </Card>
+    )
+}
+
+const VERDICT_STYLE: Record<PairedComparison['verdict'], { cls: string; label: string }> = {
+    improvement: { cls: 'text-emerald-400', label: 'improvement' },
+    regression: { cls: 'text-rose-400', label: 'regression' },
+    inconclusive: { cls: 'text-amber-400/80', label: 'not significant' },
+    insufficient: { cls: 'text-white/30', label: 'n too low' },
+}
+
+/**
+ * Honest delta: the mean score change with a 95% bootstrap CI and a verdict that
+ * only says improvement/regression when the CI excludes zero — unlike every
+ * competitor, which colours any raw delta green/red and lets teams ship on noise.
+ */
+function SignificanceCell({ s }: { s: PairedComparison }) {
+    const style = VERDICT_STYLE[s.verdict]
+    const sign = s.meanDiff > 0 ? '+' : s.meanDiff < 0 ? '−' : ''
+    return (
+        <div className="inline-flex flex-col items-end leading-tight gap-0.5">
+            <span className={cn('font-mono', style.cls)}>
+                {sign}
+                {Math.abs(s.meanDiff).toFixed(3)}
+            </span>
+            {s.verdict !== 'insufficient' && (
+                <span className="text-[10px] text-white/40 font-mono">
+                    [{s.ciLow.toFixed(2)}, {s.ciHigh.toFixed(2)}]
+                </span>
+            )}
+            <span className={cn('text-[10px]', style.cls)}>
+                {style.label} · n={s.n}
+            </span>
+        </div>
     )
 }
 
