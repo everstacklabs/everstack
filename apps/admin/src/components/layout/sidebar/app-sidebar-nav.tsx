@@ -298,6 +298,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         href: '/observability/traces',
                         icon: 'lucide:list-tree',
                     },
+                    {
+                        name: 'Failures',
+                        href: '/observability/failures',
+                        icon: 'lucide:triangle-alert',
+                    },
                 ],
             },
             {
