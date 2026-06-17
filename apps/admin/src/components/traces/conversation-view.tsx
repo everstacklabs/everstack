@@ -13,15 +13,17 @@ import {
 } from '@/utils/trace-messages'
 import { getAttr } from '@/utils/traces-common'
 
+// Each role is distinguished by a coloured left accent + label only (no card
+// fill/border) since the conversation already sits inside the IOViewer card.
 const ROLE_META: Record<
   ChatRole,
-  { label: string; icon: typeof User; cls: string }
+  { label: string; icon: typeof User; text: string; accent: string }
 > = {
-  system: { label: 'System', icon: Settings, cls: 'text-zinc-400 border-zinc-500/20 bg-zinc-500/5' },
-  developer: { label: 'Developer', icon: Settings, cls: 'text-zinc-400 border-zinc-500/20 bg-zinc-500/5' },
-  user: { label: 'User', icon: User, cls: 'text-sky-400 border-sky-500/20 bg-sky-500/5' },
-  assistant: { label: 'Assistant', icon: Bot, cls: 'text-emerald-400 border-emerald-500/20 bg-emerald-500/5' },
-  tool: { label: 'Tool', icon: Wrench, cls: 'text-amber-400 border-amber-500/20 bg-amber-500/5' },
+  system: { label: 'System', icon: Settings, text: 'text-slate-300', accent: 'border-slate-500/40' },
+  developer: { label: 'Developer', icon: Settings, text: 'text-slate-300', accent: 'border-slate-500/40' },
+  user: { label: 'User', icon: User, text: 'text-brand-secondary-300', accent: 'border-brand-secondary-500/50' },
+  assistant: { label: 'Assistant', icon: Bot, text: 'text-teal-300', accent: 'border-teal-500/40' },
+  tool: { label: 'Tool', icon: Wrench, text: 'text-amber-300', accent: 'border-amber-500/45' },
 }
 
 function ContentParts({ parts }: { parts: ContentPart[] }) {
@@ -79,7 +81,7 @@ function findToolSpanId(allSpans: Span[] | undefined, toolName: string): string 
 function ReasoningBlock({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="mb-2 rounded-md border border-violet-500/20 bg-violet-500/5">
+    <div className="mb-2 rounded border border-violet-500/20 bg-violet-500/5">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -120,10 +122,10 @@ function MessageRow({
   const Icon = meta.icon
 
   return (
-    <div className={`rounded-lg border px-3 py-2 ${meta.cls.split(' ').slice(1).join(' ')}`}>
-      <div className="flex items-center gap-1.5 mb-1.5">
-        <Icon className={`h-3.5 w-3.5 ${meta.cls.split(' ')[0]}`} />
-        <span className={`text-[11px] font-medium uppercase tracking-wide ${meta.cls.split(' ')[0]}`}>
+    <div>
+      <div className="flex items-center gap-1.5 mb-1">
+        <Icon className={`h-3.5 w-3.5 ${meta.text}`} />
+        <span className={`text-[11px] font-medium uppercase tracking-wide ${meta.text}`}>
           {msg.name ? `${meta.label} · ${msg.name}` : meta.label}
         </span>
         {msg.finishReason && (
@@ -206,7 +208,7 @@ export function ConversationView({
   const visible = messages.filter((m) => !(m.role === 'tool' && m.toolCallId && consumed.has(m.toolCallId)))
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       {visible.map((msg, i) => (
         <MessageRow
           key={i}
