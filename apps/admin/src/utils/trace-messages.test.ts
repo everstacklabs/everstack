@@ -103,4 +103,12 @@ describe('parseConversation', () => {
     const tool = msgs.find((m) => m.role === 'tool')!
     expect(tool.toolCallId).toBe('c1')
   })
+
+  it('parses OpenAI input_audio into an audio part (data URI + format)', () => {
+    const raw = JSON.stringify([
+      { role: 'user', content: [{ type: 'input_audio', input_audio: { data: 'AAAA', format: 'wav' } }] },
+    ])
+    const msgs = parseConversation(raw)
+    expect(msgs[0].content[0]).toEqual({ type: 'audio', url: 'data:audio/wav;base64,AAAA', format: 'wav' })
+  })
 })

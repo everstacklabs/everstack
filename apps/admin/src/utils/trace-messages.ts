@@ -20,6 +20,7 @@
 export type ContentPart =
   | { type: 'text'; text: string }
   | { type: 'image'; url: string; detail?: string }
+  | { type: 'audio'; url: string; format?: string }
   | { type: 'json'; value: unknown }
 
 export type ToolCall = { id: string; name: string; args: unknown }
@@ -116,6 +117,20 @@ function parseContent(content: unknown): ContentPart[] {
     if (t === 'image' || t === 'image_url' || part.image_url || part.source) {
       const url = imageUrlFromPart(part)
       if (url) parts.push({ type: 'image', url, detail: part.image_url?.detail })
+      continue
+    }
+    if (t === 'input_audio' || t === 'audio' || part.input_audio || part.audio) {
+      // OpenAI: {type:'input_audio', input_audio:{data, format}} / output audio;
+      // also accept a url or a bare data URI.
+      const au = part.input_audio ?? part.audio ?? part
+      let url: string | undefined
+      if (typeof au === 'string') url = au
+      else if (typeof au?.url === 'string') url = au.url
+      else if (typeof au?.data === 'string')
+        url = au.data.startsWith('data:') ? au.data : `data:audio/${au.format || 'mp3'};base64,${au.data}`
+      if (url) parts.push({ type: 'audio', url, format: au?.format })
+      // A transcript may accompany the audio — surface it as text too.
+      if (typeof au?.transcript === 'string' && au.transcript) parts.push({ type: 'text', text: au.transcript })
       continue
     }
     if (t === 'tool_result' || t === 'tool_call_response') {

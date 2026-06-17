@@ -49,6 +49,9 @@ function ContentParts({ parts }: { parts: ContentPart[] }) {
             </a>
           )
         }
+        if (part.type === 'audio') {
+          return <audio key={i} controls src={part.url} className="w-full max-w-sm" />
+        }
         return (
           <pre key={i} className="text-[11px] font-mono text-white/55 whitespace-pre-wrap break-all rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
             {JSON.stringify(part.value, null, 2)}
