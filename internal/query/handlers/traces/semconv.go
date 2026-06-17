@@ -49,11 +49,17 @@ var (
 	}
 	inputAttrs = []string{
 		"trace.input",
-		"input.value",
+		"llm.request.messages",   // Everstack-native full message array
+		"gen_ai.input.messages",  // OTel GenAI semconv (structured messages)
+		"gen_ai.prompt",          // OTel GenAI (legacy/string prompt)
+		"input.value",            // OpenInference
 	}
 	outputAttrs = []string{
 		"trace.output",
-		"output.value",
+		"llm.response.choices",   // Everstack-native response choices
+		"gen_ai.output.messages", // OTel GenAI semconv
+		"gen_ai.completion",      // OTel GenAI (legacy/string completion)
+		"output.value",           // OpenInference
 	}
 	costAttrs = []string{
 		"llm.cost.total",

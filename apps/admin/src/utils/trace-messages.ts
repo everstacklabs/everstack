@@ -107,8 +107,10 @@ function parseContent(content: unknown): ContentPart[] {
     const part: any = raw
     const t = part.type
 
-    if (t === 'text' || part.text) {
-      if (typeof part.text === 'string' && part.text) parts.push({ type: 'text', text: part.text })
+    if (t === 'text' || part.text || (t == null && typeof part.content === 'string')) {
+      // OpenAI: {type:'text', text}; OTel gen_ai: {type:'text', content}.
+      const text = typeof part.text === 'string' ? part.text : typeof part.content === 'string' ? part.content : ''
+      if (text) parts.push({ type: 'text', text })
       continue
     }
     if (t === 'image' || t === 'image_url' || part.image_url || part.source) {
@@ -116,14 +118,15 @@ function parseContent(content: unknown): ContentPart[] {
       if (url) parts.push({ type: 'image', url, detail: part.image_url?.detail })
       continue
     }
-    if (t === 'tool_result') {
-      // Anthropic tool_result block carried inside a user message's content.
-      const inner = parseContent(part.content)
+    if (t === 'tool_result' || t === 'tool_call_response') {
+      // Anthropic tool_result / OTel gen_ai tool_call_response carried in content.
+      const payload = part.content ?? part.response
+      const inner = parseContent(payload)
       if (inner.length) parts.push(...inner)
-      else parts.push({ type: 'json', value: part.content ?? part })
+      else if (payload !== undefined) parts.push({ type: 'json', value: payload })
       continue
     }
-    if (t === 'tool_use' || t === 'thinking' || t === 'reasoning' || t === 'redacted_thinking') {
+    if (t === 'tool_use' || t === 'tool_call' || t === 'thinking' || t === 'reasoning' || t === 'redacted_thinking') {
       // Handled separately (tool calls / reasoning); skip here.
       continue
     }
@@ -160,6 +163,18 @@ function parseToolCalls(msg: any): ToolCall[] | undefined {
       }
     }
   }
+  // OTel gen_ai: tool_call parts inside `parts`.
+  if (Array.isArray(msg.parts)) {
+    for (const p of msg.parts) {
+      if (p && typeof p === 'object' && p.type === 'tool_call') {
+        calls.push({
+          id: String(p.id ?? ''),
+          name: String(p.name ?? 'tool'),
+          args: tryParse(p.arguments ?? p.input ?? {}),
+        })
+      }
+    }
+  }
   return calls.length ? calls : undefined
 }
 
@@ -170,6 +185,10 @@ function toolResultIdFromContent(msg: any): string | undefined {
       (b: any) => b && typeof b === 'object' && b.type === 'tool_result',
     )
     if (block?.tool_use_id) return String(block.tool_use_id)
+  }
+  if (Array.isArray(msg.parts)) {
+    const p = msg.parts.find((x: any) => x && typeof x === 'object' && x.type === 'tool_call_response')
+    if (p?.id) return String(p.id)
   }
   return undefined
 }
@@ -217,7 +236,8 @@ function parseMessage(raw: any): ChatMessage | null {
   if (typeof raw !== 'object') return null
 
   const role = normalizeRole(raw.role)
-  const content = parseContent(raw.content)
+  // OpenAI/Anthropic use `content`; OTel gen_ai messages carry `parts`.
+  const content = parseContent(raw.content !== undefined ? raw.content : raw.parts)
   const msg: ChatMessage = { role, content }
 
   const toolCalls = role === 'assistant' ? parseToolCalls(raw) : undefined

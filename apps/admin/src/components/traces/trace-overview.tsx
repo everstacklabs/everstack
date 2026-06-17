@@ -1275,7 +1275,9 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
   // roles + tool calls) so the conversation view can render it structurally.
   const inputRaw =
     getAttr(primarySpan, 'llm.request.messages') ||
+    getAttr(primarySpan, 'gen_ai.input.messages') ||
     getAttr(spans[0], 'trace.input') ||
+    getAttr(spans[0], 'gen_ai.input.messages') ||
     getAttr(spans[0], 'input')
 
   // For embeddings, try to get the embedding output format first
@@ -1288,6 +1290,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
   const outputRawJson =
     embeddingOutput ||
     getAttr(primarySpan, 'llm.response.choices') ||
+    getAttr(primarySpan, 'gen_ai.output.messages') ||
     getAttr(primarySpan, 'trace.output') ||
     getAttr(primarySpan, 'output')
 

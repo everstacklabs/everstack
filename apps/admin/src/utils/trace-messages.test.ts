@@ -89,4 +89,18 @@ describe('parseConversation', () => {
     expect(msgs).toHaveLength(1)
     expect(msgs[0].role).toBe('user')
   })
+
+  it('parses OTel gen_ai `parts` messages (text + tool_call + tool_call_response)', () => {
+    const raw = JSON.stringify([
+      { role: 'user', parts: [{ type: 'text', content: 'Weather in Paris?' }] },
+      { role: 'assistant', parts: [{ type: 'tool_call', id: 'c1', name: 'get_weather', arguments: { city: 'Paris' } }] },
+      { role: 'tool', parts: [{ type: 'tool_call_response', id: 'c1', response: '{"temp":18}' }] },
+    ])
+    const msgs = parseConversation(raw)
+    expect(msgs[0].content[0]).toEqual({ type: 'text', text: 'Weather in Paris?' })
+    const assistant = msgs.find((m) => m.role === 'assistant')!
+    expect(assistant.toolCalls?.[0]).toMatchObject({ id: 'c1', name: 'get_weather', args: { city: 'Paris' } })
+    const tool = msgs.find((m) => m.role === 'tool')!
+    expect(tool.toolCallId).toBe('c1')
+  })
 })
