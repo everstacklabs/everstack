@@ -150,6 +150,36 @@ export function itemScoreMap(scores: unknown): Record<string, number> {
 }
 
 /**
+ * Pair a single numeric metric (e.g. cost, latency) across two runs' items,
+ * aligned by dataset_item_id. Used for cost-aware eval: bootstrap a CI on the
+ * per-item cost/latency delta, not just compare run totals.
+ */
+export function pairItemsByMetric(
+  baseline: Array<{ datasetItemId?: string }>,
+  candidate: Array<{ datasetItemId?: string }>,
+  pick: (item: any) => number | undefined, // eslint-disable-line @typescript-eslint/no-explicit-any
+): { a: number[]; b: number[] } {
+  const baseByItem = new Map<string, number>()
+  for (const it of baseline) {
+    if (!it.datasetItemId) continue
+    const v = pick(it)
+    if (v !== undefined && Number.isFinite(v)) baseByItem.set(it.datasetItemId, v)
+  }
+  const a: number[] = []
+  const b: number[] = []
+  for (const it of candidate) {
+    if (!it.datasetItemId) continue
+    const bv = pick(it)
+    if (bv === undefined || !Number.isFinite(bv)) continue
+    const av = baseByItem.get(it.datasetItemId)
+    if (av === undefined) continue
+    a.push(av)
+    b.push(bv)
+  }
+  return { a, b }
+}
+
+/**
  * Build paired numeric arrays per scorer from two runs' items, aligned by
  * dataset_item_id. Returns `{ scorerName: { a: number[], b: number[] } }`.
  */

@@ -9,7 +9,7 @@ import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useCompareEvalRuns, useEvalRunItems } from '@/hooks/evaluations/use-evals'
 import type { EvalRun } from '@/server/evals'
-import { comparePaired, pairItemsByScorer, type PairedComparison } from '@/utils/eval-stats'
+import { comparePaired, pairItemsByScorer, pairItemsByMetric, type PairedComparison } from '@/utils/eval-stats'
 
 const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
 
@@ -119,6 +119,15 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
         return out
     }, [twoRuns, itemsA.data, itemsB.data])
 
+    // Cost-aware eval (D5): bootstrap a CI on the per-item cost/latency delta so
+    // a quality win that quietly doubled cost is visible — lower is better here.
+    const costLatency = useMemo(() => {
+        if (!twoRuns || !itemsA.data || !itemsB.data) return null
+        const cost = pairItemsByMetric(itemsA.data, itemsB.data, (i) => i.cost)
+        const lat = pairItemsByMetric(itemsA.data, itemsB.data, (i) => Number(i.latencyMs))
+        return { cost: comparePaired(cost.a, cost.b), latency: comparePaired(lat.a, lat.b) }
+    }, [twoRuns, itemsA.data, itemsB.data])
+
     if (isLoading) {
         return (
             <div className="flex-1 flex items-center justify-center text-white/40 text-xs">
@@ -146,6 +155,7 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
                 ))}
             </div>
             <ScoreMatrix runs={runs} significance={significance} />
+            {costLatency && <CostLatencyMatrix cl={costLatency} />}
         </div>
     )
 }
@@ -313,6 +323,73 @@ function SignificanceCell({ s }: { s: PairedComparison }) {
             )}
             <span className={cn('text-[10px]', style.cls)}>
                 {style.label} · n={s.n}
+            </span>
+        </div>
+    )
+}
+
+function CostLatencyMatrix({ cl }: { cl: { cost: PairedComparison; latency: PairedComparison } }) {
+    const rows: { label: string; s: PairedComparison; fmt: (n: number) => string }[] = [
+        { label: 'Cost / item', s: cl.cost, fmt: (n) => `$${n.toFixed(5)}` },
+        { label: 'Latency / item', s: cl.latency, fmt: (n) => `${Math.round(n)} ms` },
+    ]
+    return (
+        <Card className="border-brand-main-500 bg-brand-main-900/40">
+            <CardHeader className="!pb-1.5">
+                <CardTitle className="text-white text-sm flex items-center gap-2">
+                    <GitCompare className="h-3.5 w-3.5 text-brand-secondary-400" />
+                    Cost & latency
+                    <span className="text-[10px] text-white/30 font-normal">(lower is better · 95% CI)</span>
+                </CardTitle>
+            </CardHeader>
+            <CardContent className="!pt-0 overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                    <thead>
+                        <tr className="text-white/40 border-b border-brand-main-700/60">
+                            <th className="text-left font-normal py-1.5 pr-3">Metric</th>
+                            <th className="text-right font-normal py-1.5 px-3">Baseline</th>
+                            <th className="text-right font-normal py-1.5 px-3">Candidate</th>
+                            <th className="text-right font-normal py-1.5 pl-3">Δ (95% CI)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.map((row) => (
+                            <tr key={row.label} className="border-b border-brand-main-700/30 last:border-0">
+                                <td className="py-1.5 pr-3 text-white/70">{row.label}</td>
+                                <td className="py-1.5 px-3 text-right font-mono text-white/80">{row.fmt(row.s.meanA)}</td>
+                                <td className="py-1.5 px-3 text-right font-mono text-white/80">{row.fmt(row.s.meanB)}</td>
+                                <td className="py-1.5 pl-3 text-right font-mono align-top">
+                                    <MetricDeltaCell s={row.s} fmt={row.fmt} />
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </CardContent>
+        </Card>
+    )
+}
+
+/** Lower-is-better delta (cost/latency): CI<0 = cheaper/faster, CI>0 = worse. */
+function MetricDeltaCell({ s, fmt }: { s: PairedComparison; fmt: (n: number) => string }) {
+    if (s.verdict === 'insufficient') return <span className="text-white/30">n too low</span>
+    const significant = s.verdict === 'improvement' || s.verdict === 'regression'
+    const good = significant && s.meanDiff < 0
+    const bad = significant && s.meanDiff > 0
+    const cls = good ? 'text-emerald-400' : bad ? 'text-rose-400' : 'text-amber-400/80'
+    const sign = s.meanDiff > 0 ? '+' : s.meanDiff < 0 ? '−' : ''
+    const label = !significant ? 'no significant change' : good ? 'cheaper/faster' : 'more expensive/slower'
+    return (
+        <div className="inline-flex flex-col items-end leading-tight gap-0.5">
+            <span className={cn('font-mono', cls)}>
+                {sign}
+                {fmt(Math.abs(s.meanDiff))}
+            </span>
+            <span className="text-[10px] text-white/40 font-mono">
+                [{fmt(s.ciLow)}, {fmt(s.ciHigh)}]
+            </span>
+            <span className={cn('text-[10px]', cls)}>
+                {label} · n={s.n}
             </span>
         </div>
     )
