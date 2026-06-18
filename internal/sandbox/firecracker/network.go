@@ -503,6 +503,20 @@ func configureIptables(cfg *NetworkConfig) error {
 		return fmt.Errorf("dns gate tcp: %w", err)
 	}
 
+	// SSRF / metadata hardening. The DNS proxy gates only NAME resolution; the
+	// general ACCEPT below would otherwise permit direct-IP egress, letting
+	// caller-supplied code reach the cloud metadata service (169.254.169.254 ->
+	// node IAM credentials) or anything else on the link-local range by IP, with
+	// no DNS lookup to intercept. No legitimate sandbox workload needs link-local
+	// egress (the guest has a static 10.0.x.2 address, never APIPA), so drop the
+	// whole 169.254.0.0/16 range outright. Applied in both allow and whitelist
+	// modes (deny has no egress). NOTE: blocking internal RFC1918 ranges is a
+	// larger follow-up — it must allow-list the legitimate internal endpoints
+	// (the model proxy, cluster DNS path) first, or it breaks them.
+	if err := runIptables("-A", chain, "-i", cfg.TapDevice, "-d", "169.254.0.0/16", "-j", "DROP"); err != nil {
+		return fmt.Errorf("metadata/link-local block: %w", err)
+	}
+
 	// Whitelist mode: enforcement happens at the DNS layer (proxy returns
 	// NXDOMAIN for non-matching names). Allow mode: same code path,
 	// empty allowlist means everything resolves. Once a name resolves to
@@ -605,6 +619,7 @@ func verifyIptables(cfg *NetworkConfig) error {
 		{name: "conntrack accept", chain: chain, fragments: []string{"-m conntrack", "RELATED,ESTABLISHED", "-j ACCEPT"}},
 		{name: "dns gate udp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "udp", "--dport 53", "-j DROP"}},
 		{name: "dns gate tcp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "tcp", "--dport 53", "-j DROP"}},
+		{name: "metadata block", chain: chain, fragments: []string{"-i " + tap, "-d 169.254.0.0/16", "-j DROP"}},
 		{name: "general accept", chain: chain, fragments: []string{"-i " + tap, "-j ACCEPT"}},
 		{name: "input accept udp", chain: "INPUT", fragments: []string{"-i " + tap, "-d " + host, "udp", "--dport 53", "-j ACCEPT"}},
 		{name: "input accept tcp", chain: "INPUT", fragments: []string{"-i " + tap, "-d " + host, "tcp", "--dport 53", "-j ACCEPT"}},
