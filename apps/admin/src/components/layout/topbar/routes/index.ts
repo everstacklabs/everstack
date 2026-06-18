@@ -1,7 +1,7 @@
 import { type RouteActions } from '../types'
 import { VaultApiKeysActions, VaultLlmProvidersActions } from './vault'
 import { StorageActions } from './storage'
-import { ObservabilityLogsActions, ObservabilityTracesActions, ObservabilityMetricsActions, ObservabilityOutcomesActions, ObservabilitySessionsActions, ObservabilityUsersActions, ObservabilityAlertsActions } from './observability'
+import { ObservabilityLogsActions, ObservabilityTracesActions, ObservabilityIssuesActions, ObservabilityMetricsActions, ObservabilityOutcomesActions, ObservabilitySessionsActions, ObservabilityUsersActions, ObservabilityAlertsActions } from './observability'
 import { EvaluationsDatasetsActions, EvaluationsDatasetsDetailActions, EvaluationsRunsActions, EvaluationsRunsDetailActions, EvaluationsRunsCompareActions, EvaluationsScoreConfigsActions, EvaluationsAnnotationQueuesActions, EvaluationsAnnotationQueuesDetailActions, EvaluationsPlaygroundActions, EvaluationsPromptsLibraryActions, EvaluationsPromptsLibraryDetailActions, EvaluationsPromptsCompareActions } from './evaluations'
 import { LicenseStatusAndUsageActions } from './license'
 import { AccountProfileActions } from './account'
@@ -15,6 +15,7 @@ export const routeActions: RouteActions = {
     '/observability': {
         "/logs": ObservabilityLogsActions,
         "/traces": ObservabilityTracesActions,
+        "/issues": ObservabilityIssuesActions,
         "/metrics": ObservabilityMetricsActions,
         "/outcomes": ObservabilityOutcomesActions,
         "/alerts": ObservabilityAlertsActions,

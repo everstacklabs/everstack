@@ -299,9 +299,9 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         icon: 'lucide:list-tree',
                     },
                     {
-                        name: 'Failures',
-                        href: '/observability/failures',
-                        icon: 'lucide:triangle-alert',
+                        name: 'Issues',
+                        href: '/observability/issues',
+                        icon: 'lucide:bug',
                     },
                 ],
             },

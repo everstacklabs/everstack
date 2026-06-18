@@ -43,6 +43,7 @@ import (
 	everstackv1 "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
 	functions "github.com/everstacklabs/everstack/internal/api/grpc/functions/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
+	issuessvc "github.com/everstacklabs/everstack/internal/api/grpc/issues/v1"
 	logs "github.com/everstacklabs/everstack/internal/api/grpc/logs/v1"
 	mcpsvc "github.com/everstacklabs/everstack/internal/api/grpc/mcp/v1"
 	memorysvc "github.com/everstacklabs/everstack/internal/api/grpc/memory/v1"
@@ -79,6 +80,7 @@ import (
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/interop"
+	issuepkg "github.com/everstacklabs/everstack/internal/issues"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
@@ -2507,6 +2509,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			regNotifier := evalrunner.NewAlertRegressionNotifier(alertStore, alertNotifier)
 			evalRunner.SetRegressionNotifier(regNotifier)
 			logger.Info("alerts: eval regression notifier wired")
+		}
+
+		// ─── Issues (error tracking) ─────────────────────────────────
+		// Derives issue groups from error spans in the trace store; triage
+		// state lives in Postgres (agentsDB). Needs the eval ClickHouse conn.
+		if evalClickHouseConn != nil {
+			issuesSvc := issuepkg.NewService(evalClickHouseConn, agentsDB)
+			issuesServer := issuessvc.CreateServer(ctx, issuesSvc)
+			if err := apis.RegisterService(ctx, issuesServer); err != nil {
+				logger.WithError(err).Warn("issues: failed to register issues service")
+			} else {
+				logger.Info("issues: error-tracking service initialized")
+			}
 		}
 	}
 
