@@ -47,6 +47,7 @@ func TestClassify(t *testing.T) {
 		"Request blocked by content filter (moderation)":  "guardrail_block",
 		"context deadline exceeded":                       "timeout",
 		"401 Unauthorized: invalid api key":               "auth",
+		`anthropic chat error: {"type":"authentication_error","message":"invalid x-api-key"}`: "auth",
 		"tool execution failed: get_weather":              "tool_error",
 		"failed to parse JSON response":                   "parse_error",
 		"502 Bad Gateway: provider overloaded":            "provider_5xx",

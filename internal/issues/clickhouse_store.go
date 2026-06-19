@@ -48,13 +48,18 @@ type TrendPoint struct {
 	Count     int64
 }
 
-const errorStatus = "STATUS_CODE_ERROR"
+// errorStatusClause matches an error span regardless of which OTel-status
+// spelling the writer used. The collector here writes the short "Error", while
+// other parts of the codebase emit "ERROR" or the enum name
+// "STATUS_CODE_ERROR"; ClickHouse "=" is case-sensitive, so we lower-case and
+// compare against every known form.
+const errorStatusClause = "lower(StatusCode) IN ('error', 'status_code_error')"
 
 // baseWhere builds the shared WHERE clause: error spans, tenant-scoped, in window.
 func baseWhere(tenantID string, from, to time.Time) (string, []interface{}) {
 	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
-	where := "StatusCode = ? AND " + tenantClause + " AND Timestamp >= ? AND Timestamp <= ?"
-	args := []interface{}{errorStatus}
+	where := errorStatusClause + " AND " + tenantClause + " AND Timestamp >= ? AND Timestamp <= ?"
+	args := []interface{}{}
 	args = append(args, tenantArgs...)
 	args = append(args, from, to)
 	return where, args

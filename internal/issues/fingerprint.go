@@ -50,7 +50,7 @@ const chCategory = `multiIf(` +
 	`positionCaseInsensitive(` + chErrorMessage + `, 'context length') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'context_length') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'maximum context') > 0, 'context_length', ` +
 	`positionCaseInsensitive(` + chErrorMessage + `, 'guardrail') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'content filter') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'moderation') > 0, 'guardrail_block', ` +
 	`positionCaseInsensitive(` + chErrorMessage + `, 'timeout') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'deadline') > 0, 'timeout', ` +
-	`positionCaseInsensitive(` + chErrorMessage + `, 'unauthorized') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '401') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '403') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'api key') > 0, 'auth', ` +
+	`positionCaseInsensitive(` + chErrorMessage + `, 'unauthorized') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '401') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '403') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'api key') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'api-key') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'authentication') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'invalid key') > 0, 'auth', ` +
 	`positionCaseInsensitive(` + chErrorMessage + `, 'tool') > 0, 'tool_error', ` +
 	`positionCaseInsensitive(` + chErrorMessage + `, 'parse') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'json') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'unmarshal') > 0, 'parse_error', ` +
 	`positionCaseInsensitive(` + chErrorMessage + `, '500') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '502') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, '503') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'internal server') > 0 OR positionCaseInsensitive(` + chErrorMessage + `, 'overloaded') > 0, 'provider_5xx', ` +
@@ -101,7 +101,8 @@ func Classify(msg string) string {
 		return "guardrail_block"
 	case contains("timeout") || contains("deadline"):
 		return "timeout"
-	case contains("unauthorized") || contains("401") || contains("403") || contains("api key"):
+	case contains("unauthorized") || contains("401") || contains("403") || contains("api key") ||
+		contains("api-key") || contains("authentication") || contains("invalid key"):
 		return "auth"
 	case contains("tool"):
 		return "tool_error"
