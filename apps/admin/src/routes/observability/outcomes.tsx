@@ -8,7 +8,7 @@ import {
 } from '@/hooks/observability/use-outcomes'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import type { TimeRangePreset } from '@/stores/logs-store'
-import { ui, recharts } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import dayjs from 'dayjs'
 import {
@@ -119,15 +119,7 @@ const {
   TooltipProvider,
 } = ui
 
-const {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip: RechartsTooltip,
-  XAxis,
-  YAxis,
-} = recharts
+const { EChart, brandTooltip, timeAxis, valueAxis, baseGrid, areaGradient } = ui
 
 const CHART_COLOR = '#8b5cf6'
 
@@ -1363,12 +1355,99 @@ function ScoreTrendChart({
     return latest?.value ?? null
   }, [previousSeries])
 
-  const gradientId = `gradient-${scoreName.replace(/\./g, '-')}`
   const timeFmt =
     timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
       ? 'HH:mm'
       : 'MMM D'
 
+  const option = useMemo(
+    () => ({
+      grid: baseGrid({ left: 8, right: 8, top: 8, bottom: 0 }),
+      tooltip: brandTooltip({
+        headerFormatter: (v) => dayjs(Number(v)).format('MMM D, HH:mm'),
+        valueFormatter: (val) => formatValue(val, format),
+      }),
+      xAxis: timeAxis((v) => dayjs(v).format(timeFmt)),
+      yAxis: valueAxis(
+        (v) =>
+          format === 'number' ? formatNumber(v) : `${(v * 100).toFixed(0)}%`,
+        { position: 'left', ...(format === 'number' ? {} : { min: 0, max: 1 }) },
+      ),
+      series: [
+        {
+          name: label,
+          type: 'line',
+          smooth: true,
+          symbol: 'none',
+          data: chartData.map((d) => [d.timestamp, d.value]),
+          lineStyle: { width: 1.5, color: CHART_COLOR },
+          itemStyle: { color: CHART_COLOR },
+          areaStyle: areaGradient(CHART_COLOR, 0.3, 0),
+        },
+      ],
+    }),
+    [chartData, timeFmt, format, label],
+  )
+
+  return (
+    <Card className="border-brand-main-600 bg-brand-main-900/50">
+      <CardHeader className="!px-3 !pb-1 !pt-2.5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <CardTitle className="text-xs font-medium text-white">
+                {label}
+              </CardTitle>
+              {description && (
+                <TooltipProvider>
+                  <UiTooltip
+                    content={
+                      <div className="max-w-[220px] text-xs text-white/90">
+                        {description}
+                      </div>
+                    }
+                  >
+                    <Info className="h-3 w-3 shrink-0 cursor-help text-white/25" />
+                  </UiTooltip>
+                </TooltipProvider>
+              )}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-white/45">
+              <span>
+                Coverage {coverage !== null ? formatPercent(coverage) : '--'}
+              </span>
+              <span>Prev {formatValue(previousLatest, format)}</span>
+            </div>
+          </div>
+          <div className="text-right">
+            <div
+              className={cn('text-xs font-mono', getMetricClassName(status))}
+            >
+              {formatValue(latestValue, format)}
+            </div>
+            <div className="text-[10px] text-white/40">
+              {formatDelta(latestDelta, format)} vs prev
+            </div>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="!px-2 !pb-2 !pt-0">
+        {chartData.length > 0 ? (
+          <EChart option={option} height={160} />
+        ) : (
+          <div className="flex h-[160px] flex-col items-center justify-center">
+            <div className="relative mb-3">
+              <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-lg" />
+              <div className="relative rounded-lg border border-brand-main-600 bg-brand-main-800/80 p-2.5">
+                <Iconify.Icon icon="heroicons:chart-bar" className="size-5 text-brand-secondary-400" />
+              </div>
+            </div>
+            <span className="text-xs text-white/50">No data</span>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
 }
 
 function ScoreBreakdownTab({
