@@ -155,12 +155,24 @@ const (
 	FallbackTriggered = "fallback.triggered" // Whether fallback was triggered (bool)
 
 	// Observation metadata (Langfuse/Portkey compatibility)
-	ObservationType  = "observation.type"  // Type: SPAN, GENERATION, EVENT, CHAIN, TOOL
+	ObservationType  = "observation.type"  // Type: see telemetry.ObservationType taxonomy
 	ObservationLevel = "observation.level" // Level: DEFAULT, DEBUG, ERROR
+
+	// Observation provenance (traces-module-replan section 4.6 / 4.7)
+	ObservationPurpose = "observation.purpose"    // Purpose flag, e.g. "scorer" (excluded from host rollups)
+	ObservationOrigin  = "observation.origin"     // Origin: prod | playground | eval | replay | sdk
+	ExecIndex          = "observation.exec_index" // Execution ordering when timestamps collide
+
+	// Execution roots and trace composition (traces-module-replan section 4.7)
+	RootType     = "run.root_type"      // agent | workflow | pipeline | harness | eval | playground
+	RunID        = "run.id"             // Stable id of the execution root
+	ParentRunRef = "run.parent_run_ref" // Link to the parent run for nested roots
 
 	// Workflow/execution metadata
 	StepNumber = "step.number" // Execution step number for ordering
 	NodeName   = "node.name"   // Workflow node name
+	NodeType   = "node.type"   // Workflow node type (Studio): provider, cache, ifElse, ...
+	NodeID     = "node.id"     // Workflow node id, for canvas run-replay mapping
 
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version
