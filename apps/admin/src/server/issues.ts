@@ -74,12 +74,15 @@ export async function updateIssueStatus(params: {
   status: IssueStatus
   signature?: string
   title?: string
+  assignee?: string
 }): Promise<UpdateIssueStatusResponse> {
   const req = create(UpdateIssueStatusRequestSchema, {
     fingerprint: params.fingerprint,
     status: params.status,
     signature: params.signature ?? '',
     title: params.title ?? '',
+    // undefined = leave unchanged; a string (incl. "") sets/clears the assignee.
+    assignee: params.assignee,
   })
   return issuesClient.updateIssueStatus(req)
 }

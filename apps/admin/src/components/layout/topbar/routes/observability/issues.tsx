@@ -2,6 +2,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import { type ActionGroup } from '@/components/layout/topbar/types'
+import { IssueConnectSheet } from '@/components/observability/issue-connect-sheet'
 
 const { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
 
@@ -66,12 +67,17 @@ function IssuesRangeFilter() {
   )
 }
 
+function IssuesConnectAction() {
+  return <IssueConnectSheet variant="topbar" />
+}
+
 export const ObservabilityIssuesActions: ActionGroup[] = [
   {
     title: 'Issues',
     actions: [
       { type: 'custom', key: 'issues-status', label: 'Status', component: IssuesStatusFilter },
       { type: 'custom', key: 'issues-range', label: 'Range', component: IssuesRangeFilter },
+      { type: 'custom', key: 'issues-connect', label: 'Connect SDK', component: IssuesConnectAction },
     ],
   },
 ]

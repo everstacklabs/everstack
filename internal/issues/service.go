@@ -27,6 +27,7 @@ type Issue struct {
 	Assignee       *string
 	ResolvedAt     *time.Time
 	SnoozeUntil    *time.Time
+	Spark          []int32
 }
 
 // IssueDetail bundles an issue with its occurrences and trend.
@@ -34,6 +35,11 @@ type IssueDetail struct {
 	Issue       Issue
 	Occurrences []Occurrence
 	Trend       []TrendPoint
+	LatestEvent *EventDetail
+	Breadcrumbs []SpanCrumb
+	Tags        []TagDistribution
+	Users       int64
+	Activity    []IssueActivity
 }
 
 // ListParams are the inputs to ListIssues.
@@ -86,6 +92,7 @@ func mergeIssue(a IssueAgg, st *IssueState) Issue {
 		Assignee:       assignee,
 		ResolvedAt:     resolvedAt,
 		SnoozeUntil:    snooze,
+		Spark:          a.Spark,
 	}
 }
 
@@ -165,15 +172,79 @@ func (s *Service) GetIssue(ctx context.Context, tenantID, fingerprint string, fr
 	if err != nil {
 		return nil, err
 	}
-	return &IssueDetail{Issue: iss, Occurrences: occ, Trend: trend}, nil
+
+	detail := &IssueDetail{Issue: iss, Occurrences: occ, Trend: trend}
+
+	// Event-centric enrichment. These power the highlights / breadcrumbs /
+	// tags / users panels; a failure in any one shouldn't sink the whole
+	// detail, so they degrade gracefully rather than erroring the request.
+	if ev, e := s.ch.LatestEvent(ctx, tenantID, fingerprint, from, to); e == nil && ev != nil {
+		detail.LatestEvent = ev
+		if crumbs, e2 := s.ch.Breadcrumbs(ctx, tenantID, ev.TraceID); e2 == nil {
+			detail.Breadcrumbs = crumbs
+		}
+	}
+	if tags, e := s.ch.TagDistributions(ctx, tenantID, fingerprint, from, to); e == nil {
+		detail.Tags = tags
+	}
+	if users, e := s.ch.DistinctUsers(ctx, tenantID, fingerprint, from, to); e == nil {
+		detail.Users = users
+	}
+	if acts, e := s.pg.ListActivity(ctx, tenantID, fingerprint, 50); e == nil {
+		detail.Activity = acts
+	}
+
+	return detail, nil
 }
 
 // UpdateStatus persists a triage change and returns the issue as currently seen
 // over the last 7 days (so the UI reflects fresh counts after the change).
-func (s *Service) UpdateStatus(ctx context.Context, tenantID string, st *IssueState) (*Issue, error) {
+func (s *Service) UpdateStatus(ctx context.Context, tenantID, actor string, st *IssueState) (*Issue, error) {
 	st.TenantID = tenantID
+
+	// Capture the prior state so we can record what actually changed.
+	prev, _ := s.pg.GetState(ctx, tenantID, st.Fingerprint)
+	fromStatus := StatusUnresolved
+	var prevAssignee *string
+	if prev != nil {
+		fromStatus = prev.Status
+		prevAssignee = prev.Assignee
+	}
+
+	// A nil assignee means "not changing it" (status-only updates omit it); an
+	// explicit empty string means unassign. Preserve the prior assignee in the
+	// former case so a resolve/ignore doesn't silently drop ownership.
+	if st.Assignee == nil {
+		st.Assignee = prevAssignee
+	}
+
 	if err := s.pg.UpsertState(ctx, st); err != nil {
 		return nil, err
+	}
+
+	// Triage history: log a status transition and/or an (un)assignment.
+	if actor == "" {
+		actor = "system"
+	}
+	if st.Status != fromStatus {
+		action := st.Status
+		if st.Status == StatusUnresolved {
+			action = "reopened"
+		}
+		_ = s.pg.InsertActivity(ctx, tenantID, st.Fingerprint, IssueActivity{
+			Actor: actor, Action: action, FromStatus: fromStatus, ToStatus: st.Status,
+		})
+	}
+	if !sameStr(prevAssignee, st.Assignee) {
+		action, note := "assigned", ""
+		if st.Assignee == nil || *st.Assignee == "" {
+			action = "unassigned"
+		} else {
+			note = *st.Assignee
+		}
+		_ = s.pg.InsertActivity(ctx, tenantID, st.Fingerprint, IssueActivity{
+			Actor: actor, Action: action, Note: note,
+		})
 	}
 	to := time.Now().UTC()
 	from := to.AddDate(0, 0, -7)
@@ -194,4 +265,12 @@ func (s *Service) UpdateStatus(ctx context.Context, tenantID string, st *IssueSt
 			Status: status, Assignee: assignee, ResolvedAt: resolvedAt, SnoozeUntil: snooze}
 	}
 	return &iss, nil
+}
+
+// sameStr reports whether two optional strings are equal (nil == nil, nil != "").
+func sameStr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

@@ -73,6 +73,21 @@ export interface TraceSpanOptions {
   tags?: string[];
 }
 
+export interface CaptureOptions {
+  /** LLM provider (e.g. "openai", "anthropic"); sets the issue's provider facet. */
+  provider?: string;
+  /** Model id; sets the issue's model facet. */
+  model?: string;
+  /** HTTP status code, if the failure came from an HTTP call. */
+  statusCode?: number;
+  /** Group the capture into an existing trace; defaults to a fresh trace id. */
+  traceId?: string;
+  /** Display name for the captured event; defaults to the error type. */
+  name?: string;
+  /** Arbitrary extra tags recorded on the issue's events. */
+  context?: Record<string, string>;
+}
+
 export class TraceSpan {
   readonly id: string;
   readonly startedAt: Date;
@@ -345,6 +360,78 @@ export class Traces {
   }
 
   /**
+   * Report a caught error so it surfaces as an Issue.
+   *
+   * Records an ERROR-level observation; the backend groups recurring failures
+   * by a normalized signature of the error message into a single Issue
+   * (first/last seen, count, trend, lifecycle). `provider` / `model` /
+   * `statusCode` populate the issue's provider, model and category facets;
+   * `context` adds arbitrary tags.
+   *
+   * @example
+   * ```typescript
+   * try {
+   *   await openai.chat.completions.create(...);
+   * } catch (err) {
+   *   client.captureException(err, { provider: "openai", model: "gpt-4o" });
+   *   throw err;
+   * }
+   * ```
+   */
+  captureException(
+    error: unknown,
+    options: CaptureOptions = {},
+  ): Promise<MethodOutput<"createCustomObservation">> {
+    const err = error instanceof Error ? error : undefined;
+    const message = err ? err.message : String(error);
+    const errorType = err ? err.name : "Error";
+    const now = new Date();
+    return this.customObservations.create({
+      id: randomUUID(),
+      traceId: options.traceId ?? randomUUID(),
+      name: options.name ?? errorType,
+      type: "EVENT",
+      source: "SDK",
+      startTime: timestampFromDate(now),
+      endTime: timestampFromDate(now),
+      duration: 0n,
+      level: "ERROR",
+      statusMessage: message || errorType,
+      model: options.model,
+      metadata: issueMetadata(errorType, options),
+      tags: [],
+    });
+  }
+
+  /**
+   * Report a free-form failure message as an Issue. Only `ERROR`-level captures
+   * become Issues; lower levels are recorded as plain observations on the trace.
+   */
+  captureMessage(
+    message: string,
+    options: CaptureOptions & {
+      level?: "DEBUG" | "DEFAULT" | "WARNING" | "ERROR";
+    } = {},
+  ): Promise<MethodOutput<"createCustomObservation">> {
+    const now = new Date();
+    return this.customObservations.create({
+      id: randomUUID(),
+      traceId: options.traceId ?? randomUUID(),
+      name: options.name ?? "message",
+      type: "EVENT",
+      source: "SDK",
+      startTime: timestampFromDate(now),
+      endTime: timestampFromDate(now),
+      duration: 0n,
+      level: options.level ?? "ERROR",
+      statusMessage: message,
+      model: options.model,
+      metadata: issueMetadata(undefined, options),
+      tags: [],
+    });
+  }
+
+  /**
    * Paginated list of rich traces matching the given filter (session, user,
    * thread, environment, tags, model, provider).
    */
@@ -455,6 +542,24 @@ function traceSpanToRequest(
     metadata: options.metadata ?? {},
     tags: options.tags ?? [],
   };
+}
+
+/**
+ * Build the observation metadata that the Issues backend reads as span
+ * attributes: `llm.provider`, `error.type` and `http.status_code` drive the
+ * issue's provider/model/category facets; `context` adds free-form tags.
+ */
+function issueMetadata(
+  errorType: string | undefined,
+  options: CaptureOptions,
+): Record<string, string> {
+  const md: Record<string, string> = {};
+  if (options.provider) md["llm.provider"] = options.provider;
+  if (errorType) md["error.type"] = errorType;
+  if (options.statusCode !== undefined)
+    md["http.status_code"] = String(options.statusCode);
+  if (options.context) Object.assign(md, options.context);
+  return md;
 }
 
 function serializeTracePayload(value: unknown, mimeType?: string) {

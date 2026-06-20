@@ -54,6 +54,9 @@ message Issue {
   optional string assignee = 13;
   optional google.protobuf.Timestamp resolved_at = 14;
   optional google.protobuf.Timestamp snooze_until = 15;
+  // Fixed-width occurrence histogram across the queried window (oldest to
+  // newest), for an inline list sparkline. Empty when no buckets computed.
+  repeated int32 sparkline = 16;
 }
 
 // Occurrence is a single failure instance belonging to an issue.
@@ -69,6 +72,57 @@ message Occurrence {
 message TrendPoint {
   google.protobuf.Timestamp timestamp = 1;
   int64 count = 2;
+}
+
+// EventDetail is a single representative event (latest occurrence) with its
+// full captured attributes, so the issue can be debugged inline without
+// leaving for the raw trace.
+message EventDetail {
+  string trace_id = 1;
+  string span_id = 2;
+  google.protobuf.Timestamp timestamp = 3;
+  string message = 4;
+  // All span attributes for this event (powers the highlights grid).
+  map<string, string> attributes = 5;
+}
+
+// SpanCrumb is one span in the failing occurrence's trace, rendered as a
+// breadcrumb timeline (the call chain into the failure).
+message SpanCrumb {
+  string span_id = 1;
+  string parent_span_id = 2;
+  string name = 3;
+  // Ok / Error / Unset.
+  string status_code = 4;
+  string status_message = 5;
+  google.protobuf.Timestamp timestamp = 6;
+  double duration_ms = 7;
+}
+
+// TagValue is one observed value of a tag and how many of the issue's events
+// carried it.
+message TagValue {
+  string value = 1;
+  int64 count = 2;
+}
+
+// TagDistribution is the breakdown of one attribute across the issue's events
+// (e.g. which models / status codes / routes it spans).
+message TagDistribution {
+  string key = 1;
+  int64 total = 2;
+  repeated TagValue values = 3;
+}
+
+// IssueActivity is one entry in the triage history (status change / assignment).
+message IssueActivity {
+  string actor = 1;
+  // resolved / ignored / reopened / assigned / unassigned.
+  string action = 2;
+  string from_status = 3;
+  string to_status = 4;
+  string note = 5;
+  google.protobuf.Timestamp created_at = 6;
 }
 
 // ─── Request / Response Messages ─────────────────────────────────────
@@ -101,6 +155,16 @@ message GetIssueResponse {
   Issue issue = 1;
   repeated Occurrence occurrences = 2;
   repeated TrendPoint trend = 3;
+  // Representative (latest) event with full attributes.
+  EventDetail latest_event = 4;
+  // The failing occurrence's span chain (breadcrumb timeline).
+  repeated SpanCrumb breadcrumbs = 5;
+  // Attribute distributions across the issue's events.
+  repeated TagDistribution tags = 6;
+  // Distinct sessions affected (our "users affected" proxy).
+  int64 users = 7;
+  // Triage history (status changes / assignments), newest first.
+  repeated IssueActivity activity = 8;
 }
 
 message UpdateIssueStatusRequest {

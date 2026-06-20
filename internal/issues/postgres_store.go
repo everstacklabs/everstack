@@ -104,3 +104,42 @@ func (s *PGStore) UpsertState(ctx context.Context, st *IssueState) error {
 	)
 	return err
 }
+
+// ─── Triage activity log ─────────────────────────────────────────────
+
+// IssueActivity is one entry in an issue's triage history.
+type IssueActivity struct {
+	Actor      string    `db:"actor"`
+	Action     string    `db:"action"`
+	FromStatus string    `db:"from_status"`
+	ToStatus   string    `db:"to_status"`
+	Note       string    `db:"note"`
+	CreatedAt  time.Time `db:"created_at"`
+}
+
+// InsertActivity records a triage event (status change / assignment).
+func (s *PGStore) InsertActivity(ctx context.Context, tenantID, fingerprint string, a IssueActivity) error {
+	const q = `
+		INSERT INTO issue_activity (tenant_id, fingerprint, actor, action, from_status, to_status, note)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`
+	_, err := s.db.ExecContext(ctx, q, tenantID, fingerprint, a.Actor, a.Action, a.FromStatus, a.ToStatus, a.Note)
+	return err
+}
+
+// ListActivity returns an issue's triage history, newest first.
+func (s *PGStore) ListActivity(ctx context.Context, tenantID, fingerprint string, limit int) ([]IssueActivity, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	const q = `
+		SELECT actor, action, from_status, to_status, note, created_at
+		FROM issue_activity
+		WHERE tenant_id = $1 AND fingerprint = $2
+		ORDER BY created_at DESC
+		LIMIT $3`
+	var out []IssueActivity
+	if err := s.db.SelectContext(ctx, &out, q, tenantID, fingerprint, limit); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

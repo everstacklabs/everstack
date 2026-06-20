@@ -1,35 +1,35 @@
 import { IssueStatus, IssueCategory } from '@everstack/proto/everstack/issues/v1/issues_pb'
 
-// Triage-status chip. Colors follow the design tokens used in outcomes
-// (getStatusBadgeClass): emerald = good, amber = watch, red = bad, slate = muted.
-const STATUS_META: Record<number, { label: string; cls: string; pulse?: boolean }> = {
-  [IssueStatus.UNRESOLVED]: {
-    label: 'Unresolved',
-    cls: 'bg-red-500/15 text-red-300 border-red-500/25',
-    pulse: true,
-  },
-  [IssueStatus.RESOLVED]: {
-    label: 'Resolved',
-    cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25',
-  },
-  [IssueStatus.IGNORED]: {
-    label: 'Ignored',
-    cls: 'bg-brand-main-500/30 text-brand-main-200 border-brand-main-500/25',
-  },
-  [IssueStatus.REGRESSED]: {
-    label: 'Regressed',
-    cls: 'bg-amber-500/15 text-amber-300 border-amber-500/25',
-    pulse: true,
-  },
+// Issues follow Sentry's restraint: the feed is near-monochrome. Colour is
+// reserved for one small status dot/label; everything else is neutral gray so
+// the data, not the palette, carries the page.
+
+type StatusFeed = { label: string; dot: string; text: string }
+
+const STATUS_FEED: Record<number, StatusFeed> = {
+  [IssueStatus.UNRESOLVED]: { label: 'Ongoing', dot: 'bg-white/30', text: 'text-white/45' },
+  [IssueStatus.REGRESSED]: { label: 'Regressed', dot: 'bg-amber-400/60', text: 'text-amber-300/75' },
+  [IssueStatus.RESOLVED]: { label: 'Resolved', dot: 'bg-emerald-400/50', text: 'text-emerald-300/70' },
+  [IssueStatus.IGNORED]: { label: 'Ignored', dot: 'bg-white/15', text: 'text-white/30' },
 }
 
-export function IssueStatusBadge({ status }: { status: IssueStatus }) {
-  const meta = STATUS_META[status] ?? STATUS_META[IssueStatus.UNRESOLVED]
+export function statusFeed(status: IssueStatus): StatusFeed {
+  return STATUS_FEED[status] ?? STATUS_FEED[IssueStatus.UNRESOLVED]
+}
+
+// Small filled level dot — the one bit of colour in a feed row.
+export function IssueLevelDot({ status }: { status: IssueStatus }) {
+  return <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusFeed(status).dot}`} aria-hidden />
+}
+
+// Status badge for the detail header — neutral pill with a muted status dot.
+export function IssueStatusBadge({ status, className = '' }: { status: IssueStatus; className?: string }) {
+  const meta = statusFeed(status)
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${meta.cls}`}
+      className={`inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-800/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${meta.text} ${className}`}
     >
-      {meta.pulse && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
+      <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
       {meta.label}
     </span>
   )
@@ -47,11 +47,17 @@ const CATEGORY_LABEL: Record<number, string> = {
   [IssueCategory.OTHER]: 'Other',
 }
 
-export function IssueCategoryBadge({ category }: { category: IssueCategory }) {
-  const label = CATEGORY_LABEL[category] ?? 'Other'
+export function categoryLabel(category: IssueCategory): string {
+  return CATEGORY_LABEL[category] ?? 'Other'
+}
+
+// Neutral category tag (Sentry-style project/tag chip) — no per-category colour.
+export function IssueCategoryBadge({ category, className = '' }: { category: IssueCategory; className?: string }) {
   return (
-    <span className="inline-flex items-center rounded border border-brand-main-600 bg-brand-main-800/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/60">
-      {label}
+    <span
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium text-white/50 ${className}`}
+    >
+      {categoryLabel(category)}
     </span>
   )
 }

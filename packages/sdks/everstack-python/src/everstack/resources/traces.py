@@ -338,6 +338,70 @@ class Traces:
     def span(self, *, trace_id: str, name: str, **kwargs: Any) -> "_TraceSpanContext":
         return _TraceSpanContext(self, trace_id=trace_id, name=name, **kwargs)
 
+    def capture_exception(
+        self,
+        error: BaseException,
+        *,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        status_code: Optional[int] = None,
+        trace_id: Optional[str] = None,
+        name: Optional[str] = None,
+        context: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Report a caught exception so it surfaces as an Issue.
+
+        Records an ERROR-level observation; the backend groups recurring
+        failures by a normalized signature of ``str(error)`` into a single
+        Issue (first/last seen, count, trend, lifecycle). ``provider`` /
+        ``model`` / ``status_code`` populate the issue's provider, model and
+        category facets; ``context`` adds arbitrary tags.
+
+        Example::
+
+            try:
+                openai.chat.completions.create(...)
+            except Exception as e:
+                client.capture_exception(e, provider="openai", model="gpt-4o")
+                raise
+        """
+        return self.create_custom_observation(
+            trace_id=trace_id or uuid.uuid4().hex,
+            name=name or type(error).__name__,
+            type="EVENT",
+            level="ERROR",
+            status_message=str(error) or type(error).__name__,
+            model=model,
+            metadata=_issue_metadata(error, provider, status_code, context),
+        )
+
+    def capture_message(
+        self,
+        message: str,
+        *,
+        level: str = "ERROR",
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        status_code: Optional[int] = None,
+        trace_id: Optional[str] = None,
+        name: Optional[str] = None,
+        context: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Report a free-form failure message as an Issue.
+
+        Only ``ERROR``-level captures become Issues; lower levels are recorded
+        as plain observations on the trace.
+        """
+        return self.create_custom_observation(
+            trace_id=trace_id or uuid.uuid4().hex,
+            name=name or "message",
+            type="EVENT",
+            level=level,
+            status_message=message,
+            model=model,
+            metadata=_issue_metadata(None, provider, status_code, context),
+        )
+
     def list_custom_observations(self, *, trace_id: str) -> Dict[str, Any]:
         return self._t.request("POST", "/v1/traces/observations/custom/list", json_body={"traceId": trace_id})
 
@@ -616,6 +680,51 @@ class AsyncTraces:
     def span(self, *, trace_id: str, name: str, **kwargs: Any) -> "_AsyncTraceSpanContext":
         return _AsyncTraceSpanContext(self, trace_id=trace_id, name=name, **kwargs)
 
+    async def capture_exception(
+        self,
+        error: BaseException,
+        *,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        status_code: Optional[int] = None,
+        trace_id: Optional[str] = None,
+        name: Optional[str] = None,
+        context: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Async mirror of :meth:`Traces.capture_exception`."""
+        return await self.create_custom_observation(
+            trace_id=trace_id or uuid.uuid4().hex,
+            name=name or type(error).__name__,
+            type="EVENT",
+            level="ERROR",
+            status_message=str(error) or type(error).__name__,
+            model=model,
+            metadata=_issue_metadata(error, provider, status_code, context),
+        )
+
+    async def capture_message(
+        self,
+        message: str,
+        *,
+        level: str = "ERROR",
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        status_code: Optional[int] = None,
+        trace_id: Optional[str] = None,
+        name: Optional[str] = None,
+        context: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Async mirror of :meth:`Traces.capture_message`."""
+        return await self.create_custom_observation(
+            trace_id=trace_id or uuid.uuid4().hex,
+            name=name or "message",
+            type="EVENT",
+            level=level,
+            status_message=message,
+            model=model,
+            metadata=_issue_metadata(None, provider, status_code, context),
+        )
+
     async def list_custom_observations(self, *, trace_id: str) -> Dict[str, Any]:
         return await self._t.request("POST", "/v1/traces/observations/custom/list", json_body={"traceId": trace_id})
 
@@ -748,6 +857,28 @@ class _AsyncTraceSpanContext:
             duration=max(0, time.time_ns() - self._span.started_at),
             **opts,
         )
+
+
+def _issue_metadata(
+    error: Optional[BaseException],
+    provider: Optional[str],
+    status_code: Optional[int],
+    context: Optional[Dict[str, str]],
+) -> Optional[Dict[str, str]]:
+    """Build the observation metadata that the Issues backend reads as span
+    attributes: ``llm.provider``, ``error.type`` and ``http.status_code`` drive
+    the issue's provider/model/category facets; ``context`` adds free-form tags.
+    """
+    md: Dict[str, str] = {}
+    if provider:
+        md["llm.provider"] = provider
+    if error is not None:
+        md["error.type"] = type(error).__name__
+    if status_code is not None:
+        md["http.status_code"] = str(status_code)
+    if context:
+        md.update({str(k): str(v) for k, v in context.items()})
+    return md or None
 
 
 def _utc_now_iso() -> str:

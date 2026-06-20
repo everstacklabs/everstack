@@ -108,10 +108,58 @@ func (s *Server) GetIssue(ctx context.Context, req *connect.Request[issuespb.Get
 	for _, t := range detail.Trend {
 		trend = append(trend, &issuespb.TrendPoint{Timestamp: timestamppb.New(t.Timestamp), Count: t.Count})
 	}
+
+	var latest *issuespb.EventDetail
+	if detail.LatestEvent != nil {
+		latest = &issuespb.EventDetail{
+			TraceId:    detail.LatestEvent.TraceID,
+			SpanId:     detail.LatestEvent.SpanID,
+			Timestamp:  timestamppb.New(detail.LatestEvent.Timestamp),
+			Message:    detail.LatestEvent.Message,
+			Attributes: detail.LatestEvent.Attributes,
+		}
+	}
+	crumbs := make([]*issuespb.SpanCrumb, 0, len(detail.Breadcrumbs))
+	for _, c := range detail.Breadcrumbs {
+		crumbs = append(crumbs, &issuespb.SpanCrumb{
+			SpanId:        c.SpanID,
+			ParentSpanId:  c.ParentSpanID,
+			Name:          c.Name,
+			StatusCode:    c.StatusCode,
+			StatusMessage: c.StatusMessage,
+			Timestamp:     timestamppb.New(c.Timestamp),
+			DurationMs:    c.DurationMs,
+		})
+	}
+	tags := make([]*issuespb.TagDistribution, 0, len(detail.Tags))
+	for _, d := range detail.Tags {
+		vals := make([]*issuespb.TagValue, 0, len(d.Values))
+		for _, v := range d.Values {
+			vals = append(vals, &issuespb.TagValue{Value: v.Value, Count: v.Count})
+		}
+		tags = append(tags, &issuespb.TagDistribution{Key: d.Key, Total: d.Total, Values: vals})
+	}
+	activity := make([]*issuespb.IssueActivity, 0, len(detail.Activity))
+	for _, a := range detail.Activity {
+		activity = append(activity, &issuespb.IssueActivity{
+			Actor:      a.Actor,
+			Action:     a.Action,
+			FromStatus: a.FromStatus,
+			ToStatus:   a.ToStatus,
+			Note:       a.Note,
+			CreatedAt:  timestamppb.New(a.CreatedAt),
+		})
+	}
+
 	return connect.NewResponse(&issuespb.GetIssueResponse{
 		Issue:       toProtoIssue(detail.Issue),
 		Occurrences: occ,
 		Trend:       trend,
+		LatestEvent: latest,
+		Breadcrumbs: crumbs,
+		Tags:        tags,
+		Users:       detail.Users,
+		Activity:    activity,
 	}), nil
 }
 
@@ -140,7 +188,7 @@ func (s *Server) UpdateIssueStatus(ctx context.Context, req *connect.Request[iss
 		t := req.Msg.GetSnoozeUntil().AsTime()
 		st.SnoozeUntil = &t
 	}
-	iss, err := s.svc.UpdateStatus(ctx, tenantID, st)
+	iss, err := s.svc.UpdateStatus(ctx, tenantID, contextkeys.GetUserID(ctx), st)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -174,6 +222,7 @@ func toProtoIssue(i issuepkg.Issue) *issuespb.Issue {
 		Model:          i.Model,
 		SampleTraceIds: i.SampleTraceIDs,
 		Assignee:       i.Assignee,
+		Sparkline:      i.Spark,
 	}
 	if !i.FirstSeen.IsZero() {
 		out.FirstSeen = timestamppb.New(i.FirstSeen)

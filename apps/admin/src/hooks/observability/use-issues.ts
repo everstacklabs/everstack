@@ -58,6 +58,7 @@ export function useUpdateIssueStatus() {
       status: IssueStatus
       signature?: string
       title?: string
+      assignee?: string
     }) => updateIssueStatus(vars),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ISSUES_KEY })
