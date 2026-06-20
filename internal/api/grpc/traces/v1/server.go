@@ -21,6 +21,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
 	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 	tracesconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -61,6 +63,15 @@ func (s *Server) AppName() string {
 // MethodPrefix returns the method prefix
 func (s *Server) MethodPrefix() string {
 	return tracesconnect.TracesServiceName
+}
+
+// RegisterGateway mounts the TracesService grpc-gateway REST handlers (the
+// google.api.http routes, e.g. POST /v1/traces/observations/custom) onto the
+// JSON gateway mux. Implementing grpcserver.GatewayRegistrable makes api.go
+// register this automatically. Without it the REST routes 404 and the
+// REST-based SDKs (the Python client) cannot reach the traces endpoints.
+func (s *Server) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) error {
+	return tracespb.RegisterTracesServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
 }
 
 // ListTraces streams traces from ClickHouse OTEL traces
