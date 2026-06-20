@@ -554,13 +554,16 @@ const (
 	EventAgentToolCallEnd   = "agent.tool_call.end"
 
 	// Sandbox execution attributes
-	SandboxID         = "sandbox.id"
-	SandboxBackend    = "sandbox.backend"
-	SandboxImage      = "sandbox.image"
-	SandboxExitCode   = "sandbox.exit_code"
-	SandboxDurationMs = "sandbox.duration_ms"
-	SandboxTimedOut   = "sandbox.timed_out"
-	SandboxLanguage   = "sandbox.language"
+	SandboxID          = "sandbox.id"
+	SandboxBackend     = "sandbox.backend"
+	SandboxImage       = "sandbox.image"
+	SandboxExitCode    = "sandbox.exit_code"
+	SandboxDurationMs  = "sandbox.duration_ms"
+	SandboxTimedOut    = "sandbox.timed_out"
+	SandboxLanguage    = "sandbox.language"
+	SandboxCommand     = "sandbox.command"      // Executed command (truncated)
+	SandboxStdoutBytes = "sandbox.stdout_bytes" // Size of captured stdout
+	SandboxStderrBytes = "sandbox.stderr_bytes" // Size of captured stderr
 
 	// Sandbox span event names
 	EventSandboxCreate  = "sandbox.create"

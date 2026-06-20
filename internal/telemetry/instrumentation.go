@@ -633,7 +633,7 @@ func StartSandboxExecSpan(ctx context.Context, sandboxID, toolName string, opts 
 
 	allOpts := []trace.SpanStartOption{
 		trace.WithSpanKind(trace.SpanKindInternal),
-		WithObservationType(ObservationTypeSpan),
+		WithObservationType(ObservationTypeSandbox),
 		WithObservationLevel(ObservationLevelDefault),
 		trace.WithAttributes(
 			attribute.String(attrs.SandboxID, sandboxID),

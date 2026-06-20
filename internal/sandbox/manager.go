@@ -18,7 +18,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/jmoiron/sqlx"
+	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -1804,12 +1807,21 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	cmdStr := strings.Join(req.Command, " ")
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecStart, "Executing command", map[string]interface{}{"command": cmdStr}, nil, "")
 
+	// Telemetry span for the command execution (traces-module-replan M1-T2).
+	// This is distinct from the operational recordEvent above: the span is a
+	// first-class sandbox observation that nests under the active agent turn.
+	execCtx, span := telemetry.StartSandboxExecSpan(ctx, inst.ID, sandboxExecOp(req.Command))
+	defer span.End()
+	span.SetAttributes(attribute.String(attrs.SandboxCommand, truncateForAttr(cmdStr, maxSandboxCmdAttr)))
+
 	defer m.touchLastUsed(sessionID)
 	start := time.Now()
-	result, err := m.backend.Exec(ctx, inst.ID, req)
+	result, err := m.backend.Exec(execCtx, inst.ID, req)
 
 	durationMs := time.Since(start).Milliseconds()
 	if err != nil {
+		span.SetAttributes(attribute.Int64(attrs.SandboxDurationMs, durationMs))
+		telemetry.RecordError(span, err)
 		// If the container/VM is gone, purge stale in-memory state so the
 		// next ensureSandbox call will create a fresh sandbox.
 		if errors.Is(err, ErrSandboxNotRunning) {
@@ -1819,6 +1831,14 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 		return nil, err
 	}
 
+	span.SetAttributes(
+		attribute.Int(attrs.SandboxExitCode, result.ExitCode),
+		attribute.Int64(attrs.SandboxDurationMs, durationMs),
+		attribute.Bool(attrs.SandboxTimedOut, result.TimedOut),
+		attribute.Int(attrs.SandboxStdoutBytes, len(result.Stdout)),
+		attribute.Int(attrs.SandboxStderrBytes, len(result.Stderr)),
+	)
+
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
 		"command":   cmdStr,
 		"exit_code": result.ExitCode,
@@ -1826,6 +1846,30 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	}, &durationMs, "")
 
 	return result, nil
+}
+
+// maxSandboxCmdAttr bounds the command string recorded on the exec span.
+const maxSandboxCmdAttr = 512
+
+// sandboxExecOp derives a low-cardinality operation label (the command's binary
+// basename) for the sandbox.exec span name. Falls back to "exec".
+func sandboxExecOp(cmd []string) string {
+	if len(cmd) == 0 {
+		return "exec"
+	}
+	base := filepath.Base(cmd[0])
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return "exec"
+	}
+	return base
+}
+
+// truncateForAttr bounds a string for use as a span attribute value.
+func truncateForAttr(s string, max int) string {
+	if len(s) > max {
+		return s[:max]
+	}
+	return s
 }
 
 // WriteFile writes content to a file in the session's sandbox.
