@@ -3,7 +3,12 @@
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { capitalize } from '@everstack/utils/functions/capitalize'
 import { getProviderName } from './extract-provider-name'
-import { getAttr, type SpanDisplayConfig } from './traces-common'
+import {
+  getAttr,
+  categoryFromObservationType,
+  importanceForCategory,
+  type SpanDisplayConfig,
+} from './traces-common'
 
 // Docker API patterns for function execution
 const DOCKER_PATTERNS: Array<{ pattern: RegExp; name: string }> = [
@@ -144,8 +149,8 @@ export function getSpanDisplayConfig(span: Span): SpanDisplayConfig {
   const spanName = span.spanName
   const stepNumber = getAttr(span, 'step.number') || getAttr(span, 'span.step')
 
-  // Provider API calls (GENERATION type or provider.* spans)
-  if (obsType === 'GENERATION' || spanName.startsWith('provider.')) {
+  // Provider API calls (GENERATION/LLM type or provider.* spans)
+  if (obsType === 'GENERATION' || obsType === 'LLM' || spanName.startsWith('provider.')) {
     const model =
       getAttr(span, 'llm.response.model') || getAttr(span, 'llm.request.model')
     let title = getSpanDisplayName(spanName)
@@ -170,6 +175,19 @@ export function getSpanDisplayConfig(span: Span): SpanDisplayConfig {
       category: 'gateway',
       importance: 'primary',
       provider: provider,
+    }
+  }
+
+  // Semantic span types (agent / tool / sandbox / browser / memory / workflow /
+  // integration / harness / etc) set their observation.type explicitly at
+  // emission; map it straight to a category. Legacy types (SPAN/EVENT) return
+  // undefined here so the gateway-centric name matching below still runs.
+  const semanticCategory = categoryFromObservationType(obsType)
+  if (semanticCategory) {
+    return {
+      title: getSpanDisplayName(spanName),
+      category: semanticCategory,
+      importance: importanceForCategory(semanticCategory),
     }
   }
 
