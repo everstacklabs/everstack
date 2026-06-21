@@ -4056,6 +4056,9 @@ func turnReadModelToProto(rm *agentsquery.AgentSessionTurnReadModel) *agentspb.A
 	if len(rm.ToolCalls) > 0 {
 		turn.ToolCalls = string(rm.ToolCalls)
 	}
+	if len(rm.Timeline) > 0 {
+		turn.Timeline = string(rm.Timeline)
+	}
 
 	return turn
 }

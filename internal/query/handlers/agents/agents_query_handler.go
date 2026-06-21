@@ -106,6 +106,7 @@ type AgentSessionTurnReadModel struct {
 	UserInput             sql.NullString `db:"user_input" json:"user_input"`
 	AssistantOutput       sql.NullString `db:"assistant_output" json:"assistant_output"`
 	ToolCalls             []byte         `db:"tool_calls" json:"tool_calls"`
+	Timeline              []byte         `db:"timeline" json:"timeline"`
 	PromptTokens          int32          `db:"prompt_tokens" json:"prompt_tokens"`
 	CompletionTokens      int32          `db:"completion_tokens" json:"completion_tokens"`
 	TotalTokens           int32          `db:"total_tokens" json:"total_tokens"`

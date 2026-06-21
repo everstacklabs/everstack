@@ -229,6 +229,10 @@ message AgentSessionTurn {
   google.protobuf.Timestamp completed_at = 14;
   int32 cache_read_input_tokens = 15;
   int32 cache_write_input_tokens = 16;
+  // JSON-encoded ordered turn timeline: interleaved assistant text, tool
+  // calls, and HITL exchanges in true execution order. Empty for turns
+  // recorded before this field existed (UI falls back to the flat fields).
+  string timeline = 17;
 }
 
 // ToolCallResult is the result of executing a tool call.
