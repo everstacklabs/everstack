@@ -150,6 +150,12 @@ func totalTokensSQL() string  { return coalesceInt64("SpanAttributes", totalToke
 func traceInputSQL() string  { return coalesceString("SpanAttributes", inputAttrs) }
 func traceOutputSQL() string { return coalesceString("SpanAttributes", outputAttrs) }
 
+// sessionSQL / userSQL are the canonical fragments for a span's session and
+// user, coalesced across Everstack-native, OTel GenAI, and OpenInference keys so
+// spans ingested via any SDK group correctly.
+func sessionSQL() string { return coalesceString("SpanAttributes", sessionAttrs) }
+func userSQL() string    { return coalesceString("SpanAttributes", userAttrs) }
+
 // AttrFromMap returns the first non-empty value among the given keys in a
 // Go-side attribute map. Mirrors the SQL coalesceString helper for use in
 // trace_transformer and similar.

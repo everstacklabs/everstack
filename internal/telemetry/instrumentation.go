@@ -17,6 +17,37 @@ import (
 // must NOT appear in the trace list (traces-module-replan denylist, section 6).
 var noopTracer = noop.NewTracerProvider().Tracer("everstack-noop")
 
+// SessionAttrOption returns a span start option that stamps trace.session_id
+// (and trace.user_id when known) onto a root span. A session inherited from the
+// trace context always wins, so spans nested under an agent or workflow keep
+// that grouping; fallbackSessionID (the surface's logical group, e.g. a sandbox
+// instance id) is used only when no session was inherited. This is how
+// standalone execution roots (sandbox, harness, eval) guarantee every trace
+// carries a session without clobbering a parent's.
+func SessionAttrOption(ctx context.Context, fallbackSessionID string) trace.SpanStartOption {
+	session, user := resolveSessionUser(ctx, fallbackSessionID)
+	kv := make([]attribute.KeyValue, 0, 2)
+	if session != "" {
+		kv = append(kv, attribute.String(attrs.TraceSessionID, session))
+	}
+	if user != "" {
+		kv = append(kv, attribute.String(attrs.TraceUserID, user))
+	}
+	return trace.WithAttributes(kv...)
+}
+
+// resolveSessionUser returns the session and user to stamp on a root span. An
+// inherited session from the trace context always wins; fallbackSessionID is
+// used only when none was inherited. User is taken from the trace context as-is.
+func resolveSessionUser(ctx context.Context, fallbackSessionID string) (session, user string) {
+	tc := GetTraceContext(ctx)
+	session = tc.SessionID
+	if session == "" {
+		session = fallbackSessionID
+	}
+	return session, tc.UserID
+}
+
 // RecordGuardrailCheck emits a guardrail span event (D7) on the active span so
 // the trace detail can render a safety summary instead of a wall of untyped
 // events. violations are "category: reason" strings; an empty slice records a
@@ -903,6 +934,10 @@ func StartSandboxFSSpan(ctx context.Context, op, sandboxID string, opts ...trace
 		WithObservationType(ObservationTypeSandbox),
 		WithObservationLevel(ObservationLevelDefault),
 		trace.WithAttributes(attribute.String(attrs.SandboxID, sandboxID)),
+		// Session = the sandbox instance (logical group: all work in one
+		// sandbox), unless this op runs under an agent/workflow that already set
+		// a session.
+		SessionAttrOption(ctx, sandboxID),
 	}
 	allOpts = append(allOpts, opts...)
 
@@ -926,6 +961,8 @@ func StartSandboxExecSpan(ctx context.Context, sandboxID, toolName string, opts 
 			attribute.String(attrs.SandboxID, sandboxID),
 			attribute.String(attrs.AgentToolCallName, toolName),
 		),
+		// Session = the sandbox instance unless an agent/workflow already set one.
+		SessionAttrOption(ctx, sandboxID),
 	}
 	allOpts = append(allOpts, opts...)
 

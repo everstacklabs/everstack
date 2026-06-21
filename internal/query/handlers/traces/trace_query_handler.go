@@ -176,14 +176,14 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	// Multi-dimension filters (P0.3)
 	if listQuery.FilterUserID != "" {
 		subTC, subTA := tenantBridgeFilter(tenantID)
-		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND SpanAttributes['trace.user_id'] = ?)", subTC))
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, userSQL()))
 		args = append(args, subTA...)
 		args = append(args, listQuery.FilterUserID)
 	}
 
 	if listQuery.FilterSessionID != "" {
 		subTC, subTA := tenantBridgeFilter(tenantID)
-		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND SpanAttributes['trace.session_id'] = ?)", subTC))
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, sessionSQL()))
 		args = append(args, subTA...)
 		args = append(args, listQuery.FilterSessionID)
 	}
@@ -298,8 +298,8 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			count(*) as span_count,
 			argMinIf(%s, Timestamp, %s != '') as trace_input,
 			argMaxIf(%s, Timestamp, %s != '') as trace_output,
-			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
-			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
+			maxIf(%s, ParentSpanId = '') as user_id,
+			maxIf(%s, ParentSpanId = '') as session_id,
 			maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = '') as thread_id,
 			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
@@ -329,6 +329,8 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		providerSQL(), providerSQL(),
 		traceInputSQL(), traceInputSQL(),
 		traceOutputSQL(), traceOutputSQL(),
+		userSQL(),
+		sessionSQL(),
 		costSQL(),
 		inputTokensSQL(), outputTokensSQL(), totalTokensSQL(),
 		joinConditions(whereConditions), havingClause)
@@ -478,8 +480,8 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			count(*) as span_count,
 			argMinIf(%s, Timestamp, %s != '') as trace_input,
 			argMaxIf(%s, Timestamp, %s != '') as trace_output,
-			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
-			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
+			maxIf(%s, ParentSpanId = '') as user_id,
+			maxIf(%s, ParentSpanId = '') as session_id,
 			maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = '') as thread_id,
 			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
@@ -506,6 +508,8 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		providerSQL(), providerSQL(),
 		traceInputSQL(), traceInputSQL(),
 		traceOutputSQL(), traceOutputSQL(),
+		userSQL(),
+		sessionSQL(),
 		costSQL(),
 		inputTokensSQL(), outputTokensSQL(), totalTokensSQL(),
 		getTraceTenantClause)

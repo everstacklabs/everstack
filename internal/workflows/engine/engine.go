@@ -49,6 +49,17 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		return fmt.Errorf("workflow has no start node")
 	}
 
+	// Standard cross-module session: a workflow's runs share one session (the
+	// workflow definition is the logical group), so every invocation groups
+	// together in the Sessions view. A caller-supplied session_id/user_id in
+	// request metadata overrides. Stamped before the root span so the run span
+	// and all node spans inherit trace.session_id / trace.user_id.
+	wfSession := ec.WorkflowID
+	if s := ec.Metadata["session_id"]; s != "" {
+		wfSession = s
+	}
+	ctx = telemetry.WithSession(ctx, wfSession, ec.Metadata["user_id"])
+
 	// Workflow-run root span (traces-module-replan M1-T1). Node spans nest under
 	// it via runCtx; the per-node Ledger/NodeTimings already kept below now also
 	// surface as a real trace tree.

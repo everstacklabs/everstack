@@ -551,6 +551,13 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 	if run.TenantID != "" {
 		httpReq.Header.Set("x-tenant-id", run.TenantID)
 	}
+	// Group every trace produced by this eval under the experiment (its
+	// dataset), so all runs over the same dataset share one session in the
+	// observability Sessions view. Honored by the gateway's caller-supplied
+	// session override (extractSessionID reads x-session-id).
+	if run.DatasetID != "" {
+		httpReq.Header.Set("x-session-id", run.DatasetID)
+	}
 
 	client := &http.Client{Timeout: 90 * time.Second}
 	start := time.Now()
