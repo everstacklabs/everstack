@@ -471,7 +471,7 @@ export const TracesTable = ({
                 const v = trace.tokenBreakdown?.inputTokens
                 if (!v || Number(v) <= 0) return <span className='text-xs text-white/30'>-</span>
                 return (
-                    <span className='font-mono text-xs text-indigo-300/90'>
+                    <span className='font-mono text-xs text-white/90'>
                         {formatTokensCompact(v)}
                     </span>
                 )
@@ -486,7 +486,7 @@ export const TracesTable = ({
                 const v = trace.tokenBreakdown?.outputTokens
                 if (!v || Number(v) <= 0) return <span className='text-xs text-white/30'>-</span>
                 return (
-                    <span className='font-mono text-xs text-teal-300/90'>
+                    <span className='font-mono text-xs text-white/90'>
                         {formatTokensCompact(v)}
                     </span>
                 )
@@ -503,8 +503,8 @@ export const TracesTable = ({
                     return <span className='text-xs text-white/30'>-</span>
                 }
                 return (
-                    <span className='font-mono text-xs text-amber-300/90 flex items-center gap-1'>
-                        <Database className='w-3 h-3 text-amber-400/60' />
+                    <span className='font-mono text-xs text-white/70 flex items-center gap-1'>
+                        <Database className='w-3 h-3 text-white/40' />
                         {formatTokensCompact(cached)}
                     </span>
                 )
@@ -521,8 +521,8 @@ export const TracesTable = ({
                     return <span className='text-xs text-white/30'>-</span>
                 }
                 return (
-                    <span className='font-mono text-xs text-violet-300/90 flex items-center gap-1'>
-                        <Brain className='w-3 h-3 text-violet-400/60' />
+                    <span className='font-mono text-xs text-white/70 flex items-center gap-1'>
+                        <Brain className='w-3 h-3 text-white/40' />
                         {formatTokensCompact(reasoning)}
                     </span>
                 )
