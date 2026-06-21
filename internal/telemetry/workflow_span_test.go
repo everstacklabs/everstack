@@ -70,6 +70,48 @@ func TestEmitterSpanNamesExcludeLifecycle(t *testing.T) {
 	}
 }
 
+func TestRecordGuardrailCheck(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := GetGlobalTracerProvider()
+	SetGlobalTracerProvider(tp)
+	defer SetGlobalTracerProvider(prev)
+
+	// Block case: violations present.
+	ctx, span := tp.Tracer("t").Start(context.Background(), "host")
+	RecordGuardrailCheck(ctx, "guardrail.input", []string{"pii: detected SSN", "prompt_injection: override"})
+	// Pass case: no violations.
+	RecordGuardrailCheck(ctx, "guardrail.output", nil)
+	span.End()
+
+	spans := exporter.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 span, got %d", len(spans))
+	}
+	events := spans[0].Events
+	if len(events) != 2 {
+		t.Fatalf("expected 2 guardrail events, got %d", len(events))
+	}
+	get := func(idx int) map[string]string {
+		m := map[string]string{}
+		for _, a := range events[idx].Attributes {
+			m[string(a.Key)] = a.Value.AsString()
+		}
+		return m
+	}
+	in := get(0)
+	if events[0].Name != "guardrail.input" || in[attrs.GuardrailResult] != "block" {
+		t.Errorf("input event = %q result=%q, want guardrail.input/block", events[0].Name, in[attrs.GuardrailResult])
+	}
+	if in[attrs.GuardrailRule] != "pii, prompt_injection" {
+		t.Errorf("rule = %q, want 'pii, prompt_injection'", in[attrs.GuardrailRule])
+	}
+	out := get(1)
+	if events[1].Name != "guardrail.output" || out[attrs.GuardrailResult] != "pass" {
+		t.Errorf("output event = %q result=%q, want guardrail.output/pass", events[1].Name, out[attrs.GuardrailResult])
+	}
+}
+
 func TestStartScorerSpanJoinsTrace(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))

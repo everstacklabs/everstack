@@ -6,6 +6,7 @@ import (
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
 )
 
@@ -61,6 +62,9 @@ func (e *OutputGuardrailsExecutor) Execute(ctx context.Context, node *engine.Gra
 			violations = append(violations, "toxicity: "+reason)
 		}
 	}
+
+	// Emit a guardrail span event so the trace shows the safety check (D7).
+	telemetry.RecordGuardrailCheck(ctx, "guardrail.output", violations)
 
 	if len(violations) > 0 {
 		ec.OutputBlocked = true

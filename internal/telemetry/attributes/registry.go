@@ -210,6 +210,12 @@ const (
 	ScoringState          = "scoring.state"           // Compact status summary (e.g. "2 done, 1 failed")
 	ScoringIdempotencyKey = "scoring.idempotency_key" // Per-scorer idempotency key for dedup/retry
 
+	// Guardrail span-event attributes (D7) — keys match the frontend parser in
+	// apps/admin/src/utils/guardrail-events.ts so checks render as a safety summary.
+	GuardrailResult     = "result"         // pass | block
+	GuardrailRule       = "guardrail.rule" // category/rule that fired
+	GuardrailViolations = "violations"     // detail of what was flagged
+
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version
 	ProviderRegion     = "provider.region"      // Provider region/datacenter

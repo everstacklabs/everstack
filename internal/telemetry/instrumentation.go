@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -10,6 +11,37 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// RecordGuardrailCheck emits a guardrail span event (D7) on the active span so
+// the trace detail can render a safety summary instead of a wall of untyped
+// events. violations are "category: reason" strings; an empty slice records a
+// pass. The event name and attribute keys match the frontend parser in
+// apps/admin/src/utils/guardrail-events.ts.
+func RecordGuardrailCheck(ctx context.Context, name string, violations []string) {
+	span := trace.SpanFromContext(ctx)
+	if !span.IsRecording() {
+		return
+	}
+	result := "pass"
+	kvs := []attribute.KeyValue{}
+	if len(violations) > 0 {
+		result = "block"
+		rules := make([]string, 0, len(violations))
+		for _, v := range violations {
+			if i := strings.Index(v, ":"); i > 0 {
+				rules = append(rules, strings.TrimSpace(v[:i]))
+			} else {
+				rules = append(rules, v)
+			}
+		}
+		kvs = append(kvs,
+			attribute.String(attrs.GuardrailRule, strings.Join(rules, ", ")),
+			attribute.String(attrs.GuardrailViolations, strings.Join(violations, "; ")),
+		)
+	}
+	kvs = append([]attribute.KeyValue{attribute.String(attrs.GuardrailResult, result)}, kvs...)
+	span.AddEvent(name, trace.WithAttributes(kvs...))
+}
 
 // addCorrelationIDToSpan extracts correlation_id from context and adds it to the span
 // if present. This enables log-to-trace linking via correlation_id.
