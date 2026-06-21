@@ -470,7 +470,7 @@ export const TracesTable = ({
                 if (formatted === '-') return <span className='text-xs text-white/40'>-</span>
                 return (
                     <span className='font-mono text-xs text-white/90 flex items-center gap-1'>
-                        <Zap className='w-3 h-3 text-amber-400/70' />
+                        <Zap className='w-3 h-3 text-white/40' />
                         {formatted}
                     </span>
                 )
