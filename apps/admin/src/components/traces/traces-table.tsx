@@ -495,6 +495,24 @@ export const TracesTable = ({
             },
         },
         {
+            id: 'metadata',
+            header: 'Metadata',
+            width: 110,
+            minWidth: 80,
+            render: (trace: Trace) => {
+                const count = trace.metadata ? Object.keys(trace.metadata).length : 0
+                if (count === 0) return <span className='text-xs text-white/30'>-</span>
+                return (
+                    <Badge
+                        variant='outline'
+                        className='text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/70'
+                    >
+                        {count} {count === 1 ? 'key' : 'keys'}
+                    </Badge>
+                )
+            },
+        },
+        {
             id: 'spans',
             header: 'Spans',
             width: 80,
