@@ -186,6 +186,10 @@ const (
 	EmbeddingDimension  = "embedding.dimension"   // Vector dimensionality
 	EmbeddingInputCount = "embedding.input_count" // Number of texts embedded
 
+	// Agent memory attributes (M1-T6)
+	MemoryOperation   = "memory.operation"    // retrieve | extract | consolidate
+	MemoryResultCount = "memory.result_count" // Memories retrieved / written
+
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version
 	ProviderRegion     = "provider.region"      // Provider region/datacenter

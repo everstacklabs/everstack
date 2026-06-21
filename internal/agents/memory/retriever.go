@@ -8,6 +8,9 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	vecmem "github.com/everstacklabs/everstack/internal/memory"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Retriever fetches relevant memories and formats them for system prompt injection.
@@ -38,6 +41,9 @@ type RetrieveResult struct {
 // The hierarchical priority is: user-scoped > agent-scoped > global-scoped.
 // When duplicate fact_keys exist across scopes, the narrower scope wins.
 func (r *Retriever) Retrieve(ctx context.Context, agentID, tenantID, userInput string, userID *string) (*RetrieveResult, error) {
+	ctx, span := telemetry.StartMemorySpan(ctx, "retrieve", agentID)
+	defer span.End()
+
 	topK := r.config.AutoRetrieveTopK
 	if topK <= 0 {
 		topK = 10
@@ -96,6 +102,7 @@ func (r *Retriever) Retrieve(ctx context.Context, agentID, tenantID, userInput s
 	// Format into prompt block
 	block := formatScopedMemoryBlock(deduped, allInstructions, summaries, ragResults)
 
+	span.SetAttributes(attribute.Int(attrs.MemoryResultCount, len(memoryIDs)))
 	return &RetrieveResult{
 		ContextBlock: block,
 		MemoryIDs:    memoryIDs,

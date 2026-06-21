@@ -39,6 +39,36 @@ func TestStartWorkflowNodeSpan(t *testing.T) {
 	}
 }
 
+func TestStartMemorySpan(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := GetGlobalTracerProvider()
+	SetGlobalTracerProvider(tp)
+	defer SetGlobalTracerProvider(prev)
+
+	_, span := StartMemorySpan(context.Background(), "retrieve", "agent-1")
+	span.End()
+
+	spans := exporter.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 span, got %d", len(spans))
+	}
+	s := spans[0]
+	if s.Name != "memory.retrieve" {
+		t.Errorf("span name = %q, want memory.retrieve", s.Name)
+	}
+	got := map[string]string{}
+	for _, a := range s.Attributes {
+		got[string(a.Key)] = a.Value.AsString()
+	}
+	if got[attrs.ObservationType] != string(ObservationTypeRetriever) {
+		t.Errorf("observation.type = %q, want RETRIEVER", got[attrs.ObservationType])
+	}
+	if got[attrs.AgentID] != "agent-1" || got[attrs.MemoryOperation] != "retrieve" {
+		t.Errorf("memory attrs wrong: %+v", got)
+	}
+}
+
 func TestStartWorkflowRunSpan(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))

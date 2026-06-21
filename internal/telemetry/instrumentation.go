@@ -721,6 +721,29 @@ func StartMemoryEmbeddingSpan(ctx context.Context, model string, opts ...trace.S
 	return ctx, span
 }
 
+// StartMemorySpan starts a span for an agent memory operation (M1-T6). op is one
+// of retrieve | extract | consolidate. Typed RETRIEVER (the memory category) so
+// it groups with vector queries in the trace tree.
+func StartMemorySpan(ctx context.Context, op, agentID string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeRetriever),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.AgentID, agentID),
+			attribute.String(attrs.MemoryOperation, op),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-memory")
+	ctx, span := tracer.Start(ctx, "memory."+op, allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
 // StartSandboxExecSpan starts a span for a sandbox command execution.
 func StartSandboxExecSpan(ctx context.Context, sandboxID, toolName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
 	spanName := fmt.Sprintf("sandbox.exec.%s", toolName)
