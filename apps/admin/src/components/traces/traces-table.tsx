@@ -5,7 +5,7 @@ import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
-import { Check, AlertCircle, CheckCircle2, GitCompare, Layers, Zap, User, Hash, Database, GitBranch, Brain } from 'lucide-react'
+import { Check, AlertCircle, CheckCircle2, GitCompare, Layers, Zap, User, Hash, Database, Brain } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { Route } from '@/routes/observability/traces'
 import { NavigationButtons } from '../common/navigation-buttons'
@@ -400,21 +400,6 @@ export const TracesTable = ({
                     <span className='flex items-center gap-1 text-xs text-white/70 font-mono truncate'>
                         <Hash className='w-3 h-3 text-white/40 shrink-0' />
                         <span className='truncate'>{trace.sessionId}</span>
-                    </span>
-                ) : (
-                    <span className='text-xs text-white/30'>-</span>
-                ),
-        },
-        {
-            id: 'thread',
-            header: 'Thread',
-            width: 130,
-            minWidth: 90,
-            render: (trace: Trace) =>
-                trace.threadId ? (
-                    <span className='flex items-center gap-1 text-xs text-white/70 font-mono truncate'>
-                        <GitBranch className='w-3 h-3 text-white/40 shrink-0' />
-                        <span className='truncate'>{trace.threadId}</span>
                     </span>
                 ) : (
                     <span className='text-xs text-white/30'>-</span>
