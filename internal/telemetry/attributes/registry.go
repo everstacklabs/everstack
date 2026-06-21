@@ -205,8 +205,10 @@ const (
 	A2ATarget   = "a2a.target"    // Remote agent name or endpoint host
 
 	// Scorer / eval attributes (M3)
-	ScorerName = "scorer.name"        // Scorer identifier
-	ScoreCount = "scorer.score_count" // Number of scores produced
+	ScorerName            = "scorer.name"             // Scorer identifier
+	ScoreCount            = "scorer.score_count"      // Number of scores produced
+	ScoringState          = "scoring.state"           // Compact status summary (e.g. "2 done, 1 failed")
+	ScoringIdempotencyKey = "scoring.idempotency_key" // Per-scorer idempotency key for dedup/retry
 
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version

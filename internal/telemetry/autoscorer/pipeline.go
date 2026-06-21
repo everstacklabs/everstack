@@ -8,6 +8,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
+	"github.com/everstacklabs/everstack/internal/telemetry/scoringstate"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -66,15 +67,25 @@ func (p *Pipeline) ScoreTurn(parentCtx context.Context, tc *TurnContext) {
 	ctx, runSpan := telemetry.StartScorerSpan(ctx, "pipeline")
 	defer runSpan.End()
 
+	// Async-scoring state (M3-T1): track which scorers ran, their idempotency
+	// keys, and status. Surfaced on the spans now; a Store persists it later.
+	state := scoringstate.NewState(tc.TraceID, "turn")
+
 	var allScores []*scores.Score
 	for _, scorer := range p.scorers {
+		tf := state.Trigger(scorer.Name(), int64(tc.TurnNumber))
 		sctx, span := telemetry.StartScorerSpan(ctx, scorer.Name())
+		span.SetAttributes(attribute.String(attrs.ScoringIdempotencyKey, tf.IdempotencyKey))
 		results := scorer.Score(sctx, tc)
+		state.Complete(scorer.Name(), len(results))
 		span.SetAttributes(attribute.Int(attrs.ScoreCount, len(results)))
 		span.End()
 		allScores = append(allScores, results...)
 	}
-	runSpan.SetAttributes(attribute.Int(attrs.ScoreCount, len(allScores)))
+	runSpan.SetAttributes(
+		attribute.Int(attrs.ScoreCount, len(allScores)),
+		attribute.String(attrs.ScoringState, state.Summary().String()),
+	)
 
 	if len(allScores) == 0 {
 		return
