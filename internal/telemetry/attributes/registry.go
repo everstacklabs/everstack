@@ -141,6 +141,7 @@ const (
 	TraceInput     = "trace.input"      // JSON payload of input (full, not truncated)
 	TraceOutput    = "trace.output"     // JSON payload of output (full, not truncated)
 	TraceSessionID = "trace.session_id" // Session identifier
+	TraceThreadID  = "trace.thread_id"  // Conversational thread, distinct from session
 	TraceUserID    = "trace.user_id"    // User identifier (trace level)
 	TraceName      = "trace.name"       // Trace name/description
 	TraceTags      = "trace.tags"       // JSON array of tags

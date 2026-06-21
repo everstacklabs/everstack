@@ -15,6 +15,10 @@ type TraceContext struct {
 	// Session and user tracking
 	SessionID string
 	UserID    string
+	// ThreadID is the conversational continuation, distinct from SessionID. A
+	// session is a product-level grouping; a thread is the multi-turn
+	// conversation, which may live within or span sessions.
+	ThreadID string
 
 	// Deployment metadata
 	Release     string
@@ -79,6 +83,7 @@ func (tc *TraceContext) clone() *TraceContext {
 	cp := &TraceContext{
 		SessionID:       tc.SessionID,
 		UserID:          tc.UserID,
+		ThreadID:        tc.ThreadID,
 		Release:         tc.Release,
 		Environment:     tc.Environment,
 		Tags:            tc.Tags,
@@ -121,6 +126,10 @@ func (tc *TraceContext) ApplyToSpan(span trace.Span) {
 
 	if tc.UserID != "" {
 		span.SetAttributes(attribute.String(attrs.TraceUserID, tc.UserID))
+	}
+
+	if tc.ThreadID != "" {
+		span.SetAttributes(attribute.String(attrs.TraceThreadID, tc.ThreadID))
 	}
 
 	if tc.TraceName != "" {

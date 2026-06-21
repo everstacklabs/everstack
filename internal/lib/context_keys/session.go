@@ -9,7 +9,11 @@ import (
 )
 
 // SessionIDKey stores a caller-supplied observability session ID in context.
-const SessionIDKey key = iota + 200
+// ThreadIDKey stores a caller-supplied conversational thread ID.
+const (
+	SessionIDKey key = iota + 200
+	ThreadIDKey
+)
 
 // Session ID header names (in order of priority). These let a caller group
 // related traces under one session across any module (agent, workflow,
@@ -56,4 +60,36 @@ func GetSessionID(ctx context.Context) string {
 		return sessionID
 	}
 	return ""
+}
+
+// Thread ID header names (in order of priority). A thread is a conversational
+// continuation distinct from a session, so callers can group multi-turn flows
+// independently of session boundaries.
+var threadIDHeaders = []string{
+	common.XThreadID,
+	common.EverstackThreadID,
+}
+
+// ExtractThreadID returns a caller-supplied thread ID from context or headers,
+// or "" if none was provided.
+func ExtractThreadID(ctx context.Context) string {
+	if threadID, ok := ctx.Value(ThreadIDKey).(string); ok && threadID != "" {
+		return threadID
+	}
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		for _, header := range threadIDHeaders {
+			if values := md.Get(header); len(values) > 0 && values[0] != "" {
+				return strings.TrimSpace(values[0])
+			}
+		}
+	}
+	return ""
+}
+
+// WithThreadID returns a new context with the thread ID stored.
+func WithThreadID(ctx context.Context, threadID string) context.Context {
+	if threadID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, ThreadIDKey, threadID)
 }

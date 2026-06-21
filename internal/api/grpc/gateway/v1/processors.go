@@ -112,6 +112,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		sessionID = correlationID
 	}
 	traceCtx.SessionID = sessionID
+	// Caller-supplied conversational thread (optional), distinct from session.
+	traceCtx.ThreadID = base.extractThreadID(ctx, req.GetMetadata())
 
 	// Set environment and release from environment variables or defaults
 	traceCtx.Environment = "development"
@@ -1464,6 +1466,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		embSessionID = correlationID
 	}
 	traceCtx.SessionID = embSessionID
+	traceCtx.ThreadID = base.extractThreadID(ctx, req.GetMetadata())
 
 	// Set environment and release from environment variables or defaults
 	traceCtx.Environment = "development"

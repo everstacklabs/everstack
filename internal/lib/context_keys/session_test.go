@@ -55,3 +55,32 @@ func TestWithSessionID_EmptyNoop(t *testing.T) {
 		t.Fatal("WithSessionID with empty id should return the parent context unchanged")
 	}
 }
+
+func TestExtractThreadID_FromHeaders(t *testing.T) {
+	cases := []struct {
+		name   string
+		header string
+	}{
+		{"x-thread-id", common.XThreadID},
+		{"x-mf-thread-id", common.EverstackThreadID},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			md := metadata.New(map[string]string{tc.header: "thread_hdr"})
+			ctx := metadata.NewIncomingContext(context.Background(), md)
+			if got := ExtractThreadID(ctx); got != "thread_hdr" {
+				t.Fatalf("ExtractThreadID = %q, want thread_hdr", got)
+			}
+		})
+	}
+}
+
+func TestExtractThreadID_ContextWinsAndEmptyDefault(t *testing.T) {
+	if got := ExtractThreadID(context.Background()); got != "" {
+		t.Fatalf("ExtractThreadID = %q, want empty when absent", got)
+	}
+	ctx := WithThreadID(context.Background(), "thread_ctx")
+	if got := ExtractThreadID(ctx); got != "thread_ctx" {
+		t.Fatalf("ExtractThreadID = %q, want thread_ctx", got)
+	}
+}
