@@ -764,6 +764,25 @@ func StartHarnessRunSpan(ctx context.Context, tenantID string, opts ...trace.Spa
 	return ctx, span
 }
 
+// StartSandboxFSSpan starts a span for a sandbox filesystem operation (M1-T3):
+// op is write | read | list | delete. Typed SANDBOX.
+func StartSandboxFSSpan(ctx context.Context, op, sandboxID string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeSandbox),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(attribute.String(attrs.SandboxID, sandboxID)),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, "sandbox.fs."+op, allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
 // StartSandboxExecSpan starts a span for a sandbox command execution.
 func StartSandboxExecSpan(ctx context.Context, sandboxID, toolName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
 	spanName := fmt.Sprintf("sandbox.exec.%s", toolName)

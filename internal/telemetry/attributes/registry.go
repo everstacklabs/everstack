@@ -584,6 +584,9 @@ const (
 	SandboxCommand     = "sandbox.command"      // Executed command (truncated)
 	SandboxStdoutBytes = "sandbox.stdout_bytes" // Size of captured stdout
 	SandboxStderrBytes = "sandbox.stderr_bytes" // Size of captured stderr
+	SandboxFSPath      = "sandbox.fs.path"      // File path for an fs operation
+	SandboxFSBytes     = "sandbox.fs.bytes"     // Bytes read / written
+	SandboxFSEntries   = "sandbox.fs.entries"   // Directory entries listed / files deleted
 
 	// Sandbox span event names
 	EventSandboxCreate  = "sandbox.create"

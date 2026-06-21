@@ -1884,8 +1884,15 @@ func (m *SandboxManager) WriteFile(ctx context.Context, sessionID, path string, 
 	}
 
 	defer m.touchLastUsed(sessionID)
+	ctx, span := telemetry.StartSandboxFSSpan(ctx, "write", inst.ID)
+	defer span.End()
+	span.SetAttributes(
+		attribute.String(attrs.SandboxFSPath, path),
+		attribute.Int(attrs.SandboxFSBytes, len(content)),
+	)
 	err := m.backend.WriteFile(ctx, inst.ID, path, content)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		if errors.Is(err, ErrSandboxNotRunning) {
 			m.purgeStaleSandbox(sessionID, inst.ID)
 		}
@@ -1907,13 +1914,18 @@ func (m *SandboxManager) ReadFile(ctx context.Context, sessionID, path string) (
 	}
 
 	defer m.touchLastUsed(sessionID)
+	ctx, span := telemetry.StartSandboxFSSpan(ctx, "read", inst.ID)
+	defer span.End()
+	span.SetAttributes(attribute.String(attrs.SandboxFSPath, path))
 	data, err := m.backend.ReadFile(ctx, inst.ID, path)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		if errors.Is(err, ErrSandboxNotRunning) {
 			m.purgeStaleSandbox(sessionID, inst.ID)
 		}
 		return nil, err
 	}
+	span.SetAttributes(attribute.Int(attrs.SandboxFSBytes, len(data)))
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileRead, "File read", map[string]interface{}{"path": path}, nil, "")
 	return data, nil
 }
@@ -1930,13 +1942,18 @@ func (m *SandboxManager) ListFiles(ctx context.Context, sessionID, path string) 
 	}
 
 	defer m.touchLastUsed(sessionID)
+	ctx, span := telemetry.StartSandboxFSSpan(ctx, "list", inst.ID)
+	defer span.End()
+	span.SetAttributes(attribute.String(attrs.SandboxFSPath, path))
 	files, err := m.backend.ListFiles(ctx, inst.ID, path)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		if errors.Is(err, ErrSandboxNotRunning) {
 			m.purgeStaleSandbox(sessionID, inst.ID)
 		}
 		return nil, err
 	}
+	span.SetAttributes(attribute.Int(attrs.SandboxFSEntries, len(files)))
 	return files, nil
 }
 
@@ -4101,16 +4118,23 @@ func (m *SandboxManager) DeleteFile(ctx context.Context, sessionID string, paths
 	}
 	defer m.touchLastUsed(sessionID)
 
+	ctx, span := telemetry.StartSandboxFSSpan(ctx, "delete", inst.ID)
+	defer span.End()
+	span.SetAttributes(attribute.Int(attrs.SandboxFSEntries, len(paths)))
+
 	args := append([]string{"rm", "-f"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
 		Command: args,
 		Timeout: 30 * time.Second,
 	})
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return fmt.Errorf("delete file failed: %w", err)
 	}
 	if result.ExitCode != 0 {
-		return fmt.Errorf("delete file failed: %s", result.Stderr)
+		delErr := fmt.Errorf("delete file failed: %s", result.Stderr)
+		telemetry.RecordError(span, delErr)
+		return delErr
 	}
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileDelete, "Files deleted", map[string]interface{}{"paths": paths}, nil, "")
 	return nil

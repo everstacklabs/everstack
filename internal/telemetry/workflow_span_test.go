@@ -69,6 +69,32 @@ func TestStartMemorySpan(t *testing.T) {
 	}
 }
 
+func TestStartSandboxFSSpan(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := GetGlobalTracerProvider()
+	SetGlobalTracerProvider(tp)
+	defer SetGlobalTracerProvider(prev)
+
+	_, span := StartSandboxFSSpan(context.Background(), "write", "sb-1")
+	span.End()
+
+	spans := exporter.GetSpans()
+	if len(spans) != 1 || spans[0].Name != "sandbox.fs.write" {
+		t.Fatalf("expected sandbox.fs.write span, got %+v", spans)
+	}
+	got := map[string]string{}
+	for _, a := range spans[0].Attributes {
+		got[string(a.Key)] = a.Value.AsString()
+	}
+	if got[attrs.ObservationType] != string(ObservationTypeSandbox) {
+		t.Errorf("observation.type = %q, want SANDBOX", got[attrs.ObservationType])
+	}
+	if got[attrs.SandboxID] != "sb-1" {
+		t.Errorf("sandbox.id = %q, want sb-1", got[attrs.SandboxID])
+	}
+}
+
 func TestStartHarnessRunSpan(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
