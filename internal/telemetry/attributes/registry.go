@@ -194,6 +194,11 @@ const (
 	HarnessPackages     = "harness.packages"     // Count of extra pip packages installed
 	IntegrationProvider = "integration.provider" // github | gitlab | linear | jira ...
 
+	// Browser automation attributes (M1-T4)
+	BrowserAction   = "browser.action"   // navigate | click | type | screenshot | ...
+	BrowserURL      = "browser.url"      // Target URL (navigate)
+	BrowserSelector = "browser.selector" // Element selector / index
+
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version
 	ProviderRegion     = "provider.region"      // Provider region/datacenter

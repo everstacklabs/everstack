@@ -764,6 +764,25 @@ func StartHarnessRunSpan(ctx context.Context, tenantID string, opts ...trace.Spa
 	return ctx, span
 }
 
+// StartBrowserSpan starts a span for a browser automation action (M1-T4): action
+// is navigate | click | type | screenshot | observe | ... Typed BROWSER.
+func StartBrowserSpan(ctx context.Context, action string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindClient),
+		WithObservationType(ObservationTypeBrowser),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(attribute.String(attrs.BrowserAction, action)),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, "browser."+action, allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
 // StartSandboxFSSpan starts a span for a sandbox filesystem operation (M1-T3):
 // op is write | read | list | delete. Typed SANDBOX.
 func StartSandboxFSSpan(ctx context.Context, op, sandboxID string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {

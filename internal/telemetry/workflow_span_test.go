@@ -69,6 +69,32 @@ func TestStartMemorySpan(t *testing.T) {
 	}
 }
 
+func TestStartBrowserSpan(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := GetGlobalTracerProvider()
+	SetGlobalTracerProvider(tp)
+	defer SetGlobalTracerProvider(prev)
+
+	_, span := StartBrowserSpan(context.Background(), "navigate")
+	span.End()
+
+	spans := exporter.GetSpans()
+	if len(spans) != 1 || spans[0].Name != "browser.navigate" {
+		t.Fatalf("expected browser.navigate span, got %+v", spans)
+	}
+	got := map[string]string{}
+	for _, a := range spans[0].Attributes {
+		got[string(a.Key)] = a.Value.AsString()
+	}
+	if got[attrs.ObservationType] != string(ObservationTypeBrowser) {
+		t.Errorf("observation.type = %q, want BROWSER", got[attrs.ObservationType])
+	}
+	if got[attrs.BrowserAction] != "navigate" {
+		t.Errorf("browser.action = %q, want navigate", got[attrs.BrowserAction])
+	}
+}
+
 func TestStartSandboxFSSpan(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))

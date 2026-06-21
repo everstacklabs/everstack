@@ -16,6 +16,9 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // BrowserSessionContext provides shared state for all browser tool handlers
@@ -411,9 +414,10 @@ var browserToolNames = []string{
 	"browser_tabs",
 }
 
-// NewBrowserHandlers creates all browser synthetic tool handlers.
+// NewBrowserHandlers creates all browser synthetic tool handlers, each wrapped
+// in a tracing decorator so every action emits a BROWSER span (M1-T4).
 func NewBrowserHandlers(bctx *BrowserSessionContext) []SyntheticToolHandler {
-	return []SyntheticToolHandler{
+	inner := []SyntheticToolHandler{
 		&browserNavigateHandler{bctx: bctx},
 		&browserObserveHandler{bctx: bctx},
 		&browserClickHandler{bctx: bctx},
@@ -424,6 +428,44 @@ func NewBrowserHandlers(bctx *BrowserSessionContext) []SyntheticToolHandler {
 		&browserScrollHandler{bctx: bctx},
 		&browserSelectHandler{bctx: bctx},
 		&browserTabsHandler{bctx: bctx},
+	}
+	out := make([]SyntheticToolHandler, len(inner))
+	for i, h := range inner {
+		out[i] = &tracedBrowserHandler{SyntheticToolHandler: h}
+	}
+	return out
+}
+
+// tracedBrowserHandler wraps a browser tool handler and emits a BROWSER span
+// around Execute. It embeds the inner handler so Name/Definition pass through,
+// and forwards wireBrowserEmitter so WireBrowserEmitter still finds it.
+type tracedBrowserHandler struct {
+	SyntheticToolHandler
+}
+
+func (t *tracedBrowserHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	action := strings.TrimPrefix(t.Name(), "browser_")
+	ctx, span := telemetry.StartBrowserSpan(ctx, action)
+	defer span.End()
+	if u, ok := args["url"].(string); ok && u != "" {
+		span.SetAttributes(attribute.String(attrs.BrowserURL, u))
+	}
+	if sel, ok := args["selector"].(string); ok && sel != "" {
+		span.SetAttributes(attribute.String(attrs.BrowserSelector, sel))
+	}
+
+	res, err := t.SyntheticToolHandler.Execute(ctx, args)
+	if err != nil {
+		telemetry.RecordError(span, err)
+	}
+	return res, err
+}
+
+// wireBrowserEmitter forwards emitter wiring to the inner handler so the UI
+// event stream keeps working through the decorator.
+func (t *tracedBrowserHandler) wireBrowserEmitter(emitter *agentrt.Emitter) {
+	if w, ok := t.SyntheticToolHandler.(browserEmitterWirer); ok {
+		w.wireBrowserEmitter(emitter)
 	}
 }
 
