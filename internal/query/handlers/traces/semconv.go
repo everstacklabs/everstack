@@ -79,6 +79,21 @@ var (
 		"user.id",
 		"user_id",
 	}
+	// Span-level (generation) I/O across namespaces. Unlike inputAttrs/outputAttrs
+	// these exclude the trace-level trace.input/output keys, so a non-root
+	// generation span reads its own messages, not the trace payload.
+	spanInputAttrs = []string{
+		"llm.request.messages",  // Everstack-native
+		"gen_ai.input.messages", // OTel GenAI
+		"gen_ai.prompt",         // OTel GenAI (legacy/string)
+		"input.value",           // OpenInference
+	}
+	spanOutputAttrs = []string{
+		"llm.response.choices",   // Everstack-native
+		"gen_ai.output.messages", // OTel GenAI
+		"gen_ai.completion",      // OTel GenAI (legacy/string)
+		"output.value",           // OpenInference
+	}
 )
 
 // coalesceString returns a SQL fragment that evaluates to the first non-empty
@@ -167,6 +182,16 @@ func SessionFromAttrs(attrs map[string]string) string {
 // UserFromAttrs returns the end-user id across all supported semconvs.
 func UserFromAttrs(attrs map[string]string) string {
 	return AttrFromMap(attrs, userAttrs...)
+}
+
+// SpanInputFromAttrs returns a generation span's input messages across semconvs.
+func SpanInputFromAttrs(attrs map[string]string) string {
+	return AttrFromMap(attrs, spanInputAttrs...)
+}
+
+// SpanOutputFromAttrs returns a generation span's output across semconvs.
+func SpanOutputFromAttrs(attrs map[string]string) string {
+	return AttrFromMap(attrs, spanOutputAttrs...)
 }
 
 // splitMetadataPredicate parses a "key=value" string into key + value parts.

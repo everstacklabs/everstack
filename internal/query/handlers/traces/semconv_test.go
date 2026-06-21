@@ -64,3 +64,27 @@ func TestSessionAndUserAcrossSemconvs(t *testing.T) {
 		t.Errorf("user.id user = %q, want u-1", got)
 	}
 }
+
+func TestSpanIOAcrossSemconvs(t *testing.T) {
+	// OTel-GenAI generation span input/output.
+	if got := SpanInputFromAttrs(map[string]string{"gen_ai.input.messages": "[in]"}); got != "[in]" {
+		t.Errorf("gen_ai input = %q, want [in]", got)
+	}
+	if got := SpanOutputFromAttrs(map[string]string{"gen_ai.output.messages": "[out]"}); got != "[out]" {
+		t.Errorf("gen_ai output = %q, want [out]", got)
+	}
+	// OpenInference.
+	if got := SpanInputFromAttrs(map[string]string{"input.value": "oi-in"}); got != "oi-in" {
+		t.Errorf("openinference input = %q, want oi-in", got)
+	}
+	// Native precedence.
+	if got := SpanInputFromAttrs(map[string]string{
+		"llm.request.messages": "native", "gen_ai.input.messages": "otel",
+	}); got != "native" {
+		t.Errorf("precedence input = %q, want native", got)
+	}
+	// Span-level I/O must NOT pull the trace-level payload key.
+	if got := SpanInputFromAttrs(map[string]string{"trace.input": "trace-payload"}); got != "" {
+		t.Errorf("span input wrongly read trace.input: %q", got)
+	}
+}
