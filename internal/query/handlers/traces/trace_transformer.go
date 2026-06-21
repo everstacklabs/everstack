@@ -73,11 +73,13 @@ func buildEverstackTrace(traceID string, spans []ClickHouseTrace, traceScores []
 		trace.Name = &name
 	}
 
-	if userID := getStringAttr(rootSpan.SpanAttributes, "trace.user_id"); userID != "" {
+	// Coalesce user/session across semconvs so OTel-GenAI and OpenInference spans
+	// group into sessions/users the same as native ones (A1).
+	if userID := UserFromAttrs(rootSpan.SpanAttributes); userID != "" {
 		trace.UserID = &userID
 	}
 
-	if sessionID := getStringAttr(rootSpan.SpanAttributes, "trace.session_id"); sessionID != "" {
+	if sessionID := SessionFromAttrs(rootSpan.SpanAttributes); sessionID != "" {
 		trace.SessionID = &sessionID
 	}
 

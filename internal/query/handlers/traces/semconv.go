@@ -9,10 +9,10 @@ import (
 //
 // We accept three semantic-convention namespaces simultaneously:
 //
-//  - Everstack-native (`llm.*`, `trace.*`) — what our own SDKs and agents emit.
-//  - OTel GenAI (`gen_ai.*`) — the official OpenTelemetry semantic-convention.
-//  - OpenInference (also under `llm.*`, but with different field names) —
-//    the de-facto convention used by LangChain, LlamaIndex, Instructor, etc.
+//   - Everstack-native (`llm.*`, `trace.*`) — what our own SDKs and agents emit.
+//   - OTel GenAI (`gen_ai.*`) — the official OpenTelemetry semantic-convention.
+//   - OpenInference (also under `llm.*`, but with different field names) —
+//     the de-facto convention used by LangChain, LlamaIndex, Instructor, etc.
 //
 // At read-time we coalesce across all of them so a span that arrived via any
 // supported SDK lands in the same columns. New attributes get added in one
@@ -49,10 +49,10 @@ var (
 	}
 	inputAttrs = []string{
 		"trace.input",
-		"llm.request.messages",   // Everstack-native full message array
-		"gen_ai.input.messages",  // OTel GenAI semconv (structured messages)
-		"gen_ai.prompt",          // OTel GenAI (legacy/string prompt)
-		"input.value",            // OpenInference
+		"llm.request.messages",  // Everstack-native full message array
+		"gen_ai.input.messages", // OTel GenAI semconv (structured messages)
+		"gen_ai.prompt",         // OTel GenAI (legacy/string prompt)
+		"input.value",           // OpenInference
 	}
 	outputAttrs = []string{
 		"trace.output",
@@ -65,10 +65,24 @@ var (
 		"llm.cost.total",
 		"cost.estimated_usd",
 	}
+	// Session / conversation grouping across namespaces. OTel GenAI uses
+	// gen_ai.conversation.id; OpenInference uses session.id. Without these, a
+	// span ingested via a non-native SDK would not group into a session.
+	sessionAttrs = []string{
+		"trace.session_id",
+		"gen_ai.conversation.id",
+		"session.id",
+		"session_id",
+	}
+	userAttrs = []string{
+		"trace.user_id",
+		"user.id",
+		"user_id",
+	}
 )
 
 // coalesceString returns a SQL fragment that evaluates to the first non-empty
-// string attribute among the given keys, falling back to ''.
+// string attribute among the given keys, falling back to ”.
 //
 //	coalesceString("SpanAttributes", "llm.model", "gen_ai.response.model")
 //	→ coalesce(nullIf(SpanAttributes['llm.model'], ''), nullIf(SpanAttributes['gen_ai.response.model'], ''), '')
@@ -141,6 +155,18 @@ func ModelFromAttrs(attrs map[string]string) string {
 // ProviderFromAttrs returns the provider name across all supported semconvs.
 func ProviderFromAttrs(attrs map[string]string) string {
 	return AttrFromMap(attrs, providerAttrs...)
+}
+
+// SessionFromAttrs returns the session/conversation id across all supported
+// semconvs (Everstack trace.session_id, OTel gen_ai.conversation.id,
+// OpenInference session.id).
+func SessionFromAttrs(attrs map[string]string) string {
+	return AttrFromMap(attrs, sessionAttrs...)
+}
+
+// UserFromAttrs returns the end-user id across all supported semconvs.
+func UserFromAttrs(attrs map[string]string) string {
+	return AttrFromMap(attrs, userAttrs...)
 }
 
 // splitMetadataPredicate parses a "key=value" string into key + value parts.
