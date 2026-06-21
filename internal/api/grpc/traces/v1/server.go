@@ -463,6 +463,7 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		ModelParameters: trace.ModelParameters,
 		TokenBreakdown:  buildListTokenBreakdown(trace),
 		Metadata:        parseMetadataJSON(trace.Metadata),
+		TraceKinds:      trace.TraceKinds,
 	}
 }
 

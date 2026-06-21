@@ -236,12 +236,13 @@ type TraceReadModel struct {
 	TotalCarbonSaved float64 `json:"total_carbon_saved" db:"TotalCarbonSaved"`
 	ModelParameters  string  `json:"model_parameters,omitempty" db:"ModelParameters"`
 	// Aggregated token usage + metadata for the traces list columns.
-	InputTokens     int64  `json:"input_tokens" db:"InputTokens"`
-	OutputTokens    int64  `json:"output_tokens" db:"OutputTokens"`
-	TotalTokens     int64  `json:"total_tokens" db:"TotalTokens"`
-	CachedTokens    int64  `json:"cached_tokens" db:"CachedTokens"`
-	ReasoningTokens int64  `json:"reasoning_tokens" db:"ReasoningTokens"`
-	Metadata        string `json:"metadata,omitempty" db:"Metadata"`
+	InputTokens     int64    `json:"input_tokens" db:"InputTokens"`
+	OutputTokens    int64    `json:"output_tokens" db:"OutputTokens"`
+	TotalTokens     int64    `json:"total_tokens" db:"TotalTokens"`
+	CachedTokens    int64    `json:"cached_tokens" db:"CachedTokens"`
+	ReasoningTokens int64    `json:"reasoning_tokens" db:"ReasoningTokens"`
+	Metadata        string   `json:"metadata,omitempty" db:"Metadata"`
+	TraceKinds      []string `json:"trace_kinds,omitempty" db:"TraceKinds"` // agent/workflow/sandbox/... derived from spans
 }
 
 // SpanEvent represents an event that occurred during a span's lifetime

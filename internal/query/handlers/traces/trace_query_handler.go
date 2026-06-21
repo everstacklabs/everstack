@@ -310,7 +310,14 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			sum(%s) as total_tokens,
 			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), 0)) as cached_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
-			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata
+			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
+			arrayFilter(x -> x != '', [
+				if(max(SpanName LIKE 'workflow.%%'), 'workflow', ''),
+				if(max(SpanName LIKE 'agent.%%'), 'agent', ''),
+				if(max(SpanName LIKE 'sandbox.%%'), 'sandbox', ''),
+				if(max(SpanName LIKE 'browser.%%'), 'browser', ''),
+				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')
+			]) as trace_kinds
 		FROM otel_traces
 		WHERE %s
 		GROUP BY TraceId
@@ -387,6 +394,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.CachedTokens,
 			&trace.ReasoningTokens,
 			&trace.Metadata,
+			&trace.TraceKinds,
 		); err != nil {
 			// Check if error is due to context cancellation
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -482,7 +490,14 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			sum(%s) as total_tokens,
 			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), 0)) as cached_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
-			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata
+			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
+			arrayFilter(x -> x != '', [
+				if(max(SpanName LIKE 'workflow.%%'), 'workflow', ''),
+				if(max(SpanName LIKE 'agent.%%'), 'agent', ''),
+				if(max(SpanName LIKE 'sandbox.%%'), 'sandbox', ''),
+				if(max(SpanName LIKE 'browser.%%'), 'browser', ''),
+				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')
+			]) as trace_kinds
 		FROM otel_traces
 		WHERE TraceId = ? AND %s
 		GROUP BY TraceId
@@ -538,6 +553,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		&trace.CachedTokens,
 		&trace.ReasoningTokens,
 		&trace.Metadata,
+		&trace.TraceKinds,
 	); err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to scan trace row")
 		return nil, fmt.Errorf("failed to scan trace: %w", err)

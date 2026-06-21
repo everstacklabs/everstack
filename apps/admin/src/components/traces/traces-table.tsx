@@ -342,22 +342,36 @@ export const TracesTable = ({
             ),
         },
         {
-            id: 'method',
-            header: 'Method',
-            width: 110,
-            minWidth: 100,
+            id: 'type',
+            header: 'Type',
+            width: 170,
+            minWidth: 110,
             render: (trace: Trace) => {
-                const method = getMethod(trace)
-                const colorClass = method === 'Chat'
-                    ? 'bg-sky-500/10 text-sky-400 border-sky-500/30'
-                    : method === 'Embeddings'
-                        ? 'bg-violet-500/10 text-violet-400 border-violet-500/30'
-                        : 'bg-zinc-500/10 text-zinc-400 border-zinc-500/30'
-
+                const kinds = trace.traceKinds ?? []
+                // Plain gateway calls (no agent/workflow/sandbox spans) fall back to
+                // the chat/embeddings method, which is their effective type.
+                if (kinds.length === 0) {
+                    return (
+                        <Badge
+                            variant='outline'
+                            className='text-xs py-0.5 bg-brand-main-700/40 border-brand-main-500 text-white/60'
+                        >
+                            {getMethod(trace)}
+                        </Badge>
+                    )
+                }
                 return (
-                    <Badge variant='outline' className={`text-xs py-0.5 ${colorClass}`}>
-                        {method}
-                    </Badge>
+                    <div className='flex items-center gap-1 flex-wrap'>
+                        {kinds.map((k) => (
+                            <Badge
+                                key={k}
+                                variant='outline'
+                                className='text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/80 capitalize'
+                            >
+                                {k}
+                            </Badge>
+                        ))}
+                    </div>
                 )
             },
         },
