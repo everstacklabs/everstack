@@ -5,7 +5,7 @@ import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
-import { Check, AlertCircle, CheckCircle2, GitCompare, Layers, Zap } from 'lucide-react'
+import { Check, AlertCircle, CheckCircle2, GitCompare, Layers, Zap, User, Hash, Database, GitBranch, Brain } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { Route } from '@/routes/observability/traces'
 import { NavigationButtons } from '../common/navigation-buttons'
@@ -340,6 +340,51 @@ export const TracesTable = ({
             },
         },
         {
+            id: 'user',
+            header: 'User',
+            width: 130,
+            minWidth: 90,
+            render: (trace: Trace) =>
+                trace.userId ? (
+                    <span className='flex items-center gap-1 text-xs text-white/70 truncate'>
+                        <User className='w-3 h-3 text-white/40 shrink-0' />
+                        <span className='truncate'>{trace.userId}</span>
+                    </span>
+                ) : (
+                    <span className='text-xs text-white/30'>-</span>
+                ),
+        },
+        {
+            id: 'session',
+            header: 'Session',
+            width: 130,
+            minWidth: 90,
+            render: (trace: Trace) =>
+                trace.sessionId ? (
+                    <span className='flex items-center gap-1 text-xs text-white/70 font-mono truncate'>
+                        <Hash className='w-3 h-3 text-white/40 shrink-0' />
+                        <span className='truncate'>{trace.sessionId}</span>
+                    </span>
+                ) : (
+                    <span className='text-xs text-white/30'>-</span>
+                ),
+        },
+        {
+            id: 'thread',
+            header: 'Thread',
+            width: 130,
+            minWidth: 90,
+            render: (trace: Trace) =>
+                trace.threadId ? (
+                    <span className='flex items-center gap-1 text-xs text-white/70 font-mono truncate'>
+                        <GitBranch className='w-3 h-3 text-white/40 shrink-0' />
+                        <span className='truncate'>{trace.threadId}</span>
+                    </span>
+                ) : (
+                    <span className='text-xs text-white/30'>-</span>
+                ),
+        },
+        {
             id: 'input',
             header: 'Input',
             width: 300,
@@ -392,6 +437,60 @@ export const TracesTable = ({
                         <Zap className='w-3 h-3 text-amber-400/70' />
                         {formatted}
                     </span>
+                )
+            },
+        },
+        {
+            id: 'cached',
+            header: 'Cached',
+            width: 100,
+            minWidth: 70,
+            render: (trace: Trace) => {
+                const cached = trace.tokenBreakdown?.promptDetails?.cachedTokens
+                if (!cached || Number(cached) <= 0) {
+                    return <span className='text-xs text-white/30'>-</span>
+                }
+                return (
+                    <span className='font-mono text-xs text-amber-300/90 flex items-center gap-1'>
+                        <Database className='w-3 h-3 text-amber-400/60' />
+                        {formatTokensCompact(cached)}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'reasoning',
+            header: 'Reasoning',
+            width: 100,
+            minWidth: 80,
+            render: (trace: Trace) => {
+                const reasoning = trace.tokenBreakdown?.completionDetails?.reasoningTokens
+                if (!reasoning || Number(reasoning) <= 0) {
+                    return <span className='text-xs text-white/30'>-</span>
+                }
+                return (
+                    <span className='font-mono text-xs text-violet-300/90 flex items-center gap-1'>
+                        <Brain className='w-3 h-3 text-violet-400/60' />
+                        {formatTokensCompact(reasoning)}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'errors',
+            header: 'Errors',
+            width: 80,
+            minWidth: 60,
+            render: (trace: Trace) => {
+                const n = trace.errorCount || 0
+                if (n <= 0) return <span className='text-xs text-white/30'>-</span>
+                return (
+                    <Badge
+                        variant='outline'
+                        className='text-xs py-0.5 bg-rose-500/10 text-rose-400 border-rose-500/30'
+                    >
+                        {n}
+                    </Badge>
                 )
             },
         },
