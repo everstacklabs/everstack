@@ -123,7 +123,7 @@ export function MetricMultiChart({
                 tickLine={false}
                 axisLine={{ stroke: 'rgba(255,255,255,0.08)' }}
                 minTickGap={48}
-                tickFormatter={(v) => dayjs(v).format(timeFmt)}
+                tickFormatter={(v: number) => dayjs(v).format(timeFmt)}
               />
               <YAxis
                 orientation="right"
