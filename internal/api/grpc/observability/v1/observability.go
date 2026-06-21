@@ -679,6 +679,7 @@ func sessionToProto(s *traceshandler.SessionReadModel) *tracespb.TraceSession {
 		Models:            s.Models,
 		Tags:              s.Tags,
 		Environment:       s.Environment,
+		Kinds:             s.Kinds,
 	}
 }
 

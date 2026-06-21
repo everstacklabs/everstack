@@ -107,6 +107,9 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 
 	sqlQuery := fmt.Sprintf(`
 		INSERT INTO trace_sessions
+			(tenant_id, session_id, user_id, first_trace_at, last_trace_at,
+			 trace_count, total_duration_ns, total_input_tokens, total_output_tokens,
+			 total_cost, error_count, models, tags, environment, kinds, updated_at)
 		SELECT
 			-- Bridge: prefer the per-span tenant.id (canonical), fall back to
 			-- the resource-level one for spans emitted before the
@@ -129,6 +132,22 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 			groupUniqArray(SpanAttributes['model.requested']) as models,
 			[] as tags,
 			anyIf(ResourceAttributes['deployment.environment'], ResourceAttributes['deployment.environment'] != '') as environment,
+			-- Per-session execution kinds, derived from each trace's root span so
+			-- the Sessions view shows agent/workflow/sandbox/llm/combos. Mirrors
+			-- the traces list trace_kinds. Root-only (ParentSpanId = '') already,
+			-- so each row is one trace's root.
+			arrayFilter(x -> x != '', groupUniqArray(multiIf(
+				SpanName LIKE 'workflow.%%', 'workflow',
+				SpanName LIKE 'agent.%%', 'agent',
+				SpanName LIKE 'sandbox.%%', 'sandbox',
+				SpanName LIKE 'browser.%%', 'browser',
+				SpanName LIKE 'memory.%%', 'memory',
+				SpanName LIKE 'vector.%%', 'memory',
+				SpanName LIKE 'harness.%%', 'harness',
+				SpanName IN ('gateway.chat.completion', 'gateway.embeddings'), 'llm',
+				SpanName LIKE 'provider.%%', 'llm',
+				''
+			))) as kinds,
 			now64(3) as updated_at
 		FROM otel_traces
 		WHERE

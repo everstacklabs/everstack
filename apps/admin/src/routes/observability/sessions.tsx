@@ -1,9 +1,11 @@
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceSessions } from '@/hooks/observability/use-sessions'
-import { Iconify } from '@everstack/ui/icons'
+import { Iconify, ui } from '@everstack/ui'
 import { Loader } from '@everstack/ui/components'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+
+const { Badge } = ui
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
 
@@ -42,6 +44,31 @@ function SessionsPage() {
                     {s.sessionId?.length > 20 ? `${s.sessionId.substring(0, 20)}...` : s.sessionId}
                 </span>
             ),
+        },
+        {
+            id: 'kind',
+            header: 'Kind',
+            width: 160,
+            minWidth: 100,
+            render: (s: any) => {
+                const kinds: string[] = s.kinds ?? []
+                if (kinds.length === 0) {
+                    return <span className="text-xs text-brand-main-100/50">-</span>
+                }
+                return (
+                    <div className="flex items-center gap-1 flex-wrap">
+                        {kinds.map((k) => (
+                            <Badge
+                                key={k}
+                                variant="outline"
+                                className="text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/80 capitalize"
+                            >
+                                {k}
+                            </Badge>
+                        ))}
+                    </div>
+                )
+            },
         },
         {
             id: 'userId',
