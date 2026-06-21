@@ -194,7 +194,9 @@ func DetermineObservationTypeFromSpanName(spanName string) ObservationType {
 		return ObservationTypeIntegration
 	case strings.HasPrefix(name, "harness."), strings.HasPrefix(name, "adk."):
 		return ObservationTypeHarness
-	case strings.HasPrefix(name, "mcp."), strings.HasPrefix(name, "a2a."):
+	case strings.HasPrefix(name, "a2a."):
+		return ObservationTypeAgent
+	case strings.HasPrefix(name, "mcp."):
 		return ObservationTypeTool
 	case strings.HasPrefix(name, "tts."), strings.HasPrefix(name, "stt."), strings.HasPrefix(name, "voice."):
 		return ObservationTypeMedia

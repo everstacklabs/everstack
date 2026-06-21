@@ -764,6 +764,46 @@ func StartHarnessRunSpan(ctx context.Context, tenantID string, opts ...trace.Spa
 	return ctx, span
 }
 
+// StartMCPToolSpan starts a span for an MCP tool call (M1-T10). Typed TOOL.
+func StartMCPToolSpan(ctx context.Context, serverID, toolName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindClient),
+		WithObservationType(ObservationTypeTool),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.MCPServerID, serverID),
+			attribute.String(attrs.MCPToolName, toolName),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, "mcp.tool.call", allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartA2ACallSpan starts a span for an outbound agent-to-agent call (M1-T10).
+// Typed AGENT: it invokes another agent.
+func StartA2ACallSpan(ctx context.Context, target string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindClient),
+		WithObservationType(ObservationTypeAgent),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(attribute.String(attrs.A2ATarget, target)),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, "a2a.call", allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
 // StartBrowserSpan starts a span for a browser automation action (M1-T4): action
 // is navigate | click | type | screenshot | observe | ... Typed BROWSER.
 func StartBrowserSpan(ctx context.Context, action string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {

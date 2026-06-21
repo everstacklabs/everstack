@@ -199,6 +199,11 @@ const (
 	BrowserURL      = "browser.url"      // Target URL (navigate)
 	BrowserSelector = "browser.selector" // Element selector / index
 
+	// MCP / A2A attributes (M1-T10)
+	MCPServerID = "mcp.server_id" // MCP server id
+	MCPToolName = "mcp.tool_name" // MCP tool invoked
+	A2ATarget   = "a2a.target"    // Remote agent name or endpoint host
+
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version
 	ProviderRegion     = "provider.region"      // Provider region/datacenter

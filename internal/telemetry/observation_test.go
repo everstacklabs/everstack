@@ -28,7 +28,7 @@ func TestDetermineObservationTypeFromSpanName(t *testing.T) {
 		"harness.exec":           ObservationTypeHarness,
 		"adk.run":                ObservationTypeHarness,
 		"mcp.tool.call":          ObservationTypeTool,
-		"a2a.call":               ObservationTypeTool,
+		"a2a.call":               ObservationTypeAgent,
 		"tts.synthesize":         ObservationTypeMedia,
 		"stream.first_chunk":     ObservationTypeEvent,
 		"fallback.attempt":       ObservationTypeSpan,

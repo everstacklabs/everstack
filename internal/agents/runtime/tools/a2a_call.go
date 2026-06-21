@@ -9,11 +9,25 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/telemetry"
 )
+
+// a2aTargetHost returns the endpoint host for the a2a.target span attribute,
+// stripping any path/query so credentials never reach the span.
+func a2aTargetHost(endpoint string) string {
+	if endpoint == "" {
+		return ""
+	}
+	if u, err := url.Parse(endpoint); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return endpoint
+}
 
 // A2ACallHandler is a synthetic tool that lets an Everstack agent call a remote
 // A2A (Agent2Agent) agent — including agents hosted by Google ADK or any other
@@ -77,6 +91,13 @@ func (h *A2ACallHandler) Execute(ctx context.Context, args map[string]interface{
 	endpoint = strings.TrimSpace(endpoint)
 	remote = strings.TrimSpace(remote)
 
+	target := remote
+	if target == "" {
+		target = a2aTargetHost(endpoint)
+	}
+	ctx, span := telemetry.StartA2ACallSpan(ctx, target)
+	defer span.End()
+
 	// Resolve a saved remote by name when given (and no explicit endpoint).
 	if endpoint == "" && remote != "" && h.Remotes != nil {
 		ep, tok, found, err := h.Remotes.Resolve(ctx, remote)
@@ -134,16 +155,21 @@ func (h *A2ACallHandler) Execute(ctx context.Context, args map[string]interface{
 
 	resp, err := client.Do(req)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return "", fmt.Errorf("a2a_call: request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode == http.StatusUnauthorized {
-		return "", fmt.Errorf("a2a_call: remote agent rejected authentication (401); provide a valid auth_token")
+		authErr := fmt.Errorf("a2a_call: remote agent rejected authentication (401); provide a valid auth_token")
+		telemetry.RecordError(span, authErr)
+		return "", authErr
 	}
 	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("a2a_call: remote returned HTTP %d: %s", resp.StatusCode, truncate(string(raw), 300))
+		httpErr := fmt.Errorf("a2a_call: remote returned HTTP %d: %s", resp.StatusCode, truncate(string(raw), 300))
+		telemetry.RecordError(span, httpErr)
+		return "", httpErr
 	}
 
 	return parseA2AResult(raw)

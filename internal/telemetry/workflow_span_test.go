@@ -2,12 +2,121 @@ package telemetry
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
+
+// TestEmitterSpanNamesExcludeLifecycle is the M1-T11 denylist guard: it exercises
+// every emitter helper and asserts none produce an operational/lifecycle event
+// name, and that every emitted span carries a known semantic prefix. This keeps
+// the "instrument semantic operations, not lifecycle" boundary honest.
+func TestEmitterSpanNamesExcludeLifecycle(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := GetGlobalTracerProvider()
+	SetGlobalTracerProvider(tp)
+	defer SetGlobalTracerProvider(prev)
+
+	ctx := context.Background()
+	_, s := StartWorkflowRunSpan(ctx, "w", "r", "t")
+	s.End()
+	_, s = StartWorkflowNodeSpan(ctx, "n", "provider", "x")
+	s.End()
+	_, s = StartMemorySpan(ctx, "retrieve", "a")
+	s.End()
+	_, s = StartSandboxFSSpan(ctx, "write", "sb")
+	s.End()
+	_, s = StartSandboxExecSpan(ctx, "sb", "git")
+	s.End()
+	_, s = StartHarnessRunSpan(ctx, "t")
+	s.End()
+	_, s = StartBrowserSpan(ctx, "navigate")
+	s.End()
+	_, s = StartMCPToolSpan(ctx, "srv", "tool")
+	s.End()
+	_, s = StartA2ACallSpan(ctx, "host")
+	s.End()
+	_, s = StartMemoryEmbeddingSpan(ctx, "m")
+	s.End()
+	_, s = StartVectorStoreSpan(ctx, "query", "pgvector")
+	s.End()
+
+	denylist := map[string]bool{
+		"sandbox.create": true, "sandbox.ready": true, "sandbox.destroy": true,
+		"session.start": true, "session.end": true, "turn.start": true,
+		"turn.end": true, "approval.requested": true, "user_input.requested": true,
+	}
+	allowed := []string{"workflow.", "memory.", "sandbox.", "harness.", "browser.", "mcp.", "a2a.", "embedding.", "vector."}
+	for _, sp := range exporter.GetSpans() {
+		if denylist[sp.Name] {
+			t.Errorf("emitter produced an operational/lifecycle span name: %q", sp.Name)
+		}
+		ok := false
+		for _, p := range allowed {
+			if strings.HasPrefix(sp.Name, p) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			t.Errorf("span %q has no known semantic prefix", sp.Name)
+		}
+	}
+}
+
+func TestStartMCPToolSpan(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := GetGlobalTracerProvider()
+	SetGlobalTracerProvider(tp)
+	defer SetGlobalTracerProvider(prev)
+
+	_, span := StartMCPToolSpan(context.Background(), "srv-1", "search")
+	span.End()
+	spans := exporter.GetSpans()
+	if len(spans) != 1 || spans[0].Name != "mcp.tool.call" {
+		t.Fatalf("expected mcp.tool.call span, got %+v", spans)
+	}
+	got := map[string]string{}
+	for _, a := range spans[0].Attributes {
+		got[string(a.Key)] = a.Value.AsString()
+	}
+	if got[attrs.ObservationType] != string(ObservationTypeTool) {
+		t.Errorf("observation.type = %q, want TOOL", got[attrs.ObservationType])
+	}
+	if got[attrs.MCPServerID] != "srv-1" || got[attrs.MCPToolName] != "search" {
+		t.Errorf("mcp attrs wrong: %+v", got)
+	}
+}
+
+func TestStartA2ACallSpan(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := GetGlobalTracerProvider()
+	SetGlobalTracerProvider(tp)
+	defer SetGlobalTracerProvider(prev)
+
+	_, span := StartA2ACallSpan(context.Background(), "peer.example.com")
+	span.End()
+	spans := exporter.GetSpans()
+	if len(spans) != 1 || spans[0].Name != "a2a.call" {
+		t.Fatalf("expected a2a.call span, got %+v", spans)
+	}
+	got := map[string]string{}
+	for _, a := range spans[0].Attributes {
+		got[string(a.Key)] = a.Value.AsString()
+	}
+	if got[attrs.ObservationType] != string(ObservationTypeAgent) {
+		t.Errorf("observation.type = %q, want AGENT", got[attrs.ObservationType])
+	}
+	if got[attrs.A2ATarget] != "peer.example.com" {
+		t.Errorf("a2a.target = %q", got[attrs.A2ATarget])
+	}
+}
 
 func TestStartWorkflowNodeSpan(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
