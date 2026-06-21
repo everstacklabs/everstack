@@ -515,6 +515,10 @@ func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 	// "?token=<long-lived JWT>" flow which leaked a real token in the URL.
 	router.HandleFunc("/auth/cloud-callback", h.handleCloudCallback).Methods("GET")
 
+	// OIDC relying-party routes (standard authorization_code + PKCE against the
+	// cloud OpenID Provider). Flag-gated; dual-run with the launch-code flow.
+	h.registerOIDCRelyingParty(router)
+
 }
 
 // Ensure SelfHostedAuthHandler implements authconnect.AuthServiceHandler at compile time.
