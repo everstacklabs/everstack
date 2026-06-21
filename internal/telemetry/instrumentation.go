@@ -804,6 +804,52 @@ func StartA2ACallSpan(ctx context.Context, target string, opts ...trace.SpanStar
 	return ctx, span
 }
 
+// StartScorerSpan starts a span for a scorer / facet execution (M3-T2). Typed
+// SCORER and flagged purpose=scorer so it nests under the scored trace but is
+// excluded from the host trace's cost/latency/token rollups.
+func StartScorerSpan(ctx context.Context, scorerName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeScorer),
+		WithObservationPurpose(PurposeScorer),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(attribute.String(attrs.ScorerName, scorerName)),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-eval")
+	ctx, span := tracer.Start(ctx, "scorer."+scorerName, allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// ScorerTraceContext returns a context whose span context carries traceIDHex, so
+// scorer spans created from it join the original trace (M3-T2). The autoscorer
+// runs in a detached goroutine without the original span context, so we
+// reconstruct one from the trace id alone (a stable non-zero span id is derived
+// from the trace id; sharing the trace id is what groups the spans in the UI).
+// If traceIDHex is not a valid trace id, ctx is returned unchanged.
+func ScorerTraceContext(ctx context.Context, traceIDHex string) context.Context {
+	tid, err := trace.TraceIDFromHex(traceIDHex)
+	if err != nil {
+		return ctx
+	}
+	var sid trace.SpanID
+	copy(sid[:], tid[:8])
+	sc := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    tid,
+		SpanID:     sid,
+		TraceFlags: trace.FlagsSampled,
+		Remote:     true,
+	})
+	if !sc.IsValid() {
+		return ctx
+	}
+	return trace.ContextWithRemoteSpanContext(ctx, sc)
+}
+
 // StartBrowserSpan starts a span for a browser automation action (M1-T4): action
 // is navigate | click | type | screenshot | observe | ... Typed BROWSER.
 func StartBrowserSpan(ctx context.Context, action string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {

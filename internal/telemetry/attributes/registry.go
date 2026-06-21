@@ -204,6 +204,10 @@ const (
 	MCPToolName = "mcp.tool_name" // MCP tool invoked
 	A2ATarget   = "a2a.target"    // Remote agent name or endpoint host
 
+	// Scorer / eval attributes (M3)
+	ScorerName = "scorer.name"        // Scorer identifier
+	ScoreCount = "scorer.score_count" // Number of scores produced
+
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version
 	ProviderRegion     = "provider.region"      // Provider region/datacenter

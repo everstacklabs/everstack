@@ -44,13 +44,15 @@ func TestEmitterSpanNamesExcludeLifecycle(t *testing.T) {
 	s.End()
 	_, s = StartVectorStoreSpan(ctx, "query", "pgvector")
 	s.End()
+	_, s = StartScorerSpan(ctx, "task_completion")
+	s.End()
 
 	denylist := map[string]bool{
 		"sandbox.create": true, "sandbox.ready": true, "sandbox.destroy": true,
 		"session.start": true, "session.end": true, "turn.start": true,
 		"turn.end": true, "approval.requested": true, "user_input.requested": true,
 	}
-	allowed := []string{"workflow.", "memory.", "sandbox.", "harness.", "browser.", "mcp.", "a2a.", "embedding.", "vector."}
+	allowed := []string{"workflow.", "memory.", "sandbox.", "harness.", "browser.", "mcp.", "a2a.", "embedding.", "vector.", "scorer."}
 	for _, sp := range exporter.GetSpans() {
 		if denylist[sp.Name] {
 			t.Errorf("emitter produced an operational/lifecycle span name: %q", sp.Name)
@@ -65,6 +67,49 @@ func TestEmitterSpanNamesExcludeLifecycle(t *testing.T) {
 		if !ok {
 			t.Errorf("span %q has no known semantic prefix", sp.Name)
 		}
+	}
+}
+
+func TestStartScorerSpanJoinsTrace(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := GetGlobalTracerProvider()
+	SetGlobalTracerProvider(tp)
+	defer SetGlobalTracerProvider(prev)
+
+	const traceHex = "0123456789abcdef0123456789abcdef"
+	ctx := ScorerTraceContext(context.Background(), traceHex)
+	_, span := StartScorerSpan(ctx, "task_completion")
+	span.End()
+
+	spans := exporter.GetSpans()
+	if len(spans) != 1 || spans[0].Name != "scorer.task_completion" {
+		t.Fatalf("expected scorer.task_completion span, got %+v", spans)
+	}
+	// The scorer span must join the original trace.
+	if got := spans[0].SpanContext.TraceID().String(); got != traceHex {
+		t.Errorf("scorer span trace id = %q, want %q", got, traceHex)
+	}
+	got := map[string]string{}
+	for _, a := range spans[0].Attributes {
+		got[string(a.Key)] = a.Value.AsString()
+	}
+	if got[attrs.ObservationType] != string(ObservationTypeScorer) {
+		t.Errorf("observation.type = %q, want SCORER", got[attrs.ObservationType])
+	}
+	if got[attrs.ObservationPurpose] != string(PurposeScorer) {
+		t.Errorf("purpose = %q, want scorer", got[attrs.ObservationPurpose])
+	}
+	if got[attrs.ScorerName] != "task_completion" {
+		t.Errorf("scorer.name = %q", got[attrs.ScorerName])
+	}
+}
+
+func TestScorerTraceContextInvalid(t *testing.T) {
+	// An invalid trace id leaves the context unchanged (no panic, no join).
+	ctx := ScorerTraceContext(context.Background(), "not-a-trace-id")
+	if ctx == nil {
+		t.Fatal("nil context returned")
 	}
 }
 

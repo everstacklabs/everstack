@@ -5,7 +5,10 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Pipeline orchestrates all registered scorers and persists their output.
@@ -56,11 +59,22 @@ func (p *Pipeline) ScoreTurn(parentCtx context.Context, tc *TurnContext) {
 	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
 
+	// Join the original trace and open a scorer-pipeline span (M3-T2). Scorer
+	// runs become inspectable spans under the scored trace, flagged purpose=scorer
+	// so they are excluded from the host trace's cost/latency rollups.
+	ctx = telemetry.ScorerTraceContext(ctx, tc.TraceID)
+	ctx, runSpan := telemetry.StartScorerSpan(ctx, "pipeline")
+	defer runSpan.End()
+
 	var allScores []*scores.Score
 	for _, scorer := range p.scorers {
-		results := scorer.Score(ctx, tc)
+		sctx, span := telemetry.StartScorerSpan(ctx, scorer.Name())
+		results := scorer.Score(sctx, tc)
+		span.SetAttributes(attribute.Int(attrs.ScoreCount, len(results)))
+		span.End()
 		allScores = append(allScores, results...)
 	}
+	runSpan.SetAttributes(attribute.Int(attrs.ScoreCount, len(allScores)))
 
 	if len(allScores) == 0 {
 		return
