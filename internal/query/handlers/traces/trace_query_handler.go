@@ -304,7 +304,13 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
-			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
+			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters,
+			sum(%s) as input_tokens,
+			sum(%s) as output_tokens,
+			sum(%s) as total_tokens,
+			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), 0)) as cached_tokens,
+			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
+			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata
 		FROM otel_traces
 		WHERE %s
 		GROUP BY TraceId
@@ -317,6 +323,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		traceInputSQL(),
 		traceOutputSQL(),
 		costSQL(),
+		inputTokensSQL(), outputTokensSQL(), totalTokensSQL(),
 		joinConditions(whereConditions), havingClause)
 
 	// Append HAVING args before LIMIT/OFFSET
@@ -374,6 +381,12 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.TotalSavings,
 			&trace.TotalCarbonSaved,
 			&trace.ModelParameters,
+			&trace.InputTokens,
+			&trace.OutputTokens,
+			&trace.TotalTokens,
+			&trace.CachedTokens,
+			&trace.ReasoningTokens,
+			&trace.Metadata,
 		); err != nil {
 			// Check if error is due to context cancellation
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -463,7 +476,13 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
-			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
+			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters,
+			sum(%s) as input_tokens,
+			sum(%s) as output_tokens,
+			sum(%s) as total_tokens,
+			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), 0)) as cached_tokens,
+			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
+			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata
 		FROM otel_traces
 		WHERE TraceId = ? AND %s
 		GROUP BY TraceId
@@ -473,6 +492,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		traceInputSQL(),
 		traceOutputSQL(),
 		costSQL(),
+		inputTokensSQL(), outputTokensSQL(), totalTokensSQL(),
 		getTraceTenantClause)
 
 	rows, err := h.conn.Query(ctx, sqlQuery, append([]interface{}{getTraceQuery.TraceID}, getTraceTenantArgs...)...)
@@ -512,6 +532,12 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		&trace.TotalSavings,
 		&trace.TotalCarbonSaved,
 		&trace.ModelParameters,
+		&trace.InputTokens,
+		&trace.OutputTokens,
+		&trace.TotalTokens,
+		&trace.CachedTokens,
+		&trace.ReasoningTokens,
+		&trace.Metadata,
 	); err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to scan trace row")
 		return nil, fmt.Errorf("failed to scan trace: %w", err)

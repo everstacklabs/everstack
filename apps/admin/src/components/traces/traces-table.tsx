@@ -278,6 +278,28 @@ export const TracesTable = ({
             ),
         },
         {
+            id: 'trace_id',
+            header: 'Trace ID',
+            width: 120,
+            minWidth: 90,
+            render: (trace: Trace) =>
+                trace.traceId ? (
+                    <span
+                        className='font-mono text-xs text-white/50 truncate block cursor-pointer hover:text-white/80'
+                        title={`${trace.traceId} (click to copy)`}
+                        onClick={(e) => {
+                            e.stopPropagation()
+                            copyToClipboard(trace.traceId)
+                            toast.success('Trace ID copied')
+                        }}
+                    >
+                        {trace.traceId.slice(0, 12)}
+                    </span>
+                ) : (
+                    <span className='text-xs text-white/30'>-</span>
+                ),
+        },
+        {
             id: 'duration',
             header: 'Duration',
             width: 120,
@@ -436,6 +458,36 @@ export const TracesTable = ({
                     <span className='font-mono text-xs text-white/90 flex items-center gap-1'>
                         <Zap className='w-3 h-3 text-amber-400/70' />
                         {formatted}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'input_tokens',
+            header: 'In Tokens',
+            width: 100,
+            minWidth: 80,
+            render: (trace: Trace) => {
+                const v = trace.tokenBreakdown?.inputTokens
+                if (!v || Number(v) <= 0) return <span className='text-xs text-white/30'>-</span>
+                return (
+                    <span className='font-mono text-xs text-indigo-300/90'>
+                        {formatTokensCompact(v)}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'output_tokens',
+            header: 'Out Tokens',
+            width: 100,
+            minWidth: 80,
+            render: (trace: Trace) => {
+                const v = trace.tokenBreakdown?.outputTokens
+                if (!v || Number(v) <= 0) return <span className='text-xs text-white/30'>-</span>
+                return (
+                    <span className='font-mono text-xs text-teal-300/90'>
+                        {formatTokensCompact(v)}
                     </span>
                 )
             },

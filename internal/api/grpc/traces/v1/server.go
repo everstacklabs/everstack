@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -460,7 +461,58 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		ThreadId:        trace.ThreadID,
 		TotalCost:       trace.TotalCost,
 		ModelParameters: trace.ModelParameters,
+		TokenBreakdown:  buildListTokenBreakdown(trace),
+		Metadata:        parseMetadataJSON(trace.Metadata),
 	}
+}
+
+// buildListTokenBreakdown maps the list query's aggregated token counts into the
+// proto TokenBreakdown so the traces table can show total/input/output/cached/
+// reasoning tokens. Returns nil when no tokens were recorded.
+func buildListTokenBreakdown(trace *query.TraceReadModel) *tracespb.TokenBreakdown {
+	if trace.InputTokens == 0 && trace.OutputTokens == 0 && trace.TotalTokens == 0 &&
+		trace.CachedTokens == 0 && trace.ReasoningTokens == 0 {
+		return nil
+	}
+	total := trace.TotalTokens
+	if total == 0 {
+		total = trace.InputTokens + trace.OutputTokens
+	}
+	tb := &tracespb.TokenBreakdown{
+		InputTokens:  trace.InputTokens,
+		OutputTokens: trace.OutputTokens,
+		TotalTokens:  total,
+	}
+	if trace.CachedTokens > 0 {
+		c := trace.CachedTokens
+		tb.PromptDetails = &tracespb.TokenDetails{CachedTokens: &c}
+	}
+	if trace.ReasoningTokens > 0 {
+		r := trace.ReasoningTokens
+		tb.CompletionDetails = &tracespb.TokenDetails{ReasoningTokens: &r}
+	}
+	return tb
+}
+
+// parseMetadataJSON parses the root span's trace.metadata JSON into a string map
+// for the traces table Metadata column. Non-string values are stringified.
+func parseMetadataJSON(s string) map[string]string {
+	if s == "" {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(s), &m); err == nil {
+		return m
+	}
+	var generic map[string]interface{}
+	if err := json.Unmarshal([]byte(s), &generic); err == nil {
+		out := make(map[string]string, len(generic))
+		for k, v := range generic {
+			out[k] = fmt.Sprintf("%v", v)
+		}
+		return out
+	}
+	return nil
 }
 
 func toProtoSpan(span *query.SpanReadModel) *tracespb.Span {
