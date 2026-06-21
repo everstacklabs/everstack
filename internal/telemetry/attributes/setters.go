@@ -5,9 +5,23 @@ import (
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
+	"github.com/everstacklabs/everstack/internal/redact"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// RedactPII, when true, strips PII (SSN / email / credit-card) from trace input
+// and output payloads before they are set on a span (D7 redaction-before-storage,
+// ties to the non-negotiable no-tenant-data-leak rule). Default off so existing
+// behavior is unchanged; telemetry init enables it from config when opted in.
+var RedactPII = false
+
+func maybeRedact(s string) string {
+	if !RedactPII || s == "" {
+		return s
+	}
+	return redact.Redact(s).Text
+}
 
 // SetRequestMetadata sets basic request metadata attributes on a span
 func SetRequestMetadata(span trace.Span, messageCount int, stream bool, sampling gw.SamplingParams) {
@@ -403,7 +417,7 @@ func SetResponseProcessing(span trace.Span, model, responseID string, meta Respo
 // SetTraceInput sets the trace-level input payload on the root span WITHOUT truncation
 // All message content, headers, and metadata are stored completely
 func SetTraceInput(span trace.Span, messages []gw.Message) {
-	inputJSON := SerializeToJSON(messages)
+	inputJSON := maybeRedact(SerializeToJSON(messages))
 	if inputJSON != "" {
 		span.SetAttributes(attribute.String(TraceInput, inputJSON))
 	}
@@ -412,7 +426,7 @@ func SetTraceInput(span trace.Span, messages []gw.Message) {
 // SetTraceInputTruncated sets the trace-level input payload with truncation (legacy)
 // Use SetTraceInput for complete storage
 func SetTraceInputTruncated(span trace.Span, messages []gw.Message) {
-	inputJSON := SerializeAndTruncate(messages, SpanTypeNormalization)
+	inputJSON := maybeRedact(SerializeAndTruncate(messages, SpanTypeNormalization))
 	if inputJSON != "" {
 		span.SetAttributes(attribute.String(TraceInput, inputJSON))
 	}
@@ -421,7 +435,7 @@ func SetTraceInputTruncated(span trace.Span, messages []gw.Message) {
 // SetTraceOutput sets the trace-level output payload on the root span WITHOUT truncation
 // All response content, headers, and metadata are stored completely
 func SetTraceOutput(span trace.Span, choices []gw.Choice) {
-	outputJSON := SerializeToJSON(choices)
+	outputJSON := maybeRedact(SerializeToJSON(choices))
 	if outputJSON != "" {
 		span.SetAttributes(attribute.String(TraceOutput, outputJSON))
 	}
@@ -430,7 +444,7 @@ func SetTraceOutput(span trace.Span, choices []gw.Choice) {
 // SetTraceOutputTruncated sets the trace-level output payload with truncation (legacy)
 // Use SetTraceOutput for complete storage
 func SetTraceOutputTruncated(span trace.Span, choices []gw.Choice) {
-	outputJSON := SerializeAndTruncate(choices, SpanTypeResponse)
+	outputJSON := maybeRedact(SerializeAndTruncate(choices, SpanTypeResponse))
 	if outputJSON != "" {
 		span.SetAttributes(attribute.String(TraceOutput, outputJSON))
 	}

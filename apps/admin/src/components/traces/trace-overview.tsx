@@ -1,5 +1,6 @@
 import { Route } from '@/routes/observability/traces'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
+import { SpanTypeSummaryCard } from './span-type-summary-card'
 import {
   categoryIcons,
   categoryColors,
@@ -2257,6 +2258,11 @@ function SpanDetailView({ span }: { span: Span }) {
               {categoryLabels[displayConfig.category]}
             </p>
           </div>
+        </div>
+
+        {/* Per-type span summary (M4-T1): command/url/query/results by category */}
+        <div className="my-3">
+          <SpanTypeSummaryCard span={span} category={displayConfig.category} />
         </div>
 
         {/* Per-Span Cost Badges (P0.4) */}
