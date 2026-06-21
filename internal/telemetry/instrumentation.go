@@ -491,6 +491,11 @@ func StartAgentSessionSpan(ctx context.Context, agentID, sessionID, tenantID str
 		trace.WithAttributes(
 			attribute.String(attrs.AgentID, agentID),
 			attribute.String(attrs.AgentSessionID, sessionID),
+			// Also stamp the canonical cross-module session key so the agent
+			// session groups in the Sessions view / Session column like every
+			// other module's root. agent.session.id alone is not read by the
+			// session machinery.
+			attribute.String(attrs.TraceSessionID, sessionID),
 			attribute.String(attrs.TenantID, tenantID),
 		),
 	}
@@ -514,6 +519,9 @@ func StartAgentTurnSpan(ctx context.Context, sessionID string, turnNumber int, o
 		WithObservationLevel(ObservationLevelDefault),
 		trace.WithAttributes(
 			attribute.String(attrs.AgentSessionID, sessionID),
+			// Canonical session key so a turn that is itself the trace root
+			// (agent invoked without a wrapping session span) still groups.
+			attribute.String(attrs.TraceSessionID, sessionID),
 			attribute.Int(attrs.AgentTurnNumber, turnNumber),
 		),
 	}

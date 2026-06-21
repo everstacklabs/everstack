@@ -73,6 +73,10 @@ var (
 		"gen_ai.conversation.id",
 		"session.id",
 		"session_id",
+		// Agent runtime stamps agent.session.id on its spans; treat it as a
+		// session source so agent runs (incl. historical, pre-trace.session_id)
+		// group in the Sessions view.
+		"agent.session.id",
 	}
 	userAttrs = []string{
 		"trace.user_id",
