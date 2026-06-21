@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"os"
+	"time"
 
 	"connectrpc.com/connect"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -117,6 +118,25 @@ func BuildAuthzInterceptor(db *sqlx.DB) connect.Interceptor {
 
 	store := authz.NewPostgresStore(db, "relation_tuples")
 	engine := authz.NewEngine(store, authz.EverstackSchema().WithResourceTypes(authzResourceTypes()...))
+
+	// Self-populate the tuple store from existing org/workspace memberships so
+	// the engine reflects current access without a separate manual backfill job.
+	// Idempotent (ON CONFLICT DO NOTHING), best-effort, off the startup path.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		stats, err := authz.BackfillFromCloudSchema(ctx, db, store)
+		if err != nil {
+			logger.WithError(err).Warn("authz: tuple backfill failed; engine will still serve already-written tuples")
+			return
+		}
+		logger.WithFields(
+			"org_memberships", stats.OrgMemberships,
+			"workspace_parents", stats.WorkspaceParents,
+			"workspace_memberships", stats.WorkspaceMemberships,
+			"instance_parents", stats.InstanceParents,
+		).Info("authz: tuple backfill complete")
+	}()
 
 	mode := authzconnect.ModeShadow
 	if v := os.Getenv("EVS_AUTHZ_ENFORCE"); v == "true" || v == "1" {
