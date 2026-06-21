@@ -10,7 +10,12 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
+
+// noopTracer produces non-recording spans for lifecycle/operational hooks that
+// must NOT appear in the trace list (traces-module-replan denylist, section 6).
+var noopTracer = noop.NewTracerProvider().Tracer("everstack-noop")
 
 // RecordGuardrailCheck emits a guardrail span event (D7) on the active span so
 // the trace detail can render a safety summary instead of a wall of untyped
@@ -637,26 +642,15 @@ func AddSpanEvent(span trace.Span, name string, attributes ...attribute.KeyValue
 	}
 }
 
-// StartSandboxCreateSpan starts a span for sandbox creation within an agent session.
+// StartSandboxCreateSpan previously emitted a "sandbox.create" span. Sandbox
+// creation is a lifecycle/operational event, and the observability plan's
+// denylist (traces-module-replan section 6) requires lifecycle events to stay
+// operational and never appear in the trace list. It now returns a non-recording
+// span, so existing call sites keep compiling and their End / RecordError /
+// AddSpanEvent / SetAttributes calls are no-ops, but nothing is exported. The
+// sandbox manager's operational event stream still records creation and failures.
 func StartSandboxCreateSpan(ctx context.Context, sessionID, sandboxID, backend string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
-	allOpts := []trace.SpanStartOption{
-		trace.WithSpanKind(trace.SpanKindInternal),
-		WithObservationType(ObservationTypeSpan),
-		WithObservationLevel(ObservationLevelDefault),
-		trace.WithAttributes(
-			attribute.String(attrs.AgentSessionID, sessionID),
-			attribute.String(attrs.SandboxID, sandboxID),
-			attribute.String(attrs.SandboxBackend, backend),
-		),
-	}
-	allOpts = append(allOpts, opts...)
-
-	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
-	ctx, span := tracer.Start(ctx, "sandbox.create", allOpts...)
-
-	addCorrelationIDToSpan(ctx, span)
-
-	return ctx, span
+	return noopTracer.Start(ctx, "sandbox.create")
 }
 
 // StartWorkflowRunSpan starts the root span for a workflow / Studio execution.
