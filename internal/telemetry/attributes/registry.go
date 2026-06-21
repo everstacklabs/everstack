@@ -176,6 +176,16 @@ const (
 	WorkflowID   = "workflow.id"   // Workflow definition id (span attribute)
 	WorkflowName = "workflow.name" // Workflow name (span attribute)
 
+	// Memory / vector store attributes (M1-T7)
+	VectorBackend       = "vector.backend"        // pgvector | qdrant | pinecone | weaviate
+	VectorOperation     = "vector.operation"      // query | store | add_documents
+	VectorCollection    = "vector.collection_id"  // Target collection
+	VectorTopK          = "vector.top_k"          // Requested neighbours
+	VectorResultCount   = "vector.result_count"   // Rows returned / written
+	EmbeddingModel      = "embedding.model"       // Embedding model id
+	EmbeddingDimension  = "embedding.dimension"   // Vector dimensionality
+	EmbeddingInputCount = "embedding.input_count" // Number of texts embedded
+
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version
 	ProviderRegion     = "provider.region"      // Provider region/datacenter

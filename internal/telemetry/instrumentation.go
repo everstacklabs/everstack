@@ -678,6 +678,49 @@ func StartWorkflowNodeSpan(ctx context.Context, nodeID, nodeType, nodeLabel stri
 	return ctx, span
 }
 
+// StartVectorStoreSpan starts a span for a vector store operation (M1-T7). op is
+// one of query/store/add_documents; backend is the store name (pgvector, qdrant, ...).
+func StartVectorStoreSpan(ctx context.Context, op, backend string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindClient),
+		WithObservationType(ObservationTypeRetriever),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.VectorBackend, backend),
+			attribute.String(attrs.VectorOperation, op),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-memory")
+	ctx, span := tracer.Start(ctx, "vector."+op, allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartMemoryEmbeddingSpan starts a span for an embedding generation in the
+// agent memory subsystem (M1-T7). Distinct from StartEmbeddingSpan, which traces
+// the gateway embeddings endpoint: this one is typed EMBEDDING in the semantic
+// taxonomy and named embedding.embed.
+func StartMemoryEmbeddingSpan(ctx context.Context, model string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindClient),
+		WithObservationType(ObservationTypeEmbedding),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(attribute.String(attrs.EmbeddingModel, model)),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-memory")
+	ctx, span := tracer.Start(ctx, "embedding.embed", allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
 // StartSandboxExecSpan starts a span for a sandbox command execution.
 func StartSandboxExecSpan(ctx context.Context, sandboxID, toolName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
 	spanName := fmt.Sprintf("sandbox.exec.%s", toolName)
