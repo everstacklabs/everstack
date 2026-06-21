@@ -9,6 +9,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/pkg/authz"
 	"github.com/everstacklabs/everstack/pkg/authz/authzconnect"
+	orgv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -19,23 +21,76 @@ func authzResourceTypes() []string {
 	return []string{"dataset", "agent", "prompt", "alert", "trace_view"}
 }
 
+// orgObj builds an organization object resolver from a request's
+// GetOrganizationId accessor.
+func orgObj[T interface{ GetOrganizationId() string }]() func(any) (authz.Object, bool) {
+	return func(msg any) (authz.Object, bool) {
+		m, ok := msg.(T)
+		if !ok || m.GetOrganizationId() == "" {
+			return authz.Object{}, false
+		}
+		return authz.Org(m.GetOrganizationId()), true
+	}
+}
+
+// wsObj builds a workspace object resolver from a request's GetWorkspaceId.
+func wsObj[T interface{ GetWorkspaceId() string }]() func(any) (authz.Object, bool) {
+	return func(msg any) (authz.Object, bool) {
+		m, ok := msg.(T)
+		if !ok || m.GetWorkspaceId() == "" {
+			return authz.Object{}, false
+		}
+		return authz.Workspace(m.GetWorkspaceId()), true
+	}
+}
+
 // AuthzRegistry maps Connect procedures to (permission, resource) rules for the
-// central enforcement point. It starts empty: every procedure is unmapped, so
-// with RequireRule=false the interceptor is a no-op until rules are added. Roll
-// out per service by adding entries, e.g.:
+// central enforcement point. This is the single, auditable place coverage lives.
 //
-//	"/everstack.datasets.v1.DatasetsService/DeleteDataset": {
-//	    Permission: authz.PermResourceDelete,
-//	    Object: func(msg any) (authz.Object, bool) {
-//	        m, ok := msg.(*datasetsv1.DeleteDatasetRequest)
-//	        if !ok || m.GetId() == "" { return authz.Object{}, false }
-//	        return authz.Resource("dataset", m.GetId()), true
-//	    },
-//	},
-//
-// Keeping this as the single place rules live makes coverage auditable.
+// The OrganizationService rules below are fully enforceable today: the engine's
+// org/workspace tuples are seeded by authz.BackfillFromCloudSchema, so a Check
+// resolves against real membership. Resource services (datasets, agents,
+// prompts, ...) are added as their per-resource parent/grant tuples start being
+// written on create; until then they are intentionally absent (unmapped
+// procedures pass through, so reads/writes are unaffected during rollout).
 func AuthzRegistry() authzconnect.Registry {
-	return authzconnect.Registry{}
+	return authzconnect.Registry{
+		// --- Organization management (org owners/admins) ---
+		orgconnect.OrganizationServiceUpdateOrganizationProcedure: {
+			Permission: authz.PermOrgManageMembers, Object: orgObj[*orgv1.UpdateOrganizationRequest](),
+		},
+		orgconnect.OrganizationServiceDeleteOrganizationProcedure: {
+			Permission: authz.PermOrgDelete, Object: orgObj[*orgv1.DeleteOrganizationRequest](),
+		},
+		orgconnect.OrganizationServiceInviteMemberProcedure: {
+			Permission: authz.PermOrgManageMembers, Object: orgObj[*orgv1.InviteMemberRequest](),
+		},
+		orgconnect.OrganizationServiceUpdateMemberRoleProcedure: {
+			Permission: authz.PermOrgManageMembers, Object: orgObj[*orgv1.UpdateMemberRoleRequest](),
+		},
+		orgconnect.OrganizationServiceRemoveMemberProcedure: {
+			Permission: authz.PermOrgManageMembers, Object: orgObj[*orgv1.RemoveMemberRequest](),
+		},
+		// --- Workspace management ---
+		orgconnect.OrganizationServiceCreateWorkspaceProcedure: {
+			Permission: authz.PermOrgManageWorkspaces, Object: orgObj[*orgv1.CreateWorkspaceRequest](),
+		},
+		orgconnect.OrganizationServiceUpdateWorkspaceProcedure: {
+			Permission: authz.PermWorkspaceManage, Object: wsObj[*orgv1.UpdateWorkspaceRequest](),
+		},
+		orgconnect.OrganizationServiceDeleteWorkspaceProcedure: {
+			Permission: authz.PermWorkspaceManage, Object: wsObj[*orgv1.DeleteWorkspaceRequest](),
+		},
+		orgconnect.OrganizationServiceAddWorkspaceMemberProcedure: {
+			Permission: authz.PermWorkspaceManage, Object: wsObj[*orgv1.AddWorkspaceMemberRequest](),
+		},
+		orgconnect.OrganizationServiceUpdateWorkspaceMemberRoleProcedure: {
+			Permission: authz.PermWorkspaceManage, Object: wsObj[*orgv1.UpdateWorkspaceMemberRoleRequest](),
+		},
+		orgconnect.OrganizationServiceRemoveWorkspaceMemberProcedure: {
+			Permission: authz.PermWorkspaceManage, Object: wsObj[*orgv1.RemoveWorkspaceMemberRequest](),
+		},
+	}
 }
 
 type authzLogger struct{}

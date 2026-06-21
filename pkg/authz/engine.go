@@ -69,6 +69,10 @@ func permissionRelation(perm Permission) string {
 		return "can_manage_billing"
 	case PermOrgManageWorkspaces:
 		return "can_manage_workspaces"
+	case PermWorkspaceManage:
+		// On a workspace object this resolves to workspace admin; org
+		// owners/admins inherit it via the parent tupleset.
+		return "can_manage_members"
 	case PermOrgDelete:
 		return "can_delete"
 	default:

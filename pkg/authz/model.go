@@ -64,6 +64,10 @@ const (
 	PermOrgManageWorkspaces Permission = "org:manage_workspaces"
 	PermOrgDelete       Permission = "org:delete"
 
+	// Workspace-scoped management (create/update/delete a workspace and manage
+	// its members). Resolves to workspace admin (which org owners/admins inherit).
+	PermWorkspaceManage Permission = "workspace:manage"
+
 	// Resource-scoped (agents, prompts, datasets, alerts, traces, ...). These
 	// are deliberately generic: the interceptor maps an RPC to one of these and
 	// the engine resolves it against the specific resource.
@@ -77,6 +81,7 @@ const (
 // frontend mirror and to validate the RPC->permission registry at startup.
 var AllPermissions = []Permission{
 	PermOrgView, PermOrgManageMembers, PermOrgManageBilling, PermOrgManageWorkspaces, PermOrgDelete,
+	PermWorkspaceManage,
 	PermResourceView, PermResourceCreate, PermResourceEdit, PermResourceDelete,
 }
 
@@ -87,11 +92,11 @@ var AllPermissions = []Permission{
 var coarseMatrix = map[Role]map[Permission]bool{
 	RoleOwner: {
 		PermOrgView: true, PermOrgManageMembers: true, PermOrgManageBilling: true,
-		PermOrgManageWorkspaces: true, PermOrgDelete: true,
+		PermOrgManageWorkspaces: true, PermOrgDelete: true, PermWorkspaceManage: true,
 		PermResourceView: true, PermResourceCreate: true, PermResourceEdit: true, PermResourceDelete: true,
 	},
 	RoleAdmin: {
-		PermOrgView: true, PermOrgManageMembers: true, PermOrgManageWorkspaces: true,
+		PermOrgView: true, PermOrgManageMembers: true, PermOrgManageWorkspaces: true, PermWorkspaceManage: true,
 		PermResourceView: true, PermResourceCreate: true, PermResourceEdit: true, PermResourceDelete: true,
 	},
 	RoleMember: {

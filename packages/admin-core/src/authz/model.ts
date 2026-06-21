@@ -29,6 +29,7 @@ export type Permission =
   | 'org:manage_billing'
   | 'org:manage_workspaces'
   | 'org:delete'
+  | 'workspace:manage'
   | 'resource:view'
   | 'resource:create'
   | 'resource:edit'
@@ -40,6 +41,7 @@ export const ALL_PERMISSIONS: Permission[] = [
   'org:manage_billing',
   'org:manage_workspaces',
   'org:delete',
+  'workspace:manage',
   'resource:view',
   'resource:create',
   'resource:edit',
@@ -49,11 +51,11 @@ export const ALL_PERMISSIONS: Permission[] = [
 // Coarse role -> permissions matrix. Mirrors coarseMatrix in pkg/authz/model.go.
 const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   owner: new Set<Permission>([
-    'org:view', 'org:manage_members', 'org:manage_billing', 'org:manage_workspaces', 'org:delete',
+    'org:view', 'org:manage_members', 'org:manage_billing', 'org:manage_workspaces', 'org:delete', 'workspace:manage',
     'resource:view', 'resource:create', 'resource:edit', 'resource:delete',
   ]),
   admin: new Set<Permission>([
-    'org:view', 'org:manage_members', 'org:manage_workspaces',
+    'org:view', 'org:manage_members', 'org:manage_workspaces', 'workspace:manage',
     'resource:view', 'resource:create', 'resource:edit', 'resource:delete',
   ]),
   member: new Set<Permission>([
