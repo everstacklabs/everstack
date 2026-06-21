@@ -23,6 +23,7 @@ type Registry struct {
 	Writer database.Writer
 	LP     *apilic.Policy
 	Shared bool
+	Authz  connect.Interceptor
 }
 
 func New(policy AuthPolicy) *Registry {
@@ -88,13 +89,15 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 		base = append(base, middleware.M2MAuthInterceptor(m2mMatch))
 	}
 
-	// Placeholder: add JWT/RBAC when available
-	// if r.match(r.jwt, servicePrefix) {
-	// 	jwtMatch := func(proc string) bool { return r.match(r.jwt, proc) }
-	// 	base = append(base, middleware.JWTAuthInterceptor(jwtMatch))
-	// }
+	if r.Authz != nil {
+		base = append(base, r.Authz)
+	}
 
 	return base
+}
+
+func (r *Registry) SetAuthzInterceptor(i connect.Interceptor) {
+	r.Authz = i
 }
 
 func dbFromConn(conn *database.Conn) *sqlx.DB {
