@@ -169,10 +169,12 @@ const (
 	ParentRunRef = "run.parent_run_ref" // Link to the parent run for nested roots
 
 	// Workflow/execution metadata
-	StepNumber = "step.number" // Execution step number for ordering
-	NodeName   = "node.name"   // Workflow node name
-	NodeType   = "node.type"   // Workflow node type (Studio): provider, cache, ifElse, ...
-	NodeID     = "node.id"     // Workflow node id, for canvas run-replay mapping
+	StepNumber   = "step.number"   // Execution step number for ordering
+	NodeName     = "node.name"     // Workflow node name
+	NodeType     = "node.type"     // Workflow node type (Studio): provider, cache, ifElse, ...
+	NodeID       = "node.id"       // Workflow node id, for canvas run-replay mapping
+	WorkflowID   = "workflow.id"   // Workflow definition id (span attribute)
+	WorkflowName = "workflow.name" // Workflow name (span attribute)
 
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version

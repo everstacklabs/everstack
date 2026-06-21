@@ -627,6 +627,57 @@ func StartSandboxCreateSpan(ctx context.Context, sessionID, sandboxID, backend s
 	return ctx, span
 }
 
+// StartWorkflowRunSpan starts the root span for a workflow / Studio execution.
+// It is an execution root (traces-module-replan section 4.7): subsequent node
+// spans nest under it via the returned context.
+func StartWorkflowRunSpan(ctx context.Context, workflowID, runID, tenantID string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeWorkflow),
+		WithObservationLevel(ObservationLevelDefault),
+		WithRootType(RootTypeWorkflow),
+		WithRunID(runID),
+		trace.WithAttributes(
+			attribute.String(attrs.WorkflowID, workflowID),
+			attribute.String(attrs.TenantID, tenantID),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-workflows")
+	ctx, span := tracer.Start(ctx, "workflow.run", allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
+// StartWorkflowNodeSpan starts a child span for one workflow node execution. The
+// observation type is derived from the Studio node type so a node renders the
+// same as the equivalent agent step (section 5.1).
+func StartWorkflowNodeSpan(ctx context.Context, nodeID, nodeType, nodeLabel string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	spanName := fmt.Sprintf("workflow.node.%s", nodeType)
+
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(WorkflowNodeTypeToObservationType(nodeType)),
+		WithObservationLevel(ObservationLevelDefault),
+		trace.WithAttributes(
+			attribute.String(attrs.NodeID, nodeID),
+			attribute.String(attrs.NodeType, nodeType),
+			attribute.String(attrs.NodeName, nodeLabel),
+		),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-workflows")
+	ctx, span := tracer.Start(ctx, spanName, allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
 // StartSandboxExecSpan starts a span for a sandbox command execution.
 func StartSandboxExecSpan(ctx context.Context, sandboxID, toolName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
 	spanName := fmt.Sprintf("sandbox.exec.%s", toolName)
