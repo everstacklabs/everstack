@@ -31,6 +31,7 @@ func (noopLicenseEnforcer) IsEnabled() bool          { return false }
 func (noopLicenseEnforcer) GetCached() *LicenseState { return nil }
 func (noopLicenseEnforcer) IsInTrialMode() bool      { return false }
 func (noopLicenseEnforcer) GetTrialManager() any     { return nil }
+func (noopLicenseEnforcer) IsKeyPinned() bool        { return false }
 
 func (noopLicenseEnforcer) RecordTrialTokens(context.Context, int64) error { return nil }
 

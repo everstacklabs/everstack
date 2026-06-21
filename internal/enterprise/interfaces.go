@@ -32,6 +32,10 @@ type LicenseEnforcer interface {
 	GetCached() *LicenseState
 	IsInTrialMode() bool
 	GetTrialManager() any // Returns *trial.Manager in EE builds; nil in CE.
+	// IsKeyPinned reports whether the license public key is pinned from config
+	// (EVS_LICENSE_PUBLIC_KEY). When true, callers must not trust any
+	// activation/DB-supplied public key (audit finding H2).
+	IsKeyPinned() bool
 
 	// Trial convenience — avoids consumers needing to import trial package.
 	RecordTrialTokens(ctx context.Context, tokens int64) error
