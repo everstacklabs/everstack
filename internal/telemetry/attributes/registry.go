@@ -190,6 +190,10 @@ const (
 	MemoryOperation   = "memory.operation"    // retrieve | extract | consolidate
 	MemoryResultCount = "memory.result_count" // Memories retrieved / written
 
+	// Harness / ADK + integration attributes (M1-T8 / M1-T9)
+	HarnessPackages     = "harness.packages"     // Count of extra pip packages installed
+	IntegrationProvider = "integration.provider" // github | gitlab | linear | jira ...
+
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version
 	ProviderRegion     = "provider.region"      // Provider region/datacenter

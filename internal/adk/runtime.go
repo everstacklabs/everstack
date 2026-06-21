@@ -22,6 +22,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Sandbox is the minimal sandbox capability the ADK runtime needs. It is an
@@ -82,8 +86,13 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (*RunResult, error) 
 		return nil, fmt.Errorf("agent code is required")
 	}
 
+	ctx, span := telemetry.StartHarnessRunSpan(ctx, req.TenantID)
+	defer span.End()
+	span.SetAttributes(attribute.Int(attrs.HarnessPackages, len(req.Packages)))
+
 	handle, err := rt.sb.Create(ctx, req.TenantID)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, fmt.Errorf("adk: provision sandbox: %w", err)
 	}
 	// Guaranteed teardown. Use a fresh context so cleanup runs even if ctx is
@@ -96,6 +105,7 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (*RunResult, error) 
 		inputPath:   req.Input,
 	} {
 		if err := rt.sb.WriteFile(ctx, handle, path, content); err != nil {
+			telemetry.RecordError(span, err)
 			return nil, fmt.Errorf("adk: write %s: %w", path, err)
 		}
 	}
@@ -104,16 +114,22 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (*RunResult, error) 
 	pkgs := append([]string{"google-adk"}, req.Packages...)
 	installCmd := append([]string{"pip", "install", "--quiet", "--disable-pip-version-check"}, pkgs...)
 	if _, stderr, code, err := rt.sb.Exec(ctx, handle, installCmd); err != nil || code != 0 {
-		return nil, fmt.Errorf("adk: install failed (exit %d): %s", code, firstLines(stderr, 20))
+		instErr := fmt.Errorf("adk: install failed (exit %d): %s", code, firstLines(stderr, 20))
+		telemetry.RecordError(span, instErr)
+		return nil, instErr
 	}
 
 	stdout, stderr, code, err := rt.sb.Exec(ctx, handle, []string{"python", harnessPath})
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, fmt.Errorf("adk: run failed: %w", err)
 	}
 	res := &RunResult{Output: strings.TrimRight(stdout, "\n"), ExitCode: code, Logs: stderr}
+	span.SetAttributes(attribute.Int(attrs.SandboxExitCode, code))
 	if code != 0 {
-		return res, fmt.Errorf("adk: agent exited %d: %s", code, firstLines(stderr, 20))
+		exitErr := fmt.Errorf("adk: agent exited %d: %s", code, firstLines(stderr, 20))
+		telemetry.RecordError(span, exitErr)
+		return res, exitErr
 	}
 	return res, nil
 }

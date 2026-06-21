@@ -69,6 +69,32 @@ func TestStartMemorySpan(t *testing.T) {
 	}
 }
 
+func TestStartHarnessRunSpan(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	prev := GetGlobalTracerProvider()
+	SetGlobalTracerProvider(tp)
+	defer SetGlobalTracerProvider(prev)
+
+	_, span := StartHarnessRunSpan(context.Background(), "tenant-x")
+	span.End()
+
+	spans := exporter.GetSpans()
+	if len(spans) != 1 || spans[0].Name != "harness.run" {
+		t.Fatalf("expected harness.run span, got %+v", spans)
+	}
+	got := map[string]string{}
+	for _, a := range spans[0].Attributes {
+		got[string(a.Key)] = a.Value.AsString()
+	}
+	if got[attrs.ObservationType] != string(ObservationTypeHarness) {
+		t.Errorf("observation.type = %q, want HARNESS", got[attrs.ObservationType])
+	}
+	if got[attrs.RootType] != string(RootTypeHarness) || got[attrs.TenantID] != "tenant-x" {
+		t.Errorf("harness attrs wrong: %+v", got)
+	}
+}
+
 func TestStartWorkflowRunSpan(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))

@@ -744,6 +744,26 @@ func StartMemorySpan(ctx context.Context, op, agentID string, opts ...trace.Span
 	return ctx, span
 }
 
+// StartHarnessRunSpan starts the root span for a harness / ADK run (M1-T8): an
+// execution root (provision -> write -> install -> run -> teardown).
+func StartHarnessRunSpan(ctx context.Context, tenantID string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	allOpts := []trace.SpanStartOption{
+		trace.WithSpanKind(trace.SpanKindInternal),
+		WithObservationType(ObservationTypeHarness),
+		WithObservationLevel(ObservationLevelDefault),
+		WithRootType(RootTypeHarness),
+		trace.WithAttributes(attribute.String(attrs.TenantID, tenantID)),
+	}
+	allOpts = append(allOpts, opts...)
+
+	tracer := GetGlobalTracerProvider().Tracer("everstack-agents")
+	ctx, span := tracer.Start(ctx, "harness.run", allOpts...)
+
+	addCorrelationIDToSpan(ctx, span)
+
+	return ctx, span
+}
+
 // StartSandboxExecSpan starts a span for a sandbox command execution.
 func StartSandboxExecSpan(ctx context.Context, sandboxID, toolName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
 	spanName := fmt.Sprintf("sandbox.exec.%s", toolName)
