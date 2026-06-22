@@ -337,6 +337,18 @@ function MetricsDashboardPageContent() {
     'trace_name',
     5,
   )
+  const { data: topSessionsByCost } = useMetricsBreakdown(
+    filters,
+    'cost',
+    'session',
+    5,
+  )
+  const { data: topUsersByCost } = useMetricsBreakdown(
+    filters,
+    'cost',
+    'user',
+    5,
+  )
 
   const { data: modelOptionsResp } = useMetricsDimensionOptions(
     { ...filters, model: undefined },
@@ -536,6 +548,8 @@ function MetricsDashboardPageContent() {
             topModelsByErrors={topModelsByErrors}
             topModelsByRequests={topModelsByRequests}
             topTracesByRequests={topTracesByRequests}
+            topSessionsByCost={topSessionsByCost}
+            topUsersByCost={topUsersByCost}
             filters={filters}
             compare={compare}
             visibleGraphs={visibleGraphs}

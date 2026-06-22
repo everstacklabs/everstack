@@ -160,7 +160,7 @@ export function useTtftTimeSeries(
 export function useMetricsBreakdown(
   filters: MetricsFilterOptions = {},
   metric: 'requests' | 'errors' | 'cost' | 'tokens',
-  groupBy: 'model' | 'provider' | 'environment' | 'trace_name',
+  groupBy: 'model' | 'provider' | 'environment' | 'trace_name' | 'session' | 'user',
   limit = 5,
 ): UseQueryResult<GetMetricsBreakdownResponse, Error> {
   return useQuery({

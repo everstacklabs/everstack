@@ -68,10 +68,30 @@ func (h *MetricsBreakdownHandler) Handle(ctx context.Context, q query.Query) (in
 }
 
 func (h *MetricsBreakdownHandler) queryWindow(ctx context.Context, q *MetricsBreakdownQuery, startTime, endTime time.Time, tenantID string, restrictKeys []string) (MetricsBreakdownResult, error) {
-	if q.GroupBy == "trace_name" {
-		return h.queryTraceNameWindow(ctx, q, startTime, endTime, tenantID, restrictKeys)
+	// model/provider/environment come from the pre-aggregated trace_metrics_hourly
+	// table; trace_name/session/user are not columns there, so they are computed
+	// directly from otel_traces root spans.
+	if dimExpr, ok := breakdownOtelDimension(q.GroupBy); ok {
+		return h.queryOtelWindow(ctx, q, startTime, endTime, tenantID, restrictKeys, dimExpr)
 	}
 	return h.queryAggregateWindow(ctx, q, startTime, endTime, tenantID, restrictKeys)
+}
+
+// breakdownOtelDimension returns the SQL expression to group by when the
+// dimension is not a trace_metrics_hourly column, and whether the dimension is
+// such an otel_traces-computed one. session/user reuse the same coalesce as the
+// rest of the read path so any-SDK spans group correctly.
+func breakdownOtelDimension(groupBy string) (string, bool) {
+	switch groupBy {
+	case "trace_name":
+		return "SpanName", true
+	case "session":
+		return sessionSQL(), true
+	case "user":
+		return userSQL(), true
+	default:
+		return "", false
+	}
 }
 
 func (h *MetricsBreakdownHandler) queryAggregateWindow(ctx context.Context, q *MetricsBreakdownQuery, startTime, endTime time.Time, tenantID string, restrictKeys []string) (MetricsBreakdownResult, error) {
@@ -196,7 +216,7 @@ func (h *MetricsBreakdownHandler) queryAggregateTotalGroups(ctx context.Context,
 	return total, rows.Err()
 }
 
-func (h *MetricsBreakdownHandler) queryTraceNameWindow(ctx context.Context, q *MetricsBreakdownQuery, startTime, endTime time.Time, tenantID string, restrictKeys []string) (MetricsBreakdownResult, error) {
+func (h *MetricsBreakdownHandler) queryOtelWindow(ctx context.Context, q *MetricsBreakdownQuery, startTime, endTime time.Time, tenantID string, restrictKeys []string, dimExpr string) (MetricsBreakdownResult, error) {
 	valueExpr, err := breakdownTraceNameMetric(q.Metric)
 	if err != nil {
 		return MetricsBreakdownResult{}, err
@@ -219,7 +239,7 @@ func (h *MetricsBreakdownHandler) queryTraceNameWindow(ctx context.Context, q *M
 	}
 	if len(restrictKeys) > 0 {
 		placeholders := buildPlaceholders(len(restrictKeys))
-		conditions = append(conditions, fmt.Sprintf("SpanName IN (%s)", placeholders))
+		conditions = append(conditions, fmt.Sprintf("%s IN (%s)", dimExpr, placeholders))
 		for _, key := range restrictKeys {
 			args = append(args, key)
 		}
@@ -228,7 +248,7 @@ func (h *MetricsBreakdownHandler) queryTraceNameWindow(ctx context.Context, q *M
 	where := joinConditions(conditions)
 	sqlQuery := fmt.Sprintf(`
 		SELECT
-			SpanName as key,
+			%s as key,
 			%s as value,
 			count() as request_count
 		FROM otel_traces
@@ -237,7 +257,7 @@ func (h *MetricsBreakdownHandler) queryTraceNameWindow(ctx context.Context, q *M
 		HAVING key != ''
 		ORDER BY value DESC
 		LIMIT ?
-	`, valueExpr, where)
+	`, dimExpr, valueExpr, where)
 
 	queryArgs := append([]interface{}{}, args...)
 	if len(restrictKeys) > 0 {
@@ -267,10 +287,10 @@ func (h *MetricsBreakdownHandler) queryTraceNameWindow(ctx context.Context, q *M
 
 	if len(restrictKeys) == 0 {
 		totalSQL := fmt.Sprintf(`
-			SELECT uniqExactIf(SpanName, SpanName != '')
+			SELECT uniqExactIf(%s, %s != '')
 			FROM otel_traces
 			WHERE %s
-		`, where)
+		`, dimExpr, dimExpr, where)
 		totalRows, err := h.conn.Query(ctx, totalSQL, args...)
 		if err != nil {
 			logger.WithFields("error", err.Error()).Warn("failed to query trace-name metrics breakdown total groups")
