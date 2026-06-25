@@ -28,7 +28,23 @@ const OUTPUT_PATH = path.resolve(
     "../src/generated/models.ts"
 );
 
-type Capability = "chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions" | "audio";
+type Capability =
+    | "chat"
+    | "embeddings"
+    | "function_calling"
+    | "vision"
+    | "extended_thinking"
+    | "computer_use"
+    | "reasoning"
+    | "rerank"
+    | "completions"
+    | "audio"
+    | "coding"
+    | "deep_research"
+    | "search";
+
+const CAPABILITY_TYPE =
+    '"chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions" | "audio" | "coding" | "deep_research" | "search"';
 
 interface ModelEntry {
     name: string;
@@ -177,7 +193,7 @@ function generateModelsFile(catalog: Catalog): string {
     lines.push("  /** Human-readable display name */");
     lines.push("  displayName: string;");
     lines.push("  /** Model capabilities */");
-    lines.push('  capabilities: readonly ("chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions" | "audio")[];');
+    lines.push(`  capabilities: readonly (${CAPABILITY_TYPE})[];`);
     lines.push("  /** Maximum context window in tokens */");
     lines.push("  maxTokens: number;");
     lines.push("  /** Model status */");

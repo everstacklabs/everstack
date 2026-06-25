@@ -59,6 +59,173 @@ providers:
             requests_per_minute: 1000
             tokens_per_minute: 50000
         supports_model_discovery: false
+    aws-bedrock:
+        api_version: "2024-01-01"
+        auth:
+            env_var: AWS_REGION
+            header_format: AWS4-HMAC-SHA256 ...
+            header_name: Authorization
+            type: aws_sigv4
+        base_url: https://bedrock-runtime.{region}.amazonaws.com
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: false
+            fine_tuning: false
+            function_calling: true
+            streaming: true
+            vision: true
+        defaults:
+            max_tokens: 1000
+            retry_attempts: 3
+            retry_delay: 1s
+            temperature: 0.7
+            timeout: 60s
+            top_p: 1
+        display_name: AWS Bedrock
+        error_mapping:
+            AccessDeniedException: authentication_failed
+            ResourceNotFoundException: model_unavailable
+            ThrottlingException: rate_limit_exceeded
+        model_families:
+            claude:
+                capabilities:
+                    - chat
+                    - function_calling
+                    - vision
+                description: Anthropic Claude via Bedrock
+                max_tokens: 200000
+            llama:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Meta Llama via Bedrock
+                max_tokens: 128000
+            mistral:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Mistral via Bedrock
+                max_tokens: 128000
+            nova:
+                capabilities:
+                    - chat
+                    - function_calling
+                    - vision
+                description: Amazon Nova family
+                max_tokens: 300000
+        name: aws-bedrock
+        provider_type: static
+        rate_limits:
+            concurrent_requests: 30
+            requests_per_minute: 1200
+            tokens_per_minute: 240000
+        supports_model_discovery: false
+    azure-openai:
+        api_version: "2024-10-21"
+        auth:
+            env_var: AZURE_OPENAI_API_KEY
+            header_format: '{api_key}'
+            header_name: api-key
+            type: api_key
+        base_url: https://{resource}.openai.azure.com
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: true
+            fine_tuning: false
+            function_calling: true
+            streaming: true
+            vision: true
+        defaults:
+            max_tokens: 1000
+            retry_attempts: 3
+            retry_delay: 1s
+            temperature: 0.7
+            timeout: 60s
+            top_p: 1
+        display_name: Azure OpenAI
+        error_mapping:
+            DeploymentNotFound: model_unavailable
+            OperationNotSupported: model_unavailable
+            TooManyRequests: rate_limit_exceeded
+            Unauthorized: authentication_failed
+        model_families:
+            embedding:
+                capabilities:
+                    - embeddings
+                description: Azure-hosted embedding models
+                max_tokens: 8191
+            gpt-4o:
+                capabilities:
+                    - chat
+                    - function_calling
+                    - vision
+                description: Azure-hosted GPT-4o family
+                max_tokens: 128000
+            gpt-4.1:
+                capabilities:
+                    - chat
+                    - function_calling
+                    - vision
+                description: Azure-hosted GPT-4.1 family
+                max_tokens: 1047576
+            o-series:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Azure-hosted reasoning models
+                max_tokens: 200000
+        name: azure-openai
+        provider_type: static
+        rate_limits:
+            concurrent_requests: 40
+            requests_per_minute: 1800
+            tokens_per_minute: 120000
+        supports_model_discovery: false
+    cerebras:
+        api_version: "2024-01-01"
+        auth:
+            env_var: CEREBRAS_API_KEY
+            header_format: Bearer {api_key}
+            header_name: Authorization
+            type: api_key
+        base_url: https://api.cerebras.ai/v1
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: false
+            fine_tuning: false
+            function_calling: true
+            streaming: true
+            vision: false
+        display_name: Cerebras
+        model_families:
+            deepseek:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: DeepSeek distill models via Cerebras
+            llama:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Llama family via Cerebras
+            qwen:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Qwen family via Cerebras
+        name: cerebras
+        provider_type: static
+        rate_limits:
+            concurrent_requests: 40
+            requests_per_minute: 1500
+            tokens_per_minute: 400000
+        supports_model_discovery: false
     cohere:
         api_version: "2024-01-01"
         auth:
@@ -153,6 +320,51 @@ providers:
             requests_per_minute: 500
             tokens_per_minute: 1000000
         supports_model_discovery: false
+    fireworks:
+        api_version: "2024-01-01"
+        auth:
+            env_var: FIREWORKS_API_KEY
+            header_format: Bearer {api_key}
+            header_name: Authorization
+            type: api_key
+        base_url: https://api.fireworks.ai/inference/v1
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: true
+            fine_tuning: true
+            function_calling: true
+            streaming: true
+            vision: true
+        display_name: Fireworks AI
+        model_families:
+            deepseek:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: DeepSeek family via Fireworks
+            embedding:
+                capabilities:
+                    - embeddings
+                description: Embedding models via Fireworks
+            llama:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Llama family via Fireworks
+            qwen:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Qwen family via Fireworks
+        name: fireworks
+        provider_type: meta
+        rate_limits:
+            concurrent_requests: 40
+            requests_per_minute: 1500
+            tokens_per_minute: 300000
+        supports_model_discovery: false
     google:
         api_version: "2024-01-01"
         auth:
@@ -198,6 +410,47 @@ providers:
             concurrent_requests: 30
             requests_per_minute: 1500
             tokens_per_minute: 60000
+        supports_model_discovery: false
+    groq:
+        api_version: "2024-01-01"
+        auth:
+            env_var: GROQ_API_KEY
+            header_format: Bearer {api_key}
+            header_name: Authorization
+            type: api_key
+        base_url: https://api.groq.com/openai/v1
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: false
+            fine_tuning: false
+            function_calling: true
+            streaming: true
+            vision: true
+        display_name: Groq
+        model_families:
+            deepseek:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: DeepSeek family via Groq
+            llama:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Llama family via Groq
+            qwen:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Qwen family via Groq
+        name: groq
+        provider_type: meta
+        rate_limits:
+            concurrent_requests: 40
+            requests_per_minute: 1800
+            tokens_per_minute: 300000
         supports_model_discovery: false
     huggingface:
         api_version: "2024-01-01"
@@ -420,6 +673,46 @@ providers:
             requests_per_minute: 500
             tokens_per_minute: 1000000
         supports_model_discovery: false
+    nvidia-nim:
+        api_version: "2024-01-01"
+        auth:
+            env_var: NVIDIA_API_KEY
+            header_format: Bearer {api_key}
+            header_name: Authorization
+            type: api_key
+        base_url: https://integrate.api.nvidia.com/v1
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: true
+            fine_tuning: false
+            function_calling: true
+            streaming: true
+            vision: false
+        display_name: NVIDIA NIM
+        model_families:
+            embedding:
+                capabilities:
+                    - embeddings
+                description: Embedding models via NIM
+            llama:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Meta Llama via NVIDIA NIM
+            nemotron:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: NVIDIA Nemotron via NIM
+        name: nvidia-nim
+        provider_type: meta
+        rate_limits:
+            concurrent_requests: 40
+            requests_per_minute: 1500
+            tokens_per_minute: 300000
+        supports_model_discovery: false
     ollama:
         api_version: "2024-01-01"
         auth:
@@ -588,6 +881,37 @@ providers:
             requests_per_minute: 1000
             tokens_per_minute: 30000
         supports_model_discovery: true
+    perplexity:
+        api_version: "2024-01-01"
+        auth:
+            env_var: PERPLEXITY_API_KEY
+            header_format: Bearer {api_key}
+            header_name: Authorization
+            type: api_key
+        base_url: https://api.perplexity.ai
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: false
+            fine_tuning: false
+            function_calling: false
+            streaming: true
+            vision: false
+        display_name: Perplexity
+        model_families:
+            sonar:
+                capabilities:
+                    - chat
+                description: Perplexity search-grounded Sonar models
+                max_tokens: 127000
+        name: perplexity
+        provider_type: static
+        rate_limits:
+            concurrent_requests: 20
+            requests_per_minute: 600
+            tokens_per_minute: 120000
+        supports_model_discovery: false
     qwen:
         api_version: v1
         auth:
@@ -672,4 +996,145 @@ providers:
             concurrent_requests: 50
             requests_per_minute: 500
             tokens_per_minute: 1000000
+        supports_model_discovery: false
+    together:
+        api_version: "2024-01-01"
+        auth:
+            env_var: TOGETHER_API_KEY
+            header_format: Bearer {api_key}
+            header_name: Authorization
+            type: api_key
+        base_url: https://api.together.xyz/v1
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: true
+            fine_tuning: false
+            function_calling: true
+            streaming: true
+            vision: true
+        display_name: Together AI
+        model_families:
+            deepseek:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: DeepSeek family via Together
+            flux:
+                capabilities:
+                    - vision
+                description: Image generation models via Together
+            llama:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Llama family via Together
+            qwen:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Qwen family via Together
+        name: together
+        provider_type: meta
+        rate_limits:
+            concurrent_requests: 30
+            requests_per_minute: 1200
+            tokens_per_minute: 240000
+        supports_model_discovery: false
+    vertex-ai:
+        api_version: v1
+        auth:
+            env_var: GOOGLE_APPLICATION_CREDENTIALS
+            header_format: Bearer {access_token}
+            header_name: Authorization
+            type: oauth2
+        base_url: https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: false
+            fine_tuning: false
+            function_calling: true
+            streaming: true
+            vision: true
+        defaults:
+            max_tokens: 1000
+            retry_attempts: 3
+            retry_delay: 1s
+            temperature: 0.7
+            timeout: 60s
+            top_p: 1
+        display_name: Vertex AI
+        error_mapping:
+            NOT_FOUND: model_unavailable
+            PERMISSION_DENIED: authentication_failed
+            RESOURCE_EXHAUSTED: rate_limit_exceeded
+        model_families:
+            claude:
+                capabilities:
+                    - chat
+                    - function_calling
+                    - vision
+                description: Claude via Vertex AI
+                max_tokens: 200000
+            gemini:
+                capabilities:
+                    - chat
+                    - function_calling
+                    - vision
+                description: Gemini via Vertex AI
+                max_tokens: 1048576
+            llama:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Meta Llama via Vertex AI
+                max_tokens: 131072
+            mistral:
+                capabilities:
+                    - chat
+                    - function_calling
+                description: Mistral via Vertex AI
+                max_tokens: 128000
+        name: vertex-ai
+        provider_type: static
+        rate_limits:
+            concurrent_requests: 40
+            requests_per_minute: 1500
+            tokens_per_minute: 300000
+        supports_model_discovery: false
+    xai:
+        api_version: "2024-01-01"
+        auth:
+            env_var: XAI_API_KEY
+            header_format: Bearer {api_key}
+            header_name: Authorization
+            type: api_key
+        base_url: https://api.x.ai/v1
+        capabilities:
+            assistants: false
+            chat: true
+            completions: true
+            embeddings: false
+            fine_tuning: false
+            function_calling: true
+            streaming: true
+            vision: true
+        display_name: xAI
+        model_families:
+            grok:
+                capabilities:
+                    - chat
+                    - function_calling
+                    - vision
+                description: Grok reasoning and chat models
+                max_tokens: 131072
+        name: xai
+        provider_type: static
+        rate_limits:
+            concurrent_requests: 30
+            requests_per_minute: 1200
+            tokens_per_minute: 240000
         supports_model_discovery: false

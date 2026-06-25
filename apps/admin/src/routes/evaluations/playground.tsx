@@ -3,33 +3,26 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import {
-    BookOpen,
-    Eraser,
-    GitCompare,
-    Loader2,
-    Play,
-    Plus,
-    Save,
-    Square,
-} from 'lucide-react'
+import { GitCompare, Plus } from 'lucide-react'
 import { listGatewayModels } from '@/server/gateway'
-import type { PlaygroundMessage } from '@/server/playground'
-import { usePlaygroundRun } from '@/hooks/evaluations/use-playground-run'
 import {
     MAX_VARIANTS,
     usePlaygroundStore,
 } from '@/stores/playground-store'
+import {
+    usePlaygroundRunStore,
+    usePlaygroundMetadata,
+    usePlaygroundCanRun,
+} from '@/stores/playground-run-store'
 import { MessageComposer } from '@/components/playground/message-composer'
 import { VariantColumn } from '@/components/playground/variant-column'
 import { parseMessagesAttribute } from '@/components/playground/prefill'
-import { LoadPromptDialog, SavePromptDialog } from '@/components/playground/prompt-dialogs'
 import {
     AddToDatasetDialog,
     type AddToDatasetPayload,
 } from '@/components/evaluations/add-to-dataset-dialog'
 
-const { Button, Card, Kbd } = ui
+const { Card, Kbd } = ui
 
 const playgroundSearchSchema = z.object({
     model: z.string().optional(),
@@ -48,18 +41,20 @@ export const Route = createFileRoute('/evaluations/playground')({
 function EvaluationsPlaygroundPage() {
     const search = Route.useSearch()
 
-    const messages = usePlaygroundStore((s) => s.messages)
     const variants = usePlaygroundStore((s) => s.variants)
     const addVariant = usePlaygroundStore((s) => s.addVariant)
     const removeVariant = usePlaygroundStore((s) => s.removeVariant)
     const updateVariant = usePlaygroundStore((s) => s.updateVariant)
     const loadConversation = usePlaygroundStore((s) => s.loadConversation)
 
-    const { runs, runAll, runVariant, stop, stopAll, clear, anyRunning } =
-        usePlaygroundRun()
+    const runs = usePlaygroundRunStore((s) => s.runs)
+    const runVariant = usePlaygroundRunStore((s) => s.runVariant)
+    const runAll = usePlaygroundRunStore((s) => s.runAll)
+    const stop = usePlaygroundRunStore((s) => s.stop)
 
-    const [loadPromptOpen, setLoadPromptOpen] = useState(false)
-    const [savePromptOpen, setSavePromptOpen] = useState(false)
+    const metadata = usePlaygroundMetadata()
+    const canRun = usePlaygroundCanRun()
+
     const [datasetPayload, setDatasetPayload] = useState<AddToDatasetPayload | null>(null)
 
     // Hydrate composer from URL params once (trace re-run / shared links).
@@ -91,41 +86,20 @@ function EvaluationsPlaygroundPage() {
         p.models.map((m) => `@${p.provider}/${m}`),
     )
 
-    const runMessages: PlaygroundMessage[] = messages
-        .filter((m) => m.text.trim())
-        .map((m) => ({ role: m.role, text: m.text }))
-
-    const buildMetadata = () => {
-        const metadata: Record<string, string> = {
-            'everstack.source': 'playground',
-        }
-        if (search.fromTrace) metadata['compare_with'] = search.fromTrace
-        if (search.fromSpan) metadata['parent_observation_id'] = search.fromSpan
-        return metadata
-    }
-
-    const hasRunnableVariant = variants.some((v) => v.model.trim())
-    const hasUserMessage = runMessages.some((m) => m.role === 'user')
-    const canRun = hasRunnableVariant && hasUserMessage && !anyRunning
-
-    const handleRunAll = () => {
-        if (!canRun) return
-        void runAll(variants, runMessages, buildMetadata())
-    }
-
-    // Cmd/Ctrl+Enter runs every variant.
-    const runRef = useRef(handleRunAll)
-    runRef.current = handleRunAll
+    // Cmd/Ctrl+Enter runs every variant. Controls live in the topbar, but the
+    // shortcut stays bound to the page where the composer has focus.
+    const canRunRef = useRef(canRun)
+    canRunRef.current = canRun
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault()
-                runRef.current()
+                if (canRunRef.current) void runAll(metadata)
             }
         }
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
-    }, [])
+    }, [runAll, metadata])
 
     // Trace ids of finished runs, in variant order, for compare links.
     const variantTraceIds = variants
@@ -161,56 +135,14 @@ function EvaluationsPlaygroundPage() {
                 <Card className="border-brand-main-500 bg-brand-main-900/40 w-[380px] shrink-0 overflow-hidden flex flex-col">
                     <div className="flex items-center justify-between px-3 py-2 border-b border-brand-main-700">
                         <span className="text-sm font-medium text-white">Conversation</span>
-                        <div className="flex items-center gap-1">
-                            <button
-                                type="button"
-                                onClick={() => setLoadPromptOpen(true)}
-                                className="p-1 rounded text-white/40 hover:text-white hover:bg-brand-main-700/60 transition-colors"
-                                title="Load a prompt from the library"
-                            >
-                                <BookOpen className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setSavePromptOpen(true)}
-                                className="p-1 rounded text-white/40 hover:text-white hover:bg-brand-main-700/60 transition-colors"
-                                title="Save the conversation to the prompt library"
-                            >
-                                <Save className="h-3.5 w-3.5" />
-                            </button>
-                        </div>
+                        <span className="text-[10px] text-white/30 inline-flex items-center gap-1">
+                            <Kbd>⌘</Kbd>
+                            <Kbd>↵</Kbd>
+                            <span className="ml-0.5">to run</span>
+                        </span>
                     </div>
                     <div className="flex-1 overflow-auto p-3">
                         <MessageComposer />
-                    </div>
-                    <div className="border-t border-brand-main-700 p-2 flex items-center gap-2">
-                        {anyRunning ? (
-                            <Button size="sm" variant="ghost" onClick={stopAll} className="text-rose-400">
-                                <Square className="h-3 w-3 mr-1" /> Stop all
-                            </Button>
-                        ) : (
-                            <Button size="sm" onClick={handleRunAll} disabled={!canRun}>
-                                {anyRunning ? (
-                                    <Loader2 className="h-3 w-3 mr-1 animate-spin" />
-                                ) : (
-                                    <Play className="h-3 w-3 mr-1" />
-                                )}
-                                Run {variants.length > 1 ? 'all' : ''}
-                            </Button>
-                        )}
-                        <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={clear}
-                            disabled={anyRunning}
-                            title="Clear outputs"
-                        >
-                            <Eraser className="h-3 w-3" />
-                        </Button>
-                        <span className="ml-auto text-[10px] text-white/30 inline-flex items-center gap-1">
-                            <Kbd>⌘</Kbd>
-                            <Kbd>↵</Kbd>
-                        </span>
                     </div>
                 </Card>
 
@@ -226,14 +158,14 @@ function EvaluationsPlaygroundPage() {
                             canRemove={variants.length > 1}
                             onChange={(patch) => updateVariant(variant.id, patch)}
                             onRemove={() => removeVariant(variant.id)}
-                            onRun={() => {
-                                if (!hasUserMessage) return
-                                void runVariant(variant, runMessages, buildMetadata())
-                            }}
+                            onRun={() => void runVariant(variant, metadata)}
                             onStop={() => stop(variant.id)}
                             onAddToDataset={() => {
                                 const run = runs[variant.id]
                                 if (!run?.text) return
+                                const runMessages = usePlaygroundStore
+                                    .getState()
+                                    .messages.filter((m) => m.text.trim())
                                 setDatasetPayload({
                                     input: {
                                         messages: runMessages.map((m) => ({
@@ -279,12 +211,6 @@ function EvaluationsPlaygroundPage() {
                 </div>
             )}
 
-            <LoadPromptDialog open={loadPromptOpen} onOpenChange={setLoadPromptOpen} />
-            <SavePromptDialog
-                open={savePromptOpen}
-                onOpenChange={setSavePromptOpen}
-                configVariant={variants[0]}
-            />
             <AddToDatasetDialog
                 open={datasetPayload !== null}
                 onOpenChange={(open) => !open && setDatasetPayload(null)}

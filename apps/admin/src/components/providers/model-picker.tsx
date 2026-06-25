@@ -8,7 +8,13 @@ import { getProviderAsset, formatProviderName } from './provider-icon'
 function ProviderLogo({ provider, className }: { provider: string; className?: string }) {
   const asset = getProviderAsset(provider)
   if (asset.type === 'image') {
-    return <img src={asset.value} alt={provider} className={cn('object-contain', className)} />
+    return (
+      <img
+        src={asset.value}
+        alt={provider}
+        className={cn('object-contain', asset.light && 'brightness-0 invert', className)}
+      />
+    )
   }
   return <Iconify.Icon icon={asset.value} className={className} />
 }

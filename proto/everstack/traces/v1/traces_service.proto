@@ -119,6 +119,64 @@ service TracesService {
       body: "*"
     };
   }
+
+  // Overlay/custom observation RPCs
+
+  // GetTraceOverlay retrieves the latest user/API overlay for a trace
+  rpc GetTraceOverlay(GetTraceOverlayRequest) returns (GetTraceOverlayResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/overlay/get"
+      body: "*"
+    };
+  }
+
+  // UpdateTraceOverlay appends a new overlay version for a trace
+  rpc UpdateTraceOverlay(UpdateTraceOverlayRequest) returns (UpdateTraceOverlayResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/overlay"
+      body: "*"
+    };
+  }
+
+  // CreateCustomObservation appends a user/API observation to a trace
+  rpc CreateCustomObservation(CreateCustomObservationRequest) returns (CreateCustomObservationResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/observations/custom"
+      body: "*"
+    };
+  }
+
+  // BatchCreateCustomObservations appends several user/API observations
+  rpc BatchCreateCustomObservations(BatchCreateCustomObservationsRequest) returns (BatchCreateCustomObservationsResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/observations/custom/batch"
+      body: "*"
+    };
+  }
+
+  // ListCustomObservations lists user/API observations for a trace
+  rpc ListCustomObservations(ListCustomObservationsRequest) returns (ListCustomObservationsResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/observations/custom/list"
+      body: "*"
+    };
+  }
+
+  // CreateTraceAnnotation appends a note to a trace or observation
+  rpc CreateTraceAnnotation(CreateTraceAnnotationRequest) returns (CreateTraceAnnotationResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/annotations"
+      body: "*"
+    };
+  }
+
+  // ListTraceAnnotations lists notes for a trace
+  rpc ListTraceAnnotations(ListTraceAnnotationsRequest) returns (ListTraceAnnotationsResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/annotations/list"
+      body: "*"
+    };
+  }
 }
 
 // ListTracesRequest filters traces by various criteria
@@ -200,6 +258,96 @@ message DeleteScoreRequest {
 }
 
 message DeleteScoreResponse {}
+
+message GetTraceOverlayRequest {
+  string trace_id = 1;
+}
+
+message GetTraceOverlayResponse {
+  optional TraceOverlay overlay = 1;
+}
+
+message UpdateTraceOverlayRequest {
+  string trace_id = 1;
+  optional string display_name = 2;
+  optional string input_override = 3;
+  optional string output_override = 4;
+  map<string, string> metadata = 5;
+  repeated string tags = 6;
+  repeated string hidden_span_ids = 7;
+}
+
+message UpdateTraceOverlayResponse {
+  TraceOverlay overlay = 1;
+}
+
+message CreateCustomObservationRequest {
+  string trace_id = 1;
+  optional string parent_observation_id = 2;
+  string name = 3;
+  string type = 4; // SPAN, GENERATION, EVENT, CHAIN, TOOL
+  optional string source = 5; // USER, API, SDK
+  google.protobuf.Timestamp start_time = 6;
+  optional google.protobuf.Timestamp end_time = 7;
+  optional int64 duration = 8;
+  optional string level = 9; // DEBUG, DEFAULT, WARNING, ERROR
+  optional string status_message = 10;
+  optional string model = 11;
+  optional string input_data = 12;
+  optional string output_data = 13;
+  optional string input_mime_type = 14;
+  optional string output_mime_type = 15;
+  optional int64 input_tokens = 16;
+  optional int64 output_tokens = 17;
+  optional int64 total_tokens = 18;
+  optional double input_cost = 19;
+  optional double output_cost = 20;
+  optional double total_cost = 21;
+  map<string, string> metadata = 22;
+  repeated string tags = 23;
+  // Optional client-supplied id. SDKs use this so nested custom spans can
+  // reference parent observations before the parent write has completed.
+  optional string id = 24;
+}
+
+message CreateCustomObservationResponse {
+  CustomObservation observation = 1;
+}
+
+message BatchCreateCustomObservationsRequest {
+  repeated CreateCustomObservationRequest observations = 1;
+}
+
+message BatchCreateCustomObservationsResponse {
+  repeated CustomObservation observations = 1;
+}
+
+message ListCustomObservationsRequest {
+  string trace_id = 1;
+}
+
+message ListCustomObservationsResponse {
+  repeated CustomObservation observations = 1;
+}
+
+message CreateTraceAnnotationRequest {
+  string trace_id = 1;
+  optional string observation_id = 2;
+  string body = 3;
+  map<string, string> metadata = 4;
+}
+
+message CreateTraceAnnotationResponse {
+  TraceAnnotation annotation = 1;
+}
+
+message ListTraceAnnotationsRequest {
+  string trace_id = 1;
+}
+
+message ListTraceAnnotationsResponse {
+  repeated TraceAnnotation annotations = 1;
+}
 
 // GetTraceByIDRequest requests all spans for a specific trace
 message GetTraceByIDRequest {
@@ -412,4 +560,3 @@ message ResourceUtilizationPoint {
   ResourceMetrics metrics = 2;
   repeated string active_observations = 3; // IDs of observations active at this time
 }
-

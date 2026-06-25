@@ -15,7 +15,7 @@ import {
 import { useState } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
 import type { PlaygroundVariant } from '@/stores/playground-store'
-import type { VariantRunState } from '@/hooks/evaluations/use-playground-run'
+import type { VariantRunState } from '@/stores/playground-run-store'
 
 const {
     Card,

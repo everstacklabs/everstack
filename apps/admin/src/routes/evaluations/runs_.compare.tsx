@@ -1,0 +1,279 @@
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { z } from 'zod'
+import { ui } from '@everstack/ui'
+import { GitCompare, Loader2, Flag, ArrowDown, ArrowUp } from 'lucide-react'
+import { cn } from '@everstack/utils/functions/cn'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
+import { useCompareEvalRuns } from '@/hooks/evaluations/use-evals'
+import type { EvalRun } from '@/server/evals'
+
+const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
+
+const compareSearchSchema = z.object({
+    // Comma-separated run ids, e.g. ?runs=id1,id2,id3
+    runs: z.string().optional(),
+})
+
+export const Route = createFileRoute('/evaluations/runs_/compare')({
+    component: EvalRunsCompare,
+    validateSearch: compareSearchSchema,
+})
+
+const ACCENTS = [
+    'text-brand-secondary-300',
+    'text-amber-300',
+    'text-emerald-300',
+    'text-sky-300',
+]
+
+type ScoreEntry = { avgScore?: number; minScore?: number; maxScore?: number; count?: number }
+
+function num(v: unknown): number | undefined {
+    return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+
+/** Pull `{ scores: [...] }` out of a run's score_summary struct into a map. */
+function runScoreMap(run: EvalRun): Record<string, ScoreEntry> {
+    const scores = (run as { scoreSummary?: { scores?: unknown } })?.scoreSummary?.scores
+    if (!Array.isArray(scores)) return {}
+    const out: Record<string, ScoreEntry> = {}
+    for (const s of scores as Array<Record<string, unknown>>) {
+        const name = typeof s.name === 'string' ? s.name : null
+        if (!name) continue
+        out[name] = {
+            avgScore: num(s.avgScore),
+            minScore: num(s.minScore),
+            maxScore: num(s.maxScore),
+            count: num(s.count),
+        }
+    }
+    return out
+}
+
+function EvalRunsCompare() {
+    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
+    const search = Route.useSearch()
+
+    const runIds = (search.runs ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+
+    if (gate.isBlocked) {
+        return (
+            <FeatureGateBanner
+                featureName="Evaluation Runs"
+                description="Run evaluations with scheduled runs, regression detection, and scoring."
+                requiredTier="Pro"
+                upgradeUrl={gate.upgradeUrl}
+                isCE={gate.isCE}
+            />
+        )
+    }
+
+    return (
+        <div className="flex flex-col h-full w-full overflow-hidden">
+            {runIds.length < 2 ? (
+                <EmptyState />
+            ) : (
+                <ComparePanels runIds={runIds} />
+            )}
+        </div>
+    )
+}
+
+function EmptyState() {
+    return (
+        <div className="flex-1 flex flex-col items-center justify-center text-white/40 gap-2">
+            <GitCompare className="size-8 opacity-30" />
+            <div className="text-sm">Select at least two eval runs to compare</div>
+            <Link
+                to="/evaluations/runs"
+                className="text-xs text-brand-secondary-300 hover:text-brand-secondary-200"
+            >
+                Back to eval runs
+            </Link>
+        </div>
+    )
+}
+
+function ComparePanels({ runIds }: { runIds: string[] }) {
+    const { data, isLoading } = useCompareEvalRuns(runIds)
+
+    if (isLoading) {
+        return (
+            <div className="flex-1 flex items-center justify-center text-white/40 text-xs">
+                <Loader2 className="size-4 animate-spin mr-2" /> Loading runs…
+            </div>
+        )
+    }
+
+    const runs = data?.evalRuns ?? []
+    if (runs.length < 2) {
+        return (
+            <div className="flex-1 flex items-center justify-center text-white/40 text-xs">
+                Could not load two or more of the selected runs.
+            </div>
+        )
+    }
+
+    return (
+        <div className="flex-1 min-h-0 overflow-auto p-3 space-y-3">
+            <div
+                className="grid gap-3"
+                style={{ gridTemplateColumns: `repeat(${runs.length}, minmax(0, 1fr))` }}
+            >
+                {runs.map((run, i) => (
+                    <RunCard key={run.id} run={run} accent={ACCENTS[i % ACCENTS.length]} />
+                ))}
+            </div>
+            <ScoreMatrix runs={runs} />
+        </div>
+    )
+}
+
+function RunCard({ run, accent }: { run: EvalRun; accent: string }) {
+    const r = run as EvalRun & {
+        status?: string
+        totalItems?: number
+        completedItems?: number
+        failedItems?: number
+        isBaseline?: boolean
+        evalTargetType?: string
+    }
+    return (
+        <Card className="border-brand-main-500 bg-brand-main-900/40">
+            <CardHeader className="!pb-2 flex flex-row items-center justify-between gap-2">
+                <CardTitle className={cn('text-sm truncate', accent)}>{run.name}</CardTitle>
+                <div className="flex items-center gap-1 shrink-0">
+                    {r.isBaseline && (
+                        <Badge
+                            variant="outline"
+                            className="text-[10px] text-amber-400 border-amber-500/30 inline-flex items-center gap-0.5"
+                        >
+                            <Flag className="h-2.5 w-2.5" /> Baseline
+                        </Badge>
+                    )}
+                    <Badge variant="outline" className="text-[10px] text-white/60 border-brand-main-500">
+                        {r.status ?? 'unknown'}
+                    </Badge>
+                </div>
+            </CardHeader>
+            <CardContent className="space-y-1.5 text-xs">
+                <Row k="Target" v={r.evalTargetType || '—'} />
+                <Row k="Total items" v={String(r.totalItems ?? 0)} />
+                <Row k="Completed" v={String(r.completedItems ?? 0)} />
+                <Row k="Failed" v={String(r.failedItems ?? 0)} />
+            </CardContent>
+        </Card>
+    )
+}
+
+function Row({ k, v }: { k: string; v: string }) {
+    return (
+        <div className="flex items-center justify-between">
+            <span className="text-white/40">{k}</span>
+            <span className="text-white/90 font-mono">{v}</span>
+        </div>
+    )
+}
+
+function ScoreMatrix({ runs }: { runs: EvalRun[] }) {
+    const maps = runs.map(runScoreMap)
+    const scorerNames = Array.from(new Set(maps.flatMap((m) => Object.keys(m)))).sort()
+
+    if (scorerNames.length === 0) {
+        return (
+            <Card className="border-brand-main-500 bg-brand-main-900/40">
+                <CardContent className="p-6 text-center text-white/30 text-xs">
+                    None of these runs have scores yet.
+                </CardContent>
+            </Card>
+        )
+    }
+
+    return (
+        <Card className="border-brand-main-500 bg-brand-main-900/40">
+            <CardHeader className="!pb-1.5">
+                <CardTitle className="text-white text-sm flex items-center gap-2">
+                    <GitCompare className="h-3.5 w-3.5 text-brand-secondary-400" />
+                    Score comparison
+                    <span className="text-[10px] text-white/30 font-normal">
+                        (best per row highlighted{runs.length === 2 ? ', Δ vs first run' : ''})
+                    </span>
+                </CardTitle>
+            </CardHeader>
+            <CardContent className="!pt-0 overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                    <thead>
+                        <tr className="text-white/40 border-b border-brand-main-700/60">
+                            <th className="text-left font-normal py-1.5 pr-3">Scorer</th>
+                            {runs.map((run, i) => (
+                                <th
+                                    key={run.id}
+                                    className={cn('text-right font-normal py-1.5 px-3', ACCENTS[i % ACCENTS.length])}
+                                >
+                                    {run.name}
+                                </th>
+                            ))}
+                            {runs.length === 2 && (
+                                <th className="text-right font-normal py-1.5 pl-3">Δ</th>
+                            )}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {scorerNames.map((name) => {
+                            const values = maps.map((m) => m[name]?.avgScore)
+                            const present = values.filter((v): v is number => v !== undefined)
+                            const best = present.length ? Math.max(...present) : undefined
+                            const delta =
+                                runs.length === 2 &&
+                                values[0] !== undefined &&
+                                values[1] !== undefined
+                                    ? values[1] - values[0]
+                                    : undefined
+                            return (
+                                <tr key={name} className="border-b border-brand-main-700/30 last:border-0">
+                                    <td className="py-1.5 pr-3 text-white/70">{name}</td>
+                                    {values.map((v, i) => (
+                                        <td
+                                            key={i}
+                                            className={cn(
+                                                'py-1.5 px-3 text-right font-mono',
+                                                v !== undefined && best !== undefined && v === best
+                                                    ? 'text-emerald-300'
+                                                    : 'text-white/80',
+                                            )}
+                                        >
+                                            {v !== undefined ? v.toFixed(3) : '—'}
+                                        </td>
+                                    ))}
+                                    {runs.length === 2 && (
+                                        <td className="py-1.5 pl-3 text-right font-mono">
+                                            <DeltaCell delta={delta} />
+                                        </td>
+                                    )}
+                                </tr>
+                            )
+                        })}
+                    </tbody>
+                </table>
+            </CardContent>
+        </Card>
+    )
+}
+
+function DeltaCell({ delta }: { delta?: number }) {
+    if (delta === undefined) return <span className="text-white/30">—</span>
+    if (Math.abs(delta) < 1e-9) return <span className="text-white/40">0</span>
+    const up = delta > 0
+    return (
+        <span className={cn('inline-flex items-center gap-1', up ? 'text-emerald-400' : 'text-rose-400')}>
+            {up ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+            {up ? '+' : '−'}
+            {Math.abs(delta).toFixed(3)}
+        </span>
+    )
+}

@@ -37,9 +37,47 @@ Example::
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import json
+import time
+import uuid
+from contextvars import ContextVar
+from datetime import datetime, timezone
+from functools import wraps
+from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from .._transport import Transport, AsyncTransport
+
+_T = TypeVar("_T")
+_current_observation_id: ContextVar[Optional[str]] = ContextVar(
+    "everstack_current_trace_observation_id",
+    default=None,
+)
+
+
+class TraceSpan:
+    """Mutable handle passed to SDK custom span callbacks."""
+
+    def __init__(self, *, observation_id: str, options: Dict[str, Any]) -> None:
+        self.id = observation_id
+        self.options = options
+        self.started_at = time.time_ns()
+        self.started_at_iso = _utc_now_iso()
+
+    def set_input(self, value: Any, mime_type: Optional[str] = None) -> None:
+        data, detected_mime_type = _serialize_payload(value, mime_type)
+        self.options["input_data"] = data
+        self.options["input_mime_type"] = detected_mime_type
+
+    def set_output(self, value: Any, mime_type: Optional[str] = None) -> None:
+        data, detected_mime_type = _serialize_payload(value, mime_type)
+        self.options["output_data"] = data
+        self.options["output_mime_type"] = detected_mime_type
+
+    def set_metadata(self, metadata: Dict[str, str]) -> None:
+        self.options["metadata"] = {**self.options.get("metadata", {}), **metadata}
+
+    def set_tags(self, tags: List[str]) -> None:
+        self.options["tags"] = tags
 
 
 class _Scores:
@@ -214,6 +252,113 @@ class Traces:
             body["toTime"] = to_time
         return self._t.request("POST", "/v1/traces/analytics", json_body=body)
 
+    def get_overlay(self, *, trace_id: str) -> Dict[str, Any]:
+        return self._t.request("POST", "/v1/traces/overlay/get", json_body={"traceId": trace_id})
+
+    def update_overlay(
+        self,
+        *,
+        trace_id: str,
+        display_name: Optional[str] = None,
+        input_override: Optional[str] = None,
+        output_override: Optional[str] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        tags: Optional[List[str]] = None,
+        hidden_span_ids: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"traceId": trace_id}
+        if display_name is not None:
+            body["displayName"] = display_name
+        if input_override is not None:
+            body["inputOverride"] = input_override
+        if output_override is not None:
+            body["outputOverride"] = output_override
+        if metadata is not None:
+            body["metadata"] = metadata
+        if tags is not None:
+            body["tags"] = tags
+        if hidden_span_ids is not None:
+            body["hiddenSpanIds"] = hidden_span_ids
+        return self._t.request("POST", "/v1/traces/overlay", json_body=body)
+
+    def create_custom_observation(
+        self,
+        *,
+        trace_id: str,
+        name: str,
+        type: str = "SPAN",
+        parent_observation_id: Optional[str] = None,
+        source: str = "API",
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
+        duration: Optional[int] = None,
+        level: Optional[str] = None,
+        status_message: Optional[str] = None,
+        model: Optional[str] = None,
+        input_data: Optional[str] = None,
+        output_data: Optional[str] = None,
+        input_mime_type: Optional[str] = None,
+        output_mime_type: Optional[str] = None,
+        input_tokens: Optional[int] = None,
+        output_tokens: Optional[int] = None,
+        total_tokens: Optional[int] = None,
+        input_cost: Optional[float] = None,
+        output_cost: Optional[float] = None,
+        total_cost: Optional[float] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        tags: Optional[List[str]] = None,
+        observation_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"traceId": trace_id, "name": name, "type": type, "source": source}
+        optional_values = {
+            "id": observation_id,
+            "parentObservationId": parent_observation_id,
+            "startTime": start_time,
+            "endTime": end_time,
+            "duration": duration,
+            "level": level,
+            "statusMessage": status_message,
+            "model": model,
+            "inputData": input_data,
+            "outputData": output_data,
+            "inputMimeType": input_mime_type,
+            "outputMimeType": output_mime_type,
+            "inputTokens": input_tokens,
+            "outputTokens": output_tokens,
+            "totalTokens": total_tokens,
+            "inputCost": input_cost,
+            "outputCost": output_cost,
+            "totalCost": total_cost,
+            "metadata": metadata,
+            "tags": tags,
+        }
+        body.update({k: v for k, v in optional_values.items() if v is not None})
+        return self._t.request("POST", "/v1/traces/observations/custom", json_body=body)
+
+    def span(self, *, trace_id: str, name: str, **kwargs: Any) -> "_TraceSpanContext":
+        return _TraceSpanContext(self, trace_id=trace_id, name=name, **kwargs)
+
+    def list_custom_observations(self, *, trace_id: str) -> Dict[str, Any]:
+        return self._t.request("POST", "/v1/traces/observations/custom/list", json_body={"traceId": trace_id})
+
+    def create_annotation(
+        self,
+        *,
+        trace_id: str,
+        body: str,
+        observation_id: Optional[str] = None,
+        metadata: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"traceId": trace_id, "body": body}
+        if observation_id is not None:
+            payload["observationId"] = observation_id
+        if metadata is not None:
+            payload["metadata"] = metadata
+        return self._t.request("POST", "/v1/traces/annotations", json_body=payload)
+
+    def list_annotations(self, *, trace_id: str) -> Dict[str, Any]:
+        return self._t.request("POST", "/v1/traces/annotations/list", json_body={"traceId": trace_id})
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Async mirror — same surface, awaitable.
@@ -387,3 +532,231 @@ class AsyncTraces:
         if to_time:
             body["toTime"] = to_time
         return await self._t.request("POST", "/v1/traces/analytics", json_body=body)
+
+    async def get_overlay(self, *, trace_id: str) -> Dict[str, Any]:
+        return await self._t.request("POST", "/v1/traces/overlay/get", json_body={"traceId": trace_id})
+
+    async def update_overlay(
+        self,
+        *,
+        trace_id: str,
+        display_name: Optional[str] = None,
+        input_override: Optional[str] = None,
+        output_override: Optional[str] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        tags: Optional[List[str]] = None,
+        hidden_span_ids: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"traceId": trace_id}
+        optional_values = {
+            "displayName": display_name,
+            "inputOverride": input_override,
+            "outputOverride": output_override,
+            "metadata": metadata,
+            "tags": tags,
+            "hiddenSpanIds": hidden_span_ids,
+        }
+        body.update({k: v for k, v in optional_values.items() if v is not None})
+        return await self._t.request("POST", "/v1/traces/overlay", json_body=body)
+
+    async def create_custom_observation(
+        self,
+        *,
+        trace_id: str,
+        name: str,
+        type: str = "SPAN",
+        parent_observation_id: Optional[str] = None,
+        source: str = "API",
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
+        duration: Optional[int] = None,
+        level: Optional[str] = None,
+        status_message: Optional[str] = None,
+        model: Optional[str] = None,
+        input_data: Optional[str] = None,
+        output_data: Optional[str] = None,
+        input_mime_type: Optional[str] = None,
+        output_mime_type: Optional[str] = None,
+        input_tokens: Optional[int] = None,
+        output_tokens: Optional[int] = None,
+        total_tokens: Optional[int] = None,
+        input_cost: Optional[float] = None,
+        output_cost: Optional[float] = None,
+        total_cost: Optional[float] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        tags: Optional[List[str]] = None,
+        observation_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"traceId": trace_id, "name": name, "type": type, "source": source}
+        optional_values = {
+            "id": observation_id,
+            "parentObservationId": parent_observation_id,
+            "startTime": start_time,
+            "endTime": end_time,
+            "duration": duration,
+            "level": level,
+            "statusMessage": status_message,
+            "model": model,
+            "inputData": input_data,
+            "outputData": output_data,
+            "inputMimeType": input_mime_type,
+            "outputMimeType": output_mime_type,
+            "inputTokens": input_tokens,
+            "outputTokens": output_tokens,
+            "totalTokens": total_tokens,
+            "inputCost": input_cost,
+            "outputCost": output_cost,
+            "totalCost": total_cost,
+            "metadata": metadata,
+            "tags": tags,
+        }
+        body.update({k: v for k, v in optional_values.items() if v is not None})
+        return await self._t.request("POST", "/v1/traces/observations/custom", json_body=body)
+
+    def span(self, *, trace_id: str, name: str, **kwargs: Any) -> "_AsyncTraceSpanContext":
+        return _AsyncTraceSpanContext(self, trace_id=trace_id, name=name, **kwargs)
+
+    async def list_custom_observations(self, *, trace_id: str) -> Dict[str, Any]:
+        return await self._t.request("POST", "/v1/traces/observations/custom/list", json_body={"traceId": trace_id})
+
+    async def create_annotation(
+        self,
+        *,
+        trace_id: str,
+        body: str,
+        observation_id: Optional[str] = None,
+        metadata: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"traceId": trace_id, "body": body}
+        if observation_id is not None:
+            payload["observationId"] = observation_id
+        if metadata is not None:
+            payload["metadata"] = metadata
+        return await self._t.request("POST", "/v1/traces/annotations", json_body=payload)
+
+    async def list_annotations(self, *, trace_id: str) -> Dict[str, Any]:
+        return await self._t.request("POST", "/v1/traces/annotations/list", json_body={"traceId": trace_id})
+
+
+class _TraceSpanContext:
+    def __init__(self, traces: Traces, *, trace_id: str, name: str, **kwargs: Any) -> None:
+        self._constructor_options = {"trace_id": trace_id, "name": name, **kwargs}
+        parent_id = kwargs.pop("parent_observation_id", None) or _current_observation_id.get()
+        self._traces = traces
+        self._span = TraceSpan(
+            observation_id=str(uuid.uuid4()),
+            options={
+                "trace_id": trace_id,
+                "name": name,
+                "type": kwargs.pop("type", "SPAN"),
+                "source": kwargs.pop("source", "SDK"),
+                "parent_observation_id": parent_id,
+                **kwargs,
+            },
+        )
+        self._token = None
+
+    def __enter__(self) -> TraceSpan:
+        self._token = _current_observation_id.set(self._span.id)
+        return self._span
+
+    def __exit__(self, exc_type: Any, exc: Optional[BaseException], tb: Any) -> bool:
+        if self._token is not None:
+            _current_observation_id.reset(self._token)
+        self._record(exc)
+        return False
+
+    def __call__(self, fn: Callable[..., _T]) -> Callable[..., _T]:
+        @wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> _T:
+            with _TraceSpanContext(self._traces, **self._constructor_options) as span:
+                span.set_input({"args": args, "kwargs": kwargs})
+                result = fn(*args, **kwargs)
+                span.set_output(result)
+                return result
+
+        return wrapper
+
+    def _record(self, exc: Optional[BaseException]) -> None:
+        opts = dict(self._span.options)
+        for generated_key in ("observation_id", "start_time", "end_time", "duration"):
+            opts.pop(generated_key, None)
+        if exc is not None:
+            opts["level"] = "ERROR"
+            opts["status_message"] = str(exc)
+        opts.setdefault("level", "DEFAULT")
+        self._traces.create_custom_observation(
+            observation_id=self._span.id,
+            start_time=self._span.started_at_iso,
+            end_time=_utc_now_iso(),
+            duration=max(0, time.time_ns() - self._span.started_at),
+            **opts,
+        )
+
+
+class _AsyncTraceSpanContext:
+    def __init__(self, traces: AsyncTraces, *, trace_id: str, name: str, **kwargs: Any) -> None:
+        self._constructor_options = {"trace_id": trace_id, "name": name, **kwargs}
+        parent_id = kwargs.pop("parent_observation_id", None) or _current_observation_id.get()
+        self._traces = traces
+        self._span = TraceSpan(
+            observation_id=str(uuid.uuid4()),
+            options={
+                "trace_id": trace_id,
+                "name": name,
+                "type": kwargs.pop("type", "SPAN"),
+                "source": kwargs.pop("source", "SDK"),
+                "parent_observation_id": parent_id,
+                **kwargs,
+            },
+        )
+        self._token = None
+
+    async def __aenter__(self) -> TraceSpan:
+        self._token = _current_observation_id.set(self._span.id)
+        return self._span
+
+    async def __aexit__(self, exc_type: Any, exc: Optional[BaseException], tb: Any) -> bool:
+        if self._token is not None:
+            _current_observation_id.reset(self._token)
+        await self._record(exc)
+        return False
+
+    def __call__(self, fn: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(fn)
+        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+            async with _AsyncTraceSpanContext(self._traces, **self._constructor_options) as span:
+                span.set_input({"args": args, "kwargs": kwargs})
+                result = await fn(*args, **kwargs)
+                span.set_output(result)
+                return result
+
+        return wrapper
+
+    async def _record(self, exc: Optional[BaseException]) -> None:
+        opts = dict(self._span.options)
+        for generated_key in ("observation_id", "start_time", "end_time", "duration"):
+            opts.pop(generated_key, None)
+        if exc is not None:
+            opts["level"] = "ERROR"
+            opts["status_message"] = str(exc)
+        opts.setdefault("level", "DEFAULT")
+        await self._traces.create_custom_observation(
+            observation_id=self._span.id,
+            start_time=self._span.started_at_iso,
+            end_time=_utc_now_iso(),
+            duration=max(0, time.time_ns() - self._span.started_at),
+            **opts,
+        )
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _serialize_payload(value: Any, mime_type: Optional[str] = None) -> tuple[Optional[str], Optional[str]]:
+    if value is None:
+        return None, None
+    if isinstance(value, str):
+        return value, mime_type or "text/plain"
+    return json.dumps(value, default=str), mime_type or "application/json"

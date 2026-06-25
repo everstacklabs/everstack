@@ -128,7 +128,7 @@ func (h *MetricsBreakdownHandler) queryAggregateWindow(ctx context.Context, q *M
 		SELECT
 			%s as key,
 			%s as value,
-			sum(request_count) as request_count,
+			sum(request_count) as request_count_total,
 			%s as provider
 		FROM trace_metrics_hourly
 		WHERE %s

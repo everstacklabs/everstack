@@ -14,3 +14,5 @@ export { Moderations } from "./moderations.js";
 export { Rerank } from "./rerank.js";
 export { Responses } from "./responses.js";
 export { Observability } from "./observability.js";
+export { Traces, TraceSpan } from "./traces.js";
+export type { TraceSpanOptions } from "./traces.js";

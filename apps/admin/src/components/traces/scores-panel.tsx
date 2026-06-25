@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
+import { statusTint, statusBadge, scoreBarClass } from './trace-viz'
 import {
     Star,
     Plus,
@@ -230,17 +231,9 @@ export function ScoresPanel({ traceId }: ScoresPanelProps) {
     )
 }
 
-const sourceColors: Record<string, string> = {
-    ANNOTATION: 'text-sky-400 border-sky-500/30 bg-sky-500/10',
-    API: 'text-violet-400 border-violet-500/30 bg-violet-500/10',
-    EVAL: 'text-amber-400 border-amber-500/30 bg-amber-500/10',
-}
-
-const typeColors: Record<string, string> = {
-    NUMERIC: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10',
-    CATEGORICAL: 'text-violet-400 border-violet-500/30 bg-violet-500/10',
-    BOOLEAN: 'text-sky-400 border-sky-500/30 bg-sky-500/10',
-}
+// Type and source are plain labels, not statuses — they read as neutral chips so
+// colour stays reserved for things that mean pass/fail.
+const metaBadge = statusBadge('neutral')
 
 function ScoreCard({
     score,
@@ -264,7 +257,7 @@ function ScoreCard({
             <div className="flex items-center gap-2 flex-1 min-w-0">
                 {score.dataType === 'NUMERIC' && score.numericValue !== undefined && (
                     <div className="flex items-center gap-1.5">
-                        <Hash className="h-3 w-3 text-emerald-400" />
+                        <Hash className={cn('h-3 w-3', statusTint.neutral.text)} />
                         <span className="text-xs font-mono text-white/90">
                             {score.numericValue.toFixed(score.numericValue % 1 === 0 ? 0 : 2)}
                         </span>
@@ -273,11 +266,7 @@ function ScoreCard({
                                 <div
                                     className={cn(
                                         'h-full rounded-full',
-                                        score.numericValue >= 0.7
-                                            ? 'bg-emerald-500'
-                                            : score.numericValue >= 0.4
-                                              ? 'bg-amber-500'
-                                              : 'bg-rose-500'
+                                        scoreBarClass(score.numericValue),
                                     )}
                                     style={{ width: `${score.numericValue * 100}%` }}
                                 />
@@ -287,22 +276,22 @@ function ScoreCard({
                 )}
                 {score.dataType === 'BOOLEAN' && score.booleanValue !== undefined && (
                     score.booleanValue ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        <CheckCircle2 className={cn('h-3.5 w-3.5', statusTint.success.text)} />
                     ) : (
-                        <XCircle className="h-3.5 w-3.5 text-rose-400" />
+                        <XCircle className={cn('h-3.5 w-3.5', statusTint.error.text)} />
                     )
                 )}
                 {score.dataType === 'CATEGORICAL' && score.stringValue && (
                     <div className="flex items-center gap-1">
-                        <Tag className="h-3 w-3 text-violet-400" />
+                        <Tag className={cn('h-3 w-3', statusTint.neutral.text)} />
                         <span className="text-[11px] font-mono text-white/80">{score.stringValue}</span>
                     </div>
                 )}
 
-                <Badge variant="outline" className={cn('text-[9px] py-0 px-1', typeColors[score.dataType] || '')}>
+                <Badge variant="outline" className={cn('text-[9px] py-0 px-1', metaBadge)}>
                     {score.dataType}
                 </Badge>
-                <Badge variant="outline" className={cn('text-[9px] py-0 px-1', sourceColors[score.source] || '')}>
+                <Badge variant="outline" className={cn('text-[9px] py-0 px-1', metaBadge)}>
                     {score.source}
                 </Badge>
 
@@ -323,7 +312,7 @@ function ScoreCard({
                 </button>
                 <button
                     onClick={onDelete}
-                    className="flex items-center justify-center w-5 h-5 rounded hover:bg-red-500/15 transition-colors"
+                    className="flex items-center justify-center w-5 h-5 rounded hover:bg-rose-500/15 transition-colors"
                 >
                     <Trash2 className="h-2.5 w-2.5 text-white/40" />
                 </button>
@@ -525,7 +514,7 @@ function ScoreForm({
                                     className={cn(
                                         'px-2 py-1 rounded text-[11px] border transition-colors',
                                         stringValue === cat
-                                            ? 'bg-violet-500/15 border-violet-500/30 text-violet-300'
+                                            ? statusBadge('info')
                                             : 'bg-brand-main-700/50 border-brand-main-500 text-white/50 hover:text-white/80'
                                     )}
                                 >
@@ -551,7 +540,7 @@ function ScoreForm({
                             className={cn(
                                 'flex-1 py-1.5 rounded text-xs border transition-colors',
                                 booleanValue
-                                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                                    ? statusBadge('success')
                                     : 'bg-brand-main-700/50 border-brand-main-500 text-white/40'
                             )}
                         >
@@ -563,7 +552,7 @@ function ScoreForm({
                             className={cn(
                                 'flex-1 py-1.5 rounded text-xs border transition-colors',
                                 !booleanValue
-                                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                                    ? statusBadge('error')
                                     : 'bg-brand-main-700/50 border-brand-main-500 text-white/40'
                             )}
                         >
@@ -572,7 +561,7 @@ function ScoreForm({
                     </div>
                 )}
                 {validationError && (
-                    <p className="text-[10px] text-rose-400">{validationError}</p>
+                    <p className={cn('text-[10px]', statusTint.error.text)}>{validationError}</p>
                 )}
             </div>
 

@@ -6,6 +6,7 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
+import { CompareRunsButton } from '@/components/evaluations/eval-run-select-sheet'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 
@@ -79,6 +80,12 @@ export const EvaluationsRunsActions: ActionGroup[] = [
     {
         title: 'Eval Runs',
         actions: [
+            {
+                type: 'custom',
+                key: 'compare-runs',
+                label: 'Compare',
+                component: CompareRunsButton,
+            },
             {
                 type: 'custom',
                 key: 'new-eval-run',

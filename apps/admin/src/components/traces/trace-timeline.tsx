@@ -18,28 +18,28 @@ interface TraceTimelineProps {
     selectedSpanId?: string
 }
 
-// Get color based on status
+// Get color based on status (muted: green = ok, rose = error, slate = unset)
 function getStatusColor(statusCode: string): string {
     switch (statusCode) {
         case 'OK':
-            return '#10b981' // green
+            return '#3f9e7f' // muted emerald
         case 'ERROR':
-            return '#ef4444' // red
+            return '#d4566a' // muted rose
         case 'UNSET':
         default:
-            return 'oklch(0.768 0.118 288.85)' // gray
+            return '#647488' // slate
     }
 }
 
 function getStatusBorderColor(statusCode: string): string {
     switch (statusCode) {
         case 'OK':
-            return '#10b981' // green
+            return '#5cb89a'
         case 'ERROR':
-            return '#ef4444' // red
+            return '#e27d8d'
         case 'UNSET':
         default:
-            return 'oklch(0.545 0.239 284.39)' // gray
+            return '#93a3b6'
     }
 }
 
@@ -288,10 +288,10 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                                 <span style={{ color: timelineColors.border }}>{categoryLabels[displayConfig.category]}</span>
                             </div>
                             {nodeName && (
-                                <div className="text-xs text-purple-300">Node: {nodeName}</div>
+                                <div className="text-xs text-white/60">Node: {nodeName}</div>
                             )}
                             {observationType && (
-                                <div className="text-xs text-blue-300">Type: {observationType}</div>
+                                <div className="text-xs text-white/60">Type: {observationType}</div>
                             )}
                             <div className="text-xs text-white/70">Duration: {formatDuration(span.duration)}</div>
                             <div className="text-xs text-white/70">Status: {span.statusCode}</div>
@@ -435,7 +435,7 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
 
     if (error) {
         return (
-            <div className="flex items-center justify-center h-64 text-red-400">
+            <div className="flex items-center justify-center h-64 text-rose-300">
                 Error loading trace timeline: {error instanceof Error ? error.message : 'Unknown error'}
             </div>
         )

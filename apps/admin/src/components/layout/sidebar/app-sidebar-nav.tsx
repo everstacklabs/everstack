@@ -139,6 +139,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         href: '/gateway/mcp',
                         icon: 'octicon:mcp-16',
                     },
+                    {
+                        name: 'A2A',
+                        href: '/gateway/a2a',
+                        icon: 'lucide:waypoints',
+                    },
                     ...(featureSet?.has(FeatureKey.GUARDRAILS) ? [{
                         name: 'Guardrails',
                         href: '/gateway/guardrails' as const,

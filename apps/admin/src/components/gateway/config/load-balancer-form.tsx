@@ -13,6 +13,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { getProviderAsset, formatProviderName } from '@/components/providers/provider-icon'
 import { Iconify } from '@everstack/ui/icons'
+import { cn } from '@everstack/utils/functions/cn'
 import {
   type LoadBalancerConfig,
   type FallbackConfig,
@@ -52,7 +53,13 @@ function Field({
 function ProviderLogo({ provider, className }: { provider: string; className?: string }) {
   const asset = getProviderAsset(provider)
   if (asset.type === 'image') {
-    return <img src={asset.value} alt={provider} className={className} />
+    return (
+      <img
+        src={asset.value}
+        alt={provider}
+        className={cn('object-contain', asset.light && 'brightness-0 invert', className)}
+      />
+    )
   }
   return <Iconify.Icon icon={asset.value} className={className} />
 }
