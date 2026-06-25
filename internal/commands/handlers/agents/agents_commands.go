@@ -349,6 +349,7 @@ type CompleteTurnCommand struct {
 	UserInput             string `json:"user_input"`
 	AssistantOutput       string `json:"assistant_output"`
 	ToolCalls             string `json:"tool_calls"` // JSON
+	Timeline              string `json:"timeline"`   // JSON: ordered interleaved turn timeline (set post-construction)
 	PromptTokens          int32  `json:"prompt_tokens"`
 	CompletionTokens      int32  `json:"completion_tokens"`
 	TotalTokens           int32  `json:"total_tokens"`
