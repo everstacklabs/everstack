@@ -209,7 +209,7 @@ func (h *AskUserHandler) Execute(ctx context.Context, args map[string]interface{
 			if answer == "" {
 				answer = "User submitted an empty response. Continue with the best reasonable default if possible."
 			} else {
-				answer = fmt.Sprintf("User answered: %s\n\nContinue the task immediately using this information. Do not stop after collecting the answer, and do not ask the same question again unless the response is still genuinely insufficient.", answer)
+				answer = agentrt.WrapUserAnswer(answer)
 			}
 			return answer, nil
 

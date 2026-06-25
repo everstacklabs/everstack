@@ -1753,14 +1753,21 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 		toolCallsJSON = []byte("[]")
 	}
 
+	// timeline is optional — a nil []byte persists as NULL, and the UI falls
+	// back to the flat fields for turns recorded before this column existed.
+	var timelineJSON []byte
+	if tl, ok := payload["timeline"]; ok && tl != nil {
+		timelineJSON, _ = json.Marshal(tl)
+	}
+
 	// Insert turn
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO agent_session_turns (
 			id, session_id, turn_number, status, user_input, assistant_output, tool_calls,
 			prompt_tokens, completion_tokens, total_tokens,
 			cache_read_input_tokens, cache_write_input_tokens,
-			latency_ms, error, created_at, completed_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz)
+			latency_ms, error, created_at, completed_at, timeline
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz, $17)
 		ON CONFLICT (session_id, turn_number) DO UPDATE SET
 			status=EXCLUDED.status, user_input=EXCLUDED.user_input, assistant_output=EXCLUDED.assistant_output,
 			tool_calls=EXCLUDED.tool_calls,
@@ -1769,14 +1776,15 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 			cache_read_input_tokens=EXCLUDED.cache_read_input_tokens,
 			cache_write_input_tokens=EXCLUDED.cache_write_input_tokens,
 			latency_ms=EXCLUDED.latency_ms, error=EXCLUDED.error,
-			completed_at=EXCLUDED.completed_at
+			completed_at=EXCLUDED.completed_at,
+			timeline=COALESCE(EXCLUDED.timeline, agent_session_turns.timeline)
 	`,
 		payload["id"], payload["session_id"], payload["turn_number"], payload["status"],
 		payload["user_input"], payload["assistant_output"], toolCallsJSON,
 		payload["prompt_tokens"], payload["completion_tokens"], payload["total_tokens"],
 		payloadInt(payload["cache_read_input_tokens"]), payloadInt(payload["cache_write_input_tokens"]),
 		payload["latency_ms"], payload["error"],
-		payload["created_at"], payload["completed_at"],
+		payload["created_at"], payload["completed_at"], timelineJSON,
 	)
 	if err != nil {
 		return err

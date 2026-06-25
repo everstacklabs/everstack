@@ -69,6 +69,11 @@ type LoopState struct {
 	LastAssistantText  string
 	Done               bool
 	ToolResults        map[string]ToolResultMeta // Tool call results keyed by tool_call_id (reset per turn)
+	// TurnStartIndex marks where the current turn's model output begins in
+	// Messages (set just after the turn's user input is appended). The
+	// checkpoint slices Messages[TurnStartIndex:] to build the per-turn
+	// timeline without pulling in earlier turns' conversation.
+	TurnStartIndex int
 }
 
 // SteerMessage allows injecting messages between loop iterations.
@@ -355,6 +360,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	state.IterationCount = 0
 	state.ToolResults = nil // Reset per turn; populated during tool execution
 	state.TurnUsage = UsageDelta{}
+	// Everything appended from here on belongs to this turn — record the
+	// boundary so the checkpoint can reconstruct the turn's ordered timeline.
+	state.TurnStartIndex = len(state.Messages)
 	lastToolSignature := ""
 	repeatedToolSignatureCount := 0
 	var sandboxParentStart time.Time

@@ -533,6 +533,12 @@ func (h *AgentsCommandHandler) handleCompleteTurn(_ context.Context, cmd *Comple
 		"created_at":               now.Format(time.RFC3339),
 		"completed_at":             now.Format(time.RFC3339),
 	}
+	// Only carry the timeline when present — an empty RawMessage would fail to
+	// marshal. A missing key persists as NULL and the UI falls back to the
+	// flat fields.
+	if cmd.Timeline != "" {
+		turnPayload["timeline"] = json.RawMessage(cmd.Timeline)
+	}
 
 	turnData, _ := json.Marshal(turnPayload)
 	events := []database.Event{{
