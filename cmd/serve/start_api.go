@@ -516,6 +516,32 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						middleware.WithAPIKeyValidation(otlpHandler, false),
 					).Methods(http.MethodPost, http.MethodOptions)
 					logger.Info("OTLP/HTTP traces receiver mounted at /api/public/otel/v1/traces")
+
+					// OTLP/HTTP logs + metrics receivers — companions to the
+					// traces receiver above so an external OTel source (e.g.
+					// Claude Code) can ship all three signals to one
+					// API-key-authenticated, tenant-isolated endpoint family.
+					// Same tenant-stamping isolation as traces.
+					otlpLogsHandler := otlphttp.NewLogsHandler(chConn)
+					router.Handle(
+						"/api/public/otel/v1/logs",
+						middleware.WithAPIKeyValidation(otlpLogsHandler, false),
+					).Methods(http.MethodPost, http.MethodOptions)
+					router.Handle(
+						"/v1/logs",
+						middleware.WithAPIKeyValidation(otlpLogsHandler, false),
+					).Methods(http.MethodPost, http.MethodOptions)
+
+					otlpMetricsHandler := otlphttp.NewMetricsHandler(chConn)
+					router.Handle(
+						"/api/public/otel/v1/metrics",
+						middleware.WithAPIKeyValidation(otlpMetricsHandler, false),
+					).Methods(http.MethodPost, http.MethodOptions)
+					router.Handle(
+						"/v1/metrics",
+						middleware.WithAPIKeyValidation(otlpMetricsHandler, false),
+					).Methods(http.MethodPost, http.MethodOptions)
+					logger.Info("OTLP/HTTP logs + metrics receivers mounted at /api/public/otel/v1/{logs,metrics}")
 				}
 			}
 		}
