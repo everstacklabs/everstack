@@ -1,5 +1,6 @@
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
@@ -12,7 +13,8 @@ import { NavigationButtons } from '../common/navigation-buttons'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 import { TraceSheet } from './trace-sheet'
 import { useQuery } from '@tanstack/react-query'
-import { getTrace } from '@/server/traces'
+import { getTrace, listCustomColumns } from '@/server/traces'
+import { CustomColumnManager, CUSTOM_COLUMNS_QUERY_KEY } from './custom-column-manager'
 import {
     formatDuration,
     formatCost,
@@ -24,6 +26,25 @@ import { ProviderDisplay } from '../providers/provider-icon'
 import { capitalize } from '@everstack/utils/functions/capitalize'
 
 const { Sheet, SheetHeader, SheetContent, SheetTitle, Badge, Tooltip, TooltipProvider } = ui
+
+// Stable empty reference so the useQuery fallback does not create a new array
+// each render (would churn downstream memoization). See the Zustand-selector rule.
+const EMPTY_CUSTOM_COLUMNS: CustomColumnDef[] = []
+
+// formatCustomColumnValue renders a resolved custom-column string per its
+// declared type. Values arrive as strings in trace.customColumns.
+function formatCustomColumnValue(raw: string | undefined, valueType: string): string {
+    if (raw === undefined || raw === '') return '-'
+    if (valueType === 'number') {
+        const n = Number(raw)
+        return Number.isFinite(n) ? n.toLocaleString() : raw
+    }
+    if (valueType === 'date') {
+        const d = new Date(raw)
+        return Number.isNaN(d.getTime()) ? raw : d.toLocaleString()
+    }
+    return raw
+}
 
 // Get method from trace input (Chat, Embeddings, Completions)
 function getMethod(trace: Trace): string {
@@ -154,6 +175,15 @@ export const TracesTable = ({
         queryKey: ['trace', selectedTraceId],
         queryFn: () => getTrace(selectedTraceId!),
         enabled: shouldFetchTrace,
+    })
+
+    // Tenant-defined custom columns. Rendered after the fixed columns; managed
+    // via the Columns dialog. Each reads a value the backend resolved into
+    // trace.customColumns keyed by the column key.
+    const { data: customColumnDefs = EMPTY_CUSTOM_COLUMNS } = useQuery({
+        queryKey: CUSTOM_COLUMNS_QUERY_KEY,
+        queryFn: () => listCustomColumns(),
+        staleTime: 60_000,
     })
 
     // Use trace from filtered list if available, otherwise use fetched trace
@@ -592,8 +622,26 @@ export const TracesTable = ({
         },
     ]
 
+    // Append the tenant's custom columns after the fixed set.
+    for (const def of customColumnDefs) {
+        columns.push({
+            id: `custom:${def.key}`,
+            header: def.label || def.key,
+            width: 130,
+            minWidth: 90,
+            render: (trace: Trace) => (
+                <span className='text-xs text-white/80 truncate block'>
+                    {formatCustomColumnValue(trace.customColumns?.[def.key], def.valueType)}
+                </span>
+            ),
+        })
+    }
+
     return (
         <div className='flex-1 min-h-0 flex flex-col overflow-auto scrollbar-macos'>
+            <div className='flex items-center justify-end px-2 py-1.5 border-b border-brand-main-700/60'>
+                <CustomColumnManager columns={customColumnDefs} />
+            </div>
             <ResponsiveTable
                 columns={columns}
                 data={pageTraces}
