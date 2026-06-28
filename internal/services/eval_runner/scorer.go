@@ -78,9 +78,38 @@ func (r *Runner) loadScoreConfigs(ctx context.Context, tenantID string, configID
 	return configs, nil
 }
 
-// runScorer executes a single LLM judge scorer against an item.
+// runScorer runs an LLM-judge scorer. If cfg.EvalModel names multiple models
+// (comma-separated, e.g. "gpt-4o, claude-3-5-sonnet"), it runs each as a juror
+// and ensembles the results — an LLM jury that reduces single-judge bias (mean
+// for numeric, majority for boolean/categorical). A single model behaves as before.
 func (r *Runner) runScorer(ctx context.Context, tenantID string, cfg ScoreConfig, input, output, expectedOutput interface{}, retrievedContext string) (*ScoreResult, error) {
-	model, err := r.resolveEvalModel(ctx, tenantID, cfg.EvalModel)
+	models := splitJuryModels(cfg.EvalModel)
+	if len(models) <= 1 {
+		single := ""
+		if len(models) == 1 {
+			single = models[0]
+		}
+		return r.runSingleJudge(ctx, tenantID, cfg, single, input, output, expectedOutput, retrievedContext)
+	}
+	var results []*ScoreResult
+	for _, m := range models {
+		res, err := r.runSingleJudge(ctx, tenantID, cfg, m, input, output, expectedOutput, retrievedContext)
+		if err != nil {
+			logger.WithFields("scorer", cfg.Name, "juror", m, "error", err.Error()).Warn("eval jury member failed; skipping")
+			continue
+		}
+		results = append(results, res)
+	}
+	if len(results) == 0 {
+		return nil, fmt.Errorf("all %d jury members failed for scorer %s", len(models), cfg.Name)
+	}
+	return aggregateJury(cfg, results), nil
+}
+
+// runSingleJudge executes one LLM judge against an item with a specific model
+// (empty evalModel falls back to the tenant default).
+func (r *Runner) runSingleJudge(ctx context.Context, tenantID string, cfg ScoreConfig, evalModel string, input, output, expectedOutput interface{}, retrievedContext string) (*ScoreResult, error) {
+	model, err := r.resolveEvalModel(ctx, tenantID, evalModel)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve eval model: %w", err)
 	}
@@ -151,6 +180,98 @@ Return ONLY valid JSON. Do not include any other text or markdown formatting.`
 		Value:  value,
 		Reason: reason,
 	}, nil
+}
+
+// splitJuryModels splits a comma-separated EvalModel into trimmed model names.
+func splitJuryModels(s string) []string {
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// aggregateJury ensembles multiple judges' results into one score: mean for
+// numeric, majority for boolean, mode for categorical/text.
+func aggregateJury(cfg ScoreConfig, results []*ScoreResult) *ScoreResult {
+	n := len(results)
+	switch strings.ToLower(cfg.DataType) {
+	case "boolean":
+		trueVotes := 0
+		for _, res := range results {
+			if b, ok := res.Value.(bool); ok && b {
+				trueVotes++
+			}
+		}
+		return &ScoreResult{Name: cfg.Name, Value: trueVotes*2 >= n, Reason: juryReason(n, results)}
+	case "categorical", "text", "string":
+		counts := map[string]int{}
+		best, bestN := "", 0
+		for _, res := range results {
+			s := fmt.Sprintf("%v", res.Value)
+			counts[s]++
+			if counts[s] > bestN {
+				bestN, best = counts[s], s
+			}
+		}
+		return &ScoreResult{Name: cfg.Name, Value: best, Reason: juryReason(n, results)}
+	default: // numeric
+		var sum float64
+		cnt := 0
+		for _, res := range results {
+			if f, ok := toFloat64(res.Value); ok {
+				sum += f
+				cnt++
+			}
+		}
+		mean := 0.0
+		if cnt > 0 {
+			mean = sum / float64(cnt)
+		}
+		return &ScoreResult{Name: cfg.Name, Value: mean, Reason: juryReason(n, results)}
+	}
+}
+
+func toFloat64(v interface{}) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case bool:
+		if n {
+			return 1, true
+		}
+		return 0, true
+	case string:
+		if f, err := strconv.ParseFloat(strings.TrimSpace(n), 64); err == nil {
+			return f, true
+		}
+	}
+	return 0, false
+}
+
+func juryReason(n int, results []*ScoreResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "LLM jury of %d.", n)
+	for i, res := range results {
+		fmt.Fprintf(&b, " [%d] %v", i+1, res.Value)
+		if res.Reason != "" {
+			reason := res.Reason
+			if len(reason) > 100 {
+				reason = reason[:100] + "…"
+			}
+			fmt.Fprintf(&b, ": %s", reason)
+		}
+	}
+	return b.String()
 }
 
 // buildJudgePrompt performs {{variable}} substitution on the eval_prompt template.

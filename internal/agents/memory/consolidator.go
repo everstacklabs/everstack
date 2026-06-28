@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -103,8 +104,12 @@ func (c *Consolidator) RunAll(ctx context.Context) error {
 
 // ConsolidateAgent runs consolidation for a single agent.
 func (c *Consolidator) ConsolidateAgent(ctx context.Context, agentID, tenantID string) error {
+	ctx, span := telemetry.StartMemorySpan(ctx, "consolidate", agentID)
+	defer span.End()
+
 	run, err := c.createRun(ctx, agentID, tenantID)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return fmt.Errorf("create consolidation run: %w", err)
 	}
 
@@ -119,6 +124,7 @@ func (c *Consolidator) ConsolidateAgent(ctx context.Context, agentID, tenantID s
 	m1, p1, err := c.mergeDuplicateFacts(ctx, agentID, tenantID)
 	if err != nil {
 		runErr = err
+		telemetry.RecordError(span, err)
 		return err
 	}
 	merged += m1
@@ -128,6 +134,7 @@ func (c *Consolidator) ConsolidateAgent(ctx context.Context, agentID, tenantID s
 	m2, p2, err := c.collapseOldSummaries(ctx, agentID, tenantID)
 	if err != nil {
 		runErr = err
+		telemetry.RecordError(span, err)
 		return err
 	}
 	merged += m2

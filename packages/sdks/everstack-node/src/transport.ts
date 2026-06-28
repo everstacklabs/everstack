@@ -5,8 +5,8 @@
  * for communicating with the Everstack gateway.
  */
 
-import { createConnectTransport } from "@connectrpc/connect-web";
-import { createGrpcTransport } from "@connectrpc/connect-node";
+import { createConnectTransport as createWebConnectTransport } from "@connectrpc/connect-web";
+import { createConnectTransport as createNodeConnectTransport } from "@connectrpc/connect-node";
 import type { Interceptor, Transport } from "@connectrpc/connect";
 
 /**
@@ -73,19 +73,25 @@ export function createAuthInterceptor(options: TransportOptions): Interceptor {
  * Uses HTTP/1.1 with the Connect protocol
  */
 export function createWebTransport(options: TransportOptions): Transport {
-    return createConnectTransport({
+    return createWebConnectTransport({
         baseUrl: options.baseUrl,
         interceptors: [createAuthInterceptor(options)],
     });
 }
 
 /**
- * Creates a Connect transport for Node.js environments
- * Uses HTTP/2 with gRPC protocol for better performance
+ * Creates a transport for Node.js environments.
+ *
+ * Uses the Connect protocol over HTTP/2 (not native gRPC). Native gRPC carries
+ * the call status in HTTP/2 trailers, which the managed gateway's ingress does
+ * not forward — the client then fails with "protocol error: missing status".
+ * The Connect protocol carries the status inside the response framing instead,
+ * so it survives proxies while keeping HTTP/2 streaming.
  */
 export function createNodeTransport(options: TransportOptions): Transport {
-    return createGrpcTransport({
+    return createNodeConnectTransport({
         baseUrl: options.baseUrl,
+        httpVersion: "2",
         interceptors: [createAuthInterceptor(options)],
     });
 }

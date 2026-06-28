@@ -1,19 +1,21 @@
+import { useMemo } from 'react'
 import dayjs from 'dayjs'
 import { Info } from 'lucide-react'
-import { ui, recharts } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { formatDelta, type MetricPoint, shiftPreviousSeries } from './format'
 
-const { Card, CardContent, Badge, Tooltip: InfoTooltip } = ui
 const {
-  LineChart,
-  Line,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} = recharts
+  Card,
+  CardContent,
+  Badge,
+  Tooltip: InfoTooltip,
+  EChart,
+  brandTooltip,
+  timeAxis,
+  valueAxis,
+  baseGrid,
+} = ui
 
 export function KpiChartCard({
   title,
@@ -57,6 +59,41 @@ export function KpiChartCard({
   )
   const isUp = (delta ?? 0) > 0
   const isDown = (delta ?? 0) < 0
+
+  const option = useMemo(() => {
+    const series: Record<string, unknown>[] = []
+    if (shiftedPrevious.length > 0) {
+      series.push({
+        name: 'Previous',
+        type: 'line',
+        data: shiftedPrevious.map((p) => [p.timestamp, p.value]),
+        symbol: 'none',
+        lineStyle: { width: 1.5, type: 'dashed', color: 'rgba(255,255,255,0.38)' },
+        z: 1,
+        animation: false,
+      })
+    }
+    series.push({
+      name: 'Current',
+      type: 'line',
+      data: data.map((p) => [p.timestamp, p.value]),
+      symbol: 'none',
+      lineStyle: { width: large ? 2 : 1.75, color },
+      itemStyle: { color },
+      emphasis: { focus: 'none', itemStyle: { borderWidth: 0 } },
+      z: 2,
+    })
+    return {
+      grid: baseGrid({ left: 0, right: 8, top: 8, bottom: 0 }),
+      tooltip: brandTooltip({
+        headerFormatter: (v) => dayjs(Number(v)).format('MMM D, YYYY HH:mm'),
+        valueFormatter: (val) => tooltipFormatter(val),
+      }),
+      xAxis: timeAxis((v) => dayjs(v).format(timeFmt)),
+      yAxis: valueAxis(yFormatter, { min: 0 }),
+      series,
+    }
+  }, [data, shiftedPrevious, color, large, timeFmt, yFormatter, tooltipFormatter])
 
   return (
     <Card className="border-brand-main-700 bg-brand-main-950/80 rounded">
@@ -103,106 +140,25 @@ export function KpiChartCard({
         </div>
 
         <div className="mt-2">
-          {data.length === 0 ? (
-            <div
-              className="flex items-center justify-center text-xs text-white/25"
-              style={{ height }}
-            >
-              No data
-            </div>
-          ) : (
-            <ResponsiveContainer width="100%" height={height}>
-              <LineChart
-                data={data}
-                syncId={syncId}
-                margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-                onClick={(state: any) => {
-                  if (state?.activeLabel && onPointClick) {
-                    onPointClick(Number(state.activeLabel))
+          <EChart
+            option={option}
+            height={height}
+            group={syncId}
+            notMerge
+            empty={data.length === 0}
+            onEvents={
+              onPointClick
+                ? {
+                    click: (params: any) => {
+                      const ts = Array.isArray(params?.value)
+                        ? Number(params.value[0])
+                        : Number(params?.data?.[0])
+                      if (Number.isFinite(ts)) onPointClick(ts)
+                    },
                   }
-                }}
-              >
-                {/* Horizontal-only grid, respan.ai style. */}
-                <CartesianGrid
-                  vertical={false}
-                  stroke="rgba(255,255,255,0.06)"
-                />
-                <XAxis
-                  dataKey="timestamp"
-                  type="number"
-                  scale="time"
-                  domain={['dataMin', 'dataMax']}
-                  padding={{ left: 0, right: 0 }}
-                  stroke="rgba(255,255,255,0.4)"
-                  fontSize={10}
-                  tickLine={false}
-                  axisLine={{ stroke: 'rgba(255,255,255,0.08)' }}
-                  minTickGap={48}
-                  tickFormatter={(v: number) => dayjs(v).format(timeFmt)}
-                />
-                <YAxis
-                  orientation="right"
-                  domain={[0, (max: number) => (max > 0 ? max : 1)]}
-                  stroke="rgba(255,255,255,0.4)"
-                  fontSize={10}
-                  tickLine={false}
-                  axisLine={false}
-                  width={52}
-                  tickFormatter={yFormatter}
-                />
-                <Tooltip
-                  cursor={{ stroke: 'rgba(255,255,255,0.25)', strokeWidth: 1 }}
-                  content={({ active, payload, label }: any) => {
-                    if (!active || !payload?.length) return null
-                    return (
-                      <div className="rounded border border-brand-main-600 bg-brand-main-900/95 p-2 shadow-xl">
-                        <div className="mb-1 text-[10px] text-white/50">
-                          {dayjs(label).format('MMM D, YYYY HH:mm')}
-                        </div>
-                        <div className="space-y-1">
-                          {payload.map((item: any) => (
-                            <div
-                              key={item.dataKey}
-                              className="flex items-center justify-between gap-4 text-xs"
-                            >
-                              <span className="text-white/55">{item.name}</span>
-                              <span className="font-mono text-white">
-                                {tooltipFormatter(Number(item.value ?? 0))}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )
-                  }}
-                />
-                {shiftedPrevious.length > 0 && (
-                  <Line
-                    data={shiftedPrevious}
-                    type="linear"
-                    dataKey="value"
-                    name="Previous"
-                    stroke="rgba(255,255,255,0.38)"
-                    strokeWidth={1.5}
-                    strokeDasharray="4 4"
-                    dot={false}
-                    activeDot={false}
-                    isAnimationActive={false}
-                  />
-                )}
-                <Line
-                  type="linear"
-                  dataKey="value"
-                  name="Current"
-                  stroke={color}
-                  strokeWidth={large ? 2 : 1.75}
-                  dot={false}
-                  activeDot={{ r: 3, strokeWidth: 0, fill: color }}
-                  animationDuration={650}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          )}
+                : undefined
+            }
+          />
         </div>
       </CardContent>
     </Card>

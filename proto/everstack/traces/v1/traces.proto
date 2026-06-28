@@ -71,6 +71,17 @@ message Trace {
   // conflates these via sessionId; we keep them separate so users can
   // observe multi-turn flows independently of session boundaries.
   string thread_id = 21;
+
+  // Trace kinds present in the trace, e.g. ["agent"], ["workflow", "agent"],
+  // ["agent", "sandbox"]. Derived from the span taxonomy so the traces list can
+  // show what a trace actually is (agent run, workflow, sandbox work, a combo)
+  // instead of a coarse chat/embeddings method. Empty for a plain gateway call.
+  repeated string trace_kinds = 22;
+
+  // Resolved values for the tenant's user-defined custom columns, keyed by the
+  // column key. Lets the traces table render dimensions a tenant defined
+  // (e.g. a metadata field) instead of only our fixed columns.
+  map<string, string> custom_columns = 23;
 }
 
 // SpanTreeNode represents a span with its children in a hierarchical tree

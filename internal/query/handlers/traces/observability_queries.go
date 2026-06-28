@@ -195,6 +195,8 @@ func (q MetricsBreakdownQuery) Validate() error {
 		"provider":    true,
 		"environment": true,
 		"trace_name":  true,
+		"session":     true,
+		"user":        true,
 	}
 	if !validGroups[q.GroupBy] {
 		return fmt.Errorf("invalid breakdown group_by: %s", q.GroupBy)

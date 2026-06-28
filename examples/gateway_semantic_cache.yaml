@@ -119,14 +119,6 @@ gateway:
       api_key: ${ANTHROPIC_API_KEY}
       base_url: https://api.anthropic.com/v1
       max_tokens: 4096
-    - provider: cohere
-      model:
-        - command-a-reasoning-08-2025
-        - command-a-03-2025
-      base_url: https://api.cohere.com
-      max_tokens: 4096
-      default: true
-      default_alias: command-a-reasoning-08-2025
     - provider: huggingface
       model:
         - meta-llama/Llama-3.1-8B-Instruct
@@ -145,18 +137,17 @@ gateway:
       default_alias: gemma3:12b
     - provider: openai
       model:
-        - gpt-4
         - text-embedding-3-small
-        - text-embedding-ada-002
-        - gpt-4o
-        - gpt-5.2-codex
-        - o3
-        - o3-mini
-        - o1
+        - text-embedding-3-large
+        - gpt-5.5
+        - gpt-5.4
+        - gpt-5.5-pro
+        - gpt-5.4-pro
+        - gpt-5.4-nano
       api_key: ${OPENAI_API_KEY}
       base_url: https://api.openai.com/v1
       max_tokens: 4096
-      default_alias: gpt-5.2-codex
+      default_alias: text-embedding-3-small
     - provider: qwen
       model:
         - qwen3-tts-vc

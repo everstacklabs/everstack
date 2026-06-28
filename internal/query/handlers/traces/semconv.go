@@ -63,11 +63,17 @@ var (
 	}
 	inputAttrs = []string{
 		"trace.input",
-		"input.value",
+		"llm.request.messages",  // Everstack-native full message array
+		"gen_ai.input.messages", // OTel GenAI semconv (structured messages)
+		"gen_ai.prompt",         // OTel GenAI (legacy/string prompt)
+		"input.value",           // OpenInference
 	}
 	outputAttrs = []string{
 		"trace.output",
-		"output.value",
+		"llm.response.choices",   // Everstack-native response choices
+		"gen_ai.output.messages", // OTel GenAI semconv
+		"gen_ai.completion",      // OTel GenAI (legacy/string completion)
+		"output.value",           // OpenInference
 	}
 	costAttrs = []string{
 		"llm.cost.total",
@@ -82,6 +88,39 @@ var (
 		"tool.name",
 		"tool_name",     // Claude Code / Codex
 		"function_name", // Gemini CLI
+	}
+	// Session / conversation grouping across namespaces. OTel GenAI uses
+	// gen_ai.conversation.id; OpenInference uses session.id. Without these, a
+	// span ingested via a non-native SDK would not group into a session.
+	sessionAttrs = []string{
+		"trace.session_id",
+		"gen_ai.conversation.id",
+		"session.id",
+		"session_id",
+		// Agent runtime stamps agent.session.id on its spans; treat it as a
+		// session source so agent runs (incl. historical, pre-trace.session_id)
+		// group in the Sessions view.
+		"agent.session.id",
+	}
+	userAttrs = []string{
+		"trace.user_id",
+		"user.id",
+		"user_id",
+	}
+	// Span-level (generation) I/O across namespaces. Unlike inputAttrs/outputAttrs
+	// these exclude the trace-level trace.input/output keys, so a non-root
+	// generation span reads its own messages, not the trace payload.
+	spanInputAttrs = []string{
+		"llm.request.messages",  // Everstack-native
+		"gen_ai.input.messages", // OTel GenAI
+		"gen_ai.prompt",         // OTel GenAI (legacy/string)
+		"input.value",           // OpenInference
+	}
+	spanOutputAttrs = []string{
+		"llm.response.choices",   // Everstack-native
+		"gen_ai.output.messages", // OTel GenAI
+		"gen_ai.completion",      // OTel GenAI (legacy/string)
+		"output.value",           // OpenInference
 	}
 )
 
@@ -138,6 +177,12 @@ func totalTokensSQL() string  { return coalesceInt64("SpanAttributes", totalToke
 // traceInputSQL / traceOutputSQL for the request/response payload aliases.
 func traceInputSQL() string  { return coalesceString("SpanAttributes", inputAttrs) }
 func traceOutputSQL() string { return coalesceString("SpanAttributes", outputAttrs) }
+
+// sessionSQL / userSQL are the canonical fragments for a span's session and
+// user, coalesced across Everstack-native, OTel GenAI, and OpenInference keys so
+// spans ingested via any SDK group correctly.
+func sessionSQL() string { return coalesceString("SpanAttributes", sessionAttrs) }
+func userSQL() string    { return coalesceString("SpanAttributes", userAttrs) }
 
 // AttrFromMap returns the first non-empty value among the given keys in a
 // Go-side attribute map. Mirrors the SQL coalesceString helper for use in
@@ -206,6 +251,28 @@ func InferProviderFromModel(model string) string {
 		return "cohere"
 	}
 	return ""
+}
+
+// SessionFromAttrs returns the session/conversation id across all supported
+// semconvs (Everstack trace.session_id, OTel gen_ai.conversation.id,
+// OpenInference session.id).
+func SessionFromAttrs(attrs map[string]string) string {
+	return AttrFromMap(attrs, sessionAttrs...)
+}
+
+// UserFromAttrs returns the end-user id across all supported semconvs.
+func UserFromAttrs(attrs map[string]string) string {
+	return AttrFromMap(attrs, userAttrs...)
+}
+
+// SpanInputFromAttrs returns a generation span's input messages across semconvs.
+func SpanInputFromAttrs(attrs map[string]string) string {
+	return AttrFromMap(attrs, spanInputAttrs...)
+}
+
+// SpanOutputFromAttrs returns a generation span's output across semconvs.
+func SpanOutputFromAttrs(attrs map[string]string) string {
+	return AttrFromMap(attrs, spanOutputAttrs...)
 }
 
 // splitMetadataPredicate parses a "key=value" string into key + value parts.

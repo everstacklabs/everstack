@@ -182,7 +182,7 @@ function Logs() {
     const showLoading = !isLiveMode && (isLoading || isFetching) && logs.length === 0
 
     return (
-        <div className="flex flex-col h-screen w-full overflow-hidden">
+        <div data-density="compact" className="flex flex-col h-screen w-full overflow-hidden">
             <LogsControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />

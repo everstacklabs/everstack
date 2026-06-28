@@ -3,7 +3,12 @@
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { capitalize } from '@everstack/utils/functions/capitalize'
 import { getProviderName } from './extract-provider-name'
-import { getAttr, type SpanDisplayConfig } from './traces-common'
+import {
+  getAttr,
+  categoryFromObservationType,
+  importanceForCategory,
+  type SpanDisplayConfig,
+} from './traces-common'
 
 // Docker API patterns for function execution
 const DOCKER_PATTERNS: Array<{ pattern: RegExp; name: string }> = [
@@ -129,6 +134,39 @@ export function getSpanDisplayName(spanName: string): string {
     return `Tool Loop ${operation.split('_').map(capitalize).join(' ')}`
   }
 
+  // Semantic taxonomy span names (M1 emitter) — give the new namespaces readable
+  // titles instead of falling through to the generic dotted-name formatter.
+  if (spanName.startsWith('sandbox.fs.')) {
+    return `Sandbox FS: ${capitalize(spanName.slice('sandbox.fs.'.length))}`
+  }
+  if (spanName.startsWith('sandbox.exec.')) {
+    return `Sandbox Exec: ${spanName.slice('sandbox.exec.'.length)}`
+  }
+  if (spanName.startsWith('browser.')) {
+    return `Browser: ${capitalize(spanName.slice('browser.'.length))}`
+  }
+  if (spanName.startsWith('memory.')) {
+    return `Memory ${capitalize(spanName.slice('memory.'.length))}`
+  }
+  if (spanName === 'workflow.run') return 'Workflow Run'
+  if (spanName.startsWith('workflow.node.')) {
+    return `Workflow Node: ${capitalize(spanName.slice('workflow.node.'.length))}`
+  }
+  if (spanName === 'mcp.tool.call') return 'MCP Tool Call'
+  if (spanName === 'a2a.call') return 'A2A Call'
+  if (spanName === 'scorer.pipeline') return 'Scorer Pipeline'
+  if (spanName.startsWith('scorer.')) {
+    return `Scorer: ${spanName.slice('scorer.'.length).split('_').map(capitalize).join(' ')}`
+  }
+  if (spanName.startsWith('vector.')) {
+    return `Vector ${capitalize(spanName.slice('vector.'.length))}`
+  }
+  if (spanName === 'embedding.embed') return 'Embedding'
+  if (spanName === 'harness.run') return 'Harness Run'
+  if (spanName.startsWith('integration.')) {
+    return `Integration: ${capitalize(spanName.slice('integration.'.length))}`
+  }
+
   // Fallback: capitalize and format
   return spanName.split('.').map(capitalize).join(' ')
 }
@@ -144,8 +182,8 @@ export function getSpanDisplayConfig(span: Span): SpanDisplayConfig {
   const spanName = span.spanName
   const stepNumber = getAttr(span, 'step.number') || getAttr(span, 'span.step')
 
-  // Provider API calls (GENERATION type or provider.* spans)
-  if (obsType === 'GENERATION' || spanName.startsWith('provider.')) {
+  // Provider API calls (GENERATION/LLM type or provider.* spans)
+  if (obsType === 'GENERATION' || obsType === 'LLM' || spanName.startsWith('provider.')) {
     const model =
       getAttr(span, 'llm.response.model') || getAttr(span, 'llm.request.model')
     let title = getSpanDisplayName(spanName)
@@ -170,6 +208,19 @@ export function getSpanDisplayConfig(span: Span): SpanDisplayConfig {
       category: 'gateway',
       importance: 'primary',
       provider: provider,
+    }
+  }
+
+  // Semantic span types (agent / tool / sandbox / browser / memory / workflow /
+  // integration / harness / etc) set their observation.type explicitly at
+  // emission; map it straight to a category. Legacy types (SPAN/EVENT) return
+  // undefined here so the gateway-centric name matching below still runs.
+  const semanticCategory = categoryFromObservationType(obsType)
+  if (semanticCategory) {
+    return {
+      title: getSpanDisplayName(spanName),
+      category: semanticCategory,
+      importance: importanceForCategory(semanticCategory),
     }
   }
 

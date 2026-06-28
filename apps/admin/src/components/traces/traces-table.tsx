@@ -1,18 +1,20 @@
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
-import { Check, AlertCircle, CheckCircle2, GitCompare, Layers, Zap } from 'lucide-react'
+import { Check, AlertCircle, CheckCircle2, GitCompare, GitBranch, Layers, Zap, User, Hash, Database, Brain } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { Route } from '@/routes/observability/traces'
 import { NavigationButtons } from '../common/navigation-buttons'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 import { TraceSheet } from './trace-sheet'
 import { useQuery } from '@tanstack/react-query'
-import { getTrace } from '@/server/traces'
+import { getTrace, listCustomColumns } from '@/server/traces'
+import { CustomColumnManager, CUSTOM_COLUMNS_QUERY_KEY } from './custom-column-manager'
 import {
     formatDuration,
     formatCost,
@@ -24,6 +26,25 @@ import { ProviderDisplay } from '../providers/provider-icon'
 import { capitalize } from '@everstack/utils/functions/capitalize'
 
 const { Sheet, SheetHeader, SheetContent, SheetTitle, Badge, Tooltip, TooltipProvider } = ui
+
+// Stable empty reference so the useQuery fallback does not create a new array
+// each render (would churn downstream memoization). See the Zustand-selector rule.
+const EMPTY_CUSTOM_COLUMNS: CustomColumnDef[] = []
+
+// formatCustomColumnValue renders a resolved custom-column string per its
+// declared type. Values arrive as strings in trace.customColumns.
+function formatCustomColumnValue(raw: string | undefined, valueType: string): string {
+    if (raw === undefined || raw === '') return '-'
+    if (valueType === 'number') {
+        const n = Number(raw)
+        return Number.isFinite(n) ? n.toLocaleString() : raw
+    }
+    if (valueType === 'date') {
+        const d = new Date(raw)
+        return Number.isNaN(d.getTime()) ? raw : d.toLocaleString()
+    }
+    return raw
+}
 
 // Get method from trace input (Chat, Embeddings, Completions)
 function getMethod(trace: Trace): string {
@@ -156,6 +177,15 @@ export const TracesTable = ({
         enabled: shouldFetchTrace,
     })
 
+    // Tenant-defined custom columns. Rendered after the fixed columns; managed
+    // via the Columns dialog. Each reads a value the backend resolved into
+    // trace.customColumns keyed by the column key.
+    const { data: customColumnDefs = EMPTY_CUSTOM_COLUMNS } = useQuery({
+        queryKey: CUSTOM_COLUMNS_QUERY_KEY,
+        queryFn: () => listCustomColumns(),
+        staleTime: 60_000,
+    })
+
     // Use trace from filtered list if available, otherwise use fetched trace
     const currentTrace = traceInFilteredList || fetchedTrace || null
 
@@ -278,6 +308,28 @@ export const TracesTable = ({
             ),
         },
         {
+            id: 'trace_id',
+            header: 'Trace ID',
+            width: 120,
+            minWidth: 90,
+            render: (trace: Trace) =>
+                trace.traceId ? (
+                    <span
+                        className='font-mono text-xs text-white/50 truncate block cursor-pointer hover:text-white/80'
+                        title={`${trace.traceId} (click to copy)`}
+                        onClick={(e) => {
+                            e.stopPropagation()
+                            copyToClipboard(trace.traceId)
+                            toast.success('Trace ID copied')
+                        }}
+                    >
+                        {trace.traceId.slice(0, 12)}
+                    </span>
+                ) : (
+                    <span className='text-xs text-white/30'>-</span>
+                ),
+        },
+        {
             id: 'duration',
             header: 'Duration',
             width: 120,
@@ -320,24 +372,83 @@ export const TracesTable = ({
             ),
         },
         {
-            id: 'method',
-            header: 'Method',
-            width: 110,
-            minWidth: 100,
+            id: 'type',
+            header: 'Type',
+            width: 170,
+            minWidth: 110,
             render: (trace: Trace) => {
-                const method = getMethod(trace)
-                const colorClass = method === 'Chat'
-                    ? 'bg-sky-500/10 text-sky-400 border-sky-500/30'
-                    : method === 'Embeddings'
-                        ? 'bg-violet-500/10 text-violet-400 border-violet-500/30'
-                        : 'bg-zinc-500/10 text-zinc-400 border-zinc-500/30'
-
+                const kinds = trace.traceKinds ?? []
+                // Plain gateway calls (no agent/workflow/sandbox spans) fall back to
+                // the chat/embeddings method, which is their effective type.
+                if (kinds.length === 0) {
+                    return (
+                        <Badge
+                            variant='outline'
+                            className='text-xs py-0.5 bg-brand-main-700/40 border-brand-main-500 text-white/60'
+                        >
+                            {getMethod(trace)}
+                        </Badge>
+                    )
+                }
                 return (
-                    <Badge variant='outline' className={`text-xs py-0.5 ${colorClass}`}>
-                        {method}
-                    </Badge>
+                    <div className='flex items-center gap-1 flex-wrap'>
+                        {kinds.map((k) => (
+                            <Badge
+                                key={k}
+                                variant='outline'
+                                className='text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/80 capitalize'
+                            >
+                                {k}
+                            </Badge>
+                        ))}
+                    </div>
                 )
             },
+        },
+        {
+            id: 'user',
+            header: 'User',
+            width: 130,
+            minWidth: 90,
+            render: (trace: Trace) =>
+                trace.userId ? (
+                    <span className='flex items-center gap-1 text-xs text-white/70 truncate'>
+                        <User className='w-3 h-3 text-white/40 shrink-0' />
+                        <span className='truncate'>{trace.userId}</span>
+                    </span>
+                ) : (
+                    <span className='text-xs text-white/30'>-</span>
+                ),
+        },
+        {
+            id: 'session',
+            header: 'Session',
+            width: 130,
+            minWidth: 90,
+            render: (trace: Trace) =>
+                trace.sessionId ? (
+                    <span className='flex items-center gap-1 text-xs text-white/70 font-mono truncate'>
+                        <Hash className='w-3 h-3 text-white/40 shrink-0' />
+                        <span className='truncate'>{trace.sessionId}</span>
+                    </span>
+                ) : (
+                    <span className='text-xs text-white/30'>-</span>
+                ),
+        },
+        {
+            id: 'thread',
+            header: 'Thread',
+            width: 130,
+            minWidth: 90,
+            render: (trace: Trace) =>
+                trace.threadId ? (
+                    <span className='flex items-center gap-1 text-xs text-white/70 font-mono truncate'>
+                        <GitBranch className='w-3 h-3 text-white/40 shrink-0' />
+                        <span className='truncate'>{trace.threadId}</span>
+                    </span>
+                ) : (
+                    <span className='text-xs text-white/30'>-</span>
+                ),
         },
         {
             id: 'input',
@@ -389,9 +500,111 @@ export const TracesTable = ({
                 if (formatted === '-') return <span className='text-xs text-white/40'>-</span>
                 return (
                     <span className='font-mono text-xs text-white/90 flex items-center gap-1'>
-                        <Zap className='w-3 h-3 text-amber-400/70' />
+                        <Zap className='w-3 h-3 text-white/40' />
                         {formatted}
                     </span>
+                )
+            },
+        },
+        {
+            id: 'input_tokens',
+            header: 'In Tokens',
+            width: 100,
+            minWidth: 80,
+            render: (trace: Trace) => {
+                const v = trace.tokenBreakdown?.inputTokens
+                if (!v || Number(v) <= 0) return <span className='text-xs text-white/30'>-</span>
+                return (
+                    <span className='font-mono text-xs text-white/90'>
+                        {formatTokensCompact(v)}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'output_tokens',
+            header: 'Out Tokens',
+            width: 100,
+            minWidth: 80,
+            render: (trace: Trace) => {
+                const v = trace.tokenBreakdown?.outputTokens
+                if (!v || Number(v) <= 0) return <span className='text-xs text-white/30'>-</span>
+                return (
+                    <span className='font-mono text-xs text-white/90'>
+                        {formatTokensCompact(v)}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'cached',
+            header: 'Cached',
+            width: 100,
+            minWidth: 70,
+            render: (trace: Trace) => {
+                const cached = trace.tokenBreakdown?.promptDetails?.cachedTokens
+                if (!cached || Number(cached) <= 0) {
+                    return <span className='text-xs text-white/30'>-</span>
+                }
+                return (
+                    <span className='font-mono text-xs text-white/70 flex items-center gap-1'>
+                        <Database className='w-3 h-3 text-white/40' />
+                        {formatTokensCompact(cached)}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'reasoning',
+            header: 'Reasoning',
+            width: 100,
+            minWidth: 80,
+            render: (trace: Trace) => {
+                const reasoning = trace.tokenBreakdown?.completionDetails?.reasoningTokens
+                if (!reasoning || Number(reasoning) <= 0) {
+                    return <span className='text-xs text-white/30'>-</span>
+                }
+                return (
+                    <span className='font-mono text-xs text-white/70 flex items-center gap-1'>
+                        <Brain className='w-3 h-3 text-white/40' />
+                        {formatTokensCompact(reasoning)}
+                    </span>
+                )
+            },
+        },
+        {
+            id: 'errors',
+            header: 'Errors',
+            width: 80,
+            minWidth: 60,
+            render: (trace: Trace) => {
+                const n = trace.errorCount || 0
+                if (n <= 0) return <span className='text-xs text-white/30'>-</span>
+                return (
+                    <Badge
+                        variant='outline'
+                        className='text-xs py-0.5 bg-rose-500/10 text-rose-400 border-rose-500/30'
+                    >
+                        {n}
+                    </Badge>
+                )
+            },
+        },
+        {
+            id: 'metadata',
+            header: 'Metadata',
+            width: 110,
+            minWidth: 80,
+            render: (trace: Trace) => {
+                const count = trace.metadata ? Object.keys(trace.metadata).length : 0
+                if (count === 0) return <span className='text-xs text-white/30'>-</span>
+                return (
+                    <Badge
+                        variant='outline'
+                        className='text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/70'
+                    >
+                        {count} {count === 1 ? 'key' : 'keys'}
+                    </Badge>
                 )
             },
         },
@@ -409,8 +622,26 @@ export const TracesTable = ({
         },
     ]
 
+    // Append the tenant's custom columns after the fixed set.
+    for (const def of customColumnDefs) {
+        columns.push({
+            id: `custom:${def.key}`,
+            header: def.label || def.key,
+            width: 130,
+            minWidth: 90,
+            render: (trace: Trace) => (
+                <span className='text-xs text-white/80 truncate block'>
+                    {formatCustomColumnValue(trace.customColumns?.[def.key], def.valueType)}
+                </span>
+            ),
+        })
+    }
+
     return (
         <div className='flex-1 min-h-0 flex flex-col overflow-auto scrollbar-macos'>
+            <div className='flex items-center justify-end px-2 py-1.5 border-b border-brand-main-700/60'>
+                <CustomColumnManager columns={customColumnDefs} />
+            </div>
             <ResponsiveTable
                 columns={columns}
                 data={pageTraces}

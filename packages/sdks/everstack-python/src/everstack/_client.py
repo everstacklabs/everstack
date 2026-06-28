@@ -85,6 +85,22 @@ class Everstack:
         self.observability = Observability(self._transport)
         self.traces = Traces(self._transport)
 
+    def capture_exception(self, error: BaseException, **kwargs: object) -> Dict:
+        """Report a caught exception so it surfaces as an Issue.
+
+        Convenience delegate for :meth:`everstack.resources.traces.Traces.capture_exception`::
+
+            try:
+                ...
+            except Exception as e:
+                client.capture_exception(e, provider="openai", model="gpt-4o")
+        """
+        return self.traces.capture_exception(error, **kwargs)  # type: ignore[arg-type]
+
+    def capture_message(self, message: str, **kwargs: object) -> Dict:
+        """Report a free-form failure message as an Issue (ERROR level)."""
+        return self.traces.capture_message(message, **kwargs)  # type: ignore[arg-type]
+
     def close(self) -> None:
         """Close the underlying HTTP client."""
         self._transport.close()
@@ -160,6 +176,14 @@ class AsyncEverstack:
         self.evaluations = AsyncEvaluations(self._transport)
         self.observability = AsyncObservability(self._transport)
         self.traces = AsyncTraces(self._transport)
+
+    async def capture_exception(self, error: BaseException, **kwargs: object) -> Dict:
+        """Async mirror of :meth:`Everstack.capture_exception`."""
+        return await self.traces.capture_exception(error, **kwargs)  # type: ignore[arg-type]
+
+    async def capture_message(self, message: str, **kwargs: object) -> Dict:
+        """Async mirror of :meth:`Everstack.capture_message`."""
+        return await self.traces.capture_message(message, **kwargs)  # type: ignore[arg-type]
 
     async def close(self) -> None:
         """Close the underlying HTTP client."""

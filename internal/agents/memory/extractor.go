@@ -8,6 +8,9 @@ import (
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // extractionResult is the JSON structure returned by the extraction LLM call.
@@ -64,12 +67,17 @@ func (e *Extractor) Extract(ctx context.Context, agentID, tenantID, sessionID, u
 		return nil
 	}
 
+	ctx, span := telemetry.StartMemorySpan(ctx, "extract", agentID)
+	defer span.End()
+	span.SetAttributes(attribute.Int(attrs.AgentTurnNumber, int(turnNumber)))
+
 	// Build the extraction prompt
 	userMsg := strings.ReplaceAll(extractionUserTemplate, "{{.UserInput}}", userInput)
 	userMsg = strings.ReplaceAll(userMsg, "{{.AssistantOutput}}", assistantOutput)
 
 	resp, err := e.callLLM(ctx, extractionPrompt, userMsg)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return fmt.Errorf("extraction LLM call: %w", err)
 	}
 

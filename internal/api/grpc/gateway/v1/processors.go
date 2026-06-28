@@ -104,10 +104,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if userID := base.extractUserID(ctx); userID != "" {
 		traceCtx.UserID = userID
 	}
-	if apiKey := base.extractAPIKey(ctx); apiKey != "" {
-		// Use correlation ID as session ID (can be customized)
-		traceCtx.SessionID = correlationID
+	// Prefer a caller-supplied session (x-session-id header or `session_id` in
+	// request metadata) so API callers can group related traces; fall back to
+	// the per-request correlation id when none is provided.
+	sessionID := base.extractSessionID(ctx, req.GetMetadata())
+	if sessionID == "" {
+		sessionID = correlationID
 	}
+	traceCtx.SessionID = sessionID
+	// Caller-supplied conversational thread (optional), distinct from session.
+	traceCtx.ThreadID = base.extractThreadID(ctx, req.GetMetadata())
 
 	// Set environment and release from environment variables or defaults
 	traceCtx.Environment = "development"
@@ -1467,7 +1473,13 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	traceCtx := telemetry.GetTraceContext(ctx)
 	traceCtx.TraceName = "Embeddings"
 	traceCtx.UserID = userID
-	traceCtx.SessionID = correlationID
+	// Prefer a caller-supplied session over the correlation-id fallback.
+	embSessionID := base.extractSessionID(ctx, req.GetMetadata())
+	if embSessionID == "" {
+		embSessionID = correlationID
+	}
+	traceCtx.SessionID = embSessionID
+	traceCtx.ThreadID = base.extractThreadID(ctx, req.GetMetadata())
 
 	// Set environment and release from environment variables or defaults
 	traceCtx.Environment = "development"

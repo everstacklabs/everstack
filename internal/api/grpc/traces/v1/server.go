@@ -3,15 +3,18 @@ package v1
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/customcolumns"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -21,6 +24,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
 	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 	tracesconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -30,6 +35,14 @@ type Server struct {
 	ctx             context.Context
 	scoreRecorder   *scores.Recorder
 	overlayRecorder *traceoverlays.Recorder
+	customColumns   *customcolumns.Store
+}
+
+// SetCustomColumnStore wires the tenant-scoped custom-column registry so the
+// traces list can resolve user-defined columns and the column-management RPCs
+// can read/write definitions.
+func (s *Server) SetCustomColumnStore(store *customcolumns.Store) {
+	s.customColumns = store
 }
 
 // CreateServerWithContext creates a new traces gRPC server with context
@@ -61,6 +74,15 @@ func (s *Server) AppName() string {
 // MethodPrefix returns the method prefix
 func (s *Server) MethodPrefix() string {
 	return tracesconnect.TracesServiceName
+}
+
+// RegisterGateway mounts the TracesService grpc-gateway REST handlers (the
+// google.api.http routes, e.g. POST /v1/traces/observations/custom) onto the
+// JSON gateway mux. Implementing grpcserver.GatewayRegistrable makes api.go
+// register this automatically. Without it the REST routes 404 and the
+// REST-based SDKs (the Python client) cannot reach the traces endpoints.
+func (s *Server) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) error {
+	return tracespb.RegisterTracesServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
 }
 
 // ListTraces streams traces from ClickHouse OTEL traces
@@ -103,6 +125,21 @@ func (s *Server) ListTraces(
 
 	sent := make(map[string]bool, 1024) // Track trace_id
 
+	// Load the tenant's custom-column definitions once; each streamed trace
+	// resolves its values from already-fetched data (no extra per-trace query).
+	var ccDefs []customcolumns.StoredColumn
+	if s.customColumns != nil {
+		if defs, derr := s.customColumns.List(ctx); derr != nil {
+			logger.WithFields("error", derr.Error()).Warn("failed to load custom columns; continuing without")
+		} else {
+			ccDefs = defs
+		}
+	}
+
+	// Attribute-sourced custom columns are resolved inside the list query;
+	// metadata-sourced ones are resolved in Go from the returned metadata.
+	ccAttrCols := customAttrColumnsFromDefs(ccDefs)
+
 	// Send initial batch
 	correlationID := req.Msg.GetCorrelationId()
 	listQuery := traceshandler.NewListTracesQuery(
@@ -118,6 +155,7 @@ func (s *Server) ListTraces(
 	)
 	listQuery.Limit = limit
 	listQuery.Offset = offset
+	listQuery.CustomAttrColumns = ccAttrCols
 
 	// Apply multi-dimension filters (P0.3)
 	if req.Msg.UserId != nil {
@@ -163,11 +201,13 @@ func (s *Server) ListTraces(
 			logger.WithFields("result_type", response.Data).Error("invalid data type in query response")
 		} else {
 			logger.WithFields("trace_count", len(traces)).Debug("sending initial traces batch to client")
+			ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
 			for _, trace := range traces {
 				if trace.TraceID == "" {
 					continue
 				}
 				pbTrace := toProtoTrace(&trace)
+				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
 				if err := stream.Send(pbTrace); err != nil {
 					logger.WithError(err).Error("failed to send trace to client")
 					return err
@@ -228,6 +268,7 @@ func (s *Server) ListTraces(
 				"",
 			)
 			tailQuery.Limit = 100
+			tailQuery.CustomAttrColumns = ccAttrCols
 
 			result, err := sys.QueryBus.Execute(ctx, tailQuery)
 			if err != nil {
@@ -244,6 +285,8 @@ func (s *Server) ListTraces(
 				continue
 			}
 
+			ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
+
 			for _, trace := range traces {
 				if trace.TraceID == "" {
 					continue
@@ -255,6 +298,7 @@ func (s *Server) ListTraces(
 				}
 
 				pbTrace := toProtoTrace(&trace)
+				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
 				if err := stream.Send(pbTrace); err != nil {
 					return err
 				}
@@ -449,7 +493,62 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		ThreadId:        trace.ThreadID,
 		TotalCost:       trace.TotalCost,
 		ModelParameters: trace.ModelParameters,
+		TokenBreakdown:  buildListTokenBreakdown(trace),
+		Metadata:        parseMetadataJSON(trace.Metadata),
+		TraceKinds:      trace.TraceKinds,
+		// Attribute-sourced custom columns resolved by the list query.
+		// Metadata-sourced ones are merged in by resolveCustomColumns.
+		CustomColumns: trace.CustomAttrValues,
 	}
+}
+
+// buildListTokenBreakdown maps the list query's aggregated token counts into the
+// proto TokenBreakdown so the traces table can show total/input/output/cached/
+// reasoning tokens. Returns nil when no tokens were recorded.
+func buildListTokenBreakdown(trace *query.TraceReadModel) *tracespb.TokenBreakdown {
+	if trace.InputTokens == 0 && trace.OutputTokens == 0 && trace.TotalTokens == 0 &&
+		trace.CachedTokens == 0 && trace.ReasoningTokens == 0 {
+		return nil
+	}
+	total := trace.TotalTokens
+	if total == 0 {
+		total = trace.InputTokens + trace.OutputTokens
+	}
+	tb := &tracespb.TokenBreakdown{
+		InputTokens:  trace.InputTokens,
+		OutputTokens: trace.OutputTokens,
+		TotalTokens:  total,
+	}
+	if trace.CachedTokens > 0 {
+		c := trace.CachedTokens
+		tb.PromptDetails = &tracespb.TokenDetails{CachedTokens: &c}
+	}
+	if trace.ReasoningTokens > 0 {
+		r := trace.ReasoningTokens
+		tb.CompletionDetails = &tracespb.TokenDetails{ReasoningTokens: &r}
+	}
+	return tb
+}
+
+// parseMetadataJSON parses the root span's trace.metadata JSON into a string map
+// for the traces table Metadata column. Non-string values are stringified.
+func parseMetadataJSON(s string) map[string]string {
+	if s == "" {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(s), &m); err == nil {
+		return m
+	}
+	var generic map[string]interface{}
+	if err := json.Unmarshal([]byte(s), &generic); err == nil {
+		out := make(map[string]string, len(generic))
+		for k, v := range generic {
+			out[k] = fmt.Sprintf("%v", v)
+		}
+		return out
+	}
+	return nil
 }
 
 func toProtoSpan(span *query.SpanReadModel) *tracespb.Span {
@@ -2365,4 +2464,204 @@ func toProtoScore(score *scores.Score) *tracespb.Score {
 		pbScore.AuthorUserId = &score.AuthorUserID
 	}
 	return pbScore
+}
+
+// ============================================================================
+// Custom columns (user-defined trace columns)
+// ============================================================================
+
+// resolveCustomColumns fills pbTrace.CustomColumns from the tenant's column
+// definitions. v1 resolves metadata-source columns from the already-parsed
+// trace metadata; attribute- and score-source columns are defined but resolved
+// in a later pass (the list query does not carry arbitrary span attributes or
+// scores), so they are skipped here rather than guessed.
+func resolveCustomColumns(defs []customcolumns.StoredColumn, pbTrace *tracespb.Trace, scores map[string]float64) {
+	if len(defs) == 0 || pbTrace == nil {
+		return
+	}
+	var meta map[string]interface{}
+	if len(pbTrace.Metadata) > 0 {
+		meta = make(map[string]interface{}, len(pbTrace.Metadata))
+		for k, v := range pbTrace.Metadata {
+			meta[k] = v
+		}
+	}
+	for _, d := range defs {
+		var val customcolumns.Value
+		switch d.Source {
+		case customcolumns.SourceMetadata:
+			val = d.Definition().Resolve(nil, meta, nil)
+		case customcolumns.SourceScore:
+			if scores == nil {
+				continue
+			}
+			val = d.Definition().Resolve(nil, nil, scores)
+		default:
+			continue // attribute-sourced columns are resolved by the list query
+		}
+		if !val.Set {
+			continue
+		}
+		// Merge into the attribute-sourced values already set by toProtoTrace.
+		if pbTrace.CustomColumns == nil {
+			pbTrace.CustomColumns = map[string]string{}
+		}
+		pbTrace.CustomColumns[d.Key] = customColumnValueString(val, d.ValueType)
+	}
+}
+
+// hasScoreSourceDefs reports whether any definition is score-sourced.
+func hasScoreSourceDefs(defs []customcolumns.StoredColumn) bool {
+	for _, d := range defs {
+		if d.Source == customcolumns.SourceScore {
+			return true
+		}
+	}
+	return false
+}
+
+// scoresByTraceForPage batch-fetches scores for a page of traces (one query)
+// and returns, per trace id, the latest numeric value per score name, ready for
+// score-sourced custom column resolution. Returns nil when no score columns are
+// configured or the recorder is absent.
+func (s *Server) scoresByTraceForPage(ctx context.Context, traces []query.TraceReadModel, defs []customcolumns.StoredColumn) map[string]map[string]float64 {
+	if s.scoreRecorder == nil || !hasScoreSourceDefs(defs) || len(traces) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(traces))
+	for _, t := range traces {
+		if t.TraceID != "" {
+			ids = append(ids, t.TraceID)
+		}
+	}
+	raw, err := s.scoreRecorder.GetScoresByTraces(ctx, ids)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("failed to batch-fetch scores for custom columns")
+		return nil
+	}
+	out := make(map[string]map[string]float64, len(raw))
+	for traceID, scoreList := range raw {
+		m := map[string]float64{}
+		// scoreList is ordered Timestamp DESC, so the first per name is latest.
+		for _, sc := range scoreList {
+			if sc.Name == "" {
+				continue
+			}
+			if _, seen := m[sc.Name]; seen {
+				continue
+			}
+			if sc.NumericValue != nil {
+				m[sc.Name] = *sc.NumericValue
+			} else if sc.BooleanValue != nil {
+				if *sc.BooleanValue {
+					m[sc.Name] = 1
+				} else {
+					m[sc.Name] = 0
+				}
+			}
+		}
+		out[traceID] = m
+	}
+	return out
+}
+
+// customAttrColumnsFromDefs selects the attribute-sourced columns and maps them
+// to the query's CustomAttrColumn shape so the list query can project them.
+func customAttrColumnsFromDefs(defs []customcolumns.StoredColumn) []traceshandler.CustomAttrColumn {
+	var cols []traceshandler.CustomAttrColumn
+	for _, d := range defs {
+		if d.Source != customcolumns.SourceAttribute || d.SourceRef == "" {
+			continue
+		}
+		if customcolumns.ValidateKey(d.Key) != nil {
+			continue // defensive: never inline an unvalidated key
+		}
+		cols = append(cols, traceshandler.CustomAttrColumn{Key: d.Key, Ref: d.SourceRef})
+	}
+	return cols
+}
+
+// customColumnValueString renders a resolved typed value as the string the
+// proto map carries; the frontend formats per the column's declared type.
+func customColumnValueString(val customcolumns.Value, vt customcolumns.ValueType) string {
+	switch vt {
+	case customcolumns.TypeNumber:
+		return strconv.FormatFloat(val.Number, 'f', -1, 64)
+	case customcolumns.TypeBool:
+		return strconv.FormatBool(val.Bool)
+	case customcolumns.TypeDate:
+		return val.Date.Format(time.RFC3339)
+	default:
+		return val.String
+	}
+}
+
+func customColumnToProto(c customcolumns.StoredColumn) *tracespb.CustomColumnDef {
+	return &tracespb.CustomColumnDef{
+		Key:       c.Key,
+		Label:     c.Label,
+		ValueType: string(c.ValueType),
+		Source:    string(c.Source),
+		SourceRef: c.SourceRef,
+		Position:  c.Position,
+	}
+}
+
+// ListCustomColumns returns the tenant's registered custom columns.
+func (s *Server) ListCustomColumns(
+	ctx context.Context,
+	_ *connect.Request[tracespb.ListCustomColumnsRequest],
+) (*connect.Response[tracespb.ListCustomColumnsResponse], error) {
+	if s.customColumns == nil {
+		return connect.NewResponse(&tracespb.ListCustomColumnsResponse{}), nil
+	}
+	defs, err := s.customColumns.List(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	cols := make([]*tracespb.CustomColumnDef, 0, len(defs))
+	for _, d := range defs {
+		cols = append(cols, customColumnToProto(d))
+	}
+	return connect.NewResponse(&tracespb.ListCustomColumnsResponse{Columns: cols}), nil
+}
+
+// UpsertCustomColumn creates or updates a custom column definition.
+func (s *Server) UpsertCustomColumn(
+	ctx context.Context,
+	req *connect.Request[tracespb.UpsertCustomColumnRequest],
+) (*connect.Response[tracespb.UpsertCustomColumnResponse], error) {
+	if s.customColumns == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("custom columns not configured"))
+	}
+	in := req.Msg.GetColumn()
+	if in == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("column is required"))
+	}
+	col := &customcolumns.StoredColumn{
+		Key:       strings.TrimSpace(in.GetKey()),
+		Label:     in.GetLabel(),
+		ValueType: customcolumns.ValueType(in.GetValueType()),
+		Source:    customcolumns.Source(in.GetSource()),
+		SourceRef: in.GetSourceRef(),
+		Position:  in.GetPosition(),
+	}
+	if err := s.customColumns.Put(ctx, col); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.UpsertCustomColumnResponse{Column: customColumnToProto(*col)}), nil
+}
+
+// DeleteCustomColumn removes a custom column definition by key.
+func (s *Server) DeleteCustomColumn(
+	ctx context.Context,
+	req *connect.Request[tracespb.DeleteCustomColumnRequest],
+) (*connect.Response[tracespb.DeleteCustomColumnResponse], error) {
+	if s.customColumns == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("custom columns not configured"))
+	}
+	if err := s.customColumns.Delete(ctx, strings.TrimSpace(req.Msg.GetKey())); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.DeleteCustomColumnResponse{}), nil
 }

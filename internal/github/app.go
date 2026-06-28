@@ -12,8 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // App manages GitHub App authentication and API interactions.
@@ -84,7 +85,8 @@ func NewApp(appID int64, privateKeyPEM, webhookSecret string) (*App, error) {
 		privateKey:    key,
 		webhookSecret: webhookSecret,
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout:   30 * time.Second,
+			Transport: telemetry.NewIntegrationRoundTripper(nil, "github"),
 		},
 		tokenCache: make(map[int64]*cachedToken),
 	}, nil

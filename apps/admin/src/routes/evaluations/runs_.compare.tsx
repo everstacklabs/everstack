@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
@@ -6,8 +7,9 @@ import { cn } from '@everstack/utils/functions/cn'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
-import { useCompareEvalRuns } from '@/hooks/evaluations/use-evals'
+import { useCompareEvalRuns, useEvalRunItems } from '@/hooks/evaluations/use-evals'
 import type { EvalRun } from '@/server/evals'
+import { comparePaired, pairItemsByScorer, pairItemsByMetric, type PairedComparison } from '@/utils/eval-stats'
 
 const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
 
@@ -101,6 +103,30 @@ function EmptyState() {
 
 function ComparePanels({ runIds }: { runIds: string[] }) {
     const { data, isLoading } = useCompareEvalRuns(runIds)
+    const runs = data?.evalRuns ?? []
+    const twoRuns = runs.length === 2
+
+    // Statistical significance (D1): fetch per-item scores for the two compared
+    // runs, pair by dataset item, and bootstrap a 95% CI on each scorer's mean
+    // delta so we never call a regression on noise. 2-run comparisons only.
+    const itemsA = useEvalRunItems(runs[0]?.id ?? '', twoRuns, 1000)
+    const itemsB = useEvalRunItems(runs[1]?.id ?? '', twoRuns, 1000)
+    const significance = useMemo<Record<string, PairedComparison>>(() => {
+        if (!twoRuns || !itemsA.data || !itemsB.data) return {}
+        const paired = pairItemsByScorer(itemsA.data, itemsB.data)
+        const out: Record<string, PairedComparison> = {}
+        for (const [name, p] of Object.entries(paired)) out[name] = comparePaired(p.a, p.b)
+        return out
+    }, [twoRuns, itemsA.data, itemsB.data])
+
+    // Cost-aware eval (D5): bootstrap a CI on the per-item cost/latency delta so
+    // a quality win that quietly doubled cost is visible — lower is better here.
+    const costLatency = useMemo(() => {
+        if (!twoRuns || !itemsA.data || !itemsB.data) return null
+        const cost = pairItemsByMetric(itemsA.data, itemsB.data, (i) => i.cost)
+        const lat = pairItemsByMetric(itemsA.data, itemsB.data, (i) => Number(i.latencyMs))
+        return { cost: comparePaired(cost.a, cost.b), latency: comparePaired(lat.a, lat.b) }
+    }, [twoRuns, itemsA.data, itemsB.data])
 
     if (isLoading) {
         return (
@@ -110,7 +136,6 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
         )
     }
 
-    const runs = data?.evalRuns ?? []
     if (runs.length < 2) {
         return (
             <div className="flex-1 flex items-center justify-center text-white/40 text-xs">
@@ -121,6 +146,7 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
 
     return (
         <div className="flex-1 min-h-0 overflow-auto p-3 space-y-3">
+            {twoRuns && <OverallVerdict significance={significance} costLatency={costLatency} />}
             <div
                 className="grid gap-3"
                 style={{ gridTemplateColumns: `repeat(${runs.length}, minmax(0, 1fr))` }}
@@ -129,7 +155,54 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
                     <RunCard key={run.id} run={run} accent={ACCENTS[i % ACCENTS.length]} />
                 ))}
             </div>
-            <ScoreMatrix runs={runs} />
+            <ScoreMatrix runs={runs} significance={significance} />
+            {costLatency && <CostLatencyMatrix cl={costLatency} />}
+        </div>
+    )
+}
+
+/**
+ * One-line headline of the comparison: how many scorers significantly improved /
+ * regressed (CI excludes zero) vs were inconclusive, plus the cost verdict. The
+ * honest summary — a candidate "wins" only if it has significant gains and no
+ * significant regressions.
+ */
+function OverallVerdict({
+    significance,
+    costLatency,
+}: {
+    significance: Record<string, PairedComparison>
+    costLatency: { cost: PairedComparison; latency: PairedComparison } | null
+}) {
+    const verdicts = Object.values(significance)
+    if (verdicts.length === 0) return null
+    const improved = verdicts.filter((s) => s.verdict === 'improvement').length
+    const regressed = verdicts.filter((s) => s.verdict === 'regression').length
+    const inconclusive = verdicts.filter((s) => s.verdict === 'inconclusive' || s.verdict === 'insufficient').length
+    const costUp = costLatency?.cost.verdict === 'improvement' || costLatency?.cost.verdict === 'regression'
+        ? costLatency.cost.meanDiff > 0
+        : null
+
+    const headline =
+        regressed > 0 ? 'Significant regression — do not ship'
+        : improved > 0 ? 'Significant improvement'
+        : 'No significant change'
+    const tone =
+        regressed > 0 ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+        : improved > 0 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+        : 'border-amber-500/25 bg-amber-500/8 text-amber-300/90'
+
+    return (
+        <div className={cn('rounded border px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs', tone)}>
+            <span className="font-medium">{headline}</span>
+            <span className="text-white/55">
+                {improved} improved · {regressed} regressed · {inconclusive} inconclusive
+            </span>
+            {costUp !== null && (
+                <span className="text-white/55">
+                    cost {costUp ? 'up' : 'down'} (significant)
+                </span>
+            )}
         </div>
     )
 }
@@ -180,7 +253,7 @@ function Row({ k, v }: { k: string; v: string }) {
     )
 }
 
-function ScoreMatrix({ runs }: { runs: EvalRun[] }) {
+function ScoreMatrix({ runs, significance }: { runs: EvalRun[]; significance: Record<string, PairedComparison> }) {
     const maps = runs.map(runScoreMap)
     const scorerNames = Array.from(new Set(maps.flatMap((m) => Object.keys(m)))).sort()
 
@@ -219,7 +292,7 @@ function ScoreMatrix({ runs }: { runs: EvalRun[] }) {
                                 </th>
                             ))}
                             {runs.length === 2 && (
-                                <th className="text-right font-normal py-1.5 pl-3">Δ</th>
+                                <th className="text-right font-normal py-1.5 pl-3">Δ (95% CI)</th>
                             )}
                         </tr>
                     </thead>
@@ -251,8 +324,12 @@ function ScoreMatrix({ runs }: { runs: EvalRun[] }) {
                                         </td>
                                     ))}
                                     {runs.length === 2 && (
-                                        <td className="py-1.5 pl-3 text-right font-mono">
-                                            <DeltaCell delta={delta} />
+                                        <td className="py-1.5 pl-3 text-right font-mono align-top">
+                                            {significance[name] ? (
+                                                <SignificanceCell s={significance[name]} />
+                                            ) : (
+                                                <DeltaCell delta={delta} />
+                                            )}
                                         </td>
                                     )}
                                 </tr>
@@ -262,6 +339,106 @@ function ScoreMatrix({ runs }: { runs: EvalRun[] }) {
                 </table>
             </CardContent>
         </Card>
+    )
+}
+
+const VERDICT_STYLE: Record<PairedComparison['verdict'], { cls: string; label: string }> = {
+    improvement: { cls: 'text-emerald-400', label: 'improvement' },
+    regression: { cls: 'text-rose-400', label: 'regression' },
+    inconclusive: { cls: 'text-amber-400/80', label: 'not significant' },
+    insufficient: { cls: 'text-white/30', label: 'n too low' },
+}
+
+/**
+ * Honest delta: the mean score change with a 95% bootstrap CI and a verdict that
+ * only says improvement/regression when the CI excludes zero — unlike every
+ * competitor, which colours any raw delta green/red and lets teams ship on noise.
+ */
+function SignificanceCell({ s }: { s: PairedComparison }) {
+    const style = VERDICT_STYLE[s.verdict]
+    const sign = s.meanDiff > 0 ? '+' : s.meanDiff < 0 ? '−' : ''
+    return (
+        <div className="inline-flex flex-col items-end leading-tight gap-0.5">
+            <span className={cn('font-mono', style.cls)}>
+                {sign}
+                {Math.abs(s.meanDiff).toFixed(3)}
+            </span>
+            {s.verdict !== 'insufficient' && (
+                <span className="text-[10px] text-white/40 font-mono">
+                    [{s.ciLow.toFixed(2)}, {s.ciHigh.toFixed(2)}]
+                </span>
+            )}
+            <span className={cn('text-[10px]', style.cls)}>
+                {style.label} · n={s.n}
+            </span>
+        </div>
+    )
+}
+
+function CostLatencyMatrix({ cl }: { cl: { cost: PairedComparison; latency: PairedComparison } }) {
+    const rows: { label: string; s: PairedComparison; fmt: (n: number) => string }[] = [
+        { label: 'Cost / item', s: cl.cost, fmt: (n) => `$${n.toFixed(5)}` },
+        { label: 'Latency / item', s: cl.latency, fmt: (n) => `${Math.round(n)} ms` },
+    ]
+    return (
+        <Card className="border-brand-main-500 bg-brand-main-900/40">
+            <CardHeader className="!pb-1.5">
+                <CardTitle className="text-white text-sm flex items-center gap-2">
+                    <GitCompare className="h-3.5 w-3.5 text-brand-secondary-400" />
+                    Cost & latency
+                    <span className="text-[10px] text-white/30 font-normal">(lower is better · 95% CI)</span>
+                </CardTitle>
+            </CardHeader>
+            <CardContent className="!pt-0 overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                    <thead>
+                        <tr className="text-white/40 border-b border-brand-main-700/60">
+                            <th className="text-left font-normal py-1.5 pr-3">Metric</th>
+                            <th className="text-right font-normal py-1.5 px-3">Baseline</th>
+                            <th className="text-right font-normal py-1.5 px-3">Candidate</th>
+                            <th className="text-right font-normal py-1.5 pl-3">Δ (95% CI)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.map((row) => (
+                            <tr key={row.label} className="border-b border-brand-main-700/30 last:border-0">
+                                <td className="py-1.5 pr-3 text-white/70">{row.label}</td>
+                                <td className="py-1.5 px-3 text-right font-mono text-white/80">{row.fmt(row.s.meanA)}</td>
+                                <td className="py-1.5 px-3 text-right font-mono text-white/80">{row.fmt(row.s.meanB)}</td>
+                                <td className="py-1.5 pl-3 text-right font-mono align-top">
+                                    <MetricDeltaCell s={row.s} fmt={row.fmt} />
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </CardContent>
+        </Card>
+    )
+}
+
+/** Lower-is-better delta (cost/latency): CI<0 = cheaper/faster, CI>0 = worse. */
+function MetricDeltaCell({ s, fmt }: { s: PairedComparison; fmt: (n: number) => string }) {
+    if (s.verdict === 'insufficient') return <span className="text-white/30">n too low</span>
+    const significant = s.verdict === 'improvement' || s.verdict === 'regression'
+    const good = significant && s.meanDiff < 0
+    const bad = significant && s.meanDiff > 0
+    const cls = good ? 'text-emerald-400' : bad ? 'text-rose-400' : 'text-amber-400/80'
+    const sign = s.meanDiff > 0 ? '+' : s.meanDiff < 0 ? '−' : ''
+    const label = !significant ? 'no significant change' : good ? 'cheaper/faster' : 'more expensive/slower'
+    return (
+        <div className="inline-flex flex-col items-end leading-tight gap-0.5">
+            <span className={cn('font-mono', cls)}>
+                {sign}
+                {fmt(Math.abs(s.meanDiff))}
+            </span>
+            <span className="text-[10px] text-white/40 font-mono">
+                [{fmt(s.ciLow)}, {fmt(s.ciHigh)}]
+            </span>
+            <span className={cn('text-[10px]', cls)}>
+                {label} · n={s.n}
+            </span>
+        </div>
     )
 }
 

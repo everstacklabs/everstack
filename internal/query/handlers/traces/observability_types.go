@@ -83,6 +83,10 @@ type SessionReadModel struct {
 	Models            []string  `json:"models"`
 	Tags              []string  `json:"tags"`
 	Environment       string    `json:"environment"`
+	// Kinds is the set of execution kinds present in the session (e.g.
+	// ["agent"], ["workflow", "llm"], ["sandbox"]), derived from each trace's
+	// root span so the Sessions view can show what a session actually is.
+	Kinds []string `json:"kinds"`
 }
 
 // UserReadModel represents a row from the trace_users table

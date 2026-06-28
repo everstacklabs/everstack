@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -218,6 +219,48 @@ func (r *Recorder) GetScoresByTrace(ctx context.Context, traceID string) ([]*Sco
 	}
 
 	return scores, rows.Err()
+}
+
+// GetScoresByTraces retrieves scores for several traces at once, keyed by
+// TraceId. Used to resolve score-sourced custom columns for a page of traces in
+// one query instead of one per trace.
+func (r *Recorder) GetScoresByTraces(ctx context.Context, traceIDs []string) (map[string][]*Score, error) {
+	out := map[string][]*Score{}
+	if len(traceIDs) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, len(traceIDs))
+	args := make([]interface{}, len(traceIDs))
+	for i, id := range traceIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := fmt.Sprintf(`
+		SELECT
+			ScoreId, TraceId, ObservationId, Timestamp, CreatedAt, UpdatedAt,
+			Name, Source, DataType,
+			NumericValue, StringValue, BooleanValue,
+			Comment, AuthorUserId, ConfigId, QueueId, Metadata, Environment
+		FROM otel_trace_scores
+		WHERE TraceId IN (%s)
+		ORDER BY Timestamp DESC
+	`, strings.Join(placeholders, ", "))
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query scores by traces: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		score, err := scanScore(rows)
+		if err != nil {
+			logger.WithFields("error", err.Error()).Warn("failed to scan score")
+			continue
+		}
+		out[score.TraceID] = append(out[score.TraceID], score)
+	}
+	return out, rows.Err()
 }
 
 // Delete removes a score by ID and TraceID

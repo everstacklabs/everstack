@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
 import { TraceTreeView, type TraceTreeViewRef } from './trace-tree-view'
 import { TraceTimeline } from './trace-timeline'
+import { AgentGraph } from './agent-graph'
 import { TraceOverview } from './trace-overview'
 import { InputWithIcon } from '@everstack/ui/components'
 import { Route } from '@/routes/observability/traces'
@@ -37,6 +38,7 @@ export function TraceSheet({ trace }: TraceSheetProps) {
     const isCollapsed = search.panelCollapsed === 'true'
     const isAllExpanded = search.treeExpanded !== 'false' // Default to true
     const showTimeline = search.timeline === 'true'
+    const showGraph = search.graph === 'true'
     const { showMetadata, showDuration, setShowMetadata, setShowDuration } = useTracesStore()
     const leftPanelRef = useRef<HTMLDivElement | null>(null)
     const panelRef = useRef<ImperativePanelHandle>(null)
@@ -212,6 +214,7 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                                                                 search: (prev) => ({
                                                                     ...prev,
                                                                     timeline: showTimeline ? undefined : 'true',
+                                                                    graph: undefined,
                                                                     view: undefined,
                                                                 }),
                                                                 replace: true,
@@ -221,6 +224,28 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                                                         <Iconify.Icon
                                                             icon='ic:round-view-timeline'
                                                             className={cn('w-6 h-6 transition-colors', showTimeline ? 'text-brand-secondary-400' : 'text-white/60')}
+                                                        />
+                                                    </Button>
+                                                </Tooltip>
+                                                <Tooltip content={showGraph ? "Hide Graph" : "Agent Graph"}>
+                                                    <Button
+                                                        variant='ghost'
+                                                        size='icon'
+                                                        onClick={() => {
+                                                            navigate({
+                                                                search: (prev) => ({
+                                                                    ...prev,
+                                                                    graph: showGraph ? undefined : 'true',
+                                                                    timeline: undefined,
+                                                                    view: undefined,
+                                                                }),
+                                                                replace: true,
+                                                            })
+                                                        }}
+                                                    >
+                                                        <Iconify.Icon
+                                                            icon='ic:round-account-tree'
+                                                            className={cn('w-5 h-5 transition-colors', showGraph ? 'text-brand-secondary-400' : 'text-white/60')}
                                                         />
                                                     </Button>
                                                 </Tooltip>
@@ -270,14 +295,24 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                     }}
                 />
                 <ResizablePanel className='min-w-2/3 space-y-4 py-2'>
-                    <div className='h-full overflow-auto'>
-                        {showTimeline && (
-                            <div className='px-2 overflow-auto'>
-                                <TraceTimeline traceId={trace.traceId} onSpanHover={setHoveredSpanId} selectedSpanId={selectedSpanId} />
-                            </div>
-                        )}
-                        <TraceOverview trace={trace} selectedSpan={selectedSpan} allSpans={spans} />
-                    </div>
+                    {showGraph ? (
+                        <div className='h-full w-full'>
+                            <AgentGraph
+                                spans={spans ?? []}
+                                selectedSpanId={selectedSpanId}
+                                onSelectSpan={(id) => navigate({ search: (prev) => ({ ...prev, span: id }), replace: true })}
+                            />
+                        </div>
+                    ) : (
+                        <div className='h-full overflow-auto'>
+                            {showTimeline && (
+                                <div className='px-2 overflow-auto'>
+                                    <TraceTimeline traceId={trace.traceId} onSpanHover={setHoveredSpanId} selectedSpanId={selectedSpanId} />
+                                </div>
+                            )}
+                            <TraceOverview trace={trace} selectedSpan={selectedSpan} allSpans={spans} />
+                        </div>
+                    )}
                 </ResizablePanel>
             </ResizablePanelGroup>
         </TooltipProvider >

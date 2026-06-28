@@ -1,5 +1,6 @@
 import { Route } from '@/routes/observability/traces'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
+import { SpanTypeSummaryCard } from './span-type-summary-card'
 import {
   categoryIcons,
   categoryColors,
@@ -7,6 +8,11 @@ import {
 } from '@/utils/span-display-helpers'
 import { extractTraceSummary } from '@/utils/trace-summary'
 import { getAttr } from '@/utils/traces-common'
+import {
+  summarizeGuardrails,
+  type GuardrailCheck,
+  type RawSpanEvent,
+} from '@/utils/guardrail-events'
 import type {
   Span,
   Trace,
@@ -1275,7 +1281,9 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
   // roles + tool calls) so the conversation view can render it structurally.
   const inputRaw =
     getAttr(primarySpan, 'llm.request.messages') ||
+    getAttr(primarySpan, 'gen_ai.input.messages') ||
     getAttr(spans[0], 'trace.input') ||
+    getAttr(spans[0], 'gen_ai.input.messages') ||
     getAttr(spans[0], 'input')
 
   // For embeddings, try to get the embedding output format first
@@ -1288,6 +1296,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
   const outputRawJson =
     embeddingOutput ||
     getAttr(primarySpan, 'llm.response.choices') ||
+    getAttr(primarySpan, 'gen_ai.output.messages') ||
     getAttr(primarySpan, 'trace.output') ||
     getAttr(primarySpan, 'output')
 
@@ -2029,6 +2038,76 @@ function attrToJsonObject(raw: string, key: string): JsonObject {
   return { [key]: raw }
 }
 
+const GUARDRAIL_OUTCOME_STYLE: Record<
+  GuardrailCheck['outcome'],
+  { label: string; text: string; bg: string; border: string }
+> = {
+  pass: { label: 'Pass', text: 'text-emerald-300', bg: 'bg-emerald-500/10', border: 'border-emerald-500/25' },
+  block: { label: 'Block', text: 'text-red-400', bg: 'bg-red-500/10', border: 'border-red-500/25' },
+  flag: { label: 'Flag', text: 'text-amber-300', bg: 'bg-amber-500/10', border: 'border-amber-500/25' },
+  unknown: { label: 'Ran', text: 'text-white/60', bg: 'bg-brand-main-800/40', border: 'border-brand-main-600' },
+}
+
+/**
+ * Safety summary above the raw event log: guardrail / policy / moderation
+ * checks recorded as span events, shown as pass/block/flag rows with the rule
+ * that fired and how long the check took.
+ */
+function GuardrailSummaryPanel({
+  guardrails,
+}: {
+  guardrails: ReturnType<typeof summarizeGuardrails>
+}) {
+  return (
+    <div
+      className={cn(
+        'mb-4 rounded border',
+        guardrails.hasBlock ? 'border-red-500/30 bg-red-500/5' : 'border-brand-main-600 bg-brand-main-800/30',
+      )}
+    >
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-brand-main-700">
+        <Shield className={cn('h-4 w-4', guardrails.hasBlock ? 'text-red-400' : 'text-brand-secondary-300')} />
+        <span className="text-xs font-medium text-white">Guardrails</span>
+        <span className="text-[11px] text-white/45">
+          {guardrails.passed} pass · {guardrails.blocked} block · {guardrails.flagged} flag
+        </span>
+      </div>
+      <div className="divide-y divide-brand-main-800/60">
+        {guardrails.checks.map((check, i) => {
+          const style = GUARDRAIL_OUTCOME_STYLE[check.outcome]
+          return (
+            <div key={i} className="flex items-center gap-3 px-3 py-2">
+              <span
+                className={cn(
+                  'rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide',
+                  style.text,
+                  style.bg,
+                  style.border,
+                )}
+              >
+                {style.label}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs text-white" title={check.name}>
+                  {check.rule || check.name}
+                </div>
+                {check.detail && (
+                  <div className="truncate text-[11px] text-white/45" title={check.detail}>
+                    {check.detail}
+                  </div>
+                )}
+              </div>
+              {check.latencyMs != null && (
+                <span className="font-mono text-[11px] text-white/35">{check.latencyMs}ms</span>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 function SpanDetailView({ span }: { span: Span }) {
   const navigate = Route.useNavigate()
   const [datasetPayload, setDatasetPayload] =
@@ -2053,6 +2132,8 @@ function SpanDetailView({ span }: { span: Span }) {
       timestamp: e.timestamp,
       attributes: e.attributes,
     })) || []
+
+  const guardrails = summarizeGuardrails(events as RawSpanEvent[])
 
   const handleBackToSummary = () => {
     navigate({
@@ -2177,6 +2258,11 @@ function SpanDetailView({ span }: { span: Span }) {
               {categoryLabels[displayConfig.category]}
             </p>
           </div>
+        </div>
+
+        {/* Per-type span summary (M4-T1): command/url/query/results by category */}
+        <div className="my-3">
+          <SpanTypeSummaryCard span={span} category={displayConfig.category} />
         </div>
 
         {/* Per-Span Cost Badges (P0.4) */}
@@ -2388,6 +2474,9 @@ function SpanDetailView({ span }: { span: Span }) {
 
           <TabsContent value="events" className="m-0 pb-6 h-full overflow-auto">
             <div className="px-4">
+              {guardrails.checks.length > 0 && (
+                <GuardrailSummaryPanel guardrails={guardrails} />
+              )}
               {events.length > 0 ? (
                 <div className="space-y-3">
                   {events.map(

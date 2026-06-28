@@ -29,7 +29,12 @@ import {
   ListCustomObservationsRequestSchema,
   CreateTraceAnnotationRequestSchema,
   ListTraceAnnotationsRequestSchema,
+  ListCustomColumnsRequestSchema,
+  UpsertCustomColumnRequestSchema,
+  DeleteCustomColumnRequestSchema,
+  CustomColumnDefSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 const env = ((typeof import.meta !== 'undefined'
   ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -289,4 +294,49 @@ export async function listRichTraces(
     signal: opts?.signal,
   })
   return { traces: response.traces, totalCount: response.totalCount }
+}
+
+// ---------------------------------------------------------------------------
+// Custom columns (user-defined trace columns)
+// ---------------------------------------------------------------------------
+
+export type CustomColumnInput = {
+  key: string
+  label: string
+  valueType: string
+  source: string
+  sourceRef: string
+  position?: number
+}
+
+export async function listCustomColumns(opts?: {
+  signal?: AbortSignal
+}): Promise<CustomColumnDef[]> {
+  const req = create(ListCustomColumnsRequestSchema, {})
+  const response = await tracesClient.listCustomColumns(req, {
+    signal: opts?.signal,
+  })
+  return response.columns
+}
+
+export async function upsertCustomColumn(
+  input: CustomColumnInput,
+): Promise<CustomColumnDef | undefined> {
+  const req = create(UpsertCustomColumnRequestSchema, {
+    column: create(CustomColumnDefSchema, {
+      key: input.key,
+      label: input.label,
+      valueType: input.valueType,
+      source: input.source,
+      sourceRef: input.sourceRef,
+      position: input.position ?? 0,
+    }),
+  })
+  const response = await tracesClient.upsertCustomColumn(req)
+  return response.column
+}
+
+export async function deleteCustomColumn(key: string): Promise<void> {
+  const req = create(DeleteCustomColumnRequestSchema, { key })
+  await tracesClient.deleteCustomColumn(req)
 }

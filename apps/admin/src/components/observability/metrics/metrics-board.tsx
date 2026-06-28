@@ -29,6 +29,8 @@ const BOARD_INFO: Record<BoardGraphKey, string> = {
   modelsByErrors: 'Models ranked by number of errored requests.',
   modelsByRequests: 'Models ranked by number of requests.',
   tracesByRequests: 'Root span names (traces) ranked by request volume.',
+  sessionsByCost: 'Sessions ranked by estimated spend in the window.',
+  usersByCost: 'Users ranked by estimated spend in the window.',
   ttftP50: 'Median time to first token for streaming responses.',
   ttftP95: '95th percentile time to first token for streaming responses.',
 }
@@ -48,6 +50,8 @@ export type BoardGraphKey =
   | 'modelsByErrors'
   | 'modelsByRequests'
   | 'tracesByRequests'
+  | 'sessionsByCost'
+  | 'usersByCost'
   | 'ttftP50'
   | 'ttftP95'
 
@@ -59,6 +63,8 @@ export const BOARD_GRAPHS: Array<{ key: BoardGraphKey; label: string }> = [
   { key: 'modelsByErrors', label: 'Models by errors' },
   { key: 'modelsByRequests', label: 'Models by requests' },
   { key: 'tracesByRequests', label: 'Traces by requests' },
+  { key: 'sessionsByCost', label: 'Sessions by cost' },
+  { key: 'usersByCost', label: 'Users by cost' },
   { key: 'ttftP50', label: 'TTFT p50' },
   { key: 'ttftP95', label: 'TTFT p95' },
 ]
@@ -70,6 +76,8 @@ export function MetricsBoard({
   topModelsByErrors,
   topModelsByRequests,
   topTracesByRequests,
+  topSessionsByCost,
+  topUsersByCost,
   filters,
   compare,
   visibleGraphs,
@@ -80,6 +88,8 @@ export function MetricsBoard({
   topModelsByErrors?: GetMetricsBreakdownResponse
   topModelsByRequests?: GetMetricsBreakdownResponse
   topTracesByRequests?: GetMetricsBreakdownResponse
+  topSessionsByCost?: GetMetricsBreakdownResponse
+  topUsersByCost?: GetMetricsBreakdownResponse
   filters: MetricsBoardFilters
   compare: boolean
   visibleGraphs: Record<BoardGraphKey, boolean>
@@ -242,6 +252,28 @@ export function MetricsBoard({
             compare={compare}
             valueFormatter={formatCompactNumber}
             onRowClick={(key) => openTraces({ query: key })}
+          />
+        )}
+        {visibleGraphs.sessionsByCost && (
+          <TopNCard
+            title="Top sessions by cost"
+            info={BOARD_INFO.sessionsByCost}
+            rows={topSessionsByCost?.rows ?? []}
+            totalGroups={topSessionsByCost?.totalGroups}
+            compare={compare}
+            valueFormatter={formatUsd}
+            onRowClick={(key) => openTraces({ sessionId: key })}
+          />
+        )}
+        {visibleGraphs.usersByCost && (
+          <TopNCard
+            title="Top users by cost"
+            info={BOARD_INFO.usersByCost}
+            rows={topUsersByCost?.rows ?? []}
+            totalGroups={topUsersByCost?.totalGroups}
+            compare={compare}
+            valueFormatter={formatUsd}
+            onRowClick={(key) => openTraces({ userId: key })}
           />
         )}
         {visibleGraphs.ttftP50 && (
