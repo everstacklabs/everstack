@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/authzresource"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/pkg/authz"
@@ -117,6 +118,9 @@ func BuildAuthzInterceptor(db *sqlx.DB) connect.Interceptor {
 	}
 
 	store := authz.NewPostgresStore(db, "relation_tuples")
+	// Resource lifecycle recorders write parent tuples on create/delete through
+	// the same store, so newly-created resources are immediately resolvable.
+	authzresource.SetStore(store)
 	// The engine reads through a BridgeStore so a caller's session role (set by
 	// the PEP) is treated as instance membership — instance-local resources
 	// resolve without a synced org/workspace membership graph. The backfill below
