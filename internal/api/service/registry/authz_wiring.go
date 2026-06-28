@@ -117,7 +117,12 @@ func BuildAuthzInterceptor(db *sqlx.DB) connect.Interceptor {
 	}
 
 	store := authz.NewPostgresStore(db, "relation_tuples")
-	engine := authz.NewEngine(store, authz.EverstackSchema().WithResourceTypes(authzResourceTypes()...))
+	// The engine reads through a BridgeStore so a caller's session role (set by
+	// the PEP) is treated as instance membership — instance-local resources
+	// resolve without a synced org/workspace membership graph. The backfill below
+	// writes to the raw store. With no session membership in context the bridge is
+	// a pass-through.
+	engine := authz.NewEngine(authz.NewBridgeStore(store), authz.EverstackSchema().WithResourceTypes(authzResourceTypes()...))
 
 	// Self-populate the tuple store from existing org/workspace memberships so
 	// the engine reflects current access without a separate manual backfill job.
