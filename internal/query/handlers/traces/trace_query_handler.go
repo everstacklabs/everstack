@@ -56,7 +56,10 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 			StatusCode,
 			StatusMessage,
 			SpanAttributes,
-			ResourceAttributes
+			ResourceAttributes,
+			Events.Timestamp as EventTimestamps,
+			Events.Name as EventNames,
+			Events.Attributes as EventAttributes
 		FROM otel_traces
 		WHERE TraceId = ? %s
 		ORDER BY Timestamp ASC
@@ -75,6 +78,9 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 	var spans []query.SpanReadModel
 	for rows.Next() {
 		var span query.SpanReadModel
+		var eventTimestamps []time.Time
+		var eventNames []string
+		var eventAttributes []map[string]string
 		if err := rows.Scan(
 			&span.TraceID,
 			&span.SpanID,
@@ -87,10 +93,29 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 			&span.StatusMessage,
 			&span.SpanAttributes,
 			&span.ResourceAttributes,
+			&eventTimestamps,
+			&eventNames,
+			&eventAttributes,
 		); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan span row")
 			return nil, fmt.Errorf("failed to scan span: %w", err)
 		}
+
+		// Parse span events (mirrors TraceTreeHandler / DetailedTraceHandler).
+		// The detail panel reads selectedSpan via GetTraceByID, so without
+		// these columns the Events tab always rendered "No events recorded"
+		// even though events are stored and other handlers return them.
+		for i := range eventNames {
+			event := query.SpanEvent{Name: eventNames[i]}
+			if i < len(eventTimestamps) {
+				event.Timestamp = eventTimestamps[i]
+			}
+			if i < len(eventAttributes) {
+				event.Attributes = eventAttributes[i]
+			}
+			span.Events = append(span.Events, event)
+		}
+
 		spans = append(spans, span)
 	}
 

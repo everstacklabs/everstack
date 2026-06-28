@@ -505,19 +505,53 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// the API-key middleware; clients cannot impersonate other
 					// tenants — the handler stamps the authenticated tenant on
 					// every received span before insert.
+					// OTLP receivers resolve the tenant from the presented
+					// Everstack API key (Authorization: Bearer <key>), exactly
+					// like the inbound MCP server. This works on the shared
+					// gateway, where no per-request tenant is injected into
+					// context and the api-key interceptor would otherwise reject
+					// the Bearer token (see isOTLPIngestPath bypass).
+					otlpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
+
 					otlpHandler := otlphttp.NewTracesHandler(chConn)
 					router.Handle(
 						"/api/public/otel/v1/traces",
-						middleware.WithAPIKeyValidation(otlpHandler, false),
+						otlphttp.WithTenantAuth(otlpHandler, otlpAuth),
 					).Methods(http.MethodPost, http.MethodOptions)
 					// Common alternate path that some OTel SDKs default to —
 					// expose both so we don't surprise customers who set
 					// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://api.everstack.ai/v1/traces.
 					router.Handle(
 						"/v1/traces",
-						middleware.WithAPIKeyValidation(otlpHandler, false),
+						otlphttp.WithTenantAuth(otlpHandler, otlpAuth),
 					).Methods(http.MethodPost, http.MethodOptions)
 					logger.Info("OTLP/HTTP traces receiver mounted at /api/public/otel/v1/traces")
+
+					// OTLP/HTTP logs + metrics receivers — companions to the
+					// traces receiver above so an external OTel source (e.g.
+					// Claude Code) can ship all three signals to one
+					// API-key-authenticated, tenant-isolated endpoint family.
+					// Same tenant-stamping isolation as traces.
+					otlpLogsHandler := otlphttp.NewLogsHandler(chConn)
+					router.Handle(
+						"/api/public/otel/v1/logs",
+						otlphttp.WithTenantAuth(otlpLogsHandler, otlpAuth),
+					).Methods(http.MethodPost, http.MethodOptions)
+					router.Handle(
+						"/v1/logs",
+						otlphttp.WithTenantAuth(otlpLogsHandler, otlpAuth),
+					).Methods(http.MethodPost, http.MethodOptions)
+
+					otlpMetricsHandler := otlphttp.NewMetricsHandler(chConn)
+					router.Handle(
+						"/api/public/otel/v1/metrics",
+						otlphttp.WithTenantAuth(otlpMetricsHandler, otlpAuth),
+					).Methods(http.MethodPost, http.MethodOptions)
+					router.Handle(
+						"/v1/metrics",
+						otlphttp.WithTenantAuth(otlpMetricsHandler, otlpAuth),
+					).Methods(http.MethodPost, http.MethodOptions)
+					logger.Info("OTLP/HTTP logs + metrics receivers mounted at /api/public/otel/v1/{logs,metrics}")
 				}
 			}
 		}

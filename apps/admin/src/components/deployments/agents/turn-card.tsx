@@ -11,6 +11,8 @@ import {
   MessageCircleQuestion,
   Clock,
   Info,
+  Brain,
+  ChevronDown,
 } from 'lucide-react'
 import type { AgentSessionTurn } from '@/server/agents'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
@@ -34,15 +36,68 @@ interface ToolCall {
   success?: boolean
   duration_ms?: number
   sandbox_parent_duration_ms?: number
-  sequence?: number
-  order?: number
-  index?: number
-  position?: number
-  created_at?: string | number
-  createdAt?: string | number
-  started_at?: string | number
-  startedAt?: string | number
-  timestamp?: string | number
+}
+
+/**
+ * An ordered slice of a persisted turn's body. A turn is reconstructed as a
+ * sequence of these: contiguous runs of regular tool calls (`tools`) and the
+ * HITL question/answer exchanges (`hitl`) that occurred between them, in true
+ * execution order.
+ */
+type BodySegment =
+  | { kind: 'tools'; calls: ToolCall[] }
+  | { kind: 'reasoning'; content: string }
+  | {
+      kind: 'hitl'
+      id: string
+      question: string
+      response: string
+      cancelled: boolean
+    }
+
+/**
+ * One entry of the backend-persisted turn timeline (turn.timeline). Mirrors the
+ * Go timelineItem shape: a "text" narration/response segment, a "tool" call, or
+ * a "hitl" ask_user exchange — in true execution order.
+ */
+type TimelineItem =
+  | { t: 'text'; content?: string }
+  | {
+      t: 'tool'
+      id?: string
+      name?: string
+      args?: string
+      result?: string
+      success?: boolean
+      duration_ms?: number
+      sandbox_parent_duration_ms?: number
+    }
+  | {
+      t: 'hitl'
+      id?: string
+      question?: string
+      response?: string
+      cancelled?: boolean
+    }
+
+// The backend bakes an LLM-steering instruction into the ask_user tool result
+// (see internal/agents/runtime/tools/ask_user.go) so the model keeps working
+// after collecting input. That text must never reach the transcript — the live
+// view already shows the raw answer (from the user_input.received event), so we
+// strip the wrapper here to keep the reloaded HITL bubble in sync. Returns the
+// input untouched when no wrapper is present (already-clean answers).
+const ASK_USER_ANSWER_PREFIX = 'User answered: '
+const ASK_USER_CONTINUATION_MARKER =
+  '\n\nContinue the task immediately using this information.'
+
+export function stripAskUserWrapper(raw: string): string {
+  if (!raw) return raw
+  let text = raw
+  const markerIdx = text.indexOf(ASK_USER_CONTINUATION_MARKER)
+  if (markerIdx !== -1) text = text.slice(0, markerIdx)
+  if (text.startsWith(ASK_USER_ANSWER_PREFIX))
+    text = text.slice(ASK_USER_ANSWER_PREFIX.length)
+  return text.trim()
 }
 
 interface TurnCardProps {
@@ -212,47 +267,6 @@ function extractDomain(url: string): string {
   }
 }
 
-function parseSortableTime(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string' && value.trim()) {
-    const asNum = Number(value)
-    if (Number.isFinite(asNum)) return asNum
-    const asDate = Date.parse(value)
-    if (!Number.isNaN(asDate)) return asDate
-  }
-  return null
-}
-
-function getToolCallSequence(toolCall: ToolCall): number | null {
-  const candidates = [
-    toolCall.sequence,
-    toolCall.order,
-    toolCall.index,
-    toolCall.position,
-  ]
-  return null
-}
-
-function getToolCallTimestamp(toolCall: ToolCall): number | null {
-  const candidates = [
-    toolCall.started_at,
-    toolCall.startedAt,
-    toolCall.created_at,
-    toolCall.createdAt,
-    toolCall.timestamp,
-  ]
-  return null
-}
-
-function getToolCallIdOrder(toolCall: ToolCall): number | null {
-  const id = String(toolCall.id ?? '').trim()
-  if (!id) return null
-  const match = id.match(/(\d+)(?!.*\d)/)
-  if (!match) return null
-  const numeric = Number(match[1])
-  return Number.isFinite(numeric) ? numeric : null
-}
-
 export function TurnCard({
   turn,
   agentId,
@@ -273,6 +287,11 @@ export function TurnCard({
     'auto' | 'open' | 'closed'
   >('auto')
 
+  // The backend persists tool calls in execution order — it iterates the
+  // turn's messages in sequence and appends each call as it runs, with the
+  // ask_user (HITL) entries sitting at their true positions (see
+  // checkpoint.go). The objects carry no reliable sequence/timestamp, so any
+  // client-side re-sort only scrambles a correct array. Preserve array order.
   const toolCalls = useMemo<ToolCall[]>(() => {
     if (!turn.toolCalls) return []
     try {
@@ -282,32 +301,9 @@ export function TurnCard({
         : parsed && typeof parsed === 'object'
           ? Object.values(parsed)
           : []
-
-      return rawCalls
-        .filter((tc): tc is ToolCall => !!tc && typeof tc === 'object')
-        .map((tc, originalIndex) => ({ ...tc, __originalIndex: originalIndex }))
-        .sort((a, b) => {
-          const seqA = getToolCallSequence(a)
-          const seqB = getToolCallSequence(b)
-          if (seqA != null && seqB != null && seqA !== seqB) return seqA - seqB
-          if (seqA != null && seqB == null) return -1
-          if (seqA == null && seqB != null) return 1
-
-          const tsA = getToolCallTimestamp(a)
-          const tsB = getToolCallTimestamp(b)
-          if (tsA != null && tsB != null && tsA !== tsB) return tsA - tsB
-          if (tsA != null && tsB == null) return -1
-          if (tsA == null && tsB != null) return 1
-
-          const idA = getToolCallIdOrder(a)
-          const idB = getToolCallIdOrder(b)
-          if (idA != null && idB != null && idA !== idB) return idA - idB
-          if (idA != null && idB == null) return -1
-          if (idA == null && idB != null) return 1
-
-          return a.__originalIndex - b.__originalIndex
-        })
-        .map(({ __originalIndex: _, ...tc }) => tc)
+      return rawCalls.filter(
+        (tc): tc is ToolCall => !!tc && typeof tc === 'object',
+      )
     } catch {
       return []
     }
@@ -322,11 +318,82 @@ export function TurnCard({
     return filtered
   }, [toolCalls, hideSandboxTools])
 
-  // Extract ask_user tool calls as HITL exchanges
-  const hitlExchanges = useMemo(() => {
-    return toolCalls
-      .filter((tc) => tc.function.name === 'ask_user')
-      .map((tc) => {
+  // The backend persists an ordered turn timeline (interleaved assistant text,
+  // tool calls, and HITL exchanges). Newer turns carry it; older turns don't.
+  const timelineItems = useMemo<TimelineItem[] | null>(() => {
+    if (!turn.timeline) return null
+    try {
+      const parsed = JSON.parse(turn.timeline)
+      return Array.isArray(parsed) ? (parsed as TimelineItem[]) : null
+    } catch {
+      return null
+    }
+  }, [turn.timeline])
+
+  // Build the ordered body segments. When the persisted timeline is present we
+  // use it (so intermediate narration shows as collapsed "Reasoning" between
+  // tool calls, exactly like the live stream). Otherwise we fall back to the
+  // flat tool_calls array, which the backend already stores in execution order,
+  // splitting it into tool runs with each ask_user exchange (HITL) inline.
+  const bodySegments = useMemo<BodySegment[]>(() => {
+    const segments: BodySegment[] = []
+    let toolRun: ToolCall[] = []
+    const flushTools = () => {
+      if (toolRun.length > 0) {
+        segments.push({ kind: 'tools', calls: toolRun })
+        toolRun = []
+      }
+    }
+
+    if (timelineItems) {
+      // The final assistant text duplicates assistantOutput, which the bottom
+      // response block renders — drop it here so it isn't shown twice.
+      let lastTextIdx = -1
+      if (turn.assistantOutput) {
+        for (let i = timelineItems.length - 1; i >= 0; i--) {
+          if (timelineItems[i].t === 'text') {
+            lastTextIdx = i
+            break
+          }
+        }
+      }
+      timelineItems.forEach((item, idx) => {
+        if (item.t === 'text') {
+          if (idx === lastTextIdx) return
+          const content = (item.content ?? '').trim()
+          if (!content) return
+          flushTools()
+          segments.push({ kind: 'reasoning', content })
+        } else if (item.t === 'hitl') {
+          flushTools()
+          segments.push({
+            kind: 'hitl',
+            id: item.id ?? `hitl-${idx}`,
+            question: item.question ?? '',
+            response: stripAskUserWrapper(item.response ?? ''),
+            cancelled: !!item.cancelled,
+          })
+        } else if (item.t === 'tool') {
+          const name = item.name ?? ''
+          if (hideSandboxTools && SANDBOX_TOOLS.has(name)) return
+          toolRun.push({
+            id: item.id ?? `tool-${idx}`,
+            type: 'function',
+            function: { name, arguments: item.args ?? '' },
+            result: item.result,
+            success: item.success,
+            duration_ms: item.duration_ms,
+            sandbox_parent_duration_ms: item.sandbox_parent_duration_ms,
+          })
+        }
+      })
+      flushTools()
+      return segments
+    }
+
+    for (const tc of toolCalls) {
+      if (tc.function.name === 'ask_user') {
+        flushTools()
         let question = ''
         try {
           const args = JSON.parse(tc.function.arguments)
@@ -335,11 +402,26 @@ export function TurnCard({
           question = tc.function.arguments || ''
         }
         const cached = toolResultsCache?.[tc.id]
-        const response = tc.result ?? cached?.toolResult ?? ''
+        const response = stripAskUserWrapper(
+          tc.result ?? cached?.toolResult ?? '',
+        )
         const success = tc.success ?? cached?.toolSuccess
-        return { id: tc.id, question, response, cancelled: success === false }
-      })
-  }, [toolCalls, toolResultsCache])
+        segments.push({
+          kind: 'hitl',
+          id: tc.id,
+          question,
+          response,
+          cancelled: success === false,
+        })
+        continue
+      }
+      if (hideSandboxTools && SANDBOX_TOOLS.has(tc.function.name)) continue
+      toolRun.push(tc)
+    }
+    flushTools()
+    return segments
+  }, [timelineItems, turn.assistantOutput, toolCalls, hideSandboxTools, toolResultsCache])
+
   const failedToolCalls = useMemo(
     () =>
       visibleToolCalls.filter(
@@ -354,27 +436,45 @@ export function TurnCard({
     !useSummaryView ||
     toolCallDetailsOverride === 'open' ||
     (toolCallDetailsOverride === 'auto' && autoExpandSummary)
-  const detailedToolCalls = useMemo(() => {
-    if (!useSummaryView) return visibleToolCalls
-    if (!showToolDetails) return []
-    // In summary mode, keep failure-driven auto expansion compact by showing
-    // only failed tools unless the user explicitly opens full details.
-    if (showFailedToolCallsOnly && toolCallDetailsOverride !== 'open') {
-      return failedToolCalls
-    }
-    return visibleToolCalls
-  }, [
-    failedToolCalls,
-    showFailedToolCallsOnly,
-    showToolDetails,
-    toolCallDetailsOverride,
-    useSummaryView,
-    visibleToolCalls,
-  ])
-  const toolBreakdown = useMemo(
-    () => formatToolBreakdown(visibleToolCalls.map((tc) => tc.function.name)),
-    [visibleToolCalls],
-  )
+  // In summary mode, keep failure-driven auto expansion compact by showing
+  // only failed tools unless the user explicitly opens full details.
+  const summaryFailedOnly =
+    useSummaryView &&
+    showFailedToolCallsOnly &&
+    toolCallDetailsOverride !== 'open'
+
+  const renderToolCallCard = (tc: ToolCall) => {
+    const cached = toolResultsCache?.[tc.id]
+    // Prefer persisted result fields from enriched JSON, fall back to cache
+    const toolResult = tc.result ?? cached?.toolResult
+    const toolSuccess = tc.success ?? cached?.toolSuccess
+    const toolDurationMs = tc.duration_ms ?? cached?.toolDurationMs
+    const isSandbox = SANDBOX_TOOLS.has(tc.function.name)
+    return (
+      <ToolCallCard
+        key={tc.id}
+        toolCallId={tc.id}
+        toolName={tc.function.name}
+        agentId={agentId}
+        toolArgs={tc.function.arguments}
+        toolResult={toolResult}
+        toolSuccess={toolSuccess}
+        toolDurationMs={toolDurationMs}
+        status={toolSuccess === false ? 'failed' : 'done'}
+        {...(isSandbox
+          ? {
+              sandboxId: cached?.sandboxId,
+              sandboxExitCode: cached?.sandboxExitCode,
+              sandboxDurationMs: cached?.sandboxDurationMs,
+              sandboxParentDurationMs:
+                tc.sandbox_parent_duration_ms ??
+                cached?.sandboxParentDurationMs,
+              ...(sessionId ? { sessionId } : {}),
+            }
+          : {})}
+      />
+    )
+  }
 
   const sources = useMemo(() => {
     const collected: Array<{
@@ -436,101 +536,101 @@ export function TurnCard({
         </div>
       )}
 
-      {/* Tool calls */}
-      {visibleToolCalls.length > 0 && (
-        <div className="space-y-1.5 mb-4">
-          {useSummaryView && (
-            <div
-              onClick={() =>
-                setToolCallDetailsOverride(showToolDetails ? 'closed' : 'open')
-              }
-              className="flex cursor-pointer items-center gap-2 rounded px-3 py-2 border border-brand-secondary-600/30 bg-brand-main-900/40"
+      {/* Turn body: contiguous tool-call runs and HITL exchanges, interleaved
+          in true execution order (see bodySegments). Replaces the old layout
+          that dumped every tool call before every HITL question. */}
+      {bodySegments.map((seg, segIdx) => {
+        if (seg.kind === 'reasoning') {
+          // Intermediate model narration between tool calls — collapsed by
+          // default, matching the live timeline's "Reasoning" disclosure.
+          return (
+            <details
+              key={`reasoning-${segIdx}`}
+              className="min-w-0 group/reasoning"
             >
-              <span className="text-xs text-white/70">
-                Used {visibleToolCalls.length} tool
-                {visibleToolCalls.length === 1 ? '' : 's'}
-                {toolBreakdown && (
-                  <span className="text-white/45"> ({toolBreakdown})</span>
-                )}
-                {failedToolCalls.length > 0 && (
-                  <span className="text-red-400">
-                    {' '}
-                    ({failedToolCalls.length} failed)
-                  </span>
-                )}
-              </span>
-              <button
-                type="button"
-                className="ml-auto text-[11px] text-brand-secondary-300 hover:text-cyan-200 transition-colors"
-              >
-                {showToolDetails ? 'Hide details' : 'Debug details'}
-              </button>
+              <summary className="flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-xs text-white/30 hover:text-white/40 transition-colors select-none list-none [&::-webkit-details-marker]:hidden">
+                <Brain className="w-3 h-3" />
+                <span>Reasoning</span>
+                <ChevronDown className="w-3 h-3 ml-auto transition-transform group-open/reasoning:rotate-180" />
+              </summary>
+              <div className="mt-1 px-3 text-xs whitespace-pre-wrap leading-relaxed text-white/30">
+                {seg.content}
+              </div>
+            </details>
+          )
+        }
+        if (seg.kind === 'hitl') {
+          return (
+            <div key={`hitl-${seg.id}`} className="space-y-2">
+              <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
+                <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
+                <div className="text-sm text-white/80">{seg.question}</div>
+              </div>
+              {seg.cancelled ? (
+                <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-yellow-500/20 bg-yellow-500/5">
+                  <Clock className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />
+                  <div className="text-xs text-yellow-400/70">
+                    No response received
+                  </div>
+                </div>
+              ) : seg.response ? (
+                <div className="flex justify-end">
+                  <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
+                    <MentionText className="text-sm text-white/90 whitespace-pre-wrap">
+                      {seg.response}
+                    </MentionText>
+                  </div>
+                </div>
+              ) : null}
             </div>
-          )}
-          {showToolDetails &&
-            detailedToolCalls.map((tc) => {
-              const cached = toolResultsCache?.[tc.id]
-              // Prefer persisted result fields from enriched JSON, fall back to in-memory cache
-              const toolResult = tc.result ?? cached?.toolResult
-              const toolSuccess = tc.success ?? cached?.toolSuccess
-              const toolDurationMs = tc.duration_ms ?? cached?.toolDurationMs
-              const isSandbox = SANDBOX_TOOLS.has(tc.function.name)
-              return (
-                <ToolCallCard
-                  key={tc.id}
-                  toolCallId={tc.id}
-                  toolName={tc.function.name}
-                  agentId={agentId}
-                  toolArgs={tc.function.arguments}
-                  toolResult={toolResult}
-                  toolSuccess={toolSuccess}
-                  toolDurationMs={toolDurationMs}
-                  status={toolSuccess === false ? 'failed' : 'done'}
-                  {...(isSandbox
-                    ? {
-                        sandboxId: cached?.sandboxId,
-                        sandboxExitCode: cached?.sandboxExitCode,
-                        sandboxDurationMs: cached?.sandboxDurationMs,
-                        sandboxParentDurationMs:
-                          tc.sandbox_parent_duration_ms ??
-                          cached?.sandboxParentDurationMs,
-                        ...(sessionId ? { sessionId } : {}),
-                      }
-                    : {})}
-                />
-              )
-            })}
-        </div>
-      )}
+          )
+        }
 
-      {/* HITL exchanges (ask_user tool calls rendered as question + answer).
-                Only shown when the turn has no assistantOutput yet — once the agent
-                produces output, it already reflects the HITL response. */}
-      {!turn.assistantOutput &&
-        hitlExchanges.map((hitl) => (
-          <div key={hitl.id} className="space-y-2">
-            <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
-              <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
-              <div className="text-sm text-white/80">{hitl.question}</div>
-            </div>
-            {hitl.cancelled ? (
-              <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-yellow-500/20 bg-yellow-500/5">
-                <Clock className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />
-                <div className="text-xs text-yellow-400/70">
-                  No response received
-                </div>
+        const calls = seg.calls
+        if (calls.length === 0) return null
+        const segFailed = calls.filter(
+          (tc) =>
+            (tc.success ?? toolResultsCache?.[tc.id]?.toolSuccess) === false,
+        )
+        const segBreakdown = formatToolBreakdown(
+          calls.map((tc) => tc.function.name),
+        )
+        const detailCalls = summaryFailedOnly ? segFailed : calls
+        return (
+          <div key={`tools-${segIdx}`} className="space-y-1.5">
+            {useSummaryView && (
+              <div
+                onClick={() =>
+                  setToolCallDetailsOverride(
+                    showToolDetails ? 'closed' : 'open',
+                  )
+                }
+                className="flex cursor-pointer items-center gap-2 rounded px-3 py-2 border border-brand-secondary-600/30 bg-brand-main-900/40"
+              >
+                <span className="text-xs text-white/70">
+                  Used {calls.length} tool{calls.length === 1 ? '' : 's'}
+                  {segBreakdown && (
+                    <span className="text-white/45"> ({segBreakdown})</span>
+                  )}
+                  {segFailed.length > 0 && (
+                    <span className="text-red-400">
+                      {' '}
+                      ({segFailed.length} failed)
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="ml-auto text-[11px] text-brand-secondary-300 hover:text-cyan-200 transition-colors"
+                >
+                  {showToolDetails ? 'Hide details' : 'Debug details'}
+                </button>
               </div>
-            ) : hitl.response ? (
-              <div className="flex justify-end">
-                <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                  <MentionText className="text-sm text-white/90 whitespace-pre-wrap">
-                    {hitl.response}
-                  </MentionText>
-                </div>
-              </div>
-            ) : null}
+            )}
+            {showToolDetails && detailCalls.map((tc) => renderToolCallCard(tc))}
           </div>
-        ))}
+        )
+      })}
 
       {/* Assistant message */}
       {turn.assistantOutput && (
