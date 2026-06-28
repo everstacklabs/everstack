@@ -2,6 +2,7 @@ package transport
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -65,6 +66,26 @@ func oidcIssuer() string {
 	return strings.TrimRight(strings.TrimSpace(os.Getenv("EVS_OIDC_ISSUER")), "/")
 }
 
+// secureIssuer reports whether the OIDC issuer is safe to fetch signing keys
+// from. https is always allowed; plaintext http is allowed only for loopback
+// (local dev). A non-loopback http issuer lets a network attacker serve forged
+// JWKS and thus mint id_tokens the relying party would accept, so it is refused.
+func secureIssuer(issuer string) bool {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		host := u.Hostname()
+		return host == "localhost" || host == "127.0.0.1" || host == "::1"
+	default:
+		return false
+	}
+}
+
 func sharedJWKSSource(issuer string) oidc.JWKSSource {
 	jwksOnce.Do(func() { jwksSrc = oidc.NewHTTPJWKSSource(issuer + oidc.PathJWKS) })
 	return jwksSrc
@@ -75,7 +96,7 @@ func sharedJWKSSource(issuer string) oidc.JWKSSource {
 // redirect URI is the current host's /auth/oidc/callback.
 func (h *SelfHostedAuthHandler) rpFor(r *http.Request) (*rphttp.Handler, bool) {
 	issuer := oidcIssuer()
-	if issuer == "" {
+	if issuer == "" || !secureIssuer(issuer) {
 		return nil, false
 	}
 	clientID := contextkeys.GetTenantID(r.Context())
@@ -114,6 +135,10 @@ func (h *SelfHostedAuthHandler) handleOIDCCallback(w http.ResponseWriter, r *htt
 // alongside the legacy cloud-callback/exchange flow for a dual-run rollout.
 func (h *SelfHostedAuthHandler) registerOIDCRelyingParty(router *mux.Router) {
 	if v := os.Getenv("EVS_OIDC_ENABLED"); v != "true" && v != "1" {
+		return
+	}
+	if issuer := oidcIssuer(); issuer != "" && !secureIssuer(issuer) {
+		logger.WithFields("issuer", issuer).Error("auth: EVS_OIDC_ISSUER must be https (http allowed only for loopback); refusing to mount OIDC relying-party routes")
 		return
 	}
 	router.HandleFunc("/auth/oidc/login", h.handleOIDCLogin).Methods("GET")

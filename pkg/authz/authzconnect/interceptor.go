@@ -110,6 +110,15 @@ func (i *Interceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 			userID = i.userID(ctx)
 		}
 		if userID == "" {
+			// Authenticated upstream (the auth interceptors already reject truly
+			// anonymous callers) but no user identity resolved — e.g. an API-key or
+			// M2M caller scoped to a tenant but not a user. A user-scoped rule
+			// cannot be evaluated, so deny when enforcing. In shadow mode we must
+			// never block, only record what enforcement would have done.
+			if i.mode == ModeShadow {
+				i.log.Warnf("authz SHADOW: would deny %s (no user identity in context)", proc)
+				return next(ctx, req)
+			}
 			return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("unauthenticated"))
 		}
 
@@ -148,11 +157,21 @@ func (i *Interceptor) WrapStreamingClient(next connect.StreamingClientFunc) conn
 // resource-scoped rule but no object-from-headers are allowed if authenticated.
 func (i *Interceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
+		proc := conn.Spec().Procedure
+		if _, hasRule := i.rules[proc]; !hasRule {
+			return next(ctx, conn)
+		}
 		userID := ""
 		if i.userID != nil {
 			userID = i.userID(ctx)
 		}
-		if _, hasRule := i.rules[conn.Spec().Procedure]; hasRule && userID == "" {
+		if userID == "" {
+			// Same userless-but-authenticated case as WrapUnary: never block in
+			// shadow mode, deny only when enforcing.
+			if i.mode == ModeShadow {
+				i.log.Warnf("authz SHADOW: would deny stream %s (no user identity in context)", proc)
+				return next(ctx, conn)
+			}
 			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("unauthenticated"))
 		}
 		return next(ctx, conn)

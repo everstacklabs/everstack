@@ -101,6 +101,22 @@ func TestPEPShadowAllows(t *testing.T) {
 	}
 }
 
+func TestPEPShadowAllowsEmptyUser(t *testing.T) {
+	e := newTestEngine(t)
+	// Shadow mode must never block, including a userless-but-authenticated caller
+	// (e.g. an API-key request that carries a tenant but no user id). Enabling
+	// EVS_AUTHZ_ENABLED in shadow must be safe for these requests.
+	i := NewInterceptor(e, datasetRegistry(), Options{
+		UserID: func(context.Context) string { return "" },
+		Mode:   ModeShadow,
+	})
+	err := runUnary(i, context.Background(),
+		fakeReq{msg: &deleteDatasetMsg{ID: "ds1"}, proc: "/everstack.datasets.v1.DatasetsService/DeleteDataset"})
+	if err != nil {
+		t.Fatalf("shadow mode must allow an empty-user call, got %v", err)
+	}
+}
+
 func TestPEPUnmappedProcedure(t *testing.T) {
 	e := newTestEngine(t)
 	// requireRule=false: unmapped procedure passes through.
