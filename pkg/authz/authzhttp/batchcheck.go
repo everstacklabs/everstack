@@ -17,11 +17,14 @@ import (
 type Handler struct {
 	engine *authz.Engine
 	userID func(ctx context.Context) string
+	tenant func(ctx context.Context) string
 }
 
-// New builds the handler. userID extracts the verified caller from context.
-func New(engine *authz.Engine, userID func(ctx context.Context) string) *Handler {
-	return &Handler{engine: engine, userID: userID}
+// New builds the handler. userID extracts the verified caller from context;
+// tenant scopes every check to the caller's tenant (the Postgres tuple store
+// fails closed without it).
+func New(engine *authz.Engine, userID, tenant func(ctx context.Context) string) *Handler {
+	return &Handler{engine: engine, userID: userID, tenant: tenant}
 }
 
 type checkItem struct {
@@ -58,6 +61,11 @@ func (h *Handler) BatchCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context()
+	if h.tenant != nil {
+		ctx = authz.ContextWithTenant(ctx, h.tenant(ctx))
+	}
+
 	granted := make([]string, 0, len(req.Checks))
 	for _, c := range req.Checks {
 		if c.Object == "" {
@@ -67,7 +75,7 @@ func (h *Handler) BatchCheck(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		ok, err := h.engine.CheckPermission(r.Context(), userID, authz.Permission(c.Permission), obj)
+		ok, err := h.engine.CheckPermission(ctx, userID, authz.Permission(c.Permission), obj)
 		if err != nil || !ok {
 			continue
 		}

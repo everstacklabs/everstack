@@ -14,11 +14,16 @@ import (
 func TestBatchCheck(t *testing.T) {
 	store := authz.NewMemStore()
 	eng := authz.NewEngine(store, authz.EverstackSchema().WithResourceTypes("dataset"))
-	_ = store.Write(context.Background(),
+	_ = store.Write(authz.ContextWithTenant(context.Background(), "acme"),
 		authz.OrgMembership("acme", "alice", authz.RoleOwner),
 		authz.OrgMembership("acme", "carol", authz.RoleViewer),
 	)
-	h := New(eng, func(ctx context.Context) string { return ctx.Value("uid").(string) })
+	// tenant func returns "acme" so reads land in the same tenant namespace the
+	// tuples were written under; a different tenant would see nothing.
+	h := New(eng,
+		func(ctx context.Context) string { return ctx.Value("uid").(string) },
+		func(context.Context) string { return "acme" },
+	)
 
 	body := `{"checks":[
 		{"permission":"org:manage_members","object":"organization:acme"},

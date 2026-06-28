@@ -55,6 +55,7 @@ type Interceptor struct {
 	engine      *authz.Engine
 	rules       Registry
 	userID      func(ctx context.Context) string
+	tenant      func(ctx context.Context) string
 	mode        Mode
 	requireRule bool
 	log         Logger
@@ -65,6 +66,11 @@ type Options struct {
 	// UserID extracts the verified caller id from context (set upstream by the
 	// authentication interceptor). Required.
 	UserID func(ctx context.Context) string
+	// Tenant extracts the verified tenant id from context. Used to scope every
+	// engine check to the caller's tenant so the authorization graph cannot leak
+	// across tenants. Optional but strongly recommended (the Postgres tuple store
+	// fails closed without a tenant).
+	Tenant func(ctx context.Context) string
 	// Mode: enforce or shadow. Defaults to ModeShadow (safe) when zero value is
 	// explicitly chosen via NewInterceptor's mode arg instead.
 	Mode Mode
@@ -86,6 +92,7 @@ func NewInterceptor(engine *authz.Engine, rules Registry, opts Options) *Interce
 		engine:      engine,
 		rules:       rules,
 		userID:      opts.UserID,
+		tenant:      opts.Tenant,
 		mode:        opts.Mode,
 		requireRule: opts.RequireRule,
 		log:         log,
@@ -131,7 +138,11 @@ func (i *Interceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 			return next(ctx, req)
 		}
 
-		allowed, err := i.engine.CheckPermission(ctx, userID, rule.Permission, obj)
+		checkCtx := ctx
+		if i.tenant != nil {
+			checkCtx = authz.ContextWithTenant(ctx, i.tenant(ctx))
+		}
+		allowed, err := i.engine.CheckPermission(checkCtx, userID, rule.Permission, obj)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("authorization check failed: %w", err))
 		}

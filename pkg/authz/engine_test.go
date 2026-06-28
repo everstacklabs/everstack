@@ -59,6 +59,26 @@ func TestCheckEmptyObjectDenies(t *testing.T) {
 	}
 }
 
+func TestTenantIsolation(t *testing.T) {
+	store := NewMemStore()
+	e := NewEngine(store, EverstackSchema())
+	ctxA := ContextWithTenant(context.Background(), "tenantA")
+	ctxB := ContextWithTenant(context.Background(), "tenantB")
+
+	if err := store.Write(ctxA, OrgMembership("acme", "alice", RoleOwner)); err != nil {
+		t.Fatal(err)
+	}
+	// Under tenant A, alice is owner of org:acme.
+	if ok, err := e.Check(ctxA, "alice", "owner", Org("acme")); err != nil || !ok {
+		t.Fatalf("alice should be owner under tenant A (ok=%v err=%v)", ok, err)
+	}
+	// The SAME object id under a different tenant must see none of A's tuples,
+	// even though object ids are not themselves tenant-qualified.
+	if ok, _ := e.Check(ctxB, "alice", "owner", Org("acme")); ok {
+		t.Fatal("tenant B must not see tenant A's tuples")
+	}
+}
+
 func TestOrgRoleHierarchy(t *testing.T) {
 	e := buildWorld(t)
 	org := Org("acme")

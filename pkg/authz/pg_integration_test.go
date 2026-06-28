@@ -34,6 +34,7 @@ func pgConn(t *testing.T) *sqlx.DB {
 
 const relationTuplesDDL = `
 CREATE TABLE IF NOT EXISTS relation_tuples (
+    tenant_id        TEXT NOT NULL DEFAULT '',
     object_type      TEXT NOT NULL,
     object_id        TEXT NOT NULL,
     relation         TEXT NOT NULL,
@@ -41,12 +42,14 @@ CREATE TABLE IF NOT EXISTS relation_tuples (
     subject_id       TEXT NOT NULL,
     subject_relation TEXT NOT NULL DEFAULT '',
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (object_type, object_id, relation, subject_type, subject_id, subject_relation)
+    PRIMARY KEY (tenant_id, object_type, object_id, relation, subject_type, subject_id, subject_relation)
 );`
 
 func TestPGStoreAndEngine(t *testing.T) {
 	db := pgConn(t)
-	ctx := context.Background()
+	// All of this fixture's tuples belong to org "acme"; scope the store ops to
+	// that tenant (the Postgres store fails closed without one).
+	ctx := ContextWithTenant(context.Background(), "acme")
 	if _, err := db.ExecContext(ctx, `SET search_path TO everstack, public`); err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +95,13 @@ func TestPGStoreAndEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("carol", "can_view", Resource("dataset", "ds1"), false)
+
+	// Tenant isolation at the SQL layer: the same object ids under a different
+	// tenant resolve to nothing, so the owner check denies.
+	otherCtx := ContextWithTenant(context.Background(), "other-tenant")
+	if got, err := eng.Check(otherCtx, "alice", "can_manage_billing", Org("acme")); err != nil || got {
+		t.Errorf("another tenant must not see acme's tuples (got=%v err=%v)", got, err)
+	}
 }
 
 // TestPGRowLevelSecurity validates that the RLS arm step (ENABLE + FORCE +

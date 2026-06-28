@@ -24,14 +24,19 @@ func NewPostgresStore(db *sqlx.DB, table string) *PostgresStore {
 	return &PostgresStore{db: db, table: table}
 }
 
-// Write implements TupleStore. Idempotent via ON CONFLICT DO NOTHING.
+// Write implements TupleStore. Idempotent via ON CONFLICT DO NOTHING. Every row
+// is stamped with the ctx tenant; a missing tenant fails closed.
 func (s *PostgresStore) Write(ctx context.Context, tuples ...Tuple) error {
 	if len(tuples) == 0 {
 		return nil
 	}
+	tenant := TenantFromContext(ctx)
+	if tenant == "" {
+		return fmt.Errorf("authz: refusing to write tuples without a tenant in context")
+	}
 	q := fmt.Sprintf(`INSERT INTO %s
-		(object_type, object_id, relation, subject_type, subject_id, subject_relation)
-		VALUES ($1,$2,$3,$4,$5,$6)
+		(tenant_id, object_type, object_id, relation, subject_type, subject_id, subject_relation)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
 		ON CONFLICT DO NOTHING`, s.table)
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -40,7 +45,7 @@ func (s *PostgresStore) Write(ctx context.Context, tuples ...Tuple) error {
 	defer func() { _ = tx.Rollback() }()
 	for _, t := range tuples {
 		if _, err := tx.ExecContext(ctx, q,
-			t.Object.Type, t.Object.ID, t.Relation,
+			tenant, t.Object.Type, t.Object.ID, t.Relation,
 			t.Subject.Object.Type, t.Subject.Object.ID, t.Subject.Relation,
 		); err != nil {
 			return fmt.Errorf("authz: write tuple %s: %w", t, err)
@@ -54,9 +59,13 @@ func (s *PostgresStore) Delete(ctx context.Context, tuples ...Tuple) error {
 	if len(tuples) == 0 {
 		return nil
 	}
+	tenant := TenantFromContext(ctx)
+	if tenant == "" {
+		return fmt.Errorf("authz: refusing to delete tuples without a tenant in context")
+	}
 	q := fmt.Sprintf(`DELETE FROM %s WHERE
-		object_type=$1 AND object_id=$2 AND relation=$3 AND
-		subject_type=$4 AND subject_id=$5 AND subject_relation=$6`, s.table)
+		tenant_id=$1 AND object_type=$2 AND object_id=$3 AND relation=$4 AND
+		subject_type=$5 AND subject_id=$6 AND subject_relation=$7`, s.table)
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
@@ -64,7 +73,7 @@ func (s *PostgresStore) Delete(ctx context.Context, tuples ...Tuple) error {
 	defer func() { _ = tx.Rollback() }()
 	for _, t := range tuples {
 		if _, err := tx.ExecContext(ctx, q,
-			t.Object.Type, t.Object.ID, t.Relation,
+			tenant, t.Object.Type, t.Object.ID, t.Relation,
 			t.Subject.Object.Type, t.Subject.Object.ID, t.Subject.Relation,
 		); err != nil {
 			return fmt.Errorf("authz: delete tuple %s: %w", t, err)
@@ -73,11 +82,16 @@ func (s *PostgresStore) Delete(ctx context.Context, tuples ...Tuple) error {
 	return tx.Commit()
 }
 
-// ListSubjects implements TupleStore.
+// ListSubjects implements TupleStore. Scoped to the ctx tenant; fails closed
+// without one so a check can never read across tenants.
 func (s *PostgresStore) ListSubjects(ctx context.Context, object Object, relation string) ([]Subject, error) {
+	tenant := TenantFromContext(ctx)
+	if tenant == "" {
+		return nil, fmt.Errorf("authz: refusing to read tuples without a tenant in context")
+	}
 	q := fmt.Sprintf(`SELECT subject_type, subject_id, subject_relation
-		FROM %s WHERE object_type=$1 AND object_id=$2 AND relation=$3`, s.table)
-	rows, err := s.db.QueryxContext(ctx, q, object.Type, object.ID, relation)
+		FROM %s WHERE tenant_id=$1 AND object_type=$2 AND object_id=$3 AND relation=$4`, s.table)
+	rows, err := s.db.QueryxContext(ctx, q, tenant, object.Type, object.ID, relation)
 	if err != nil {
 		return nil, err
 	}

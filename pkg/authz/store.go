@@ -18,10 +18,11 @@ type TupleStore interface {
 }
 
 // MemStore is an in-memory TupleStore for tests, single-tenant defaults, and as
-// a cache backing. Safe for concurrent use.
+// a cache backing. Safe for concurrent use. Entries are namespaced by the tenant
+// in ctx (ContextWithTenant), so reads under one tenant never see another's.
 type MemStore struct {
 	mu sync.RWMutex
-	// key: object#relation -> set of subject strings -> Subject
+	// key: tenant\x00object#relation -> set of subject strings -> Subject
 	m map[string]map[string]Subject
 }
 
@@ -30,14 +31,17 @@ func NewMemStore() *MemStore {
 	return &MemStore{m: make(map[string]map[string]Subject)}
 }
 
-func memKey(obj Object, rel string) string { return obj.String() + "#" + rel }
+func memKey(tenant string, obj Object, rel string) string {
+	return tenant + "\x00" + obj.String() + "#" + rel
+}
 
 // Write implements TupleStore.
-func (s *MemStore) Write(_ context.Context, tuples ...Tuple) error {
+func (s *MemStore) Write(ctx context.Context, tuples ...Tuple) error {
+	tenant := TenantFromContext(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, t := range tuples {
-		k := memKey(t.Object, t.Relation)
+		k := memKey(tenant, t.Object, t.Relation)
 		if s.m[k] == nil {
 			s.m[k] = make(map[string]Subject)
 		}
@@ -47,11 +51,12 @@ func (s *MemStore) Write(_ context.Context, tuples ...Tuple) error {
 }
 
 // Delete implements TupleStore.
-func (s *MemStore) Delete(_ context.Context, tuples ...Tuple) error {
+func (s *MemStore) Delete(ctx context.Context, tuples ...Tuple) error {
+	tenant := TenantFromContext(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, t := range tuples {
-		k := memKey(t.Object, t.Relation)
+		k := memKey(tenant, t.Object, t.Relation)
 		if s.m[k] != nil {
 			delete(s.m[k], t.Subject.String())
 			if len(s.m[k]) == 0 {
@@ -63,10 +68,11 @@ func (s *MemStore) Delete(_ context.Context, tuples ...Tuple) error {
 }
 
 // ListSubjects implements TupleStore.
-func (s *MemStore) ListSubjects(_ context.Context, object Object, relation string) ([]Subject, error) {
+func (s *MemStore) ListSubjects(ctx context.Context, object Object, relation string) ([]Subject, error) {
+	tenant := TenantFromContext(ctx)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	set := s.m[memKey(object, relation)]
+	set := s.m[memKey(tenant, object, relation)]
 	out := make([]Subject, 0, len(set))
 	for _, subj := range set {
 		out = append(out, subj)
