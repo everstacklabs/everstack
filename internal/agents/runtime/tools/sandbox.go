@@ -105,6 +105,47 @@ func (sctx *SandboxSessionContext) CloneForPersistentChild(childAgentID string) 
 	return cloned
 }
 
+// deadGuestSignatures are substrings that mean "the sandbox VM is gone /
+// the guest agent is unreachable" — the recoverable condition every
+// sandbox tool should respond to by reviving the sandbox and retrying,
+// rather than surfacing a raw failure. Mirrors the backend's
+// isDeadGuestSnapshotError (manager_executor.go) so the tool layer reacts
+// to the same signal the lifecycle layer does. The typed
+// sandbox.ErrSandboxNotRunning is handled separately by callers via
+// errors.Is; this covers the wrapped/stringified cases (e.g. the browser
+// sidecar probe failing because vsock is gone).
+var deadGuestSignatures = []string{
+	"vsock.sock",
+	"no such file",
+	"failed to connect to guest agent",
+	"connection refused",
+	"use of closed network connection",
+	"sidecar not ready",
+	"not running",
+	"VM not found",
+}
+
+// isDeadGuestToolError reports whether err indicates the sandbox VM died
+// or its guest agent is unreachable — the recoverable condition. True for
+// the typed ErrSandboxNotRunning and for any error whose message carries a
+// dead-guest signature. Shared by all sandbox tools so browser, exec,
+// file, port, and LSP handlers react to a dead sandbox uniformly.
+func isDeadGuestToolError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, sandbox.ErrSandboxNotRunning) {
+		return true
+	}
+	msg := err.Error()
+	for _, sig := range deadGuestSignatures {
+		if strings.Contains(msg, sig) {
+			return true
+		}
+	}
+	return false
+}
+
 // recoverSandbox attempts to recover a sandbox that has died.
 // For persistent troopers, it revives the sandbox from its snapshot to
 // preserve /trooper state. For ephemeral sandboxes, it creates a fresh
@@ -151,6 +192,47 @@ func recoverSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.
 		})
 	}
 	return inst, nil
+}
+
+// ExecWithRecovery runs Manager.Exec and, if it fails because the sandbox
+// VM died (dead-guest signature), revives the sandbox once and retries.
+// Tool handlers should prefer this over calling Manager.Exec directly so a
+// sandbox that died mid-session auto-recovers instead of failing raw —
+// the same behaviour exec/file/port handlers already had inline, now
+// shared so every tool reacts to a dead guest uniformly.
+func (c *SandboxSessionContext) ExecWithRecovery(ctx context.Context, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
+	res, err := c.Manager.Exec(ctx, c.SessionID, req)
+	if err == nil || !isDeadGuestToolError(err) {
+		return res, err
+	}
+	if _, recErr := recoverSandbox(ctx, c); recErr != nil {
+		return nil, fmt.Errorf("%w (sandbox recovery also failed: %v)", err, recErr)
+	}
+	return c.Manager.Exec(ctx, c.SessionID, req)
+}
+
+// ReadFileWithRecovery is ReadFile with the same dead-guest revive-and-retry.
+func (c *SandboxSessionContext) ReadFileWithRecovery(ctx context.Context, path string) ([]byte, error) {
+	data, err := c.Manager.ReadFile(ctx, c.SessionID, path)
+	if err == nil || !isDeadGuestToolError(err) {
+		return data, err
+	}
+	if _, recErr := recoverSandbox(ctx, c); recErr != nil {
+		return nil, fmt.Errorf("%w (sandbox recovery also failed: %v)", err, recErr)
+	}
+	return c.Manager.ReadFile(ctx, c.SessionID, path)
+}
+
+// WriteFileWithRecovery is WriteFile with the same dead-guest revive-and-retry.
+func (c *SandboxSessionContext) WriteFileWithRecovery(ctx context.Context, path string, content []byte) error {
+	err := c.Manager.WriteFile(ctx, c.SessionID, path, content)
+	if err == nil || !isDeadGuestToolError(err) {
+		return err
+	}
+	if _, recErr := recoverSandbox(ctx, c); recErr != nil {
+		return fmt.Errorf("%w (sandbox recovery also failed: %v)", err, recErr)
+	}
+	return c.Manager.WriteFile(ctx, c.SessionID, path, content)
 }
 
 // AddPortURL records a sandbox port exposure URL.

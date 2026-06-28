@@ -10,8 +10,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/gorilla/mux"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/gorilla/mux"
 )
 
 // shellMessage is the JSON envelope for WebSocket messages from the client.
@@ -97,7 +97,7 @@ func (s *Server) HandleSandboxShell(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.openShellWebSocket(w, r, sessionID)
+	s.openShellWebSocket(w, r, sessionID, inst.ID)
 }
 
 // shellSessionFromRequest reads the optional persistent shell session
@@ -151,12 +151,15 @@ func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	s.openShellWebSocket(w, r, sessionID)
+	s.openShellWebSocket(w, r, sessionID, inst.ID)
 }
 
 // openShellWebSocket upgrades the connection to a WebSocket and bridges it to
-// an interactive shell in the sandbox identified by sessionID.
-func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sessionID string) {
+// an interactive shell in the sandbox identified by sessionID. sandboxID is
+// the resolved lifecycle-row id, used to classify a "VM gone" condition as
+// recoverable (auto-restoring) vs terminal so the client knows whether to
+// keep reconnecting.
+func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sessionID, sandboxID string) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true, // Allow any origin for development
 	})
@@ -198,17 +201,20 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 			conn.Close(websocket.StatusGoingAway, "shell session is gone")
 			return
 		}
-		// The whole sandbox is gone (VM dead on every fcagent), not
-		// just one tmux session. Tell the client explicitly so it can
-		// stop its reconnect loop and render a terminal "reprovision"
-		// state. Without this the client saw a generic 1011 close and
-		// retried a dead sandbox forever.
+		// The VM behind this sandbox is gone (dead on every fcagent).
+		// Whether the client should give up or keep reconnecting depends
+		// on the lifecycle row: a row that still wants the sandbox running
+		// is being auto-restored (HealthSweeper marks it error →
+		// RecoveryChecker revives it), so we send a non-terminal
+		// "sandbox_recovering" and the client keeps retrying until the new
+		// VM answers. Only a terminal row gets "sandbox_gone" (stop the
+		// reconnect loop, render a reprovision state). Without this split
+		// the client either retried a truly-dead sandbox forever or — once
+		// auto-recovery existed — gave up moments before the VM came back.
 		if isSandboxGoneError(err) {
-			_ = writeShellEvent(ctx, conn, shellServerEvent{
-				Type:    "sandbox_gone",
-				Message: "this sandbox is no longer running; reprovision to continue",
-			})
-			conn.Close(websocket.StatusGoingAway, "sandbox_gone")
+			ev := s.shellGoneEvent(ctx, sandboxID)
+			_ = writeShellEvent(ctx, conn, shellServerEvent{Type: ev.Type, Message: ev.Message})
+			conn.Close(ev.CloseCode, ev.Type)
 			return
 		}
 		conn.Close(websocket.StatusInternalError, "failed to open shell: "+err.Error())
@@ -278,11 +284,27 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
-			// If the shell exited (context cancelled by goroutine above),
-			// send a clean close frame so the client knows the session ended.
+			// The WebSocket read ended. When it's because the shell read
+			// side closed (shellDone), distinguish a clean shell exit (user
+			// typed `exit`; the VM is still alive) from a VM death (the
+			// vsock transport vanished): a dead VM must surface as
+			// recovering/gone so the client keeps reconnecting through an
+			// auto-recovery instead of seeing a misleading "shell exited"
+			// and stopping. ctx is already cancelled here, so probe + write
+			// on a fresh context.
 			select {
 			case <-shellDone:
-				conn.Close(websocket.StatusNormalClosure, "shell exited")
+				probeCtx, probeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_, statusErr := s.sandboxMgr.BackendStatus(probeCtx, sandboxID)
+				if isSandboxGoneError(statusErr) {
+					ev := s.shellGoneEvent(probeCtx, sandboxID)
+					_ = writeShellEvent(probeCtx, conn, shellServerEvent{Type: ev.Type, Message: ev.Message})
+					probeCancel()
+					conn.Close(ev.CloseCode, ev.Type)
+				} else {
+					probeCancel()
+					conn.Close(websocket.StatusNormalClosure, "shell exited")
+				}
 			default:
 			}
 			return
@@ -309,6 +331,35 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 		case "ping":
 			_ = writeShellEvent(ctx, conn, shellServerEvent{Type: "pong"})
 		}
+	}
+}
+
+// shellGoneResolution describes how the shell socket should tell the
+// client about a "VM gone" condition.
+type shellGoneResolution struct {
+	Type      string               // control event type, also the close reason
+	Message   string               // human-readable message for the client banner
+	CloseCode websocket.StatusCode // WebSocket close code
+}
+
+// shellGoneEvent classifies a gone VM as recoverable (auto-restoring) or
+// terminal and returns the event/close the shell socket should emit. A
+// recoverable sandbox (lifecycle row still desires running, not
+// terminating/terminated) yields a non-terminal "sandbox_recovering" so
+// the client keeps reconnecting until the revived VM answers; a terminal
+// one yields "sandbox_gone" so the client stops its reconnect loop.
+func (s *Server) shellGoneEvent(ctx context.Context, sandboxID string) shellGoneResolution {
+	if s.sandboxMgr != nil && s.sandboxMgr.IsSandboxRecoverable(ctx, sandboxID) {
+		return shellGoneResolution{
+			Type:      "sandbox_recovering",
+			Message:   "this sandbox restarted and is being restored; reconnecting…",
+			CloseCode: websocket.StatusServiceRestart,
+		}
+	}
+	return shellGoneResolution{
+		Type:      "sandbox_gone",
+		Message:   "this sandbox is no longer running; reprovision to continue",
+		CloseCode: websocket.StatusGoingAway,
 	}
 }
 
