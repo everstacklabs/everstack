@@ -44,6 +44,21 @@ func mustCheck(t *testing.T, e *Engine, user, rel string, obj Object) bool {
 	return ok
 }
 
+func TestCheckEmptyObjectDenies(t *testing.T) {
+	e := buildWorld(t)
+	// A check against an empty/unscoped object must fail closed even for a real
+	// user and a real relation, regardless of any "*" public tuples.
+	if mustCheck(t, e, "alice", "owner", Object{Type: "organization", ID: ""}) {
+		t.Error("empty object id must not authorize")
+	}
+	if mustCheck(t, e, "alice", "owner", Object{Type: "", ID: "acme"}) {
+		t.Error("empty object type must not authorize")
+	}
+	if mustCheck(t, e, "", "owner", Org("acme")) {
+		t.Error("empty user must not authorize")
+	}
+}
+
 func TestOrgRoleHierarchy(t *testing.T) {
 	e := buildWorld(t)
 	org := Org("acme")

@@ -39,6 +39,13 @@ func (e *Engine) Check(ctx context.Context, userID, relation string, object Obje
 	if userID == "" {
 		return false, nil
 	}
+	if object.Type == "" || object.ID == "" {
+		// An empty/unscoped object must never authorize. Object resolvers already
+		// drop empty-id requests, but fail closed here too: without this a check
+		// against an empty object id would match any "*" (public) subject tuple
+		// that happened to be written for the empty object.
+		return false, nil
+	}
 	return e.check(ctx, userID, relation, object, make(map[string]bool), 0)
 }
 
