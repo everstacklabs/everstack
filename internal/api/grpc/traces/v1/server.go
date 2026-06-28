@@ -201,12 +201,13 @@ func (s *Server) ListTraces(
 			logger.WithFields("result_type", response.Data).Error("invalid data type in query response")
 		} else {
 			logger.WithFields("trace_count", len(traces)).Debug("sending initial traces batch to client")
+			ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
 			for _, trace := range traces {
 				if trace.TraceID == "" {
 					continue
 				}
 				pbTrace := toProtoTrace(&trace)
-				resolveCustomColumns(ccDefs, pbTrace)
+				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
 				if err := stream.Send(pbTrace); err != nil {
 					logger.WithError(err).Error("failed to send trace to client")
 					return err
@@ -284,6 +285,8 @@ func (s *Server) ListTraces(
 				continue
 			}
 
+			ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
+
 			for _, trace := range traces {
 				if trace.TraceID == "" {
 					continue
@@ -295,7 +298,7 @@ func (s *Server) ListTraces(
 				}
 
 				pbTrace := toProtoTrace(&trace)
-				resolveCustomColumns(ccDefs, pbTrace)
+				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
 				if err := stream.Send(pbTrace); err != nil {
 					return err
 				}
@@ -2472,7 +2475,7 @@ func toProtoScore(score *scores.Score) *tracespb.Score {
 // trace metadata; attribute- and score-source columns are defined but resolved
 // in a later pass (the list query does not carry arbitrary span attributes or
 // scores), so they are skipped here rather than guessed.
-func resolveCustomColumns(defs []customcolumns.StoredColumn, pbTrace *tracespb.Trace) {
+func resolveCustomColumns(defs []customcolumns.StoredColumn, pbTrace *tracespb.Trace, scores map[string]float64) {
 	if len(defs) == 0 || pbTrace == nil {
 		return
 	}
@@ -2484,10 +2487,18 @@ func resolveCustomColumns(defs []customcolumns.StoredColumn, pbTrace *tracespb.T
 		}
 	}
 	for _, d := range defs {
-		if d.Source != customcolumns.SourceMetadata {
+		var val customcolumns.Value
+		switch d.Source {
+		case customcolumns.SourceMetadata:
+			val = d.Definition().Resolve(nil, meta, nil)
+		case customcolumns.SourceScore:
+			if scores == nil {
+				continue
+			}
+			val = d.Definition().Resolve(nil, nil, scores)
+		default:
 			continue // attribute-sourced columns are resolved by the list query
 		}
-		val := d.Definition().Resolve(nil, meta, nil)
 		if !val.Set {
 			continue
 		}
@@ -2497,6 +2508,61 @@ func resolveCustomColumns(defs []customcolumns.StoredColumn, pbTrace *tracespb.T
 		}
 		pbTrace.CustomColumns[d.Key] = customColumnValueString(val, d.ValueType)
 	}
+}
+
+// hasScoreSourceDefs reports whether any definition is score-sourced.
+func hasScoreSourceDefs(defs []customcolumns.StoredColumn) bool {
+	for _, d := range defs {
+		if d.Source == customcolumns.SourceScore {
+			return true
+		}
+	}
+	return false
+}
+
+// scoresByTraceForPage batch-fetches scores for a page of traces (one query)
+// and returns, per trace id, the latest numeric value per score name, ready for
+// score-sourced custom column resolution. Returns nil when no score columns are
+// configured or the recorder is absent.
+func (s *Server) scoresByTraceForPage(ctx context.Context, traces []query.TraceReadModel, defs []customcolumns.StoredColumn) map[string]map[string]float64 {
+	if s.scoreRecorder == nil || !hasScoreSourceDefs(defs) || len(traces) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(traces))
+	for _, t := range traces {
+		if t.TraceID != "" {
+			ids = append(ids, t.TraceID)
+		}
+	}
+	raw, err := s.scoreRecorder.GetScoresByTraces(ctx, ids)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("failed to batch-fetch scores for custom columns")
+		return nil
+	}
+	out := make(map[string]map[string]float64, len(raw))
+	for traceID, scoreList := range raw {
+		m := map[string]float64{}
+		// scoreList is ordered Timestamp DESC, so the first per name is latest.
+		for _, sc := range scoreList {
+			if sc.Name == "" {
+				continue
+			}
+			if _, seen := m[sc.Name]; seen {
+				continue
+			}
+			if sc.NumericValue != nil {
+				m[sc.Name] = *sc.NumericValue
+			} else if sc.BooleanValue != nil {
+				if *sc.BooleanValue {
+					m[sc.Name] = 1
+				} else {
+					m[sc.Name] = 0
+				}
+			}
+		}
+		out[traceID] = m
+	}
+	return out
 }
 
 // customAttrColumnsFromDefs selects the attribute-sourced columns and maps them

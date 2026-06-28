@@ -19,6 +19,7 @@ const VALUE_TYPES = ['string', 'number', 'bool', 'date'] as const
 const SOURCES = [
     { value: 'metadata_path', label: 'Metadata field', refLabel: 'Metadata field', refHint: 'customer_tier' },
     { value: 'attribute_path', label: 'Span attribute', refLabel: 'Attribute key', refHint: 'gen_ai.request.model' },
+    { value: 'score_name', label: 'Score', refLabel: 'Score name', refHint: 'helpfulness' },
 ] as const
 
 const KEY_PATTERN = /^[a-zA-Z0-9_]{1,64}$/

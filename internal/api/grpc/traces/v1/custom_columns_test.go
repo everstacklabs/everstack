@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/customcolumns"
+	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 )
 
 func TestCustomAttrColumnsFromDefs(t *testing.T) {
@@ -23,6 +24,42 @@ func TestCustomAttrColumnsFromDefs(t *testing.T) {
 	}
 	if got[1].Key != "region" || got[1].Ref != "app.region" {
 		t.Fatalf("second column = %+v, want region -> app.region", got[1])
+	}
+}
+
+func TestHasScoreSourceDefs(t *testing.T) {
+	if hasScoreSourceDefs([]customcolumns.StoredColumn{{Source: customcolumns.SourceMetadata}, {Source: customcolumns.SourceAttribute}}) {
+		t.Fatal("no score source present, want false")
+	}
+	if !hasScoreSourceDefs([]customcolumns.StoredColumn{{Source: customcolumns.SourceMetadata}, {Source: customcolumns.SourceScore}}) {
+		t.Fatal("score source present, want true")
+	}
+}
+
+func TestResolveCustomColumns_Score(t *testing.T) {
+	defs := []customcolumns.StoredColumn{
+		{Key: "quality", Label: "Quality", ValueType: customcolumns.TypeNumber, Source: customcolumns.SourceScore, SourceRef: "quality"},
+		{Key: "tier", Label: "Tier", ValueType: customcolumns.TypeString, Source: customcolumns.SourceMetadata, SourceRef: "tier"},
+	}
+	pb := &tracespb.Trace{Metadata: map[string]string{"tier": "gold"}}
+	resolveCustomColumns(defs, pb, map[string]float64{"quality": 0.85})
+
+	if pb.CustomColumns["quality"] != "0.85" {
+		t.Fatalf("quality score column = %q, want 0.85", pb.CustomColumns["quality"])
+	}
+	if pb.CustomColumns["tier"] != "gold" {
+		t.Fatalf("tier metadata column = %q, want gold", pb.CustomColumns["tier"])
+	}
+}
+
+func TestResolveCustomColumns_ScoreNilSkips(t *testing.T) {
+	defs := []customcolumns.StoredColumn{
+		{Key: "quality", ValueType: customcolumns.TypeNumber, Source: customcolumns.SourceScore, SourceRef: "quality"},
+	}
+	pb := &tracespb.Trace{}
+	resolveCustomColumns(defs, pb, nil) // no scores fetched
+	if _, ok := pb.CustomColumns["quality"]; ok {
+		t.Fatal("score column should be absent when no scores were provided")
 	}
 }
 
