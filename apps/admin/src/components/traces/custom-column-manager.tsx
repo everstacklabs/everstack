@@ -16,6 +16,11 @@ export const CUSTOM_COLUMNS_QUERY_KEY = ['trace-custom-columns'] as const
 
 const VALUE_TYPES = ['string', 'number', 'bool', 'date'] as const
 
+const SOURCES = [
+    { value: 'metadata_path', label: 'Metadata field', refLabel: 'Metadata field', refHint: 'customer_tier' },
+    { value: 'attribute_path', label: 'Span attribute', refLabel: 'Attribute key', refHint: 'gen_ai.request.model' },
+] as const
+
 const KEY_PATTERN = /^[a-zA-Z0-9_]{1,64}$/
 
 // CustomColumnManager lets a tenant define which trace dimensions show as
@@ -27,7 +32,10 @@ export function CustomColumnManager({ columns }: { columns: CustomColumnDef[] })
     const [key, setKey] = useState('')
     const [label, setLabel] = useState('')
     const [valueType, setValueType] = useState<string>('string')
+    const [source, setSource] = useState<string>('metadata_path')
     const [sourceRef, setSourceRef] = useState('')
+
+    const sourceMeta = SOURCES.find((s) => s.value === source) ?? SOURCES[0]
 
     const invalidate = () =>
         queryClient.invalidateQueries({ queryKey: CUSTOM_COLUMNS_QUERY_KEY })
@@ -40,6 +48,7 @@ export function CustomColumnManager({ columns }: { columns: CustomColumnDef[] })
             setLabel('')
             setSourceRef('')
             setValueType('string')
+            setSource('metadata_path')
         },
         onError: (e: unknown) =>
             toast.error(e instanceof Error ? e.message : 'Failed to add column'),
@@ -61,7 +70,7 @@ export function CustomColumnManager({ columns }: { columns: CustomColumnDef[] })
             key,
             label: label.trim(),
             valueType,
-            source: 'metadata_path',
+            source,
             sourceRef: sourceRef.trim(),
             position: columns.length,
         })
@@ -151,13 +160,18 @@ export function CustomColumnManager({ columns }: { columns: CustomColumnDef[] })
                         </div>
                         <div className='grid grid-cols-2 gap-3'>
                             <div className='flex flex-col gap-1'>
-                                <Label className='text-xs'>Metadata field</Label>
-                                <Input
-                                    value={sourceRef}
-                                    onChange={(e) => setSourceRef(e.target.value)}
-                                    placeholder='customer_tier'
-                                    className='h-8 text-xs'
-                                />
+                                <Label className='text-xs'>Source</Label>
+                                <select
+                                    value={source}
+                                    onChange={(e) => setSource(e.target.value)}
+                                    className='h-8 rounded-md border border-brand-main-600 bg-brand-main-800 px-2 text-xs text-white/90'
+                                >
+                                    {SOURCES.map((s) => (
+                                        <option key={s.value} value={s.value}>
+                                            {s.label}
+                                        </option>
+                                    ))}
+                                </select>
                             </div>
                             <div className='flex flex-col gap-1'>
                                 <Label className='text-xs'>Type</Label>
@@ -173,6 +187,15 @@ export function CustomColumnManager({ columns }: { columns: CustomColumnDef[] })
                                     ))}
                                 </select>
                             </div>
+                        </div>
+                        <div className='flex flex-col gap-1'>
+                            <Label className='text-xs'>{sourceMeta.refLabel}</Label>
+                            <Input
+                                value={sourceRef}
+                                onChange={(e) => setSourceRef(e.target.value)}
+                                placeholder={sourceMeta.refHint}
+                                className='h-8 text-xs'
+                            />
                         </div>
                         <Button
                             size='sm'

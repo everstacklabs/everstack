@@ -136,6 +136,10 @@ func (s *Server) ListTraces(
 		}
 	}
 
+	// Attribute-sourced custom columns are resolved inside the list query;
+	// metadata-sourced ones are resolved in Go from the returned metadata.
+	ccAttrCols := customAttrColumnsFromDefs(ccDefs)
+
 	// Send initial batch
 	correlationID := req.Msg.GetCorrelationId()
 	listQuery := traceshandler.NewListTracesQuery(
@@ -151,6 +155,7 @@ func (s *Server) ListTraces(
 	)
 	listQuery.Limit = limit
 	listQuery.Offset = offset
+	listQuery.CustomAttrColumns = ccAttrCols
 
 	// Apply multi-dimension filters (P0.3)
 	if req.Msg.UserId != nil {
@@ -262,6 +267,7 @@ func (s *Server) ListTraces(
 				"",
 			)
 			tailQuery.Limit = 100
+			tailQuery.CustomAttrColumns = ccAttrCols
 
 			result, err := sys.QueryBus.Execute(ctx, tailQuery)
 			if err != nil {
@@ -487,6 +493,9 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		TokenBreakdown:  buildListTokenBreakdown(trace),
 		Metadata:        parseMetadataJSON(trace.Metadata),
 		TraceKinds:      trace.TraceKinds,
+		// Attribute-sourced custom columns resolved by the list query.
+		// Metadata-sourced ones are merged in by resolveCustomColumns.
+		CustomColumns: trace.CustomAttrValues,
 	}
 }
 
@@ -2474,20 +2483,36 @@ func resolveCustomColumns(defs []customcolumns.StoredColumn, pbTrace *tracespb.T
 			meta[k] = v
 		}
 	}
-	out := make(map[string]string)
 	for _, d := range defs {
 		if d.Source != customcolumns.SourceMetadata {
-			continue
+			continue // attribute-sourced columns are resolved by the list query
 		}
 		val := d.Definition().Resolve(nil, meta, nil)
 		if !val.Set {
 			continue
 		}
-		out[d.Key] = customColumnValueString(val, d.ValueType)
+		// Merge into the attribute-sourced values already set by toProtoTrace.
+		if pbTrace.CustomColumns == nil {
+			pbTrace.CustomColumns = map[string]string{}
+		}
+		pbTrace.CustomColumns[d.Key] = customColumnValueString(val, d.ValueType)
 	}
-	if len(out) > 0 {
-		pbTrace.CustomColumns = out
+}
+
+// customAttrColumnsFromDefs selects the attribute-sourced columns and maps them
+// to the query's CustomAttrColumn shape so the list query can project them.
+func customAttrColumnsFromDefs(defs []customcolumns.StoredColumn) []traceshandler.CustomAttrColumn {
+	var cols []traceshandler.CustomAttrColumn
+	for _, d := range defs {
+		if d.Source != customcolumns.SourceAttribute || d.SourceRef == "" {
+			continue
+		}
+		if customcolumns.ValidateKey(d.Key) != nil {
+			continue // defensive: never inline an unvalidated key
+		}
+		cols = append(cols, traceshandler.CustomAttrColumn{Key: d.Key, Ref: d.SourceRef})
 	}
+	return cols
 }
 
 // customColumnValueString renders a resolved typed value as the string the

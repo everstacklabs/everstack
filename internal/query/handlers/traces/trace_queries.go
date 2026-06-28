@@ -59,6 +59,18 @@ type ListTracesQuery struct {
 	MaxCost         *float64 `json:"max_cost,omitempty"`
 	MinDurationNs   *int64   `json:"min_duration_ns,omitempty"`
 	MaxDurationNs   *int64   `json:"max_duration_ns,omitempty"`
+
+	// CustomAttrColumns are user-defined columns sourced from a span attribute.
+	// The handler projects each as max(SpanAttributes[?]) so the value surfaces
+	// from whichever span carries it. Key is a validated identifier (safe to
+	// inline as a map key); Ref is bound as a parameter.
+	CustomAttrColumns []CustomAttrColumn `json:"custom_attr_columns,omitempty"`
+}
+
+// CustomAttrColumn is one user-defined attribute-sourced column.
+type CustomAttrColumn struct {
+	Key string // validated ^[a-zA-Z0-9_]+$, safe to inline as a map key
+	Ref string // span attribute name, bound as a query parameter
 }
 
 func NewListTracesQuery(tenantID string, startTime, endTime time.Time, model, provider, statusCode, correlationID, userID, traceID string) *ListTracesQuery {

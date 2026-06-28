@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -304,6 +305,22 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		havingClause = "HAVING " + joinConditions(havingConditions)
 	}
 
+	// User-defined attribute columns: project each as a map entry so its value
+	// surfaces from whichever span carries it. Keys are validated identifiers
+	// (safe to inline as map keys); refs are bound as parameters, so there is no
+	// injection surface. These params sit in the SELECT, ahead of the WHERE
+	// params, so they are prepended to args below.
+	customAttrProjection := ""
+	var customAttrSelectArgs []interface{}
+	if len(listQuery.CustomAttrColumns) > 0 {
+		pairs := make([]string, 0, len(listQuery.CustomAttrColumns))
+		for _, c := range listQuery.CustomAttrColumns {
+			pairs = append(pairs, fmt.Sprintf("'%s', max(SpanAttributes[?])", c.Key))
+			customAttrSelectArgs = append(customAttrSelectArgs, c.Ref)
+		}
+		customAttrProjection = ", map(" + strings.Join(pairs, ", ") + ") as custom_attr_columns"
+	}
+
 	// Build final query from otel_traces directly with aggregation (includes rich trace fields)
 	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
 	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
@@ -342,7 +359,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 				if(max(SpanName LIKE 'sandbox.%%'), 'sandbox', ''),
 				if(max(SpanName LIKE 'browser.%%'), 'browser', ''),
 				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')
-			]) as trace_kinds
+			]) as trace_kinds%s
 		FROM otel_traces
 		WHERE %s
 		GROUP BY TraceId
@@ -358,7 +375,14 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		sessionSQL(),
 		costSQL(),
 		inputTokensSQL(), outputTokensSQL(), totalTokensSQL(),
+		customAttrProjection,
 		joinConditions(whereConditions), havingClause)
+
+	// SELECT-clause params (custom attribute refs) precede the WHERE params in
+	// the SQL, so they go to the front of the arg list.
+	if len(customAttrSelectArgs) > 0 {
+		args = append(append([]interface{}{}, customAttrSelectArgs...), args...)
+	}
 
 	// Append HAVING args before LIMIT/OFFSET
 	args = append(args, havingArgs...)
@@ -393,7 +417,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		}
 
 		var trace query.TraceReadModel
-		if err := rows.Scan(
+		scanTargets := []interface{}{
 			&trace.TraceID,
 			&trace.StartTime,
 			&trace.EndTime,
@@ -422,7 +446,14 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.ReasoningTokens,
 			&trace.Metadata,
 			&trace.TraceKinds,
-		); err != nil {
+		}
+		// The custom_attr_columns map column is present only when the query
+		// projected it; scan it into the read model when so.
+		if len(listQuery.CustomAttrColumns) > 0 {
+			trace.CustomAttrValues = map[string]string{}
+			scanTargets = append(scanTargets, &trace.CustomAttrValues)
+		}
+		if err := rows.Scan(scanTargets...); err != nil {
 			// Check if error is due to context cancellation
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				logger.WithFields("query_type", listQuery.QueryType()).Debug("query canceled by client during scan (expected)")

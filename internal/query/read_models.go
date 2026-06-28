@@ -243,6 +243,10 @@ type TraceReadModel struct {
 	ReasoningTokens int64    `json:"reasoning_tokens" db:"ReasoningTokens"`
 	Metadata        string   `json:"metadata,omitempty" db:"Metadata"`
 	TraceKinds      []string `json:"trace_kinds,omitempty" db:"TraceKinds"` // agent/workflow/sandbox/... derived from spans
+	// CustomAttrValues holds resolved attribute-sourced custom column values,
+	// keyed by column key. Only populated when the list query was given
+	// CustomAttrColumns. Metadata-sourced columns are resolved separately.
+	CustomAttrValues map[string]string `json:"custom_attr_values,omitempty"`
 }
 
 // SpanEvent represents an event that occurred during a span's lifetime
