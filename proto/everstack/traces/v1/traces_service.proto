@@ -177,7 +177,67 @@ service TracesService {
       body: "*"
     };
   }
+
+  // Custom column RPCs: user-defined trace columns so the table shows the
+  // dimensions a tenant cares about, not only our fixed set.
+
+  // ListCustomColumns returns the tenant's registered custom columns.
+  rpc ListCustomColumns(ListCustomColumnsRequest) returns (ListCustomColumnsResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/custom-columns/list"
+      body: "*"
+    };
+  }
+
+  // UpsertCustomColumn creates or updates a custom column definition.
+  rpc UpsertCustomColumn(UpsertCustomColumnRequest) returns (UpsertCustomColumnResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/custom-columns"
+      body: "*"
+    };
+  }
+
+  // DeleteCustomColumn removes a custom column definition by key.
+  rpc DeleteCustomColumn(DeleteCustomColumnRequest) returns (DeleteCustomColumnResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/custom-columns/delete"
+      body: "*"
+    };
+  }
 }
+
+// CustomColumnDef is a user-defined trace column. value_type is one of
+// string|number|bool|date; source is one of metadata_path|attribute_path|
+// score_name; source_ref is the dotted metadata path, span-attribute key, or
+// score name depending on source.
+message CustomColumnDef {
+  string key = 1;
+  string label = 2;
+  string value_type = 3;
+  string source = 4;
+  string source_ref = 5;
+  int32 position = 6;
+}
+
+message ListCustomColumnsRequest {}
+
+message ListCustomColumnsResponse {
+  repeated CustomColumnDef columns = 1;
+}
+
+message UpsertCustomColumnRequest {
+  CustomColumnDef column = 1;
+}
+
+message UpsertCustomColumnResponse {
+  CustomColumnDef column = 1;
+}
+
+message DeleteCustomColumnRequest {
+  string key = 1;
+}
+
+message DeleteCustomColumnResponse {}
 
 // ListTracesRequest filters traces by various criteria
 message ListTracesRequest {

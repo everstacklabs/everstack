@@ -70,6 +70,7 @@ import (
 	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
 	internalcfg "github.com/everstacklabs/everstack/internal/config"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/customcolumns"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
@@ -2883,6 +2884,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			overlayRecorder := traceoverlays.NewRecorder(chScoreDB)
 			tracesServer.SetScoreRecorder(scoreRecorder)
 			tracesServer.SetOverlayRecorder(overlayRecorder)
+			tracesServer.SetCustomColumnStore(customcolumns.NewStore(chScoreDB))
 			// Wire auto-scoring into agent turns
 			agentsServer.SetScoreRecorder(scoreRecorder)
 			// Wire the sampling-eval-rules runner so it can write to

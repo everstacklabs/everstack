@@ -77,6 +77,11 @@ message Trace {
   // show what a trace actually is (agent run, workflow, sandbox work, a combo)
   // instead of a coarse chat/embeddings method. Empty for a plain gateway call.
   repeated string trace_kinds = 22;
+
+  // Resolved values for the tenant's user-defined custom columns, keyed by the
+  // column key. Lets the traces table render dimensions a tenant defined
+  // (e.g. a metadata field) instead of only our fixed columns.
+  map<string, string> custom_columns = 23;
 }
 
 // SpanTreeNode represents a span with its children in a hierarchical tree

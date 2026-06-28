@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/customcolumns"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -33,6 +35,14 @@ type Server struct {
 	ctx             context.Context
 	scoreRecorder   *scores.Recorder
 	overlayRecorder *traceoverlays.Recorder
+	customColumns   *customcolumns.Store
+}
+
+// SetCustomColumnStore wires the tenant-scoped custom-column registry so the
+// traces list can resolve user-defined columns and the column-management RPCs
+// can read/write definitions.
+func (s *Server) SetCustomColumnStore(store *customcolumns.Store) {
+	s.customColumns = store
 }
 
 // CreateServerWithContext creates a new traces gRPC server with context
@@ -115,6 +125,17 @@ func (s *Server) ListTraces(
 
 	sent := make(map[string]bool, 1024) // Track trace_id
 
+	// Load the tenant's custom-column definitions once; each streamed trace
+	// resolves its values from already-fetched data (no extra per-trace query).
+	var ccDefs []customcolumns.StoredColumn
+	if s.customColumns != nil {
+		if defs, derr := s.customColumns.List(ctx); derr != nil {
+			logger.WithFields("error", derr.Error()).Warn("failed to load custom columns; continuing without")
+		} else {
+			ccDefs = defs
+		}
+	}
+
 	// Send initial batch
 	correlationID := req.Msg.GetCorrelationId()
 	listQuery := traceshandler.NewListTracesQuery(
@@ -180,6 +201,7 @@ func (s *Server) ListTraces(
 					continue
 				}
 				pbTrace := toProtoTrace(&trace)
+				resolveCustomColumns(ccDefs, pbTrace)
 				if err := stream.Send(pbTrace); err != nil {
 					logger.WithError(err).Error("failed to send trace to client")
 					return err
@@ -267,6 +289,7 @@ func (s *Server) ListTraces(
 				}
 
 				pbTrace := toProtoTrace(&trace)
+				resolveCustomColumns(ccDefs, pbTrace)
 				if err := stream.Send(pbTrace); err != nil {
 					return err
 				}
@@ -2429,4 +2452,125 @@ func toProtoScore(score *scores.Score) *tracespb.Score {
 		pbScore.AuthorUserId = &score.AuthorUserID
 	}
 	return pbScore
+}
+
+// ============================================================================
+// Custom columns (user-defined trace columns)
+// ============================================================================
+
+// resolveCustomColumns fills pbTrace.CustomColumns from the tenant's column
+// definitions. v1 resolves metadata-source columns from the already-parsed
+// trace metadata; attribute- and score-source columns are defined but resolved
+// in a later pass (the list query does not carry arbitrary span attributes or
+// scores), so they are skipped here rather than guessed.
+func resolveCustomColumns(defs []customcolumns.StoredColumn, pbTrace *tracespb.Trace) {
+	if len(defs) == 0 || pbTrace == nil {
+		return
+	}
+	var meta map[string]interface{}
+	if len(pbTrace.Metadata) > 0 {
+		meta = make(map[string]interface{}, len(pbTrace.Metadata))
+		for k, v := range pbTrace.Metadata {
+			meta[k] = v
+		}
+	}
+	out := make(map[string]string)
+	for _, d := range defs {
+		if d.Source != customcolumns.SourceMetadata {
+			continue
+		}
+		val := d.Definition().Resolve(nil, meta, nil)
+		if !val.Set {
+			continue
+		}
+		out[d.Key] = customColumnValueString(val, d.ValueType)
+	}
+	if len(out) > 0 {
+		pbTrace.CustomColumns = out
+	}
+}
+
+// customColumnValueString renders a resolved typed value as the string the
+// proto map carries; the frontend formats per the column's declared type.
+func customColumnValueString(val customcolumns.Value, vt customcolumns.ValueType) string {
+	switch vt {
+	case customcolumns.TypeNumber:
+		return strconv.FormatFloat(val.Number, 'f', -1, 64)
+	case customcolumns.TypeBool:
+		return strconv.FormatBool(val.Bool)
+	case customcolumns.TypeDate:
+		return val.Date.Format(time.RFC3339)
+	default:
+		return val.String
+	}
+}
+
+func customColumnToProto(c customcolumns.StoredColumn) *tracespb.CustomColumnDef {
+	return &tracespb.CustomColumnDef{
+		Key:       c.Key,
+		Label:     c.Label,
+		ValueType: string(c.ValueType),
+		Source:    string(c.Source),
+		SourceRef: c.SourceRef,
+		Position:  c.Position,
+	}
+}
+
+// ListCustomColumns returns the tenant's registered custom columns.
+func (s *Server) ListCustomColumns(
+	ctx context.Context,
+	_ *connect.Request[tracespb.ListCustomColumnsRequest],
+) (*connect.Response[tracespb.ListCustomColumnsResponse], error) {
+	if s.customColumns == nil {
+		return connect.NewResponse(&tracespb.ListCustomColumnsResponse{}), nil
+	}
+	defs, err := s.customColumns.List(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	cols := make([]*tracespb.CustomColumnDef, 0, len(defs))
+	for _, d := range defs {
+		cols = append(cols, customColumnToProto(d))
+	}
+	return connect.NewResponse(&tracespb.ListCustomColumnsResponse{Columns: cols}), nil
+}
+
+// UpsertCustomColumn creates or updates a custom column definition.
+func (s *Server) UpsertCustomColumn(
+	ctx context.Context,
+	req *connect.Request[tracespb.UpsertCustomColumnRequest],
+) (*connect.Response[tracespb.UpsertCustomColumnResponse], error) {
+	if s.customColumns == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("custom columns not configured"))
+	}
+	in := req.Msg.GetColumn()
+	if in == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("column is required"))
+	}
+	col := &customcolumns.StoredColumn{
+		Key:       strings.TrimSpace(in.GetKey()),
+		Label:     in.GetLabel(),
+		ValueType: customcolumns.ValueType(in.GetValueType()),
+		Source:    customcolumns.Source(in.GetSource()),
+		SourceRef: in.GetSourceRef(),
+		Position:  in.GetPosition(),
+	}
+	if err := s.customColumns.Put(ctx, col); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.UpsertCustomColumnResponse{Column: customColumnToProto(*col)}), nil
+}
+
+// DeleteCustomColumn removes a custom column definition by key.
+func (s *Server) DeleteCustomColumn(
+	ctx context.Context,
+	req *connect.Request[tracespb.DeleteCustomColumnRequest],
+) (*connect.Response[tracespb.DeleteCustomColumnResponse], error) {
+	if s.customColumns == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("custom columns not configured"))
+	}
+	if err := s.customColumns.Delete(ctx, strings.TrimSpace(req.Msg.GetKey())); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.DeleteCustomColumnResponse{}), nil
 }
