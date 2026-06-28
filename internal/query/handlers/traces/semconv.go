@@ -29,6 +29,7 @@ var (
 		"llm.provider",
 		"gen_ai.system",
 		"provider",
+		"model.provider", // gateway model-resolution span carries the resolved provider here
 	}
 	inputTokensAttrs = []string{
 		"llm.tokens.input",

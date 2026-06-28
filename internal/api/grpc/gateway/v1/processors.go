@@ -283,7 +283,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	normSpan.End()
 
 	// Validate model exists BEFORE dispatching command with tracing
-	// This prevents session.started events for model-not-found errors
+	// This prevents session.started events for model-not-found errors.
+	// resolvedProvider carries the provider resolved here (in the request
+	// context, with the right tenant) into the async CQRS command, which would
+	// otherwise re-resolve under a tenant-less background context and blank out.
+	var resolvedProvider string
 	if base.routerFor(ctx) != nil {
 		resolveStart := time.Now()
 		ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
@@ -309,12 +313,21 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			return connect.NewError(connect.CodeNotFound, err)
 		}
 
+		// Prefer the resolved route's provider name. It is authoritative even
+		// when the FastPath router cache hands back a provider object whose
+		// Name() is generic/placeholder; fall back to the object name.
+		providerName := actualModel.ProviderName
+		if providerName == "" {
+			providerName = provider.Name()
+		}
+		resolvedProvider = providerName
+
 		// Use centralized setter for model resolution
 		fallbackSteps := base.fallbackPlan(ctx)
 		attrs.SetModelResolution(
 			resolveSpan,
 			model,                  // requested
-			provider.Name(),        // provider
+			providerName,           // provider
 			actualModel.ModelName,  // resolved
 			"direct",               // strategy
 			resolveDuration,        // durationMs
@@ -332,7 +345,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// under provider='' — per-provider error rates undercount as a
 		// result.
 		span.SetAttributes(
-			attribute.String("provider", provider.Name()),
+			attribute.String("provider", providerName),
 			attribute.String("model.served", actualModel.ModelName),
 		)
 
@@ -346,7 +359,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	go func() {
 		// Use background context to ensure command completes even if request is canceled
 		bgCtx := correlation.WithCorrelationID(context.Background(), correlationID)
-		if err := base.executeChatCommandWithModel(bgCtx, req, model, correlationID); err != nil {
+		if err := base.executeChatCommandWithModel(bgCtx, req, model, resolvedProvider, correlationID); err != nil {
 			logger.WithCategory(logger.CategoryOperational).SetFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
 		}
 	}()
@@ -1546,6 +1559,10 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	resolveStart := time.Now()
 	ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
 
+	// resolvedProvider carries the provider resolved here so the cost calc and
+	// root span below reuse it instead of re-resolving via getProviderForModel.
+	var resolvedProvider string
+
 	// Validate model exists BEFORE calling provider
 	if base.routerFor(ctx) != nil {
 		provider, actualModel, err := base.routerFor(ctx).ResolveWithContext(ctx, model)
@@ -1561,11 +1578,19 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			return connect.NewError(connect.CodeNotFound, err)
 		}
 
+		// Prefer the resolved route's provider name over the provider object's
+		// Name() (they can diverge via the FastPath router cache).
+		providerName := actualModel.ProviderName
+		if providerName == "" {
+			providerName = provider.Name()
+		}
+		resolvedProvider = providerName
+
 		// Set model resolution attributes
 		attrs.SetModelResolution(
 			resolveSpan,
 			model,                 // requested
-			provider.Name(),       // provider
+			providerName,          // provider
 			actualModel.ModelName, // resolved
 			"direct",              // strategy
 			resolveDuration,       // durationMs
@@ -1600,8 +1625,12 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			}
 		}
 
-		// Calculate cost
-		providerName := base.getProviderForModel(ctx, model)
+		// Calculate cost using the provider resolved above; only re-resolve as a
+		// fallback (e.g. when the router was unavailable at resolution time).
+		providerName := resolvedProvider
+		if providerName == "" {
+			providerName = base.getProviderForModel(ctx, model)
+		}
 		costDetails := metrics.CalculateCost(providerName, model, inputTokens, 0, 0)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
