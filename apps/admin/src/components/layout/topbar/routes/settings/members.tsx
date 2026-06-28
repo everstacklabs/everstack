@@ -11,6 +11,7 @@ export const SettingsMembersActions: ActionGroup[] = [
                 label: 'Invite Member',
                 icon: Plus,
                 variant: 'default',
+                requiredPermission: 'org:manage_members',
                 onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),
             }
         ]
