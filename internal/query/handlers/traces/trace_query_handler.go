@@ -465,6 +465,9 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			logger.WithFields("error", err.Error()).Error("failed to scan trace row")
 			return nil, fmt.Errorf("failed to scan trace: %w", err)
 		}
+		// Fill in cost for token-only agent traces (Gemini CLI, Codex, GLM,
+		// Kimi) that emit no cost attribute — priced from the model catalog.
+		recomputeTraceCostIfMissing(&trace)
 		traces = append(traces, trace)
 	}
 
@@ -623,6 +626,8 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		return nil, fmt.Errorf("error iterating trace: %w", err)
 	}
 
+	// Fill in cost for token-only agent traces priced from the model catalog.
+	recomputeTraceCostIfMissing(&trace)
 	return trace, nil
 }
 
