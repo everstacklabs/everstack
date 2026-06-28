@@ -7,16 +7,19 @@ import (
 
 // Multi-namespace attribute aliases.
 //
-// We accept three semantic-convention namespaces simultaneously:
+// We accept several semantic-convention namespaces simultaneously:
 //
-//  - Everstack-native (`llm.*`, `trace.*`) — what our own SDKs and agents emit.
-//  - OTel GenAI (`gen_ai.*`) — the official OpenTelemetry semantic-convention.
-//  - OpenInference (also under `llm.*`, but with different field names) —
-//    the de-facto convention used by LangChain, LlamaIndex, Instructor, etc.
+//   - Everstack-native (`llm.*`, `trace.*`) — what our own SDKs and agents emit.
+//   - OTel GenAI (`gen_ai.*`) — the official OpenTelemetry semantic-convention.
+//   - OpenInference (also under `llm.*`, but with different field names) —
+//     the de-facto convention used by LangChain, LlamaIndex, Instructor, etc.
+//   - Coding agents — Claude Code, Gemini CLI, OpenAI Codex. They mostly mirror
+//     `gen_ai.*` on their trace spans but carry agent-specific keys (notably
+//     cost, which the standards have no slot for, and bare token keys).
 //
 // At read-time we coalesce across all of them so a span that arrived via any
-// supported SDK lands in the same columns. New attributes get added in one
-// place here, not scattered through the handlers.
+// supported SDK or coding agent lands in the same columns. New attributes get
+// added in one place here, not scattered through the handlers.
 var (
 	modelAttrs = []string{
 		"llm.model",
@@ -24,9 +27,11 @@ var (
 		"gen_ai.request.model",
 		"llm.model_name",
 		"llm.request.model",
+		"model", // coding agents (Claude Code / Gemini CLI / Codex) bare key
 	}
 	providerAttrs = []string{
 		"llm.provider",
+		"gen_ai.provider.name", // OTel GenAI canonical (supersedes gen_ai.system)
 		"gen_ai.system",
 		"provider",
 		"model.provider", // gateway model-resolution span carries the resolved provider here
@@ -36,17 +41,25 @@ var (
 		"gen_ai.usage.input_tokens",
 		"gen_ai.usage.prompt_tokens",
 		"llm.token_count.prompt",
+		"input_tokens",       // Claude Code
+		"input_token_count",  // Gemini CLI / Codex
+		"agent.tokens.input", // Everstack agent runtime
 	}
 	outputTokensAttrs = []string{
 		"llm.tokens.output",
 		"gen_ai.usage.output_tokens",
 		"gen_ai.usage.completion_tokens",
 		"llm.token_count.completion",
+		"output_tokens",       // Claude Code
+		"output_token_count",  // Gemini CLI / Codex
+		"agent.tokens.output", // Everstack agent runtime
 	}
 	totalTokensAttrs = []string{
 		"llm.tokens.total",
 		"gen_ai.usage.total_tokens",
 		"llm.token_count.total",
+		"total_tokens",
+		"total_token_count",
 	}
 	inputAttrs = []string{
 		"trace.input",
@@ -59,11 +72,21 @@ var (
 	costAttrs = []string{
 		"llm.cost.total",
 		"cost.estimated_usd",
+		"cost_usd",          // Claude Code (the only coding agent that emits cost)
+		"gen_ai.usage.cost", // forward-compat if the GenAI semconv adds a cost key
+	}
+	// Tool/function call name across coding-agent + GenAI conventions. Used by
+	// the span-detail path to label tool spans uniformly.
+	toolNameAttrs = []string{
+		"gen_ai.tool.name", // OTel GenAI
+		"tool.name",
+		"tool_name",     // Claude Code / Codex
+		"function_name", // Gemini CLI
 	}
 )
 
 // coalesceString returns a SQL fragment that evaluates to the first non-empty
-// string attribute among the given keys, falling back to ''.
+// string attribute among the given keys, falling back to ”.
 //
 //	coalesceString("SpanAttributes", "llm.model", "gen_ai.response.model")
 //	→ coalesce(nullIf(SpanAttributes['llm.model'], ''), nullIf(SpanAttributes['gen_ai.response.model'], ''), '')
@@ -133,9 +156,56 @@ func ModelFromAttrs(attrs map[string]string) string {
 	return AttrFromMap(attrs, modelAttrs...)
 }
 
-// ProviderFromAttrs returns the provider name across all supported semconvs.
+// ProviderFromAttrs returns the provider name across all supported semconvs,
+// falling back to model-name inference when no provider attribute is present.
+// Coding agents pointed at alternative model endpoints (e.g. Claude Code talking
+// to GLM via Z.ai or Kimi via Moonshot over an Anthropic-compatible endpoint)
+// often carry no provider attribute — only the model name reveals the provider.
 func ProviderFromAttrs(attrs map[string]string) string {
-	return AttrFromMap(attrs, providerAttrs...)
+	if p := AttrFromMap(attrs, providerAttrs...); p != "" {
+		return p
+	}
+	return InferProviderFromModel(ModelFromAttrs(attrs))
+}
+
+// ToolNameFromAttrs returns a tool/function-call span's tool name across the
+// coding-agent and GenAI conventions.
+func ToolNameFromAttrs(attrs map[string]string) string {
+	return AttrFromMap(attrs, toolNameAttrs...)
+}
+
+// InferProviderFromModel maps a model name to its provider when no provider
+// attribute is available. Conservative prefix matching; returns "" when unknown
+// so callers keep whatever provider attribute they already had.
+func InferProviderFromModel(model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case m == "":
+		return ""
+	case strings.HasPrefix(m, "glm"):
+		return "zhipu"
+	case strings.HasPrefix(m, "kimi"), strings.HasPrefix(m, "moonshot"):
+		return "moonshot"
+	case strings.HasPrefix(m, "claude"):
+		return "anthropic"
+	case strings.HasPrefix(m, "gpt"), strings.HasPrefix(m, "o1"), strings.HasPrefix(m, "o3"), strings.HasPrefix(m, "o4"):
+		return "openai"
+	case strings.HasPrefix(m, "gemini"):
+		return "google"
+	case strings.HasPrefix(m, "deepseek"):
+		return "deepseek"
+	case strings.HasPrefix(m, "mistral"), strings.HasPrefix(m, "mixtral"), strings.HasPrefix(m, "magistral"), strings.HasPrefix(m, "codestral"):
+		return "mistral"
+	case strings.HasPrefix(m, "llama"):
+		return "meta"
+	case strings.HasPrefix(m, "grok"):
+		return "xai"
+	case strings.HasPrefix(m, "qwen"):
+		return "alibaba"
+	case strings.HasPrefix(m, "command"):
+		return "cohere"
+	}
+	return ""
 }
 
 // splitMetadataPredicate parses a "key=value" string into key + value parts.
