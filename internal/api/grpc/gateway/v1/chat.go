@@ -308,7 +308,7 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 }
 
 // executeChatCommandWithModel creates and dispatches a CQRS command for chat completion.
-func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb.ChatCompletionRequest, resolvedModel, correlationID string) error {
+func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb.ChatCompletionRequest, resolvedModel, resolvedProvider, correlationID string) error {
 	// Get CQRS system from server context first, then try request context
 	var cqrsSystem *cqrs.System
 	var err error
@@ -365,9 +365,14 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 		stream = *req.Stream
 	}
 
-	// Create and dispatch the command with resolved model
-	// Get provider for the resolved model
-	provider := s.getProviderForModel(ctx, resolvedModel)
+	// Create and dispatch the command with the provider resolved on the request
+	// path. This handler runs in a background goroutine whose context carries no
+	// tenant, so re-resolving here via getProviderForModel would fall back to ""
+	// and the session/log provider would be blank. Only re-resolve as a fallback.
+	provider := resolvedProvider
+	if provider == "" {
+		provider = s.getProviderForModel(ctx, resolvedModel)
+	}
 
 	chatCmd := gateway.NewChatCompletionCommand(
 		resolvedModel,
@@ -388,11 +393,14 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 func (s *Server) getProviderForModel(ctx context.Context, model string) string {
 	router := s.routerFor(ctx)
 	if router == nil {
-		return "unknown"
+		// Return empty, not an "unknown" sentinel: a literal "unknown" is a
+		// non-empty value that pollutes the trace provider aggregation
+		// (anyIf(provider != '')) and surfaces as "Unknown" in the UI.
+		return ""
 	}
 	_, route, err := router.Resolve(model)
 	if err != nil {
-		return "unknown"
+		return ""
 	}
 	return route.ProviderName
 }

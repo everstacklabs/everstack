@@ -32,6 +32,24 @@
   --color-brand-secondary-950: oklch(0.203 0.111 282.03);
 }
 
+/* ── Compact density ───────────────────────────────────────────────────────
+   Tailwind v4 resolves every spacing/sizing utility to calc(var(--spacing)*N)
+   and text-*/rounded-* to var(--text-*)/var(--radius) at runtime. Overriding
+   these vars under a plain [data-density="compact"] selector (no :root prefix)
+   lets the override apply wherever the attribute lands: a single page subtree
+   for piloting now, or <html> for the global default later. Same rule, both.   */
+[data-density="compact"] {
+  --spacing: 0.2rem; /* default 0.25rem → ~20% tighter padding/gap/height/width */
+  --radius: 0.5rem; /* default 0.625rem → proportional corner radius */
+
+  /* Named type scale (px-literal text-[..] classes are handled by a codemod) */
+  --text-base: 0.875rem; /* 16 → 14 */
+  --text-sm: 0.8125rem; /* 14 → 13 */
+  --text-xs: 0.6875rem; /* 12 → 11 */
+  --text-lg: 1rem; /* 18 → 16 */
+  --text-xl: 1.125rem; /* 20 → 18 */
+}
+
 .scrollbar-hide {
   scrollbar-width: none;
   -ms-overflow-style: none;
