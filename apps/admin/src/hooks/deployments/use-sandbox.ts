@@ -1163,7 +1163,12 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
 // (binary frames or non-JSON text) is shell stdout passed through to
 // xterm verbatim.
 type ShellServerEvent = {
-  type: 'session' | 'session_gone' | 'sandbox_gone' | 'pong'
+  type:
+    | 'session'
+    | 'session_gone'
+    | 'sandbox_gone'
+    | 'sandbox_recovering'
+    | 'pong'
   session_id?: string
   reattached?: boolean
   // Transport that carried this shell: "vsock" (legacy) or "ws"
@@ -1224,6 +1229,13 @@ export function useSandboxShell(sandboxId: string | undefined) {
   // closures.
   const [isGone, setIsGone] = useState(false)
   const goneRef = useRef(false)
+  // isRecovering: the gateway told us the VM died but the platform is
+  // auto-restoring it (lifecycle row still desires running — the
+  // HealthSweeper marks it error and the RecoveryChecker revives it).
+  // NON-terminal, unlike isGone: the reconnect loop keeps running and the
+  // terminal reattaches once the new VM answers. Cleared on a successful
+  // open.
+  const [isRecovering, setIsRecovering] = useState(false)
   const wsRef = useRef<WebSocket | null>(null)
   // Active connection callbacks. Kept on a ref so the auto-reconnect
   // loop can re-invoke connect() with the same handlers without the
@@ -1360,6 +1372,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
           return
         setIsConnected(true)
         setIsReconnecting(false)
+        setIsRecovering(false)
         setReconnectAttempt(0)
         setNextRetryAtMs(null)
         setConnectedAtMs(Date.now())
@@ -1420,6 +1433,24 @@ export function useSandboxShell(sandboxId: string | undefined) {
                 ws.close(1000, 'sandbox_gone')
               } catch {
                 // best-effort; the server closes its side anyway.
+              }
+              return
+            }
+            if (ev.type === 'sandbox_recovering') {
+              // The VM died but the platform is auto-restoring it
+              // (desired_state=running). Unlike sandbox_gone this is NOT
+              // terminal: leave goneRef false so the reconnect loop keeps
+              // running and the terminal reattaches once the new VM is up.
+              // The old tmux session died with the old VM, so clear the
+              // cached id and let reconnect mint a fresh one (same as
+              // session_gone, minus the give-up).
+              setIsRecovering(true)
+              clearStoredShellSession()
+              setShellSessionId('')
+              try {
+                ws.close(1000, 'sandbox_recovering')
+              } catch {
+                // best-effort; the onclose path schedules the reconnect.
               }
               return
             }
@@ -1603,6 +1634,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
     isConnected,
     isReconnecting,
     isGone,
+    isRecovering,
     reattached,
     transport,
     reconnectAttempt,

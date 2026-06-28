@@ -15,6 +15,12 @@ interface ShellStatusPanelProps {
     // reprovision. Suppresses the Reconnect affordance and the
     // yellow "Reconnecting" treatment.
     isGone?: boolean
+    // Non-terminal recovery: the VM died but the platform is
+    // auto-restoring it (lifecycle still desires running). Distinct from
+    // isReconnecting (a transient socket drop) and isGone (terminal): we
+    // tell the user the sandbox is restarting and let the reconnect loop
+    // reattach once the new VM is up.
+    isRecovering?: boolean
     onReconnect: () => void
 }
 
@@ -22,23 +28,28 @@ export function ShellStatusPanel({
     isConnected,
     isReconnecting,
     isGone = false,
+    isRecovering = false,
     onReconnect,
 }: ShellStatusPanelProps) {
     const stateColor = isGone
         ? 'bg-red-500'
         : isConnected
           ? 'bg-green-500'
-          : isReconnecting
-            ? 'bg-yellow-500 animate-pulse'
-            : 'bg-red-500'
+          : isRecovering
+            ? 'bg-sky-400 animate-pulse'
+            : isReconnecting
+              ? 'bg-yellow-500 animate-pulse'
+              : 'bg-red-500'
 
     const stateLabel = isGone
         ? 'Sandbox no longer running'
         : isConnected
           ? 'Connected'
-          : isReconnecting
-            ? 'Reconnecting…'
-            : 'Disconnected'
+          : isRecovering
+            ? 'Restarting sandbox…'
+            : isReconnecting
+              ? 'Reconnecting…'
+              : 'Disconnected'
 
     return (
         <div className="flex items-center gap-2 px-4 py-1 bg-brand-main-900 border-b border-brand-main-700">
@@ -49,12 +60,17 @@ export function ShellStatusPanel({
                     Reprovision it from the Instances tab to start a new shell.
                 </span>
             )}
+            {isRecovering && !isConnected && (
+                <span className="text-xs text-white/40">
+                    The VM restarted; your shell will reconnect automatically.
+                </span>
+            )}
 
             <div className="flex-1" />
 
-            {/* Reconnect affordance only when fully stopped (not retrying
-                and not terminally gone). */}
-            {!isConnected && !isReconnecting && !isGone && (
+            {/* Reconnect affordance only when fully stopped (not retrying,
+                not auto-recovering, and not terminally gone). */}
+            {!isConnected && !isReconnecting && !isRecovering && !isGone && (
                 <button
                     onClick={onReconnect}
                     className="text-xs text-brand-secondary-400 hover:text-brand-secondary-300"
