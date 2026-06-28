@@ -350,7 +350,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			sum(%s) as input_tokens,
 			sum(%s) as output_tokens,
 			sum(%s) as total_tokens,
-			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), 0)) as cached_tokens,
+			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), nullIf(toInt64OrZero(SpanAttributes['cache_read_tokens']), 0), 0)) as cached_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
 			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
 			arrayFilter(x -> x != '', [
@@ -549,7 +549,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			sum(%s) as input_tokens,
 			sum(%s) as output_tokens,
 			sum(%s) as total_tokens,
-			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), 0)) as cached_tokens,
+			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), nullIf(toInt64OrZero(SpanAttributes['cache_read_tokens']), 0), 0)) as cached_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
 			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
 			arrayFilter(x -> x != '', [
