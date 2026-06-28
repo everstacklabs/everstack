@@ -58,6 +58,7 @@ export const DeploymentsSandboxesActions: ActionGroup[] = [
             {
                 type: 'custom',
                 key: 'create-sandbox',
+                requiredPermission: 'resource:create',
                 label: 'Create Sandbox',
                 component: CreateSandboxButton,
             },

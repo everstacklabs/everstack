@@ -19,6 +19,7 @@ export const DeploymentsFunctionsActions: ActionGroup[] = [
             {
                 type: 'button',
                 key: 'create-function',
+                requiredPermission: 'resource:create',
                 label: 'Create Function',
                 variant: 'default',
                 onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),

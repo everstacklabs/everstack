@@ -416,6 +416,7 @@ export const EvaluationsScoreConfigsActions: ActionGroup[] = [
             {
                 type: 'custom',
                 key: 'new-score-config',
+                requiredPermission: 'resource:create',
                 label: 'New Score Config',
                 component: NewScoreConfigButton,
             },

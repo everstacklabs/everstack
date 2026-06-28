@@ -180,6 +180,7 @@ export const StorageActions: ActionGroup[] = [
             {
                 type: 'custom',
                 key: 'add-storage-config',
+                requiredPermission: 'resource:create',
                 label: 'Add Storage Config',
                 component: AddStorageConfigButton,
             },
