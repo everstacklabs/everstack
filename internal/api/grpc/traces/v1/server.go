@@ -22,6 +22,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
+	"github.com/everstacklabs/everstack/internal/traceviews"
 	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 	tracesconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -36,6 +37,7 @@ type Server struct {
 	scoreRecorder   *scores.Recorder
 	overlayRecorder *traceoverlays.Recorder
 	customColumns   *customcolumns.Store
+	traceViews      *traceviews.Store
 }
 
 // SetCustomColumnStore wires the tenant-scoped custom-column registry so the
@@ -43,6 +45,11 @@ type Server struct {
 // can read/write definitions.
 func (s *Server) SetCustomColumnStore(store *customcolumns.Store) {
 	s.customColumns = store
+}
+
+// SetTraceViewStore wires the saved-view registry for the view-management RPCs.
+func (s *Server) SetTraceViewStore(store *traceviews.Store) {
+	s.traceViews = store
 }
 
 // CreateServerWithContext creates a new traces gRPC server with context
@@ -2664,4 +2671,73 @@ func (s *Server) DeleteCustomColumn(
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	return connect.NewResponse(&tracespb.DeleteCustomColumnResponse{}), nil
+}
+
+// ============================================================================
+// Saved views
+// ============================================================================
+
+func traceViewToProto(v traceviews.View) *tracespb.TraceView {
+	return &tracespb.TraceView{
+		Id:           v.ID,
+		Name:         v.Name,
+		ConfigJson:   v.ConfigJSON,
+		AuthorUserId: v.AuthorUserID,
+	}
+}
+
+// ListTraceViews returns the tenant's saved views.
+func (s *Server) ListTraceViews(
+	ctx context.Context,
+	_ *connect.Request[tracespb.ListTraceViewsRequest],
+) (*connect.Response[tracespb.ListTraceViewsResponse], error) {
+	if s.traceViews == nil {
+		return connect.NewResponse(&tracespb.ListTraceViewsResponse{}), nil
+	}
+	views, err := s.traceViews.List(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*tracespb.TraceView, 0, len(views))
+	for _, v := range views {
+		out = append(out, traceViewToProto(v))
+	}
+	return connect.NewResponse(&tracespb.ListTraceViewsResponse{Views: out}), nil
+}
+
+// UpsertTraceView creates or updates a saved view.
+func (s *Server) UpsertTraceView(
+	ctx context.Context,
+	req *connect.Request[tracespb.UpsertTraceViewRequest],
+) (*connect.Response[tracespb.UpsertTraceViewResponse], error) {
+	if s.traceViews == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("saved views not configured"))
+	}
+	in := req.Msg.GetView()
+	if in == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("view is required"))
+	}
+	v := &traceviews.View{
+		ID:         strings.TrimSpace(in.GetId()),
+		Name:       strings.TrimSpace(in.GetName()),
+		ConfigJSON: in.GetConfigJson(),
+	}
+	if err := s.traceViews.Put(ctx, v); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.UpsertTraceViewResponse{View: traceViewToProto(*v)}), nil
+}
+
+// DeleteTraceView removes a saved view by id.
+func (s *Server) DeleteTraceView(
+	ctx context.Context,
+	req *connect.Request[tracespb.DeleteTraceViewRequest],
+) (*connect.Response[tracespb.DeleteTraceViewResponse], error) {
+	if s.traceViews == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("saved views not configured"))
+	}
+	if err := s.traceViews.Delete(ctx, strings.TrimSpace(req.Msg.GetId())); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.DeleteTraceViewResponse{}), nil
 }

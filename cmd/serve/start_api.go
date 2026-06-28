@@ -122,6 +122,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
+	"github.com/everstacklabs/everstack/internal/traceviews"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
@@ -2885,6 +2886,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			tracesServer.SetScoreRecorder(scoreRecorder)
 			tracesServer.SetOverlayRecorder(overlayRecorder)
 			tracesServer.SetCustomColumnStore(customcolumns.NewStore(chScoreDB))
+			tracesServer.SetTraceViewStore(traceviews.NewStore(chScoreDB))
 			// Wire auto-scoring into agent turns
 			agentsServer.SetScoreRecorder(scoreRecorder)
 			// Wire the sampling-eval-rules runner so it can write to

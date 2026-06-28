@@ -204,7 +204,62 @@ service TracesService {
       body: "*"
     };
   }
+
+  // Saved view RPCs: named bundles of visible columns + filters + sort.
+
+  // ListTraceViews returns the tenant's saved views.
+  rpc ListTraceViews(ListTraceViewsRequest) returns (ListTraceViewsResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/views/list"
+      body: "*"
+    };
+  }
+
+  // UpsertTraceView creates or updates a saved view.
+  rpc UpsertTraceView(UpsertTraceViewRequest) returns (UpsertTraceViewResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/views"
+      body: "*"
+    };
+  }
+
+  // DeleteTraceView removes a saved view by id.
+  rpc DeleteTraceView(DeleteTraceViewRequest) returns (DeleteTraceViewResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/views/delete"
+      body: "*"
+    };
+  }
 }
+
+// TraceView is a saved traces-table view. config_json is an opaque blob owned
+// by the client: { visibleColumns, filters, sort, ... }.
+message TraceView {
+  string id = 1;
+  string name = 2;
+  string config_json = 3;
+  string author_user_id = 4;
+}
+
+message ListTraceViewsRequest {}
+
+message ListTraceViewsResponse {
+  repeated TraceView views = 1;
+}
+
+message UpsertTraceViewRequest {
+  TraceView view = 1;
+}
+
+message UpsertTraceViewResponse {
+  TraceView view = 1;
+}
+
+message DeleteTraceViewRequest {
+  string id = 1;
+}
+
+message DeleteTraceViewResponse {}
 
 // CustomColumnDef is a user-defined trace column. value_type is one of
 // string|number|bool|date; source is one of metadata_path|attribute_path|
