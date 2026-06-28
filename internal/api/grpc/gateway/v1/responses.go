@@ -87,11 +87,17 @@ func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewa
 	if ok {
 		logger.WithFields("provider", providerName, "model", req.Msg.Model).Debug("gateway: routing response request to native provider")
 
+		// Stamp the resolved provider on the trace span so Responses-API traces
+		// attribute a provider instead of rendering as "N/A".
+		if sp := trace.SpanFromContext(ctx); sp != nil {
+			sp.SetAttributes(attribute.String("provider", providerName))
+		}
+
 		// Use native Responses API if provider supports it
 		if gwReq.Stream {
-			return s.handleStreamingResponse(ctx, provider, gwReq, stream)
+			return s.handleStreamingResponse(ctx, provider, providerName, gwReq, stream)
 		}
-		return s.handleUnaryResponse(ctx, provider, gwReq, stream)
+		return s.handleUnaryResponse(ctx, provider, providerName, gwReq, stream)
 	}
 
 	// Fallback: Implement agentic loop using Chat Completions API
@@ -100,7 +106,7 @@ func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewa
 }
 
 // handleStreamingResponse handles streaming Responses API using native provider.
-func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.ResponsesProvider, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
+func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.ResponsesProvider, providerName string, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
 	var streamUsage *gw.ResponseUsage
 	var streamModel string
 	err := provider.CreateResponseStream(ctx, req, func(resp gw.CreateResponseResponse) error {
@@ -120,9 +126,10 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 		return connect.NewError(connect.CodeInternal, err)
 	}
 
-	// Record usage metrics from the final streaming chunk
+	// Record usage metrics from the final streaming chunk. Use the provider that
+	// actually served this Responses request (chosen by capability), not a
+	// model->provider re-resolve.
 	if streamUsage != nil {
-		providerName := s.getProviderForModel(ctx, streamModel)
 		costDetails := metrics.CalculateCost(providerName, streamModel, streamUsage.InputTokens, streamUsage.OutputTokens, 0)
 		s.recordUsageMetrics(
 			int64(streamUsage.InputTokens),
@@ -135,7 +142,7 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 }
 
 // handleUnaryResponse handles non-streaming Responses API.
-func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesProvider, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
+func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesProvider, providerName string, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
 	resp, cacheOutcome, err := cacheexec.ExecuteResponseWithCacheOutcome(ctx, req,
 		func(callCtx context.Context, callReq gw.CreateResponseRequest) (gw.CreateResponseResponse, error) {
 			return provider.CreateResponse(callCtx, callReq)
@@ -157,9 +164,9 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 		"semantic_stored", cacheOutcome.SemanticStored,
 	).Debug("gateway: responses unary cache outcome")
 
-	// Record usage metrics
+	// Record usage metrics. Use the provider that actually served this Responses
+	// request (chosen by capability), not a model->provider re-resolve.
 	if resp.Usage != nil {
-		providerName := s.getProviderForModel(ctx, resp.Model)
 		costDetails := metrics.CalculateCost(providerName, resp.Model, resp.Usage.InputTokens, resp.Usage.OutputTokens, 0)
 		estimatedCost := costDetails.EstimatedUSD
 		cacheSavings := 0.0
