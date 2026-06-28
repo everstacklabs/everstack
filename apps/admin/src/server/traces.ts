@@ -33,8 +33,12 @@ import {
   UpsertCustomColumnRequestSchema,
   DeleteCustomColumnRequestSchema,
   CustomColumnDefSchema,
+  ListTraceViewsRequestSchema,
+  UpsertTraceViewRequestSchema,
+  DeleteTraceViewRequestSchema,
+  TraceViewSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
-import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import type { CustomColumnDef, TraceView } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 const env = ((typeof import.meta !== 'undefined'
   ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -339,4 +343,43 @@ export async function upsertCustomColumn(
 export async function deleteCustomColumn(key: string): Promise<void> {
   const req = create(DeleteCustomColumnRequestSchema, { key })
   await tracesClient.deleteCustomColumn(req)
+}
+
+// ---------------------------------------------------------------------------
+// Saved views
+// ---------------------------------------------------------------------------
+
+export type TraceViewInput = {
+  id?: string
+  name: string
+  configJson: string
+}
+
+export async function listTraceViews(opts?: {
+  signal?: AbortSignal
+}): Promise<TraceView[]> {
+  const req = create(ListTraceViewsRequestSchema, {})
+  const response = await tracesClient.listTraceViews(req, {
+    signal: opts?.signal,
+  })
+  return response.views
+}
+
+export async function upsertTraceView(
+  input: TraceViewInput,
+): Promise<TraceView | undefined> {
+  const req = create(UpsertTraceViewRequestSchema, {
+    view: create(TraceViewSchema, {
+      id: input.id ?? '',
+      name: input.name,
+      configJson: input.configJson,
+    }),
+  })
+  const response = await tracesClient.upsertTraceView(req)
+  return response.view
+}
+
+export async function deleteTraceView(id: string): Promise<void> {
+  const req = create(DeleteTraceViewRequestSchema, { id })
+  await tracesClient.deleteTraceView(req)
 }
