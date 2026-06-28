@@ -16,6 +16,7 @@ import { useVersionCheck } from '@/hooks/use-version-check'
 import { UserMenu } from './user-menu'
 import { useFeatureSet, type FeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
+import { usePermissions } from '@/hooks/auth'
 import { SidebarModeToggle, type SidebarMode } from './sidebar-mode-toggle'
 import { ChatSessionsList } from './chat-sessions-list'
 import { HelpMenu } from './help-menu'
@@ -376,79 +377,6 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         ],
     }),
 
-    settings: ({ showNews, featureSet, auditLogsBadge, teamBadge, sshKeysBadge }) => {
-        const trooperItems = [
-            {
-                name: 'General',
-                href: '/settings/general' as const,
-                icon: 'hugeicons:settings-03',
-            },
-            {
-                name: 'SSH Keys',
-                href: '/settings/ssh-keys' as const,
-                icon: 'heroicons:key',
-                badge: sshKeysBadge,
-            },
-            {
-            },
-            ...(featureSet?.has(FeatureKey.CUSTOM_DOMAIN) ? [{
-                name: 'Domain',
-                href: '/settings/domain' as const,
-                icon: 'ph:globe',
-            }] : []),
-            {
-                name: 'Members',
-                href: '/settings/members' as const,
-                icon: 'ph:users-bold',
-                badge: teamBadge,
-            },
-            {
-                name: 'Integrations',
-                href: '/settings/integrations' as const,
-                icon: 'ri:apps-line',
-            },
-        ]
-
-        const sections = [
-            {
-                name: 'Trooper',
-                items: trooperItems,
-            },
-            ...(featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS) ? [{
-                name: 'AI Gateway',
-                items: [
-                    {
-                        name: 'General',
-                        href: '/settings/gateway' as const,
-                        icon: 'carbon:gateway-security',
-                    },
-                    {
-                        name: 'Catalog',
-                        href: '/settings/catalog' as const,
-                        icon: 'hugeicons:catalogue',
-                    },
-                ],
-            }] : []),
-            {
-                name: 'System Events',
-                items: [
-                    {
-                        name: 'Events',
-                        href: '/settings/events' as const,
-                        icon: 'solar:list-outline',
-                        badge: auditLogsBadge,
-                    },
-                ],
-            },
-        ]
-
-        return {
-            title: 'Settings',
-            showNews,
-            direction: 'left' as const,
-            content: sections,
-        }
-    }
 }
 
 export const AppSidebarNav = ({
@@ -472,6 +400,7 @@ export const AppSidebarNav = ({
         }
     }, [pathname])
     const featureSet = useFeatureSet()
+    const { can } = usePermissions()
 
     // the original tab picks up the plan change when the user switches back.
     useEffect(() => {
