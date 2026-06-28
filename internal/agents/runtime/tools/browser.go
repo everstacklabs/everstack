@@ -47,10 +47,36 @@ type BrowserSessionContext struct {
 	elementMap map[int]string // index → unique CSS selector
 }
 
-// ensureBrowser lazily connects to the Chromium sidecar. The sidecar starts
-// Chromium automatically via its entrypoint — we just need to ensure the
-// sandbox pod is running, expose the CDP/stream ports, and connect Rod.
+// ensureBrowser lazily connects to the Chromium sidecar, reviving the
+// sandbox once if its VM died underneath us.
+//
+// The connect path (establishBrowser) can fail because the sandbox VM
+// vanished mid-session — the symptom we hit was "sidecar not ready: ...
+// vsock.sock: no such file". Unlike exec/file/port tools, the browser
+// tool used to surface that raw. Now, on a dead-guest signature, it
+// revives the sandbox (the same recoverSandbox path exec uses) and retries
+// once. The orchestrator's RecoveryChecker also revives the row in
+// parallel; either way the second attempt finds a live VM.
 func (b *BrowserSessionContext) ensureBrowser(ctx context.Context) (*rod.Browser, error) {
+	br, err := b.establishBrowser(ctx)
+	if err == nil || !isDeadGuestToolError(err) {
+		return br, err
+	}
+	logger.WithFields("session_id", b.SandboxCtx.SessionID, "error", err.Error()).
+		Warn("browser: sandbox guest unreachable; reviving and retrying once")
+	if _, recErr := recoverSandbox(ctx, b.SandboxCtx); recErr != nil {
+		return nil, fmt.Errorf("%w (sandbox recovery also failed: %v)", err, recErr)
+	}
+	// Drop any stale connection captured before the VM died so the retry
+	// rebuilds cleanly against the revived guest.
+	b.resetBrowser()
+	return b.establishBrowser(ctx)
+}
+
+// establishBrowser is the single-attempt connect path: ensure the sandbox
+// pod is running (sidecar starts with it), expose the CDP/stream ports,
+// and connect Rod.
+func (b *BrowserSessionContext) establishBrowser(ctx context.Context) (*rod.Browser, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -179,6 +205,23 @@ func (b *BrowserSessionContext) ensurePage(ctx context.Context) (*rod.Page, erro
 	b.page = page
 	b.pages[string(page.TargetID)] = page
 	return page, nil
+}
+
+// resetBrowser drops the cached Rod connection without emitting a close
+// event. Used by ensureBrowser before a post-revival retry: the old
+// browser handle points at a CDP endpoint on the dead VM, so it must be
+// discarded so establishBrowser reconnects to the revived guest. Safe to
+// call when nothing is connected.
+func (b *BrowserSessionContext) resetBrowser() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.browser != nil {
+		_ = b.browser.Close()
+	}
+	b.browser = nil
+	b.page = nil
+	b.pages = nil
+	b.started = false
 }
 
 // Close tears down the browser connection and cleans up.

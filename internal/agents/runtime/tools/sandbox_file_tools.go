@@ -232,7 +232,7 @@ func (h *sandboxEditHandler) Execute(ctx context.Context, args map[string]interf
 	}
 
 	// Read the file
-	data, err := h.ctx.Manager.ReadFile(ctx, h.ctx.SessionID, path)
+	data, err := h.ctx.ReadFileWithRecovery(ctx, path)
 	if err != nil {
 		return fmt.Sprintf("Failed to read file: %s", err.Error()), nil
 	}
@@ -262,7 +262,7 @@ func (h *sandboxEditHandler) Execute(ctx context.Context, args map[string]interf
 	}
 
 	// Write back
-	if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, path, []byte(newContent)); err != nil {
+	if err := h.ctx.WriteFileWithRecovery(ctx, path, []byte(newContent)); err != nil {
 		return fmt.Sprintf("Failed to write file: %s", err.Error()), nil
 	}
 
@@ -381,7 +381,7 @@ func (h *sandboxGrepHandler) Execute(ctx context.Context, args map[string]interf
 		})
 	}
 
-	result, err := h.ctx.Manager.Exec(ctx, h.ctx.SessionID, sandbox.ExecRequest{
+	result, err := h.ctx.ExecWithRecovery(ctx, sandbox.ExecRequest{
 		Command: cmd,
 		Timeout: 15 * time.Second,
 	})
@@ -508,7 +508,7 @@ func (h *sandboxGlobHandler) Execute(ctx context.Context, args map[string]interf
 
 	// Pipe through head to enforce max_results and sort for deterministic output
 	shellCmd := fmt.Sprintf("%s | sort | head -n %d", shellJoin(cmd), maxResults)
-	result, err := h.ctx.Manager.Exec(ctx, h.ctx.SessionID, sandbox.ExecRequest{
+	result, err := h.ctx.ExecWithRecovery(ctx, sandbox.ExecRequest{
 		Command: []string{"sh", "-c", shellCmd},
 		Timeout: 10 * time.Second,
 	})
@@ -622,7 +622,7 @@ func (h *sandboxPatchHandler) Execute(ctx context.Context, args map[string]inter
 
 	// Write patch to temp file
 	patchPath := "/tmp/.sandbox_patch.diff"
-	if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, patchPath, []byte(patchContent)); err != nil {
+	if err := h.ctx.WriteFileWithRecovery(ctx, patchPath, []byte(patchContent)); err != nil {
 		return fmt.Sprintf("Failed to write patch file: %s", err.Error()), nil
 	}
 
@@ -639,7 +639,7 @@ func (h *sandboxPatchHandler) Execute(ctx context.Context, args map[string]inter
 	}
 
 	cmd := fmt.Sprintf("patch -p%d --batch < %s", strip, patchPath)
-	result, err := h.ctx.Manager.Exec(ctx, h.ctx.SessionID, sandbox.ExecRequest{
+	result, err := h.ctx.ExecWithRecovery(ctx, sandbox.ExecRequest{
 		Command: []string{"sh", "-c", cmd},
 		WorkDir: workDir,
 		Timeout: 30 * time.Second,

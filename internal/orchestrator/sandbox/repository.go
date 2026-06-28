@@ -65,6 +65,13 @@ type Row struct {
 	// Recoverable error state plumbing.
 	ErrorReason sql.NullString `db:"error_reason"`
 	ErrorAt     sql.NullTime   `db:"error_at"`
+	// RecoveryAttempts counts consecutive auto-recovery attempts
+	// (RecoveryChecker) that have not yet produced a successful
+	// convergence. Distinct from ReconcileAttempts (the per-convergence
+	// retry budget, reset to 0 on every successful transition including
+	// the error→reviving recovery hop); recovery_attempts survives the
+	// error→reviving→error cycle so the recovery loop can be bounded.
+	RecoveryAttempts int `db:"recovery_attempts"`
 	// Daytona-style minute intervals (NULL auto_stop = plan-tier default).
 	AutoStopMinutes    sql.NullInt64 `db:"auto_stop_minutes"`
 	AutoArchiveMinutes sql.NullInt64 `db:"auto_archive_minutes"`
@@ -393,6 +400,10 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    workspace_snapshot_ref = $9,
 		    workspace_archive_ref  = $10,
 		    reconcile_attempts  = 0,
+		    -- Forward progress clears the auto-recovery counter: any
+		    -- successful transition (incl. error→reviving→running) means
+		    -- the row is healthy again, so a future death starts clean.
+		    recovery_attempts   = 0,
 		    reconcile_locked_by = NULL,
 		    reconcile_locked_at = NULL,
 		    error_reason        = NULL,
@@ -561,6 +572,50 @@ func (r *Repository) Recover(ctx context.Context, id string) error {
 	res, err := r.db.ExecContext(ctx, q, id)
 	if err != nil {
 		return fmt.Errorf("Recover: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// AutoRecover re-enters convergence for an error/failed row toward its
+// preserved desired_state, exactly like Recover, but INCREMENTS
+// recovery_attempts instead of resetting it. The RecoveryChecker calls
+// this on each automatic retry so the recovery loop is bounded: a row
+// that keeps dying (error→reviving→error) accumulates recovery_attempts
+// until the checker's cap stops retrying, while a successful convergence
+// resets the counter via ApplyTransition.
+//
+// reconcile_attempts IS reset to 0 so the convergence sub-attempt (the
+// revive/stop/terminate) gets its full per-transition retry budget.
+// Returns ErrNotFound when the row isn't in a recoverable state.
+func (r *Repository) AutoRecover(ctx context.Context, id string) error {
+	const q = `
+		UPDATE sandbox_instances
+		SET lifecycle_state = CASE desired_state
+		        WHEN 'running'  THEN 'reviving'
+		        WHEN 'sleeping' THEN 'stopping'
+		        WHEN 'archived' THEN 'archiving'
+		        ELSE 'terminating' END,
+		    status = CASE desired_state
+		        WHEN 'running'  THEN 'reviving'
+		        WHEN 'sleeping' THEN 'stopping'
+		        WHEN 'archived' THEN 'archiving'
+		        ELSE 'terminating' END,
+		    recovery_attempts   = recovery_attempts + 1,
+		    reconcile_attempts  = 0,
+		    reconcile_after     = NOW(),
+		    reconcile_locked_by = NULL,
+		    reconcile_locked_at = NULL,
+		    error               = NULL,
+		    error_reason        = NULL,
+		    error_at            = NULL,
+		    updated_at          = NOW()
+		WHERE id = $1 AND lifecycle_state IN ('error', 'failed')`
+	res, err := r.db.ExecContext(ctx, q, id)
+	if err != nil {
+		return fmt.Errorf("AutoRecover: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
@@ -780,5 +835,6 @@ const selectColumns = `
 	       short_code,
 	       workspace_snapshot_ref, workspace_archive_ref,
 	       error_reason, error_at,
+	       COALESCE(recovery_attempts, 0) AS recovery_attempts,
 	       auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
 	FROM sandbox_instances`

@@ -1952,6 +1952,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			}()
 			log.Printf("[sandbox] health sweeper enabled (interval=%s)", healthSweeper.Interval)
+
+			// RecoveryChecker: the automatic counterpart to a manual
+			// Recover(). Re-converges rows the HealthSweeper moved to the
+			// recoverable 'error' state (e.g. error_reason='vm_not_found')
+			// back toward their preserved desired_state, with bounded
+			// per-row backoff and an attempt cap. Without this a dead VM
+			// the user wanted running parks in 'error' for 365 days.
+			recoveryChecker := sandboxlc.NewRecoveryChecker(agentsDB, repo)
+			go func() {
+				if err := recoveryChecker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+					logger.WithError(err).Error("sandbox_recovery_checker: stopped with error")
+				}
+			}()
+			log.Printf("[sandbox] recovery checker enabled (interval=%s, max_attempts=%d)",
+				recoveryChecker.Interval, recoveryChecker.MaxAttempts)
 		}
 
 		// Wire trooper manager for trooper provisioning/lifecycle

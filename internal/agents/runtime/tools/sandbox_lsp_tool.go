@@ -74,7 +74,7 @@ func (h *sandboxLSPDiagnosticsHandler) Execute(ctx context.Context, params map[s
 		return nil, fmt.Errorf("unsupported language: %s", lang)
 	}
 
-	result, err := mgr.Exec(ctx, h.ctx.SessionID, sandbox.ExecRequest{
+	result, err := h.ctx.ExecWithRecovery(ctx, sandbox.ExecRequest{
 		Command: []string{"/bin/sh", "-c", cmd},
 		Timeout: 25,
 	})
@@ -153,7 +153,7 @@ print(json.dumps(syms))
 		return nil, fmt.Errorf("unsupported language: %s", lang)
 	}
 
-	result, err := mgr.Exec(ctx, h.ctx.SessionID, sandbox.ExecRequest{
+	result, err := h.ctx.ExecWithRecovery(ctx, sandbox.ExecRequest{
 		Command: []string{"/bin/sh", "-c", cmd}, Timeout: 10,
 	})
 	if err != nil {
@@ -216,7 +216,7 @@ func (h *sandboxScreenshotHandler) Execute(ctx context.Context, params map[strin
 		`DISPLAY=:99 scrot %q 2>/dev/null || DISPLAY=:99 import -window root -quality 85 %q 2>/dev/null; base64 %q`,
 		outFile, outFile, outFile,
 	)
-	result, err := mgr.Exec(ctx, h.ctx.SessionID, sandbox.ExecRequest{
+	result, err := h.ctx.ExecWithRecovery(ctx, sandbox.ExecRequest{
 		Command: []string{"/bin/sh", "-c", cmd}, Timeout: 15,
 	})
 	if err != nil {

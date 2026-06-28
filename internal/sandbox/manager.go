@@ -2953,6 +2953,40 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 
 // GetInstanceConfig retrieves the stored config for a sandbox instance by sandbox ID.
 // Used for recreating expired sandboxes with the same configuration.
+// IsSandboxRecoverable reports whether a sandbox the backend can no
+// longer find is expected to come back on its own. True when the
+// lifecycle row still wants it running (desired_state='running') and it
+// hasn't been (or isn't being) terminated — i.e. the HealthSweeper +
+// RecoveryChecker will revive it. Callers that observe a "VM gone" error
+// (e.g. the shell WebSocket) use this to decide whether to tell the
+// client to keep reconnecting through the restart ("recovering") or to
+// give up ("gone"). Best-effort: a nil DB, missing row, or query error
+// returns false (treat as terminal — safer than telling the client to
+// retry a sandbox that will never return).
+func (m *SandboxManager) IsSandboxRecoverable(ctx context.Context, sandboxID string) bool {
+	if m.db == nil || sandboxID == "" {
+		return false
+	}
+	var row struct {
+		Desired   string `db:"desired_state"`
+		Lifecycle string `db:"lifecycle_state"`
+	}
+	const q = `SELECT COALESCE(desired_state, '') AS desired_state,
+	                  COALESCE(lifecycle_state, '') AS lifecycle_state
+	             FROM sandbox_instances WHERE id = $1`
+	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
+		return false
+	}
+	if row.Desired != "running" {
+		return false
+	}
+	switch row.Lifecycle {
+	case "terminating", "terminated":
+		return false
+	}
+	return true
+}
+
 func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string) (*InstanceConfig, string, error) {
 	if m.db == nil {
 		return nil, "", fmt.Errorf("database not available")

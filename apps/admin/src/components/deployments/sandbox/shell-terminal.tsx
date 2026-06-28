@@ -30,6 +30,7 @@ export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResol
         isConnected,
         isReconnecting,
         isGone,
+        isRecovering,
         // Needed by the onShellSessionResolved bubble-up effect below.
         // PR #223 trimmed this destructure for the slim status panel;
         // PR #228 (rebased on top of #223) introduced the effect but
@@ -190,6 +191,7 @@ export function ShellTerminal({ image, sandboxId, sessionId, onShellSessionResol
                 isConnected={isConnected}
                 isReconnecting={isReconnecting}
                 isGone={isGone}
+                isRecovering={isRecovering}
                 onReconnect={handleReconnect}
             />
 

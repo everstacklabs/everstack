@@ -18,13 +18,52 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
+
+// consoleTailBytes caps how much of the guest serial console is replayed
+// into the agent log when a VM exits. ~16 KiB carries a kernel panic plus
+// the OOM-killer process table that precedes it without flooding logs.
+const consoleTailBytes = 16 * 1024
+
+// readConsoleTail returns the last max bytes of the guest console log as a
+// string for post-mortem logging. Best-effort: any read error yields a
+// short marker rather than failing the VM-exit path, and an empty file (a
+// VM that died before printing anything) reports "<empty>".
+func readConsoleTail(path string, max int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Sprintf("<unavailable: %v>", err)
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Sprintf("<unavailable: %v>", err)
+	}
+	if info.Size() == 0 {
+		return "<empty>"
+	}
+	if info.Size() > max {
+		if _, err := f.Seek(info.Size()-max, io.SeekStart); err != nil {
+			return fmt.Sprintf("<unavailable: %v>", err)
+		}
+	}
+	buf, err := io.ReadAll(f)
+	if err != nil {
+		return fmt.Sprintf("<unavailable: %v>", err)
+	}
+	if s := strings.TrimSpace(string(buf)); s != "" {
+		return s
+	}
+	return "<empty>"
+}
 
 // supervisorEnvVar is the env var fcagent reads at startup to
 // decide whether to route VM launches through the host-side
@@ -202,12 +241,21 @@ func launchViaDirectExec(cfg FirecrackerConfig, opts LaunchOptions) (*launchResu
 		if console != nil {
 			_ = console.Close()
 		}
+		// Replay the guest's final serial console into the agent's own
+		// log (kubectl logs) BEFORE the workdir reconciler reaps
+		// console.log ~5min later. Without this the kernel panic /
+		// OOM-killer table that actually killed the VM lives only in a
+		// file that's about to be deleted, so a 'vm_not_found' death
+		// stays undiagnosable (see project_sandbox_vm_5min_death). The
+		// tail is centralized + durable; the file remains for deep dives
+		// until reap.
+		tail := readConsoleTail(consolePath, consoleTailBytes)
 		if waitErr != nil {
-			log.Printf("firecracker: VM process for sandbox %s exited: %v (guest console: %s)",
-				opts.SandboxID, waitErr, consolePath)
+			log.Printf("firecracker: VM process for sandbox %s exited: %v (guest console: %s)\n--- guest console tail (%s) ---\n%s\n--- end guest console tail ---",
+				opts.SandboxID, waitErr, consolePath, opts.SandboxID, tail)
 		} else {
-			log.Printf("firecracker: VM process for sandbox %s exited with status 0, guest-initiated shutdown or reboot (guest console: %s)",
-				opts.SandboxID, consolePath)
+			log.Printf("firecracker: VM process for sandbox %s exited with status 0, guest-initiated shutdown or reboot (guest console: %s)\n--- guest console tail (%s) ---\n%s\n--- end guest console tail ---",
+				opts.SandboxID, consolePath, opts.SandboxID, tail)
 		}
 	}()
 
