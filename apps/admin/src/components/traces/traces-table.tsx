@@ -31,6 +31,21 @@ const { Sheet, SheetHeader, SheetContent, SheetTitle, Badge, Tooltip, TooltipPro
 // each render (would churn downstream memoization). See the Zustand-selector rule.
 const EMPTY_CUSTOM_COLUMNS: CustomColumnDef[] = []
 
+// Reserved custom-column keys the backend injects for the Trace Name column:
+// a coding-agent client key (for the logo) and the display name. The
+// "__everstack_" prefix keeps them out of the generic custom-column renderer.
+const RESERVED_CLIENT_KEY = '__everstack_client'
+const RESERVED_TRACE_NAME_KEY = '__everstack_trace_name'
+
+// Map a coding-agent client to a provider name so we can reuse the existing
+// provider logos (Anthropic mark for Claude Code, OpenAI for Codex, Gemini for
+// Gemini CLI) instead of shipping new assets.
+const CLIENT_TO_PROVIDER: Record<string, string> = {
+    'claude-code': 'anthropic',
+    codex: 'openai',
+    'gemini-cli': 'google',
+}
+
 // formatCustomColumnValue renders a resolved custom-column string per its
 // declared type. Values arrive as strings in trace.customColumns.
 function formatCustomColumnValue(raw: string | undefined, valueType: string): string {
@@ -306,6 +321,35 @@ export const TracesTable = ({
                     {formatRelativeTime(trace.startTime)}
                 </span>
             ),
+        },
+        {
+            id: 'trace_name',
+            header: 'Trace Name',
+            width: 190,
+            minWidth: 120,
+            render: (trace: Trace) => {
+                const client = trace.customColumns?.[RESERVED_CLIENT_KEY]
+                const name =
+                    trace.customColumns?.[RESERVED_TRACE_NAME_KEY] || client
+                if (!name) {
+                    return <span className='text-white/30'>—</span>
+                }
+                return (
+                    <span className='flex items-center gap-1.5 min-w-0'>
+                        {client && (
+                            <ProviderDisplay
+                                providerName={CLIENT_TO_PROVIDER[client] ?? client}
+                                isActive={false}
+                                useImage={true}
+                                size='sm'
+                            />
+                        )}
+                        <span className='text-sm text-white/80 truncate'>
+                            {name}
+                        </span>
+                    </span>
+                )
+            },
         },
         {
             id: 'trace_id',

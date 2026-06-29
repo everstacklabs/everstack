@@ -359,7 +359,11 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 				if(max(SpanName LIKE 'sandbox.%%'), 'sandbox', ''),
 				if(max(SpanName LIKE 'browser.%%'), 'browser', ''),
 				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')
-			]) as trace_kinds%s
+			]) as trace_kinds,
+			any(ServiceName) as service_name,
+			any(ScopeName) as scope_name,
+			maxIf(SpanAttributes['trace.name'], ParentSpanId = '') as trace_name_attr,
+			anyIf(SpanName, ParentSpanId = '') as root_span_name%s
 		FROM otel_traces
 		WHERE %s
 		GROUP BY TraceId
@@ -446,6 +450,10 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.ReasoningTokens,
 			&trace.Metadata,
 			&trace.TraceKinds,
+			&trace.ServiceName,
+			&trace.ScopeName,
+			&trace.TraceNameAttr,
+			&trace.RootSpanName,
 		}
 		// The custom_attr_columns map column is present only when the query
 		// projected it; scan it into the read model when so.
