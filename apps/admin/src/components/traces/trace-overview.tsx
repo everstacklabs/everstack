@@ -290,7 +290,7 @@ function TokenBreakdownSection({
     <div className="space-y-4">
       {/* Always show input/output distribution */}
       {totalTokens > 0 && (
-        <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+        <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
           <div className="flex items-center gap-2 mb-3">
             <Zap className="h-4 w-4 text-brand-main-400" />
             <span className="font-medium text-sm text-zinc-200">
@@ -364,7 +364,7 @@ function TokenBreakdownSection({
         <>
           {/* Prompt Token Breakdown */}
           {(cachedTokens > 0 || promptDetails) && (
-            <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+            <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
               <div className="flex items-center gap-2 mb-3">
                 <Target className={cn('h-4 w-4', tokenTint.input.text)} />
                 <span className="font-medium text-sm text-zinc-200">
@@ -411,7 +411,7 @@ function TokenBreakdownSection({
 
           {/* Completion Token Breakdown */}
           {(reasoningTokens > 0 || completionDetails) && (
-            <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+            <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
               <div className="flex items-center gap-2 mb-3">
                 <Sparkles className={cn('h-4 w-4', tokenTint.reasoning.text)} />
                 <span className="font-medium text-sm text-zinc-200">
@@ -473,7 +473,7 @@ function TokenBreakdownSection({
 
           {/* Per-Message Token Breakdown */}
           {perMessageTokens.length > 0 && (
-            <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+            <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
               <div className="flex items-center gap-2 mb-3">
                 <MessageSquare className={cn('h-4 w-4', tokenTint.input.text)} />
                 <span className="font-medium text-sm text-zinc-200">
@@ -516,7 +516,7 @@ function TokenBreakdownSection({
           )}
         </>
       ) : (
-        <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+        <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
           <div className="flex items-center gap-2 text-zinc-400">
             <Info className="h-4 w-4" />
             <span className="text-sm">
@@ -913,7 +913,7 @@ function IOViewer({
   }
 
   return (
-    <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
+    <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
       <div className="flex items-center gap-2 ">
         <Icon className="h-4 w-4 text-brand-main-200" />
         <span className="font-medium text-sm text-zinc-200">{title}</span>
@@ -940,7 +940,7 @@ function IOViewer({
           </Badge>
         )}
       </div>
-      <div className="rounded-md py-2 overflow-auto">
+      <div className="rounded py-2 overflow-auto">
         {viewMode === 'formatted' ? renderFormatted() : renderJson()}
       </div>
     </div>
@@ -981,13 +981,13 @@ function ErrorDeepDivePanel({ span }: { span: Span }) {
     : ''
 
   return (
-    <div className={cn('rounded-lg p-4 border', statusTint.error.bg, statusTint.error.border)}>
+    <div className={cn('rounded p-4 border', statusTint.error.bg, statusTint.error.border)}>
       <div className="flex items-center gap-2 mb-3">
         <XCircle className={cn('h-4 w-4', statusTint.error.text)} />
         <span className={cn('font-medium text-sm', statusTint.error.text)}>Error Details</span>
       </div>
       {statusMessage && (
-        <div className={cn('rounded-md p-3 mb-3 border', statusTint.error.bg, statusTint.error.border)}>
+        <div className={cn('rounded p-3 mb-3 border', statusTint.error.bg, statusTint.error.border)}>
           <pre className={cn('text-xs font-mono whitespace-pre-wrap break-all', statusTint.error.text)}>
             {statusMessage}
           </pre>
@@ -1110,7 +1110,7 @@ function StreamingMetricsCard({ span }: { span: Span }) {
         : statusTint.error.bar
 
   return (
-    <div className="bg-brand-main-600/20 rounded-lg p-4 border border-brand-main-500">
+    <div className="bg-brand-main-600/20 rounded p-4 border border-brand-main-500">
       <div className="flex items-center gap-2 mb-3">
         <Radio className="h-4 w-4 text-brand-main-200" />
         <span className="font-medium text-sm text-zinc-200">
@@ -1187,7 +1187,7 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
   const savings = Number(getAttr(cacheSpan, 'cache.savings') || 0)
 
   return (
-    <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+    <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
       <div className="flex items-center gap-2 mb-3">
         <Database className="h-4 w-4 text-brand-main-200" />
         <span className="font-medium text-sm text-zinc-200">
@@ -1351,7 +1351,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-4 p-3 my-3 bg-brand-main-600/10 rounded-lg border border-brand-main-500">
+          <div className="grid grid-cols-4 gap-4 p-3 my-3 bg-brand-main-600/10 rounded border border-brand-main-500">
             <div>
               <p className="text-xs text-zinc-400">Duration</p>
               <p className="text-sm font-mono text-zinc-200 flex items-center gap-1">
@@ -1475,7 +1475,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                 <TabsContent value="metadata" className="m-0 h-full overflow-auto">
                   <div className="px-3 space-y-3">
                     {/* Trace Info */}
-                    <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
+                    <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                       <div className="flex items-center gap-2">
                         <Info className="h-4 w-4 text-brand-main-200" />
                         <span className="font-medium text-sm text-zinc-200">
@@ -1623,7 +1623,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                       if (!requestedModel && !servedModel) return null
 
                       return (
-                        <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
+                        <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                           <div className="flex items-center gap-2">
                             <Layers className="h-4 w-4 text-brand-main-200" />
                             <span className="font-medium text-sm text-zinc-200">
@@ -1721,7 +1721,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                         return null
 
                       return (
-                        <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
+                        <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                           <div className="flex items-center gap-2">
                             <Server className="h-4 w-4 text-brand-main-200" />
                             <span className="font-medium text-sm text-zinc-200">
@@ -1775,7 +1775,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                         return null
 
                       return (
-                        <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
+                        <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                           <div className="flex items-center gap-2">
                             <Code className="h-4 w-4 text-brand-main-200" />
                             <span className="font-medium text-sm text-zinc-200">
@@ -1813,14 +1813,14 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                       if (!params || Object.keys(params).length === 0) return null
 
                       return (
-                        <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
+                        <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                           <div className="flex items-center gap-2">
                             <Gauge className="h-4 w-4 text-brand-main-200" />
                             <span className="font-medium text-sm text-zinc-200">
                               Model Parameters
                             </span>
                           </div>
-                          <div className="rounded-md py-2">
+                          <div className="rounded py-2">
                             <JsonViewer data={params} />
                           </div>
                         </div>
@@ -1833,25 +1833,25 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                   <div className="px-3 space-y-4">
                     {/* Token Summary */}
                     <div className="grid grid-cols-4 gap-2">
-                      <div className="bg-brand-main-600/20 rounded-md px-4 py-2 border border-brand-main-500">
+                      <div className="bg-brand-main-600/20 rounded px-4 py-2 border border-brand-main-500">
                         <span className="text-xs text-zinc-400">Input Tokens</span>
                         <p className="text-lg font-mono text-zinc-200">
                           {formatTokens(summary.tokens.inputTokens)}
                         </p>
                       </div>
-                      <div className="bg-brand-main-600/20 rounded-md px-4 py-2 border border-brand-main-500">
+                      <div className="bg-brand-main-600/20 rounded px-4 py-2 border border-brand-main-500">
                         <span className="text-xs text-zinc-400">Output Tokens</span>
                         <p className="text-lg font-mono text-zinc-200">
                           {formatTokens(summary.tokens.outputTokens)}
                         </p>
                       </div>
-                      <div className="bg-brand-main-600/20 rounded-md px-4 py-2 border border-brand-main-500">
+                      <div className="bg-brand-main-600/20 rounded px-4 py-2 border border-brand-main-500">
                         <span className="text-xs text-zinc-400">Total Tokens</span>
                         <p className="text-lg font-mono text-zinc-200">
                           {formatTokens(summary.tokens.totalTokens)}
                         </p>
                       </div>
-                      <div className="bg-brand-main-600/20 rounded-md px-4 py-2 border border-brand-main-500">
+                      <div className="bg-brand-main-600/20 rounded px-4 py-2 border border-brand-main-500">
                         <span className="text-xs text-zinc-400">
                           Estimated Cost
                         </span>
@@ -1982,7 +1982,7 @@ function MetricsCard({
   metrics: Record<string, unknown>
 }) {
   return (
-    <div className="bg-brand-main-600/20 rounded-lg p-4 border border-brand-main-500">
+    <div className="bg-brand-main-600/20 rounded p-4 border border-brand-main-500">
       <div className="flex items-center gap-2 mb-3">
         <Icon className="h-4 w-4 text-brand-main-200" />
         <span className="font-medium text-sm text-zinc-200">{title}</span>
@@ -2154,7 +2154,7 @@ function SpanEventRow({
       />
       <div
         className={cn(
-          'rounded-lg border bg-brand-main-800/40 transition-colors',
+          'rounded border bg-brand-main-800/40 transition-colors',
           'border-brand-main-500/70 hover:bg-brand-main-700/30',
         )}
       >
@@ -2369,7 +2369,7 @@ function SpanDetailView({ span }: { span: Span }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-4 p-3 my-3 bg-brand-main-600/10 rounded-lg border border-brand-main-500">
+        <div className="grid grid-cols-4 gap-4 p-3 my-3 bg-brand-main-600/10 rounded border border-brand-main-500">
           <div>
             <p className="text-xs text-zinc-400">Duration</p>
             <p className="text-sm font-mono text-zinc-200 flex items-center gap-1">
@@ -2528,7 +2528,7 @@ function SpanDetailView({ span }: { span: Span }) {
                         <AccordionItem
                           key={groupName}
                           value={groupName}
-                          className="border border-brand-main-500 rounded-lg px-4 bg-brand-main-600/10"
+                          className="border border-brand-main-500 rounded px-4 bg-brand-main-600/10"
                         >
                           <AccordionTrigger className="hover:no-underline py-2.5">
                             <div className="flex w-full items-center gap-2">
@@ -2678,7 +2678,7 @@ function SpanDetailView({ span }: { span: Span }) {
           >
             <div className="px-4 space-y-4">
               {/* Span Identity */}
-              <div className="bg-brand-main-600/10 rounded-lg p-4 border border-brand-main-500">
+              <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
                 <h4 className="text-xs font-medium text-zinc-400 mb-3">
                   Span Identity
                 </h4>
@@ -2692,7 +2692,7 @@ function SpanDetailView({ span }: { span: Span }) {
               </div>
               {/* Resource Attributes */}
               {Object.keys(span.resourceAttributes || {}).length > 0 && (
-                <div className="bg-brand-main-600/10 rounded-lg p-4 border border-brand-main-500">
+                <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
                   <h4 className="text-xs font-medium text-zinc-400 mb-3">
                     Resource Attributes
                   </h4>
