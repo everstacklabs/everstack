@@ -6,7 +6,7 @@ import { toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { useState, useRef, useEffect } from 'react'
-import { Check, AlertCircle, CheckCircle2, GitCompare, GitBranch, Layers, Zap, User, Hash, Database, Brain } from 'lucide-react'
+import { Check, AlertCircle, GitCompare, GitBranch, Layers, Zap, User, Hash, Database, Brain } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { Route } from '@/routes/observability/traces'
 import { NavigationButtons } from '../common/navigation-buttons'
@@ -23,8 +23,10 @@ import {
     formatCost,
     formatTokensCompact,
     truncateText,
-    safeJsonParse
+    safeJsonParse,
+    safeBigIntToNumber,
 } from '@/utils/trace-formatters'
+import { cn } from '@everstack/utils/functions/cn'
 import { ProviderDisplay } from '../providers/provider-icon'
 import { capitalize } from '@everstack/utils/functions/capitalize'
 import { inferProviderFromModel } from '@/utils/infer-provider-from-model'
@@ -291,11 +293,15 @@ export const TracesTable = ({
                 const isError = trace.status?.toUpperCase() === 'ERROR'
                 return (
                     <div className='flex items-center justify-center'>
-                        {isError ? (
-                            <AlertCircle className='w-4 h-4 text-rose-400' />
-                        ) : (
-                            <CheckCircle2 className='w-4 h-4 text-emerald-400/50' />
-                        )}
+                        <span
+                            title={isError ? 'Error' : 'OK'}
+                            className={cn(
+                                'size-2 rounded-full ring-4',
+                                isError
+                                    ? 'bg-rose-400 ring-rose-500/15'
+                                    : 'bg-emerald-400/80 ring-emerald-500/10',
+                            )}
+                        />
                     </div>
                 )
             },
@@ -306,7 +312,7 @@ export const TracesTable = ({
             width: 150,
             minWidth: 120,
             render: (trace: Trace) => (
-                <span className='text-sm text-white/70'>
+                <span className='text-[13px] text-white/70 tabular-nums'>
                     {formatRelativeTime(trace.startTime)}
                 </span>
             ),
@@ -338,9 +344,18 @@ export const TracesTable = ({
             header: 'Duration',
             width: 120,
             minWidth: 100,
-            render: (trace: Trace) => (
-                <span className='font-mono text-sm'>{formatDuration(trace.totalDuration)}</span>
-            ),
+            render: (trace: Trace) => {
+                // Grade by magnitude so slow traces pop: <1s neutral, 1-5s amber,
+                // >5s rose. Color is a signal, not decoration.
+                const ms = safeBigIntToNumber(trace.totalDuration as any) / 1_000_000
+                const tone =
+                    ms >= 5000 ? 'text-rose-300' : ms >= 1000 ? 'text-amber-300' : 'text-white/80'
+                return (
+                    <span className={cn('font-mono text-sm tabular-nums', tone)}>
+                        {formatDuration(trace.totalDuration)}
+                    </span>
+                )
+            },
         },
         {
             id: 'provider',
@@ -664,7 +679,12 @@ export const TracesTable = ({
                 selectedRows={selectedRows}
                 onSelectionChange={setSelectedRows}
                 rowKey={(trace) => trace.traceId}
-                rowClassName={(trace) => trace.traceId === selectedTraceId ? 'bg-brand-secondary-500/20' : ''}
+                rowClassName={(trace) => cn(
+                    'transition-colors',
+                    trace.traceId === selectedTraceId
+                        ? 'bg-brand-secondary-500/20'
+                        : 'hover:bg-brand-main-700/30',
+                )}
                 rowRefs={rowRefs}
                 minTableWidth='1800px'
                 enableVirtualization={true}
