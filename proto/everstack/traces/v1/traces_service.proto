@@ -257,7 +257,64 @@ service TracesService {
       body: "*"
     };
   }
+
+  // Classification rule RPCs: tenant SpanName-pattern -> kind rules that extend
+  // the built-in trace-kind classifier.
+
+  // ListClassificationRules returns the tenant's classification rules.
+  rpc ListClassificationRules(ListClassificationRulesRequest) returns (ListClassificationRulesResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/classification-rules/list"
+      body: "*"
+    };
+  }
+
+  // AddClassificationRule adds a SpanName-pattern -> kind rule.
+  rpc AddClassificationRule(AddClassificationRuleRequest) returns (AddClassificationRuleResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/classification-rules"
+      body: "*"
+    };
+  }
+
+  // DeleteClassificationRule removes a classification rule.
+  rpc DeleteClassificationRule(DeleteClassificationRuleRequest) returns (DeleteClassificationRuleResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/classification-rules/delete"
+      body: "*"
+    };
+  }
 }
+
+// ClassificationRule assigns kind to spans whose name is LIKE pattern. pattern
+// is a SpanName LIKE pattern (e.g. "retriever.%"); kind is the label shown in
+// the Type column.
+message ClassificationRule {
+  string pattern = 1;
+  string kind = 2;
+}
+
+message ListClassificationRulesRequest {}
+
+message ListClassificationRulesResponse {
+  repeated ClassificationRule rules = 1;
+}
+
+message AddClassificationRuleRequest {
+  string pattern = 1;
+  string kind = 2;
+}
+
+message AddClassificationRuleResponse {
+  ClassificationRule rule = 1;
+}
+
+message DeleteClassificationRuleRequest {
+  string pattern = 1;
+  string kind = 2;
+}
+
+message DeleteClassificationRuleResponse {}
 
 // SemanticMapping aliases a tenant attribute key into a typed field. field is
 // one of model|provider|session|user|cost|input|output|input_tokens|

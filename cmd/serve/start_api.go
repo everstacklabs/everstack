@@ -66,6 +66,7 @@ import (
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
 	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
 	telegrampkg "github.com/everstacklabs/everstack/internal/channels/telegram"
+	"github.com/everstacklabs/everstack/internal/classificationrules"
 	"github.com/everstacklabs/everstack/internal/commands"
 	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
 	internalcfg "github.com/everstacklabs/everstack/internal/config"
@@ -2889,6 +2890,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			tracesServer.SetCustomColumnStore(customcolumns.NewStore(chScoreDB))
 			tracesServer.SetTraceViewStore(traceviews.NewStore(chScoreDB))
 			tracesServer.SetSemanticMappingStore(semanticmappings.NewStore(chScoreDB))
+			tracesServer.SetClassificationRuleStore(classificationrules.NewStore(chScoreDB))
 			// Wire auto-scoring into agent turns
 			agentsServer.SetScoreRecorder(scoreRecorder)
 			// Wire the sampling-eval-rules runner so it can write to

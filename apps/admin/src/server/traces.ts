@@ -40,8 +40,11 @@ import {
   ListSemanticMappingsRequestSchema,
   AddSemanticMappingRequestSchema,
   DeleteSemanticMappingRequestSchema,
+  ListClassificationRulesRequestSchema,
+  AddClassificationRuleRequestSchema,
+  DeleteClassificationRuleRequestSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
-import type { CustomColumnDef, TraceView, SemanticMapping } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import type { CustomColumnDef, TraceView, SemanticMapping, ClassificationRule } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 const env = ((typeof import.meta !== 'undefined'
   ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -415,4 +418,34 @@ export async function deleteSemanticMapping(
 ): Promise<void> {
   const req = create(DeleteSemanticMappingRequestSchema, { field, attrKey })
   await tracesClient.deleteSemanticMapping(req)
+}
+
+// ---------------------------------------------------------------------------
+// Classification rules
+// ---------------------------------------------------------------------------
+
+export async function listClassificationRules(opts?: {
+  signal?: AbortSignal
+}): Promise<ClassificationRule[]> {
+  const req = create(ListClassificationRulesRequestSchema, {})
+  const response = await tracesClient.listClassificationRules(req, {
+    signal: opts?.signal,
+  })
+  return response.rules
+}
+
+export async function addClassificationRule(
+  pattern: string,
+  kind: string,
+): Promise<void> {
+  const req = create(AddClassificationRuleRequestSchema, { pattern, kind })
+  await tracesClient.addClassificationRule(req)
+}
+
+export async function deleteClassificationRule(
+  pattern: string,
+  kind: string,
+): Promise<void> {
+  const req = create(DeleteClassificationRuleRequestSchema, { pattern, kind })
+  await tracesClient.deleteClassificationRule(req)
 }

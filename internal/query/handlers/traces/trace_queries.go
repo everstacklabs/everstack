@@ -69,6 +69,17 @@ type ListTracesQuery struct {
 	// SemanticMappings is field -> extra attribute keys (tenant aliases). Folded
 	// into the coalesce for that field in the list query.
 	SemanticMappings map[string][]string `json:"semantic_mappings,omitempty"`
+
+	// ClassificationRules are tenant SpanName-pattern -> kind rules folded into
+	// the trace_kinds derivation. Pattern is bound as a parameter; Kind is
+	// charset-validated and inlined as the array element value.
+	ClassificationRules []ClassificationRule `json:"classification_rules,omitempty"`
+}
+
+// ClassificationRule is one tenant trace-kind rule.
+type ClassificationRule struct {
+	Pattern string // SpanName LIKE pattern, bound as a parameter
+	Kind    string // validated label, inlined as the array element value
 }
 
 // CustomAttrColumn is one user-defined attribute-sourced column.

@@ -335,6 +335,16 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		customAttrProjection = ", map(" + strings.Join(pairs, ", ") + ") as custom_attr_columns"
 	}
 
+	// Tenant classification rules extend the built-in trace_kinds array. Pattern
+	// is bound (?), Kind is validated + inlined. These SELECT params come before
+	// the custom-attribute params (the kinds array is earlier in the SELECT).
+	classificationElements := ""
+	var classificationSelectArgs []interface{}
+	for _, rule := range listQuery.ClassificationRules {
+		classificationElements += fmt.Sprintf(", if(max(SpanName LIKE ?), '%s', '')", rule.Kind)
+		classificationSelectArgs = append(classificationSelectArgs, rule.Pattern)
+	}
+
 	// Build final query from otel_traces directly with aggregation (includes rich trace fields)
 	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
 	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
@@ -372,7 +382,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 				if(max(SpanName LIKE 'agent.%%'), 'agent', ''),
 				if(max(SpanName LIKE 'sandbox.%%'), 'sandbox', ''),
 				if(max(SpanName LIKE 'browser.%%'), 'browser', ''),
-				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')
+				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')%s
 			]) as trace_kinds%s
 		FROM otel_traces
 		WHERE %s
@@ -389,13 +399,15 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		sessionFrag,
 		costFrag,
 		inputTokensFrag, outputTokensFrag, totalTokensFrag,
+		classificationElements,
 		customAttrProjection,
 		joinConditions(whereConditions), havingClause)
 
-	// SELECT-clause params (custom attribute refs) precede the WHERE params in
-	// the SQL, so they go to the front of the arg list.
-	if len(customAttrSelectArgs) > 0 {
-		args = append(append([]interface{}{}, customAttrSelectArgs...), args...)
+	// SELECT-clause params precede the WHERE params in the SQL, so they go to the
+	// front of the arg list, in SELECT order: classification patterns (in the
+	// trace_kinds array) then custom-attribute refs (the trailing map column).
+	if selectArgs := append(append([]interface{}{}, classificationSelectArgs...), customAttrSelectArgs...); len(selectArgs) > 0 {
+		args = append(selectArgs, args...)
 	}
 
 	// Append HAVING args before LIMIT/OFFSET

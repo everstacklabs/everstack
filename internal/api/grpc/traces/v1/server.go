@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/classificationrules"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/customcolumns"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -34,12 +35,13 @@ import (
 
 // Server implements the TracesService gRPC server
 type Server struct {
-	ctx              context.Context
-	scoreRecorder    *scores.Recorder
-	overlayRecorder  *traceoverlays.Recorder
-	customColumns    *customcolumns.Store
-	traceViews       *traceviews.Store
-	semanticMappings *semanticmappings.Store
+	ctx                 context.Context
+	scoreRecorder       *scores.Recorder
+	overlayRecorder     *traceoverlays.Recorder
+	customColumns       *customcolumns.Store
+	traceViews          *traceviews.Store
+	semanticMappings    *semanticmappings.Store
+	classificationRules *classificationrules.Store
 }
 
 // SetCustomColumnStore wires the tenant-scoped custom-column registry so the
@@ -58,6 +60,12 @@ func (s *Server) SetTraceViewStore(store *traceviews.Store) {
 // list query can fold tenant attribute aliases into the typed-field coalesce.
 func (s *Server) SetSemanticMappingStore(store *semanticmappings.Store) {
 	s.semanticMappings = store
+}
+
+// SetClassificationRuleStore wires the tenant classification-rule registry so
+// the list query can fold tenant SpanName-pattern -> kind rules into trace_kinds.
+func (s *Server) SetClassificationRuleStore(store *classificationrules.Store) {
+	s.classificationRules = store
 }
 
 // CreateServerWithContext creates a new traces gRPC server with context
@@ -166,6 +174,18 @@ func (s *Server) ListTraces(
 		}
 	}
 
+	// Tenant classification rules extend the trace_kinds derivation.
+	var classRules []traceshandler.ClassificationRule
+	if s.classificationRules != nil {
+		if rules, rerr := s.classificationRules.List(ctx); rerr != nil {
+			logger.WithFields("error", rerr.Error()).Warn("failed to load classification rules; continuing without")
+		} else {
+			for _, r := range rules {
+				classRules = append(classRules, traceshandler.ClassificationRule{Pattern: r.Pattern, Kind: r.Kind})
+			}
+		}
+	}
+
 	// Send initial batch
 	correlationID := req.Msg.GetCorrelationId()
 	listQuery := traceshandler.NewListTracesQuery(
@@ -183,6 +203,7 @@ func (s *Server) ListTraces(
 	listQuery.Offset = offset
 	listQuery.CustomAttrColumns = ccAttrCols
 	listQuery.SemanticMappings = semMappings
+	listQuery.ClassificationRules = classRules
 
 	// Apply multi-dimension filters (P0.3)
 	if req.Msg.UserId != nil {
@@ -297,6 +318,7 @@ func (s *Server) ListTraces(
 			tailQuery.Limit = 100
 			tailQuery.CustomAttrColumns = ccAttrCols
 			tailQuery.SemanticMappings = semMappings
+			tailQuery.ClassificationRules = classRules
 
 			result, err := sys.QueryBus.Execute(ctx, tailQuery)
 			if err != nil {
@@ -2816,4 +2838,59 @@ func (s *Server) DeleteSemanticMapping(
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	return connect.NewResponse(&tracespb.DeleteSemanticMappingResponse{}), nil
+}
+
+// ============================================================================
+// Classification rules
+// ============================================================================
+
+// ListClassificationRules returns the tenant's classification rules.
+func (s *Server) ListClassificationRules(
+	ctx context.Context,
+	_ *connect.Request[tracespb.ListClassificationRulesRequest],
+) (*connect.Response[tracespb.ListClassificationRulesResponse], error) {
+	if s.classificationRules == nil {
+		return connect.NewResponse(&tracespb.ListClassificationRulesResponse{}), nil
+	}
+	rules, err := s.classificationRules.List(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*tracespb.ClassificationRule, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, &tracespb.ClassificationRule{Pattern: r.Pattern, Kind: r.Kind})
+	}
+	return connect.NewResponse(&tracespb.ListClassificationRulesResponse{Rules: out}), nil
+}
+
+// AddClassificationRule adds a SpanName-pattern -> kind rule.
+func (s *Server) AddClassificationRule(
+	ctx context.Context,
+	req *connect.Request[tracespb.AddClassificationRuleRequest],
+) (*connect.Response[tracespb.AddClassificationRuleResponse], error) {
+	if s.classificationRules == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("classification rules not configured"))
+	}
+	pattern := strings.TrimSpace(req.Msg.GetPattern())
+	kind := strings.TrimSpace(req.Msg.GetKind())
+	if err := s.classificationRules.Add(ctx, pattern, kind); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.AddClassificationRuleResponse{
+		Rule: &tracespb.ClassificationRule{Pattern: pattern, Kind: kind},
+	}), nil
+}
+
+// DeleteClassificationRule removes a classification rule.
+func (s *Server) DeleteClassificationRule(
+	ctx context.Context,
+	req *connect.Request[tracespb.DeleteClassificationRuleRequest],
+) (*connect.Response[tracespb.DeleteClassificationRuleResponse], error) {
+	if s.classificationRules == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("classification rules not configured"))
+	}
+	if err := s.classificationRules.Delete(ctx, strings.TrimSpace(req.Msg.GetPattern()), strings.TrimSpace(req.Msg.GetKind())); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.DeleteClassificationRuleResponse{}), nil
 }
