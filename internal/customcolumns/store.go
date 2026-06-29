@@ -137,7 +137,7 @@ func (r *Store) List(ctx context.Context) ([]StoredColumn, error) {
 		return []StoredColumn{}, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT ColKey, Label, ValueType, Source, SourceRef, Position, IsActive, UpdatedAt
+		SELECT ColKey, Label, ValueType, Source, SourceRef, Position, IsActive, LatestUpdatedAt
 		FROM (
 			SELECT
 				ColKey,
@@ -147,7 +147,7 @@ func (r *Store) List(ctx context.Context) ([]StoredColumn, error) {
 				argMax(SourceRef, UpdatedAt) AS SourceRef,
 				argMax(Position, UpdatedAt) AS Position,
 				argMax(IsActive, UpdatedAt) AS IsActive,
-				max(UpdatedAt) AS UpdatedAt
+				max(UpdatedAt) AS LatestUpdatedAt
 			FROM otel_trace_custom_columns
 			WHERE TenantId = ?
 			GROUP BY ColKey

@@ -104,7 +104,7 @@ func (r *Store) List(ctx context.Context) ([]View, error) {
 		return []View{}, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT ViewId, Name, ConfigJson, AuthorUserId, IsActive, UpdatedAt
+		SELECT ViewId, Name, ConfigJson, AuthorUserId, IsActive, LatestUpdatedAt
 		FROM (
 			SELECT
 				ViewId,
@@ -112,7 +112,7 @@ func (r *Store) List(ctx context.Context) ([]View, error) {
 				argMax(ConfigJson, UpdatedAt) AS ConfigJson,
 				argMax(AuthorUserId, UpdatedAt) AS AuthorUserId,
 				argMax(IsActive, UpdatedAt) AS IsActive,
-				max(UpdatedAt) AS UpdatedAt
+				max(UpdatedAt) AS LatestUpdatedAt
 			FROM otel_trace_views
 			WHERE TenantId = ?
 			GROUP BY ViewId

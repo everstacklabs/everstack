@@ -119,12 +119,12 @@ func (r *Store) List(ctx context.Context) ([]Rule, error) {
 		return []Rule{}, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT Pattern, Kind, IsActive, UpdatedAt
+		SELECT Pattern, Kind, IsActive, LatestUpdatedAt
 		FROM (
 			SELECT
 				Pattern, Kind,
 				argMax(IsActive, UpdatedAt) AS IsActive,
-				max(UpdatedAt) AS UpdatedAt
+				max(UpdatedAt) AS LatestUpdatedAt
 			FROM otel_trace_classification_rules
 			WHERE TenantId = ?
 			GROUP BY Pattern, Kind

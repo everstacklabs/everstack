@@ -143,12 +143,12 @@ func (r *Store) List(ctx context.Context) ([]Mapping, error) {
 		return []Mapping{}, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT Field, AttrKey, IsActive, UpdatedAt
+		SELECT Field, AttrKey, IsActive, LatestUpdatedAt
 		FROM (
 			SELECT
 				Field, AttrKey,
 				argMax(IsActive, UpdatedAt) AS IsActive,
-				max(UpdatedAt) AS UpdatedAt
+				max(UpdatedAt) AS LatestUpdatedAt
 			FROM otel_trace_semantic_mappings
 			WHERE TenantId = ?
 			GROUP BY Field, AttrKey
