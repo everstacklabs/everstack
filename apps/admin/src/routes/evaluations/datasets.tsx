@@ -8,6 +8,8 @@ import {
     useCreateDataset,
     useDeleteDataset,
 } from '@/hooks/evaluations/use-datasets'
+import { usePermissions } from '@/hooks/auth'
+import { usePermissionSet } from '@/hooks/authz/use-permission-set'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
@@ -54,6 +56,18 @@ function DatasetsPageContent() {
     const { data: datasets, isLoading } = useDatasets()
     const createMutation = useCreateDataset()
     const deleteMutation = useDeleteDataset()
+
+    // Per-resource delete gating: a creator/shared user resolves via the backend
+    // PermissionSet; owners/admins resolve via their coarse role. Falls back to
+    // the role when authz is disabled or the snapshot is empty.
+    const { can } = usePermissions()
+    const deleteChecks = (datasets ?? []).map((d: { id: string }) => ({
+        permission: 'resource:delete' as const,
+        object: `dataset:${d.id}`,
+    }))
+    const { permissions } = usePermissionSet(deleteChecks)
+    const canDeleteDataset = (id: string) =>
+        can('resource:delete') || permissions.has('resource:delete', `dataset:${id}`)
 
     const [dialogOpen, setDialogOpen] = useState(false)
     const [name, setName] = useState('')
@@ -143,17 +157,19 @@ function DatasetsPageContent() {
             resizable: false,
             render: (dataset: any) => (
                 <div className="flex items-center justify-center" data-row-actions>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
-                        onClick={() => {
-                            setDeleteConfirmId(dataset.id)
-                            setDeleteConfirmName(dataset.name)
-                        }}
-                        title="Delete dataset"
-                    >
-                        <Trash2 size={14} />
-                    </button>
+                    {canDeleteDataset(dataset.id) && (
+                        <button
+                            type="button"
+                            className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                            onClick={() => {
+                                setDeleteConfirmId(dataset.id)
+                                setDeleteConfirmName(dataset.name)
+                            }}
+                            title="Delete dataset"
+                        >
+                            <Trash2 size={14} />
+                        </button>
+                    )}
                 </div>
             ),
         },
