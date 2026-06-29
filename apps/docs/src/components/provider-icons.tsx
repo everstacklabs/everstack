@@ -3,7 +3,6 @@ const BASE = "/providers/lobehub";
 
 const MONO_PROVIDERS = new Set([
   "openai", "anthropic", "groq", "xai", "openrouter", "ollama", "moonshot",
-  "zhipu",
 ]);
 
 function ProviderImg({ name }: { name: string }) {
