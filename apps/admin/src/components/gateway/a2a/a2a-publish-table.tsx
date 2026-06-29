@@ -1,5 +1,6 @@
 import { ui } from '@everstack/ui'
 import { useAgents } from '@/hooks/deployments/use-agents'
+import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deployments'
 import { useA2aPublished, useSetA2aPublished } from '@/hooks/gateway/use-interop'
 import { CopyField } from '@/components/gateway/interop/copy-field'
 import { a2aAgentCardUrl } from '@/lib/interop/client-config'
@@ -12,6 +13,7 @@ export function A2aPublishTable() {
     const { data: agents } = useAgents()
     const { data: published } = useA2aPublished()
     const setPublished = useSetA2aPublished()
+    const activeIds = useActiveDeploymentAgentIds()
 
     const rows = agents ?? []
     const publishedRows = rows.filter((a) => published?.[a.id])
@@ -28,6 +30,7 @@ export function A2aPublishTable() {
                 <div className="space-y-2">
                     {rows.map((a) => {
                         const on = published?.[a.id] ?? false
+                        const deployed = activeIds.has(a.id)
                         return (
                             <div
                                 key={a.id}
@@ -38,11 +41,20 @@ export function A2aPublishTable() {
                                     {a.description ? (
                                         <span className="truncate text-[11px] text-brand-main-300">{a.description}</span>
                                     ) : null}
+                                    {!deployed ? (
+                                        <span className="mt-0.5 text-[11px] text-amber-300/80">
+                                            {on
+                                                ? 'Published but has no active deployment — A2A calls will fail until you deploy it.'
+                                                : 'Needs an active deployment before it can be published over A2A.'}
+                                        </span>
+                                    ) : null}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-2">
                                     {on ? <Badge variant="success">Published</Badge> : null}
+                                    {!deployed ? <Badge variant="secondary">Not deployed</Badge> : null}
                                     <Switch
                                         checked={on}
+                                        disabled={!deployed && !on}
                                         onCheckedChange={(c) => setPublished.mutate({ agentId: a.id, enabled: c })}
                                     />
                                 </div>

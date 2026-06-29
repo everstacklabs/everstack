@@ -9,7 +9,9 @@ export const Route = createFileRoute('/deployments/agents/$agentId/a2a')({
 function A2aRoute() {
     const { agentId } = Route.useParams()
     const { data: deployments } = useAgentDeployments(agentId)
-    const hasDeployment = (deployments?.length ?? 0) > 0
+    // Must be an *active* deployment: the A2A/MCP runner resolves the active
+    // deployment specifically, so a paused/retired one is not callable.
+    const hasDeployment = deployments?.some((d) => d.status === 'active') ?? false
 
     return (
         <div className="h-full overflow-y-auto p-4 flex flex-col gap-4">
