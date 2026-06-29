@@ -37,13 +37,15 @@ const EMPTY_CUSTOM_COLUMNS: CustomColumnDef[] = []
 const RESERVED_CLIENT_KEY = '__everstack_client'
 const RESERVED_TRACE_NAME_KEY = '__everstack_trace_name'
 
-// Map a coding-agent client to a provider name so we can reuse the existing
-// provider logos (Anthropic mark for Claude Code, OpenAI for Codex, Gemini for
-// Gemini CLI) instead of shipping new assets.
+// Map a coding-agent client to a provider name so we reuse the provider logos:
+// Claude mark for Claude Code, OpenAI for Codex, Gemini for Gemini CLI, and
+// Zhipu / Moonshot for GLM / Kimi.
 const CLIENT_TO_PROVIDER: Record<string, string> = {
-    'claude-code': 'anthropic',
+    'claude-code': 'claude',
     codex: 'openai',
     'gemini-cli': 'google',
+    glm: 'zhipu',
+    kimi: 'moonshot',
 }
 
 // formatCustomColumnValue renders a resolved custom-column string per its
@@ -336,12 +338,17 @@ export const TracesTable = ({
                 }
                 return (
                     <span className='flex items-center gap-1.5 min-w-0'>
-                        {client && (
+                        {client ? (
                             <ProviderDisplay
                                 providerName={CLIENT_TO_PROVIDER[client] ?? client}
                                 isActive={false}
                                 useImage={true}
                                 size='sm'
+                            />
+                        ) : (
+                            <Iconify.Icon
+                                icon='iconamoon:category-light'
+                                className='size-4 text-white/40 shrink-0'
                             />
                         )}
                         <span className='text-sm text-white/80 truncate'>
