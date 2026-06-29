@@ -1,4 +1,4 @@
-const S = "1.25rem";
+const S = "1rem";
 const BASE = "/providers/lobehub";
 
 const MONO_PROVIDERS = new Set([
@@ -11,8 +11,8 @@ function ProviderImg({ name }: { name: string }) {
     <img
       src={`${BASE}/${name}.svg`}
       alt=""
-      width={20}
-      height={20}
+      width={16}
+      height={16}
       style={{ width: S, height: S }}
       className={isMono ? "dark:invert" : undefined}
     />
