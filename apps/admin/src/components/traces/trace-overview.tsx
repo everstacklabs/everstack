@@ -1,5 +1,5 @@
 import { Route } from '@/routes/observability/traces'
-import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
+import { getSpanDisplayConfig, humanizeSpanName } from '@/utils/span-title-name-map'
 import { SpanTypeSummaryCard } from './span-type-summary-card'
 import {
   categoryIcons,
@@ -41,9 +41,8 @@ import {
   AlertCircle,
   AlertTriangle,
   Play,
-  Square,
-  ChevronDown,
   ChevronRight,
+  Search,
   XCircle,
   RotateCcw,
   ArrowRight,
@@ -283,15 +282,15 @@ function TokenBreakdownSection({
   // Get model info to show appropriate message
   const model = providerSpan
     ? getAttr(providerSpan, 'llm.response.model') ||
-      getAttr(providerSpan, 'llm.request.model') ||
-      ''
+    getAttr(providerSpan, 'llm.request.model') ||
+    ''
     : ''
 
   return (
     <div className="space-y-4">
       {/* Always show input/output distribution */}
       {totalTokens > 0 && (
-        <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+        <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
           <div className="flex items-center gap-2 mb-3">
             <Zap className="h-4 w-4 text-brand-main-400" />
             <span className="font-medium text-sm text-zinc-200">
@@ -365,7 +364,7 @@ function TokenBreakdownSection({
         <>
           {/* Prompt Token Breakdown */}
           {(cachedTokens > 0 || promptDetails) && (
-            <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+            <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
               <div className="flex items-center gap-2 mb-3">
                 <Target className={cn('h-4 w-4', tokenTint.input.text)} />
                 <span className="font-medium text-sm text-zinc-200">
@@ -412,7 +411,7 @@ function TokenBreakdownSection({
 
           {/* Completion Token Breakdown */}
           {(reasoningTokens > 0 || completionDetails) && (
-            <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+            <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
               <div className="flex items-center gap-2 mb-3">
                 <Sparkles className={cn('h-4 w-4', tokenTint.reasoning.text)} />
                 <span className="font-medium text-sm text-zinc-200">
@@ -474,7 +473,7 @@ function TokenBreakdownSection({
 
           {/* Per-Message Token Breakdown */}
           {perMessageTokens.length > 0 && (
-            <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+            <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
               <div className="flex items-center gap-2 mb-3">
                 <MessageSquare className={cn('h-4 w-4', tokenTint.input.text)} />
                 <span className="font-medium text-sm text-zinc-200">
@@ -517,7 +516,7 @@ function TokenBreakdownSection({
           )}
         </>
       ) : (
-        <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+        <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
           <div className="flex items-center gap-2 text-zinc-400">
             <Info className="h-4 w-4" />
             <span className="text-sm">
@@ -831,22 +830,22 @@ function IOViewer({
           </div>
           {(summary.minValue !== undefined ||
             summary.maxValue !== undefined) && (
-            <div className="bg-zinc-800/30 p-2 rounded text-xs">
-              <span className="text-zinc-400">Range:</span>
-              <span className="ml-2 text-zinc-200 font-mono">
-                [{summary.minValue?.toFixed(4) ?? 'N/A'},{' '}
-                {summary.maxValue?.toFixed(4) ?? 'N/A'}]
-              </span>
-              {summary.meanValue !== undefined && (
-                <>
-                  <span className="ml-4 text-zinc-400">Mean:</span>
-                  <span className="ml-2 text-zinc-200 font-mono">
-                    {summary.meanValue?.toFixed(4)}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
+              <div className="bg-zinc-800/30 p-2 rounded text-xs">
+                <span className="text-zinc-400">Range:</span>
+                <span className="ml-2 text-zinc-200 font-mono">
+                  [{summary.minValue?.toFixed(4) ?? 'N/A'},{' '}
+                  {summary.maxValue?.toFixed(4) ?? 'N/A'}]
+                </span>
+                {summary.meanValue !== undefined && (
+                  <>
+                    <span className="ml-4 text-zinc-400">Mean:</span>
+                    <span className="ml-2 text-zinc-200 font-mono">
+                      {summary.meanValue?.toFixed(4)}
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
         </div>
       )
     }
@@ -914,7 +913,7 @@ function IOViewer({
   }
 
   return (
-    <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
+    <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
       <div className="flex items-center gap-2 ">
         <Icon className="h-4 w-4 text-brand-main-200" />
         <span className="font-medium text-sm text-zinc-200">{title}</span>
@@ -941,7 +940,7 @@ function IOViewer({
           </Badge>
         )}
       </div>
-      <div className="rounded-md py-2 overflow-auto">
+      <div className="rounded py-2 overflow-auto">
         {viewMode === 'formatted' ? renderFormatted() : renderJson()}
       </div>
     </div>
@@ -982,13 +981,13 @@ function ErrorDeepDivePanel({ span }: { span: Span }) {
     : ''
 
   return (
-    <div className={cn('rounded-lg p-4 border', statusTint.error.bg, statusTint.error.border)}>
+    <div className={cn('rounded p-4 border', statusTint.error.bg, statusTint.error.border)}>
       <div className="flex items-center gap-2 mb-3">
         <XCircle className={cn('h-4 w-4', statusTint.error.text)} />
         <span className={cn('font-medium text-sm', statusTint.error.text)}>Error Details</span>
       </div>
       {statusMessage && (
-        <div className={cn('rounded-md p-3 mb-3 border', statusTint.error.bg, statusTint.error.border)}>
+        <div className={cn('rounded p-3 mb-3 border', statusTint.error.bg, statusTint.error.border)}>
           <pre className={cn('text-xs font-mono whitespace-pre-wrap break-all', statusTint.error.text)}>
             {statusMessage}
           </pre>
@@ -1111,7 +1110,7 @@ function StreamingMetricsCard({ span }: { span: Span }) {
         : statusTint.error.bar
 
   return (
-    <div className="bg-brand-main-600/20 rounded-lg p-4 border border-brand-main-500">
+    <div className="bg-brand-main-600/20 rounded p-4 border border-brand-main-500">
       <div className="flex items-center gap-2 mb-3">
         <Radio className="h-4 w-4 text-brand-main-200" />
         <span className="font-medium text-sm text-zinc-200">
@@ -1188,7 +1187,7 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
   const savings = Number(getAttr(cacheSpan, 'cache.savings') || 0)
 
   return (
-    <div className="bg-brand-main-600/10 rounded-md p-4 border border-brand-main-500">
+    <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
       <div className="flex items-center gap-2 mb-3">
         <Database className="h-4 w-4 text-brand-main-200" />
         <span className="font-medium text-sm text-zinc-200">
@@ -1289,8 +1288,8 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
   // For embeddings, try to get the embedding output format first
   const embeddingOutput = isEmbedding
     ? getAttr(primarySpan, 'embedding.output') ||
-      getAttr(primarySpan, 'trace.output') ||
-      getAttr(primarySpan, 'output')
+    getAttr(primarySpan, 'trace.output') ||
+    getAttr(primarySpan, 'output')
     : null
 
   const outputRawJson =
@@ -1352,7 +1351,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-4 p-3 my-3 bg-brand-main-600/10 rounded-lg border border-brand-main-500">
+          <div className="grid grid-cols-4 gap-4 p-3 my-3 bg-brand-main-600/10 rounded border border-brand-main-500">
             <div>
               <p className="text-xs text-zinc-400">Duration</p>
               <p className="text-sm font-mono text-zinc-200 flex items-center gap-1">
@@ -1389,43 +1388,27 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
           defaultValue="io"
           className="flex-1 flex flex-col overflow-hidden"
         >
-          <div className="flex items-center justify-between px-3 border-b border-brand-main-500 py-0.5">
+          <div className="flex items-center justify-between px-3 border-b border-brand-main-500 py-2">
             <TabsList
               className={cn(
-                'bg-transparent p-1 rounded gap-2',
+                TAB_LIST_CLASS,
                 ioViewMode === 'json' && 'opacity-40 pointer-events-none',
               )}
             >
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="io"
-              >
-                Overview
-              </TabsTrigger>
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="metadata"
-              >
-                Metadata
-              </TabsTrigger>
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="tokens"
-              >
-                Token Details
-              </TabsTrigger>
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="cost"
-              >
-                Cost
-              </TabsTrigger>
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="scores"
-              >
-                Scores
-              </TabsTrigger>
+              {(
+                [
+                  { value: 'io', label: 'Overview', Icon: Layers },
+                  { value: 'metadata', label: 'Metadata', Icon: Info },
+                  { value: 'tokens', label: 'Token Details', Icon: Hash },
+                  { value: 'cost', label: 'Cost', Icon: DollarSign },
+                  { value: 'scores', label: 'Scores', Icon: Target },
+                ] as const
+              ).map(({ value, label, Icon }) => (
+                <TabsTrigger key={value} value={value} className={TAB_TRIGGER_CLASS}>
+                  <Icon className="size-3.5" />
+                  {label}
+                </TabsTrigger>
+              ))}
             </TabsList>
 
             {/* Formatted / JSON toggle */}
@@ -1464,449 +1447,449 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
               </div>
             ) : (
               <>
-            <TabsContent value="io" className="m-0 h-full overflow-hidden">
-              <div className="px-3 h-full overflow-auto space-y-2">
-                {isError && rootSpan && <ErrorDeepDivePanel span={rootSpan} />}
-                <IOViewer
-                  title={isEmbedding ? 'Input Text' : 'Input'}
-                  icon={MessageSquare}
-                  rawData={inputRaw}
-                  viewMode={ioViewMode}
-                  allSpans={spans}
-                  onSelectSpan={(spanId) => navigate({ search: (prev) => ({ ...prev, span: spanId }) })}
-                />
-                <IOViewer
-                  title={isEmbedding ? 'Embedding Output' : 'Output'}
-                  icon={isEmbedding ? Database : Sparkles}
-                  rawData={outputRawJson}
-                  viewMode={ioViewMode}
-                  isEmbedding={isEmbedding}
-                  allSpans={spans}
-                  onSelectSpan={(spanId) => navigate({ search: (prev) => ({ ...prev, span: spanId }) })}
-                />
-                <AgentRunSummary spans={spans} />
-                <CacheSummaryCard spans={spans} />
-              </div>
-            </TabsContent>
-
-            <TabsContent value="metadata" className="m-0 h-full overflow-auto">
-              <div className="px-3 space-y-3">
-                {/* Trace Info */}
-                <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
-                  <div className="flex items-center gap-2">
-                    <Info className="h-4 w-4 text-brand-main-200" />
-                    <span className="font-medium text-sm text-zinc-200">
-                      Trace Information
-                    </span>
-                  </div>
-                  <div className="space-y-0">
-                    <AttributeRow
-                      label="Trace ID"
-                      value={spans[0]?.traceId || 'N/A'}
+                <TabsContent value="io" className="m-0 h-full overflow-hidden">
+                  <div className="px-3 h-full overflow-auto space-y-2">
+                    {isError && rootSpan && <ErrorDeepDivePanel span={rootSpan} />}
+                    <IOViewer
+                      title={isEmbedding ? 'Input Text' : 'Input'}
+                      icon={MessageSquare}
+                      rawData={inputRaw}
+                      viewMode={ioViewMode}
+                      allSpans={spans}
+                      onSelectSpan={(spanId) => navigate({ search: (prev) => ({ ...prev, span: spanId }) })}
                     />
-                    <AttributeRow
-                      label="Log ID"
-                      value={summary.correlationId || 'N/A'}
-                    >
-                      <Tooltip content="View Log">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="p-0.5 size-6 hover:bg-brand-main-600 cursor-pointer"
-                          onClick={() => {
-                            navigate({
-                              to: '/observability/logs',
-                              search: (prev) => ({
-                                ...prev,
-                                log: summary.correlationId,
-                              }),
-                            })
-                          }}
+                    <IOViewer
+                      title={isEmbedding ? 'Embedding Output' : 'Output'}
+                      icon={isEmbedding ? Database : Sparkles}
+                      rawData={outputRawJson}
+                      viewMode={ioViewMode}
+                      isEmbedding={isEmbedding}
+                      allSpans={spans}
+                      onSelectSpan={(spanId) => navigate({ search: (prev) => ({ ...prev, span: spanId }) })}
+                    />
+                    <AgentRunSummary spans={spans} />
+                    <CacheSummaryCard spans={spans} />
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="metadata" className="m-0 h-full overflow-auto">
+                  <div className="px-3 space-y-3">
+                    {/* Trace Info */}
+                    <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
+                      <div className="flex items-center gap-2">
+                        <Info className="h-4 w-4 text-brand-main-200" />
+                        <span className="font-medium text-sm text-zinc-200">
+                          Trace Information
+                        </span>
+                      </div>
+                      <div className="space-y-0">
+                        <AttributeRow
+                          label="Trace ID"
+                          value={spans[0]?.traceId || 'N/A'}
+                        />
+                        <AttributeRow
+                          label="Log ID"
+                          value={summary.correlationId || 'N/A'}
                         >
-                          <ExternalLink size={10} className=" size-3" />
-                        </Button>
-                      </Tooltip>
-                    </AttributeRow>
-                    <AttributeRow
-                      label="User ID"
-                      value={
-                        getAttr(spans[0], 'user.id') ||
-                        getAttr(spans[0], 'trace.user_id') ||
-                        'N/A'
-                      }
-                    />
-                    <AttributeRow
-                      label="Session ID"
-                      value={
-                        getAttr(spans[0], 'session.id') ||
-                        getAttr(spans[0], 'trace.session_id') ||
-                        'N/A'
-                      }
-                    />
-                    <AttributeRow
-                      label="Tenant ID"
-                      value={getAttr(spans[0], 'tenant.id') || 'N/A'}
-                    />
-                    <AttributeRow
-                      label="Start Time"
-                      value={dayjs(
-                        spans[0]?.timestamp
-                          ? new Date(
-                              (typeof spans[0].timestamp.seconds === 'bigint'
-                                ? safeBigIntToNumber(spans[0].timestamp.seconds)
-                                : Number(spans[0].timestamp.seconds)) * 1000,
-                            )
-                          : new Date(),
-                      ).format('MMM D, YYYY HH:mm:ss.SSS')}
-                    />
-                    {(() => {
-                      // Calculate end time from max span end
-                      const lastSpan = spans.reduce((latest, s) => {
-                        if (!s.timestamp) return latest
-                        const sEnd =
-                          (typeof s.timestamp.seconds === 'bigint'
-                            ? safeBigIntToNumber(s.timestamp.seconds)
-                            : Number(s.timestamp.seconds || 0)) *
-                            1000 +
-                          Number(s.duration || 0) / 1_000_000
-                        const latestEnd = latest
-                          ? (typeof latest.timestamp!.seconds === 'bigint'
-                              ? safeBigIntToNumber(latest.timestamp!.seconds)
-                              : Number(latest.timestamp!.seconds || 0)) *
-                              1000 +
-                            Number(latest.duration || 0) / 1_000_000
-                          : 0
-                        return sEnd > latestEnd ? s : latest
-                      }, spans[0])
-                      if (lastSpan?.timestamp) {
-                        const endMs =
-                          (typeof lastSpan.timestamp.seconds === 'bigint'
-                            ? safeBigIntToNumber(lastSpan.timestamp.seconds)
-                            : Number(lastSpan.timestamp.seconds || 0)) *
-                            1000 +
-                          Number(lastSpan.duration || 0) / 1_000_000
-                        return (
-                          <AttributeRow
-                            label="End Time"
-                            value={dayjs(new Date(endMs)).format(
-                              'MMM D, YYYY HH:mm:ss.SSS',
-                            )}
-                          />
-                        )
-                      }
-                      return null
-                    })()}
-                    <AttributeRow
-                      label="Duration"
-                      value={formatDuration(summary.latency)}
-                    />
-                    <AttributeRow
-                      label="Span Count"
-                      value={String(spans.length)}
-                    />
-                    <AttributeRow
-                      label="Error Count"
-                      value={String(
-                        spans.filter(
-                          (s) => s.statusCode?.toUpperCase() === 'ERROR',
-                        ).length,
-                      )}
-                    />
-                  </div>
-                </div>
-
-                {/* Model Resolution */}
-                {(() => {
-                  const root = spans[0]
-                  const requestedModel =
-                    getAttr(root, 'llm.request.model') ||
-                    getAttr(root, 'model.requested')
-                  const servedModel =
-                    getAttr(root, 'llm.response.model') ||
-                    getAttr(root, 'model.resolved') ||
-                    getAttr(root, 'model.served')
-                  const strategy =
-                    getAttr(root, 'resolution.strategy') ||
-                    getAttr(root, 'model.resolution_strategy')
-                  const resolutionDuration = getAttr(
-                    root,
-                    'resolution.duration',
-                  )
-                  const fallbackTriggered =
-                    getAttr(root, 'fallback.triggered') === 'true'
-                  const fallbackAttempt = getAttr(root, 'fallback.attempt')
-                  const fallbackReason = getAttr(root, 'fallback.reason')
-
-                  if (!requestedModel && !servedModel) return null
-
-                  return (
-                    <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
-                      <div className="flex items-center gap-2">
-                        <Layers className="h-4 w-4 text-brand-main-200" />
-                        <span className="font-medium text-sm text-zinc-200">
-                          Model Resolution
-                        </span>
-                      </div>
-                      <div className="space-y-0">
-                        {requestedModel &&
-                        servedModel &&
-                        requestedModel !== servedModel ? (
-                          <div className="flex items-center justify-between gap-2 py-2 border-b border-brand-main-500">
-                            <span className="text-xs font-medium text-zinc-400">
-                              Resolution
-                            </span>
-                            <div className="flex items-center gap-2 text-xs font-mono">
-                              <span className={statusTint.neutral.text}>
-                                {requestedModel}
-                              </span>
-                              <ArrowRight className="h-3 w-3 text-zinc-500" />
-                              <span className={statusTint.info.text}>
-                                {servedModel}
-                              </span>
-                            </div>
-                          </div>
-                        ) : (
-                          <AttributeRow
-                            label="Model"
-                            value={servedModel || requestedModel || 'N/A'}
-                          />
-                        )}
-                        {strategy && (
-                          <div className="flex items-center justify-between gap-2 py-2 border-b border-brand-main-500 last:border-0">
-                            <span className="text-xs font-medium text-zinc-400">
-                              Strategy
-                            </span>
-                            <Badge
-                              variant="outline"
-                              className="text-[10px] text-zinc-300 border-zinc-500/30 bg-zinc-500/10"
+                          <Tooltip content="View Log">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="p-0.5 size-6 hover:bg-brand-main-600 cursor-pointer"
+                              onClick={() => {
+                                navigate({
+                                  to: '/observability/logs',
+                                  search: (prev) => ({
+                                    ...prev,
+                                    log: summary.correlationId,
+                                  }),
+                                })
+                              }}
                             >
-                              {strategy}
-                            </Badge>
-                          </div>
-                        )}
-                        {resolutionDuration && (
-                          <AttributeRow
-                            label="Resolution Duration"
-                            value={formatDuration(Number(resolutionDuration))}
-                          />
-                        )}
-                        {fallbackTriggered && (
-                          <>
-                            <div className="flex items-center justify-between gap-2 py-2 border-b border-brand-main-500 last:border-0">
-                              <span className="text-xs font-medium text-zinc-400">
-                                Fallback
-                              </span>
-                              <Badge
-                                variant="outline"
-                                className={cn('text-[10px]', statusBadge('warning'))}
-                              >
-                                Triggered
-                              </Badge>
-                            </div>
-                            {fallbackAttempt && (
+                              <ExternalLink size={10} className=" size-3" />
+                            </Button>
+                          </Tooltip>
+                        </AttributeRow>
+                        <AttributeRow
+                          label="User ID"
+                          value={
+                            getAttr(spans[0], 'user.id') ||
+                            getAttr(spans[0], 'trace.user_id') ||
+                            'N/A'
+                          }
+                        />
+                        <AttributeRow
+                          label="Session ID"
+                          value={
+                            getAttr(spans[0], 'session.id') ||
+                            getAttr(spans[0], 'trace.session_id') ||
+                            'N/A'
+                          }
+                        />
+                        <AttributeRow
+                          label="Tenant ID"
+                          value={getAttr(spans[0], 'tenant.id') || 'N/A'}
+                        />
+                        <AttributeRow
+                          label="Start Time"
+                          value={dayjs(
+                            spans[0]?.timestamp
+                              ? new Date(
+                                (typeof spans[0].timestamp.seconds === 'bigint'
+                                  ? safeBigIntToNumber(spans[0].timestamp.seconds)
+                                  : Number(spans[0].timestamp.seconds)) * 1000,
+                              )
+                              : new Date(),
+                          ).format('MMM D, YYYY HH:mm:ss.SSS')}
+                        />
+                        {(() => {
+                          // Calculate end time from max span end
+                          const lastSpan = spans.reduce((latest, s) => {
+                            if (!s.timestamp) return latest
+                            const sEnd =
+                              (typeof s.timestamp.seconds === 'bigint'
+                                ? safeBigIntToNumber(s.timestamp.seconds)
+                                : Number(s.timestamp.seconds || 0)) *
+                              1000 +
+                              Number(s.duration || 0) / 1_000_000
+                            const latestEnd = latest
+                              ? (typeof latest.timestamp!.seconds === 'bigint'
+                                ? safeBigIntToNumber(latest.timestamp!.seconds)
+                                : Number(latest.timestamp!.seconds || 0)) *
+                              1000 +
+                              Number(latest.duration || 0) / 1_000_000
+                              : 0
+                            return sEnd > latestEnd ? s : latest
+                          }, spans[0])
+                          if (lastSpan?.timestamp) {
+                            const endMs =
+                              (typeof lastSpan.timestamp.seconds === 'bigint'
+                                ? safeBigIntToNumber(lastSpan.timestamp.seconds)
+                                : Number(lastSpan.timestamp.seconds || 0)) *
+                              1000 +
+                              Number(lastSpan.duration || 0) / 1_000_000
+                            return (
                               <AttributeRow
-                                label="Attempt"
-                                value={fallbackAttempt}
+                                label="End Time"
+                                value={dayjs(new Date(endMs)).format(
+                                  'MMM D, YYYY HH:mm:ss.SSS',
+                                )}
                               />
-                            )}
-                            {fallbackReason && (
-                              <AttributeRow
-                                label="Reason"
-                                value={fallbackReason}
-                              />
-                            )}
-                          </>
-                        )}
+                            )
+                          }
+                          return null
+                        })()}
+                        <AttributeRow
+                          label="Duration"
+                          value={formatDuration(summary.latency)}
+                        />
+                        <AttributeRow
+                          label="Span Count"
+                          value={String(spans.length)}
+                        />
+                        <AttributeRow
+                          label="Error Count"
+                          value={String(
+                            spans.filter(
+                              (s) => s.statusCode?.toUpperCase() === 'ERROR',
+                            ).length,
+                          )}
+                        />
                       </div>
                     </div>
-                  )
-                })()}
 
-                {/* Environment */}
-                {(() => {
-                  const root = spans[0]
-                  const environment =
-                    getAttr(root, 'deployment.environment') ||
-                    root.resourceAttributes?.['deployment.environment']
-                  const serviceName =
-                    root.serviceName ||
-                    root.resourceAttributes?.['service.name']
-                  const tagsRaw = getAttr(root, 'trace.tags')
-                  const tags = safeJsonParse<string[]>(tagsRaw, [])
+                    {/* Model Resolution */}
+                    {(() => {
+                      const root = spans[0]
+                      const requestedModel =
+                        getAttr(root, 'llm.request.model') ||
+                        getAttr(root, 'model.requested')
+                      const servedModel =
+                        getAttr(root, 'llm.response.model') ||
+                        getAttr(root, 'model.resolved') ||
+                        getAttr(root, 'model.served')
+                      const strategy =
+                        getAttr(root, 'resolution.strategy') ||
+                        getAttr(root, 'model.resolution_strategy')
+                      const resolutionDuration = getAttr(
+                        root,
+                        'resolution.duration',
+                      )
+                      const fallbackTriggered =
+                        getAttr(root, 'fallback.triggered') === 'true'
+                      const fallbackAttempt = getAttr(root, 'fallback.attempt')
+                      const fallbackReason = getAttr(root, 'fallback.reason')
 
-                  if (!environment && !serviceName && tags.length === 0)
-                    return null
+                      if (!requestedModel && !servedModel) return null
 
-                  return (
-                    <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
-                      <div className="flex items-center gap-2">
-                        <Server className="h-4 w-4 text-brand-main-200" />
-                        <span className="font-medium text-sm text-zinc-200">
-                          Environment
-                        </span>
-                      </div>
-                      <div className="space-y-0">
-                        {environment && (
-                          <AttributeRow
-                            label="Environment"
-                            value={environment}
-                          />
-                        )}
-                        {serviceName && (
-                          <AttributeRow label="Service" value={serviceName} />
-                        )}
-                        {tags.length > 0 && (
-                          <div className="flex items-center justify-between gap-2 py-2 border-b border-brand-main-500 last:border-0">
-                            <span className="text-xs font-medium text-zinc-400">
-                              Tags
+                      return (
+                        <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
+                          <div className="flex items-center gap-2">
+                            <Layers className="h-4 w-4 text-brand-main-200" />
+                            <span className="font-medium text-sm text-zinc-200">
+                              Model Resolution
                             </span>
-                            <div className="flex flex-wrap gap-1 justify-end">
-                              {tags.map((tag, i) => (
-                                <Badge
-                                  key={i}
-                                  variant="outline"
-                                  className="text-[10px] gap-1 text-zinc-300 border-zinc-500/30 bg-zinc-500/10"
-                                >
-                                  <Tag className="h-2.5 w-2.5" />
-                                  {tag}
-                                </Badge>
-                              ))}
-                            </div>
                           </div>
-                        )}
+                          <div className="space-y-0">
+                            {requestedModel &&
+                              servedModel &&
+                              requestedModel !== servedModel ? (
+                              <div className="flex items-center justify-between gap-2 py-2 border-b border-brand-main-500">
+                                <span className="text-xs font-medium text-zinc-400">
+                                  Resolution
+                                </span>
+                                <div className="flex items-center gap-2 text-xs font-mono">
+                                  <span className={statusTint.neutral.text}>
+                                    {requestedModel}
+                                  </span>
+                                  <ArrowRight className="h-3 w-3 text-zinc-500" />
+                                  <span className={statusTint.info.text}>
+                                    {servedModel}
+                                  </span>
+                                </div>
+                              </div>
+                            ) : (
+                              <AttributeRow
+                                label="Model"
+                                value={servedModel || requestedModel || 'N/A'}
+                              />
+                            )}
+                            {strategy && (
+                              <div className="flex items-center justify-between gap-2 py-2 border-b border-brand-main-500 last:border-0">
+                                <span className="text-xs font-medium text-zinc-400">
+                                  Strategy
+                                </span>
+                                <Badge
+                                  variant="outline"
+                                  className="text-[10px] text-zinc-300 border-zinc-500/30 bg-zinc-500/10"
+                                >
+                                  {strategy}
+                                </Badge>
+                              </div>
+                            )}
+                            {resolutionDuration && (
+                              <AttributeRow
+                                label="Resolution Duration"
+                                value={formatDuration(Number(resolutionDuration))}
+                              />
+                            )}
+                            {fallbackTriggered && (
+                              <>
+                                <div className="flex items-center justify-between gap-2 py-2 border-b border-brand-main-500 last:border-0">
+                                  <span className="text-xs font-medium text-zinc-400">
+                                    Fallback
+                                  </span>
+                                  <Badge
+                                    variant="outline"
+                                    className={cn('text-[10px]', statusBadge('warning'))}
+                                  >
+                                    Triggered
+                                  </Badge>
+                                </div>
+                                {fallbackAttempt && (
+                                  <AttributeRow
+                                    label="Attempt"
+                                    value={fallbackAttempt}
+                                  />
+                                )}
+                                {fallbackReason && (
+                                  <AttributeRow
+                                    label="Reason"
+                                    value={fallbackReason}
+                                  />
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })()}
+
+                    {/* Environment */}
+                    {(() => {
+                      const root = spans[0]
+                      const environment =
+                        getAttr(root, 'deployment.environment') ||
+                        root.resourceAttributes?.['deployment.environment']
+                      const serviceName =
+                        root.serviceName ||
+                        root.resourceAttributes?.['service.name']
+                      const tagsRaw = getAttr(root, 'trace.tags')
+                      const tags = safeJsonParse<string[]>(tagsRaw, [])
+
+                      if (!environment && !serviceName && tags.length === 0)
+                        return null
+
+                      return (
+                        <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
+                          <div className="flex items-center gap-2">
+                            <Server className="h-4 w-4 text-brand-main-200" />
+                            <span className="font-medium text-sm text-zinc-200">
+                              Environment
+                            </span>
+                          </div>
+                          <div className="space-y-0">
+                            {environment && (
+                              <AttributeRow
+                                label="Environment"
+                                value={environment}
+                              />
+                            )}
+                            {serviceName && (
+                              <AttributeRow label="Service" value={serviceName} />
+                            )}
+                            {tags.length > 0 && (
+                              <div className="flex items-center justify-between gap-2 py-2 border-b border-brand-main-500 last:border-0">
+                                <span className="text-xs font-medium text-zinc-400">
+                                  Tags
+                                </span>
+                                <div className="flex flex-wrap gap-1 justify-end">
+                                  {tags.map((tag, i) => (
+                                    <Badge
+                                      key={i}
+                                      variant="outline"
+                                      className="text-[10px] gap-1 text-zinc-300 border-zinc-500/30 bg-zinc-500/10"
+                                    >
+                                      <Tag className="h-2.5 w-2.5" />
+                                      {tag}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })()}
+
+                    {/* Custom Metadata */}
+                    {(() => {
+                      const root = spans[0]
+                      const metadataRaw = getAttr(root, 'trace.metadata')
+                      const metadata = safeJsonParse<Record<string, any>>(
+                        metadataRaw,
+                        {},
+                      )
+
+                      if (!metadata || Object.keys(metadata).length === 0)
+                        return null
+
+                      return (
+                        <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
+                          <div className="flex items-center gap-2">
+                            <Code className="h-4 w-4 text-brand-main-200" />
+                            <span className="font-medium text-sm text-zinc-200">
+                              Custom Metadata
+                            </span>
+                          </div>
+                          <div className="space-y-0">
+                            {Object.entries(metadata).map(([key, value]) => (
+                              <AttributeRow
+                                key={key}
+                                label={key}
+                                value={
+                                  typeof value === 'object'
+                                    ? JSON.stringify(value)
+                                    : String(value)
+                                }
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    })()}
+
+                    {/* Model Parameters */}
+                    {(() => {
+                      const root = spans[0]
+                      const paramsRaw =
+                        getAttr(root, 'llm.request.model_parameters') ||
+                        getAttr(root, 'modelParameters')
+                      const params = safeJsonParse<Record<string, any>>(
+                        paramsRaw,
+                        {},
+                      )
+
+                      if (!params || Object.keys(params).length === 0) return null
+
+                      return (
+                        <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
+                          <div className="flex items-center gap-2">
+                            <Gauge className="h-4 w-4 text-brand-main-200" />
+                            <span className="font-medium text-sm text-zinc-200">
+                              Model Parameters
+                            </span>
+                          </div>
+                          <div className="rounded py-2">
+                            <JsonViewer data={params} />
+                          </div>
+                        </div>
+                      )
+                    })()}
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="tokens" className="m-0 h-full overflow-auto">
+                  <div className="px-3 space-y-4">
+                    {/* Token Summary */}
+                    <div className="grid grid-cols-4 gap-2">
+                      <div className="bg-brand-main-600/20 rounded px-4 py-2 border border-brand-main-500">
+                        <span className="text-xs text-zinc-400">Input Tokens</span>
+                        <p className="text-lg font-mono text-zinc-200">
+                          {formatTokens(summary.tokens.inputTokens)}
+                        </p>
                       </div>
-                    </div>
-                  )
-                })()}
-
-                {/* Custom Metadata */}
-                {(() => {
-                  const root = spans[0]
-                  const metadataRaw = getAttr(root, 'trace.metadata')
-                  const metadata = safeJsonParse<Record<string, any>>(
-                    metadataRaw,
-                    {},
-                  )
-
-                  if (!metadata || Object.keys(metadata).length === 0)
-                    return null
-
-                  return (
-                    <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
-                      <div className="flex items-center gap-2">
-                        <Code className="h-4 w-4 text-brand-main-200" />
-                        <span className="font-medium text-sm text-zinc-200">
-                          Custom Metadata
+                      <div className="bg-brand-main-600/20 rounded px-4 py-2 border border-brand-main-500">
+                        <span className="text-xs text-zinc-400">Output Tokens</span>
+                        <p className="text-lg font-mono text-zinc-200">
+                          {formatTokens(summary.tokens.outputTokens)}
+                        </p>
+                      </div>
+                      <div className="bg-brand-main-600/20 rounded px-4 py-2 border border-brand-main-500">
+                        <span className="text-xs text-zinc-400">Total Tokens</span>
+                        <p className="text-lg font-mono text-zinc-200">
+                          {formatTokens(summary.tokens.totalTokens)}
+                        </p>
+                      </div>
+                      <div className="bg-brand-main-600/20 rounded px-4 py-2 border border-brand-main-500">
+                        <span className="text-xs text-zinc-400">
+                          Estimated Cost
                         </span>
-                      </div>
-                      <div className="space-y-0">
-                        {Object.entries(metadata).map(([key, value]) => (
-                          <AttributeRow
-                            key={key}
-                            label={key}
-                            value={
-                              typeof value === 'object'
-                                ? JSON.stringify(value)
-                                : String(value)
-                            }
-                          />
-                        ))}
+                        <p className="text-lg font-mono text-zinc-200 mt-1">
+                          {formatCost(summary.cost)}
+                        </p>
                       </div>
                     </div>
-                  )
-                })()}
 
-                {/* Model Parameters */}
-                {(() => {
-                  const root = spans[0]
-                  const paramsRaw =
-                    getAttr(root, 'llm.request.model_parameters') ||
-                    getAttr(root, 'modelParameters')
-                  const params = safeJsonParse<Record<string, any>>(
-                    paramsRaw,
-                    {},
-                  )
-
-                  if (!params || Object.keys(params).length === 0) return null
-
-                  return (
-                    <div className="bg-brand-main-600/10 rounded-md p-2 border border-brand-main-500">
-                      <div className="flex items-center gap-2">
-                        <Gauge className="h-4 w-4 text-brand-main-200" />
-                        <span className="font-medium text-sm text-zinc-200">
-                          Model Parameters
-                        </span>
-                      </div>
-                      <div className="rounded-md py-2">
-                        <JsonViewer data={params} />
-                      </div>
-                    </div>
-                  )
-                })()}
-              </div>
-            </TabsContent>
-
-            <TabsContent value="tokens" className="m-0 h-full overflow-auto">
-              <div className="px-3 space-y-4">
-                {/* Token Summary */}
-                <div className="grid grid-cols-4 gap-2">
-                  <div className="bg-brand-main-600/20 rounded-md px-4 py-2 border border-brand-main-500">
-                    <span className="text-xs text-zinc-400">Input Tokens</span>
-                    <p className="text-lg font-mono text-zinc-200">
-                      {formatTokens(summary.tokens.inputTokens)}
-                    </p>
+                    {/* Token Breakdown Visualization */}
+                    <TokenBreakdownSection
+                      spans={spans}
+                      inputTokens={summary.tokens.inputTokens}
+                      outputTokens={summary.tokens.outputTokens}
+                    />
                   </div>
-                  <div className="bg-brand-main-600/20 rounded-md px-4 py-2 border border-brand-main-500">
-                    <span className="text-xs text-zinc-400">Output Tokens</span>
-                    <p className="text-lg font-mono text-zinc-200">
-                      {formatTokens(summary.tokens.outputTokens)}
-                    </p>
-                  </div>
-                  <div className="bg-brand-main-600/20 rounded-md px-4 py-2 border border-brand-main-500">
-                    <span className="text-xs text-zinc-400">Total Tokens</span>
-                    <p className="text-lg font-mono text-zinc-200">
-                      {formatTokens(summary.tokens.totalTokens)}
-                    </p>
-                  </div>
-                  <div className="bg-brand-main-600/20 rounded-md px-4 py-2 border border-brand-main-500">
-                    <span className="text-xs text-zinc-400">
-                      Estimated Cost
-                    </span>
-                    <p className="text-lg font-mono text-zinc-200 mt-1">
-                      {formatCost(summary.cost)}
-                    </p>
-                  </div>
-                </div>
+                </TabsContent>
 
-                {/* Token Breakdown Visualization */}
-                <TokenBreakdownSection
-                  spans={spans}
-                  inputTokens={summary.tokens.inputTokens}
-                  outputTokens={summary.tokens.outputTokens}
-                />
-              </div>
-            </TabsContent>
+                <TabsContent value="cost" className="m-0 h-full overflow-auto">
+                  <div className="p-3">
+                    <TraceCostBreakdown
+                      spans={spans}
+                      onSelectSpan={(spanId) =>
+                        navigate({
+                          search: (prev) => ({ ...prev, span: spanId }),
+                          replace: true,
+                        })
+                      }
+                    />
+                  </div>
+                </TabsContent>
 
-            <TabsContent value="cost" className="m-0 h-full overflow-auto">
-              <div className="p-3">
-                <TraceCostBreakdown
-                  spans={spans}
-                  onSelectSpan={(spanId) =>
-                    navigate({
-                      search: (prev) => ({ ...prev, span: spanId }),
-                      replace: true,
-                    })
-                  }
-                />
-              </div>
-            </TabsContent>
-
-            <TabsContent value="scores" className="m-0 h-full overflow-auto">
-              <div className="p-4">
-                <ScoresPanel traceId={traceId} />
-                <AnnotationsPanel traceId={traceId} />
-              </div>
-            </TabsContent>
+                <TabsContent value="scores" className="m-0 h-full overflow-auto">
+                  <div className="p-4">
+                    <ScoresPanel traceId={traceId} />
+                    <AnnotationsPanel traceId={traceId} />
+                  </div>
+                </TabsContent>
               </>
             )}
           </div>
@@ -1999,7 +1982,7 @@ function MetricsCard({
   metrics: Record<string, unknown>
 }) {
   return (
-    <div className="bg-brand-main-600/20 rounded-lg p-4 border border-brand-main-500">
+    <div className="bg-brand-main-600/20 rounded p-4 border border-brand-main-500">
       <div className="flex items-center gap-2 mb-3">
         <Icon className="h-4 w-4 text-brand-main-200" />
         <span className="font-medium text-sm text-zinc-200">{title}</span>
@@ -2108,10 +2091,116 @@ function GuardrailSummaryPanel({
   )
 }
 
+// The canonical brand tab design, matching the agents sheet so tabs look the
+// same across the app: a bordered segmented TabsList with brand-secondary pill
+// triggers. Use these on every Tabs in this view.
+const TAB_LIST_CLASS =
+  'w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1'
+const TAB_TRIGGER_CLASS =
+  'relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors hover:text-white data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30'
+
+// eventTone maps a span-event name to a semantic tint + icon. Color is a signal
+// (error/warn/start/end), not decoration — everything else is neutral.
+function eventTone(name: string): {
+  tint: { text: string; bg: string; border: string }
+  Icon: typeof Activity
+} {
+  const n = name.toLowerCase()
+  if (n.includes('error') || n.includes('exception') || n.includes('fail'))
+    return { tint: statusTint.error, Icon: AlertCircle }
+  if (n.includes('warn') || n.includes('block') || n.includes('violation') || n.includes('denied'))
+    return { tint: statusTint.warning, Icon: AlertTriangle }
+  if (n.includes('start') || n.includes('begin') || n.includes('issued') || n.includes('request'))
+    return { tint: statusTint.info, Icon: Play }
+  if (n.includes('end') || n.includes('complete') || n.includes('received') || n.includes('done') || n.includes('success'))
+    return { tint: statusTint.success, Icon: CheckCircle2 }
+  return { tint: statusTint.neutral, Icon: Radio }
+}
+
+// SpanEventRow is one node on the events timeline. Self-contained so its expand
+// state is a real component hook (the previous inline map() called useState per
+// iteration, which violated the Rules of Hooks).
+function SpanEventRow({
+  event,
+  spanStart,
+}: {
+  event: { name: string; timestamp: any; attributes?: Record<string, any> }
+  spanStart: any
+}) {
+  const [open, setOpen] = useState(false)
+  const { tint, Icon } = eventTone(event.name)
+  const attrCount = event.attributes ? Object.keys(event.attributes).length : 0
+
+  let rel = ''
+  try {
+    const d = timestampToMs(event.timestamp) - timestampToMs(spanStart)
+    rel = d < 1000 ? `+${d.toFixed(0)}ms` : `+${(d / 1000).toFixed(2)}s`
+  } catch {
+    rel = ''
+  }
+  const abs = formatTimestamp(event.timestamp).split(' ')[1] ?? ''
+
+  return (
+    <div className="relative pl-7">
+      {/* Node on the rail. The ring matches the panel background so the rail
+          line reads as passing behind the node. */}
+      <span
+        aria-hidden
+        className={cn(
+          'absolute left-[7px] top-3 size-2.5 rounded-full border ring-4 ring-brand-main-900',
+          tint.bg,
+          tint.border,
+        )}
+      />
+      <div
+        className={cn(
+          'rounded border bg-brand-main-800/40 transition-colors',
+          'border-brand-main-500/70 hover:bg-brand-main-700/30',
+        )}
+      >
+        <button
+          type="button"
+          disabled={attrCount === 0}
+          onClick={() => setOpen((o) => !o)}
+          className="flex w-full items-center gap-2.5 px-3 py-2 text-left disabled:cursor-default"
+        >
+          <Icon className={cn('size-3.5 shrink-0', tint.text)} />
+          <span className="truncate text-[13px] font-medium text-zinc-100">
+            {humanizeSpanName(event.name)}
+          </span>
+          <span className="ml-auto flex items-center gap-2.5 pl-2">
+            {attrCount > 0 && (
+              <span className="font-mono text-[10px] text-white/30">{attrCount} attr</span>
+            )}
+            <span className={cn('font-mono text-[11px] tabular-nums', tint.text)}>{rel}</span>
+            <span className="font-mono text-[10px] tabular-nums text-white/30">{abs}</span>
+            {attrCount > 0 && (
+              <ChevronRight
+                className={cn(
+                  'size-3.5 text-white/30 transition-transform',
+                  open && 'rotate-90',
+                )}
+              />
+            )}
+          </span>
+        </button>
+        {open && attrCount > 0 && (
+          <div className="border-t border-brand-main-500/60 px-3 py-2">
+            {Object.entries(event.attributes!).map(([k, v]) => (
+              <AttributeDisplay key={k} attrKey={k} value={v} />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function SpanDetailView({ span }: { span: Span }) {
   const navigate = Route.useNavigate()
   const [datasetPayload, setDatasetPayload] =
     useState<AddToDatasetPayload | null>(null)
+  const [attrSearch, setAttrSearch] = useState('')
 
   const displayConfig = getSpanDisplayConfig(span)
   const isCached = getAttr(span, 'cache.hit') === 'true'
@@ -2143,6 +2232,67 @@ function SpanDetailView({ span }: { span: Span }) {
       }),
     })
   }
+
+  // Span actions (compare / add-to-dataset / re-run), rendered inline on the
+  // right of the tab row.
+  const isGen =
+    getAttr(span, 'observation.type') === 'GENERATION' ||
+    span.spanName?.startsWith('provider.')
+  const actionModel =
+    getAttr(span, 'llm.model') || getAttr(span, 'gen_ai.response.model')
+  const actionInput =
+    getAttr(span, 'llm.request.messages') || getAttr(span, 'trace.input') || ''
+  const actionOutput =
+    getAttr(span, 'trace.output') || getAttr(span, 'llm.response.choices') || ''
+  const actionBtnClass =
+    'inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors'
+  const spanActions = (
+    <div className="flex items-center gap-1.5">
+      <Link
+        to="/observability/traces/compare"
+        search={{ a: span.traceId }}
+        className={actionBtnClass}
+      >
+        <GitCompare className="h-3 w-3" />
+        Compare trace
+      </Link>
+      {isGen && actionInput && (
+        <button
+          type="button"
+          onClick={() =>
+            setDatasetPayload({
+              input: attrToJsonObject(actionInput, 'messages'),
+              expectedOutput: actionOutput
+                ? attrToJsonObject(actionOutput, 'output')
+                : undefined,
+              metadata: actionModel ? { model: actionModel } : undefined,
+              sourceTraceId: span.traceId,
+              sourceObservationId: span.spanId,
+            })
+          }
+          className={actionBtnClass}
+        >
+          <Database className="h-3 w-3" />
+          Add to dataset
+        </button>
+      )}
+      {isGen && (
+        <Link
+          to="/evaluations/playground"
+          search={{
+            model: actionModel,
+            user: actionInput,
+            fromTrace: span.traceId,
+            fromSpan: span.spanId,
+          }}
+          className={actionBtnClass}
+        >
+          <Play className="h-3 w-3" />
+          Re-run in playground
+        </Link>
+      )}
+    </div>
+  )
 
   return (
     <div className="w-full overflow-hidden flex flex-col h-full">
@@ -2219,7 +2369,7 @@ function SpanDetailView({ span }: { span: Span }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-4 p-3 my-3 bg-brand-main-600/10 rounded-lg border border-brand-main-500">
+        <div className="grid grid-cols-4 gap-4 p-3 my-3 bg-brand-main-600/10 rounded border border-brand-main-500">
           <div>
             <p className="text-xs text-zinc-400">Duration</p>
             <p className="text-sm font-mono text-zinc-200 flex items-center gap-1">
@@ -2272,76 +2422,6 @@ function SpanDetailView({ span }: { span: Span }) {
         <ErrorDeepDivePanel span={span} />
       </div>
 
-      {/* Span actions: re-run, add to dataset, compare */}
-      {(() => {
-        const isGen =
-          getAttr(span, 'observation.type') === 'GENERATION' ||
-          span.spanName?.startsWith('provider.')
-        const model =
-          getAttr(span, 'llm.model') || getAttr(span, 'gen_ai.response.model')
-        // Prefer the structured request messages so the playground can
-        // rebuild the full conversation; fall back to the flat input.
-        const userPrompt =
-          getAttr(span, 'llm.request.messages') ||
-          getAttr(span, 'trace.input') ||
-          ''
-        const rawInput =
-          getAttr(span, 'llm.request.messages') ||
-          getAttr(span, 'trace.input') ||
-          ''
-        const rawOutput =
-          getAttr(span, 'trace.output') ||
-          getAttr(span, 'llm.response.choices') ||
-          ''
-        return (
-          <div className="shrink-0 px-3 pt-2 flex items-center justify-end gap-2">
-            <Link
-              to="/observability/traces/compare"
-              search={{ a: span.traceId }}
-              className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
-            >
-              <GitCompare className="h-3 w-3" />
-              Compare trace
-            </Link>
-            {isGen && rawInput && (
-              <button
-                type="button"
-                onClick={() =>
-                  setDatasetPayload({
-                    input: attrToJsonObject(rawInput, 'messages'),
-                    expectedOutput: rawOutput
-                      ? attrToJsonObject(rawOutput, 'output')
-                      : undefined,
-                    metadata: model ? { model } : undefined,
-                    sourceTraceId: span.traceId,
-                    sourceObservationId: span.spanId,
-                  })
-                }
-                className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
-              >
-                <Database className="h-3 w-3" />
-                Add to dataset
-              </button>
-            )}
-            {isGen && (
-              <Link
-                to="/evaluations/playground"
-                search={{
-                  model,
-                  user: userPrompt,
-                  fromTrace: span.traceId,
-                  fromSpan: span.spanId,
-                }}
-                className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
-              >
-                <Play className="h-3 w-3" />
-                Re-run in playground
-              </Link>
-            )}
-          </div>
-        )
-      })()}
-
       <AddToDatasetDialog
         open={datasetPayload !== null}
         onOpenChange={(open) => !open && setDatasetPayload(null)}
@@ -2368,33 +2448,23 @@ function SpanDetailView({ span }: { span: Span }) {
         defaultValue="attributes"
         className="flex-1 flex flex-col overflow-hidden"
       >
-        <div className="flex items-center px-3 border-b border-brand-main-500 py-0.5">
-          <TabsList className="bg-transparent p-1 rounded gap-2">
-            <TabsTrigger
-              className="rounded data-[state=active]:text-brand-secondary-800"
-              value="attributes"
-            >
-              Attributes
-            </TabsTrigger>
-            <TabsTrigger
-              className="rounded data-[state=active]:text-brand-secondary-800"
-              value="events"
-            >
-              Events
-            </TabsTrigger>
-            <TabsTrigger
-              className="rounded data-[state=active]:text-brand-secondary-800"
-              value="metrics"
-            >
-              Metrics
-            </TabsTrigger>
-            <TabsTrigger
-              className="rounded data-[state=active]:text-brand-secondary-800"
-              value="resources"
-            >
-              Resources
-            </TabsTrigger>
+        <div className="flex items-center justify-between gap-3 px-4 border-b border-brand-main-500 py-2">
+          <TabsList className={TAB_LIST_CLASS}>
+            {(
+              [
+                { value: 'attributes', label: 'Attributes', Icon: Tag },
+                { value: 'events', label: 'Events', Icon: Activity },
+                { value: 'metrics', label: 'Metrics', Icon: Gauge },
+                { value: 'resources', label: 'Resources', Icon: Server },
+              ] as const
+            ).map(({ value, label, Icon }) => (
+              <TabsTrigger key={value} value={value} className={TAB_TRIGGER_CLASS}>
+                <Icon className="size-3.5" />
+                {label}
+              </TabsTrigger>
+            ))}
           </TabsList>
+          {spanActions}
         </div>
 
         <div className="flex-1 overflow-hidden">
@@ -2403,72 +2473,98 @@ function SpanDetailView({ span }: { span: Span }) {
             className="m-0 h-full overflow-hidden"
           >
             <div className="px-4 h-full overflow-auto">
-              <Accordion
-                type="multiple"
-                defaultValue={['LLM', 'Gen AI', 'HTTP', 'General']}
-                className="space-y-3"
-              >
-                {(() => {
-                  // Use the improved grouping from attribute-formatter
-                  const improvedGroups = groupAttributesByPrefix(
-                    span.spanAttributes,
+              {/* Filter attributes by key or value for fast scanning. */}
+              <div className="sticky top-0 z-10 -mx-4 bg-brand-main-900/95 px-4 py-2 backdrop-blur">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-white/30" />
+                  <input
+                    value={attrSearch}
+                    onChange={(e) => setAttrSearch(e.target.value)}
+                    placeholder="Filter attributes..."
+                    className="h-8 w-full rounded border border-brand-main-500 bg-brand-main-700 pl-8 pr-3 text-xs text-zinc-200 placeholder:text-white/30 focus:border-brand-secondary-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              {(() => {
+                const q = attrSearch.trim().toLowerCase()
+                const improvedGroups = groupAttributesByPrefix(span.spanAttributes)
+
+                // Filter each group's attrs by key or value when searching.
+                const groups = Array.from(improvedGroups.entries())
+                  .map(([groupName, attrs]) => {
+                    const entries = Object.entries(attrs).filter(
+                      ([key, value]) =>
+                        !q ||
+                        key.toLowerCase().includes(q) ||
+                        String(value).toLowerCase().includes(q),
+                    )
+                    return [groupName, entries] as const
+                  })
+                  .filter(([, entries]) => entries.length > 0)
+
+                if (groups.length === 0) {
+                  return (
+                    <div className="flex h-32 flex-col items-center justify-center gap-2 text-white/40">
+                      <Search className="size-5 text-white/20" />
+                      <span className="text-xs">No attributes match "{attrSearch}"</span>
+                    </div>
                   )
+                }
 
-                  return Array.from(improvedGroups.entries()).map(
-                    ([groupName, attrs]) => {
-                      if (Object.keys(attrs).length === 0) return null
-
+                return (
+                  <Accordion
+                    type="multiple"
+                    // When searching, expand every matching group so hits are visible.
+                    value={q ? groups.map(([g]) => g) : undefined}
+                    defaultValue={['LLM', 'Gen AI', 'HTTP', 'General']}
+                    className="space-y-3"
+                  >
+                    {groups.map(([groupName, entries]) => {
                       const description = getGroupDescription(groupName)
-                      const sortedKeys = sortAttributeKeys(Object.keys(attrs))
-                      const sortedAttrs = Object.fromEntries(
-                        sortedKeys.map((key) => [key, attrs[key]]),
-                      )
+                      const keys = sortAttributeKeys(entries.map(([k]) => k))
+                      const byKey = Object.fromEntries(entries)
 
                       return (
                         <AccordionItem
                           key={groupName}
                           value={groupName}
-                          className="border border-brand-main-500 rounded-lg px-4 bg-brand-main-600/10"
+                          className="border border-brand-main-500 rounded px-4 bg-brand-main-600/10"
                         >
-                          <AccordionTrigger className="hover:no-underline py-3">
-                            <div className="flex flex-col items-start gap-1 w-full">
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium text-sm text-zinc-200">
-                                  {groupName}
-                                </span>
-                                <Badge
-                                  variant="outline"
-                                  className="text-[10px] py-0 px-1.5 bg-brand-main-600/20 text-white/50 border-brand-main-500"
-                                >
-                                  {Object.keys(attrs).length}
-                                </Badge>
-                              </div>
+                          <AccordionTrigger className="hover:no-underline py-2.5">
+                            <div className="flex w-full items-center gap-2">
+                              <span className="font-medium text-sm text-zinc-200">
+                                {groupName}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] py-0 px-1.5 bg-brand-main-600/20 text-white/50 border-brand-main-500"
+                              >
+                                {entries.length}
+                              </Badge>
                               {description && (
-                                <span className="text-xs text-white/40">
+                                <span className="truncate text-xs text-white/35">
                                   {description}
                                 </span>
                               )}
                             </div>
                           </AccordionTrigger>
                           <AccordionContent>
-                            <div className="space-y-0">
-                              {Object.entries(sortedAttrs).map(
-                                ([key, value]) => (
-                                  <AttributeDisplay
-                                    key={key}
-                                    attrKey={key}
-                                    value={value}
-                                  />
-                                ),
-                              )}
+                            <div className="space-y-0 pb-1">
+                              {keys.map((key) => (
+                                <AttributeDisplay
+                                  key={key}
+                                  attrKey={key}
+                                  value={byKey[key]}
+                                />
+                              ))}
                             </div>
                           </AccordionContent>
                         </AccordionItem>
                       )
-                    },
-                  )
-                })()}
-              </Accordion>
+                    })}
+                  </Accordion>
+                )
+              })()}
             </div>
           </TabsContent>
 
@@ -2478,200 +2574,26 @@ function SpanDetailView({ span }: { span: Span }) {
                 <GuardrailSummaryPanel guardrails={guardrails} />
               )}
               {events.length > 0 ? (
-                <div className="space-y-3">
-                  {events.map(
-                    (
-                      event: {
-                        name: string
-                        timestamp: any
-                        attributes?: Record<string, any>
-                      },
-                      index: number,
-                    ) => {
-                      // Get event icon and color based on name
-                      const getEventIcon = (name: string) => {
-                        if (
-                          name.includes('error') ||
-                          name.includes('exception')
-                        ) {
-                          return {
-                            Icon: AlertCircle,
-                            color: statusTint.error.text,
-                            bg: statusTint.error.bg,
-                            border: statusTint.error.border,
-                          }
-                        }
-                        if (name.includes('warning') || name.includes('warn')) {
-                          return {
-                            Icon: AlertTriangle,
-                            color: statusTint.warning.text,
-                            bg: statusTint.warning.bg,
-                            border: statusTint.warning.border,
-                          }
-                        }
-                        if (name.includes('start') || name.includes('begin')) {
-                          return {
-                            Icon: Play,
-                            color: statusTint.info.text,
-                            bg: statusTint.info.bg,
-                            border: statusTint.info.border,
-                          }
-                        }
-                        if (name.includes('end') || name.includes('complete')) {
-                          return {
-                            Icon: Square,
-                            color: statusTint.success.text,
-                            bg: statusTint.success.bg,
-                            border: statusTint.success.border,
-                          }
-                        }
-                        return {
-                          Icon: Activity,
-                          color: statusTint.neutral.text,
-                          bg: statusTint.neutral.bg,
-                          border: statusTint.neutral.border,
-                        }
-                      }
-
-                      const { Icon, color, bg, border } = getEventIcon(
-                        event.name,
-                      )
-
-                      // Calculate relative time from trace start
-                      const traceStartTime: any = span.timestamp
-                      let relativeTime = ''
-                      let timeDiff = 0
-
-                      if (event.timestamp && traceStartTime) {
-                        try {
-                          const eventTime = timestampToMs(
-                            event.timestamp as any,
-                          )
-                          const startTime = timestampToMs(traceStartTime)
-                          timeDiff = eventTime - startTime
-
-                          if (timeDiff < 1000) {
-                            relativeTime = `+${timeDiff.toFixed(0)}ms`
-                          } else {
-                            relativeTime = `+${(timeDiff / 1000).toFixed(2)}s`
-                          }
-                        } catch (e) {
-                          relativeTime = 'N/A'
-                        }
-                      }
-
-                      // Calculate duration from previous event
-                      let durationFromPrev = ''
-                      if (
-                        index > 0 &&
-                        events[index - 1].timestamp &&
-                        event.timestamp
-                      ) {
-                        try {
-                          const prevEventTime = timestampToMs(
-                            events[index - 1].timestamp,
-                          )
-                          const currEventTime = timestampToMs(event.timestamp)
-                          const diff = currEventTime - prevEventTime
-
-                          if (diff < 1000) {
-                            durationFromPrev = `${diff.toFixed(0)}ms`
-                          } else {
-                            durationFromPrev = `${(diff / 1000).toFixed(2)}s`
-                          }
-                        } catch (e) {
-                          durationFromPrev = ''
-                        }
-                      }
-
-                      const [isExpanded, setIsExpanded] = useState(false)
-
-                      return (
-                        <div
-                          key={index}
-                          className="relative pl-6 pb-4 border-l-2 border-brand-main-500 last:border-0"
-                        >
-                          <div
-                            className={cn(
-                              'absolute left-[-5px] top-0 w-2.5 h-2.5 rounded-full',
-                              border,
-                              bg,
-                            )}
-                          />
-
-                          {/* Duration indicator between events */}
-                          {durationFromPrev && (
-                            <div className="absolute left-[-2px] top-6 text-[10px] text-white/30 font-mono">
-                              ↓ {durationFromPrev}
-                            </div>
-                          )}
-
-                          <div
-                            className={cn(
-                              'rounded-lg p-4 border cursor-pointer transition-colors',
-                              bg,
-                              border,
-                              'hover:bg-opacity-30',
-                            )}
-                          >
-                            <div className="flex items-center justify-between mb-2">
-                              <div className="flex items-center gap-2">
-                                <Icon className={cn('w-4 h-4', color)} />
-                                <span
-                                  className={cn('font-medium text-sm', color)}
-                                >
-                                  {event.name}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <span className="text-xs font-mono text-white/50">
-                                  {relativeTime}
-                                </span>
-                                <span className="text-[10px] font-mono text-white/30">
-                                  {
-                                    formatTimestamp(event.timestamp).split(
-                                      ' ',
-                                    )[1]
-                                  }
-                                </span>
-                                {event.attributes &&
-                                  Object.keys(event.attributes).length > 0 && (
-                                    <button
-                                      onClick={() => setIsExpanded(!isExpanded)}
-                                      className="text-white/40 hover:text-white/70"
-                                    >
-                                      {isExpanded ? (
-                                        <ChevronDown className="w-4 h-4" />
-                                      ) : (
-                                        <ChevronRight className="w-4 h-4" />
-                                      )}
-                                    </button>
-                                  )}
-                              </div>
-                            </div>
-
-                            {isExpanded &&
-                              event.attributes &&
-                              Object.keys(event.attributes).length > 0 && (
-                                <div className="mt-3 pt-3 border-t border-white/10">
-                                  <div className="text-xs text-white/50 mb-2">
-                                    Event Attributes:
-                                  </div>
-                                  <div className="bg-brand-main-700/30 rounded p-2">
-                                    <JsonViewer data={event.attributes} />
-                                  </div>
-                                </div>
-                              )}
-                          </div>
-                        </div>
-                      )
-                    },
-                  )}
+                <div className="relative space-y-2 pt-1">
+                  {/* Continuous rail behind the nodes. */}
+                  <span
+                    aria-hidden
+                    className="absolute left-[12px] top-4 bottom-3 w-px bg-brand-main-500/50"
+                  />
+                  {events.map((event, i) => (
+                    <SpanEventRow
+                      key={i}
+                      event={event}
+                      spanStart={span.timestamp}
+                    />
+                  ))}
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center h-32 text-zinc-500 gap-2">
-                  <Activity className="size-8 opacity-20" />
-                  <span className="text-xs">No events recorded</span>
+                <div className="flex h-40 flex-col items-center justify-center gap-2.5">
+                  <div className="flex size-11 items-center justify-center rounded-xl border border-brand-main-500 bg-brand-main-600/20">
+                    <Activity className="size-5 text-white/25" />
+                  </div>
+                  <span className="text-xs text-white/40">No events on this span</span>
                 </div>
               )}
             </div>
@@ -2739,13 +2661,13 @@ function SpanDetailView({ span }: { span: Span }) {
                 {Object.entries(groupedAttributes).every(
                   ([_, v]) => Object.keys(v).length === 0,
                 ) && (
-                  <div className="flex flex-col items-center justify-center h-32 text-zinc-500 gap-2">
-                    <Activity className="size-8 opacity-20" />
-                    <span className="text-xs">
-                      No metrics recorded for this span
-                    </span>
-                  </div>
-                )}
+                    <div className="flex flex-col items-center justify-center h-32 text-zinc-500 gap-2">
+                      <Activity className="size-8 opacity-20" />
+                      <span className="text-xs">
+                        No metrics recorded for this span
+                      </span>
+                    </div>
+                  )}
               </div>
             </div>
           </TabsContent>
@@ -2756,7 +2678,7 @@ function SpanDetailView({ span }: { span: Span }) {
           >
             <div className="px-4 space-y-4">
               {/* Span Identity */}
-              <div className="bg-brand-main-600/10 rounded-lg p-4 border border-brand-main-500">
+              <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
                 <h4 className="text-xs font-medium text-zinc-400 mb-3">
                   Span Identity
                 </h4>
@@ -2770,7 +2692,7 @@ function SpanDetailView({ span }: { span: Span }) {
               </div>
               {/* Resource Attributes */}
               {Object.keys(span.resourceAttributes || {}).length > 0 && (
-                <div className="bg-brand-main-600/10 rounded-lg p-4 border border-brand-main-500">
+                <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
                   <h4 className="text-xs font-medium text-zinc-400 mb-3">
                     Resource Attributes
                   </h4>

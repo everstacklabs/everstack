@@ -170,6 +170,20 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	whereConditions := []string{listTenantClause}
 	args := append([]interface{}{}, listTenantArgs...)
 
+	// Fold tenant semantic mappings into the coalesce for each typed field, so a
+	// tenant's own attribute names populate the built-in columns. With no
+	// mappings these are identical to the default coalesce fragments.
+	modelFrag := modelSQL(listQuery.extraKeys("model")...)
+	providerFrag := providerSQL(listQuery.extraKeys("provider")...)
+	sessionFrag := sessionSQL(listQuery.extraKeys("session")...)
+	userFrag := userSQL(listQuery.extraKeys("user")...)
+	inputFrag := traceInputSQL(listQuery.extraKeys("input")...)
+	outputFrag := traceOutputSQL(listQuery.extraKeys("output")...)
+	costFrag := costSQL(listQuery.extraKeys("cost")...)
+	inputTokensFrag := inputTokensSQL(listQuery.extraKeys("input_tokens")...)
+	outputTokensFrag := outputTokensSQL(listQuery.extraKeys("output_tokens")...)
+	totalTokensFrag := totalTokensSQL(listQuery.extraKeys("total_tokens")...)
+
 	if !listQuery.StartTime.IsZero() {
 		whereConditions = append(whereConditions, "Timestamp >= ?")
 		args = append(args, listQuery.StartTime)
@@ -181,12 +195,12 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	if listQuery.Model != "" {
-		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.requested'] = ? OR SpanAttributes['model.served'] = ? OR %s = ?)", modelSQL()))
+		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.requested'] = ? OR SpanAttributes['model.served'] = ? OR %s = ?)", modelFrag))
 		args = append(args, listQuery.Model, listQuery.Model, listQuery.Model)
 	}
 
 	if listQuery.Provider != "" {
-		whereConditions = append(whereConditions, fmt.Sprintf("%s = ?", providerSQL()))
+		whereConditions = append(whereConditions, fmt.Sprintf("%s = ?", providerFrag))
 		args = append(args, listQuery.Provider)
 	}
 
@@ -202,14 +216,14 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	// Multi-dimension filters (P0.3)
 	if listQuery.FilterUserID != "" {
 		subTC, subTA := tenantBridgeFilter(tenantID)
-		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, userSQL()))
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, userFrag))
 		args = append(args, subTA...)
 		args = append(args, listQuery.FilterUserID)
 	}
 
 	if listQuery.FilterSessionID != "" {
 		subTC, subTA := tenantBridgeFilter(tenantID)
-		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, sessionSQL()))
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, sessionFrag))
 		args = append(args, subTA...)
 		args = append(args, listQuery.FilterSessionID)
 	}
@@ -321,6 +335,16 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		customAttrProjection = ", map(" + strings.Join(pairs, ", ") + ") as custom_attr_columns"
 	}
 
+	// Tenant classification rules extend the built-in trace_kinds array. Pattern
+	// is bound (?), Kind is validated + inlined. These SELECT params come before
+	// the custom-attribute params (the kinds array is earlier in the SELECT).
+	classificationElements := ""
+	var classificationSelectArgs []interface{}
+	for _, rule := range listQuery.ClassificationRules {
+		classificationElements += fmt.Sprintf(", if(max(SpanName LIKE ?), '%s', '')", rule.Kind)
+		classificationSelectArgs = append(classificationSelectArgs, rule.Pattern)
+	}
+
 	// Build final query from otel_traces directly with aggregation (includes rich trace fields)
 	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
 	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
@@ -358,7 +382,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 				if(max(SpanName LIKE 'agent.%%'), 'agent', ''),
 				if(max(SpanName LIKE 'sandbox.%%'), 'sandbox', ''),
 				if(max(SpanName LIKE 'browser.%%'), 'browser', ''),
-				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')
+				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')%s
 			]) as trace_kinds,
 			any(ServiceName) as service_name,
 			any(ScopeName) as scope_name,
@@ -371,21 +395,23 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		ORDER BY start_time DESC
 		LIMIT ?
 		OFFSET ?`,
-		modelSQL(), modelSQL(),
-		providerSQL(), providerSQL(),
-		traceInputSQL(), traceInputSQL(),
-		traceOutputSQL(), traceOutputSQL(),
-		userSQL(),
-		sessionSQL(),
-		costSQL(),
-		inputTokensSQL(), outputTokensSQL(), totalTokensSQL(),
+		modelFrag, modelFrag,
+		providerFrag, providerFrag,
+		inputFrag, inputFrag,
+		outputFrag, outputFrag,
+		userFrag,
+		sessionFrag,
+		costFrag,
+		inputTokensFrag, outputTokensFrag, totalTokensFrag,
+		classificationElements,
 		customAttrProjection,
 		joinConditions(whereConditions), havingClause)
 
-	// SELECT-clause params (custom attribute refs) precede the WHERE params in
-	// the SQL, so they go to the front of the arg list.
-	if len(customAttrSelectArgs) > 0 {
-		args = append(append([]interface{}{}, customAttrSelectArgs...), args...)
+	// SELECT-clause params precede the WHERE params in the SQL, so they go to the
+	// front of the arg list, in SELECT order: classification patterns (in the
+	// trace_kinds array) then custom-attribute refs (the trailing map column).
+	if selectArgs := append(append([]interface{}{}, classificationSelectArgs...), customAttrSelectArgs...); len(selectArgs) > 0 {
+		args = append(selectArgs, args...)
 	}
 
 	// Append HAVING args before LIMIT/OFFSET

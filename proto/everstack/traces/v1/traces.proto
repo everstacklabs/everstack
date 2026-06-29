@@ -82,6 +82,11 @@ message Trace {
   // column key. Lets the traces table render dimensions a tenant defined
   // (e.g. a metadata field) instead of only our fixed columns.
   map<string, string> custom_columns = 23;
+
+  // True for operational/noise traces: no model, no tokens, no cost, and no
+  // recognized execution kind (e.g. tenant health checks, external interaction
+  // wrappers). Hidden from the list by default; a toggle can show them.
+  bool is_operational = 24;
 }
 
 // SpanTreeNode represents a span with its children in a hierarchical tree

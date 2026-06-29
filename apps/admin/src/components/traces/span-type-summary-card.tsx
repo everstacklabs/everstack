@@ -18,7 +18,7 @@ export function SpanTypeSummaryCard({ span, category }: { span: Span; category: 
   const colors = categoryColors[category]
 
   return (
-    <div className={`rounded-md border ${colors.border} ${colors.bg} p-3`}>
+    <div className={`rounded border ${colors.border} ${colors.bg} p-3`}>
       <div className="mb-2 flex items-center gap-2">
         <Icon className={`h-3.5 w-3.5 ${colors.text}`} />
         <span className={`text-xs font-medium ${colors.text}`}>{categoryLabels[category]}</span>

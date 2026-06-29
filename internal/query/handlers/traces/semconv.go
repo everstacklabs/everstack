@@ -2,6 +2,7 @@ package traces
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -160,29 +161,69 @@ func coalesceInt64(mapName string, attrs []string) string {
 	return "coalesce(" + strings.Join(parts, ", ") + ")"
 }
 
+// safeAttrKey bounds a span-attribute key to characters that can appear in an
+// OTel attribute name. Tenant-supplied semantic-mapping keys are inlined into
+// the coalesce SQL, so anything that could escape a string literal is rejected.
+var safeAttrKey = regexp.MustCompile(`^[a-zA-Z0-9_.:/\-]{1,128}$`)
+
+// withExtra appends tenant-supplied extra keys to a default key list. Defaults
+// keep priority (they come first), so a tenant mapping is a fallback for spans
+// that do not carry one of our known keys. Unsafe keys are dropped defensively.
+func withExtra(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	out = append(out, base...)
+	for _, e := range extra {
+		if safeAttrKey.MatchString(e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// The *SQL fragments accept optional tenant-supplied extra attribute keys so a
+// tenant can alias its own attribute names into our typed fields (semantic
+// mappings) without us editing this file. Existing callers pass none.
+
 // modelSQL is the canonical fragment for a span's model name.
-func modelSQL() string { return coalesceString("SpanAttributes", modelAttrs) }
+func modelSQL(extra ...string) string { return coalesceString("SpanAttributes", withExtra(modelAttrs, extra)) }
 
 // providerSQL is the canonical fragment for a span's provider/system.
-func providerSQL() string { return coalesceString("SpanAttributes", providerAttrs) }
+func providerSQL(extra ...string) string {
+	return coalesceString("SpanAttributes", withExtra(providerAttrs, extra))
+}
 
 // costSQL is the canonical fragment for a span's total LLM cost in USD.
-func costSQL() string { return coalesceFloat("SpanAttributes", costAttrs) }
+func costSQL(extra ...string) string { return coalesceFloat("SpanAttributes", withExtra(costAttrs, extra)) }
 
 // inputTokensSQL / outputTokensSQL / totalTokensSQL for usage.
-func inputTokensSQL() string  { return coalesceInt64("SpanAttributes", inputTokensAttrs) }
-func outputTokensSQL() string { return coalesceInt64("SpanAttributes", outputTokensAttrs) }
-func totalTokensSQL() string  { return coalesceInt64("SpanAttributes", totalTokensAttrs) }
+func inputTokensSQL(extra ...string) string {
+	return coalesceInt64("SpanAttributes", withExtra(inputTokensAttrs, extra))
+}
+func outputTokensSQL(extra ...string) string {
+	return coalesceInt64("SpanAttributes", withExtra(outputTokensAttrs, extra))
+}
+func totalTokensSQL(extra ...string) string {
+	return coalesceInt64("SpanAttributes", withExtra(totalTokensAttrs, extra))
+}
 
 // traceInputSQL / traceOutputSQL for the request/response payload aliases.
-func traceInputSQL() string  { return coalesceString("SpanAttributes", inputAttrs) }
-func traceOutputSQL() string { return coalesceString("SpanAttributes", outputAttrs) }
+func traceInputSQL(extra ...string) string {
+	return coalesceString("SpanAttributes", withExtra(inputAttrs, extra))
+}
+func traceOutputSQL(extra ...string) string {
+	return coalesceString("SpanAttributes", withExtra(outputAttrs, extra))
+}
 
 // sessionSQL / userSQL are the canonical fragments for a span's session and
 // user, coalesced across Everstack-native, OTel GenAI, and OpenInference keys so
 // spans ingested via any SDK group correctly.
-func sessionSQL() string { return coalesceString("SpanAttributes", sessionAttrs) }
-func userSQL() string    { return coalesceString("SpanAttributes", userAttrs) }
+func sessionSQL(extra ...string) string {
+	return coalesceString("SpanAttributes", withExtra(sessionAttrs, extra))
+}
+func userSQL(extra ...string) string { return coalesceString("SpanAttributes", withExtra(userAttrs, extra)) }
 
 // AttrFromMap returns the first non-empty value among the given keys in a
 // Go-side attribute map. Mirrors the SQL coalesceString helper for use in

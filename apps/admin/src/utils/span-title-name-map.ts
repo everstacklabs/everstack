@@ -93,9 +93,35 @@ const mappings: Record<string, string> = {
   'tool_loop.end': 'Tool Loop End',
 }
 
+// Acronyms that should render uppercase rather than title-cased, so a span name
+// like "claude_code.llm_request" reads "Claude Code LLM Request".
+const ACRONYMS = new Set([
+  'llm', 'api', 'mcp', 'a2a', 'id', 'url', 'http', 'https', 'ai', 'sql', 'json',
+  'ttft', 'rag', 'sdk', 'cli', 'io', 'fs', 'vm', 'gpu', 'cpu',
+])
+
+// humanize turns a technical span name into a readable title: it splits on dots,
+// underscores, spaces and dashes, title-cases each word, and uppercases known
+// acronyms. This is the generic fallback for span names we have no explicit
+// mapping for (e.g. external SDK telemetry like Claude Code).
+export function humanizeSpanName(spanName: string): string {
+  return spanName
+    .split(/[._\s-]+/)
+    .filter(Boolean)
+    .map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : capitalize(w)))
+    .join(' ')
+}
+
 export function getSpanDisplayName(spanName: string): string {
   // Check exact match first
   if (mappings[spanName]) return mappings[spanName]
+
+  // External coding-agent telemetry (Claude Code, etc.): keep the agent prefix
+  // but humanize the operation.
+  if (spanName.toLowerCase().startsWith('claude_code')) {
+    const rest = spanName.slice('claude_code'.length).replace(/^[._\s-]+/, '')
+    return rest ? `Claude Code: ${humanizeSpanName(rest)}` : 'Claude Code'
+  }
 
   // Check Docker API patterns
   for (const { pattern, name } of DOCKER_PATTERNS) {
@@ -167,8 +193,8 @@ export function getSpanDisplayName(spanName: string): string {
     return `Integration: ${capitalize(spanName.slice('integration.'.length))}`
   }
 
-  // Fallback: capitalize and format
-  return spanName.split('.').map(capitalize).join(' ')
+  // Fallback: humanize (splits on dots/underscores/dashes, uppercases acronyms)
+  return humanizeSpanName(spanName)
 }
 
 // Check if a span name matches Docker container patterns

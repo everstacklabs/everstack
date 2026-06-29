@@ -1,18 +1,37 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { Settings2, Trash2, Plus } from 'lucide-react'
 import {
+    listCustomColumns,
     upsertCustomColumn,
     deleteCustomColumn,
     type CustomColumnInput,
 } from '@/server/traces'
 import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
-const { Dialog, DialogContent, DialogTitle, DialogDescription, Button, Input, Label } = ui
+const {
+    Dialog,
+    DialogContent,
+    DialogTitle,
+    DialogDescription,
+    Button,
+    Input,
+    Label,
+    Select,
+    SelectTrigger,
+    SelectValue,
+    SelectContent,
+    SelectItem,
+} = ui
+
+const SELECT_TRIGGER_CLASS = 'h-8 text-xs bg-brand-main-900/60 border-brand-main-600 text-zinc-200'
+const SELECT_CONTENT_CLASS = 'bg-brand-main-900 border-brand-main-600 text-zinc-200'
 
 export const CUSTOM_COLUMNS_QUERY_KEY = ['trace-custom-columns'] as const
+
+const EMPTY_COLUMNS: CustomColumnDef[] = []
 
 const VALUE_TYPES = ['string', 'number', 'bool', 'date'] as const
 
@@ -27,8 +46,13 @@ const KEY_PATTERN = /^[a-zA-Z0-9_]{1,64}$/
 // CustomColumnManager lets a tenant define which trace dimensions show as
 // columns. v1 sources values from a per-call metadata field, so the trace
 // structure is the user's, not only ours.
-export function CustomColumnManager({ columns }: { columns: CustomColumnDef[] }) {
+export function CustomColumnManager() {
     const queryClient = useQueryClient()
+    const { data: columns = EMPTY_COLUMNS } = useQuery({
+        queryKey: CUSTOM_COLUMNS_QUERY_KEY,
+        queryFn: () => listCustomColumns(),
+        staleTime: 60_000,
+    })
     const [open, setOpen] = useState(false)
     const [key, setKey] = useState('')
     const [label, setLabel] = useState('')
@@ -162,31 +186,33 @@ export function CustomColumnManager({ columns }: { columns: CustomColumnDef[] })
                         <div className='grid grid-cols-2 gap-3'>
                             <div className='flex flex-col gap-1'>
                                 <Label className='text-xs'>Source</Label>
-                                <select
-                                    value={source}
-                                    onChange={(e) => setSource(e.target.value)}
-                                    className='h-8 rounded-md border border-brand-main-600 bg-brand-main-800 px-2 text-xs text-white/90'
-                                >
-                                    {SOURCES.map((s) => (
-                                        <option key={s.value} value={s.value}>
-                                            {s.label}
-                                        </option>
-                                    ))}
-                                </select>
+                                <Select value={source} onValueChange={setSource}>
+                                    <SelectTrigger className={SELECT_TRIGGER_CLASS}>
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className={SELECT_CONTENT_CLASS}>
+                                        {SOURCES.map((s) => (
+                                            <SelectItem key={s.value} value={s.value} className='text-xs'>
+                                                {s.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
                             <div className='flex flex-col gap-1'>
                                 <Label className='text-xs'>Type</Label>
-                                <select
-                                    value={valueType}
-                                    onChange={(e) => setValueType(e.target.value)}
-                                    className='h-8 rounded-md border border-brand-main-600 bg-brand-main-800 px-2 text-xs text-white/90'
-                                >
-                                    {VALUE_TYPES.map((t) => (
-                                        <option key={t} value={t}>
-                                            {t}
-                                        </option>
-                                    ))}
-                                </select>
+                                <Select value={valueType} onValueChange={setValueType}>
+                                    <SelectTrigger className={SELECT_TRIGGER_CLASS}>
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className={SELECT_CONTENT_CLASS}>
+                                        {VALUE_TYPES.map((t) => (
+                                            <SelectItem key={t} value={t} className='text-xs capitalize'>
+                                                {t}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
                         </div>
                         <div className='flex flex-col gap-1'>

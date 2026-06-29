@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/classificationrules"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/customcolumns"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -20,8 +21,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
+	"github.com/everstacklabs/everstack/internal/semanticmappings"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
+	"github.com/everstacklabs/everstack/internal/traceviews"
 	tracespb "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1"
 	tracesconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -32,10 +35,13 @@ import (
 
 // Server implements the TracesService gRPC server
 type Server struct {
-	ctx             context.Context
-	scoreRecorder   *scores.Recorder
-	overlayRecorder *traceoverlays.Recorder
-	customColumns   *customcolumns.Store
+	ctx                 context.Context
+	scoreRecorder       *scores.Recorder
+	overlayRecorder     *traceoverlays.Recorder
+	customColumns       *customcolumns.Store
+	traceViews          *traceviews.Store
+	semanticMappings    *semanticmappings.Store
+	classificationRules *classificationrules.Store
 }
 
 // SetCustomColumnStore wires the tenant-scoped custom-column registry so the
@@ -43,6 +49,23 @@ type Server struct {
 // can read/write definitions.
 func (s *Server) SetCustomColumnStore(store *customcolumns.Store) {
 	s.customColumns = store
+}
+
+// SetTraceViewStore wires the saved-view registry for the view-management RPCs.
+func (s *Server) SetTraceViewStore(store *traceviews.Store) {
+	s.traceViews = store
+}
+
+// SetSemanticMappingStore wires the tenant semantic-mapping registry so the
+// list query can fold tenant attribute aliases into the typed-field coalesce.
+func (s *Server) SetSemanticMappingStore(store *semanticmappings.Store) {
+	s.semanticMappings = store
+}
+
+// SetClassificationRuleStore wires the tenant classification-rule registry so
+// the list query can fold tenant SpanName-pattern -> kind rules into trace_kinds.
+func (s *Server) SetClassificationRuleStore(store *classificationrules.Store) {
+	s.classificationRules = store
 }
 
 // CreateServerWithContext creates a new traces gRPC server with context
@@ -136,9 +159,36 @@ func (s *Server) ListTraces(
 		}
 	}
 
+	// Operational/noise traces (health checks, external interaction wrappers)
+	// are hidden unless the caller opts in.
+	includeOperational := req.Msg.GetIncludeOperational()
+
 	// Attribute-sourced custom columns are resolved inside the list query;
 	// metadata-sourced ones are resolved in Go from the returned metadata.
 	ccAttrCols := customAttrColumnsFromDefs(ccDefs)
+
+	// Tenant semantic mappings: fold a tenant's own attribute names into the
+	// typed-field coalesce for this query.
+	var semMappings map[string][]string
+	if s.semanticMappings != nil {
+		if m, merr := s.semanticMappings.AsMappings(ctx); merr != nil {
+			logger.WithFields("error", merr.Error()).Warn("failed to load semantic mappings; continuing without")
+		} else if len(m) > 0 {
+			semMappings = m
+		}
+	}
+
+	// Tenant classification rules extend the trace_kinds derivation.
+	var classRules []traceshandler.ClassificationRule
+	if s.classificationRules != nil {
+		if rules, rerr := s.classificationRules.List(ctx); rerr != nil {
+			logger.WithFields("error", rerr.Error()).Warn("failed to load classification rules; continuing without")
+		} else {
+			for _, r := range rules {
+				classRules = append(classRules, traceshandler.ClassificationRule{Pattern: r.Pattern, Kind: r.Kind})
+			}
+		}
+	}
 
 	// Send initial batch
 	correlationID := req.Msg.GetCorrelationId()
@@ -156,6 +206,8 @@ func (s *Server) ListTraces(
 	listQuery.Limit = limit
 	listQuery.Offset = offset
 	listQuery.CustomAttrColumns = ccAttrCols
+	listQuery.SemanticMappings = semMappings
+	listQuery.ClassificationRules = classRules
 
 	// Apply multi-dimension filters (P0.3)
 	if req.Msg.UserId != nil {
@@ -207,6 +259,9 @@ func (s *Server) ListTraces(
 					continue
 				}
 				pbTrace := toProtoTrace(&trace)
+				if pbTrace.IsOperational && !includeOperational {
+					continue
+				}
 				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
 				if err := stream.Send(pbTrace); err != nil {
 					logger.WithError(err).Error("failed to send trace to client")
@@ -269,6 +324,8 @@ func (s *Server) ListTraces(
 			)
 			tailQuery.Limit = 100
 			tailQuery.CustomAttrColumns = ccAttrCols
+			tailQuery.SemanticMappings = semMappings
+			tailQuery.ClassificationRules = classRules
 
 			result, err := sys.QueryBus.Execute(ctx, tailQuery)
 			if err != nil {
@@ -298,6 +355,9 @@ func (s *Server) ListTraces(
 				}
 
 				pbTrace := toProtoTrace(&trace)
+				if pbTrace.IsOperational && !includeOperational {
+					continue
+				}
 				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
 				if err := stream.Send(pbTrace); err != nil {
 					return err
@@ -500,7 +560,19 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		// reserved __everstack_* keys that drive the Trace Name column.
 		// Metadata-sourced ones are merged in by resolveCustomColumns.
 		CustomColumns: withDerivedColumns(trace),
+		IsOperational: isOperationalTrace(trace),
 	}
+}
+
+// isOperationalTrace reports whether a trace is operational/noise: no model, no
+// tokens, no cost, and no recognized execution kind. These are health checks
+// (tenantcheck-*) or external interaction wrappers (e.g. a coding agent's
+// top-level span) rather than real LLM/agent/workflow work, so the list hides
+// them unless the caller opts in.
+func isOperationalTrace(t *query.TraceReadModel) bool {
+	hasModel := t.LLMModel != "" || t.ServedModel != "" || t.RequestedModel != ""
+	hasTokens := t.TotalTokens > 0 || t.InputTokens > 0 || t.OutputTokens > 0
+	return !hasModel && !hasTokens && t.TotalCost <= 0 && len(t.TraceKinds) == 0
 }
 
 const (
@@ -2727,4 +2799,183 @@ func (s *Server) DeleteCustomColumn(
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	return connect.NewResponse(&tracespb.DeleteCustomColumnResponse{}), nil
+}
+
+// ============================================================================
+// Saved views
+// ============================================================================
+
+func traceViewToProto(v traceviews.View) *tracespb.TraceView {
+	return &tracespb.TraceView{
+		Id:           v.ID,
+		Name:         v.Name,
+		ConfigJson:   v.ConfigJSON,
+		AuthorUserId: v.AuthorUserID,
+	}
+}
+
+// ListTraceViews returns the tenant's saved views.
+func (s *Server) ListTraceViews(
+	ctx context.Context,
+	_ *connect.Request[tracespb.ListTraceViewsRequest],
+) (*connect.Response[tracespb.ListTraceViewsResponse], error) {
+	if s.traceViews == nil {
+		return connect.NewResponse(&tracespb.ListTraceViewsResponse{}), nil
+	}
+	views, err := s.traceViews.List(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*tracespb.TraceView, 0, len(views))
+	for _, v := range views {
+		out = append(out, traceViewToProto(v))
+	}
+	return connect.NewResponse(&tracespb.ListTraceViewsResponse{Views: out}), nil
+}
+
+// UpsertTraceView creates or updates a saved view.
+func (s *Server) UpsertTraceView(
+	ctx context.Context,
+	req *connect.Request[tracespb.UpsertTraceViewRequest],
+) (*connect.Response[tracespb.UpsertTraceViewResponse], error) {
+	if s.traceViews == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("saved views not configured"))
+	}
+	in := req.Msg.GetView()
+	if in == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("view is required"))
+	}
+	v := &traceviews.View{
+		ID:         strings.TrimSpace(in.GetId()),
+		Name:       strings.TrimSpace(in.GetName()),
+		ConfigJSON: in.GetConfigJson(),
+	}
+	if err := s.traceViews.Put(ctx, v); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.UpsertTraceViewResponse{View: traceViewToProto(*v)}), nil
+}
+
+// DeleteTraceView removes a saved view by id.
+func (s *Server) DeleteTraceView(
+	ctx context.Context,
+	req *connect.Request[tracespb.DeleteTraceViewRequest],
+) (*connect.Response[tracespb.DeleteTraceViewResponse], error) {
+	if s.traceViews == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("saved views not configured"))
+	}
+	if err := s.traceViews.Delete(ctx, strings.TrimSpace(req.Msg.GetId())); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.DeleteTraceViewResponse{}), nil
+}
+
+// ============================================================================
+// Semantic mappings
+// ============================================================================
+
+// ListSemanticMappings returns the tenant's field aliases.
+func (s *Server) ListSemanticMappings(
+	ctx context.Context,
+	_ *connect.Request[tracespb.ListSemanticMappingsRequest],
+) (*connect.Response[tracespb.ListSemanticMappingsResponse], error) {
+	if s.semanticMappings == nil {
+		return connect.NewResponse(&tracespb.ListSemanticMappingsResponse{}), nil
+	}
+	list, err := s.semanticMappings.List(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*tracespb.SemanticMapping, 0, len(list))
+	for _, m := range list {
+		out = append(out, &tracespb.SemanticMapping{Field: m.Field, AttrKey: m.AttrKey})
+	}
+	return connect.NewResponse(&tracespb.ListSemanticMappingsResponse{Mappings: out}), nil
+}
+
+// AddSemanticMapping adds an attribute-key alias for a field.
+func (s *Server) AddSemanticMapping(
+	ctx context.Context,
+	req *connect.Request[tracespb.AddSemanticMappingRequest],
+) (*connect.Response[tracespb.AddSemanticMappingResponse], error) {
+	if s.semanticMappings == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("semantic mappings not configured"))
+	}
+	field := strings.TrimSpace(req.Msg.GetField())
+	attrKey := strings.TrimSpace(req.Msg.GetAttrKey())
+	if err := s.semanticMappings.Add(ctx, field, attrKey); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.AddSemanticMappingResponse{
+		Mapping: &tracespb.SemanticMapping{Field: field, AttrKey: attrKey},
+	}), nil
+}
+
+// DeleteSemanticMapping removes an attribute-key alias for a field.
+func (s *Server) DeleteSemanticMapping(
+	ctx context.Context,
+	req *connect.Request[tracespb.DeleteSemanticMappingRequest],
+) (*connect.Response[tracespb.DeleteSemanticMappingResponse], error) {
+	if s.semanticMappings == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("semantic mappings not configured"))
+	}
+	if err := s.semanticMappings.Delete(ctx, strings.TrimSpace(req.Msg.GetField()), strings.TrimSpace(req.Msg.GetAttrKey())); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.DeleteSemanticMappingResponse{}), nil
+}
+
+// ============================================================================
+// Classification rules
+// ============================================================================
+
+// ListClassificationRules returns the tenant's classification rules.
+func (s *Server) ListClassificationRules(
+	ctx context.Context,
+	_ *connect.Request[tracespb.ListClassificationRulesRequest],
+) (*connect.Response[tracespb.ListClassificationRulesResponse], error) {
+	if s.classificationRules == nil {
+		return connect.NewResponse(&tracespb.ListClassificationRulesResponse{}), nil
+	}
+	rules, err := s.classificationRules.List(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*tracespb.ClassificationRule, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, &tracespb.ClassificationRule{Pattern: r.Pattern, Kind: r.Kind})
+	}
+	return connect.NewResponse(&tracespb.ListClassificationRulesResponse{Rules: out}), nil
+}
+
+// AddClassificationRule adds a SpanName-pattern -> kind rule.
+func (s *Server) AddClassificationRule(
+	ctx context.Context,
+	req *connect.Request[tracespb.AddClassificationRuleRequest],
+) (*connect.Response[tracespb.AddClassificationRuleResponse], error) {
+	if s.classificationRules == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("classification rules not configured"))
+	}
+	pattern := strings.TrimSpace(req.Msg.GetPattern())
+	kind := strings.TrimSpace(req.Msg.GetKind())
+	if err := s.classificationRules.Add(ctx, pattern, kind); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.AddClassificationRuleResponse{
+		Rule: &tracespb.ClassificationRule{Pattern: pattern, Kind: kind},
+	}), nil
+}
+
+// DeleteClassificationRule removes a classification rule.
+func (s *Server) DeleteClassificationRule(
+	ctx context.Context,
+	req *connect.Request[tracespb.DeleteClassificationRuleRequest],
+) (*connect.Response[tracespb.DeleteClassificationRuleResponse], error) {
+	if s.classificationRules == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("classification rules not configured"))
+	}
+	if err := s.classificationRules.Delete(ctx, strings.TrimSpace(req.Msg.GetPattern()), strings.TrimSpace(req.Msg.GetKind())); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.DeleteClassificationRuleResponse{}), nil
 }

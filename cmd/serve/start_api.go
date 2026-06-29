@@ -66,6 +66,7 @@ import (
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
 	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
 	telegrampkg "github.com/everstacklabs/everstack/internal/channels/telegram"
+	"github.com/everstacklabs/everstack/internal/classificationrules"
 	"github.com/everstacklabs/everstack/internal/commands"
 	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
 	internalcfg "github.com/everstacklabs/everstack/internal/config"
@@ -110,6 +111,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
+	"github.com/everstacklabs/everstack/internal/semanticmappings"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
@@ -122,6 +124,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
+	"github.com/everstacklabs/everstack/internal/traceviews"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
@@ -2885,6 +2888,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			tracesServer.SetScoreRecorder(scoreRecorder)
 			tracesServer.SetOverlayRecorder(overlayRecorder)
 			tracesServer.SetCustomColumnStore(customcolumns.NewStore(chScoreDB))
+			tracesServer.SetTraceViewStore(traceviews.NewStore(chScoreDB))
+			tracesServer.SetSemanticMappingStore(semanticmappings.NewStore(chScoreDB))
+			tracesServer.SetClassificationRuleStore(classificationrules.NewStore(chScoreDB))
 			// Wire auto-scoring into agent turns
 			agentsServer.SetScoreRecorder(scoreRecorder)
 			// Wire the sampling-eval-rules runner so it can write to

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import {
     Bookmark,
@@ -9,54 +10,56 @@ import {
     Trash2,
 } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
+import {
+    listTraceViews,
+    upsertTraceView,
+    deleteTraceView,
+} from '@/server/traces'
+import type { TraceView } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 const { Button, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } = ui
 
 /**
- * Saved-views UI for the traces page. Persisted to localStorage so it ships
- * immediately and works offline. Cross-device sync via a `user_views`
- * Postgres table is a planned follow-up — the public API surface here will
- * stay the same when we swap the backing store.
+ * Saved-views UI for the traces page. Backed by the tenant-scoped
+ * otel_trace_views store (ListTraceViews / UpsertTraceView / DeleteTraceView),
+ * so views sync across devices and teammates. The view config is an opaque
+ * JSON blob: { path, search, createdAt }.
  */
 
-const STORAGE_KEY = 'everstack.traces.saved-views.v1'
-const MAX_VIEWS = 50
+export const SAVED_VIEWS_QUERY_KEY = ['trace-saved-views'] as const
+
+const EMPTY_VIEWS: TraceView[] = []
 
 export type SavedView = {
     id: string
     name: string
-    /** Path the view belongs to — currently always /observability/traces.
-     * Kept so we can reuse this for other observability pages later. */
+    /** Path the view belongs to — currently always /observability/traces. */
     path: string
-    /** Search params as a flat record. Saved exactly as Tanstack Router
+    /** Search params as a flat record, saved exactly as Tanstack Router
      * serialises them so restoration is lossless. */
     search: Record<string, unknown>
     createdAt: number
 }
 
-function loadViews(): SavedView[] {
-    if (typeof window === 'undefined') return []
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY)
-        if (!raw) return []
-        const parsed = JSON.parse(raw)
-        if (!Array.isArray(parsed)) return []
-        return parsed.filter(
-            (v): v is SavedView =>
-                v && typeof v.id === 'string' && typeof v.name === 'string' && v.search,
-        )
-    } catch {
-        return []
-    }
+type StoredConfig = {
+    path: string
+    search: Record<string, unknown>
+    createdAt?: number
 }
 
-function persistViews(views: SavedView[]): void {
-    if (typeof window === 'undefined') return
+function toSavedView(v: TraceView): SavedView | null {
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(views.slice(-MAX_VIEWS)))
+        const cfg = JSON.parse(v.configJson) as StoredConfig
+        if (!cfg || typeof cfg.path !== 'string' || !cfg.search) return null
+        return {
+            id: v.id,
+            name: v.name,
+            path: cfg.path,
+            search: cfg.search,
+            createdAt: cfg.createdAt ?? 0,
+        }
     } catch {
-        // localStorage quota exceeded or disabled — silently fall back to
-        // session-only state.
+        return null
     }
 }
 
@@ -71,38 +74,48 @@ interface SavedViewsProps {
 }
 
 export function SavedViews({ path, search, onApply, className }: SavedViewsProps) {
-    const [views, setViews] = useState<SavedView[]>([])
+    const queryClient = useQueryClient()
     const [pendingName, setPendingName] = useState('')
     const [copied, setCopied] = useState(false)
 
-    useEffect(() => {
-        setViews(loadViews())
-    }, [])
+    const { data: rawViews = EMPTY_VIEWS } = useQuery({
+        queryKey: SAVED_VIEWS_QUERY_KEY,
+        queryFn: () => listTraceViews(),
+        staleTime: 60_000,
+    })
 
-    const ownViews = views.filter((v) => v.path === path)
+    const ownViews = useMemo(
+        () =>
+            (rawViews.map(toSavedView).filter(Boolean) as SavedView[]).filter(
+                (v) => v.path === path,
+            ),
+        [rawViews, path],
+    )
+
+    const invalidate = () =>
+        queryClient.invalidateQueries({ queryKey: SAVED_VIEWS_QUERY_KEY })
+
+    const upsert = useMutation({
+        mutationFn: (name: string) =>
+            upsertTraceView({
+                name,
+                configJson: JSON.stringify({ path, search, createdAt: Date.now() }),
+            }),
+        onSuccess: () => {
+            invalidate()
+            setPendingName('')
+        },
+    })
+
+    const remove = useMutation({
+        mutationFn: (id: string) => deleteTraceView(id),
+        onSuccess: invalidate,
+    })
 
     const save = () => {
         const name = pendingName.trim()
         if (!name) return
-        const view: SavedView = {
-            id: typeof crypto !== 'undefined' && 'randomUUID' in crypto
-                ? crypto.randomUUID()
-                : `view_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-            name,
-            path,
-            search,
-            createdAt: Date.now(),
-        }
-        const next = [...views.filter((v) => !(v.path === path && v.name === name)), view]
-        setViews(next)
-        persistViews(next)
-        setPendingName('')
-    }
-
-    const remove = (id: string) => {
-        const next = views.filter((v) => v.id !== id)
-        setViews(next)
-        persistViews(next)
+        upsert.mutate(name)
     }
 
     const copyLink = async () => {
@@ -161,7 +174,7 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
                         <Button
                             size="sm"
                             className="h-6 text-[11px] px-2"
-                            disabled={!pendingName.trim()}
+                            disabled={!pendingName.trim() || upsert.isPending}
                             onClick={save}
                         >
                             Save
@@ -213,9 +226,10 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
                                             <Tooltip content="Delete">
                                                 <button
                                                     type="button"
+                                                    disabled={remove.isPending}
                                                     onClick={(e) => {
                                                         e.stopPropagation()
-                                                        remove(v.id)
+                                                        remove.mutate(v.id)
                                                     }}
                                                     className="opacity-0 group-hover/view:opacity-100 transition-opacity text-white/40 hover:text-rose-400"
                                                 >
@@ -228,7 +242,7 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
                         )}
                     </div>
                     <div className="mt-2 pt-2 border-t border-brand-main-700 text-[10px] text-white/30 leading-snug">
-                        Saved locally to this browser. Cross-device sync coming soon.
+                        Saved to your workspace and shared across devices.
                     </div>
                 </PopoverContent>
             </Popover>

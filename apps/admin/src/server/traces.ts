@@ -33,8 +33,18 @@ import {
   UpsertCustomColumnRequestSchema,
   DeleteCustomColumnRequestSchema,
   CustomColumnDefSchema,
+  ListTraceViewsRequestSchema,
+  UpsertTraceViewRequestSchema,
+  DeleteTraceViewRequestSchema,
+  TraceViewSchema,
+  ListSemanticMappingsRequestSchema,
+  AddSemanticMappingRequestSchema,
+  DeleteSemanticMappingRequestSchema,
+  ListClassificationRulesRequestSchema,
+  AddClassificationRuleRequestSchema,
+  DeleteClassificationRuleRequestSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
-import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import type { CustomColumnDef, TraceView, SemanticMapping, ClassificationRule } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 const env = ((typeof import.meta !== 'undefined'
   ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -339,4 +349,103 @@ export async function upsertCustomColumn(
 export async function deleteCustomColumn(key: string): Promise<void> {
   const req = create(DeleteCustomColumnRequestSchema, { key })
   await tracesClient.deleteCustomColumn(req)
+}
+
+// ---------------------------------------------------------------------------
+// Saved views
+// ---------------------------------------------------------------------------
+
+export type TraceViewInput = {
+  id?: string
+  name: string
+  configJson: string
+}
+
+export async function listTraceViews(opts?: {
+  signal?: AbortSignal
+}): Promise<TraceView[]> {
+  const req = create(ListTraceViewsRequestSchema, {})
+  const response = await tracesClient.listTraceViews(req, {
+    signal: opts?.signal,
+  })
+  return response.views
+}
+
+export async function upsertTraceView(
+  input: TraceViewInput,
+): Promise<TraceView | undefined> {
+  const req = create(UpsertTraceViewRequestSchema, {
+    view: create(TraceViewSchema, {
+      id: input.id ?? '',
+      name: input.name,
+      configJson: input.configJson,
+    }),
+  })
+  const response = await tracesClient.upsertTraceView(req)
+  return response.view
+}
+
+export async function deleteTraceView(id: string): Promise<void> {
+  const req = create(DeleteTraceViewRequestSchema, { id })
+  await tracesClient.deleteTraceView(req)
+}
+
+// ---------------------------------------------------------------------------
+// Semantic mappings
+// ---------------------------------------------------------------------------
+
+export async function listSemanticMappings(opts?: {
+  signal?: AbortSignal
+}): Promise<SemanticMapping[]> {
+  const req = create(ListSemanticMappingsRequestSchema, {})
+  const response = await tracesClient.listSemanticMappings(req, {
+    signal: opts?.signal,
+  })
+  return response.mappings
+}
+
+export async function addSemanticMapping(
+  field: string,
+  attrKey: string,
+): Promise<void> {
+  const req = create(AddSemanticMappingRequestSchema, { field, attrKey })
+  await tracesClient.addSemanticMapping(req)
+}
+
+export async function deleteSemanticMapping(
+  field: string,
+  attrKey: string,
+): Promise<void> {
+  const req = create(DeleteSemanticMappingRequestSchema, { field, attrKey })
+  await tracesClient.deleteSemanticMapping(req)
+}
+
+// ---------------------------------------------------------------------------
+// Classification rules
+// ---------------------------------------------------------------------------
+
+export async function listClassificationRules(opts?: {
+  signal?: AbortSignal
+}): Promise<ClassificationRule[]> {
+  const req = create(ListClassificationRulesRequestSchema, {})
+  const response = await tracesClient.listClassificationRules(req, {
+    signal: opts?.signal,
+  })
+  return response.rules
+}
+
+export async function addClassificationRule(
+  pattern: string,
+  kind: string,
+): Promise<void> {
+  const req = create(AddClassificationRuleRequestSchema, { pattern, kind })
+  await tracesClient.addClassificationRule(req)
+}
+
+export async function deleteClassificationRule(
+  pattern: string,
+  kind: string,
+): Promise<void> {
+  const req = create(DeleteClassificationRuleRequestSchema, { pattern, kind })
+  await tracesClient.deleteClassificationRule(req)
 }
