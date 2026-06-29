@@ -4,6 +4,8 @@ import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useDataset, useDatasetItems, useDeleteDatasetItem } from '@/hooks/evaluations/use-datasets'
+import { usePermissions } from '@/hooks/auth'
+import { usePermissionSet } from '@/hooks/authz/use-permission-set'
 import { ui } from '@everstack/ui'
 import { Button, Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -76,6 +78,15 @@ function DatasetDetailPageContent() {
     const { data: dataset, isLoading: datasetLoading } = useDataset(datasetId)
     const { data: items, isLoading: itemsLoading } = useDatasetItems(datasetId)
     const deleteItemMutation = useDeleteDatasetItem()
+
+    // Editing a dataset's items requires resource:edit on the dataset — coarse
+    // role for members+, or a fine-grained editor/manager grant for shared users.
+    const { can } = usePermissions()
+    const { permissions } = usePermissionSet([
+        { permission: 'resource:edit' as const, object: `dataset:${datasetId}` },
+    ])
+    const canEdit =
+        can('resource:edit') || permissions.has('resource:edit', `dataset:${datasetId}`)
     const [importOpen, setImportOpen] = useState(false)
 
     const columns: ColumnConfig<any>[] = useMemo(() => [
@@ -120,7 +131,7 @@ function DatasetDetailPageContent() {
         },
     ], [])
 
-    const rowActions: RowAction<any>[] = useMemo(() => [
+    const rowActions: RowAction<any>[] = useMemo(() => canEdit ? [
         {
             label: 'Delete',
             variant: 'destructive' as const,
@@ -129,7 +140,7 @@ function DatasetDetailPageContent() {
                 deleteItemMutation.mutate(item.id)
             },
         },
-    ], [deleteItemMutation])
+    ] : [], [deleteItemMutation, canEdit])
 
     if (datasetLoading) {
         return (
@@ -166,10 +177,12 @@ function DatasetDetailPageContent() {
             <div className="flex-shrink-0 p-3 space-y-3">
                 {/* Actions */}
                 <div className="flex items-center justify-end gap-2">
-                    <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-                        <Upload className="w-3.5 h-3.5 mr-1.5" />
-                        Import
-                    </Button>
+                    {canEdit && (
+                        <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+                            <Upload className="w-3.5 h-3.5 mr-1.5" />
+                            Import
+                        </Button>
+                    )}
                     <DatasetFileExport items={items ?? []} datasetName={dataset?.name} />
                 </div>
 
