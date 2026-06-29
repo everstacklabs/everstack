@@ -159,6 +159,10 @@ func (s *Server) ListTraces(
 		}
 	}
 
+	// Operational/noise traces (health checks, external interaction wrappers)
+	// are hidden unless the caller opts in.
+	includeOperational := req.Msg.GetIncludeOperational()
+
 	// Attribute-sourced custom columns are resolved inside the list query;
 	// metadata-sourced ones are resolved in Go from the returned metadata.
 	ccAttrCols := customAttrColumnsFromDefs(ccDefs)
@@ -255,6 +259,9 @@ func (s *Server) ListTraces(
 					continue
 				}
 				pbTrace := toProtoTrace(&trace)
+				if pbTrace.IsOperational && !includeOperational {
+					continue
+				}
 				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
 				if err := stream.Send(pbTrace); err != nil {
 					logger.WithError(err).Error("failed to send trace to client")
@@ -348,6 +355,9 @@ func (s *Server) ListTraces(
 				}
 
 				pbTrace := toProtoTrace(&trace)
+				if pbTrace.IsOperational && !includeOperational {
+					continue
+				}
 				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
 				if err := stream.Send(pbTrace); err != nil {
 					return err
@@ -549,7 +559,19 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		// Attribute-sourced custom columns resolved by the list query.
 		// Metadata-sourced ones are merged in by resolveCustomColumns.
 		CustomColumns: trace.CustomAttrValues,
+		IsOperational: isOperationalTrace(trace),
 	}
+}
+
+// isOperationalTrace reports whether a trace is operational/noise: no model, no
+// tokens, no cost, and no recognized execution kind. These are health checks
+// (tenantcheck-*) or external interaction wrappers (e.g. a coding agent's
+// top-level span) rather than real LLM/agent/workflow work, so the list hides
+// them unless the caller opts in.
+func isOperationalTrace(t *query.TraceReadModel) bool {
+	hasModel := t.LLMModel != "" || t.ServedModel != "" || t.RequestedModel != ""
+	hasTokens := t.TotalTokens > 0 || t.InputTokens > 0 || t.OutputTokens > 0
+	return !hasModel && !hasTokens && t.TotalCost <= 0 && len(t.TraceKinds) == 0
 }
 
 // buildListTokenBreakdown maps the list query's aggregated token counts into the

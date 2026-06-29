@@ -437,6 +437,10 @@ message ListTracesRequest {
   // traces where any span has SpanAttributes[key] = value.
   // Multiple entries AND together. Empty list = no metadata filter.
   repeated string metadata = 20;
+
+  // Include operational/noise traces (health checks, external interaction
+  // wrappers). Defaults to false, so the list hides them unless asked.
+  optional bool include_operational = 21;
 }
 
 // Score represents a quality/evaluation score for a trace or observation

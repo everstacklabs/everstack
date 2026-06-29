@@ -1,5 +1,19 @@
 import { describe, it, expect } from 'vitest'
-import { getSpanDisplayName } from './span-title-name-map'
+import { getSpanDisplayName, humanizeSpanName } from './span-title-name-map'
+
+describe('getSpanDisplayName — external SDK + humanizer', () => {
+  it('humanizes Claude Code telemetry span names', () => {
+    expect(getSpanDisplayName('claude_code.llm_request')).toBe('Claude Code: LLM Request')
+    expect(getSpanDisplayName('claude_code.interaction')).toBe('Claude Code: Interaction')
+    expect(getSpanDisplayName('claude_code')).toBe('Claude Code')
+  })
+
+  it('uppercases known acronyms and splits underscores/dashes', () => {
+    expect(humanizeSpanName('some_api_call')).toBe('Some API Call')
+    expect(humanizeSpanName('tenantcheck-123')).toBe('Tenantcheck 123')
+    expect(humanizeSpanName('mcp.tool_use')).toBe('MCP Tool Use')
+  })
+})
 
 describe('getSpanDisplayName — semantic taxonomy names', () => {
   it('renders readable titles for the M1 emitter span names', () => {

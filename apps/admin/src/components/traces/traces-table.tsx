@@ -17,6 +17,7 @@ import { getTrace, listCustomColumns } from '@/server/traces'
 import { CustomColumnManager, CUSTOM_COLUMNS_QUERY_KEY } from './custom-column-manager'
 import { SemanticMappingsManager } from './semantic-mappings-manager'
 import { ClassificationRulesManager } from './classification-rules-manager'
+import { TraceListSettings } from './trace-list-settings'
 import {
     formatDuration,
     formatCost,
@@ -26,6 +27,7 @@ import {
 } from '@/utils/trace-formatters'
 import { ProviderDisplay } from '../providers/provider-icon'
 import { capitalize } from '@everstack/utils/functions/capitalize'
+import { inferProviderFromModel } from '@/utils/infer-provider-from-model'
 
 const { Sheet, SheetHeader, SheetContent, SheetTitle, Badge, Tooltip, TooltipProvider } = ui
 
@@ -345,19 +347,25 @@ export const TracesTable = ({
             header: 'Provider',
             width: 140,
             minWidth: 120,
-            render: (trace: Trace) => (
-                <div className='inline-flex items-center gap-1.5 bg-brand-main-700/50 border border-brand-main-500 rounded px-2 py-1'>
-                    <ProviderDisplay
-                        providerName={trace.provider || 'N/A'}
-                        isActive={false}
-                        useImage={true}
-                        size='sm'
-                    />
-                    <span className='text-xs text-white/90 font-medium'>
-                        {capitalize(trace.provider || 'N/A')}
-                    </span>
-                </div>
-            ),
+            render: (trace: Trace) => {
+                // No explicit provider? Infer one from the model id so external
+                // telemetry (e.g. Claude Code) still shows a real logo.
+                const model = trace.servedModel || trace.llmModel || trace.requestedModel
+                const provider = trace.provider || inferProviderFromModel(model)
+                return (
+                    <div className='inline-flex items-center gap-1.5 bg-brand-main-700/50 border border-brand-main-500 rounded px-2 py-1'>
+                        <ProviderDisplay
+                            providerName={provider || 'N/A'}
+                            isActive={false}
+                            useImage={true}
+                            size='sm'
+                        />
+                        <span className='text-xs text-white/90 font-medium'>
+                            {provider ? capitalize(provider) : '—'}
+                        </span>
+                    </div>
+                )
+            },
         },
         {
             id: 'model',
@@ -368,7 +376,7 @@ export const TracesTable = ({
             render: (trace: Trace) => (
                 <div className='flex items-center gap-2 py-1'>
                     <span className='break-words text-sm truncate'>
-                        {trace.servedModel || trace.llmModel || trace.requestedModel || 'N/A'}
+                        {trace.servedModel || trace.llmModel || trace.requestedModel || '—'}
                     </span>
                 </div>
             ),
@@ -645,6 +653,7 @@ export const TracesTable = ({
                 <ClassificationRulesManager />
                 <SemanticMappingsManager />
                 <CustomColumnManager columns={customColumnDefs} />
+                <TraceListSettings />
             </div>
             <ResponsiveTable
                 columns={columns}
