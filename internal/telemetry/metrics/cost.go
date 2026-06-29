@@ -35,11 +35,22 @@ func NewCostCalculator(catalogService *catalog.Service) *CostCalculator {
 // found in the catalog, cost is returned as zero rather than using hardcoded
 // estimates — accurate data is better than wrong data.
 func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, outputTokens, cachedTokens int) CostDetails {
-	// Get model from catalog
-	modelDef, found := cc.catalogService.GetModels().GetModel(provider, model)
+	// Get model from catalog. Try the exact id, then a prefix match for
+	// date-versioned models ("gpt-4o-2024-08-06" → "gpt-4o"), then both again
+	// against a variant-normalized id so context-window markers like
+	// "claude-opus-4-8[1m]" resolve to their base model instead of costing zero
+	// (GetModelByPrefix only matches on a "-" boundary, so "[1m]" never matched).
+	models := cc.catalogService.GetModels()
+	modelDef, found := models.GetModel(provider, model)
 	if !found {
-		// Try prefix match for versioned models (e.g. "gpt-4o-2024-08-06" → "gpt-4o")
-		modelDef, found = cc.catalogService.GetModels().GetModelByPrefix(provider, model)
+		modelDef, found = models.GetModelByPrefix(provider, model)
+	}
+	if !found {
+		if norm := normalizeModelID(model); norm != model {
+			if modelDef, found = models.GetModel(provider, norm); !found {
+				modelDef, found = models.GetModelByPrefix(provider, norm)
+			}
+		}
 	}
 	if !found {
 		// Model not in catalog — return zero cost. Do not use hardcoded pricing.
@@ -56,17 +67,26 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 	inputPricePerToken := modelDef.InputCostPer1k / 1000.0
 	outputPricePerToken := modelDef.OutputCostPer1k / 1000.0
 
-	// Cached tokens typically cost 50% less (OpenAI prompt caching model)
-	cachedPricePerToken := inputPricePerToken * 0.5
-
-	// Non-cached input tokens use regular input price
-	nonCachedInputTokens := inputTokens - cachedTokens
-	if nonCachedInputTokens < 0 {
-		nonCachedInputTokens = 0
+	// Cache pricing differs by provider. For Anthropic, cache-read tokens are a
+	// SEPARATE count from input_tokens (not a subset) billed at ~0.1x the input
+	// rate. For OpenAI-style providers, cached tokens are a SUBSET of the
+	// prompt/input tokens billed at ~0.5x. Using the OpenAI model for Anthropic
+	// both under-counted input (subtracting a non-overlapping count) and
+	// over-priced the cache reads (0.5x vs 0.1x).
+	var inputCost, cachedCost float64
+	if usesAnthropicCachePricing(provider, model) {
+		cachedPricePerToken := inputPricePerToken * 0.1
+		inputCost = float64(inputTokens) * inputPricePerToken
+		cachedCost = float64(cachedTokens) * cachedPricePerToken
+	} else {
+		cachedPricePerToken := inputPricePerToken * 0.5
+		nonCachedInputTokens := inputTokens - cachedTokens
+		if nonCachedInputTokens < 0 {
+			nonCachedInputTokens = 0
+		}
+		inputCost = float64(nonCachedInputTokens) * inputPricePerToken
+		cachedCost = float64(cachedTokens) * cachedPricePerToken
 	}
-
-	inputCost := float64(nonCachedInputTokens) * inputPricePerToken
-	cachedCost := float64(cachedTokens) * cachedPricePerToken
 	outputCost := float64(outputTokens) * outputPricePerToken
 	totalCost := inputCost + cachedCost + outputCost
 
@@ -79,6 +99,27 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 		OutputTokens:     outputTokens,
 		CachedTokens:     cachedTokens,
 	}
+}
+
+// normalizeModelID strips a trailing context-window / variant marker such as
+// the "[1m]" in "claude-opus-4-8[1m]" so the base model resolves in the
+// catalog. Returns the input unchanged when there is no bracket suffix.
+func normalizeModelID(model string) string {
+	if i := strings.IndexByte(model, '['); i > 0 {
+		return strings.TrimRight(model[:i], "-")
+	}
+	return model
+}
+
+// usesAnthropicCachePricing reports whether a request should be priced with
+// Anthropic prompt-caching semantics — cache-read tokens are a separate count
+// billed at ~0.1x input — rather than the OpenAI model where cached tokens are
+// a subset of input billed at ~0.5x. Covers Claude served via any route.
+func usesAnthropicCachePricing(provider, model string) bool {
+	if strings.Contains(strings.ToLower(provider), "anthropic") {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(model), "claude")
 }
 
 // CalculateCacheSavings calculates cost savings from cache hit

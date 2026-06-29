@@ -1571,6 +1571,10 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	resolveStart := time.Now()
 	ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
 
+	// resolvedProvider carries the provider resolved here so the cost calc and
+	// root span below reuse it instead of re-resolving via getProviderForModel.
+	var resolvedProvider string
+
 	// Validate model exists BEFORE calling provider
 	if base.routerFor(ctx) != nil {
 		provider, actualModel, err := base.routerFor(ctx).ResolveWithContext(ctx, model)
@@ -1586,11 +1590,19 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			return connect.NewError(connect.CodeNotFound, err)
 		}
 
+		// Prefer the resolved route's provider name over the provider object's
+		// Name() (they can diverge via the FastPath router cache).
+		providerName := actualModel.ProviderName
+		if providerName == "" {
+			providerName = provider.Name()
+		}
+		resolvedProvider = providerName
+
 		// Set model resolution attributes
 		attrs.SetModelResolution(
 			resolveSpan,
 			model,                 // requested
-			provider.Name(),       // provider
+			providerName,          // provider
 			actualModel.ModelName, // resolved
 			"direct",              // strategy
 			resolveDuration,       // durationMs
@@ -1625,8 +1637,12 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			}
 		}
 
-		// Calculate cost
-		providerName := base.getProviderForModel(ctx, model)
+		// Calculate cost using the provider resolved above; only re-resolve as a
+		// fallback (e.g. when the router was unavailable at resolution time).
+		providerName := resolvedProvider
+		if providerName == "" {
+			providerName = base.getProviderForModel(ctx, model)
+		}
 		costDetails := metrics.CalculateCost(providerName, model, inputTokens, 0, 0)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 

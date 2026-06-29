@@ -556,9 +556,10 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		TokenBreakdown:  buildListTokenBreakdown(trace),
 		Metadata:        parseMetadataJSON(trace.Metadata),
 		TraceKinds:      trace.TraceKinds,
-		// Attribute-sourced custom columns resolved by the list query.
+		// Attribute-sourced custom columns resolved by the list query, plus the
+		// reserved __everstack_* keys that drive the Trace Name column.
 		// Metadata-sourced ones are merged in by resolveCustomColumns.
-		CustomColumns: trace.CustomAttrValues,
+		CustomColumns: withDerivedColumns(trace),
 		IsOperational: isOperationalTrace(trace),
 	}
 }
@@ -572,6 +573,68 @@ func isOperationalTrace(t *query.TraceReadModel) bool {
 	hasModel := t.LLMModel != "" || t.ServedModel != "" || t.RequestedModel != ""
 	hasTokens := t.TotalTokens > 0 || t.InputTokens > 0 || t.OutputTokens > 0
 	return !hasModel && !hasTokens && t.TotalCost <= 0 && len(t.TraceKinds) == 0
+}
+
+const (
+	reservedTraceNameKey = "__everstack_trace_name"
+	reservedClientKey    = "__everstack_client"
+)
+
+// withDerivedColumns returns the trace's attribute-sourced custom columns with
+// two reserved keys injected for the traces-table "Trace Name" column:
+//
+//	__everstack_client     — agent/client key for the logo (claude-code, codex, ...)
+//	__everstack_trace_name — display name: the reserved agent name for a coding
+//	                         agent, else the root span's trace.name attr / span name
+//
+// The "__everstack_" prefix keeps these out of the generic custom-column
+// renderer, which only shows keys matching a user-defined column definition.
+func withDerivedColumns(trace *query.TraceReadModel) map[string]string {
+	out := trace.CustomAttrValues
+	clientKey, clientName := deriveAgentClient(trace.ServiceName, trace.ScopeName)
+	traceName := clientName
+	if traceName == "" {
+		traceName = firstNonEmptyStr(trace.TraceNameAttr, trace.RootSpanName)
+	}
+	if clientKey == "" && traceName == "" {
+		return out
+	}
+	if out == nil {
+		out = map[string]string{}
+	}
+	if traceName != "" {
+		out[reservedTraceNameKey] = traceName
+	}
+	if clientKey != "" {
+		out[reservedClientKey] = clientKey
+	}
+	return out
+}
+
+// deriveAgentClient maps a trace's emitter (service name + instrumentation
+// scope) to a known coding agent: clientKey selects the logo, displayName is
+// the reserved label. Returns ("","") for non-agent traces.
+func deriveAgentClient(serviceName, scopeName string) (clientKey, displayName string) {
+	s := strings.ToLower(serviceName)
+	scope := strings.ToLower(scopeName)
+	switch {
+	case s == "claude-code" || strings.Contains(scope, "claude_code"):
+		return "claude-code", "Claude Code"
+	case strings.Contains(s, "codex") || strings.Contains(scope, "codex"):
+		return "codex", "Codex"
+	case strings.Contains(s, "gemini") || strings.Contains(scope, "gemini"):
+		return "gemini-cli", "Gemini CLI"
+	}
+	return "", ""
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // buildListTokenBreakdown maps the list query's aggregated token counts into the

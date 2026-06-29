@@ -31,6 +31,7 @@ export function getProviderAsset(providerName: string): ProviderAsset {
   const assetMap: Record<string, ProviderAsset> = {
     openai: { type: 'image', value: '/providers/lobehub/openai.svg' },
     anthropic: { type: 'image', value: '/providers/lobehub/anthropic.svg' },
+    claude: { type: 'image', value: '/providers/lobehub/claude.svg' },
     google: { type: 'image', value: '/providers/lobehub/gemini.svg' },
     azure: { type: 'image', value: '/providers/lobehub/azure.svg' },
     'azure-openai': { type: 'image', value: '/providers/lobehub/azure.svg' },
@@ -53,6 +54,7 @@ export function getProviderAsset(providerName: string): ProviderAsset {
     qwen: { type: 'image', value: '/providers/lobehub/qwen.svg' },
     minimax: { type: 'image', value: '/providers/lobehub/minimax.svg' },
     moonshot: { type: 'image', value: '/providers/lobehub/moonshot.svg' },
+    zhipu: { type: 'image', value: '/providers/lobehub/zhipu.svg' },
   }
 
   const asset = assetMap[normalizedProvider] || {
