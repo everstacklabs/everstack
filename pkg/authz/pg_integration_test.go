@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"testing"
 
@@ -101,6 +102,114 @@ func TestPGStoreAndEngine(t *testing.T) {
 	otherCtx := ContextWithTenant(context.Background(), "other-tenant")
 	if got, err := eng.Check(otherCtx, "alice", "can_manage_billing", Org("acme")); err != nil || got {
 		t.Errorf("another tenant must not see acme's tuples (got=%v err=%v)", got, err)
+	}
+}
+
+// TestPGRelationTuplesRLS validates the full RLS arming of relation_tuples: the
+// PostgresStore (which sets app.current_tenant per transaction) run as a
+// NON-superuser role against an RLS-armed table actually isolates tenants. This
+// exercises the real store + the migration's policy together, per the standing
+// "verify RLS against real Postgres, never by reasoning" rule.
+func TestPGRelationTuplesRLS(t *testing.T) {
+	db := pgConn(t)
+	ctx := context.Background()
+
+	setup := []string{
+		`CREATE SCHEMA IF NOT EXISTS everstack`,
+		`CREATE OR REPLACE FUNCTION everstack.tenant_matches(row_tenant_id text)
+		   RETURNS boolean LANGUAGE sql STABLE AS $$
+		     SELECT current_setting('app.bypass_rls', true) = 'on'
+		       OR (current_setting('app.current_tenant', true) IS NOT NULL
+		           AND current_setting('app.current_tenant', true) <> ''
+		           AND row_tenant_id = current_setting('app.current_tenant', true));
+		   $$`,
+		`DROP TABLE IF EXISTS everstack.relation_tuples`,
+		`CREATE TABLE everstack.relation_tuples (
+		    tenant_id        TEXT NOT NULL DEFAULT '',
+		    object_type      TEXT NOT NULL, object_id TEXT NOT NULL, relation TEXT NOT NULL,
+		    subject_type     TEXT NOT NULL, subject_id TEXT NOT NULL, subject_relation TEXT NOT NULL DEFAULT '',
+		    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		    PRIMARY KEY (tenant_id, object_type, object_id, relation, subject_type, subject_id, subject_relation)
+		)`,
+		// Policy (mirrors the authz_relation_tuples_rls_policy migration) + arm.
+		`DROP POLICY IF EXISTS tenant_isolation ON everstack.relation_tuples`,
+		`CREATE POLICY tenant_isolation ON everstack.relation_tuples FOR ALL
+		   USING (everstack.tenant_matches(tenant_id)) WITH CHECK (everstack.tenant_matches(tenant_id))`,
+		`ALTER TABLE everstack.relation_tuples ENABLE ROW LEVEL SECURITY`,
+		`ALTER TABLE everstack.relation_tuples FORCE ROW LEVEL SECURITY`,
+		// Non-superuser role the store will connect as (superusers bypass RLS).
+		`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authz_rls_test')
+		   THEN CREATE ROLE authz_rls_test LOGIN PASSWORD 'rlspw'; END IF; END $$`,
+		`GRANT USAGE ON SCHEMA everstack TO authz_rls_test`,
+		`GRANT SELECT, INSERT, UPDATE, DELETE ON everstack.relation_tuples TO authz_rls_test`,
+		`GRANT EXECUTE ON FUNCTION everstack.tenant_matches(text) TO authz_rls_test`,
+		`ALTER ROLE authz_rls_test SET search_path TO everstack, public`,
+	}
+	for _, s := range setup {
+		if _, err := db.ExecContext(ctx, s); err != nil {
+			t.Fatalf("setup %q: %v", s, err)
+		}
+	}
+
+	// Connect as the non-superuser role so RLS is actually enforced.
+	u, err := url.Parse(os.Getenv("EVS_TEST_PG_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword("authz_rls_test", "rlspw")
+	roleDB, err := sqlx.Connect("pgx", u.String())
+	if err != nil {
+		t.Fatalf("connect as authz_rls_test: %v", err)
+	}
+	t.Cleanup(func() { _ = roleDB.Close() })
+
+	store := NewPostgresStore(roleDB, "relation_tuples")
+	eng := NewEngine(store, EverstackSchema())
+
+	// Seed two tenants' graphs THROUGH the store (it sets the GUC; RLS WITH CHECK
+	// must accept each write).
+	ctxA := ContextWithTenant(context.Background(), "tenantA")
+	ctxB := ContextWithTenant(context.Background(), "tenantB")
+	if err := store.Write(ctxA, OrgMembership("acme", "alice", RoleOwner)); err != nil {
+		t.Fatalf("write under tenant A: %v", err)
+	}
+	if err := store.Write(ctxB, OrgMembership("acme", "bob", RoleOwner)); err != nil {
+		t.Fatalf("write under tenant B: %v", err)
+	}
+
+	// Engine checks via the store are isolated by RLS + the GUC.
+	if ok, err := eng.Check(ctxA, "alice", "owner", Org("acme")); err != nil || !ok {
+		t.Fatalf("tenant A should see alice owner (ok=%v err=%v)", ok, err)
+	}
+	if ok, err := eng.Check(ctxB, "alice", "owner", Org("acme")); err != nil || ok {
+		t.Fatalf("RLS must hide tenant A's alice from tenant B (ok=%v err=%v)", ok, err)
+	}
+	if ok, err := eng.Check(ctxB, "bob", "owner", Org("acme")); err != nil || !ok {
+		t.Fatalf("tenant B should see bob owner (ok=%v err=%v)", ok, err)
+	}
+
+	// Prove RLS itself enforces (not just the store's WHERE filter): an UNFILTERED
+	// count under a tenant's GUC sees only that tenant's rows.
+	countUnfiltered := func(tenant string) int {
+		tx, err := roleDB.BeginTxx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, `SELECT set_config('app.current_tenant',$1,true)`, tenant); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := tx.GetContext(ctx, &n, `SELECT count(*) FROM everstack.relation_tuples`); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := countUnfiltered("tenantA"); n != 1 {
+		t.Errorf("RLS: unfiltered count under tenant A should be 1, got %d", n)
+	}
+	if n := countUnfiltered("ghost"); n != 0 {
+		t.Errorf("RLS: unknown tenant should see 0 rows, got %d", n)
 	}
 }
 
