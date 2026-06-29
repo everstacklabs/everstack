@@ -44,6 +44,9 @@ export function TraceSheet({ trace }: TraceSheetProps) {
     const panelRef = useRef<ImperativePanelHandle>(null)
     const panelElementRef = useRef<HTMLDivElement>(null)
     const treeViewRef = useRef<TraceTreeViewRef>(null)
+    // Animate the panel width only when NOT dragging (programmatic collapse),
+    // so live resizing tracks the cursor instantly instead of lagging behind.
+    const [isResizing, setIsResizing] = useState(false)
     const [hoveredSpanId, setHoveredSpanId] = useState<string | undefined>(undefined)
     const [layoutVersion, setLayoutVersion] = useState(0)
 
@@ -116,11 +119,15 @@ export function TraceSheet({ trace }: TraceSheetProps) {
             >
                 <ResizablePanel
                     ref={panelRef}
-                    className="max-w-1/3 min-w-[20px] transition-[flex-basis,flex-grow] duration-300 ease-in-out data-[transitioning=false]:duration-0"
+                    className={cn(
+                        'min-w-0 overflow-hidden',
+                        !isResizing &&
+                            'transition-[flex-basis,flex-grow] duration-300 ease-in-out',
+                    )}
                     defaultSize={33}
                     collapsible={true}
                     minSize={1}
-                    data-transitioning="true"
+                    maxSize={55}
                 >
                     <div ref={panelElementRef} className='w-full h-full'>
                         <div ref={leftPanelRef} className='w-full h-full'>
@@ -287,14 +294,12 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                         </div>
                     </div>
                 </ResizablePanel>
-                <ResizableHandle
-                    onDragging={(isDragging) => {
-                        if (panelElementRef.current) {
-                            panelElementRef.current.setAttribute('data-transitioning', String(!isDragging))
-                        }
-                    }}
-                />
-                <ResizablePanel className='min-w-2/3 space-y-4 py-2'>
+                <ResizableHandle onDragging={setIsResizing} />
+                <ResizablePanel
+                    className='min-w-0 space-y-4 py-2'
+                    defaultSize={67}
+                    minSize={40}
+                >
                     {showGraph ? (
                         <div className='h-full w-full'>
                             <AgentGraph
