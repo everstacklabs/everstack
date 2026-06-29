@@ -2474,14 +2474,14 @@ function SpanDetailView({ span }: { span: Span }) {
           >
             <div className="px-4 h-full overflow-auto">
               {/* Filter attributes by key or value for fast scanning. */}
-              <div className="sticky top-0 z-10 -mx-4 mb-3 bg-brand-main-900/95 px-4 pb-2 pt-1 backdrop-blur">
+              <div className="sticky top-0 z-10 -mx-4 bg-brand-main-900/95 px-4 py-2 backdrop-blur">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-white/30" />
                   <input
                     value={attrSearch}
                     onChange={(e) => setAttrSearch(e.target.value)}
                     placeholder="Filter attributes..."
-                    className="h-8 w-full rounded-md border border-brand-main-500 bg-brand-main-800/60 pl-8 pr-3 text-xs text-white/90 placeholder:text-white/30 focus:border-brand-secondary-500 focus:outline-none"
+                    className="h-8 w-full rounded border border-brand-main-500 bg-brand-main-700 pl-8 pr-3 text-xs text-zinc-200 placeholder:text-white/30 focus:border-brand-secondary-500 focus:outline-none"
                   />
                 </div>
               </div>
