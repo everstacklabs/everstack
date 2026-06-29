@@ -42,6 +42,7 @@ import {
   AlertTriangle,
   Play,
   ChevronRight,
+  Search,
   XCircle,
   RotateCcw,
   ArrowRight,
@@ -1387,43 +1388,36 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
           defaultValue="io"
           className="flex-1 flex flex-col overflow-hidden"
         >
-          <div className="flex items-center justify-between px-3 border-b border-brand-main-500 py-0.5">
+          <div className="flex items-center justify-between px-3 border-b border-brand-main-500">
             <TabsList
               className={cn(
-                'bg-transparent p-1 rounded gap-2',
+                'h-auto gap-5 rounded-none bg-transparent p-0',
                 ioViewMode === 'json' && 'opacity-40 pointer-events-none',
               )}
             >
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="io"
-              >
-                Overview
-              </TabsTrigger>
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="metadata"
-              >
-                Metadata
-              </TabsTrigger>
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="tokens"
-              >
-                Token Details
-              </TabsTrigger>
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="cost"
-              >
-                Cost
-              </TabsTrigger>
-              <TabsTrigger
-                className="rounded data-[state=active]:text-brand-secondary-800"
-                value="scores"
-              >
-                Scores
-              </TabsTrigger>
+              {(
+                [
+                  { value: 'io', label: 'Overview', Icon: Layers },
+                  { value: 'metadata', label: 'Metadata', Icon: Info },
+                  { value: 'tokens', label: 'Token Details', Icon: Hash },
+                  { value: 'cost', label: 'Cost', Icon: DollarSign },
+                  { value: 'scores', label: 'Scores', Icon: Target },
+                ] as const
+              ).map(({ value, label, Icon }) => (
+                <TabsTrigger
+                  key={value}
+                  value={value}
+                  className={cn(
+                    'rounded-none border-b-2 border-transparent bg-transparent px-0 pb-2.5 pt-2.5 text-[13px] font-medium text-white/45 transition-colors',
+                    'hover:text-white/75 data-[state=active]:border-brand-secondary-400 data-[state=active]:text-white data-[state=active]:shadow-none',
+                  )}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Icon className="size-3.5 opacity-80" />
+                    {label}
+                  </span>
+                </TabsTrigger>
+              ))}
             </TabsList>
 
             {/* Formatted / JSON toggle */}
@@ -2207,6 +2201,7 @@ function SpanDetailView({ span }: { span: Span }) {
   const navigate = Route.useNavigate()
   const [datasetPayload, setDatasetPayload] =
     useState<AddToDatasetPayload | null>(null)
+  const [attrSearch, setAttrSearch] = useState('')
 
   const displayConfig = getSpanDisplayConfig(span)
   const isCached = getAttr(span, 'cache.hit') === 'true'
@@ -2505,26 +2500,56 @@ function SpanDetailView({ span }: { span: Span }) {
             className="m-0 h-full overflow-hidden"
           >
             <div className="px-4 h-full overflow-auto">
-              <Accordion
-                type="multiple"
-                defaultValue={['LLM', 'Gen AI', 'HTTP', 'General']}
-                className="space-y-3"
-              >
-                {(() => {
-                  // Use the improved grouping from attribute-formatter
-                  const improvedGroups = groupAttributesByPrefix(
-                    span.spanAttributes,
+              {/* Filter attributes by key or value for fast scanning. */}
+              <div className="sticky top-0 z-10 -mx-4 mb-3 bg-brand-main-900/95 px-4 pb-2 pt-1 backdrop-blur">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-white/30" />
+                  <input
+                    value={attrSearch}
+                    onChange={(e) => setAttrSearch(e.target.value)}
+                    placeholder="Filter attributes..."
+                    className="h-8 w-full rounded-md border border-brand-main-500 bg-brand-main-800/60 pl-8 pr-3 text-xs text-white/90 placeholder:text-white/30 focus:border-brand-secondary-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              {(() => {
+                const q = attrSearch.trim().toLowerCase()
+                const improvedGroups = groupAttributesByPrefix(span.spanAttributes)
+
+                // Filter each group's attrs by key or value when searching.
+                const groups = Array.from(improvedGroups.entries())
+                  .map(([groupName, attrs]) => {
+                    const entries = Object.entries(attrs).filter(
+                      ([key, value]) =>
+                        !q ||
+                        key.toLowerCase().includes(q) ||
+                        String(value).toLowerCase().includes(q),
+                    )
+                    return [groupName, entries] as const
+                  })
+                  .filter(([, entries]) => entries.length > 0)
+
+                if (groups.length === 0) {
+                  return (
+                    <div className="flex h-32 flex-col items-center justify-center gap-2 text-white/40">
+                      <Search className="size-5 text-white/20" />
+                      <span className="text-xs">No attributes match "{attrSearch}"</span>
+                    </div>
                   )
+                }
 
-                  return Array.from(improvedGroups.entries()).map(
-                    ([groupName, attrs]) => {
-                      if (Object.keys(attrs).length === 0) return null
-
+                return (
+                  <Accordion
+                    type="multiple"
+                    // When searching, expand every matching group so hits are visible.
+                    value={q ? groups.map(([g]) => g) : undefined}
+                    defaultValue={['LLM', 'Gen AI', 'HTTP', 'General']}
+                    className="space-y-3"
+                  >
+                    {groups.map(([groupName, entries]) => {
                       const description = getGroupDescription(groupName)
-                      const sortedKeys = sortAttributeKeys(Object.keys(attrs))
-                      const sortedAttrs = Object.fromEntries(
-                        sortedKeys.map((key) => [key, attrs[key]]),
-                      )
+                      const keys = sortAttributeKeys(entries.map(([k]) => k))
+                      const byKey = Object.fromEntries(entries)
 
                       return (
                         <AccordionItem
@@ -2532,45 +2557,41 @@ function SpanDetailView({ span }: { span: Span }) {
                           value={groupName}
                           className="border border-brand-main-500 rounded-lg px-4 bg-brand-main-600/10"
                         >
-                          <AccordionTrigger className="hover:no-underline py-3">
-                            <div className="flex flex-col items-start gap-1 w-full">
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium text-sm text-zinc-200">
-                                  {groupName}
-                                </span>
-                                <Badge
-                                  variant="outline"
-                                  className="text-[10px] py-0 px-1.5 bg-brand-main-600/20 text-white/50 border-brand-main-500"
-                                >
-                                  {Object.keys(attrs).length}
-                                </Badge>
-                              </div>
+                          <AccordionTrigger className="hover:no-underline py-2.5">
+                            <div className="flex w-full items-center gap-2">
+                              <span className="font-medium text-sm text-zinc-200">
+                                {groupName}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] py-0 px-1.5 bg-brand-main-600/20 text-white/50 border-brand-main-500"
+                              >
+                                {entries.length}
+                              </Badge>
                               {description && (
-                                <span className="text-xs text-white/40">
+                                <span className="truncate text-xs text-white/35">
                                   {description}
                                 </span>
                               )}
                             </div>
                           </AccordionTrigger>
                           <AccordionContent>
-                            <div className="space-y-0">
-                              {Object.entries(sortedAttrs).map(
-                                ([key, value]) => (
-                                  <AttributeDisplay
-                                    key={key}
-                                    attrKey={key}
-                                    value={value}
-                                  />
-                                ),
-                              )}
+                            <div className="space-y-0 pb-1">
+                              {keys.map((key) => (
+                                <AttributeDisplay
+                                  key={key}
+                                  attrKey={key}
+                                  value={byKey[key]}
+                                />
+                              ))}
                             </div>
                           </AccordionContent>
                         </AccordionItem>
                       )
-                    },
-                  )
-                })()}
-              </Accordion>
+                    })}
+                  </Accordion>
+                )
+              })()}
             </div>
           </TabsContent>
 
