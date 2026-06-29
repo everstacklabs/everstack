@@ -1,0 +1,215 @@
+---
+title: Trace Coding Agents
+description: Stream OpenTelemetry traces from Claude Code, Gemini CLI, Codex, and other coding agents into your Everstack instance — no SDK required.
+icon: Bot
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+## Overview
+
+Everstack ingests OpenTelemetry directly, so any coding agent that can export
+OTLP streams its sessions straight into your [Traces](/docs/getting-started/observability/traces)
+view — LLM requests, tool calls, sub-agents, token usage, and cost — with **no
+Everstack-specific SDK or instrumentation**.
+
+<Callout type="info">
+  If your agent speaks standard OTLP/HTTP (Claude Code, Gemini CLI, Codex, and
+  most others do), it works out of the box. Everstack normalizes each agent's
+  attribute conventions into one schema so they all render the same way.
+</Callout>
+
+## How it works
+
+Your agent exports OTLP/HTTP to your instance. Three signals map to three
+endpoints, all authenticated with an Everstack API key as a Bearer token:
+
+| Signal | Endpoint |
+|--------|----------|
+| Traces | `POST https://<your-instance>/v1/traces` |
+| Logs | `POST https://<your-instance>/v1/logs` |
+| Metrics | `POST https://<your-instance>/v1/metrics` |
+
+The Langfuse-compatible aliases `/api/public/otel/v1/{traces,logs,metrics}` are
+also accepted. The API key is resolved to your tenant and stamped onto every
+span — clients cannot write into another tenant's data.
+
+### 1. Create an API key
+
+<Steps>
+<Step>Open your Everstack dashboard.</Step>
+<Step>Go to **Settings → Vault → [API Keys](/docs/getting-started/vault/api-keys)**.</Step>
+<Step>Create a key and copy it — it is shown only once. The key must be created on the **same instance** you send telemetry to.</Step>
+</Steps>
+
+### 2. Point your agent at the instance
+
+Most OTLP exporters take a base endpoint and append the signal path
+(`/v1/traces`, etc.) automatically:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=https://<your-instance>
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <your-api-key>"
+```
+
+## Set up your agent
+
+<Tabs items={["Claude Code", "Gemini CLI", "Codex", "GLM / Kimi"]}>
+
+<Tab value="Claude Code">
+
+Claude Code emits metrics and events out of the box; the full **trace tree**
+(interaction → LLM request / tool → sub-agents) is currently behind a beta flag.
+Enable everything with these environment variables:
+
+```bash
+export CLAUDE_CODE_ENABLE_TELEMETRY=1
+export CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1     # trace span tree (beta)
+export OTEL_TRACES_EXPORTER=otlp
+export OTEL_METRICS_EXPORTER=otlp
+export OTEL_LOGS_EXPORTER=otlp
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://<your-instance>
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <your-api-key>"
+export OTEL_LOG_TOOL_DETAILS=1                    # include tool names/args
+export OTEL_LOG_TOOL_CONTENT=1                    # include tool input/output
+```
+
+To apply this to **every** Claude Code session, set the same variables in the
+`env` block of `~/.claude/settings.json`.
+
+<Callout type="warn">
+  Telemetry initializes when Claude Code launches, so only sessions started
+  **after** you add the config will emit. Restart the session (a new prompt in
+  an existing session is not enough).
+</Callout>
+
+#### Keep the key out of config (recommended)
+
+Rather than hard-coding the key in `OTEL_EXPORTER_OTLP_HEADERS`, use Claude
+Code's `otelHeadersHelper` so the token lives in a separate file. In
+`~/.claude/settings.json`:
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+    "OTEL_TRACES_EXPORTER": "otlp",
+    "OTEL_METRICS_EXPORTER": "otlp",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://<your-instance>"
+  },
+  "otelHeadersHelper": "/home/you/.claude/otel-headers.sh"
+}
+```
+
+The helper must print the header as **JSON** (not `key=value`):
+
+```bash
+#!/bin/bash
+echo "{\"Authorization\": \"Bearer $(cat ~/.config/everstack/api-key)\"}"
+```
+
+Make it executable (`chmod 700`) and store the key in `~/.config/everstack/api-key`
+(`chmod 600`). Do **not** also set `OTEL_EXPORTER_OTLP_HEADERS` — the two
+conflict.
+
+</Tab>
+
+<Tab value="Gemini CLI">
+
+Gemini CLI has built-in OpenTelemetry, but **traces are off by default** and it
+uses its own `GEMINI_TELEMETRY_*` settings (it does **not** honor the standard
+`OTEL_EXPORTER_OTLP_ENDPOINT`). Enable telemetry, turn on traces, and point the
+OTLP target at your instance — via `~/.gemini/settings.json`:
+
+```json
+{
+  "telemetry": {
+    "enabled": true,
+    "target": "gcp-or-otlp",
+    "otlpEndpoint": "https://<your-instance>",
+    "otlpHeaders": { "Authorization": "Bearer <your-api-key>" }
+  }
+}
+```
+
+<Callout type="info">
+  Gemini CLI emits token counts but **no cost** — Everstack computes it from your
+  model-catalog pricing (see [What you get](#what-you-get)). Exact setting names
+  vary by version; check the Gemini CLI telemetry docs for your release.
+</Callout>
+
+</Tab>
+
+<Tab value="Codex">
+
+OpenAI Codex CLI exports OTLP via the `[otel]` table in `~/.codex/config.toml`:
+
+```toml
+[otel]
+exporter = "otlp-http"
+endpoint = "https://<your-instance>/v1/traces"
+# headers are sent on every export
+headers = { Authorization = "Bearer <your-api-key>" }
+```
+
+<Callout type="warn">
+  Codex's metrics exporter defaults to an internal sink and OTLP coverage is
+  uneven across subcommands (full in the interactive TUI, none in
+  `codex mcp-server`). Codex emits no cost — Everstack recomputes it.
+</Callout>
+
+</Tab>
+
+<Tab value="GLM / Kimi">
+
+GLM (Zhipu) and Kimi (Moonshot) are **models, not separate CLIs**. The common
+setup is Claude Code (or another Anthropic-compatible client) pointed at the
+provider's endpoint:
+
+```bash
+export ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic      # GLM via Z.ai
+# or: https://api.moonshot.ai/anthropic                        # Kimi via Moonshot
+export ANTHROPIC_AUTH_TOKEN=<provider-key>
+```
+
+Telemetry is still **Claude Code's** (configure it exactly as in the Claude Code
+tab — the base URL doesn't change what's emitted). Everstack reads the provider
+from the model name (`glm-*` → Zhipu, `kimi-*` / `moonshot-*` → Moonshot), so
+traces are attributed correctly even though no provider attribute is sent.
+
+</Tab>
+
+</Tabs>
+
+## What you get
+
+Once telemetry is flowing, each agent session renders in **Traces** with a
+unified schema, regardless of which agent produced it:
+
+- **Model & provider** — normalized across agents; provider is inferred from the model name when it isn't reported (e.g. `glm-*` → Zhipu, `kimi-*` → Moonshot).
+- **Token usage** — input, output, and cached tokens, coalesced across each agent's attribute names.
+- **Cost** — reported where available; otherwise computed from your model-catalog pricing.
+- **Tool calls & sub-agents** — tool spans and nested sub-agent runs, rendered in the trace tree.
+
+
+## Verify
+
+Send a prompt through your agent, then open **Traces**. Traces appear within a
+few seconds (metrics aggregate more slowly). Filter by service name or
+`session.id` to find a specific run. Each session groups under its own session
+id, and the root span expands into LLM requests, tool calls, and sub-agents.
+
+## Notes
+
+- The API key is sent as a **Bearer token** and must belong to the instance you
+  point at — a key from another instance will not authenticate.
+- Send cost-free signals you don't need to a `none` exporter to reduce volume
+  (e.g. keep traces, drop metrics).
+- To expose your deployed agents as callable tools to an IDE or another agent,
+  see the [MCP](/docs/getting-started/mcp) server instead — that's the inbound
+  direction (others calling your instance), complementary to tracing.
