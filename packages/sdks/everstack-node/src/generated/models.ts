@@ -1,6 +1,7 @@
 // AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
-// Generated from data/catalog/models.yaml
-// Last generated: 2026-06-15T00:42:29.149Z
+// Generated from model-catalog/providers
+// Catalog version: 2.3.2
+// Catalog generated: 2026-05-10T01:09:26Z
 
 /* eslint-disable */
 
@@ -475,6 +476,31 @@ export type AllModels =
   | XaiModel;
 
 /**
+ * Model capability identifiers present in the catalog
+ */
+export type Capability =
+  | "audio"
+  | "chat"
+  | "coding"
+  | "completions"
+  | "computer_use"
+  | "deep_research"
+  | "embeddings"
+  | "extended_thinking"
+  | "function_calling"
+  | "reasoning"
+  | "rerank"
+  | "search"
+  | "vision";
+
+/**
+ * Model lifecycle statuses present in the catalog
+ */
+export type Status =
+  | "preview"
+  | "stable";
+
+/**
  * List of all provider identifiers
  */
 export const providers = [
@@ -861,11 +887,11 @@ export interface ModelMetadata {
   /** Human-readable display name */
   displayName: string;
   /** Model capabilities */
-  capabilities: readonly ("chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions" | "audio" | "coding" | "deep_research" | "search")[];
+  capabilities: readonly Capability[];
   /** Maximum context window in tokens */
   maxTokens: number;
   /** Model status */
-  status: "stable" | "experimental" | "preview";
+  status: Status;
 }
 
 /**
@@ -879,7 +905,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3.5 Haiku",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-3-5-sonnet-20240620" as AllModels,
@@ -888,7 +914,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3.5 Sonnet (v1)",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-3-5-sonnet-20241022" as AllModels,
@@ -897,7 +923,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3.5 Sonnet",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-3-7-sonnet-20250219" as AllModels,
@@ -906,7 +932,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3.7 Sonnet",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-3-7-sonnet-latest" as AllModels,
@@ -915,7 +941,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3.7 Sonnet (Latest)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-3-haiku-20240307" as AllModels,
@@ -924,7 +950,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3 Haiku",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-3-opus-20240229" as AllModels,
@@ -933,7 +959,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3 Opus",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-3-sonnet-20240229" as AllModels,
@@ -942,7 +968,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3 Sonnet",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-haiku-4-5-20251001" as AllModels,
@@ -951,7 +977,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Haiku 4.5",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-opus-4-1-20250805" as AllModels,
@@ -960,7 +986,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.1",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-opus-4-20250514" as AllModels,
@@ -969,7 +995,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-opus-4-5-20251101" as AllModels,
@@ -978,7 +1004,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.5",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-opus-4-6" as AllModels,
@@ -987,7 +1013,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.6",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-opus-4-7" as AllModels,
@@ -996,7 +1022,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.7",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-opus-4-latest" as AllModels,
@@ -1005,7 +1031,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4 (Latest)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-sonnet-4-20250514" as AllModels,
@@ -1014,7 +1040,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-sonnet-4-5-20250929" as AllModels,
@@ -1023,7 +1049,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4.5",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-sonnet-4-6" as AllModels,
@@ -1032,7 +1058,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4.6",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@anthropic/claude-sonnet-4-latest" as AllModels,
@@ -1041,7 +1067,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4 (Latest)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/amazon.nova-pro-v1:0" as AllModels,
@@ -1050,7 +1076,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Amazon Nova Pro",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 300000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/anthropic.claude-3-7-sonnet-20250219-v1:0" as AllModels,
@@ -1059,7 +1085,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3.7 Sonnet",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/anthropic.claude-haiku-4-5-20251001-v1:0" as AllModels,
@@ -1068,7 +1094,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Haiku 4.5 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/anthropic.claude-opus-4-1-20250805-v1:0" as AllModels,
@@ -1077,7 +1103,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.1 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/anthropic.claude-opus-4-5-20251101-v1:0" as AllModels,
@@ -1086,7 +1112,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.5 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/anthropic.claude-opus-4-6-v1" as AllModels,
@@ -1095,7 +1121,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.6 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/anthropic.claude-opus-4-7" as AllModels,
@@ -1104,7 +1130,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.7 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/anthropic.claude-sonnet-4-20250514-v1:0" as AllModels,
@@ -1113,7 +1139,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/anthropic.claude-sonnet-4-5-20250929-v1:0" as AllModels,
@@ -1122,7 +1148,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4.5 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/anthropic.claude-sonnet-4-6" as AllModels,
@@ -1131,7 +1157,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4.6 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/deepseek.v3.2" as AllModels,
@@ -1140,7 +1166,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V3.2 (Bedrock)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 163840,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/meta.llama3-1-70b-instruct-v1:0" as AllModels,
@@ -1149,7 +1175,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.1 70B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/meta.llama3-3-70b-instruct-v1:0" as AllModels,
@@ -1158,7 +1184,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.3 70B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@aws-bedrock/mistral.mistral-large-3-675b-instruct" as AllModels,
@@ -1167,7 +1193,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Mistral Large 3 (Bedrock)",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-4.1" as AllModels,
@@ -1176,7 +1202,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4.1",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1047576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-4.1-mini" as AllModels,
@@ -1185,7 +1211,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4.1 Mini",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1047576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-4.1-nano" as AllModels,
@@ -1194,7 +1220,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4.1 Nano (Azure)",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1047576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-4o" as AllModels,
@@ -1203,7 +1229,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4o",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-4o-mini" as AllModels,
@@ -1212,7 +1238,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4o Mini",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-5" as AllModels,
@@ -1221,7 +1247,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 (Azure)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 272000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-5-codex" as AllModels,
@@ -1230,7 +1256,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 Codex (Azure)",
     capabilities: ["chat", "function_calling", "vision", "reasoning", "coding"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-5-mini" as AllModels,
@@ -1239,7 +1265,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 Mini (Azure)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 272000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-5-nano" as AllModels,
@@ -1248,7 +1274,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 Nano (Azure)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 272000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-5.1" as AllModels,
@@ -1257,7 +1283,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.1 (Azure)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 272000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/gpt-5.2" as AllModels,
@@ -1266,7 +1292,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.2 (Azure)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/o3" as AllModels,
@@ -1275,7 +1301,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "o3 (Azure)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/o3-mini" as AllModels,
@@ -1284,7 +1310,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "o3-mini",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/o4-mini" as AllModels,
@@ -1293,7 +1319,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "o4-mini (Azure)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/text-embedding-3-large" as AllModels,
@@ -1302,7 +1328,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "text-embedding-3-large",
     capabilities: ["embeddings"],
     maxTokens: 8191,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@azure-openai/text-embedding-3-small" as AllModels,
@@ -1311,7 +1337,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "text-embedding-3-small",
     capabilities: ["embeddings"],
     maxTokens: 8191,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cerebras/gpt-oss-120b" as AllModels,
@@ -1320,7 +1346,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT OSS 120B",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cerebras/llama3.1-8b" as AllModels,
@@ -1329,7 +1355,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.1 8B",
     capabilities: ["chat", "function_calling"],
     maxTokens: 32000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cerebras/qwen-3-235b-a22b-instruct-2507" as AllModels,
@@ -1338,7 +1364,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen 3 235B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cerebras/zai-glm-4.7" as AllModels,
@@ -1347,7 +1373,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Z.AI GLM-4.7",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/command-a-03-2025" as AllModels,
@@ -1356,7 +1382,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Command A",
     capabilities: ["chat", "function_calling"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/command-a-reasoning-08-2025" as AllModels,
@@ -1365,7 +1391,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Command A Reasoning",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/command-a-translate-08-2025" as AllModels,
@@ -1374,7 +1400,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Command A Translate",
     capabilities: ["chat"],
     maxTokens: 8000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/command-a-vision-07-2025" as AllModels,
@@ -1383,7 +1409,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Command A Vision",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/command-r-08-2024" as AllModels,
@@ -1392,7 +1418,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Command R",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/command-r-plus-08-2024" as AllModels,
@@ -1401,7 +1427,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Command R+",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/command-r7b-12-2024" as AllModels,
@@ -1410,7 +1436,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Command R 7B",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/command-r7b-arabic-02-2025" as AllModels,
@@ -1419,7 +1445,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Command R 7B Arabic",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/embed-english-light-v3.0" as AllModels,
@@ -1428,7 +1454,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Embed English Light v3",
     capabilities: ["embeddings"],
     maxTokens: 512,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/embed-english-v3.0" as AllModels,
@@ -1437,7 +1463,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Embed English v3.0",
     capabilities: ["embeddings"],
     maxTokens: 512,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/embed-multilingual-light-v3.0" as AllModels,
@@ -1446,7 +1472,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Embed Multilingual Light v3",
     capabilities: ["embeddings"],
     maxTokens: 512,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/embed-multilingual-v3.0" as AllModels,
@@ -1455,7 +1481,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Embed Multilingual v3.0",
     capabilities: ["embeddings"],
     maxTokens: 512,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/embed-v4.0" as AllModels,
@@ -1464,7 +1490,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Embed v4",
     capabilities: ["embeddings", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@cohere/rerank-v3.5" as AllModels,
@@ -1473,7 +1499,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Rerank v3.5",
     capabilities: ["rerank"],
     maxTokens: 4000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@deepseek/deepseek-chat" as AllModels,
@@ -1482,7 +1508,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek Chat (V4)",
     capabilities: ["chat", "function_calling"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@deepseek/deepseek-reasoner" as AllModels,
@@ -1491,7 +1517,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek Reasoner (V4)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@deepseek/deepseek-v4-flash" as AllModels,
@@ -1500,7 +1526,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V4 Flash",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@deepseek/deepseek-v4-pro" as AllModels,
@@ -1509,7 +1535,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V4 Pro",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/deepseek-v3p1" as AllModels,
@@ -1518,7 +1544,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V3.1 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 163840,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/deepseek-v3p2" as AllModels,
@@ -1527,7 +1553,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V3.2 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 160000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/deepseek-v4-pro" as AllModels,
@@ -1536,7 +1562,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V4 Pro (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/glm-4p5" as AllModels,
@@ -1545,7 +1571,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-4.5 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/glm-4p5-air" as AllModels,
@@ -1554,7 +1580,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-4.5 Air (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/glm-4p7" as AllModels,
@@ -1563,7 +1589,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-4.7 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 198000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/glm-5" as AllModels,
@@ -1572,7 +1598,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-5 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 202752,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/glm-5p1" as AllModels,
@@ -1581,7 +1607,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-5.1 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 202800,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/gpt-oss-120b" as AllModels,
@@ -1590,7 +1616,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT OSS 120B (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/gpt-oss-20b" as AllModels,
@@ -1599,7 +1625,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT OSS 20B (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/kimi-k2-instruct" as AllModels,
@@ -1608,7 +1634,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2 Instruct (Fireworks)",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/kimi-k2-thinking" as AllModels,
@@ -1617,7 +1643,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2 Thinking (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/kimi-k2p5" as AllModels,
@@ -1626,7 +1652,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2.5 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/kimi-k2p6" as AllModels,
@@ -1635,7 +1661,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2.6 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 262000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/minimax-m2p1" as AllModels,
@@ -1644,7 +1670,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax M2.1 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/minimax-m2p5" as AllModels,
@@ -1653,7 +1679,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax M2.5 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 196608,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/minimax-m2p7" as AllModels,
@@ -1662,7 +1688,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax M2.7 (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 196608,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/nomic-embed-text-v1.5" as AllModels,
@@ -1671,7 +1697,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Nomic Embed Text v1.5",
     capabilities: ["embeddings"],
     maxTokens: 8192,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/qwen3p6-plus" as AllModels,
@@ -1680,7 +1706,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen 3.6 Plus (Fireworks)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-1.5-flash" as AllModels,
@@ -1689,7 +1715,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 1.5 Flash",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-1.5-flash-8b" as AllModels,
@@ -1698,7 +1724,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 1.5 Flash 8B",
     capabilities: ["chat", "vision", "function_calling"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-1.5-pro" as AllModels,
@@ -1707,7 +1733,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 1.5 Pro",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-2.0-flash" as AllModels,
@@ -1716,7 +1742,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 2.0 Flash",
     capabilities: ["chat", "vision", "function_calling"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-2.0-flash-lite" as AllModels,
@@ -1725,7 +1751,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 2.0 Flash Lite",
     capabilities: ["chat", "function_calling"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-2.5-flash" as AllModels,
@@ -1734,7 +1760,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 2.5 Flash",
     capabilities: ["chat", "vision", "function_calling", "reasoning"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-2.5-flash-lite" as AllModels,
@@ -1743,7 +1769,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 2.5 Flash Lite",
     capabilities: ["chat", "vision", "function_calling", "reasoning"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-2.5-pro" as AllModels,
@@ -1752,7 +1778,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 2.5 Pro",
     capabilities: ["chat", "vision", "function_calling", "reasoning"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-3-flash-preview" as AllModels,
@@ -1761,7 +1787,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 3 Flash (Preview)",
     capabilities: ["chat", "vision", "function_calling", "reasoning"],
     maxTokens: 1048576,
-    status: "preview",
+    status: "preview" as Status,
   },
   {
     id: "@google/gemini-3-pro-preview" as AllModels,
@@ -1770,7 +1796,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 3 Pro (Preview)",
     capabilities: ["chat", "vision", "function_calling", "reasoning"],
     maxTokens: 1000000,
-    status: "preview",
+    status: "preview" as Status,
   },
   {
     id: "@google/gemini-3.1-flash-lite" as AllModels,
@@ -1779,7 +1805,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 3.1 Flash Lite",
     capabilities: ["chat", "vision", "function_calling", "reasoning"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@google/gemini-3.1-pro-preview" as AllModels,
@@ -1788,7 +1814,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 3.1 Pro (Preview)",
     capabilities: ["chat", "vision", "function_calling", "reasoning"],
     maxTokens: 1048576,
-    status: "preview",
+    status: "preview" as Status,
   },
   {
     id: "@groq/deepseek-r1-distill-llama-70b" as AllModels,
@@ -1797,7 +1823,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek R1 Distill Llama 70B",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@groq/llama-3.1-8b-instant" as AllModels,
@@ -1806,7 +1832,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.1 8B Instant",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@groq/llama-3.3-70b-versatile" as AllModels,
@@ -1815,7 +1841,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.3 70B Versatile",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@groq/meta-llama/llama-4-maverick-17b-128e-instruct" as AllModels,
@@ -1824,7 +1850,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 4 Maverick 17B 128E (Groq)",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@groq/meta-llama/llama-4-scout-17b-16e-instruct" as AllModels,
@@ -1833,7 +1859,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 4 Scout 17B 16E (Groq)",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@groq/moonshotai/kimi-k2-instruct-0905" as AllModels,
@@ -1842,7 +1868,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2 Instruct 0905 (Groq)",
     capabilities: ["chat", "function_calling"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@groq/openai/gpt-oss-120b" as AllModels,
@@ -1851,7 +1877,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT OSS 120B (Groq)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@groq/openai/gpt-oss-20b" as AllModels,
@@ -1860,7 +1886,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT OSS 20B (Groq)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@groq/qwen-qwq-32b" as AllModels,
@@ -1869,7 +1895,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen QwQ 32B",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@groq/qwen/qwen3-32b" as AllModels,
@@ -1878,7 +1904,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen 3 32B (Groq)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@huggingface/deepseek-ai/DeepSeek-V4-Pro" as AllModels,
@@ -1887,7 +1913,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V4 Pro (HF)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@huggingface/moonshotai/Kimi-K2.6" as AllModels,
@@ -1896,7 +1922,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2.6 (HF)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@huggingface/Qwen/Qwen3-Coder-480B-A35B-Instruct" as AllModels,
@@ -1905,7 +1931,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 Coder 480B (HF)",
     capabilities: ["chat", "function_calling", "coding"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@huggingface/Qwen/Qwen3-Next-80B-A3B-Instruct" as AllModels,
@@ -1914,7 +1940,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 Next 80B Instruct (HF)",
     capabilities: ["chat", "function_calling"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@huggingface/zai-org/GLM-5.1" as AllModels,
@@ -1923,7 +1949,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-5.1 (HF)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 202752,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@minimax/MiniMax-M2" as AllModels,
@@ -1932,7 +1958,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax M2",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 196608,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@minimax/MiniMax-M2.1" as AllModels,
@@ -1941,7 +1967,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax M2.1",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 204800,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@minimax/MiniMax-M2.5" as AllModels,
@@ -1950,7 +1976,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax M2.5",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 204800,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@minimax/MiniMax-M2.5-highspeed" as AllModels,
@@ -1959,7 +1985,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax M2.5 Highspeed",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 204800,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@minimax/MiniMax-M2.7" as AllModels,
@@ -1968,7 +1994,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax M2.7",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 204800,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@minimax/MiniMax-M2.7-highspeed" as AllModels,
@@ -1977,7 +2003,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "MiniMax M2.7 Highspeed",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 204800,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/codestral-latest" as AllModels,
@@ -1986,7 +2012,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Codestral",
     capabilities: ["chat", "function_calling"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/devstral-medium-latest" as AllModels,
@@ -1995,7 +2021,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Devstral Medium (Latest)",
     capabilities: ["chat", "function_calling", "coding"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/magistral-medium-latest" as AllModels,
@@ -2004,7 +2030,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Magistral Medium (Latest)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/magistral-small-2509" as AllModels,
@@ -2013,7 +2039,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Magistral Small 1.2",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/ministral-3b-latest" as AllModels,
@@ -2022,7 +2048,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Ministral 3B (Latest)",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/ministral-8b-latest" as AllModels,
@@ -2031,7 +2057,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Ministral 8B",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/mistral-embed" as AllModels,
@@ -2040,7 +2066,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Mistral Embed",
     capabilities: ["embeddings"],
     maxTokens: 8192,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/mistral-large-2411" as AllModels,
@@ -2049,7 +2075,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Mistral Large 2411",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/mistral-large-latest" as AllModels,
@@ -2058,7 +2084,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Mistral Large (Latest)",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/mistral-medium-latest" as AllModels,
@@ -2067,7 +2093,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Mistral Medium (Latest)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/mistral-small-latest" as AllModels,
@@ -2076,7 +2102,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Mistral Small (Latest)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/pixtral-large-latest" as AllModels,
@@ -2085,7 +2111,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Pixtral Large",
     capabilities: ["chat", "vision", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@mistral/voxtral-small-2507" as AllModels,
@@ -2094,7 +2120,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Voxtral Small",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@moonshot/kimi-k2-0711-preview" as AllModels,
@@ -2103,7 +2129,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2 0711",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@moonshot/kimi-k2-0905-preview" as AllModels,
@@ -2112,7 +2138,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2 0905",
     capabilities: ["chat", "function_calling"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@moonshot/kimi-k2-thinking" as AllModels,
@@ -2121,7 +2147,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2 Thinking",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@moonshot/kimi-k2-thinking-turbo" as AllModels,
@@ -2130,7 +2156,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2 Thinking Turbo",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@moonshot/kimi-k2-turbo-preview" as AllModels,
@@ -2139,7 +2165,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2 Turbo",
     capabilities: ["chat", "function_calling"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@moonshot/kimi-k2.5" as AllModels,
@@ -2148,7 +2174,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2.5",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@moonshot/kimi-k2.6" as AllModels,
@@ -2157,7 +2183,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2.6",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@nvidia-nim/deepseek-ai/deepseek-v3.2" as AllModels,
@@ -2166,7 +2192,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V3.2 (NIM)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 163840,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@nvidia-nim/deepseek-ai/deepseek-v4-pro" as AllModels,
@@ -2175,7 +2201,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V4 Pro (NIM)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@nvidia-nim/meta/llama-3.1-405b-instruct" as AllModels,
@@ -2184,7 +2210,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.1 405B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@nvidia-nim/meta/llama-3.1-70b-instruct" as AllModels,
@@ -2193,7 +2219,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.1 70B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@nvidia-nim/meta/llama-3.3-70b-instruct" as AllModels,
@@ -2202,7 +2228,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.3 70B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@nvidia-nim/meta/llama-4-maverick-17b-128e-instruct" as AllModels,
@@ -2211,7 +2237,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 4 Maverick 17B 128E",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@nvidia-nim/meta/llama-4-scout-17b-16e-instruct" as AllModels,
@@ -2220,7 +2246,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 4 Scout 17B 16E",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@nvidia-nim/nvidia/llama-3.1-nemotron-70b-instruct" as AllModels,
@@ -2229,7 +2255,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Nemotron 70B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@nvidia-nim/nvidia/nv-embedqa-e5-v5" as AllModels,
@@ -2238,7 +2264,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "NV EmbedQA E5 v5",
     capabilities: ["embeddings"],
     maxTokens: 8192,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/chatgpt-4o-latest" as AllModels,
@@ -2247,7 +2273,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Chatgpt 4o Latest",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/chatgpt-image-latest" as AllModels,
@@ -2256,7 +2282,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Chatgpt Image Latest",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-3.5-turbo" as AllModels,
@@ -2265,7 +2291,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-3.5 Turbo",
     capabilities: ["chat", "function_calling"],
     maxTokens: 16385,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-3.5-turbo-16k" as AllModels,
@@ -2274,7 +2300,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-3.5 Turbo 16K",
     capabilities: ["chat", "function_calling"],
     maxTokens: 16385,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-3.5-turbo-instruct" as AllModels,
@@ -2283,7 +2309,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-3.5 Turbo Instruct",
     capabilities: ["chat"],
     maxTokens: 16385,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4" as AllModels,
@@ -2292,7 +2318,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4-turbo" as AllModels,
@@ -2301,7 +2327,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4 Turbo",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4-turbo-2024-04-09" as AllModels,
@@ -2310,7 +2336,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4 Turbo 2024 04 09",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4-turbo-preview" as AllModels,
@@ -2319,7 +2345,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4 Turbo Preview",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4.1" as AllModels,
@@ -2328,7 +2354,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4.1",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4.1-2025-04-14" as AllModels,
@@ -2337,7 +2363,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4.1 2025 04 14",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4.1-mini" as AllModels,
@@ -2346,7 +2372,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4.1 Mini",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4.1-mini-2025-04-14" as AllModels,
@@ -2355,7 +2381,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4.1 Mini 2025 04 14",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4.1-nano" as AllModels,
@@ -2364,7 +2390,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4.1 Nano",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4.1-nano-2025-04-14" as AllModels,
@@ -2373,7 +2399,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4.1 Nano 2025 04 14",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o" as AllModels,
@@ -2382,7 +2408,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4o",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-2024-05-13" as AllModels,
@@ -2391,7 +2417,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o 2024 05 13",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-2024-08-06" as AllModels,
@@ -2400,7 +2426,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o 2024 08 06",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-2024-11-20" as AllModels,
@@ -2409,7 +2435,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o 2024 11 20",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-audio-preview" as AllModels,
@@ -2418,7 +2444,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Audio Preview",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-audio-preview-2024-12-17" as AllModels,
@@ -2427,7 +2453,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Audio Preview 2024 12 17",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-audio-preview-2025-06-03" as AllModels,
@@ -2436,7 +2462,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Audio Preview 2025 06 03",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini" as AllModels,
@@ -2445,7 +2471,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4o Mini",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-2024-07-18" as AllModels,
@@ -2454,7 +2480,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Mini 2024 07 18",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-audio-preview" as AllModels,
@@ -2463,7 +2489,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Mini Audio Preview",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-audio-preview-2024-12-17" as AllModels,
@@ -2472,7 +2498,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Mini Audio Preview 2024 12 17",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-realtime-preview" as AllModels,
@@ -2481,7 +2507,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Mini Realtime Preview",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-realtime-preview-2024-12-17" as AllModels,
@@ -2490,7 +2516,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Mini Realtime Preview 2024 12 17",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-search-preview" as AllModels,
@@ -2499,7 +2525,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Mini Search Preview",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-search-preview-2025-03-11" as AllModels,
@@ -2508,7 +2534,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Mini Search Preview 2025 03 11",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-transcribe" as AllModels,
@@ -2517,7 +2543,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Mini Transcribe",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-transcribe-2025-03-20" as AllModels,
@@ -2526,7 +2552,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Mini Transcribe 2025 03 20",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-transcribe-2025-12-15" as AllModels,
@@ -2535,7 +2561,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Mini Transcribe 2025 12 15",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-tts" as AllModels,
@@ -2544,7 +2570,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Mini Tts",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-tts-2025-03-20" as AllModels,
@@ -2553,7 +2579,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Mini Tts 2025 03 20",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-mini-tts-2025-12-15" as AllModels,
@@ -2562,7 +2588,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Mini Tts 2025 12 15",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-realtime-preview" as AllModels,
@@ -2571,7 +2597,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Realtime Preview",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-realtime-preview-2024-12-17" as AllModels,
@@ -2580,7 +2606,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Realtime Preview 2024 12 17",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-realtime-preview-2025-06-03" as AllModels,
@@ -2589,7 +2615,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Realtime Preview 2025 06 03",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-search-preview" as AllModels,
@@ -2598,7 +2624,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Search Preview",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-search-preview-2025-03-11" as AllModels,
@@ -2607,7 +2633,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 4o Search Preview 2025 03 11",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-transcribe" as AllModels,
@@ -2616,7 +2642,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Transcribe",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-4o-transcribe-diarize" as AllModels,
@@ -2625,7 +2651,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 4o Transcribe Diarize",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5" as AllModels,
@@ -2634,7 +2660,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-2025-08-07" as AllModels,
@@ -2643,7 +2669,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 5 2025 08 07",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-chat-latest" as AllModels,
@@ -2652,7 +2678,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 Chat (Latest)",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-codex" as AllModels,
@@ -2661,7 +2687,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 Codex",
     capabilities: ["chat", "function_calling", "vision", "reasoning", "coding"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-mini" as AllModels,
@@ -2670,7 +2696,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 Mini",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-mini-2025-08-07" as AllModels,
@@ -2679,7 +2705,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 5 Mini 2025 08 07",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-nano" as AllModels,
@@ -2688,7 +2714,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 Nano",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-nano-2025-08-07" as AllModels,
@@ -2697,7 +2723,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 5 Nano 2025 08 07",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-pro" as AllModels,
@@ -2706,7 +2732,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 Pro",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-pro-2025-10-06" as AllModels,
@@ -2715,7 +2741,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 5 Pro 2025 10 06",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-search-api" as AllModels,
@@ -2724,7 +2750,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 5 Search Api",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5-search-api-2025-10-14" as AllModels,
@@ -2733,7 +2759,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 5 Search Api 2025 10 14",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.1" as AllModels,
@@ -2742,7 +2768,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.1",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.1-2025-11-13" as AllModels,
@@ -2751,7 +2777,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 5.1 2025 11 13",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.1-chat-latest" as AllModels,
@@ -2760,7 +2786,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.1 Chat (Latest)",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.1-codex" as AllModels,
@@ -2769,7 +2795,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.1 Codex",
     capabilities: ["chat", "function_calling", "vision", "reasoning", "coding"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.1-codex-max" as AllModels,
@@ -2778,7 +2804,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.1 Codex Max",
     capabilities: ["chat", "function_calling", "vision", "reasoning", "coding"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.1-codex-mini" as AllModels,
@@ -2787,7 +2813,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.1 Codex Mini",
     capabilities: ["chat", "function_calling", "vision", "reasoning", "coding"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.2" as AllModels,
@@ -2796,7 +2822,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.2",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.2-2025-12-11" as AllModels,
@@ -2805,7 +2831,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 5.2 2025 12 11",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.2-chat-latest" as AllModels,
@@ -2814,7 +2840,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt 5.2 Chat Latest",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.2-codex" as AllModels,
@@ -2823,7 +2849,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.2 Codex",
     capabilities: ["chat", "function_calling", "vision", "reasoning", "coding"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.2-pro" as AllModels,
@@ -2832,7 +2858,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.2 Pro",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.2-pro-2025-12-11" as AllModels,
@@ -2841,7 +2867,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT 5.2 Pro 2025 12 11",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.3-chat-latest" as AllModels,
@@ -2850,7 +2876,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.3 Chat (Latest)",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.3-codex" as AllModels,
@@ -2859,7 +2885,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.3 Codex",
     capabilities: ["chat", "completions", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.3-codex-spark" as AllModels,
@@ -2868,7 +2894,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.3 Codex Spark",
     capabilities: ["chat", "completions", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "preview",
+    status: "preview" as Status,
   },
   {
     id: "@openai/gpt-5.4" as AllModels,
@@ -2877,7 +2903,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.4",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1050000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.4-mini" as AllModels,
@@ -2886,7 +2912,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.4 Mini",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.4-nano" as AllModels,
@@ -2895,7 +2921,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.4 Nano",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.4-pro" as AllModels,
@@ -2904,7 +2930,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.4 Pro",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1050000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.5" as AllModels,
@@ -2913,7 +2939,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.5",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1050000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-5.5-pro" as AllModels,
@@ -2922,7 +2948,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.5 Pro",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1050000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-audio" as AllModels,
@@ -2931,7 +2957,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt Audio",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-audio-2025-08-28" as AllModels,
@@ -2940,7 +2966,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT Audio 2025 08 28",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-audio-mini" as AllModels,
@@ -2949,7 +2975,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt Audio Mini",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-audio-mini-2025-10-06" as AllModels,
@@ -2958,7 +2984,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT Audio Mini 2025 10 06",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-audio-mini-2025-12-15" as AllModels,
@@ -2967,7 +2993,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT Audio Mini 2025 12 15",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-image-1" as AllModels,
@@ -2976,7 +3002,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt Image 1",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-image-1-mini" as AllModels,
@@ -2985,7 +3011,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt Image 1 Mini",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-image-1.5" as AllModels,
@@ -2994,7 +3020,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt Image 1.5",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-realtime" as AllModels,
@@ -3003,7 +3029,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt Realtime",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-realtime-2025-08-28" as AllModels,
@@ -3012,7 +3038,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT Realtime 2025 08 28",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-realtime-mini" as AllModels,
@@ -3021,7 +3047,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gpt Realtime Mini",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-realtime-mini-2025-10-06" as AllModels,
@@ -3030,7 +3056,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT Realtime Mini 2025 10 06",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/gpt-realtime-mini-2025-12-15" as AllModels,
@@ -3039,7 +3065,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT Realtime Mini 2025 12 15",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o1" as AllModels,
@@ -3048,7 +3074,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O1",
     capabilities: ["chat", "function_calling"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o1-2024-12-17" as AllModels,
@@ -3057,7 +3083,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O1 2024 12 17",
     capabilities: ["chat", "function_calling"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o1-pro" as AllModels,
@@ -3066,7 +3092,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O1 Pro",
     capabilities: ["chat", "function_calling"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o1-pro-2025-03-19" as AllModels,
@@ -3075,7 +3101,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O1 Pro 2025 03 19",
     capabilities: ["chat", "function_calling"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o3" as AllModels,
@@ -3084,7 +3110,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "o3",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o3-2025-04-16" as AllModels,
@@ -3093,7 +3119,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O3 2025 04 16",
     capabilities: ["chat", "function_calling"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o3-deep-research" as AllModels,
@@ -3102,7 +3128,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "o3 Deep Research",
     capabilities: ["chat", "function_calling", "vision", "reasoning", "deep_research"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o3-mini" as AllModels,
@@ -3111,7 +3137,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O3 Mini",
     capabilities: ["chat", "function_calling"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o3-mini-2025-01-31" as AllModels,
@@ -3120,7 +3146,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O3 Mini 2025 01 31",
     capabilities: ["chat", "function_calling"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o3-pro" as AllModels,
@@ -3129,7 +3155,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "o3-pro",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o4-mini" as AllModels,
@@ -3138,7 +3164,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "o4-mini",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o4-mini-2025-04-16" as AllModels,
@@ -3147,7 +3173,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O4 Mini 2025 04 16",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o4-mini-deep-research" as AllModels,
@@ -3156,7 +3182,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O4 Mini Deep Research",
     capabilities: ["chat", "function_calling"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/o4-mini-deep-research-2025-06-26" as AllModels,
@@ -3165,7 +3191,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "O4 Mini Deep Research 2025 06 26",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/omni-moderation-2024-09-26" as AllModels,
@@ -3174,7 +3200,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Omni Moderation 2024 09 26",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/omni-moderation-latest" as AllModels,
@@ -3183,7 +3209,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Omni Moderation Latest",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/sora-2" as AllModels,
@@ -3192,7 +3218,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Sora 2",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/sora-2-pro" as AllModels,
@@ -3201,7 +3227,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Sora 2 Pro",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/text-embedding-3-large" as AllModels,
@@ -3210,7 +3236,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Text Embedding 3 Large",
     capabilities: ["embeddings"],
     maxTokens: 8191,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/text-embedding-3-small" as AllModels,
@@ -3219,7 +3245,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Text Embedding 3 Small",
     capabilities: ["embeddings"],
     maxTokens: 8191,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openai/text-embedding-ada-002" as AllModels,
@@ -3228,7 +3254,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Text Embedding Ada 002",
     capabilities: ["embeddings"],
     maxTokens: 8191,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/anthropic/claude-haiku-4.5" as AllModels,
@@ -3237,7 +3263,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Haiku 4.5 (OR)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/anthropic/claude-opus-4.7" as AllModels,
@@ -3246,7 +3272,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.7 (OR)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/anthropic/claude-sonnet-4" as AllModels,
@@ -3255,7 +3281,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/anthropic/claude-sonnet-4.6" as AllModels,
@@ -3264,7 +3290,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4.6 (OR)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/deepseek/deepseek-r1" as AllModels,
@@ -3273,7 +3299,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek R1",
     capabilities: ["chat", "function_calling"],
     maxTokens: 64000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/deepseek/deepseek-v4-pro" as AllModels,
@@ -3282,7 +3308,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V4 Pro (OR)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/google/gemini-2.5-pro" as AllModels,
@@ -3291,7 +3317,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 2.5 Pro",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/google/gemini-3-pro-preview" as AllModels,
@@ -3300,7 +3326,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 3 Pro (Preview, OR)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1050000,
-    status: "preview",
+    status: "preview" as Status,
   },
   {
     id: "@openrouter/meta-llama/llama-3.3-70b-instruct" as AllModels,
@@ -3309,7 +3335,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.3 70B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/mistralai/mistral-large" as AllModels,
@@ -3318,7 +3344,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Mistral Large",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/moonshotai/kimi-k2.6" as AllModels,
@@ -3327,7 +3353,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2.6 (OR)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/openai/gpt-3.5-turbo" as AllModels,
@@ -3336,7 +3362,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-3.5 Turbo",
     capabilities: ["chat", "function_calling"],
     maxTokens: 16385,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/openai/gpt-4" as AllModels,
@@ -3345,7 +3371,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4",
     capabilities: ["chat", "function_calling"],
     maxTokens: 8192,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/openai/gpt-4-turbo" as AllModels,
@@ -3354,7 +3380,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4 Turbo",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/openai/gpt-4o" as AllModels,
@@ -3363,7 +3389,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4o",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/openai/gpt-4o-mini" as AllModels,
@@ -3372,7 +3398,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-4o Mini",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/openai/gpt-5" as AllModels,
@@ -3381,7 +3407,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5 (OR)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 400000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/openai/gpt-5.5" as AllModels,
@@ -3390,7 +3416,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT-5.5 (OR)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1050000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/openai/text-embedding-3-large" as AllModels,
@@ -3399,7 +3425,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "text-embedding-3-large",
     capabilities: ["embeddings"],
     maxTokens: 8191,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/openai/text-embedding-ada-002" as AllModels,
@@ -3408,7 +3434,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Text Embedding Ada 002",
     capabilities: ["embeddings"],
     maxTokens: 8191,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@openrouter/x-ai/grok-3-beta" as AllModels,
@@ -3417,7 +3443,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok 3 Beta",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "preview",
+    status: "preview" as Status,
   },
   {
     id: "@openrouter/x-ai/grok-4" as AllModels,
@@ -3426,7 +3452,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok 4 (OR)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@perplexity/sonar" as AllModels,
@@ -3435,7 +3461,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Sonar",
     capabilities: ["chat", "search"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@perplexity/sonar-deep-research" as AllModels,
@@ -3444,7 +3470,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Sonar Deep Research",
     capabilities: ["chat", "reasoning", "search"],
     maxTokens: 128000,
-    status: "preview",
+    status: "preview" as Status,
   },
   {
     id: "@perplexity/sonar-pro" as AllModels,
@@ -3453,7 +3479,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Sonar Pro",
     capabilities: ["chat", "search"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@perplexity/sonar-reasoning-pro" as AllModels,
@@ -3462,7 +3488,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Sonar Reasoning Pro",
     capabilities: ["chat", "reasoning", "search"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen-vl-max" as AllModels,
@@ -3471,7 +3497,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen VL Max",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen-vl-plus" as AllModels,
@@ -3480,7 +3506,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen VL Plus",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen2.5-72b-instruct" as AllModels,
@@ -3489,7 +3515,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen2.5 72B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-14b" as AllModels,
@@ -3498,7 +3524,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 14B",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-235b-a22b" as AllModels,
@@ -3507,7 +3533,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 235B A22B",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-32b" as AllModels,
@@ -3516,7 +3542,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 32B",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-8b" as AllModels,
@@ -3525,7 +3551,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 8B",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-coder-480b-a35b-instruct" as AllModels,
@@ -3534,7 +3560,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 Coder 480B-A35B",
     capabilities: ["chat", "function_calling", "coding"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-coder-plus" as AllModels,
@@ -3543,7 +3569,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 Coder Plus",
     capabilities: ["chat", "function_calling", "coding"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-max" as AllModels,
@@ -3552,7 +3578,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 Max",
     capabilities: ["chat", "function_calling"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-next-80b-a3b-thinking" as AllModels,
@@ -3561,7 +3587,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 Next 80B-A3B Thinking",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-tts-flash" as AllModels,
@@ -3570,7 +3596,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 TTS Flash",
     capabilities: ["audio"],
     maxTokens: 4096,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-tts-instruct-flash" as AllModels,
@@ -3579,7 +3605,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 TTS Instruct Flash",
     capabilities: ["audio"],
     maxTokens: 4096,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-tts-vc" as AllModels,
@@ -3588,7 +3614,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 TTS Voice Clone",
     capabilities: ["audio"],
     maxTokens: 4096,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-tts-vd" as AllModels,
@@ -3597,7 +3623,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 TTS Voice Design",
     capabilities: ["audio"],
     maxTokens: 4096,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3-vl-plus" as AllModels,
@@ -3606,7 +3632,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3-VL Plus",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3.5-122b-a10b" as AllModels,
@@ -3615,7 +3641,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3.5 122B-A10B",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3.5-flash" as AllModels,
@@ -3624,7 +3650,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3.5 Flash",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwen3.5-plus" as AllModels,
@@ -3633,7 +3659,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3.5 Plus",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/qwq-plus" as AllModels,
@@ -3642,7 +3668,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "QwQ Plus",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@qwen/text-embedding-v3" as AllModels,
@@ -3651,7 +3677,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen Text Embedding V3",
     capabilities: ["embeddings"],
     maxTokens: 8192,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@together/deepseek-ai/DeepSeek-V4-Pro" as AllModels,
@@ -3660,7 +3686,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V4 Pro (Together)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 512000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@together/meta-llama/Llama-3.3-70B-Instruct-Turbo" as AllModels,
@@ -3669,7 +3695,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.3 70B Instruct Turbo",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@together/moonshotai/Kimi-K2.6" as AllModels,
@@ -3678,7 +3704,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K2.6 (Together)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@together/openai/gpt-oss-120b" as AllModels,
@@ -3687,7 +3713,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GPT OSS 120B (Together)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@together/Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8" as AllModels,
@@ -3696,7 +3722,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen3 Coder 480B FP8 (Together)",
     capabilities: ["chat", "function_calling", "coding"],
     maxTokens: 262144,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@together/togethercomputer/m2-bert-80M-8k-retrieval" as AllModels,
@@ -3705,7 +3731,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "M2 BERT 80M Retrieval",
     capabilities: ["embeddings"],
     maxTokens: 8192,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@together/zai-org/GLM-5.1" as AllModels,
@@ -3714,7 +3740,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-5.1 (Together)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 202752,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/claude-3-7-sonnet@20250219" as AllModels,
@@ -3723,7 +3749,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude 3.7 Sonnet",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/claude-haiku-4-5@20251001" as AllModels,
@@ -3732,7 +3758,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Haiku 4.5 (Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/claude-opus-4-5@20251101" as AllModels,
@@ -3741,7 +3767,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.5 (Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/claude-opus-4-6@default" as AllModels,
@@ -3750,7 +3776,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.6 (Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/claude-opus-4-7@default" as AllModels,
@@ -3759,7 +3785,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Opus 4.7 (Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/claude-sonnet-4-5@20250929" as AllModels,
@@ -3768,7 +3794,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4.5 (Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/claude-sonnet-4-6@default" as AllModels,
@@ -3777,7 +3803,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Claude Sonnet 4.6 (Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/gemini-1.5-flash" as AllModels,
@@ -3786,7 +3812,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 1.5 Flash",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/gemini-1.5-pro" as AllModels,
@@ -3795,7 +3821,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 1.5 Pro",
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/gemini-2.5-flash" as AllModels,
@@ -3804,7 +3830,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 2.5 Flash (Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/gemini-2.5-pro" as AllModels,
@@ -3813,7 +3839,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 2.5 Pro (Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/gemini-3-flash-preview" as AllModels,
@@ -3822,7 +3848,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 3 Flash (Preview, Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
-    status: "preview",
+    status: "preview" as Status,
   },
   {
     id: "@vertex-ai/gemini-3-pro-preview" as AllModels,
@@ -3831,7 +3857,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Gemini 3 Pro (Preview, Vertex)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
-    status: "preview",
+    status: "preview" as Status,
   },
   {
     id: "@vertex-ai/llama-3.1-70b-instruct-maas" as AllModels,
@@ -3840,7 +3866,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Llama 3.1 70B Instruct",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@vertex-ai/mistral-large-2411" as AllModels,
@@ -3849,7 +3875,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Mistral Large 2411",
     capabilities: ["chat", "function_calling"],
     maxTokens: 128000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@xai/grok-3" as AllModels,
@@ -3858,7 +3884,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok 3",
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@xai/grok-3-mini" as AllModels,
@@ -3867,7 +3893,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok 3 Mini",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@xai/grok-4" as AllModels,
@@ -3876,7 +3902,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok 4",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@xai/grok-4-1-fast" as AllModels,
@@ -3885,7 +3911,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok 4.1 Fast",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 2000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@xai/grok-4-fast" as AllModels,
@@ -3894,7 +3920,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok 4 Fast",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 2000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@xai/grok-4.20-0309-reasoning" as AllModels,
@@ -3903,7 +3929,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok 4.20 Reasoning",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 2000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@xai/grok-4.3" as AllModels,
@@ -3912,7 +3938,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok 4.3",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
-    status: "stable",
+    status: "stable" as Status,
   },
   {
     id: "@xai/grok-code-fast-1" as AllModels,
@@ -3921,7 +3947,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Grok Code Fast",
     capabilities: ["chat", "function_calling", "reasoning", "coding"],
     maxTokens: 256000,
-    status: "stable",
+    status: "stable" as Status,
   },
 ] as const;
 
