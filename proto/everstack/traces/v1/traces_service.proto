@@ -230,7 +230,64 @@ service TracesService {
       body: "*"
     };
   }
+
+  // Semantic mapping RPCs: alias a tenant's own attribute names into our typed
+  // fields (model/provider/session/user/cost/tokens/input/output).
+
+  // ListSemanticMappings returns the tenant's field aliases.
+  rpc ListSemanticMappings(ListSemanticMappingsRequest) returns (ListSemanticMappingsResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/semantic-mappings/list"
+      body: "*"
+    };
+  }
+
+  // AddSemanticMapping adds an attribute-key alias for a field.
+  rpc AddSemanticMapping(AddSemanticMappingRequest) returns (AddSemanticMappingResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/semantic-mappings"
+      body: "*"
+    };
+  }
+
+  // DeleteSemanticMapping removes an attribute-key alias for a field.
+  rpc DeleteSemanticMapping(DeleteSemanticMappingRequest) returns (DeleteSemanticMappingResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/semantic-mappings/delete"
+      body: "*"
+    };
+  }
 }
+
+// SemanticMapping aliases a tenant attribute key into a typed field. field is
+// one of model|provider|session|user|cost|input|output|input_tokens|
+// output_tokens|total_tokens; attr_key is the tenant's span-attribute name.
+message SemanticMapping {
+  string field = 1;
+  string attr_key = 2;
+}
+
+message ListSemanticMappingsRequest {}
+
+message ListSemanticMappingsResponse {
+  repeated SemanticMapping mappings = 1;
+}
+
+message AddSemanticMappingRequest {
+  string field = 1;
+  string attr_key = 2;
+}
+
+message AddSemanticMappingResponse {
+  SemanticMapping mapping = 1;
+}
+
+message DeleteSemanticMappingRequest {
+  string field = 1;
+  string attr_key = 2;
+}
+
+message DeleteSemanticMappingResponse {}
 
 // TraceView is a saved traces-table view. config_json is an opaque blob owned
 // by the client: { visibleColumns, filters, sort, ... }.

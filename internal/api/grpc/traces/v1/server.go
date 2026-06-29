@@ -20,6 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
+	"github.com/everstacklabs/everstack/internal/semanticmappings"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
 	"github.com/everstacklabs/everstack/internal/traceviews"
@@ -33,11 +34,12 @@ import (
 
 // Server implements the TracesService gRPC server
 type Server struct {
-	ctx             context.Context
-	scoreRecorder   *scores.Recorder
-	overlayRecorder *traceoverlays.Recorder
-	customColumns   *customcolumns.Store
-	traceViews      *traceviews.Store
+	ctx              context.Context
+	scoreRecorder    *scores.Recorder
+	overlayRecorder  *traceoverlays.Recorder
+	customColumns    *customcolumns.Store
+	traceViews       *traceviews.Store
+	semanticMappings *semanticmappings.Store
 }
 
 // SetCustomColumnStore wires the tenant-scoped custom-column registry so the
@@ -50,6 +52,12 @@ func (s *Server) SetCustomColumnStore(store *customcolumns.Store) {
 // SetTraceViewStore wires the saved-view registry for the view-management RPCs.
 func (s *Server) SetTraceViewStore(store *traceviews.Store) {
 	s.traceViews = store
+}
+
+// SetSemanticMappingStore wires the tenant semantic-mapping registry so the
+// list query can fold tenant attribute aliases into the typed-field coalesce.
+func (s *Server) SetSemanticMappingStore(store *semanticmappings.Store) {
+	s.semanticMappings = store
 }
 
 // CreateServerWithContext creates a new traces gRPC server with context
@@ -147,6 +155,17 @@ func (s *Server) ListTraces(
 	// metadata-sourced ones are resolved in Go from the returned metadata.
 	ccAttrCols := customAttrColumnsFromDefs(ccDefs)
 
+	// Tenant semantic mappings: fold a tenant's own attribute names into the
+	// typed-field coalesce for this query.
+	var semMappings map[string][]string
+	if s.semanticMappings != nil {
+		if m, merr := s.semanticMappings.AsMappings(ctx); merr != nil {
+			logger.WithFields("error", merr.Error()).Warn("failed to load semantic mappings; continuing without")
+		} else if len(m) > 0 {
+			semMappings = m
+		}
+	}
+
 	// Send initial batch
 	correlationID := req.Msg.GetCorrelationId()
 	listQuery := traceshandler.NewListTracesQuery(
@@ -163,6 +182,7 @@ func (s *Server) ListTraces(
 	listQuery.Limit = limit
 	listQuery.Offset = offset
 	listQuery.CustomAttrColumns = ccAttrCols
+	listQuery.SemanticMappings = semMappings
 
 	// Apply multi-dimension filters (P0.3)
 	if req.Msg.UserId != nil {
@@ -276,6 +296,7 @@ func (s *Server) ListTraces(
 			)
 			tailQuery.Limit = 100
 			tailQuery.CustomAttrColumns = ccAttrCols
+			tailQuery.SemanticMappings = semMappings
 
 			result, err := sys.QueryBus.Execute(ctx, tailQuery)
 			if err != nil {
@@ -2740,4 +2761,59 @@ func (s *Server) DeleteTraceView(
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	return connect.NewResponse(&tracespb.DeleteTraceViewResponse{}), nil
+}
+
+// ============================================================================
+// Semantic mappings
+// ============================================================================
+
+// ListSemanticMappings returns the tenant's field aliases.
+func (s *Server) ListSemanticMappings(
+	ctx context.Context,
+	_ *connect.Request[tracespb.ListSemanticMappingsRequest],
+) (*connect.Response[tracespb.ListSemanticMappingsResponse], error) {
+	if s.semanticMappings == nil {
+		return connect.NewResponse(&tracespb.ListSemanticMappingsResponse{}), nil
+	}
+	list, err := s.semanticMappings.List(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*tracespb.SemanticMapping, 0, len(list))
+	for _, m := range list {
+		out = append(out, &tracespb.SemanticMapping{Field: m.Field, AttrKey: m.AttrKey})
+	}
+	return connect.NewResponse(&tracespb.ListSemanticMappingsResponse{Mappings: out}), nil
+}
+
+// AddSemanticMapping adds an attribute-key alias for a field.
+func (s *Server) AddSemanticMapping(
+	ctx context.Context,
+	req *connect.Request[tracespb.AddSemanticMappingRequest],
+) (*connect.Response[tracespb.AddSemanticMappingResponse], error) {
+	if s.semanticMappings == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("semantic mappings not configured"))
+	}
+	field := strings.TrimSpace(req.Msg.GetField())
+	attrKey := strings.TrimSpace(req.Msg.GetAttrKey())
+	if err := s.semanticMappings.Add(ctx, field, attrKey); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.AddSemanticMappingResponse{
+		Mapping: &tracespb.SemanticMapping{Field: field, AttrKey: attrKey},
+	}), nil
+}
+
+// DeleteSemanticMapping removes an attribute-key alias for a field.
+func (s *Server) DeleteSemanticMapping(
+	ctx context.Context,
+	req *connect.Request[tracespb.DeleteSemanticMappingRequest],
+) (*connect.Response[tracespb.DeleteSemanticMappingResponse], error) {
+	if s.semanticMappings == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("semantic mappings not configured"))
+	}
+	if err := s.semanticMappings.Delete(ctx, strings.TrimSpace(req.Msg.GetField()), strings.TrimSpace(req.Msg.GetAttrKey())); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&tracespb.DeleteSemanticMappingResponse{}), nil
 }

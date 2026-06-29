@@ -37,8 +37,11 @@ import {
   UpsertTraceViewRequestSchema,
   DeleteTraceViewRequestSchema,
   TraceViewSchema,
+  ListSemanticMappingsRequestSchema,
+  AddSemanticMappingRequestSchema,
+  DeleteSemanticMappingRequestSchema,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
-import type { CustomColumnDef, TraceView } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
+import type { CustomColumnDef, TraceView, SemanticMapping } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
 const env = ((typeof import.meta !== 'undefined'
   ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -382,4 +385,34 @@ export async function upsertTraceView(
 export async function deleteTraceView(id: string): Promise<void> {
   const req = create(DeleteTraceViewRequestSchema, { id })
   await tracesClient.deleteTraceView(req)
+}
+
+// ---------------------------------------------------------------------------
+// Semantic mappings
+// ---------------------------------------------------------------------------
+
+export async function listSemanticMappings(opts?: {
+  signal?: AbortSignal
+}): Promise<SemanticMapping[]> {
+  const req = create(ListSemanticMappingsRequestSchema, {})
+  const response = await tracesClient.listSemanticMappings(req, {
+    signal: opts?.signal,
+  })
+  return response.mappings
+}
+
+export async function addSemanticMapping(
+  field: string,
+  attrKey: string,
+): Promise<void> {
+  const req = create(AddSemanticMappingRequestSchema, { field, attrKey })
+  await tracesClient.addSemanticMapping(req)
+}
+
+export async function deleteSemanticMapping(
+  field: string,
+  attrKey: string,
+): Promise<void> {
+  const req = create(DeleteSemanticMappingRequestSchema, { field, attrKey })
+  await tracesClient.deleteSemanticMapping(req)
 }

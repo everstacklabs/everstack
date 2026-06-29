@@ -110,6 +110,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
+	"github.com/everstacklabs/everstack/internal/semanticmappings"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
@@ -2887,6 +2888,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			tracesServer.SetOverlayRecorder(overlayRecorder)
 			tracesServer.SetCustomColumnStore(customcolumns.NewStore(chScoreDB))
 			tracesServer.SetTraceViewStore(traceviews.NewStore(chScoreDB))
+			tracesServer.SetSemanticMappingStore(semanticmappings.NewStore(chScoreDB))
 			// Wire auto-scoring into agent turns
 			agentsServer.SetScoreRecorder(scoreRecorder)
 			// Wire the sampling-eval-rules runner so it can write to
