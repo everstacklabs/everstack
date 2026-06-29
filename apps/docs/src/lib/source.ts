@@ -29,7 +29,16 @@ export const source = loader({
   icon(icon) {
     if (!icon) return undefined;
     const Provider = providerIcons[icon];
-    if (Provider) return createElement(Provider);
+    // Brand logos render heavier than the outline Lucide icons, so size them a
+    // step down (14px) in the sidebar tree + breadcrumb. The body/cards use the
+    // components directly at their default 16px.
+    if (Provider) {
+      return createElement(
+        'span',
+        { className: 'inline-flex items-center [&>img]:size-3.5' },
+        createElement(Provider),
+      );
+    }
     if (icon in lucideIcons) {
       return createElement(lucideIcons[icon as keyof typeof lucideIcons]);
     }
