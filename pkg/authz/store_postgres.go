@@ -82,6 +82,20 @@ func (s *PostgresStore) Delete(ctx context.Context, tuples ...Tuple) error {
 	return tx.Commit()
 }
 
+// DeleteObject implements TupleStore: removes every tuple where object is the
+// object, tenant-scoped, fail-closed without a tenant.
+func (s *PostgresStore) DeleteObject(ctx context.Context, object Object) error {
+	tenant := TenantFromContext(ctx)
+	if tenant == "" {
+		return fmt.Errorf("authz: refusing to delete object without a tenant in context")
+	}
+	q := fmt.Sprintf(`DELETE FROM %s WHERE tenant_id=$1 AND object_type=$2 AND object_id=$3`, s.table)
+	if _, err := s.db.ExecContext(ctx, q, tenant, object.Type, object.ID); err != nil {
+		return fmt.Errorf("authz: delete object %s: %w", object, err)
+	}
+	return nil
+}
+
 // ListSubjects implements TupleStore. Scoped to the ctx tenant; fails closed
 // without one so a check can never read across tenants.
 func (s *PostgresStore) ListSubjects(ctx context.Context, object Object, relation string) ([]Subject, error) {

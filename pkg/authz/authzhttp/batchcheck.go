@@ -15,16 +15,18 @@ import (
 
 // Handler serves BatchCheck.
 type Handler struct {
-	engine *authz.Engine
-	userID func(ctx context.Context) string
-	tenant func(ctx context.Context) string
+	engine      *authz.Engine
+	userID      func(ctx context.Context) string
+	tenant      func(ctx context.Context) string
+	sessionRole func(ctx context.Context) string
 }
 
 // New builds the handler. userID extracts the verified caller from context;
 // tenant scopes every check to the caller's tenant (the Postgres tuple store
-// fails closed without it).
-func New(engine *authz.Engine, userID, tenant func(ctx context.Context) string) *Handler {
-	return &Handler{engine: engine, userID: userID, tenant: tenant}
+// fails closed without it); sessionRole (optional) supplies the caller's
+// org-level role so instance-local resource checks resolve via the bridge.
+func New(engine *authz.Engine, userID, tenant, sessionRole func(ctx context.Context) string) *Handler {
+	return &Handler{engine: engine, userID: userID, tenant: tenant, sessionRole: sessionRole}
 }
 
 type checkItem struct {
@@ -62,8 +64,17 @@ func (h *Handler) BatchCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	tenant := ""
 	if h.tenant != nil {
-		ctx = authz.ContextWithTenant(ctx, h.tenant(ctx))
+		tenant = h.tenant(ctx)
+		ctx = authz.ContextWithTenant(ctx, tenant)
+	}
+	if h.sessionRole != nil && userID != "" && tenant != "" {
+		if role := authz.Role(h.sessionRole(ctx)); role.Valid() {
+			ctx = authz.ContextWithSessionMembership(ctx, authz.SessionMembership{
+				UserID: userID, Tenant: tenant, Role: role,
+			})
+		}
 	}
 
 	granted := make([]string, 0, len(req.Checks))

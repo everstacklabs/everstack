@@ -68,6 +68,11 @@ func (b *BridgeStore) Delete(ctx context.Context, tuples ...Tuple) error {
 	return b.inner.Delete(ctx, tuples...)
 }
 
+// DeleteObject implements TupleStore.
+func (b *BridgeStore) DeleteObject(ctx context.Context, object Object) error {
+	return b.inner.DeleteObject(ctx, object)
+}
+
 // ListSubjects implements TupleStore, augmenting the persisted subjects with the
 // caller's session membership on the tenant-root instance.
 func (b *BridgeStore) ListSubjects(ctx context.Context, object Object, relation string) ([]Subject, error) {

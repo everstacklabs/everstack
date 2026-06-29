@@ -17,6 +17,10 @@ const (
 	APIKeyHashKey
 	// TenantIDKey stores the tenant/organization ID in context
 	TenantIDKey
+	// UserRoleKey stores the caller's org-level role (owner/admin/member/viewer)
+	// in the active tenant, resolved once at session-auth time. Consumed by the
+	// authorization layer to bridge session membership into per-resource checks.
+	UserRoleKey
 )
 
 // ExtractUserID extracts the user ID from the verified request context.
@@ -111,6 +115,20 @@ func WithTenantID(ctx context.Context, tenantID string) context.Context {
 func GetUserID(ctx context.Context) string {
 	if userID, ok := ctx.Value(UserIDKey).(string); ok {
 		return userID
+	}
+	return ""
+}
+
+// WithUserRole returns a new context with the caller's active-tenant role
+// (owner/admin/member/viewer) stored. Set once at session-auth time.
+func WithUserRole(ctx context.Context, role string) context.Context {
+	return context.WithValue(ctx, UserRoleKey, role)
+}
+
+// GetUserRole retrieves the caller's active-tenant role from context, or "".
+func GetUserRole(ctx context.Context) string {
+	if role, ok := ctx.Value(UserRoleKey).(string); ok {
+		return role
 	}
 	return ""
 }

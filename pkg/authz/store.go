@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"strings"
 	"sync"
 )
 
@@ -12,6 +13,10 @@ type TupleStore interface {
 	Write(ctx context.Context, tuples ...Tuple) error
 	// Delete removes tuples (missing tuples are ignored).
 	Delete(ctx context.Context, tuples ...Tuple) error
+	// DeleteObject removes EVERY tuple in which object is the object (all
+	// relations + all subjects), e.g. when the underlying resource is deleted,
+	// so no parent link or grant is left orphaned.
+	DeleteObject(ctx context.Context, object Object) error
 	// ListSubjects returns every subject directly granted relation on object.
 	// Userset subjects are returned as-is; the engine expands them.
 	ListSubjects(ctx context.Context, object Object, relation string) ([]Subject, error)
@@ -62,6 +67,20 @@ func (s *MemStore) Delete(ctx context.Context, tuples ...Tuple) error {
 			if len(s.m[k]) == 0 {
 				delete(s.m, k)
 			}
+		}
+	}
+	return nil
+}
+
+// DeleteObject implements TupleStore.
+func (s *MemStore) DeleteObject(ctx context.Context, object Object) error {
+	tenant := TenantFromContext(ctx)
+	prefix := tenant + "\x00" + object.String() + "#"
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.m {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.m, k)
 		}
 	}
 	return nil

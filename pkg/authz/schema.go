@@ -136,17 +136,23 @@ func EverstackSchema() *Schema {
 	}}
 }
 
-// resourceTypeDef builds a leaf resource type definition. editor/viewer can be
-// granted directly (per-resource sharing) or inherited from the parent
-// instance's member/viewer.
+// resourceTypeDef builds a leaf resource type definition. manager/editor/viewer
+// can be granted directly (per-resource sharing) or inherited from the parent
+// instance. Delete requires manager (admin-level), matching the coarse matrix in
+// model.go where a member can edit but not delete; the resource creator is
+// granted manager so they can still delete their own resource.
 func resourceTypeDef(name string) TypeDef {
 	return TypeDef{Name: name, Relations: map[string]Rewrite{
 		"parent": direct(), // subject: instance:<id>
-		"editor": fromParent("parent", "member"),
+		// Full control: the parent instance's admins (org owners/admins) plus any
+		// explicit manager grant (e.g. the creator).
+		"manager": fromParent("parent", "admin"),
+		// Read-write: managers, the parent instance's members, or an explicit grant.
+		"editor": fromParent("parent", "member", "manager"),
 		"viewer": fromParent("parent", "viewer", "editor"),
 		"can_view":   {Union: []Userset{{Computed: "viewer"}}},
 		"can_edit":   {Union: []Userset{{Computed: "editor"}}},
-		"can_delete": {Union: []Userset{{Computed: "editor"}}},
+		"can_delete": {Union: []Userset{{Computed: "manager"}}},
 	}}
 }
 

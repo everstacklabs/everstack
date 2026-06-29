@@ -56,6 +56,7 @@ type Interceptor struct {
 	rules       Registry
 	userID      func(ctx context.Context) string
 	tenant      func(ctx context.Context) string
+	sessionRole func(ctx context.Context) string
 	mode        Mode
 	requireRule bool
 	log         Logger
@@ -71,6 +72,11 @@ type Options struct {
 	// across tenants. Optional but strongly recommended (the Postgres tuple store
 	// fails closed without a tenant).
 	Tenant func(ctx context.Context) string
+	// SessionRole extracts the caller's org-level role (owner/admin/member/
+	// viewer) in the active tenant. When set (with UserID + Tenant), the engine
+	// bridges it in as instance membership so instance-local resources resolve
+	// without a synced membership graph. Optional.
+	SessionRole func(ctx context.Context) string
 	// Mode: enforce or shadow. Defaults to ModeShadow (safe) when zero value is
 	// explicitly chosen via NewInterceptor's mode arg instead.
 	Mode Mode
@@ -93,10 +99,31 @@ func NewInterceptor(engine *authz.Engine, rules Registry, opts Options) *Interce
 		rules:       rules,
 		userID:      opts.UserID,
 		tenant:      opts.Tenant,
+		sessionRole: opts.SessionRole,
 		mode:        opts.Mode,
 		requireRule: opts.RequireRule,
 		log:         log,
 	}
+}
+
+// scopeCheck returns a context scoped to the caller's tenant and, when the
+// session role is known, carrying their session membership so instance-local
+// resources resolve via the BridgeStore. An unknown/invalid role is omitted
+// (the check then relies on persisted tuples only — fail closed for resources).
+func (i *Interceptor) scopeCheck(ctx context.Context, userID string) context.Context {
+	tenant := ""
+	if i.tenant != nil {
+		tenant = i.tenant(ctx)
+		ctx = authz.ContextWithTenant(ctx, tenant)
+	}
+	if i.sessionRole != nil && userID != "" && tenant != "" {
+		if role := authz.Role(i.sessionRole(ctx)); role.Valid() {
+			ctx = authz.ContextWithSessionMembership(ctx, authz.SessionMembership{
+				UserID: userID, Tenant: tenant, Role: role,
+			})
+		}
+	}
+	return ctx
 }
 
 // WrapUnary implements connect.Interceptor.
@@ -138,10 +165,7 @@ func (i *Interceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 			return next(ctx, req)
 		}
 
-		checkCtx := ctx
-		if i.tenant != nil {
-			checkCtx = authz.ContextWithTenant(ctx, i.tenant(ctx))
-		}
+		checkCtx := i.scopeCheck(ctx, userID)
 		allowed, err := i.engine.CheckPermission(checkCtx, userID, rule.Permission, obj)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("authorization check failed: %w", err))

@@ -335,6 +335,12 @@ func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, toke
 		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
 		ctx = database.WithTenantSchema(ctx, auth.tenantID)
 	}
+	if auth.role != "" {
+		// The role is cached with the session (sessionCacheExpiration), so a role
+		// change (demotion or org removal) takes effect in the authz bridge after
+		// at most one cache TTL. Explicit per-resource grants are unaffected.
+		ctx = contextkeys.WithUserRole(ctx, auth.role)
+	}
 	return contextkeys.WithTenantAuthenticated(ctx), true
 }
 
@@ -343,6 +349,7 @@ type sessionAuth struct {
 	valid     bool
 	userID    string
 	tenantID  string
+	role      string // caller's role in the active org (owner/admin/member/viewer)
 	expiresAt time.Time
 }
 
@@ -472,20 +479,23 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 		return sessionAuth{}
 	}
 
-	var tenantID string
+	var tenantID, role string
 	if err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT tc.instance_id::text
+		`SELECT tc.instance_id::text, COALESCE(om.role, '')
 		 FROM everstack.tenant_config tc
 		 JOIN everstack.organization_members om ON om.organization_id = tc.organization_id
 		 WHERE om.user_id = $1 AND tc.status = 'active'
 		 LIMIT 1`, userID,
-	).Scan(&tenantID); err != nil {
+	).Scan(&tenantID, &role); err != nil {
+		// Reset so a partial scan from the failed first query cannot leak a stale
+		// tenant/role into the fallback result.
+		tenantID, role = "", ""
 		if err := i.sessionDB.QueryRowContext(queryCtx,
-			`SELECT organization_id::text FROM everstack.organization_members
+			`SELECT organization_id::text, COALESCE(role, '') FROM everstack.organization_members
 			 WHERE user_id = $1
 			 ORDER BY joined_at ASC
 			 LIMIT 1`, userID,
-		).Scan(&tenantID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		).Scan(&tenantID, &role); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			logger.WithFields("error", err.Error(), "user_id", userID).Warn("apikey: org membership lookup failed")
 		}
 	}
@@ -494,6 +504,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 		valid:     true,
 		userID:    userID,
 		tenantID:  tenantID,
+		role:      role,
 		expiresAt: time.Now().Add(sessionCacheExpiration),
 	}
 	i.sessionCache.Store(token, auth)

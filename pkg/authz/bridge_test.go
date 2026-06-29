@@ -17,6 +17,8 @@ func TestBridgeResolvesInstanceResources(t *testing.T) {
 		ResourceParent("dataset", "ds1", tenant),
 		// An explicit per-resource share: vic is granted editor on ds1 directly.
 		ResourceGrant("dataset", "ds1", "vic", "editor"),
+		// cleo is the creator: a manager grant lets her delete her own resource.
+		ResourceGrant("dataset", "ds1", "cleo", "manager"),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +53,12 @@ func TestBridgeResolvesInstanceResources(t *testing.T) {
 	// Explicit per-resource grant beats the coarse role: vic is a session viewer
 	// but was granted editor on ds1 specifically.
 	check(callerCtx("vic", RoleViewer, tenant), "vic", "can_edit", true)
+
+	// Delete requires manager (admin-level), matching the coarse matrix:
+	check(callerCtx("mia", RoleMember, tenant), "mia", "can_delete", false) // member cannot delete
+	check(callerCtx("ada", RoleOwner, tenant), "ada", "can_delete", true)   // owner -> instance admin -> manager
+	check(callerCtx("vic", RoleViewer, tenant), "vic", "can_delete", false) // editor grant != delete
+	check(callerCtx("cleo", RoleViewer, tenant), "cleo", "can_delete", true) // creator's manager grant
 
 	// Tenant isolation: a member of a DIFFERENT tenant cannot even see ds1 (its
 	// parent tuple lives under "inst-T", and the store is tenant-scoped).

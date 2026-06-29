@@ -23,6 +23,7 @@ func TestBatchCheck(t *testing.T) {
 	h := New(eng,
 		func(ctx context.Context) string { return ctx.Value("uid").(string) },
 		func(context.Context) string { return "acme" },
+		nil, // org-scoped checks resolve via persisted tuples; no session role needed
 	)
 
 	body := `{"checks":[
@@ -63,5 +64,47 @@ func TestBatchCheck(t *testing.T) {
 	h.BatchCheck(rec3, req3)
 	if rec3.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", rec3.Code)
+	}
+}
+
+// TestBatchCheckResourceViaBridge exercises the per-resource path: a dataset has
+// only its parent tuple, and access resolves from the caller's session role via
+// the BridgeStore (member edits, viewer denied, owner deletes).
+func TestBatchCheckResourceViaBridge(t *testing.T) {
+	const tenant = "acme"
+	store := authz.NewMemStore()
+	eng := authz.NewEngine(authz.NewBridgeStore(store), authz.EverstackSchema().WithResourceTypes("dataset"))
+	if err := store.Write(authz.ContextWithTenant(context.Background(), tenant),
+		authz.ResourceParent("dataset", "d1", tenant),
+	); err != nil {
+		t.Fatal(err)
+	}
+	roles := map[string]authz.Role{"mike": authz.RoleMember, "val": authz.RoleViewer, "alice": authz.RoleOwner}
+	h := New(eng,
+		func(ctx context.Context) string { return ctx.Value("uid").(string) },
+		func(context.Context) string { return tenant },
+		func(ctx context.Context) string { return string(roles[ctx.Value("uid").(string)]) },
+	)
+	body := `{"checks":[
+		{"permission":"resource:edit","object":"dataset:d1"},
+		{"permission":"resource:delete","object":"dataset:d1"}
+	]}`
+	call := func(uid string) []string {
+		req := httptest.NewRequest(http.MethodPost, "/authz/batch-check", strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), "uid", uid))
+		rec := httptest.NewRecorder()
+		h.BatchCheck(rec, req)
+		var resp batchResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		return resp.Granted
+	}
+	if g := call("mike"); len(g) != 1 || g[0] != "resource:edit@dataset:d1" {
+		t.Fatalf("member should get edit only, got %v", g)
+	}
+	if g := call("val"); len(g) != 0 {
+		t.Fatalf("viewer should get nothing, got %v", g)
+	}
+	if g := call("alice"); len(g) != 2 {
+		t.Fatalf("owner should get edit+delete, got %v", g)
 	}
 }

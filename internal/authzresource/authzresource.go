@@ -33,11 +33,15 @@ func current() authz.TupleStore {
 	return store
 }
 
-// OnResourceCreated records the parent link tying a newly-created resource to
-// its instance (the tenant), so the engine resolves inherited access from the
-// caller's session role (see the BridgeStore). Best-effort: failures are logged,
-// never returned, so authorization bookkeeping cannot block resource creation.
-func OnResourceCreated(ctx context.Context, resourceType, resourceID string) {
+// OnResourceCreated records the tuples for a newly-created resource:
+//   - parent link tying it to its instance (the tenant), so the engine resolves
+//     inherited access from the caller's session role (see the BridgeStore);
+//   - a manager grant for the creator, so they retain full control (including
+//     delete) of their own resource even as a plain member.
+//
+// Best-effort: failures are logged, never returned, so authorization bookkeeping
+// cannot block resource creation. creatorUserID may be empty (no manager grant).
+func OnResourceCreated(ctx context.Context, resourceType, resourceID, creatorUserID string) {
 	s := current()
 	if s == nil || resourceType == "" || resourceID == "" {
 		return
@@ -46,15 +50,19 @@ func OnResourceCreated(ctx context.Context, resourceType, resourceID string) {
 	if tenant == "" {
 		return
 	}
+	tuples := []authz.Tuple{authz.ResourceParent(resourceType, resourceID, tenant)}
+	if creatorUserID != "" {
+		tuples = append(tuples, authz.ResourceGrant(resourceType, resourceID, creatorUserID, "manager"))
+	}
 	wctx := authz.ContextWithTenant(ctx, tenant)
-	if err := s.Write(wctx, authz.ResourceParent(resourceType, resourceID, tenant)); err != nil {
-		logger.Warnf("authz: failed to record resource parent for %s:%s: %v", resourceType, resourceID, err)
+	if err := s.Write(wctx, tuples...); err != nil {
+		logger.Warnf("authz: failed to record resource tuples for %s:%s: %v", resourceType, resourceID, err)
 	}
 }
 
-// OnResourceDeleted removes a resource's parent link when it is deleted, so a
-// reused id (UUIDs are not reused, but be tidy) cannot inherit stale access.
-// Best-effort, same as OnResourceCreated.
+// OnResourceDeleted removes ALL of a deleted resource's tuples — the parent link
+// and every grant (creator manager grant, shares) — so nothing is left orphaned
+// for a reused id to inherit. Best-effort, same as OnResourceCreated.
 func OnResourceDeleted(ctx context.Context, resourceType, resourceID string) {
 	s := current()
 	if s == nil || resourceType == "" || resourceID == "" {
@@ -65,7 +73,7 @@ func OnResourceDeleted(ctx context.Context, resourceType, resourceID string) {
 		return
 	}
 	wctx := authz.ContextWithTenant(ctx, tenant)
-	if err := s.Delete(wctx, authz.ResourceParent(resourceType, resourceID, tenant)); err != nil {
-		logger.Warnf("authz: failed to remove resource parent for %s:%s: %v", resourceType, resourceID, err)
+	if err := s.DeleteObject(wctx, authz.Resource(resourceType, resourceID)); err != nil {
+		logger.Warnf("authz: failed to remove resource tuples for %s:%s: %v", resourceType, resourceID, err)
 	}
 }

@@ -89,9 +89,10 @@ func (s *DatasetServer) CreateDataset(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
-	// Record the resource -> instance parent link so the ReBAC engine can resolve
-	// inherited per-resource access. No-op unless authz is enabled.
-	authzresource.OnResourceCreated(ctx, "dataset", cmd.ID)
+	// Record the resource -> instance parent link (+ a manager grant for the
+	// creator) so the ReBAC engine can resolve inherited per-resource access.
+	// No-op unless authz is enabled.
+	authzresource.OnResourceCreated(ctx, "dataset", cmd.ID, userID)
 
 	resp := &datasetspb.CreateDatasetResponse{
 		Dataset: &datasetspb.Dataset{

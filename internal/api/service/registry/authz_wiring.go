@@ -162,6 +162,7 @@ func BuildAuthzInterceptor(db *sqlx.DB) connect.Interceptor {
 			return contextkeys.CloudUserIDFromContext(ctx)
 		},
 		Tenant:      func(ctx context.Context) string { return contextkeys.GetTenantID(ctx) },
+		SessionRole: func(ctx context.Context) string { return contextkeys.GetUserRole(ctx) },
 		Mode:        mode,
 		RequireRule: false, // unmapped procedures pass through during rollout
 		Log:         authzLogger{},
