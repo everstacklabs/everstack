@@ -22,6 +22,7 @@ function ProviderImg({ name }: { name: string }) {
 
 export function OpenAIIcon() { return <ProviderImg name="openai" />; }
 export function AnthropicIcon() { return <ProviderImg name="anthropic" />; }
+export function ClaudeIcon() { return <ProviderImg name="claude" />; }
 export function GeminiIcon() { return <ProviderImg name="gemini" />; }
 export function AzureIcon() { return <ProviderImg name="azure" />; }
 export function AwsIcon() { return <ProviderImg name="aws" />; }
