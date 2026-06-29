@@ -2233,6 +2233,67 @@ function SpanDetailView({ span }: { span: Span }) {
     })
   }
 
+  // Span actions (compare / add-to-dataset / re-run), rendered inline on the
+  // right of the tab row.
+  const isGen =
+    getAttr(span, 'observation.type') === 'GENERATION' ||
+    span.spanName?.startsWith('provider.')
+  const actionModel =
+    getAttr(span, 'llm.model') || getAttr(span, 'gen_ai.response.model')
+  const actionInput =
+    getAttr(span, 'llm.request.messages') || getAttr(span, 'trace.input') || ''
+  const actionOutput =
+    getAttr(span, 'trace.output') || getAttr(span, 'llm.response.choices') || ''
+  const actionBtnClass =
+    'inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors'
+  const spanActions = (
+    <div className="flex items-center gap-1.5">
+      <Link
+        to="/observability/traces/compare"
+        search={{ a: span.traceId }}
+        className={actionBtnClass}
+      >
+        <GitCompare className="h-3 w-3" />
+        Compare trace
+      </Link>
+      {isGen && actionInput && (
+        <button
+          type="button"
+          onClick={() =>
+            setDatasetPayload({
+              input: attrToJsonObject(actionInput, 'messages'),
+              expectedOutput: actionOutput
+                ? attrToJsonObject(actionOutput, 'output')
+                : undefined,
+              metadata: actionModel ? { model: actionModel } : undefined,
+              sourceTraceId: span.traceId,
+              sourceObservationId: span.spanId,
+            })
+          }
+          className={actionBtnClass}
+        >
+          <Database className="h-3 w-3" />
+          Add to dataset
+        </button>
+      )}
+      {isGen && (
+        <Link
+          to="/evaluations/playground"
+          search={{
+            model: actionModel,
+            user: actionInput,
+            fromTrace: span.traceId,
+            fromSpan: span.spanId,
+          }}
+          className={actionBtnClass}
+        >
+          <Play className="h-3 w-3" />
+          Re-run in playground
+        </Link>
+      )}
+    </div>
+  )
+
   return (
     <div className="w-full overflow-hidden flex flex-col h-full">
       {/* Header */}
@@ -2361,76 +2422,6 @@ function SpanDetailView({ span }: { span: Span }) {
         <ErrorDeepDivePanel span={span} />
       </div>
 
-      {/* Span actions: re-run, add to dataset, compare */}
-      {(() => {
-        const isGen =
-          getAttr(span, 'observation.type') === 'GENERATION' ||
-          span.spanName?.startsWith('provider.')
-        const model =
-          getAttr(span, 'llm.model') || getAttr(span, 'gen_ai.response.model')
-        // Prefer the structured request messages so the playground can
-        // rebuild the full conversation; fall back to the flat input.
-        const userPrompt =
-          getAttr(span, 'llm.request.messages') ||
-          getAttr(span, 'trace.input') ||
-          ''
-        const rawInput =
-          getAttr(span, 'llm.request.messages') ||
-          getAttr(span, 'trace.input') ||
-          ''
-        const rawOutput =
-          getAttr(span, 'trace.output') ||
-          getAttr(span, 'llm.response.choices') ||
-          ''
-        return (
-          <div className="shrink-0 px-3 pt-2 flex items-center justify-end ">
-            <Link
-              to="/observability/traces/compare"
-              search={{ a: span.traceId }}
-              className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
-            >
-              <GitCompare className="h-3 w-3" />
-              Compare trace
-            </Link>
-            {isGen && rawInput && (
-              <button
-                type="button"
-                onClick={() =>
-                  setDatasetPayload({
-                    input: attrToJsonObject(rawInput, 'messages'),
-                    expectedOutput: rawOutput
-                      ? attrToJsonObject(rawOutput, 'output')
-                      : undefined,
-                    metadata: model ? { model } : undefined,
-                    sourceTraceId: span.traceId,
-                    sourceObservationId: span.spanId,
-                  })
-                }
-                className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
-              >
-                <Database className="h-3 w-3" />
-                Add to dataset
-              </button>
-            )}
-            {isGen && (
-              <Link
-                to="/evaluations/playground"
-                search={{
-                  model,
-                  user: userPrompt,
-                  fromTrace: span.traceId,
-                  fromSpan: span.spanId,
-                }}
-                className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-brand-secondary-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
-              >
-                <Play className="h-3 w-3" />
-                Re-run in playground
-              </Link>
-            )}
-          </div>
-        )
-      })()}
-
       <AddToDatasetDialog
         open={datasetPayload !== null}
         onOpenChange={(open) => !open && setDatasetPayload(null)}
@@ -2457,7 +2448,7 @@ function SpanDetailView({ span }: { span: Span }) {
         defaultValue="attributes"
         className="flex-1 flex flex-col overflow-hidden"
       >
-        <div className="flex items-center px-4 border-b border-brand-main-500 py-2">
+        <div className="flex items-center justify-between gap-3 px-4 border-b border-brand-main-500 py-2">
           <TabsList className={TAB_LIST_CLASS}>
             {(
               [
@@ -2473,6 +2464,7 @@ function SpanDetailView({ span }: { span: Span }) {
               </TabsTrigger>
             ))}
           </TabsList>
+          {spanActions}
         </div>
 
         <div className="flex-1 overflow-hidden">
