@@ -14,10 +14,7 @@ import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 import { TraceSheet } from './trace-sheet'
 import { useQuery } from '@tanstack/react-query'
 import { getTrace, listCustomColumns } from '@/server/traces'
-import { CustomColumnManager, CUSTOM_COLUMNS_QUERY_KEY } from './custom-column-manager'
-import { SemanticMappingsManager } from './semantic-mappings-manager'
-import { ClassificationRulesManager } from './classification-rules-manager'
-import { TraceListSettings } from './trace-list-settings'
+import { CUSTOM_COLUMNS_QUERY_KEY } from './custom-column-manager'
 import {
     formatDuration,
     formatCost,
@@ -664,12 +661,6 @@ export const TracesTable = ({
 
     return (
         <div className='flex-1 min-h-0 flex flex-col overflow-auto scrollbar-macos'>
-            <div className='flex items-center justify-end gap-2 px-2 py-1.5 border-b border-brand-main-700/60'>
-                <ClassificationRulesManager />
-                <SemanticMappingsManager />
-                <CustomColumnManager columns={customColumnDefs} />
-                <TraceListSettings />
-            </div>
             <ResponsiveTable
                 columns={columns}
                 data={pageTraces}

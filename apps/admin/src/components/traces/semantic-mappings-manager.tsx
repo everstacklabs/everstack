@@ -10,7 +10,20 @@ import {
 } from '@/server/traces'
 import type { SemanticMapping } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 
-const { Dialog, DialogContent, DialogTitle, DialogDescription, Button, Input, Label } = ui
+const {
+    Dialog,
+    DialogContent,
+    DialogTitle,
+    DialogDescription,
+    Button,
+    Input,
+    Label,
+    Select,
+    SelectTrigger,
+    SelectValue,
+    SelectContent,
+    SelectItem,
+} = ui
 
 export const SEMANTIC_MAPPINGS_QUERY_KEY = ['trace-semantic-mappings'] as const
 
@@ -140,17 +153,18 @@ export function SemanticMappingsManager() {
                         <div className="grid grid-cols-2 gap-3">
                             <div className="flex flex-col gap-1">
                                 <Label className="text-xs">Field</Label>
-                                <select
-                                    value={field}
-                                    onChange={(e) => setField(e.target.value)}
-                                    className="h-8 rounded-md border border-brand-main-600 bg-brand-main-800 px-2 text-xs text-white/90"
-                                >
-                                    {FIELDS.map((f) => (
-                                        <option key={f.value} value={f.value}>
-                                            {f.label}
-                                        </option>
-                                    ))}
-                                </select>
+                                <Select value={field} onValueChange={setField}>
+                                    <SelectTrigger className="h-8 text-xs bg-brand-main-900/60 border-brand-main-600 text-zinc-200">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                                        {FIELDS.map((f) => (
+                                            <SelectItem key={f.value} value={f.value} className="text-xs">
+                                                {f.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
                             <div className="flex flex-col gap-1">
                                 <Label className="text-xs">Attribute key</Label>
