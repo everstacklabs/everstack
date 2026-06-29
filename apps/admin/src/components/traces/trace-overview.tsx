@@ -1388,10 +1388,10 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
           defaultValue="io"
           className="flex-1 flex flex-col overflow-hidden"
         >
-          <div className="flex items-center justify-between px-3 border-b border-brand-main-500">
+          <div className="flex items-center justify-between px-3 border-b border-brand-main-500 py-2">
             <TabsList
               className={cn(
-                'h-auto gap-5 rounded-none bg-transparent p-0',
+                TAB_LIST_CLASS,
                 ioViewMode === 'json' && 'opacity-40 pointer-events-none',
               )}
             >
@@ -1404,18 +1404,9 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
                   { value: 'scores', label: 'Scores', Icon: Target },
                 ] as const
               ).map(({ value, label, Icon }) => (
-                <TabsTrigger
-                  key={value}
-                  value={value}
-                  className={cn(
-                    'rounded-none border-b-2 border-transparent bg-transparent px-0 pb-2.5 pt-2.5 text-[13px] font-medium text-white/45 transition-colors',
-                    'hover:text-white/75 data-[state=active]:border-brand-secondary-400 data-[state=active]:text-white data-[state=active]:shadow-none',
-                  )}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <Icon className="size-3.5 opacity-80" />
-                    {label}
-                  </span>
+                <TabsTrigger key={value} value={value} className={TAB_TRIGGER_CLASS}>
+                  <Icon className="size-3.5" />
+                  {label}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -2100,6 +2091,14 @@ function GuardrailSummaryPanel({
   )
 }
 
+// The canonical brand tab design, matching the agents sheet so tabs look the
+// same across the app: a bordered segmented TabsList with brand-secondary pill
+// triggers. Use these on every Tabs in this view.
+const TAB_LIST_CLASS =
+  'w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1'
+const TAB_TRIGGER_CLASS =
+  'relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors hover:text-white data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30'
+
 // eventTone maps a span-event name to a semantic tint + icon. Color is a signal
 // (error/warn/start/end), not decoration — everything else is neutral.
 function eventTone(name: string): {
@@ -2224,10 +2223,6 @@ function SpanDetailView({ span }: { span: Span }) {
     })) || []
 
   const guardrails = summarizeGuardrails(events as RawSpanEvent[])
-
-  // Tab counts so each tab advertises how much it holds.
-  const attributeCount = Object.keys(span.spanAttributes ?? {}).length
-  const resourceCount = Object.keys(span.resourceAttributes ?? {}).length
 
   const handleBackToSummary = () => {
     navigate({
@@ -2462,33 +2457,19 @@ function SpanDetailView({ span }: { span: Span }) {
         defaultValue="attributes"
         className="flex-1 flex flex-col overflow-hidden"
       >
-        <div className="flex items-center px-4 border-b border-brand-main-500">
-          <TabsList className="h-auto gap-5 rounded-none bg-transparent p-0">
+        <div className="flex items-center px-4 border-b border-brand-main-500 py-2">
+          <TabsList className={TAB_LIST_CLASS}>
             {(
               [
-                { value: 'attributes', label: 'Attributes', Icon: Tag, count: attributeCount },
-                { value: 'events', label: 'Events', Icon: Activity, count: events.length },
-                { value: 'metrics', label: 'Metrics', Icon: Gauge, count: undefined },
-                { value: 'resources', label: 'Resources', Icon: Server, count: resourceCount },
+                { value: 'attributes', label: 'Attributes', Icon: Tag },
+                { value: 'events', label: 'Events', Icon: Activity },
+                { value: 'metrics', label: 'Metrics', Icon: Gauge },
+                { value: 'resources', label: 'Resources', Icon: Server },
               ] as const
-            ).map(({ value, label, Icon, count }) => (
-              <TabsTrigger
-                key={value}
-                value={value}
-                className={cn(
-                  'group relative rounded-none border-b-2 border-transparent bg-transparent px-0 pb-2.5 pt-2 text-[13px] font-medium text-white/45 transition-colors',
-                  'hover:text-white/75 data-[state=active]:border-brand-secondary-400 data-[state=active]:text-white data-[state=active]:shadow-none',
-                )}
-              >
-                <span className="flex items-center gap-1.5">
-                  <Icon className="size-3.5 opacity-80" />
-                  {label}
-                  {count !== undefined && count > 0 && (
-                    <span className="rounded bg-brand-main-600/40 px-1 font-mono text-[10px] text-white/35 tabular-nums group-data-[state=active]:bg-brand-secondary-500/15 group-data-[state=active]:text-brand-secondary-200/80">
-                      {count}
-                    </span>
-                  )}
-                </span>
+            ).map(({ value, label, Icon }) => (
+              <TabsTrigger key={value} value={value} className={TAB_TRIGGER_CLASS}>
+                <Icon className="size-3.5" />
+                {label}
               </TabsTrigger>
             ))}
           </TabsList>
