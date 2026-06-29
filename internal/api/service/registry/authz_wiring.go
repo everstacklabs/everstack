@@ -20,7 +20,7 @@ import (
 // authorization model in addition to org/workspace/instance. Extend as more
 // resource types get per-resource grants.
 func authzResourceTypes() []string {
-	return []string{"dataset", "agent", "prompt", "alert", "trace_view"}
+	return authz.DefaultResourceTypes()
 }
 
 // orgObj builds an organization object resolver from a request's

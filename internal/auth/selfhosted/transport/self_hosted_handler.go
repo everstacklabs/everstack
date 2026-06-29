@@ -9,7 +9,9 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/pkg/authz/authzhttp"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
@@ -23,10 +25,11 @@ type SelfHostedAuthHandler struct {
 	*AuthHandler
 	selfHostedSvc *service.SelfHostedAuthService
 	cfg           *domain.InternalConfig
-	seatLimit     int // From license, 0 = unlimited
+	seatLimit     int                // From license, 0 = unlimited
+	batchCheck    *authzhttp.Handler // frontend PDP; nil when authz is disabled
 }
 
-func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int) *SelfHostedAuthHandler {
+func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int, batchCheck *authzhttp.Handler) *SelfHostedAuthHandler {
 }
 
 // GetSession returns the current user session if authenticated (overrides base handler for self-hosted)
@@ -47,11 +50,28 @@ func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHoste
 // empty session.user and useOrganizationId returns "" → sandbox queries are
 // disabled → the overview tile reads "Sandbox runtime is not available".
 func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Request[authv1.GetSessionRequest]) (*connect.Response[authv1.GetSessionResponse], error) {
+	user := h.resolveSessionUser(ctx, req.Header())
+	if user == nil {
+		return connect.NewResponse(&authv1.GetSessionResponse{
+			Authenticated: false,
+		}), nil
+	}
+	protoUser := userToProto(&user.User, user.Organizations)
+	return connect.NewResponse(&authv1.GetSessionResponse{
+		Authenticated: true,
+		User:          protoUser,
+	}), nil
+}
+
+// resolveSessionUser resolves the authenticated user + organizations from the
+// session cookie or the cloud-relay context, following the same order GetSession
+// documents above. Returns nil when the request is unauthenticated. Shared by
+// GetSession and the authz BatchCheck route so both agree on identity.
+func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header http.Header) *domain.UserWithOrganizations {
 	// 1. Local cookie path
-	token := h.getSessionToken(req.Header())
+	token := h.getSessionToken(header)
 
 	var user *domain.UserWithOrganizations
-
 	if token != "" {
 		var err error
 		user, err = h.selfHostedSvc.GetSessionUser(ctx, token)
@@ -96,9 +116,7 @@ func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Req
 	}
 
 	if user == nil {
-		return connect.NewResponse(&authv1.GetSessionResponse{
-			Authenticated: false,
-		}), nil
+		return nil
 	}
 
 	// 4. Final safety net for users whose local row exists but predates the
@@ -115,12 +133,53 @@ func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Req
 		}
 	}
 
-	protoUser := userToProto(&user.User, user.Organizations)
+	return user
+}
 
-	return connect.NewResponse(&authv1.GetSessionResponse{
-		Authenticated: true,
-		User:          protoUser,
-	}), nil
+// handleAuthzBatchCheck answers the frontend PDP's batch permission query. It
+// resolves the session (user + active-org role), installs the verified
+// identity/tenant/role into context, and delegates to the authz engine. Returns
+// 404 when authz is disabled (no handler wired). Mounted under the tenant
+// middleware, so the request tenant is already in context on managed instances.
+func (h *SelfHostedAuthHandler) handleAuthzBatchCheck(w http.ResponseWriter, r *http.Request) {
+	if h.batchCheck == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	user := h.resolveSessionUser(ctx, r.Header)
+	if user == nil {
+		http.Error(w, "unauthenticated", http.StatusUnauthorized)
+		return
+	}
+	// Tenant: prefer the request tenant set by the tenant middleware (the
+	// instance id on managed instances — the same tenant the resource recorder
+	// writes tuples under); fall back to the user's active org for pure
+	// self-hosted. Role comes from the active org (Organizations[0]); on a
+	// managed instance the user acts within that instance's single org, so the
+	// tenant and the role's org agree.
+	//
+	// NOTE (enforce prerequisite): the role's accuracy depends on the local org
+	// membership being correct. The cloud-relay synthesis path (resolveSessionUser
+	// step 3, local-DB miss) defaults to "member", which can under- or over-grant
+	// a cloud owner/viewer until the local membership is populated. Acceptable in
+	// shadow mode; membership must be accurate before EVS_AUTHZ_ENFORCE.
+	tenant := contextkeys.GetTenantID(ctx)
+	role := ""
+	if len(user.Organizations) > 0 {
+		if tenant == "" {
+			tenant = user.Organizations[0].ID.String()
+		}
+		role = user.Organizations[0].Role
+	}
+	ctx = contextkeys.WithUserID(ctx, user.User.ID.String())
+	if tenant != "" {
+		ctx = contextkeys.WithTenantID(ctx, tenant)
+	}
+	if role != "" {
+		ctx = contextkeys.WithUserRole(ctx, role)
+	}
+	h.batchCheck.BatchCheck(w, r.WithContext(ctx))
 }
 
 // GetAuthMode returns the authentication mode (cloud vs self-hosted)
@@ -501,7 +560,7 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 
 // NewSelfHostedConnectHandler creates an http.Handler for the self-hosted auth service
 func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int) (string, http.Handler) {
-	h := NewSelfHostedAuthHandler(cfg, svc, seatLimit)
+	h := NewSelfHostedAuthHandler(cfg, svc, seatLimit, nil)
 }
 
 // RegisterHTTPRoutes registers the HTTP endpoints for login/register on the given router
@@ -518,6 +577,14 @@ func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 	// OIDC relying-party routes (standard authorization_code + PKCE against the
 	// cloud OpenID Provider). Flag-gated; dual-run with the launch-code flow.
 	h.registerOIDCRelyingParty(router)
+
+	// Frontend PDP: batch permission checks for per-resource UI gating. Mounted
+	// only when authz is enabled (h.batchCheck wired); resolves the session and
+	// delegates to the ReBAC engine.
+	if h.batchCheck != nil {
+		router.HandleFunc("/api/authz/batch-check", h.handleAuthzBatchCheck).Methods("POST")
+		logger.Info("authz: BatchCheck endpoint mounted (/api/authz/batch-check)")
+	}
 
 }
 

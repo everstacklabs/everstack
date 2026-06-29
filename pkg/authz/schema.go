@@ -156,6 +156,13 @@ func resourceTypeDef(name string) TypeDef {
 	}}
 }
 
+// DefaultResourceTypes are the concrete resource type names registered in the
+// authorization model. The enforcement engine (PEP) and the BatchCheck endpoint
+// must register the SAME set so a procedure's check and a frontend gate agree.
+func DefaultResourceTypes() []string {
+	return []string{"dataset", "agent", "prompt", "alert", "trace_view"}
+}
+
 // WithResourceTypes returns a copy of the schema with concrete resource type
 // names registered (each sharing the generic resource shape). Call once at
 // startup with the real type names.

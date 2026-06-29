@@ -2,6 +2,7 @@ package selfhosted
 
 import (
 	"net/http"
+	"os"
 	"time"
 
 	"connectrpc.com/connect"
@@ -9,7 +10,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/transport"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/pkg/authz"
+	"github.com/everstacklabs/everstack/pkg/authz/authzhttp"
 	authpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	orgpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1"
@@ -93,7 +97,20 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 		internalCfg, userRepo, sessionRepo, credentialsRepo, invitationRepo, magicLinkRepo, orgRepo, authConfigRepo,
 	)
 
-	selfHostedHandler := transport.NewSelfHostedAuthHandler(internalCfg, selfHostedSvc, seatLimit)
+	// Build the frontend PDP BatchCheck handler against the SAME relation_tuples
+	// the PEP and resource recorder use (both keyed off this primary DB), gated
+	// by EVS_AUTHZ_ENABLED. Reads through a BridgeStore so session role resolves
+	// instance resources.
+	var batchCheck *authzhttp.Handler
+	if v := os.Getenv("EVS_AUTHZ_ENABLED"); v == "true" || v == "1" {
+		store := authz.NewPostgresStore(db, "relation_tuples")
+		engine := authz.NewEngine(authz.NewBridgeStore(store),
+			authz.EverstackSchema().WithResourceTypes(authz.DefaultResourceTypes()...))
+		batchCheck = authzhttp.New(engine,
+			contextkeys.GetUserID, contextkeys.GetTenantID, contextkeys.GetUserRole)
+	}
+
+	selfHostedHandler := transport.NewSelfHostedAuthHandler(internalCfg, selfHostedSvc, seatLimit, batchCheck)
 
 	// Create organization service
 	orgSvc := service.NewOrganizationService(orgRepo, authConfigRepo)
