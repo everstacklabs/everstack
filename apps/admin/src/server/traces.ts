@@ -14,11 +14,13 @@ import type {
   ListTracesRequest,
   Score,
   RichTrace,
+  TraceLogRecord,
 } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import {
   GetTraceByIDRequestSchema,
   GetTraceRequestSchema,
   GetTraceTreeRequestSchema,
+  GetTraceLogsRequestSchema,
   GetTraceScoresRequestSchema,
   CreateScoreRequestSchema,
   DeleteScoreRequestSchema,
@@ -101,6 +103,21 @@ export async function getTraceTree(
     signal: opts?.signal,
   })
   return response.root || null
+}
+
+export async function getTraceLogs(
+  traceId: string,
+  sessionId?: string,
+  opts?: { signal?: AbortSignal },
+): Promise<TraceLogRecord[]> {
+  const req = create(GetTraceLogsRequestSchema, {
+    traceId,
+    sessionId: sessionId ?? '',
+  })
+  const response = await tracesClient.getTraceLogs(req, {
+    signal: opts?.signal,
+  })
+  return response.records
 }
 
 export async function getTraceScores(

@@ -1,12 +1,13 @@
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { getAttr, getMetric } from './traces-common'
+import { getAttr } from './traces-common'
 import { getProviderName } from './extract-provider-name'
+import { getSpanCostUSD, getSpanTokens, isGenerationSpan } from './span-metrics'
 
+// A trace's token/cost-bearing spans are its LLM generations, whatever SDK
+// produced them (gateway provider.* spans, OTel GenAI, or coding agents like
+// Claude Code whose model calls are `claude_code.llm_request`).
 function isProviderSpan(span: Span): boolean {
-  return (
-    span.spanName.startsWith('provider.') ||
-    getAttr(span, 'observation.type') === 'GENERATION'
-  )
+  return isGenerationSpan(span)
 }
 
 function isAgentTurnSpan(span: Span): boolean {
@@ -59,11 +60,7 @@ export function findPrimaryProviderSpan(spans: Span[]): Span | undefined {
   // Find the deepest provider span (one with no provider children)
   const deepestProviderSpan = providerSpans.find((span) => {
     const children = spans.filter((s) => s.parentSpanId === span.spanId)
-    const hasProviderChildren = children.some(
-      (child) =>
-        child.spanName.startsWith('provider.') ||
-        getAttr(child, 'observation.type') === 'GENERATION',
-    )
+    const hasProviderChildren = children.some(isProviderSpan)
     return !hasProviderChildren
   })
 
@@ -92,18 +89,14 @@ export function aggregateTraceMetrics(spans: Span[]): TraceSummaryMetrics {
   }
 
   for (const span of tokenSpans) {
-    // Aggregate canonical provider token/cost metrics only.
-    const spanInputTokens = getMetric(span, 'llm.tokens.input')
-    const spanOutputTokens = getMetric(span, 'llm.tokens.output')
-    const spanTotalTokens = getMetric(span, 'llm.tokens.total')
-
-    inputTokens += spanInputTokens
-    outputTokens += spanOutputTokens
-    totalTokens +=
-      spanTotalTokens > 0 ? spanTotalTokens : spanInputTokens + spanOutputTokens
-
-    // Aggregate cost
-    totalCost += getMetric(span, 'llm.cost.total')
+    // Coalesce token/cost across vocabularies (gateway, OTel GenAI, coding
+    // agents). getSpanTokens.total already folds in cache tokens and falls back
+    // to input+output when no explicit total key exists.
+    const t = getSpanTokens(span)
+    inputTokens += t.input
+    outputTokens += t.output
+    totalTokens += t.total
+    totalCost += getSpanCostUSD(span)
   }
 
   for (const span of spans) {
@@ -159,6 +152,9 @@ export function extractTraceSummary(spans: Span[]): TraceSummary | null {
     getAttr(primarySpan, 'llm.response.model') ||
     getAttr(primarySpan, 'llm.request.model') ||
     getAttr(primarySpan, 'model.resolved') ||
+    getAttr(primarySpan, 'gen_ai.request.model') ||
+    getAttr(primarySpan, 'gen_ai.response.model') ||
+    getAttr(primarySpan, 'model') || // coding-agent (Claude Code) bare key
     'unknown'
 
   // Extract status

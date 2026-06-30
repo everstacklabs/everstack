@@ -4,7 +4,15 @@ import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import type { MetricPoint } from './format'
 
-const { Card, CardContent, EChart, brandTooltip, timeAxis, valueAxis, baseGrid } = ui
+const {
+  Card,
+  CardContent,
+  EChart,
+  brandTooltip,
+  timeAxis,
+  valueAxis,
+  baseGrid,
+} = ui
 
 // Shared multi-series palette, defined once (brand primary + distinct hues).
 const PALETTE = [
@@ -51,7 +59,14 @@ export function MetricMultiChart({
   const colorOf = (s: NamedSeries, i: number) =>
     s.color ?? PALETTE[i % PALETTE.length]
 
-  const isEmpty = series.every((s) => s.data.length === 0)
+  const visibleSeries = useMemo(
+    () =>
+      series
+        .map((s, index) => ({ s, index }))
+        .filter(({ s }) => !hidden.has(s.name)),
+    [series, hidden],
+  )
+  const isEmpty = visibleSeries.every(({ s }) => s.data.length === 0)
 
   const toggle = (name: string) =>
     setHidden((prev) => {
@@ -63,35 +78,31 @@ export function MetricMultiChart({
   const option = useMemo(() => {
     return {
       grid: baseGrid({ left: 0, right: 8, top: 8, bottom: 0 }),
-      // Hidden legend drives series visibility from the custom buttons below.
-      legend: {
-        show: false,
-        data: series.map((s) => s.name),
-        selected: Object.fromEntries(
-          series.map((s) => [s.name, !hidden.has(s.name)]),
-        ),
-      },
       tooltip: brandTooltip({
         headerFormatter: (v) => dayjs(Number(v)).format('MMM D, YYYY HH:mm'),
         valueFormatter: (val) => tooltipFormatter(val),
       }),
       xAxis: timeAxis((v) => dayjs(v).format(timeFmt)),
       yAxis: valueAxis(yFormatter, { min: 0 }),
-      series: series.map((s, i) => ({
+      series: visibleSeries.map(({ s, index }) => ({
         name: s.name,
         type: 'line',
         symbol: 'none',
         connectNulls: true,
-        data: s.data.map((p) => [p.timestamp, p.value]),
+        data: s.data
+          .filter(
+            (p) => Number.isFinite(p.timestamp) && Number.isFinite(p.value),
+          )
+          .map((p) => [p.timestamp, p.value]),
         lineStyle: {
           width: 1.75,
-          color: colorOf(s, i),
+          color: colorOf(s, index),
           type: s.dashed ? 'dashed' : 'solid',
         },
-        itemStyle: { color: colorOf(s, i) },
+        itemStyle: { color: colorOf(s, index) },
       })),
     }
-  }, [series, hidden, timeFmt, yFormatter, tooltipFormatter])
+  }, [visibleSeries, timeFmt, yFormatter, tooltipFormatter])
 
   return (
     <Card className="border-brand-main-700 bg-brand-main-950/80 rounded">

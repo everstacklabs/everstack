@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { FeatureKey } from '@/config/features'
@@ -24,6 +24,7 @@ import {
   MetricMultiChart,
   type NamedSeries,
 } from '@/components/observability/metrics/metric-multi-chart'
+import type { MetricPoint } from '@/components/observability/metrics/format'
 import { ui } from '@everstack/ui'
 import {
   Activity,
@@ -40,7 +41,7 @@ import {
 } from 'lucide-react'
 
 type ProtoTimestamp = {
-  seconds?: bigint | number
+  seconds?: bigint | number | string
   nanos?: number
   toDate?: () => Date
 }
@@ -82,17 +83,68 @@ function defaultVisibleGraphs(): Record<BoardGraphKey, boolean> {
   )
 }
 
-function tsToISO(ts: ProtoTimestamp | undefined): string {
-  if (!ts) return ''
-  if (typeof ts.toDate === 'function') return ts.toDate().toISOString()
+type ProtoBucket = {
+  timestamp?: ProtoTimestamp
+  value?: number | string | bigint | null
+  label?: string
+}
+
+type ProtoSeries = {
+  metricName?: string
+  buckets?: ProtoBucket[]
+}
+
+function timestampToMillis(ts: ProtoTimestamp | undefined): number | null {
+  if (!ts) return null
+  if (typeof ts.toDate === 'function') {
+    const ms = ts.toDate().getTime()
+    return Number.isFinite(ms) ? ms : null
+  }
+  if (ts.seconds === undefined && ts.nanos === undefined) return null
   const seconds =
     typeof ts.seconds === 'bigint'
       ? Number(ts.seconds)
       : Number(ts.seconds ?? 0)
-  return new Date(seconds * 1000).toISOString()
+  const nanos = Number(ts.nanos ?? 0)
+  const ms = seconds * 1000 + Math.floor(nanos / 1_000_000)
+  return Number.isFinite(ms) ? ms : null
+}
+
+function bucketValue(value: ProtoBucket['value']): number {
+  const n = Number(value ?? 0)
+  return Number.isFinite(n) ? n : 0
+}
+
+function bucketsToPoints(buckets: ProtoBucket[] | undefined): MetricPoint[] {
+  return (buckets ?? [])
+    .map((bucket) => {
+      const timestamp = timestampToMillis(bucket.timestamp)
+      if (timestamp === null) return null
+      return { timestamp, value: bucketValue(bucket.value) }
+    })
+    .filter((point): point is MetricPoint => point !== null)
+    .sort((a, b) => a.timestamp - b.timestamp)
+}
+
+function getWindowMinutes(filters: MetricsFilterOptions): number {
+  const start = filters.startTime ? new Date(filters.startTime).getTime() : NaN
+  const end = filters.endTime ? new Date(filters.endTime).getTime() : NaN
+  return Math.max((end - start) / 60_000, 1)
+}
+
+function getTimeFormat(filters: MetricsFilterOptions): string {
+  if (filters.interval === 'day') return 'MMM D'
+  const start = filters.startTime ? new Date(filters.startTime).getTime() : NaN
+  const end = filters.endTime ? new Date(filters.endTime).getTime() : NaN
+  if (Number.isFinite(start) && Number.isFinite(end)) {
+    const windowMs = end - start
+    return windowMs <= 24 * 60 * 60 * 1000 ? 'HH:mm' : 'MMM D HH:mm'
+  }
+  return 'MMM D HH:mm'
 }
 
 function formatNumber(n: number): string {
+  if (!Number.isFinite(n)) return '0'
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
   return n.toFixed(0)
@@ -100,25 +152,25 @@ function formatNumber(n: number): string {
 
 // Convert proto time-series (metricName + buckets) into the normalized series
 // shape consumed by MetricMultiChart.
-function protoToNamedSeries(
-  series:
-    | Array<{
-        metricName?: string
-        buckets?: Array<{ timestamp?: ProtoTimestamp; value?: number }>
-      }>
-    | undefined,
-): NamedSeries[] {
+function protoToNamedSeries(series: ProtoSeries[] | undefined): NamedSeries[] {
   return (series ?? []).map((s) => ({
-    name: s.metricName || 'unknown',
-    data: (s.buckets ?? []).map((b) => ({
-      timestamp: new Date(tsToISO(b.timestamp)).getTime(),
-      value: b.value ?? 0,
-    })),
+    name: s.metricName || s.buckets?.find((b) => b.label)?.label || 'unknown',
+    data: bucketsToPoints(s.buckets),
   }))
 }
 
 function formatCost(n: number): string {
+  if (!Number.isFinite(n)) return '$0.00'
+  if (n !== 0 && Math.abs(n) < 0.01) return `$${n.toFixed(4)}`
   return `$${n.toFixed(2)}`
+}
+
+function formatCostAxis(n: number): string {
+  if (!Number.isFinite(n) || n === 0) return '$0'
+  if (Math.abs(n) < 0.01) return `$${n.toFixed(4)}`
+  if (Math.abs(n) < 1) return `$${n.toFixed(2)}`
+  if (Math.abs(n) >= 1000) return `$${(n / 1000).toFixed(1)}k`
+  return `$${n.toFixed(0)}`
 }
 
 function formatLatency(ms: number | null | undefined): string {
@@ -129,7 +181,6 @@ function formatLatency(ms: number | null | undefined): string {
   if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
   return `${ms.toFixed(0)}ms`
 }
-
 
 /** Derive input/output token time series from total_tokens using the dashboard ratio as fallback */
 function deriveTokenSplit(
@@ -178,23 +229,26 @@ function deriveTokenTotals(
 ): { inputTokens: number; outputTokens: number; totalTokens: number } {
   const directInput = findSeries('input_tokens')
   const directOutput = findSeries('output_tokens')
-
-  if (directInput.length > 0 || directOutput.length > 0) {
-    const inputTokens = directInput.reduce((sum, point) => sum + point.value, 0)
-    const outputTokens = directOutput.reduce(
-      (sum, point) => sum + point.value,
-      0,
-    )
-    return {
-      inputTokens,
-      outputTokens,
-      totalTokens: inputTokens + outputTokens,
-    }
-  }
-
   const dashboardInput = Number(dashboard?.totalInputTokens ?? 0)
   const dashboardOutput = Number(dashboard?.totalOutputTokens ?? 0)
   const dashboardTotal = Number(dashboard?.totalTokens ?? 0)
+
+  if (directInput.length > 0 || directOutput.length > 0) {
+    const inputTokens =
+      directInput.length > 0
+        ? directInput.reduce((sum, point) => sum + point.value, 0)
+        : dashboardInput
+    const outputTokens =
+      directOutput.length > 0
+        ? directOutput.reduce((sum, point) => sum + point.value, 0)
+        : dashboardOutput
+    return {
+      inputTokens,
+      outputTokens,
+      totalTokens:
+        dashboardTotal > 0 ? dashboardTotal : inputTokens + outputTokens,
+    }
+  }
 
   return {
     inputTokens: dashboardInput,
@@ -270,18 +324,24 @@ function MetricsDashboardPageContent() {
     }
     // For a custom range, derive the window length from from/to so the
     // granularity defaults sensibly; otherwise use the preset length.
-    const customMs =
+    const rawCustomMs =
       search.from && search.to
         ? new Date(search.to).getTime() - new Date(search.from).getTime()
+        : undefined
+    const customMs =
+      rawCustomMs !== undefined &&
+      Number.isFinite(rawCustomMs) &&
+      rawCustomMs > 0
+        ? rawCustomMs
         : undefined
     const rangeMs = customMs ?? msMap[timeRange] ?? 24 * 60 * 60 * 1000
     const now = new Date()
     now.setSeconds(0, 0)
-    const startTime =
-      search.from && search.to
-        ? search.from
-        : new Date(now.getTime() - rangeMs).toISOString()
-    const endTime = search.from && search.to ? search.to : now.toISOString()
+    const hasCustomRange = customMs !== undefined
+    const startTime = hasCustomRange
+      ? search.from
+      : new Date(now.getTime() - rangeMs).toISOString()
+    const endTime = hasCustomRange ? search.to : now.toISOString()
     const interval =
       search.granularity ??
       (rangeMs <= 24 * 60 * 60 * 1000
@@ -363,14 +423,14 @@ function MetricsDashboardPageContent() {
   const dashboard = dashboardResp?.dashboard
   const series = timeseriesResp?.series ?? []
 
-  const findSeries = (name: string) =>
-    series
-      .find((s) => s.metricName === name)
-      ?.buckets?.map((b) => ({
-        timestamp: new Date(tsToISO(b.timestamp)).getTime(),
-        value: b.value ?? 0,
-      }))
-      .sort((a, b) => a.timestamp - b.timestamp) ?? []
+  const findSeries = useCallback(
+    (name: string) =>
+      series
+        .filter((s) => s.metricName === name)
+        .flatMap((s) => bucketsToPoints(s.buckets))
+        .sort((a, b) => a.timestamp - b.timestamp),
+    [series],
+  )
 
   const modelOptions = useMemo(() => {
     const options = modelOptionsResp?.series?.map((s) => s.metricName) ?? []
@@ -558,7 +618,6 @@ function MetricsDashboardPageContent() {
         {activeTab === 'requests' && (
           <RequestsTab
             isLoading={isLoading}
-            timeRange={timeRange}
             findSeries={findSeries}
             dashboard={dashboard}
             filters={filters}
@@ -567,7 +626,6 @@ function MetricsDashboardPageContent() {
         {activeTab === 'performance' && (
           <PerformanceTab
             isLoading={isLoading}
-            timeRange={timeRange}
             findSeries={findSeries}
             dashboard={dashboard}
             filters={filters}
@@ -576,7 +634,6 @@ function MetricsDashboardPageContent() {
         {activeTab === 'costs' && (
           <CostsTab
             isLoading={isLoading}
-            timeRange={timeRange}
             findSeries={findSeries}
             dashboard={dashboard}
             filters={filters}
@@ -589,29 +646,17 @@ function MetricsDashboardPageContent() {
 
 function RequestsTab({
   isLoading,
-  timeRange,
   findSeries,
   dashboard,
   filters,
 }: {
   isLoading: boolean
-  timeRange: string
   findSeries: (name: string) => Array<{ timestamp: number; value: number }>
   dashboard?: any
   filters: MetricsFilterOptions
 }) {
   const requestData = findSeries('request_count')
-  const rangeMinutesMap: Record<string, number> = {
-    '15m': 15,
-    '1h': 60,
-    '24h': 1440,
-    '3d': 4320,
-    '7d': 10080,
-    '14d': 20160,
-    '30d': 43200,
-    '90d': 129600,
-  }
-  const rangeMinutes = rangeMinutesMap[timeRange] ?? 1440
+  const rangeMinutes = getWindowMinutes(filters)
 
   const { data: requestsByProvider } = useMetricsGroupedTimeSeries(
     filters,
@@ -620,10 +665,7 @@ function RequestsTab({
   )
   const errorRateData = findSeries('error_rate')
 
-  const timeFmt =
-    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
-      ? 'HH:mm'
-      : 'MMM D'
+  const timeFmt = getTimeFormat(filters)
 
   return (
     <div className="p-3 space-y-3">
@@ -686,13 +728,11 @@ function RequestsTab({
 
 function PerformanceTab({
   isLoading,
-  timeRange,
   findSeries,
   dashboard,
   filters,
 }: {
   isLoading: boolean
-  timeRange: string
   findSeries: (name: string) => Array<{ timestamp: number; value: number }>
   dashboard?: any
   filters: MetricsFilterOptions
@@ -714,10 +754,7 @@ function PerformanceTab({
     'model',
   )
 
-  const timeFmt =
-    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
-      ? 'HH:mm'
-      : 'MMM D'
+  const timeFmt = getTimeFormat(filters)
 
   return (
     <div className="p-3 space-y-3">
@@ -802,13 +839,11 @@ function PerformanceTab({
 
 function CostsTab({
   isLoading,
-  timeRange,
   findSeries,
   dashboard,
   filters,
 }: {
   isLoading: boolean
-  timeRange: string
   findSeries: (name: string) => Array<{ timestamp: number; value: number }>
   dashboard?: any
   filters: MetricsFilterOptions
@@ -831,10 +866,7 @@ function CostsTab({
   const { inputTokens: inputTokenData, outputTokens: outputTokenData } =
     deriveTokenSplit(findSeries, dashboard)
 
-  const timeFmt =
-    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
-      ? 'HH:mm'
-      : 'MMM D'
+  const timeFmt = getTimeFormat(filters)
 
   return (
     <div className="p-3 space-y-3">
@@ -881,7 +913,7 @@ function CostsTab({
         title="Cost Over Time"
         series={[{ name: 'Cost', data: costData }]}
         timeFmt={timeFmt}
-        yFormatter={(v) => `$${v.toFixed(0)}`}
+        yFormatter={formatCostAxis}
         tooltipFormatter={(v) => formatCost(v)}
       />
 
@@ -890,7 +922,7 @@ function CostsTab({
           title="Cost by Provider"
           series={protoToNamedSeries(costByProvider?.series)}
           timeFmt={timeFmt}
-          yFormatter={(v) => `$${v.toFixed(2)}`}
+          yFormatter={formatCostAxis}
           tooltipFormatter={(v) => formatCost(v)}
         />
         <MetricMultiChart
@@ -901,7 +933,7 @@ function CostsTab({
           ]}
           timeFmt={timeFmt}
           yFormatter={(v) =>
-            v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
+            v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(Math.round(v))
           }
           tooltipFormatter={(v) => formatNumber(v)}
         />
@@ -945,4 +977,3 @@ function MetricCard({
     </Card>
   )
 }
-

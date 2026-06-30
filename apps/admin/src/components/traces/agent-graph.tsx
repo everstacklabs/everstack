@@ -13,6 +13,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { AlertTriangle } from 'lucide-react'
+import { Iconify } from '@everstack/ui'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { categoryColors, categoryIcons } from '@/utils/span-display-helpers'
@@ -43,7 +44,7 @@ type SpanNodeData = {
 function SpanGraphNode({ data }: NodeProps) {
   const d = data as unknown as SpanNodeData
   const colors = categoryColors[d.category as keyof typeof categoryColors] ?? categoryColors.internal
-  const Icon = categoryIcons[d.category as keyof typeof categoryIcons]
+  const iconName = categoryIcons[d.category as keyof typeof categoryIcons] ?? categoryIcons.internal
   return (
     <div
       className={[
@@ -55,7 +56,7 @@ function SpanGraphNode({ data }: NodeProps) {
     >
       <Handle type="target" position={Position.Top} className="!bg-white/30 !border-0 !w-1.5 !h-1.5" />
       <div className="flex items-center gap-1.5">
-        {Icon ? <Icon className={`h-3 w-3 shrink-0 ${colors.text}`} /> : null}
+        <Iconify.Icon icon={iconName} className={`h-3 w-3 shrink-0 ${colors.text}`} />
         <span className={`text-[11px] font-medium truncate ${colors.text}`}>{d.title}</span>
         {d.looping && <AlertTriangle className="h-3 w-3 text-amber-400 shrink-0 ml-auto" />}
       </div>

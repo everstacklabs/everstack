@@ -62,6 +62,20 @@ var (
 		"total_tokens",
 		"total_token_count",
 	}
+	// Cache token usage. Coding agents (Claude Code) report large
+	// prompt-cache hits separately from input_tokens; without these the trace
+	// would undercount the tokens actually processed.
+	cacheReadTokensAttrs = []string{
+		"llm.tokens.cache_read",
+		"llm.tokens.cached",
+		"gen_ai.usage.cache_read_input_tokens",
+		"cache_read_tokens",
+	}
+	cacheWriteTokensAttrs = []string{
+		"llm.tokens.cache_creation",
+		"gen_ai.usage.cache_creation_input_tokens",
+		"cache_creation_tokens",
+	}
 	inputAttrs = []string{
 		"trace.input",
 		"llm.request.messages",  // Everstack-native full message array
@@ -205,8 +219,21 @@ func inputTokensSQL(extra ...string) string {
 func outputTokensSQL(extra ...string) string {
 	return coalesceInt64("SpanAttributes", withExtra(outputTokensAttrs, extra))
 }
+func cacheReadTokensSQL(extra ...string) string {
+	return coalesceInt64("SpanAttributes", withExtra(cacheReadTokensAttrs, extra))
+}
+func cacheWriteTokensSQL(extra ...string) string {
+	return coalesceInt64("SpanAttributes", withExtra(cacheWriteTokensAttrs, extra))
+}
+
+// totalTokensSQL prefers an explicit total key; when none is present (coding
+// agents report input/output/cache separately and never a total) it falls back
+// to the sum of the components so the trace still reports the tokens processed.
 func totalTokensSQL(extra ...string) string {
-	return coalesceInt64("SpanAttributes", withExtra(totalTokensAttrs, extra))
+	base := coalesceInt64("SpanAttributes", withExtra(totalTokensAttrs, extra))
+	sum := fmt.Sprintf("(%s + %s + %s + %s)",
+		inputTokensSQL(), outputTokensSQL(), cacheReadTokensSQL(), cacheWriteTokensSQL())
+	return fmt.Sprintf("if(%s > 0, %s, %s)", base, base, sum)
 }
 
 // traceInputSQL / traceOutputSQL for the request/response payload aliases.

@@ -38,6 +38,16 @@ service TracesService {
     };
   }
 
+  // GetTraceLogs returns the OTLP log records correlated to a trace (by
+  // TraceId, with an optional session-id fallback for SDKs that don't stamp
+  // trace context on their log records, e.g. coding agents).
+  rpc GetTraceLogs(GetTraceLogsRequest) returns (GetTraceLogsResponse) {
+    option (google.api.http) = {
+      post: "/v1/traces/logs"
+      body: "*"
+    };
+  }
+
   // GetRichTrace retrieves a Langfuse-compatible trace with full details
   rpc GetRichTrace(GetRichTraceRequest) returns (GetRichTraceResponse) {
     option (google.api.http) = {
@@ -610,6 +620,32 @@ message GetTraceTreeRequest {
 // GetTraceTreeResponse returns the root of the span tree
 message GetTraceTreeResponse {
   SpanTreeNode root = 1;
+}
+
+// GetTraceLogsRequest requests the log records correlated to a trace.
+message GetTraceLogsRequest {
+  string trace_id = 1;
+  // Optional: when set, log records carrying this session id (in any of the
+  // recognised session attribute keys) within the trace window are included
+  // even if they don't carry the trace id.
+  string session_id = 2;
+}
+
+// GetTraceLogsResponse returns the correlated log records in time order.
+message GetTraceLogsResponse {
+  repeated TraceLogRecord records = 1;
+}
+
+// TraceLogRecord is one OTLP log record correlated to a trace.
+message TraceLogRecord {
+  google.protobuf.Timestamp timestamp = 1;
+  string severity_text = 2;
+  int32 severity_number = 3;
+  string body = 4;
+  string span_id = 5;
+  string scope_name = 6;
+  string service_name = 7;
+  map<string, string> attributes = 8;
 }
 
 message GetRichTraceRequest {

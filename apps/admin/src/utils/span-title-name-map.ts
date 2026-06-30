@@ -6,6 +6,7 @@ import { getProviderName } from './extract-provider-name'
 import {
   getAttr,
   categoryFromObservationType,
+  categoryFromSpanName,
   importanceForCategory,
   type SpanDisplayConfig,
 } from './traces-common'
@@ -291,7 +292,20 @@ export function getSpanDisplayConfig(span: Span): SpanDisplayConfig {
     }
   }
 
-  // Fallback for unknown spans
+  // Unknown span name: infer a semantic category from the name itself. Handles
+  // external OTLP telemetry (Claude Code / Gemini CLI / Codex), the GenAI
+  // semconv, and `namespace:operation` app spans (db: / memory: / llm: / ...) so
+  // they get their own icon + colour instead of collapsing to a generic span.
+  const inferred = categoryFromSpanName(spanName)
+  if (inferred) {
+    return {
+      title: getSpanDisplayName(spanName),
+      category: inferred,
+      importance: importanceForCategory(inferred),
+    }
+  }
+
+  // Fallback for genuinely unknown spans
   return {
     title: getSpanDisplayName(spanName),
     category: 'internal',

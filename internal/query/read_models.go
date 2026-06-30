@@ -173,6 +173,21 @@ type FunctionExecutionReadModel struct {
 }
 
 // RequestLogReadModel represents a single gateway request log (grouped by correlation_id)
+// TraceLogReadModel is one raw OTLP log record correlated to a trace, returned
+// by the GetTraceLogs query. Unlike RequestLogReadModel (gateway request logs,
+// grouped by correlation_id) this is a generic per-record view that works for
+// any OTLP log source, including coding agents like Claude Code.
+type TraceLogReadModel struct {
+	Timestamp      time.Time         `json:"timestamp"`
+	SeverityText   string            `json:"severity_text"`
+	SeverityNumber int32             `json:"severity_number"`
+	Body           string            `json:"body"`
+	SpanID         string            `json:"span_id"`
+	ScopeName      string            `json:"scope_name"`
+	ServiceName    string            `json:"service_name"`
+	Attributes     map[string]string `json:"attributes"`
+}
+
 type RequestLogReadModel struct {
 	CorrelationID    string  `json:"correlation_id" db:"correlation_id"`
 	Timestamp        string  `json:"timestamp" db:"timestamp"`

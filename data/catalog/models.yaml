@@ -183,6 +183,18 @@ providers:
                 - vision
                 - extended_thinking
                 - computer_use
+              display_name: Claude Opus 4.8
+              input_cost_per_1k: 0.005
+              max_tokens: 1000000
+              name: claude-opus-4-8
+              output_cost_per_1k: 0.025
+              status: stable
+            - capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+                - computer_use
               display_name: Claude Opus 4 (Latest)
               input_cost_per_1k: 0.005
               max_tokens: 1000000
@@ -1309,45 +1321,26 @@ providers:
                 - chat
                 - function_calling
                 - reasoning
-              display_name: Qwen QwQ 32B
-              input_cost_per_1k: 0.00029
-              max_tokens: 131072
-              name: qwen-qwq-32b
-              output_cost_per_1k: 0.00039
-              status: stable
-            - capabilities:
-                - chat
-                - function_calling
-                - reasoning
               display_name: Qwen 3 32B (Groq)
               input_cost_per_1k: 0.00029
               max_tokens: 131072
               name: qwen/qwen3-32b
               output_cost_per_1k: 0.00059
               status: stable
+            - capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Qwen QwQ 32B
+              input_cost_per_1k: 0.00029
+              max_tokens: 131072
+              name: qwen-qwq-32b
+              output_cost_per_1k: 0.00039
+              status: stable
         name: Groq
     huggingface:
         base_url: https://router.huggingface.co/v1
         models:
-            - capabilities:
-                - chat
-                - function_calling
-                - coding
-              display_name: Qwen3 Coder 480B (HF)
-              input_cost_per_1k: 0.002
-              max_tokens: 262144
-              name: Qwen/Qwen3-Coder-480B-A35B-Instruct
-              output_cost_per_1k: 0.002
-              status: stable
-            - capabilities:
-                - chat
-                - function_calling
-              display_name: Qwen3 Next 80B Instruct (HF)
-              input_cost_per_1k: 0.0005
-              max_tokens: 262144
-              name: Qwen/Qwen3-Next-80B-A3B-Instruct
-              output_cost_per_1k: 0.0015
-              status: stable
             - capabilities:
                 - chat
                 - function_calling
@@ -1424,6 +1417,25 @@ providers:
               max_tokens: 262144
               name: moonshotai/Kimi-K2.6
               output_cost_per_1k: 0.004
+              status: stable
+            - capabilities:
+                - chat
+                - function_calling
+                - coding
+              display_name: Qwen3 Coder 480B (HF)
+              input_cost_per_1k: 0.002
+              max_tokens: 262144
+              name: Qwen/Qwen3-Coder-480B-A35B-Instruct
+              output_cost_per_1k: 0.002
+              status: stable
+            - capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen3 Next 80B Instruct (HF)
+              input_cost_per_1k: 0.0005
+              max_tokens: 262144
+              name: Qwen/Qwen3-Next-80B-A3B-Instruct
+              output_cost_per_1k: 0.0015
               status: stable
             - capabilities:
                 - chat
@@ -3271,25 +3283,6 @@ providers:
             - capabilities:
                 - chat
                 - function_calling
-              display_name: Qwen 2.5 72B Instruct Turbo
-              input_cost_per_1k: 0.0012
-              max_tokens: 131072
-              name: Qwen/Qwen2.5-72B-Instruct-Turbo
-              output_cost_per_1k: 0.0012
-              status: deprecated
-            - capabilities:
-                - chat
-                - function_calling
-                - coding
-              display_name: Qwen3 Coder 480B FP8 (Together)
-              input_cost_per_1k: 0.002
-              max_tokens: 262144
-              name: Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8
-              output_cost_per_1k: 0.002
-              status: stable
-            - capabilities:
-                - chat
-                - function_calling
               display_name: DeepSeek V3
               input_cost_per_1k: 0.00125
               max_tokens: 131072
@@ -3353,6 +3346,25 @@ providers:
               max_tokens: 131072
               name: openai/gpt-oss-120b
               output_cost_per_1k: 0.0006
+              status: stable
+            - capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen 2.5 72B Instruct Turbo
+              input_cost_per_1k: 0.0012
+              max_tokens: 131072
+              name: Qwen/Qwen2.5-72B-Instruct-Turbo
+              output_cost_per_1k: 0.0012
+              status: deprecated
+            - capabilities:
+                - chat
+                - function_calling
+                - coding
+              display_name: Qwen3 Coder 480B FP8 (Together)
+              input_cost_per_1k: 0.002
+              max_tokens: 262144
+              name: Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8
+              output_cost_per_1k: 0.002
               status: stable
             - capabilities:
                 - embeddings

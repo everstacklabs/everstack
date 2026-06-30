@@ -416,13 +416,15 @@ export const TracesTable = ({
                 const model = trace.servedModel || trace.llmModel || trace.requestedModel
                 const provider = trace.provider || inferProviderFromModel(model)
                 return (
-                    <div className='inline-flex items-center gap-1.5 bg-brand-main-700/50 border border-brand-main-500 rounded px-2 py-1'>
-                        <ProviderDisplay
-                            providerName={provider || 'N/A'}
-                            isActive={false}
-                            useImage={true}
-                            size='sm'
-                        />
+                    <div className='inline-flex items-center gap-2'>
+                        <div className='flex items-center justify-center size-7 shrink-0 rounded bg-brand-main-600 border border-brand-main-500'>
+                            <ProviderDisplay
+                                providerName={provider || 'N/A'}
+                                isActive={false}
+                                useImage={true}
+                                size='sm'
+                            />
+                        </div>
                         <span className='text-xs text-white/90 font-medium'>
                             {provider ? capitalize(provider) : '—'}
                         </span>

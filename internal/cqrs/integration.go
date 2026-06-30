@@ -342,6 +342,7 @@ func (s *System) RegisterTraceHandlers(conn clickhouse.Conn) error {
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceByIDHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewGetTraceHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceTreeHandler(conn))
+	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceLogsHandler(conn))
 	s.QueryBus.RegisterHandler(tracesQueryHandler.NewTraceStatsHandler(conn))
 
 	// Register enhanced observability handlers
