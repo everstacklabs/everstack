@@ -258,6 +258,14 @@ type TraceReadModel struct {
 	ReasoningTokens int64    `json:"reasoning_tokens" db:"ReasoningTokens"`
 	Metadata        string   `json:"metadata,omitempty" db:"Metadata"`
 	TraceKinds      []string `json:"trace_kinds,omitempty" db:"TraceKinds"` // agent/workflow/sandbox/... derived from spans
+	// ServiceName / ScopeName identify the emitter (e.g. service "claude-code",
+	// scope "com.anthropic.claude_code.tracing"); used to derive the trace's
+	// client/agent. TraceNameAttr is the root span's trace.name attribute and
+	// RootSpanName is the root span name — the trace-name fallbacks.
+	ServiceName   string `json:"service_name,omitempty"`
+	ScopeName     string `json:"scope_name,omitempty"`
+	TraceNameAttr string `json:"trace_name_attr,omitempty"`
+	RootSpanName  string `json:"root_span_name,omitempty"`
 	// CustomAttrValues holds resolved attribute-sourced custom column values,
 	// keyed by column key. Only populated when the list query was given
 	// CustomAttrColumns. Metadata-sourced columns are resolved separately.

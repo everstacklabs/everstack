@@ -18,23 +18,22 @@ type TenantResolver interface {
 // inserts) see a real tenant.
 //
 // Why this exists: the OTLP receivers are mounted on the shared gateway router,
-// where in shared/cloud mode no per-request tenant is injected into context
-// (LocalScopeResolver is a no-op when sharedMode is set) and the api-key
-// interceptor rejects bare Bearer tokens. So we authenticate exactly the way
-// the inbound MCP server does — resolve the tenant directly from the presented
-// Everstack API key (Authorization: Bearer <key> / x-everstack-api-key) — which
-// is independent of host-based tenant resolution. Fails closed (401) when the
-// key is missing or unknown; clients cannot impersonate other tenants.
+// where the api-key interceptor rejects bare Bearer tokens. So we authenticate
+// exactly the way the inbound MCP server does — resolve the tenant directly from
+// the presented Everstack API key (Authorization: Bearer <key> /
+// x-everstack-api-key), independent of host-based tenant resolution.
 //
-// If an upstream middleware already resolved the tenant (e.g. self-hosted
-// standalone mode, where LocalScopeResolver injects a local tenant id), we pass
-// through unchanged.
+// The API key is resolved FIRST and is authoritative for who owns the ingested
+// data. We must NOT trust a tenant that an upstream middleware put in the
+// context: on a shared/managed gateway LocalScopeResolver injects a fallback
+// tenant (the 00000000-…0001 self-hosted default) into every request, and
+// honoring it would mis-attribute spans to the wrong tenant so they never show
+// up under the real tenant in the dashboard. The context tenant is only used as
+// a fallback when no API key is present (self-hosted standalone, where
+// LocalScopeResolver legitimately injects the real local tenant id).
 func WithTenantAuth(next http.Handler, auth TenantResolver) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if contextkeys.GetTenantID(r.Context()) != "" || database.TenantSchemaFromContext(r.Context()) != "" {
-			next.ServeHTTP(w, r)
-			return
-		}
+		// API key first — authoritative owner of the ingested data.
 		if auth != nil {
 			if tenantID, ok := auth.Authenticate(r); ok && tenantID != "" {
 				ctx := contextkeys.WithTenantID(r.Context(), tenantID)
@@ -42,6 +41,12 @@ func WithTenantAuth(next http.Handler, auth TenantResolver) http.Handler {
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
+		}
+		// No usable key — fall back to a tenant resolved upstream (self-hosted
+		// standalone mode).
+		if contextkeys.GetTenantID(r.Context()) != "" || database.TenantSchemaFromContext(r.Context()) != "" {
+			next.ServeHTTP(w, r)
+			return
 		}
 		http.Error(w, "unauthorized: provide a valid Everstack API key as 'Authorization: Bearer <key>'", http.StatusUnauthorized)
 	})

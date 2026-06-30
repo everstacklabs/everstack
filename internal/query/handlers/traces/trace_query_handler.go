@@ -374,7 +374,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			sum(%s) as input_tokens,
 			sum(%s) as output_tokens,
 			sum(%s) as total_tokens,
-			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), 0)) as cached_tokens,
+			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), nullIf(toInt64OrZero(SpanAttributes['cache_read_tokens']), 0), 0)) as cached_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
 			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
 			arrayFilter(x -> x != '', [
@@ -383,7 +383,11 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 				if(max(SpanName LIKE 'sandbox.%%'), 'sandbox', ''),
 				if(max(SpanName LIKE 'browser.%%'), 'browser', ''),
 				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')%s
-			]) as trace_kinds%s
+			]) as trace_kinds,
+			any(ServiceName) as service_name,
+			any(ScopeName) as scope_name,
+			maxIf(SpanAttributes['trace.name'], ParentSpanId = '') as trace_name_attr,
+			anyIf(SpanName, ParentSpanId = '') as root_span_name%s
 		FROM otel_traces
 		WHERE %s
 		GROUP BY TraceId
@@ -472,6 +476,10 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.ReasoningTokens,
 			&trace.Metadata,
 			&trace.TraceKinds,
+			&trace.ServiceName,
+			&trace.ScopeName,
+			&trace.TraceNameAttr,
+			&trace.RootSpanName,
 		}
 		// The custom_attr_columns map column is present only when the query
 		// projected it; scan it into the read model when so.
@@ -491,6 +499,9 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			logger.WithFields("error", err.Error()).Error("failed to scan trace row")
 			return nil, fmt.Errorf("failed to scan trace: %w", err)
 		}
+		// Fill in cost for token-only agent traces (Gemini CLI, Codex, GLM,
+		// Kimi) that emit no cost attribute — priced from the model catalog.
+		recomputeTraceCostIfMissing(&trace)
 		traces = append(traces, trace)
 	}
 
@@ -572,7 +583,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			sum(%s) as input_tokens,
 			sum(%s) as output_tokens,
 			sum(%s) as total_tokens,
-			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), 0)) as cached_tokens,
+			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), nullIf(toInt64OrZero(SpanAttributes['cache_read_tokens']), 0), 0)) as cached_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
 			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
 			arrayFilter(x -> x != '', [
@@ -649,6 +660,8 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		return nil, fmt.Errorf("error iterating trace: %w", err)
 	}
 
+	// Fill in cost for token-only agent traces priced from the model catalog.
+	recomputeTraceCostIfMissing(&trace)
 	return trace, nil
 }
 
