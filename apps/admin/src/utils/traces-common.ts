@@ -58,6 +58,115 @@ export function categoryFromObservationType(obsType?: string): SpanCategory | un
     }
 }
 
+/**
+ * Coding-agent OTLP telemetry prefixes (Claude Code, Gemini CLI, Codex, ...).
+ * These SDKs don't set observation.type and don't use our gateway-centric span
+ * names, so without this their spans all collapse onto the generic `internal`
+ * waveform. We route the operation to its semantic category and default the
+ * agent loop's own spans (interaction / session / turn) to `agent`.
+ */
+const CODING_AGENT_PREFIXES = [
+    'claude_code', 'claude-code', 'claudecode',
+    'gemini_cli', 'gemini-cli', 'geminicli',
+    'codex', 'opencode', 'aider', 'cline', 'goose', 'crush', 'amp',
+]
+
+/**
+ * Leading-namespace-token -> category, for `namespace:operation` (and
+ * `namespace.operation`) style app spans, e.g. `db:select-user`,
+ * `memory:add-message`, `llm:primary-turn`, `process-message`. The token is
+ * everything before the first separator, so the convention reads at a glance.
+ */
+const SPAN_NAMESPACE_CATEGORY: Record<string, SpanCategory> = {
+    // model calls
+    llm: 'provider', generation: 'provider', completion: 'provider',
+    chat: 'provider', inference: 'provider', model: 'provider', gen_ai: 'provider',
+    embed: 'embedding', embedding: 'embedding', embeddings: 'embedding',
+    // orchestration roots
+    agent: 'agent', interaction: 'agent', turn: 'agent', session: 'agent',
+    subagent: 'agent', react: 'agent', reasoning: 'agent', plan: 'agent', think: 'agent',
+    workflow: 'workflow', chain: 'workflow', graph: 'workflow', pipeline: 'workflow',
+    step: 'workflow', node: 'workflow', flow: 'workflow', dag: 'workflow',
+    task: 'workflow', job: 'workflow', stage: 'workflow', process: 'workflow', e2e: 'workflow',
+    // tools / connectors
+    tool: 'tool', tools: 'tool', mcp: 'tool', skill: 'tool', func: 'function', fn: 'function',
+    integration: 'integration', connector: 'integration', github: 'integration',
+    gitlab: 'integration', slack: 'integration', stripe: 'integration', jira: 'integration',
+    linear: 'integration', notion: 'integration',
+    // data / retrieval
+    retriever: 'retriever', retrieval: 'retriever', rag: 'retriever', search: 'retriever',
+    vector: 'retriever', vectordb: 'retriever', knn: 'retriever', memory: 'retriever',
+    recall: 'retriever', history: 'retriever', context: 'retriever', knowledge: 'retriever', index: 'retriever',
+    db: 'cache', sql: 'cache', postgres: 'cache', postgresql: 'cache', pg: 'cache',
+    mysql: 'cache', sqlite: 'cache', mongo: 'cache', mongodb: 'cache', redis: 'cache',
+    database: 'cache', prisma: 'cache', drizzle: 'cache', query: 'cache', cache: 'cache',
+    kv: 'cache', dynamo: 'cache',
+    // io / execution
+    http: 'http', https: 'http', fetch: 'http', request: 'http', req: 'http', api: 'http',
+    rest: 'http', grpc: 'http', rpc: 'http', webhook: 'http', sms: 'http', email: 'http',
+    mail: 'http', notify: 'http', notification: 'http', net: 'http',
+    sandbox: 'sandbox', exec: 'sandbox', shell: 'sandbox', command: 'sandbox', cmd: 'sandbox',
+    bash: 'sandbox', sh: 'sandbox', fs: 'sandbox', file: 'sandbox', git: 'sandbox',
+    run: 'sandbox', build: 'sandbox', compile: 'sandbox', container: 'sandbox', docker: 'sandbox',
+    browser: 'browser', page: 'browser', dom: 'browser', playwright: 'browser',
+    puppeteer: 'browser', selenium: 'browser', navigate: 'browser', crawl: 'browser', scrape: 'browser',
+    computer: 'computer', gui: 'computer', screen: 'computer', screenshot: 'computer',
+    click: 'computer', keyboard: 'computer', mouse: 'computer',
+    // safety / eval
+    guardrail: 'guardrail', moderation: 'guardrail', moderate: 'guardrail', safety: 'guardrail',
+    policy: 'guardrail', pii: 'guardrail', redact: 'guardrail', validate: 'guardrail',
+    validation: 'guardrail', guard: 'guardrail',
+    scorer: 'scorer', score: 'scorer', eval: 'scorer', evaluation: 'scorer', evaluate: 'scorer',
+    judge: 'scorer', assert: 'scorer', assertion: 'scorer', facet: 'scorer', grade: 'scorer',
+    // media
+    tts: 'media', stt: 'media', voice: 'media', audio: 'media', transcribe: 'media',
+    transcription: 'media', speech: 'media', image: 'media', vision: 'media', ocr: 'media', video: 'media',
+    // harness / control-flow plumbing
+    harness: 'harness', adk: 'harness', autogen: 'harness', crewai: 'harness', langgraph: 'harness',
+    control: 'control', router: 'control', route: 'control', branch: 'control',
+    ifelse: 'control', loadbalancer: 'control', condition: 'control', switch: 'control', effect: 'control',
+}
+
+/**
+ * Infer a SpanCategory from a raw span name. This is the last-resort classifier
+ * for spans that carry no observation.type and don't match the gateway-centric
+ * naming: external OTLP telemetry (Claude Code / Gemini CLI / Codex), the
+ * OpenTelemetry GenAI semconv, and `namespace:operation` app spans. Returns
+ * undefined when nothing matches so the caller can fall back to `internal`.
+ */
+export function categoryFromSpanName(spanName?: string): SpanCategory | undefined {
+    const name = (spanName ?? '').toLowerCase().trim()
+    if (!name) return undefined
+
+    if (CODING_AGENT_PREFIXES.some((p) => name.startsWith(p))) {
+        if (/(^|[._\s-])(llm|api|request|completion|generation|inference|message|response)([._\s-]|$)/.test(name)) return 'provider'
+        if (/(^|[._\s-])(tool|mcp|function)([._\s-]|$)/.test(name)) return 'tool'
+        if (/embed/.test(name)) return 'embedding'
+        return 'agent'
+    }
+
+    // Precise leading-token lookup for the `namespace:operation` convention.
+    const head = name.split(/[:.\s/_-]+/)[0] ?? ''
+    if (head && SPAN_NAMESPACE_CATEGORY[head]) return SPAN_NAMESPACE_CATEGORY[head]
+
+    // Backstop keyword sweep for dotted/spaced OTel span names.
+    if (/\b(llm|completion|generation|inference|gen[_-]?ai)\b/.test(name)) return 'provider'
+    if (/embed/.test(name)) return 'embedding'
+    if (/\b(tool|mcp)\b/.test(name)) return 'tool'
+    if (/\bagent\b/.test(name)) return 'agent'
+    if (/\b(workflow|pipeline|chain|graph)\b/.test(name)) return 'workflow'
+    if (/\b(retriev|vector|rag|memory|search)\b/.test(name)) return 'retriever'
+    if (/\b(sql|postgres|mysql|mongo|redis|database|db|query)\b/.test(name)) return 'cache'
+    if (/\b(http|fetch|request|webhook|api|grpc)\b/.test(name)) return 'http'
+    if (/\b(sandbox|exec|shell|bash|git|fs)\b/.test(name)) return 'sandbox'
+    if (/\b(browser|playwright|puppeteer|crawl|scrape)\b/.test(name)) return 'browser'
+    if (/\b(guardrail|moderation|safety|policy|pii)\b/.test(name)) return 'guardrail'
+    if (/\b(scorer|score|eval|judge|assert)\b/.test(name)) return 'scorer'
+    if (/\b(tts|stt|voice|audio|speech|vision)\b/.test(name)) return 'media'
+
+    return undefined
+}
+
 const PRIMARY_CATEGORIES: ReadonlySet<SpanCategory> = new Set<SpanCategory>(['agent', 'workflow'])
 
 /** Default importance for a semantic category (roots are primary, the rest secondary). */

@@ -8,6 +8,7 @@ import {
 } from '@/utils/span-display-helpers'
 import { extractTraceSummary } from '@/utils/trace-summary'
 import { getAttr } from '@/utils/traces-common'
+import { getSpanCostUSD, getSpanTokens } from '@/utils/span-metrics'
 import {
   summarizeGuardrails,
   type GuardrailCheck,
@@ -17,7 +18,7 @@ import type {
   Span,
   Trace,
 } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { ui } from '@everstack/ui'
+import { ui, Iconify } from '@everstack/ui'
 import { capitalize } from '@everstack/utils/functions/capitalize'
 import { cn } from '@everstack/utils/functions/cn'
 import dayjs from 'dayjs'
@@ -1306,7 +1307,7 @@ function TraceExecutionSummary({ spans }: { spans: Span[] }) {
         <div className="shrink-0 border-b border-brand-main-500 px-3.5">
           <div className="flex items-start justify-between">
             <div className="flex items-center gap-3">
-              <div className="flex items-center justify-center size-10 rounded-lg bg-brand-main-600 border border-brand-main-500">
+              <div className="flex items-center justify-center size-10 rounded bg-brand-main-600 border border-brand-main-500">
                 <ProviderDisplay
                   isActive={!isError}
                   providerName={summary.provider}
@@ -2310,18 +2311,17 @@ function SpanDetailView({ span }: { span: Span }) {
               <ArrowLeft className="h-4 w-4" />
             </Button>
             {(() => {
-              const CategoryIcon = categoryIcons[displayConfig.category]
               const colors = categoryColors[displayConfig.category]
               const isProvider = displayConfig.category === 'provider'
               return (
-                <div className="flex items-center justify-center size-10 rounded-lg bg-brand-main-600 border border-brand-main-500">
+                <div className="flex items-center justify-center size-10 rounded bg-brand-main-600 border border-brand-main-500">
                   {isProvider && displayConfig.provider ? (
                     <ProviderDisplay
                       isActive={span.statusCode === 'Ok'}
                       providerName={displayConfig.provider}
                     />
                   ) : (
-                    <CategoryIcon className={cn('h-5 w-5', colors.text)} />
+                    <Iconify.Icon icon={categoryIcons[displayConfig.category]} className={cn('h-5 w-5', colors.text)} />
                   )}
                 </div>
               )
@@ -2347,10 +2347,7 @@ function SpanDetailView({ span }: { span: Span }) {
                 categoryColors[displayConfig.category].bg,
               )}
             >
-              {(() => {
-                const Icon = categoryIcons[displayConfig.category]
-                return <Icon className="h-3 w-3" />
-              })()}
+              <Iconify.Icon icon={categoryIcons[displayConfig.category]} className="h-3 w-3" />
               {categoryLabels[displayConfig.category]}
             </Badge>
             <Badge
@@ -2382,9 +2379,7 @@ function SpanDetailView({ span }: { span: Span }) {
             <p className="text-sm font-mono text-zinc-200 flex items-center gap-1">
               <Zap className="h-3.5 w-3.5 text-brand-main-200" />
               {(() => {
-                const raw = getAttr(span, 'llm.tokens.total')
-                if (!raw) return '—'
-                const count = parseTokenCount(raw)
+                const count = getSpanTokens(span).total
                 return count > 0 ? formatTokens(count) : '—'
               })()}
             </p>
@@ -2393,18 +2388,16 @@ function SpanDetailView({ span }: { span: Span }) {
             <p className="text-xs text-zinc-400">Cost</p>
             <p className="text-sm font-mono text-zinc-200 flex items-center gap-1">
               <DollarSign className="h-3.5 w-3.5 text-brand-main-200" />
-              {getAttr(span, 'llm.cost.total')
-                ? formatCost(getAttr(span, 'llm.cost.total'))
-                : '—'}
+              {(() => {
+                const cost = getSpanCostUSD(span)
+                return cost > 0 ? formatCost(cost) : '—'
+              })()}
             </p>
           </div>
           <div>
             <p className="text-xs text-zinc-400">Category</p>
             <p className="text-sm font-mono text-zinc-200 flex items-center gap-1">
-              {(() => {
-                const Icon = categoryIcons[displayConfig.category]
-                return <Icon className="h-3.5 w-3.5 text-brand-main-200" />
-              })()}
+              <Iconify.Icon icon={categoryIcons[displayConfig.category]} className="h-3.5 w-3.5 text-brand-main-200" />
               {categoryLabels[displayConfig.category]}
             </p>
           </div>

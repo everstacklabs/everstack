@@ -1,4 +1,5 @@
 import { Fragment } from 'react'
+import { Iconify } from '@everstack/ui'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { categoryColors, categoryIcons, categoryLabels } from '@/utils/span-display-helpers'
 import type { SpanCategory } from '@/utils/traces-common'
@@ -14,13 +15,12 @@ export function SpanTypeSummaryCard({ span, category }: { span: Span; category: 
   const fields = spanTypeSummary(span, category)
   if (fields.length === 0) return null
 
-  const Icon = categoryIcons[category]
   const colors = categoryColors[category]
 
   return (
     <div className={`rounded border ${colors.border} ${colors.bg} p-3`}>
       <div className="mb-2 flex items-center gap-2">
-        <Icon className={`h-3.5 w-3.5 ${colors.text}`} />
+        <Iconify.Icon icon={categoryIcons[category]} className={`h-3.5 w-3.5 ${colors.text}`} />
         <span className={`text-xs font-medium ${colors.text}`}>{categoryLabels[category]}</span>
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { getTraceTree } from '@/server/traces'
 import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { ui } from '@everstack/ui'
+import { ui, Iconify } from '@everstack/ui'
 import { Route } from '@/routes/observability/traces'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react'
@@ -11,8 +11,9 @@ import { cn } from '@everstack/utils/functions/cn'
 import { useTracesStore } from '@/stores/traces-store'
 import { formatDuration, formatCost, calculatePercentage } from '@/utils/trace-formatters'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
-import { categoryIcons, categoryColors, categoryLabels } from '@/utils/span-display-helpers'
-import { getAttr } from '@/utils/traces-common'
+import { categoryIcons, categoryColors, categoryLabels, categoryChipSolid } from '@/utils/span-display-helpers'
+import { getProviderAsset } from '@/components/providers/provider-icon'
+import { getSpanCostUSD } from '@/utils/span-metrics'
 import { costBadgeCls, statusBadge, statusTint } from './trace-viz'
 import { DollarSign } from 'lucide-react'
 
@@ -40,17 +41,34 @@ const ROW_HEIGHT_WITH_META = 56  // row height with metadata
 const VIRTUALIZE_THRESHOLD = 200
 const VIRTUAL_ROW_HEIGHT = 40
 
-import type { SpanCategory } from '@/utils/traces-common'
+import type { SpanDisplayConfig } from '@/utils/traces-common'
 
-// Get icon component for span category
-function getCategoryIcon(category: SpanCategory) {
-    const baseClasses = "w-4 h-4 rounded flex items-center justify-center flex-shrink-0"
-    const Icon = categoryIcons[category]
-    const colors = categoryColors[category]
+// Render the span's category chip. Provider (model) spans show the real
+// provider/model brand logo (Claude, Cohere, ...) on a neutral chip; every other
+// category gets a full-colour chip with a dark on-hue glyph.
+function getCategoryIcon(displayConfig: SpanDisplayConfig) {
+    const { category } = displayConfig
+    const baseClasses = "w-5 h-5 rounded flex items-center justify-center flex-shrink-0"
 
+    if (category === 'provider' && displayConfig.provider) {
+        const asset = getProviderAsset(displayConfig.provider)
+        if (asset.type === 'image') {
+            return (
+                <div className={cn(baseClasses, "bg-white/10 border border-white/10")}>
+                    <img
+                        src={asset.value}
+                        alt=""
+                        className={cn("w-3.5 h-3.5 object-contain", asset.light && "brightness-0 invert")}
+                    />
+                </div>
+            )
+        }
+    }
+
+    const chip = categoryChipSolid[category]
     return (
-        <div className={cn(baseClasses, colors.bg, "border", colors.border)}>
-            <Icon className={cn("w-2.5 h-2.5", colors.text)} />
+        <div className={cn(baseClasses, chip.bg, "border", chip.border)}>
+            <Iconify.Icon icon={categoryIcons[category]} className={cn("w-3.5 h-3.5", chip.icon)} />
         </div>
     )
 }
@@ -167,8 +185,8 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                     <div className="flex-1 flex-col min-w-0 flex items-start justify-start gap-2 overflow-clip">
                         <div className="flex items-center gap-2 justify-between w-full text-sm text-white/90 truncate font-normal">
                             <div className="flex items-center gap-2">
-                                {getCategoryIcon(displayConfig.category)}
-                                <span className="truncate">{displayConfig.title}</span>
+                                {getCategoryIcon(displayConfig)}
+                                <span className="truncate text-xs">{displayConfig.title}</span>
                                 {displayConfig.subtitle && (
                                     <span className="text-xs text-white/50 truncate">{displayConfig.subtitle}</span>
                                 )}
@@ -176,7 +194,7 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                             <div className="flex items-center gap-2 flex-shrink-0">
                                 {/* Cost badge (P0.4) */}
                                 {(() => {
-                                    const costTotal = Number(getAttr(span, 'llm.cost.total') || 0)
+                                    const costTotal = getSpanCostUSD(span)
                                     if (costTotal <= 0) return null
                                     return (
                                         <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border gap-0.5', costBadgeCls)}>
@@ -302,8 +320,8 @@ function FlatSpanRow({
             ) : (
                 <div className="w-4 flex-shrink-0" />
             )}
-            {getCategoryIcon(displayConfig.category)}
-            <span className="truncate text-white/90">{displayConfig.title}</span>
+            {getCategoryIcon(displayConfig)}
+            <span className="truncate text-white/90 text-xs">{displayConfig.title}</span>
             {displayConfig.subtitle && (
                 <span className="truncate text-xs text-white/50">{displayConfig.subtitle}</span>
             )}
