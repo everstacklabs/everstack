@@ -47,6 +47,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     netcat-openbsd \
     jq \
     git \
+    haveged \
     sudo \
     openssh-server \
     tmux \
@@ -256,6 +257,21 @@ RUN systemctl mask \
     apt-daily.service \
     apt-daily-upgrade.service \
     systemd-timesyncd.service
+
+# Entropy. The Firecracker CI guest kernel (vmlinux-5.10.x) does NOT honour
+# random.trust_cpu, and a microVM exposes no hardware RNG, so the kernel CRNG
+# never seeds. Every getrandom() caller then blocks until init: boot wedges
+# for minutes on "A start job is running for Save Random Seed" (systemd-
+# random-seed) and the agent's shell server / sshd keygen stall too, until
+# the guest is reaped ~5 min in. The fcagent already passes random.trust_cpu
+# and attaches a virtio-rng device, but the CI kernel ignores both, so the
+# fix has to live in the guest: haveged feeds the pool from CPU timing
+# jitter, kernel-independent. A drop-in forces it ahead of sysinit/
+# random-seed so entropy exists before anything blocks on it.
+RUN mkdir -p /etc/systemd/system/haveged.service.d \
+ && printf '[Unit]\nDefaultDependencies=no\nBefore=sysinit.target systemd-random-seed.service\nAfter=systemd-tmpfiles-setup-dev.service\nConflicts=shutdown.target\n' \
+      > /etc/systemd/system/haveged.service.d/10-early.conf \
+ && systemctl enable haveged.service
 
 # Marker used both for human-readable provenance ("what version is this?")
 # and — more importantly — as the idempotency key for the rootfs-converter
