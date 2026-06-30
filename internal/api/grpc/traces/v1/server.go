@@ -522,6 +522,54 @@ func (s *Server) GetTraceTree(
 	}), nil
 }
 
+// GetTraceLogs returns the OTLP log records correlated to a trace.
+func (s *Server) GetTraceLogs(
+	ctx context.Context,
+	req *connect.Request[tracespb.GetTraceLogsRequest],
+) (*connect.Response[tracespb.GetTraceLogsResponse], error) {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	logsQuery := traceshandler.NewGetTraceLogsQuery(req.Msg.GetTraceId(), req.Msg.GetSessionId())
+
+	result, err := sys.QueryBus.Execute(ctx, logsQuery)
+	if err != nil {
+		logger.WithError(err).Error("failed to get trace logs")
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	response, ok := result.(*query.Response)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid response type"))
+	}
+	records, ok := response.Data.([]query.TraceLogReadModel)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
+	}
+
+	pbRecords := make([]*tracespb.TraceLogRecord, 0, len(records))
+	for i := range records {
+		r := &records[i]
+		pbRecords = append(pbRecords, &tracespb.TraceLogRecord{
+			Timestamp:      timestamppb.New(r.Timestamp),
+			SeverityText:   r.SeverityText,
+			SeverityNumber: r.SeverityNumber,
+			Body:           r.Body,
+			SpanId:         r.SpanID,
+			ScopeName:      r.ScopeName,
+			ServiceName:    r.ServiceName,
+			Attributes:     r.Attributes,
+		})
+	}
+
+	return connect.NewResponse(&tracespb.GetTraceLogsResponse{Records: pbRecords}), nil
+}
+
 // Helper functions to convert query models to proto messages
 
 func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {

@@ -34,6 +34,7 @@ const tracesSearchSchema = z.object({
     treeExpanded: z.string().optional(), // Tree fully expanded state
     timeline: z.string().optional(), // Show classic timeline (waterfall-style) view
     graph: z.string().optional(), // Show agent trajectory graph view
+    logs: z.string().optional(), // Show correlated OTLP logs for the trace
     // Multi-dimension filters (P0.3)
     statusCode: z.string().optional(), // OK, ERROR
     userId: z.string().optional(),

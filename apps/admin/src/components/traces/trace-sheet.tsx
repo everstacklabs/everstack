@@ -1,11 +1,12 @@
 import { Iconify, ui } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
 import { TraceTreeView, type TraceTreeViewRef } from './trace-tree-view'
 import { TraceTimeline } from './trace-timeline'
 import { AgentGraph } from './agent-graph'
 import { TraceOverview } from './trace-overview'
+import { TraceLogs } from './trace-logs'
 import { InputWithIcon } from '@everstack/ui/components'
 import { Route } from '@/routes/observability/traces'
 import { cn } from '@everstack/utils/functions/cn'
@@ -39,6 +40,7 @@ export function TraceSheet({ trace }: TraceSheetProps) {
     const isAllExpanded = search.treeExpanded !== 'false' // Default to true
     const showTimeline = search.timeline === 'true'
     const showGraph = search.graph === 'true'
+    const showLogs = search.logs === 'true'
     const { showMetadata, showDuration, setShowMetadata, setShowDuration } = useTracesStore()
     const leftPanelRef = useRef<HTMLDivElement | null>(null)
     const panelRef = useRef<ImperativePanelHandle>(null)
@@ -59,6 +61,16 @@ export function TraceSheet({ trace }: TraceSheetProps) {
 
     // Find the selected span
     const selectedSpan = selectedSpanId ? spans?.find(s => s.spanId === selectedSpanId) : undefined
+
+    // Session id for correlated logs (fallback path when log records carry no
+    // trace id). Derived from the trace's spans.
+    const sessionId = useMemo(() => {
+        for (const s of spans ?? []) {
+            const v = s.spanAttributes?.['session.id'] || s.spanAttributes?.['session_id']
+            if (v) return v
+        }
+        return undefined
+    }, [spans])
 
     useEffect(() => {
         if (!leftPanelRef.current) return
@@ -251,8 +263,31 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                                                         }}
                                                     >
                                                         <Iconify.Icon
-                                                            icon='ic:round-account-tree'
+                                                            icon='hugeicons:workflow-square-06'
                                                             className={cn('w-5 h-5 transition-colors', showGraph ? 'text-brand-secondary-400' : 'text-white/60')}
+                                                        />
+                                                    </Button>
+                                                </Tooltip>
+                                                <Tooltip content={showLogs ? "Hide Logs" : "Logs"}>
+                                                    <Button
+                                                        variant='ghost'
+                                                        size='icon'
+                                                        onClick={() => {
+                                                            navigate({
+                                                                search: (prev) => ({
+                                                                    ...prev,
+                                                                    logs: showLogs ? undefined : 'true',
+                                                                    graph: undefined,
+                                                                    timeline: undefined,
+                                                                    view: undefined,
+                                                                }),
+                                                                replace: true,
+                                                            })
+                                                        }}
+                                                    >
+                                                        <Iconify.Icon
+                                                            icon='ph:scroll-duotone'
+                                                            className={cn('w-5 h-5 transition-colors', showLogs ? 'text-brand-secondary-400' : 'text-white/60')}
                                                         />
                                                     </Button>
                                                 </Tooltip>
@@ -307,6 +342,10 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                                 selectedSpanId={selectedSpanId}
                                 onSelectSpan={(id) => navigate({ search: (prev) => ({ ...prev, span: id }), replace: true })}
                             />
+                        </div>
+                    ) : showLogs ? (
+                        <div className='h-full overflow-auto'>
+                            <TraceLogs traceId={trace.traceId} sessionId={sessionId} selectedSpanId={selectedSpanId} />
                         </div>
                     ) : (
                         <div className='h-full overflow-auto'>
