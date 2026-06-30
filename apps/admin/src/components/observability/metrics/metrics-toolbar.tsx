@@ -239,9 +239,9 @@ export function MetricsToolbar({
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="h-8 gap-1.5">
+            <Button variant="outline" className="font-normal h-8 gap-1.5 text-xs">
               <SlidersHorizontal className="size-3.5" />
-              Graphs <Badge variant="secondary">{graphsCount}</Badge>
+              Graphs <Badge variant="secondary" className='text-[10px]'>{graphsCount}</Badge>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent

@@ -34,7 +34,8 @@
 
 /* ── Compact density ───────────────────────────────────────────────────────
    Tailwind v4 resolves every spacing/sizing utility to calc(var(--spacing)*N)
-   and text-*/rounded-* to var(--text-*)/var(--radius) at runtime. Overriding
+   and text-*/
+/* rounded-* to var(--text-*)/var(--radius) at runtime. Overriding
    these vars under a plain [data-density="compact"] selector (no :root prefix)
    lets the override apply wherever the attribute lands: a single page subtree
    for piloting now, or <html> for the global default later. Same rule, both.   */

@@ -22,6 +22,7 @@ import type {
     RevokeDeploymentKeyResponse,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
+import { useMemo } from 'react'
 
 const DEPLOYMENTS_QUERY_KEY = ['agent-deployments']
 const DEPLOYMENT_KEYS_QUERY_KEY = ['deployment-keys']
@@ -46,6 +47,33 @@ export function useAgentDeployments(agentId: string): UseQueryResult<AgentDeploy
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })
+}
+
+/**
+ * Set of agent ids that have an *active* deployment for the current tenant.
+ * One bulk query (listDeployments with no agentId returns the whole tenant),
+ * used to gate A2A/MCP publish controls: an agent is only runnable over those
+ * protocols when it has an active deployment (see agentrun.Runner).
+ */
+export function useActiveDeploymentAgentIds(): Set<string> {
+    const orgId = useOrganizationId()
+    const { data } = useQuery({
+        queryKey: [...DEPLOYMENTS_QUERY_KEY, 'tenant-active', orgId],
+        queryFn: async () => {
+            const response = await listDeployments({ tenantId: orgId, agentId: '' })
+            return response.deployments ?? []
+        },
+        enabled: !!orgId,
+        refetchOnWindowFocus: false,
+        staleTime: 30_000,
+    })
+    return useMemo(() => {
+        const ids = new Set<string>()
+        for (const d of data ?? []) {
+            if (d.status === 'active') ids.add(d.agentId)
+        }
+        return ids
+    }, [data])
 }
 
 export function useDeployment(deploymentId: string): UseQueryResult<AgentDeployment | undefined, Error> {

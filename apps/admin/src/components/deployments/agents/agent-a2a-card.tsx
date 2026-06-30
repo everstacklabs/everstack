@@ -32,14 +32,16 @@ export function AgentA2aCard({ agentId, hasDeployment }: { agentId: string; hasD
                 <span className="text-sm text-brand-main-100">Publish via A2A</span>
                 <Switch
                     checked={isPublished}
-                    disabled={!hasDeployment}
+                    disabled={!hasDeployment && !isPublished}
                     onCheckedChange={(checked) => setPublished.mutate({ agentId, enabled: checked })}
                 />
             </div>
 
             {!hasDeployment ? (
-                <p className="text-[11px] text-white/45">
-                    This agent needs an active deployment before it can be published over A2A.
+                <p className="text-[11px] text-amber-300/80">
+                    {isPublished
+                        ? 'Published but has no active deployment — A2A calls will fail until you deploy it.'
+                        : 'This agent needs an active deployment before it can be published over A2A.'}
                 </p>
             ) : null}
 
