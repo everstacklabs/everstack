@@ -1,7 +1,11 @@
 import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
+import type { LogCustomColumnDef } from '@everstack/proto/everstack/logs/v1/logs_service_pb'
 import { Iconify, Loader2, ui } from '@everstack/ui'
 import { useState, useRef, useEffect, memo } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { cn } from '@everstack/utils/functions/cn'
+import { listLogColumns } from '@/server/logs'
+import { LOG_COLUMNS_QUERY_KEY } from './log-column-manager'
 import { Route } from '@/routes/observability/logs'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -19,6 +23,8 @@ import { capitalize } from '@everstack/utils/functions/capitalize'
 import { LogDetailSheet } from './log-detail-sheet'
 
 const { Badge } = ui
+
+const EMPTY_CUSTOM_COLUMNS: LogCustomColumnDef[] = []
 
 // Format tokens with comma separators (used in tooltip)
 function formatTokens(tokens: number | bigint): string {
@@ -43,13 +49,14 @@ function formatTokensPerSec(tps: number): string {
 interface LogLineProps {
 	log: RequestLog
 	isSelected: boolean
+	customColumnDefs: LogCustomColumnDef[]
 	onClick: () => void
 	rowRef: (el: HTMLDivElement | null) => void
 	onHover: (event: React.MouseEvent<HTMLDivElement>) => void
 	onHoverEnd: () => void
 }
 
-const LogLine = memo(({ log, isSelected, onClick, rowRef, onHover, onHoverEnd }: LogLineProps) => {
+const LogLine = memo(({ log, isSelected, customColumnDefs, onClick, rowRef, onHover, onHoverEnd }: LogLineProps) => {
 	const timestamp = formatTimeHHMMSS(log.timestamp)
 	const provider = capitalize(log.provider) || 'N/A'
 	const commandType = log.commandType || 'N/A'
@@ -115,6 +122,15 @@ const LogLine = memo(({ log, isSelected, onClick, rowRef, onHover, onHoverEnd }:
 			)}
 			<span className='text-brand-main-100 ml-4 text-xs shrink-0' style={{ minWidth: '65px' }}>{correlationId}</span>
 			{preview && <span className='text-brand-main-100 ml-4 italic text-xs shrink-0'>"{preview}"</span>}
+			{customColumnDefs.map((def) => {
+				const value = log.customColumns?.[def.key]
+				if (!value) return null
+				return (
+					<span key={def.key} className='text-brand-main-100 ml-4 text-xs shrink-0' title={def.label}>
+						<span className='text-white/40'>{def.label}:</span> {value}
+					</span>
+				)
+			})}
 		</div>
 	)
 })
@@ -141,6 +157,13 @@ export const LogsConsole = ({
 	const isExpanded = !!selectedLogId
 	const [hoveredLog, setHoveredLog] = useState<RequestLog | null>(null)
 	const [tooltipPosition, setTooltipPosition] = useState({ top: 0, left: 0 })
+
+	// Tenant-defined custom columns, surfaced as trailing fields on each line.
+	const { data: customColumnDefs = EMPTY_CUSTOM_COLUMNS } = useQuery({
+		queryKey: LOG_COLUMNS_QUERY_KEY,
+		queryFn: () => listLogColumns(),
+		staleTime: 60_000,
+	})
 
 	// Refs for virtualization and scrolling
 	const parentRef = useRef<HTMLDivElement>(null)
@@ -418,6 +441,7 @@ export const LogsConsole = ({
 											<LogLine
 												log={log}
 												isSelected={log.correlationId === selectedLogId}
+												customColumnDefs={customColumnDefs}
 												onClick={() => handleRowClick(log)}
 												onHover={(e) => handleLogHover(log, e)}
 												onHoverEnd={() => handleLogHover(null)}

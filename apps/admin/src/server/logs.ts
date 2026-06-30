@@ -1,7 +1,16 @@
 import { createServerTransport } from '@/server'
 import { createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { LogsService } from '@everstack/proto/everstack/logs/v1/logs_service_pb'
+import {
+    LogsService,
+    ListLogCustomColumnsRequestSchema,
+    UpsertLogCustomColumnRequestSchema,
+    DeleteLogCustomColumnRequestSchema,
+    LogCustomColumnDefSchema,
+} from '@everstack/proto/everstack/logs/v1/logs_service_pb'
+import type {
+    LogCustomColumnDef,
+} from '@everstack/proto/everstack/logs/v1/logs_service_pb'
 import type {
     ListLogsRequest,
     RequestLog,
@@ -63,5 +72,46 @@ export async function onLogs(
     for await (const log of streamLogs(params, opts)) {
         onLog(log)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Custom log columns (user-defined columns sourced from a LogAttributes key)
+// ---------------------------------------------------------------------------
+
+export type LogColumnInput = {
+    key: string
+    label: string
+    attrKey: string
+    position?: number
+}
+
+export async function listLogColumns(opts?: {
+    signal?: AbortSignal
+}): Promise<LogCustomColumnDef[]> {
+    const req = create(ListLogCustomColumnsRequestSchema, {})
+    const response = await logsClient.listLogCustomColumns(req, {
+        signal: opts?.signal,
+    })
+    return response.columns
+}
+
+export async function upsertLogColumn(
+    input: LogColumnInput,
+): Promise<LogCustomColumnDef | undefined> {
+    const req = create(UpsertLogCustomColumnRequestSchema, {
+        column: create(LogCustomColumnDefSchema, {
+            key: input.key,
+            label: input.label,
+            attrKey: input.attrKey,
+            position: input.position ?? 0,
+        }),
+    })
+    const response = await logsClient.upsertLogCustomColumn(req)
+    return response.column
+}
+
+export async function deleteLogColumn(key: string): Promise<void> {
+    const req = create(DeleteLogCustomColumnRequestSchema, { key })
+    await logsClient.deleteLogCustomColumn(req)
 }
 

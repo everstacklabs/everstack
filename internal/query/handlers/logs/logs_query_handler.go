@@ -85,6 +85,22 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	}
 	whereClause += " AND LogAttributes['tenant_id'] = ?"
 
+	// User-defined attribute columns: project each as a map entry so its value
+	// surfaces from whichever log line in the correlation group carries it.
+	// Keys are validated identifiers (safe to inline as map keys); refs are
+	// bound as parameters. These params sit in the SELECT, ahead of the WHERE
+	// params, so they are prepended to the query args below.
+	customAttrProjection := ""
+	var customAttrSelectArgs []interface{}
+	if len(logsQuery.CustomAttrColumns) > 0 {
+		pairs := make([]string, 0, len(logsQuery.CustomAttrColumns))
+		for _, c := range logsQuery.CustomAttrColumns {
+			pairs = append(pairs, fmt.Sprintf("'%s', max(LogAttributes[?])", c.Key))
+			customAttrSelectArgs = append(customAttrSelectArgs, c.Ref)
+		}
+		customAttrProjection = ", map(" + strings.Join(pairs, ", ") + ") as custom_attr_columns"
+	}
+
 	// ClickHouse query: group by correlation_id to get one log entry per request
 	querySQL := `
 	SELECT
@@ -140,7 +156,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		maxIf(toFloat64OrZero(LogAttributes['stream.avg_chunk_latency_ms']), LogAttributes['stream'] = 'true') as stream_avg_chunk_latency_ms,
 		maxIf(toInt64OrZero(LogAttributes['stream.max_chunk_latency_ms']), LogAttributes['stream'] = 'true') as stream_max_chunk_latency_ms,
 		maxIf(toFloat64OrZero(LogAttributes['stream.tokens_per_second']), LogAttributes['stream'] = 'true') as stream_tokens_per_second,
-		maxIf(toInt64OrZero(LogAttributes['stream.duration_ms']), LogAttributes['stream'] = 'true') as stream_duration_ms
+		maxIf(toInt64OrZero(LogAttributes['stream.duration_ms']), LogAttributes['stream'] = 'true') as stream_duration_ms` + customAttrProjection + `
 	FROM otel_logs
 	` + whereClause + `
 	  AND LogAttributes['correlation_id'] != ''
@@ -192,8 +208,10 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		offset = 0
 	}
 
-	// Build query args based on whether 'to' and tenant filtering is provided
-	var queryArgs []interface{}
+	// Build query args based on whether 'to' and tenant filtering is provided.
+	// Custom-attribute projection params come first (they sit in the SELECT,
+	// ahead of the WHERE params).
+	queryArgs := append([]interface{}{}, customAttrSelectArgs...)
 	queryArgs = append(queryArgs, from.UTC().Format("2006-01-02 15:04:05"))
 	if hasTo {
 		queryArgs = append(queryArgs, to.UTC().Format("2006-01-02 15:04:05"))
@@ -242,7 +260,8 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		var streamTokensPerSecond float64
 		var streamDurationMs int64
 
-		if err := rows.Scan(
+		var customAttrVals map[string]string
+		scanTargets := []interface{}{
 			&log.CorrelationID,
 			&log.Timestamp,
 			&log.FirstTimestamp,
@@ -274,8 +293,18 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 			&streamMaxChunkLatencyMs,
 			&streamTokensPerSecond,
 			&streamDurationMs,
-		); err != nil {
+		}
+		// The custom_attr_columns map column is present only when the query
+		// projected it; scan it into the read model when so.
+		if len(logsQuery.CustomAttrColumns) > 0 {
+			customAttrVals = map[string]string{}
+			scanTargets = append(scanTargets, &customAttrVals)
+		}
+		if err := rows.Scan(scanTargets...); err != nil {
 			continue
+		}
+		if len(customAttrVals) > 0 {
+			log.CustomAttrValues = customAttrVals
 		}
 
 		// Convert uint8 to bool
@@ -970,10 +999,11 @@ func parseFunctionExecutionPayload(payload string) *query.FunctionExecutionReadM
 }
 
 // ListLogs helper executes a list logs query
-func ListLogs(ctx context.Context, queryBus query.QueryBus, from, to time.Time, apiKey, userID string, limit, offset int) ([]query.RequestLogReadModel, error) {
+func ListLogs(ctx context.Context, queryBus query.QueryBus, from, to time.Time, apiKey, userID string, limit, offset int, cols ...CustomAttrColumn) ([]query.RequestLogReadModel, error) {
 	q := NewListLogsQuery(from, to, apiKey, userID)
 	q.Limit = limit
 	q.Offset = offset
+	q.CustomAttrColumns = cols
 	result, err := queryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, err

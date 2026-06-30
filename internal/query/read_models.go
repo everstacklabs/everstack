@@ -224,6 +224,11 @@ type RequestLogReadModel struct {
 
 	// Function executions (for requests that triggered serverless functions)
 	FunctionExecutions []FunctionExecutionReadModel `json:"function_executions,omitempty"`
+
+	// CustomAttrValues holds resolved attribute-sourced custom log column
+	// values, keyed by column key. Only populated when the list query was
+	// given custom log columns.
+	CustomAttrValues map[string]string `json:"custom_attr_values,omitempty"`
 }
 
 // TraceReadModel represents a trace summary for analytics

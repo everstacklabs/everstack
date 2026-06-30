@@ -79,6 +79,11 @@ message RequestLog {
 
     // Function executions (for requests that triggered serverless functions)
     repeated FunctionExecution function_executions = 29;
+
+    // User-defined custom columns: resolved LogAttributes values keyed by the
+    // tenant's column key. Populated only when the tenant has registered log
+    // custom columns (see LogsService.ListLogCustomColumns).
+    map<string, string> custom_columns = 30;
 }
 
 message ListLogsRequest {
