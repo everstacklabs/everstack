@@ -8,6 +8,7 @@ import {
     retryEvalRun,
     getEvalRunItems,
     getEvalRunSummary,
+    compareEvalRuns,
     setBaseline,
     listEvalSchedules,
     createEvalSchedule,
@@ -20,7 +21,7 @@ import {
     type EvalRunItem,
     type EvalSchedule,
 } from '@/server/evals'
-import type { GetEvalRunSummaryResponse } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
+import type { GetEvalRunSummaryResponse, CompareEvalRunsResponse } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 import { useSession } from '@/hooks/auth'
 
 const EVAL_RUNS_KEY = ['eval-runs']
@@ -171,6 +172,21 @@ export function useRetryEvalRun(): UseMutationResult<
             await queryClient.invalidateQueries({ queryKey: EVAL_RUN_ITEMS_KEY })
             await queryClient.invalidateQueries({ queryKey: EVAL_RUN_SUMMARY_KEY })
         },
+    })
+}
+
+export function useCompareEvalRuns(
+    runIds: string[],
+): UseQueryResult<CompareEvalRunsResponse, Error> {
+    const orgId = useOrganizationId()
+    // Sort so the cache key is order-independent (A,B and B,A are one fetch).
+    const key = [...runIds].sort().join(',')
+    return useQuery({
+        queryKey: [...EVAL_RUNS_KEY, 'compare', orgId, key],
+        queryFn: () => compareEvalRuns({ tenantId: orgId, runIds }),
+        enabled: !!orgId && runIds.length >= 2,
+        refetchOnWindowFocus: false,
+        staleTime: 5_000,
     })
 }
 

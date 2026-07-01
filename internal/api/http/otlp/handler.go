@@ -187,6 +187,9 @@ func (h *TracesHandler) insertSpans(ctx context.Context, tenantID string, rss []
 				spanAttrs := attrsToMap(span.GetAttributes())
 				// Same tenant stamp on span attributes — read handlers look at both.
 				spanAttrs["tenant.id"] = tenantID
+				// Price LLM spans that arrive without a cost (coding agents
+				// report tokens but no cost — see enrichSpanCost).
+				enrichSpanCost(spanAttrs)
 
 				traceID := bytesToHex(span.GetTraceId())
 				spanID := bytesToHex(span.GetSpanId())

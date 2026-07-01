@@ -40,6 +40,7 @@ export type PlaygroundRunParams = {
     messages: PlaygroundMessage[]
     temperature?: number
     maxTokens?: number
+    topP?: number
     metadata?: Record<string, string>
 }
 
@@ -75,10 +76,13 @@ export async function* streamChatCompletion(
             ],
         })),
         sampling:
-            params.temperature !== undefined || params.maxTokens !== undefined
+            params.temperature !== undefined ||
+            params.maxTokens !== undefined ||
+            params.topP !== undefined
                 ? {
                       temperature: params.temperature ?? 0,
                       maxTokens: params.maxTokens ?? 0,
+                      topP: params.topP ?? 0,
                   }
                 : undefined,
         // Tag the completion so we can recognise playground re-runs in the

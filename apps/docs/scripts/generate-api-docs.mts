@@ -498,10 +498,11 @@ function extractOperations(spec: any): OperationInfo[] {
 
 function generateOperationMdx(op: OperationInfo): string {
   const lines: string[] = [];
+  const frontmatterTitle = `${op.method.toUpperCase()} ${op.title}`;
 
   // Frontmatter — full: true hides TOC
   lines.push('---');
-  lines.push(`title: "${escMdx(op.title)}"`);
+  lines.push(`title: "${escMdx(frontmatterTitle)}"`);
   if (op.summary) lines.push(`description: "${escMdx(op.summary)}"`);
   lines.push('full: true');
   lines.push('---');

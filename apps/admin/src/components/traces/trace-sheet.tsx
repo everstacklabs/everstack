@@ -1,10 +1,12 @@
 import { Iconify, ui } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
 import { TraceTreeView, type TraceTreeViewRef } from './trace-tree-view'
 import { TraceTimeline } from './trace-timeline'
+import { AgentGraph } from './agent-graph'
 import { TraceOverview } from './trace-overview'
+import { TraceLogs } from './trace-logs'
 import { InputWithIcon } from '@everstack/ui/components'
 import { Route } from '@/routes/observability/traces'
 import { cn } from '@everstack/utils/functions/cn'
@@ -37,11 +39,16 @@ export function TraceSheet({ trace }: TraceSheetProps) {
     const isCollapsed = search.panelCollapsed === 'true'
     const isAllExpanded = search.treeExpanded !== 'false' // Default to true
     const showTimeline = search.timeline === 'true'
+    const showGraph = search.graph === 'true'
+    const showLogs = search.logs === 'true'
     const { showMetadata, showDuration, setShowMetadata, setShowDuration } = useTracesStore()
     const leftPanelRef = useRef<HTMLDivElement | null>(null)
     const panelRef = useRef<ImperativePanelHandle>(null)
     const panelElementRef = useRef<HTMLDivElement>(null)
     const treeViewRef = useRef<TraceTreeViewRef>(null)
+    // Animate the panel width only when NOT dragging (programmatic collapse),
+    // so live resizing tracks the cursor instantly instead of lagging behind.
+    const [isResizing, setIsResizing] = useState(false)
     const [hoveredSpanId, setHoveredSpanId] = useState<string | undefined>(undefined)
     const [layoutVersion, setLayoutVersion] = useState(0)
 
@@ -54,6 +61,16 @@ export function TraceSheet({ trace }: TraceSheetProps) {
 
     // Find the selected span
     const selectedSpan = selectedSpanId ? spans?.find(s => s.spanId === selectedSpanId) : undefined
+
+    // Session id for correlated logs (fallback path when log records carry no
+    // trace id). Derived from the trace's spans.
+    const sessionId = useMemo(() => {
+        for (const s of spans ?? []) {
+            const v = s.spanAttributes?.['session.id'] || s.spanAttributes?.['session_id']
+            if (v) return v
+        }
+        return undefined
+    }, [spans])
 
     useEffect(() => {
         if (!leftPanelRef.current) return
@@ -114,11 +131,15 @@ export function TraceSheet({ trace }: TraceSheetProps) {
             >
                 <ResizablePanel
                     ref={panelRef}
-                    className="max-w-1/3 min-w-[20px] transition-[flex-basis,flex-grow] duration-300 ease-in-out data-[transitioning=false]:duration-0"
+                    className={cn(
+                        'min-w-0 overflow-hidden',
+                        !isResizing &&
+                            'transition-[flex-basis,flex-grow] duration-300 ease-in-out',
+                    )}
                     defaultSize={33}
                     collapsible={true}
                     minSize={1}
-                    data-transitioning="true"
+                    maxSize={55}
                 >
                     <div ref={panelElementRef} className='w-full h-full'>
                         <div ref={leftPanelRef} className='w-full h-full'>
@@ -212,6 +233,7 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                                                                 search: (prev) => ({
                                                                     ...prev,
                                                                     timeline: showTimeline ? undefined : 'true',
+                                                                    graph: undefined,
                                                                     view: undefined,
                                                                 }),
                                                                 replace: true,
@@ -221,6 +243,51 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                                                         <Iconify.Icon
                                                             icon='ic:round-view-timeline'
                                                             className={cn('w-6 h-6 transition-colors', showTimeline ? 'text-brand-secondary-400' : 'text-white/60')}
+                                                        />
+                                                    </Button>
+                                                </Tooltip>
+                                                <Tooltip content={showGraph ? "Hide Graph" : "Agent Graph"}>
+                                                    <Button
+                                                        variant='ghost'
+                                                        size='icon'
+                                                        onClick={() => {
+                                                            navigate({
+                                                                search: (prev) => ({
+                                                                    ...prev,
+                                                                    graph: showGraph ? undefined : 'true',
+                                                                    timeline: undefined,
+                                                                    view: undefined,
+                                                                }),
+                                                                replace: true,
+                                                            })
+                                                        }}
+                                                    >
+                                                        <Iconify.Icon
+                                                            icon='hugeicons:workflow-square-06'
+                                                            className={cn('w-5 h-5 transition-colors', showGraph ? 'text-brand-secondary-400' : 'text-white/60')}
+                                                        />
+                                                    </Button>
+                                                </Tooltip>
+                                                <Tooltip content={showLogs ? "Hide Logs" : "Logs"}>
+                                                    <Button
+                                                        variant='ghost'
+                                                        size='icon'
+                                                        onClick={() => {
+                                                            navigate({
+                                                                search: (prev) => ({
+                                                                    ...prev,
+                                                                    logs: showLogs ? undefined : 'true',
+                                                                    graph: undefined,
+                                                                    timeline: undefined,
+                                                                    view: undefined,
+                                                                }),
+                                                                replace: true,
+                                                            })
+                                                        }}
+                                                    >
+                                                        <Iconify.Icon
+                                                            icon='ph:scroll-duotone'
+                                                            className={cn('w-5 h-5 transition-colors', showLogs ? 'text-brand-secondary-400' : 'text-white/60')}
                                                         />
                                                     </Button>
                                                 </Tooltip>
@@ -262,22 +329,34 @@ export function TraceSheet({ trace }: TraceSheetProps) {
                         </div>
                     </div>
                 </ResizablePanel>
-                <ResizableHandle
-                    onDragging={(isDragging) => {
-                        if (panelElementRef.current) {
-                            panelElementRef.current.setAttribute('data-transitioning', String(!isDragging))
-                        }
-                    }}
-                />
-                <ResizablePanel className='min-w-2/3 space-y-4 py-2'>
-                    <div className='h-full overflow-auto'>
-                        {showTimeline && (
-                            <div className='px-2 overflow-auto'>
-                                <TraceTimeline traceId={trace.traceId} onSpanHover={setHoveredSpanId} selectedSpanId={selectedSpanId} />
-                            </div>
-                        )}
-                        <TraceOverview trace={trace} selectedSpan={selectedSpan} allSpans={spans} />
-                    </div>
+                <ResizableHandle onDragging={setIsResizing} />
+                <ResizablePanel
+                    className='min-w-0 space-y-4 py-2'
+                    defaultSize={67}
+                    minSize={40}
+                >
+                    {showGraph ? (
+                        <div className='h-full w-full'>
+                            <AgentGraph
+                                spans={spans ?? []}
+                                selectedSpanId={selectedSpanId}
+                                onSelectSpan={(id) => navigate({ search: (prev) => ({ ...prev, span: id }), replace: true })}
+                            />
+                        </div>
+                    ) : showLogs ? (
+                        <div className='h-full overflow-auto'>
+                            <TraceLogs traceId={trace.traceId} sessionId={sessionId} selectedSpanId={selectedSpanId} />
+                        </div>
+                    ) : (
+                        <div className='h-full overflow-auto'>
+                            {showTimeline && (
+                                <div className='px-2 overflow-auto'>
+                                    <TraceTimeline traceId={trace.traceId} onSpanHover={setHoveredSpanId} selectedSpanId={selectedSpanId} />
+                                </div>
+                            )}
+                            <TraceOverview trace={trace} selectedSpan={selectedSpan} allSpans={spans} />
+                        </div>
+                    )}
                 </ResizablePanel>
             </ResizablePanelGroup>
         </TooltipProvider >

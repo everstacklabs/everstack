@@ -220,7 +220,16 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		return nil, fmt.Errorf("failed to configure machine: %w", err)
 	}
 
-	bootArgs := "console=ttyS0 reboot=k panic=1 pci=off"
+	// random.trust_cpu=on credits the CPU's RDRAND/RDSEED as initialized
+	// entropy at boot, so the kernel CRNG is ready immediately. Without it
+	// a Firecracker microVM has no entropy source: systemd-random-seed and
+	// any crypto-dependent unit (the guest agent's shell server) block on
+	// /dev/random for minutes, hanging boot. Captured in production console
+	// tails as "A start job is running for Save Random Seed (…/10min)" — the
+	// guest never finishes booting and the VM is reaped ~5min in. The
+	// virtio-rng device below provides ongoing entropy; this flag fixes the
+	// initial-seed blockage on every modern x86 host (RDRAND present).
+	bootArgs := "console=ttyS0 reboot=k panic=1 pci=off random.trust_cpu=on"
 	if err := apiClient.put(ctx, "/boot-source", map[string]interface{}{
 		"kernel_image_path": cfg.KernelPath,
 		"boot_args":         bootArgs,
@@ -247,6 +256,19 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	}); err != nil {
 		killAndReap()
 		return nil, fmt.Errorf("failed to configure vsock: %w", err)
+	}
+
+	// Attach a virtio-rng entropy device so the guest has an ongoing
+	// hardware RNG (/dev/hwrng) feeding its CRNG. Complements
+	// random.trust_cpu=on in the boot args (which handles the initial
+	// seed): together they stop the guest blocking on /dev/random.
+	// Best-effort — a Firecracker build or guest kernel without virtio-rng
+	// support should not fail VM creation, since random.trust_cpu already
+	// covers the boot-critical seeding. Must be configured before
+	// InstanceStart, like the other devices.
+	if err := apiClient.put(ctx, "/entropy", map[string]interface{}{}); err != nil {
+		logger.WithFields("vm_id", id, "error", err.Error()).
+			Warn("firecracker: virtio-rng entropy device not attached (continuing; random.trust_cpu covers initial seed)")
 	}
 
 	// Configure network if not denied

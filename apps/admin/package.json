@@ -43,6 +43,7 @@
     "framer-motion": "^12.23.22",
     "js-yaml": "^4.1.0",
     "json-schema": "^0.4.0",
+    "lightweight-charts": "^5.2.0",
     "lucide-react": "^0.476.0",
     "marked": "^17.0.4",
     "monaco-editor": "^0.52.2",

@@ -59,6 +59,44 @@ type ListTracesQuery struct {
 	MaxCost         *float64 `json:"max_cost,omitempty"`
 	MinDurationNs   *int64   `json:"min_duration_ns,omitempty"`
 	MaxDurationNs   *int64   `json:"max_duration_ns,omitempty"`
+
+	// CustomAttrColumns are user-defined columns sourced from a span attribute.
+	// The handler projects each as max(SpanAttributes[?]) so the value surfaces
+	// from whichever span carries it. Key is a validated identifier (safe to
+	// inline as a map key); Ref is bound as a parameter.
+	CustomAttrColumns []CustomAttrColumn `json:"custom_attr_columns,omitempty"`
+
+	// SemanticMappings is field -> extra attribute keys (tenant aliases). Folded
+	// into the coalesce for that field in the list query.
+	SemanticMappings map[string][]string `json:"semantic_mappings,omitempty"`
+
+	// ClassificationRules are tenant SpanName-pattern -> kind rules folded into
+	// the trace_kinds derivation. Pattern is bound as a parameter; Kind is
+	// charset-validated and inlined as the array element value.
+	ClassificationRules []ClassificationRule `json:"classification_rules,omitempty"`
+}
+
+// ClassificationRule is one tenant trace-kind rule.
+type ClassificationRule struct {
+	Pattern string // SpanName LIKE pattern, bound as a parameter
+	Kind    string // validated label, inlined as the array element value
+}
+
+// CustomAttrColumn is one user-defined attribute-sourced column.
+type CustomAttrColumn struct {
+	Key string // validated ^[a-zA-Z0-9_]+$, safe to inline as a map key
+	Ref string // span attribute name, bound as a query parameter
+}
+
+// SemanticMappings adds tenant-supplied extra attribute keys per typed field
+// (model/provider/session/user/cost/input/output/*_tokens). The handler folds
+// these into the coalesce so a tenant's own attribute names populate the
+// built-in columns. Keys are charset-validated before inlining.
+func (q *ListTracesQuery) extraKeys(field string) []string {
+	if q.SemanticMappings == nil {
+		return nil
+	}
+	return q.SemanticMappings[field]
 }
 
 func NewListTracesQuery(tenantID string, startTime, endTime time.Time, model, provider, statusCode, correlationID, userID, traceID string) *ListTracesQuery {

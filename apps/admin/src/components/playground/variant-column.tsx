@@ -1,0 +1,299 @@
+import { Link } from '@tanstack/react-router'
+import { ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
+import {
+    Check,
+    Copy,
+    Database,
+    Loader2,
+    Play,
+    SlidersHorizontal,
+    Square,
+    Timer,
+    X,
+} from 'lucide-react'
+import { useState } from 'react'
+import { cn } from '@everstack/utils/functions/cn'
+import type { PlaygroundVariant } from '@/stores/playground-store'
+import type { VariantRunState } from '@/stores/playground-run-store'
+
+const {
+    Card,
+    CardContent,
+    Popover,
+    PopoverContent,
+    PopoverTrigger,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} = ui
+
+type VariantColumnProps = {
+    index: number
+    variant: PlaygroundVariant
+    run?: VariantRunState
+    modelOptions: string[]
+    canRemove: boolean
+    onChange: (patch: Partial<Omit<PlaygroundVariant, 'id'>>) => void
+    onRemove: () => void
+    onRun: () => void
+    onStop: () => void
+    onAddToDataset?: () => void
+}
+
+function ParamsPopover({
+    variant,
+    onChange,
+}: Pick<VariantColumnProps, 'variant' | 'onChange'>) {
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <button
+                    type="button"
+                    className="p-1 rounded text-white/40 hover:text-white hover:bg-brand-main-700/60 transition-colors"
+                    title="Sampling parameters"
+                >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                </button>
+            </PopoverTrigger>
+            <PopoverContent
+                align="end"
+                className="w-64 bg-brand-main-900 border-brand-main-500 p-3 space-y-3"
+            >
+                <div className="space-y-1">
+                    <label className="text-[10px] text-white/40 uppercase tracking-wide flex justify-between">
+                        <span>Temperature</span>
+                        <span className="font-mono text-white/70">
+                            {variant.temperature.toFixed(2)}
+                        </span>
+                    </label>
+                    <input
+                        type="range"
+                        min={0}
+                        max={2}
+                        step={0.05}
+                        value={variant.temperature}
+                        onChange={(e) => onChange({ temperature: Number(e.target.value) })}
+                        className="w-full accent-brand-secondary-500"
+                    />
+                </div>
+                <div className="space-y-1">
+                    <label className="text-[10px] text-white/40 uppercase tracking-wide flex justify-between">
+                        <span>Top P</span>
+                        <span className="font-mono text-white/70">
+                            {variant.topP !== undefined ? variant.topP.toFixed(2) : 'default'}
+                        </span>
+                    </label>
+                    <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={variant.topP ?? 1}
+                        onChange={(e) => onChange({ topP: Number(e.target.value) })}
+                        className="w-full accent-brand-secondary-500"
+                    />
+                </div>
+                <div className="space-y-1">
+                    <label className="text-[10px] text-white/40 uppercase tracking-wide">
+                        Max tokens
+                    </label>
+                    <input
+                        type="number"
+                        min={1}
+                        value={variant.maxTokens ?? ''}
+                        placeholder="default"
+                        onChange={(e) =>
+                            onChange({
+                                maxTokens: e.target.value
+                                    ? Math.max(1, Number(e.target.value))
+                                    : undefined,
+                            })
+                        }
+                        className="w-full bg-brand-main-700/60 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
+                    />
+                </div>
+            </PopoverContent>
+        </Popover>
+    )
+}
+
+export function VariantColumn({
+    index,
+    variant,
+    run,
+    modelOptions,
+    canRemove,
+    onChange,
+    onRemove,
+    onRun,
+    onStop,
+    onAddToDataset,
+}: VariantColumnProps) {
+    const [copied, setCopied] = useState(false)
+    const status = run?.status ?? 'idle'
+    const streaming = status === 'running'
+
+    const copyOutput = async () => {
+        if (!run?.text) return
+        try {
+            await navigator.clipboard.writeText(run.text)
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1200)
+        } catch {
+            toast.error('Could not copy output')
+        }
+    }
+
+    return (
+        <Card className="border-brand-main-500 bg-brand-main-900/40 flex-1 min-w-[300px] overflow-hidden flex flex-col">
+            {/* Header: model picker + params + run controls */}
+            <div className="flex items-center gap-1.5 px-2.5 py-2 border-b border-brand-main-700">
+                <span className="text-[10px] font-mono text-white/30 shrink-0">
+                    {String.fromCharCode(65 + index)}
+                </span>
+                <div className="flex-1 min-w-0">
+                    {modelOptions.length > 0 ? (
+                        <Select
+                            value={variant.model}
+                            onValueChange={(model) => onChange({ model })}
+                        >
+                            <SelectTrigger className="h-7 bg-brand-main-700/60 border-brand-main-500 text-xs">
+                                <SelectValue placeholder="Pick a model" />
+                            </SelectTrigger>
+                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                                {modelOptions.map((m) => (
+                                    <SelectItem key={m} value={m} className="text-xs text-white/80">
+                                        {m}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    ) : (
+                        <input
+                            type="text"
+                            value={variant.model}
+                            onChange={(e) => onChange({ model: e.target.value })}
+                            placeholder="@openai/gpt-4o-mini"
+                            className="w-full h-7 bg-brand-main-700/60 text-xs text-zinc-200 rounded px-2 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
+                        />
+                    )}
+                </div>
+                <ParamsPopover variant={variant} onChange={onChange} />
+                {streaming ? (
+                    <button
+                        type="button"
+                        onClick={onStop}
+                        className="p-1 rounded text-rose-400 hover:bg-rose-500/10 transition-colors"
+                        title="Stop"
+                    >
+                        <Square className="h-3.5 w-3.5" />
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        onClick={onRun}
+                        disabled={!variant.model.trim()}
+                        className="p-1 rounded text-brand-secondary-300 hover:bg-brand-secondary-500/10 disabled:text-white/20 disabled:hover:bg-transparent transition-colors"
+                        title="Run this variant"
+                    >
+                        <Play className="h-3.5 w-3.5" />
+                    </button>
+                )}
+                {canRemove && (
+                    <button
+                        type="button"
+                        onClick={onRemove}
+                        className="p-1 rounded text-white/30 hover:text-rose-400 transition-colors"
+                        title="Remove variant"
+                    >
+                        <X className="h-3.5 w-3.5" />
+                    </button>
+                )}
+            </div>
+
+            {/* Output */}
+            <CardContent className="flex-1 overflow-auto font-mono text-xs !p-3">
+                {status === 'error' ? (
+                    <pre className="whitespace-pre-wrap text-rose-300">{run?.error}</pre>
+                ) : run?.text ? (
+                    <pre className="whitespace-pre-wrap text-zinc-100 leading-relaxed">
+                        {run.text}
+                        {streaming && (
+                            <span className="inline-block w-1.5 h-3 bg-brand-secondary-400/70 ml-px align-middle animate-pulse" />
+                        )}
+                    </pre>
+                ) : streaming ? (
+                    <div className="flex items-center gap-2 text-white/40">
+                        <Loader2 className="h-3 w-3 animate-spin" /> Waiting for first token…
+                    </div>
+                ) : (
+                    <div className="text-white/25">
+                        {variant.model.trim()
+                            ? 'Run to see the response.'
+                            : 'Pick a model to run this variant.'}
+                    </div>
+                )}
+            </CardContent>
+
+            {/* Footer: timings + trace link + copy */}
+            <div
+                className={cn(
+                    'flex items-center gap-3 px-2.5 py-1.5 border-t border-brand-main-700 text-[10px] text-white/40',
+                    status === 'idle' && !run?.text && 'opacity-0 pointer-events-none',
+                )}
+            >
+                {status === 'aborted' && <span className="text-amber-300/80">stopped</span>}
+                {run?.ttftMs !== undefined && (
+                    <span className="inline-flex items-center gap-1 font-mono">
+                        <Timer className="h-3 w-3" />
+                        {run.ttftMs}ms first token
+                    </span>
+                )}
+                {run?.durationMs !== undefined && (
+                    <span className="font-mono">{(run.durationMs / 1000).toFixed(2)}s total</span>
+                )}
+                <span className="ml-auto inline-flex items-center gap-2">
+                    {run?.traceId && (
+                        <Link
+                            to="/observability/traces"
+                            search={(p: Record<string, unknown>) => ({
+                                ...p,
+                                trace: run.traceId,
+                            })}
+                            className="font-mono hover:text-white transition-colors"
+                        >
+                            trace {run.traceId.slice(0, 8)}…
+                        </Link>
+                    )}
+                    {run?.text && !streaming && onAddToDataset && (
+                        <button
+                            type="button"
+                            onClick={onAddToDataset}
+                            className="p-0.5 rounded hover:text-white transition-colors"
+                            title="Add this run to a dataset"
+                        >
+                            <Database className="h-3 w-3" />
+                        </button>
+                    )}
+                    {run?.text && !streaming && (
+                        <button
+                            type="button"
+                            onClick={copyOutput}
+                            className="p-0.5 rounded hover:text-white transition-colors"
+                            title="Copy output"
+                        >
+                            {copied ? (
+                                <Check className="h-3 w-3 text-emerald-400" />
+                            ) : (
+                                <Copy className="h-3 w-3" />
+                            )}
+                        </button>
+                    )}
+                </span>
+            </div>
+        </Card>
+    )
+}

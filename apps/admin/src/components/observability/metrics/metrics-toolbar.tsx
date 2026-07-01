@@ -1,12 +1,15 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import dayjs from 'dayjs'
 import { ui } from '@everstack/ui'
 import { Download, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import type { BoardGraphKey } from './metrics-board'
 import { BOARD_GRAPHS } from './metrics-board'
+import { Badge } from '@everstack/ui/components'
 
 const {
   Button,
+  DateTimePicker,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -14,6 +17,9 @@ const {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Select,
   SelectContent,
   SelectItem,
@@ -31,6 +37,8 @@ export function MetricsToolbar({
   granularity,
   compare,
   timeRange,
+  from,
+  to,
   providerOptions,
   modelOptions,
   environmentOptions,
@@ -43,6 +51,7 @@ export function MetricsToolbar({
   onGranularityChange,
   onCompareChange,
   onTimeRangeChange,
+  onCustomRangeChange,
   onGraphToggle,
 }: {
   provider: string
@@ -51,6 +60,8 @@ export function MetricsToolbar({
   granularity: string
   compare: boolean
   timeRange: string
+  from?: string
+  to?: string
   providerOptions: string[]
   modelOptions: string[]
   environmentOptions: string[]
@@ -63,9 +74,17 @@ export function MetricsToolbar({
   onGranularityChange: (value: string) => void
   onCompareChange: (value: boolean) => void
   onTimeRangeChange: (value: string) => void
+  onCustomRangeChange: (range: { start: Date; end: Date }) => void
   onGraphToggle: (key: BoardGraphKey, value: boolean) => void
 }) {
   const queryClient = useQueryClient()
+  const [rangeOpen, setRangeOpen] = useState(false)
+  const customRange =
+    from && to ? { start: new Date(from), end: new Date(to) } : null
+  const formatCustomRange = () => {
+    if (!customRange) return 'Select dates'
+    return `${dayjs(customRange.start).format('MMM D, HH:mm')} - ${dayjs(customRange.end).format('MMM D, HH:mm')}`
+  }
   const graphsCount = useMemo(
     () => Object.values(visibleGraphs).filter(Boolean).length,
     [visibleGraphs],
@@ -159,21 +178,59 @@ export function MetricsToolbar({
           </SelectContent>
         </Select>
 
-        <Select value={timeRange} onValueChange={onTimeRangeChange}>
-          <SelectTrigger className="h-8 w-[112px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="border-brand-main-600 bg-brand-main-900">
-            <SelectItem value="15m">15m</SelectItem>
-            <SelectItem value="1h">1h</SelectItem>
-            <SelectItem value="24h">24h</SelectItem>
-            <SelectItem value="3d">3d</SelectItem>
-            <SelectItem value="7d">7d</SelectItem>
-            <SelectItem value="14d">14d</SelectItem>
-            <SelectItem value="30d">30d</SelectItem>
-            <SelectItem value="90d">90d</SelectItem>
-          </SelectContent>
-        </Select>
+        <Popover open={rangeOpen} onOpenChange={setRangeOpen}>
+          <Select
+            value={timeRange}
+            onValueChange={(value) => {
+              if (value === 'custom') setRangeOpen(true)
+              onTimeRangeChange(value)
+            }}
+          >
+            {timeRange === 'custom' ? (
+              <PopoverTrigger asChild>
+                <SelectTrigger className="h-8 min-w-[200px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+                  <SelectValue>{formatCustomRange()}</SelectValue>
+                </SelectTrigger>
+              </PopoverTrigger>
+            ) : (
+              <SelectTrigger className="h-8 w-[112px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+                <SelectValue />
+              </SelectTrigger>
+            )}
+            <SelectContent className="border-brand-main-600 bg-brand-main-900">
+              <SelectItem value="15m">15m</SelectItem>
+              <SelectItem value="1h">1h</SelectItem>
+              <SelectItem value="24h">24h</SelectItem>
+              <SelectItem value="3d">3d</SelectItem>
+              <SelectItem value="7d">7d</SelectItem>
+              <SelectItem value="14d">14d</SelectItem>
+              <SelectItem value="30d">30d</SelectItem>
+              <SelectItem value="90d">90d</SelectItem>
+              <SelectItem
+                value="custom"
+                onPointerDown={() => {
+                  if (timeRange === 'custom') setTimeout(() => setRangeOpen(true), 0)
+                }}
+              >
+                Custom
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          <PopoverContent
+            className="w-auto rounded p-0"
+            align="end"
+            side="bottom"
+          >
+            <DateTimePicker
+              dateRange={customRange}
+              onDateRangeChange={(range: { start: Date; end: Date }) => {
+                onCustomRangeChange(range)
+                setRangeOpen(false)
+              }}
+              onOpenChange={setRangeOpen}
+            />
+          </PopoverContent>
+        </Popover>
 
         <label className="flex h-8 items-center gap-2 rounded border border-brand-main-600 bg-brand-main-800/50 px-2 text-xs text-white/70">
           Compare
@@ -182,9 +239,9 @@ export function MetricsToolbar({
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8 gap-1.5">
+            <Button variant="outline" className="font-normal h-8 gap-1.5 text-xs">
               <SlidersHorizontal className="size-3.5" />
-              Graphs {graphsCount}
+              Graphs <Badge variant="secondary" className='text-[10px]'>{graphsCount}</Badge>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -228,7 +285,6 @@ export function MetricsToolbar({
 
         <Button
           variant="outline"
-          size="icon"
           className="h-8 w-8"
           onClick={() =>
             queryClient.invalidateQueries({

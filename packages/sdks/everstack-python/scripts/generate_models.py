@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Model Type Generator for the Python SDK.
 
-Reads the model catalog from data/catalog/models.yaml and generates
+Reads the model catalog from model-catalog/providers and generates
 Python type aliases for type-safe model autocomplete.
 
 Usage: python scripts/generate_models.py
@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime, timezone
+import json
+import os
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterable, List, Set
 
 try:
     import yaml
@@ -21,7 +23,12 @@ except ImportError:
     sys.exit(1)
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-CATALOG_PATH = SCRIPT_DIR.parent.parent.parent.parent / "data" / "catalog" / "models.yaml"
+CATALOG_DIR = Path(
+    os.environ.get(
+        "EVERSTACK_MODEL_CATALOG_PATH",
+        SCRIPT_DIR.parent.parent.parent.parent / "model-catalog",
+    )
+).resolve()
 OUTPUT_PATH = SCRIPT_DIR.parent / "src" / "everstack" / "generated" / "models.py"
 
 
@@ -29,24 +36,98 @@ def to_title_case(s: str) -> str:
     return "".join(w.capitalize() for w in s.replace("-", "_").split("_"))
 
 
-def generate(catalog: Dict[str, Any]) -> str:
+def quote(value: str) -> str:
+    return json.dumps(value)
+
+
+def read_yaml(path: Path) -> Dict[str, Any]:
+    with path.open() as f:
+        data = yaml.safe_load(f)
+    return data or {}
+
+
+def normalize_model(model: Dict[str, Any], model_path: Path) -> Dict[str, Any]:
+    name = model.get("name")
+    if not name:
+        raise ValueError(f"Model file missing name: {model_path}")
+
+    cost = model.get("cost") or {}
+    limits = model.get("limits") or {}
+    return {
+        "name": name,
+        "display_name": model.get("display_name", name),
+        "capabilities": model.get("capabilities", []),
+        "max_tokens": limits.get("max_tokens", model.get("max_tokens", 0)),
+        "input_cost_per_1k": cost.get("input_per_1k", model.get("input_cost_per_1k", 0)),
+        "output_cost_per_1k": cost.get("output_per_1k", model.get("output_cost_per_1k", 0)),
+        "status": model.get("status", "stable"),
+    }
+
+
+def load_catalog(catalog_dir: Path) -> Dict[str, Any]:
+    providers_dir = catalog_dir / "providers"
+    if not providers_dir.exists():
+        raise FileNotFoundError(f"Catalog providers directory not found: {providers_dir}")
+
+    providers: Dict[str, Any] = {}
+    for provider_dir in sorted(p for p in providers_dir.iterdir() if p.is_dir()):
+        provider_path = provider_dir / "provider.yaml"
+        if not provider_path.exists():
+            continue
+
+        provider_config = read_yaml(provider_path)
+        models_dir = provider_dir / "models"
+        models = []
+        if models_dir.exists():
+            for model_path in sorted(models_dir.glob("*.yaml")):
+                models.append(normalize_model(read_yaml(model_path), model_path))
+
+        provider_id = provider_dir.name
+        providers[provider_id] = {
+            "name": provider_config.get("display_name")
+            or provider_config.get("name")
+            or provider_id,
+            "base_url": provider_config.get("base_url", ""),
+            "models": models,
+        }
+
+    return {"providers": providers}
+
+
+def load_catalog_metadata(catalog_dir: Path) -> Dict[str, str]:
+    manifest_path = catalog_dir / "manifest.yaml"
+    if not manifest_path.exists():
+        return {}
+
+    manifest = read_yaml(manifest_path)
+    return {
+        "version": manifest.get("version", ""),
+        "generated_at": manifest.get("generated_at", ""),
+    }
+
+
+def literal_alias(name: str, values: Iterable[str], fallback: str = "str") -> List[str]:
+    unique_values = sorted(set(values))
+    if not unique_values:
+        return [f"{name} = {fallback}"]
+
+    lines = [f"{name} = Literal["]
+    for value in unique_values:
+        lines.append(f"    {quote(value)},")
+    lines.append("]")
+    return lines
+
+
+def generate(catalog: Dict[str, Any], metadata: Dict[str, str]) -> str:
     lines: List[str] = [
         "# AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY",
-        "# Generated from data/catalog/models.yaml",
-        f"# Last generated: {datetime.now(timezone.utc).isoformat()}",
+        "# Generated from model-catalog/providers",
+        f"# Catalog version: {metadata.get('version') or 'unknown'}",
+        f"# Catalog generated: {metadata.get('generated_at') or datetime.now(timezone.utc).isoformat()}",
         "",
         "from __future__ import annotations",
         "",
         "from typing import List, Literal, NamedTuple, Optional, Sequence, Tuple, Union",
-        "",
-        "",
-        "Capability = Literal[",
-        '    "chat", "embeddings", "function_calling", "vision",',
-        '    "extended_thinking", "computer_use", "reasoning", "rerank", "completions",',
-        '    "audio",',
-        "]",
-        "",
-        'Status = Literal["stable", "experimental", "preview"]',
         "",
         "",
     ]
@@ -54,6 +135,8 @@ def generate(catalog: Dict[str, Any]) -> str:
     provider_type_names: List[str] = []
     all_model_ids: List[str] = []
     metadata_entries: List[Dict[str, Any]] = []
+    capabilities: Set[str] = set()
+    statuses: Set[str] = set()
 
     providers = catalog.get("providers", {})
     for provider_id in sorted(providers):
@@ -68,7 +151,7 @@ def generate(catalog: Dict[str, Any]) -> str:
         type_name = f"{to_title_case(provider_id)}Model"
         provider_type_names.append(type_name)
 
-        literals = [f'    "@{provider_id}/{m["name"]}"' for m in active]
+        literals = [f"    {quote('@' + provider_id + '/' + m['name'])}" for m in active]
         lines.append(f"{type_name} = Literal[")
         lines.append(",\n".join(literals) + ",")
         lines.append("]")
@@ -88,6 +171,8 @@ def generate(catalog: Dict[str, Any]) -> str:
                     "status": m.get("status", "stable"),
                 }
             )
+            capabilities.update(m.get("capabilities", []))
+            statuses.add(m.get("status", "stable"))
 
     # AllModels union
     if provider_type_names:
@@ -98,8 +183,17 @@ def generate(catalog: Dict[str, Any]) -> str:
         lines.append("AllModels = str")
     lines.append("")
 
+    lines.extend(literal_alias("Capability", capabilities))
+    lines.append("")
+    lines.extend(literal_alias("Status", statuses))
+    lines.append("")
+
     # Provider literal
-    provider_ids = sorted(p for p in providers if providers[p].get("models"))
+    provider_ids = sorted(
+        p
+        for p in providers
+        if any(m.get("status") != "deprecated" for m in providers[p].get("models") or [])
+    )
     lines.append("Provider = Literal[")
     lines.append("    " + ", ".join(f'"{p}"' for p in provider_ids) + ",")
     lines.append("]")
@@ -131,15 +225,16 @@ def generate(catalog: Dict[str, Any]) -> str:
     lines.append("")
     lines.append("MODEL_METADATA: Tuple[ModelMetadata, ...] = (")
     for m in metadata_entries:
-        caps = ", ".join(f'"{c}"' for c in m["capabilities"])
+        caps = ", ".join(quote(c) for c in m["capabilities"])
+        capability_tuple = f"({caps},)" if caps else "()"
         lines.append("    ModelMetadata(")
-        lines.append(f'        id="{m["id"]}",')
-        lines.append(f'        provider="{m["provider"]}",')
-        lines.append(f'        model="{m["model"]}",')
-        lines.append(f'        display_name="{m["display_name"]}",')
-        lines.append(f"        capabilities=({caps},),")
+        lines.append(f"        id={quote(m['id'])},")
+        lines.append(f"        provider={quote(m['provider'])},")
+        lines.append(f"        model={quote(m['model'])},")
+        lines.append(f"        display_name={quote(m['display_name'])},")
+        lines.append(f"        capabilities={capability_tuple},")
         lines.append(f'        max_tokens={m["max_tokens"]},')
-        lines.append(f'        status="{m["status"]}",')
+        lines.append(f"        status={quote(m['status'])},")
         lines.append("    ),")
     lines.append(")")
     lines.append("")
@@ -168,18 +263,19 @@ def generate(catalog: Dict[str, Any]) -> str:
 
 
 def main() -> None:
-    print(f"Reading catalog from: {CATALOG_PATH}")
+    print(f"Reading catalog from: {CATALOG_DIR}")
 
-    if not CATALOG_PATH.exists():
-        print(f"Catalog file not found: {CATALOG_PATH}", file=sys.stderr)
+    try:
+        catalog = load_catalog(CATALOG_DIR)
+        metadata = load_catalog_metadata(CATALOG_DIR)
+    except Exception as exc:
+        print(f"Failed to load catalog: {exc}", file=sys.stderr)
         sys.exit(1)
-
-    catalog = yaml.safe_load(CATALOG_PATH.read_text())
 
     providers = catalog.get("providers", {})
     print(f"Found providers: {', '.join(sorted(providers))}")
 
-    output = generate(catalog)
+    output = generate(catalog, metadata)
 
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT_PATH.write_text(output)

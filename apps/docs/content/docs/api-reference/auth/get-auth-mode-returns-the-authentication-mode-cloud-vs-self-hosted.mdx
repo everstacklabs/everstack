@@ -1,5 +1,5 @@
 ---
-title: "GET Get Auth Mode"
+title: "GET Get Auth Mode returns the authentication mode (cloud vs self-hosted)"
 description: "GetAuthMode returns the authentication mode (cloud vs self-hosted)"
 full: true
 ---
@@ -34,7 +34,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X GET "https://{instance}.{region}.everstack.ai/v1/auth/mode" \
+curl -X GET "http://localhost:8089/v1/auth/mode" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json"
 ```
@@ -43,7 +43,7 @@ curl -X GET "https://{instance}.{region}.everstack.ai/v1/auth/mode" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/auth/mode", {
+const response = await fetch("http://localhost:8089/v1/auth/mode", {
   method: "GET",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -60,7 +60,7 @@ const data = await response.json();
 import requests
 
 response = requests.get(
-    "https://{instance}.{region}.everstack.ai/v1/auth/mode",
+    "http://localhost:8089/v1/auth/mode",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

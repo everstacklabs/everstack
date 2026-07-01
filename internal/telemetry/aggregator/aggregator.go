@@ -11,6 +11,16 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
+// sessionIDExpr / userIDExpr coalesce the session/user id across the
+// Everstack-native key, OTel GenAI, and OpenInference, so spans ingested via any
+// SDK group into the same session/user in the Sessions / Users views. Keep the
+// key lists in sync with internal/query/handlers/traces/semconv.go
+// (sessionAttrs / userAttrs), the canonical source used on the read path.
+const (
+	sessionIDExpr = `coalesce(nullIf(SpanAttributes['trace.session_id'], ''), nullIf(SpanAttributes['gen_ai.conversation.id'], ''), nullIf(SpanAttributes['session.id'], ''), nullIf(SpanAttributes['session_id'], ''), nullIf(SpanAttributes['agent.session.id'], ''))`
+	userIDExpr    = `coalesce(nullIf(SpanAttributes['trace.user_id'], ''), nullIf(SpanAttributes['user.id'], ''), nullIf(SpanAttributes['user_id'], ''))`
+)
+
 // Aggregator runs periodic aggregation jobs against ClickHouse
 type Aggregator struct {
 	conn     clickhouse.Conn
@@ -95,8 +105,11 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 	// ReplacingMergeTree with updated_at handles deduplication.
 	lookback := time.Now().Add(-24 * time.Hour)
 
-	sqlQuery := `
+	sqlQuery := fmt.Sprintf(`
 		INSERT INTO trace_sessions
+			(tenant_id, session_id, user_id, first_trace_at, last_trace_at,
+			 trace_count, total_duration_ns, total_input_tokens, total_output_tokens,
+			 total_cost, error_count, models, tags, environment, kinds, updated_at)
 		SELECT
 			-- Bridge: prefer the per-span tenant.id (canonical), fall back to
 			-- the resource-level one for spans emitted before the
@@ -107,7 +120,7 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 				anyIf(ResourceAttributes['tenant.id'], ResourceAttributes['tenant.id'] != '')
 			) as tenant_id,
 			session_id,
-			anyIf(SpanAttributes['trace.user_id'], SpanAttributes['trace.user_id'] != '') as user_id,
+			anyIf(%s, %s != '') as user_id,
 			min(Timestamp) as first_trace_at,
 			max(Timestamp) as last_trace_at,
 			toUInt32(count(DISTINCT TraceId)) as trace_count,
@@ -119,15 +132,31 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 			groupUniqArray(SpanAttributes['model.requested']) as models,
 			[] as tags,
 			anyIf(ResourceAttributes['deployment.environment'], ResourceAttributes['deployment.environment'] != '') as environment,
+			-- Per-session execution kinds, derived from each trace's root span so
+			-- the Sessions view shows agent/workflow/sandbox/llm/combos. Mirrors
+			-- the traces list trace_kinds. Root-only (ParentSpanId = '') already,
+			-- so each row is one trace's root.
+			arrayFilter(x -> x != '', groupUniqArray(multiIf(
+				SpanName LIKE 'workflow.%%', 'workflow',
+				SpanName LIKE 'agent.%%', 'agent',
+				SpanName LIKE 'sandbox.%%', 'sandbox',
+				SpanName LIKE 'browser.%%', 'browser',
+				SpanName LIKE 'memory.%%', 'memory',
+				SpanName LIKE 'vector.%%', 'memory',
+				SpanName LIKE 'harness.%%', 'harness',
+				SpanName IN ('gateway.chat.completion', 'gateway.embeddings'), 'llm',
+				SpanName LIKE 'provider.%%', 'llm',
+				''
+			))) as kinds,
 			now64(3) as updated_at
 		FROM otel_traces
 		WHERE
 			ParentSpanId = ''
-			AND SpanAttributes['trace.session_id'] != ''
+			AND %s != ''
 			AND Timestamp >= ?
-		GROUP BY SpanAttributes['trace.session_id'] as session_id
+		GROUP BY %s as session_id
 		HAVING session_id != ''
-	`
+	`, userIDExpr, userIDExpr, sessionIDExpr, sessionIDExpr)
 
 	if err := a.conn.Exec(ctx, sqlQuery, lookback); err != nil {
 		return fmt.Errorf("session aggregation INSERT failed: %w", err)
@@ -241,7 +270,7 @@ func (a *Aggregator) RunMetricsBackfill(ctx context.Context) error {
 func (a *Aggregator) RunUserAggregation(ctx context.Context) error {
 	lookback := time.Now().Add(-24 * time.Hour)
 
-	sqlQuery := `
+	sqlQuery := fmt.Sprintf(`
 		INSERT INTO trace_users
 		SELECT
 			-- Bridge: see RunSessionAggregation comment.
@@ -252,7 +281,7 @@ func (a *Aggregator) RunUserAggregation(ctx context.Context) error {
 			user_id,
 			min(Timestamp) as first_seen,
 			max(Timestamp) as last_seen,
-			toUInt32(uniq(SpanAttributes['trace.session_id'])) as session_count,
+			toUInt32(uniq(%s)) as session_count,
 			toUInt32(count(DISTINCT TraceId)) as trace_count,
 			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.total']))) as total_tokens,
 			sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) as total_cost,
@@ -262,11 +291,11 @@ func (a *Aggregator) RunUserAggregation(ctx context.Context) error {
 		FROM otel_traces
 		WHERE
 			ParentSpanId = ''
-			AND SpanAttributes['trace.user_id'] != ''
+			AND %s != ''
 			AND Timestamp >= ?
-		GROUP BY SpanAttributes['trace.user_id'] as user_id
+		GROUP BY %s as user_id
 		HAVING user_id != ''
-	`
+	`, sessionIDExpr, userIDExpr, userIDExpr)
 
 	if err := a.conn.Exec(ctx, sqlQuery, lookback); err != nil {
 		return fmt.Errorf("user aggregation INSERT failed: %w", err)

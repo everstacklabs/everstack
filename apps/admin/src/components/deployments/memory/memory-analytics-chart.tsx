@@ -1,9 +1,9 @@
-import { recharts } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { useMemo } from 'react'
 import dayjs from 'dayjs'
 import type { AnalyticsBucket } from '@/server/memory'
 
-const { BarChart, Bar, XAxis, CartesianGrid, ResponsiveContainer, Tooltip } = recharts
+const { EChart, brandTooltip, categoryAxis, valueAxis, baseGrid, BRAND_PALETTE, SEMANTIC } = ui
 
 interface MemoryAnalyticsChartProps {
     buckets: AnalyticsBucket[]
@@ -45,61 +45,50 @@ export function MemoryAnalyticsChart({ buckets }: MemoryAnalyticsChartProps) {
 
     const tickFormat = useMemo(() => getTickFormat(buckets), [buckets])
 
-    const xTicks = useMemo(() => {
-        if (chartData.length <= 12) return chartData.map((d) => d.timestamp)
-        const min = chartData[0].timestamp
-        const max = chartData[chartData.length - 1].timestamp
-        const step = (max - min) / 12
-        return Array.from({ length: 12 }, (_, i) => {
-            const target = min + step * i
-            return chartData.reduce((prev, curr) =>
-                Math.abs(curr.timestamp - target) < Math.abs(prev.timestamp - target) ? curr : prev
-            ).timestamp
-        })
-    }, [chartData])
+    // query/store/delete/error mapped onto brand tokens (canvas can't read the
+    // CSS vars the old recharts config used). Error is the semantic red.
+    const SERIES = useMemo(
+        () =>
+            [
+                { key: 'query', name: 'Queries', color: BRAND_PALETTE[0] },
+                { key: 'store', name: 'Stores', color: BRAND_PALETTE[1] },
+                { key: 'delete', name: 'Deletes', color: BRAND_PALETTE[3] },
+                { key: 'error', name: 'Errors', color: SEMANTIC.error },
+            ] as const,
+        [],
+    )
 
-    const xDomain = useMemo(() => {
-        if (chartData.length === 0) return [0, 1]
-        return [chartData[0].timestamp, chartData[chartData.length - 1].timestamp]
-    }, [chartData])
-
-    const chartConfig = {
-        query: { label: 'Queries', color: 'var(--color-brand-secondary-600)' },
-        store: { label: 'Stores', color: 'var(--chart-2)' },
-        delete: { label: 'Deletes', color: 'var(--chart-3)' },
-        error: { label: 'Errors', color: 'var(--chart-1)' },
-    }
-
-    const CustomTooltip = ({ active, payload }: any) => {
-        if (active && payload?.length) {
-            const point = payload[0].payload
-            const displayDate = dayjs(point.timestamp).format('MMM D, HH:mm')
-
-            return (
-                <div className="rounded-md border border-brand-main-700 bg-brand-main-800 p-2 shadow-sm">
-                    <div className="grid gap-1">
-                        <div className="font-medium text-white">{displayDate}</div>
-                        {Object.entries(chartConfig).map(([key, cfg]) => {
-                            const val = point[key]
-                            if (!val) return null
-                            return (
-                                <div key={key} className="flex items-center gap-2">
-                                    <div
-                                        className="h-2.5 w-2.5 rounded-full"
-                                        style={{ backgroundColor: cfg.color }}
-                                    />
-                                    <span className="text-sm text-white">
-                                        {val} {cfg.label.toLowerCase()}
-                                    </span>
-                                </div>
-                            )
-                        })}
-                    </div>
-                </div>
-            )
+    const option = useMemo(() => {
+        const lastIdx = SERIES.length - 1
+        return {
+            grid: baseGrid({ left: 4, right: 4, top: 12, bottom: 4 }),
+            tooltip: brandTooltip({
+                hideZero: true,
+                headerFormatter: (v) => dayjs(Number(v)).format('MMM D, HH:mm'),
+            }),
+            xAxis: categoryAxis(
+                chartData.map((d) => d.timestamp),
+                {
+                    axisLabel: {
+                        hideOverlap: true,
+                        formatter: (v: number) => dayjs(Number(v)).format(tickFormat),
+                    },
+                },
+            ),
+            yAxis: valueAxis(undefined, { position: 'left' }),
+            series: SERIES.map((s, i) => ({
+                name: s.name,
+                type: 'bar',
+                stack: 'ops',
+                barWidth: 8,
+                data: chartData.map((d) => d[s.key]),
+                itemStyle: {
+                    color: s.color,
+                    borderRadius: i === lastIdx ? [4, 4, 0, 0] : [0, 0, 0, 0],
+                },
+            })),
         }
-        return null
-    }
+    }, [chartData, tickFormat, SERIES])
 
     if (chartData.length === 0) {
         return (
@@ -112,54 +101,7 @@ export function MemoryAnalyticsChart({ buckets }: MemoryAnalyticsChartProps) {
     return (
         <div className="w-full bg-brand-main-950 select-none">
             <div className="py-4 px-2">
-                <ResponsiveContainer width="100%" height={150}>
-                    <BarChart data={chartData} margin={{ top: 5, right: 5, left: 5, bottom: 5 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-brand-main-600)" />
-                        <XAxis
-                            dataKey="timestamp"
-                            type="number"
-                            scale="time"
-                            domain={xDomain}
-                            ticks={xTicks}
-                            stroke="var(--color-brand-main-400)"
-                            strokeWidth={0}
-                            fontSize={12}
-                            tickLine={false}
-                            axisLine
-                            tickMargin={8}
-                            tickFormatter={(value: number) => dayjs(value).format(tickFormat)}
-                        />
-                        <Tooltip content={<CustomTooltip />} wrapperStyle={{ outline: 'none' }} />
-                        <Bar
-                            dataKey="query"
-                            stackId="ops"
-                            fill={chartConfig.query.color}
-                            radius={[0, 0, 0, 0]}
-                            barSize={8}
-                        />
-                        <Bar
-                            dataKey="store"
-                            stackId="ops"
-                            fill={chartConfig.store.color}
-                            radius={[0, 0, 0, 0]}
-                            barSize={8}
-                        />
-                        <Bar
-                            dataKey="delete"
-                            stackId="ops"
-                            fill={chartConfig.delete.color}
-                            radius={[0, 0, 0, 0]}
-                            barSize={8}
-                        />
-                        <Bar
-                            dataKey="error"
-                            stackId="ops"
-                            fill={chartConfig.error.color}
-                            radius={[4, 4, 0, 0]}
-                            barSize={8}
-                        />
-                    </BarChart>
-                </ResponsiveContainer>
+                <EChart option={option} height={150} />
             </div>
         </div>
     )

@@ -1,8 +1,8 @@
-const S = "1.25rem";
 const BASE = "/providers/lobehub";
 
 const MONO_PROVIDERS = new Set([
   "openai", "anthropic", "groq", "xai", "openrouter", "ollama", "moonshot",
+  "cursor", "githubcopilot",
 ]);
 
 function ProviderImg({ name }: { name: string }) {
@@ -11,16 +11,16 @@ function ProviderImg({ name }: { name: string }) {
     <img
       src={`${BASE}/${name}.svg`}
       alt=""
-      width={20}
-      height={20}
-      style={{ width: S, height: S }}
-      className={isMono ? "dark:invert" : undefined}
+      width={16}
+      height={16}
+      className={`size-4${isMono ? " dark:invert" : ""}`}
     />
   );
 }
 
 export function OpenAIIcon() { return <ProviderImg name="openai" />; }
 export function AnthropicIcon() { return <ProviderImg name="anthropic" />; }
+export function ClaudeIcon() { return <ProviderImg name="claude" />; }
 export function GeminiIcon() { return <ProviderImg name="gemini" />; }
 export function AzureIcon() { return <ProviderImg name="azure" />; }
 export function AwsIcon() { return <ProviderImg name="aws" />; }
@@ -42,3 +42,6 @@ export function HuggingFaceIcon() { return <ProviderImg name="huggingface" />; }
 export function QwenIcon() { return <ProviderImg name="qwen" />; }
 export function MinimaxIcon() { return <ProviderImg name="minimax" />; }
 export function MoonshotIcon() { return <ProviderImg name="moonshot" />; }
+export function ZhipuIcon() { return <ProviderImg name="zhipu" />; }
+export function CursorIcon() { return <ProviderImg name="cursor" />; }
+export function GitHubCopilotIcon() { return <ProviderImg name="githubcopilot" />; }

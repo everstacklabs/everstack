@@ -73,11 +73,13 @@ func buildEverstackTrace(traceID string, spans []ClickHouseTrace, traceScores []
 		trace.Name = &name
 	}
 
-	if userID := getStringAttr(rootSpan.SpanAttributes, "trace.user_id"); userID != "" {
+	// Coalesce user/session across semconvs so OTel-GenAI and OpenInference spans
+	// group into sessions/users the same as native ones (A1).
+	if userID := UserFromAttrs(rootSpan.SpanAttributes); userID != "" {
 		trace.UserID = &userID
 	}
 
-	if sessionID := getStringAttr(rootSpan.SpanAttributes, "trace.session_id"); sessionID != "" {
+	if sessionID := SessionFromAttrs(rootSpan.SpanAttributes); sessionID != "" {
 		trace.SessionID = &sessionID
 	}
 
@@ -202,16 +204,17 @@ func buildEverstackObservation(span *ClickHouseTrace) EverstackObservation {
 		}
 	}
 
-	// Parse input (request messages)
-	if inputStr := getStringAttr(span.SpanAttributes, "llm.request.messages"); inputStr != "" {
+	// Parse input (request messages) across semconvs so OTel-GenAI / OpenInference
+	// generation spans show their messages too.
+	if inputStr := SpanInputFromAttrs(span.SpanAttributes); inputStr != "" {
 		var input interface{}
 		if err := json.Unmarshal([]byte(inputStr), &input); err == nil {
 			obs.Input = input
 		}
 	}
 
-	// Parse output (response choices)
-	if outputStr := getStringAttr(span.SpanAttributes, "llm.response.choices"); outputStr != "" {
+	// Parse output (response choices) across semconvs.
+	if outputStr := SpanOutputFromAttrs(span.SpanAttributes); outputStr != "" {
 		var output interface{}
 		if err := json.Unmarshal([]byte(outputStr), &output); err == nil {
 			obs.Output = output

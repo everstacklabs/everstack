@@ -38,17 +38,17 @@ func (p *Provider) Name() string {
 
 // Wire types for Cohere API v2
 type cohereMessage struct {
-	Role       string            `json:"role"`
-	Content    string            `json:"content,omitempty"`
-	ToolCallID string            `json:"tool_call_id,omitempty"`
-	ToolCalls  []cohereToolCall  `json:"tool_calls,omitempty"`
-	ToolPlan   string            `json:"tool_plan,omitempty"`
+	Role       string           `json:"role"`
+	Content    string           `json:"content,omitempty"`
+	ToolCallID string           `json:"tool_call_id,omitempty"`
+	ToolCalls  []cohereToolCall `json:"tool_calls,omitempty"`
+	ToolPlan   string           `json:"tool_plan,omitempty"`
 }
 
 type cohereToolCall struct {
-	ID       string              `json:"id"`
-	Type     string              `json:"type"`
-	Function cohereToolCallFunc  `json:"function"`
+	ID       string             `json:"id"`
+	Type     string             `json:"type"`
+	Function cohereToolCallFunc `json:"function"`
 }
 
 type cohereToolCallFunc struct {
@@ -57,8 +57,8 @@ type cohereToolCallFunc struct {
 }
 
 type cohereToolDef struct {
-	Type     string             `json:"type"`
-	Function cohereToolFuncDef  `json:"function"`
+	Type     string            `json:"type"`
+	Function cohereToolFuncDef `json:"function"`
 }
 
 type cohereToolFuncDef struct {
@@ -77,8 +77,12 @@ type cohereChatReq struct {
 }
 
 type cohereChatResp struct {
-	ID      string `json:"id"`
-	Message struct {
+	ID           string      `json:"id"`
+	FinishReason string      `json:"finish_reason,omitempty"`
+	Content      interface{} `json:"content,omitempty"`
+	Text         string      `json:"text,omitempty"`
+	Response     string      `json:"response,omitempty"`
+	Message      struct {
 		Role      string           `json:"role"`
 		Content   interface{}      `json:"content"`
 		ToolCalls []cohereToolCall `json:"tool_calls,omitempty"`
@@ -89,6 +93,10 @@ type cohereChatResp struct {
 			InputTokens  int `json:"input_tokens"`
 			OutputTokens int `json:"output_tokens"`
 		} `json:"tokens"`
+		BilledUnits struct {
+			InputTokens  int `json:"input_tokens"`
+			OutputTokens int `json:"output_tokens"`
+		} `json:"billed_units"`
 	} `json:"usage"`
 }
 
@@ -138,7 +146,12 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, err
 	}
 
-	contentText := extractContentText(cohereResp.Message.Content)
+	contentText := firstNonEmpty(
+		extractContentText(cohereResp.Message.Content),
+		extractContentText(cohereResp.Content),
+		cohereResp.Text,
+		cohereResp.Response,
+	)
 
 	// Convert tool calls from response
 	var toolCalls []gw.ToolCall
@@ -152,6 +165,9 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 			},
 		})
 	}
+	if strings.TrimSpace(contentText) == "" && len(toolCalls) == 0 {
+		return gw.ChatCompletionResponse{}, fmt.Errorf("cohere response contained no assistant content")
+	}
 
 	msg := gw.Message{
 		Role:      gw.RoleAssistant,
@@ -159,7 +175,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		ToolCalls: toolCalls,
 	}
 
-	finishReason := "stop"
+	finishReason := normalizeFinishReason(cohereResp.FinishReason)
 	if len(toolCalls) > 0 {
 		finishReason = "tool_calls"
 	}
@@ -174,6 +190,11 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		PromptTokens:     cohereResp.Usage.Tokens.InputTokens,
 		CompletionTokens: cohereResp.Usage.Tokens.OutputTokens,
 		TotalTokens:      cohereResp.Usage.Tokens.InputTokens + cohereResp.Usage.Tokens.OutputTokens,
+	}
+	if usage.TotalTokens == 0 {
+		usage.PromptTokens = cohereResp.Usage.BilledUnits.InputTokens
+		usage.CompletionTokens = cohereResp.Usage.BilledUnits.OutputTokens
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 
 	return gw.NewChatResponse(cohereResp.ID, req.Model, []gw.Choice{choice}, usage), nil
@@ -227,9 +248,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	// Track in-flight tool calls during streaming
 	type pendingToolCall struct {
-		id       string
-		name     string
-		argsBuf  strings.Builder
+		id      string
+		name    string
+		argsBuf strings.Builder
 	}
 	var pendingTC *pendingToolCall
 
@@ -491,6 +512,21 @@ func extractContentText(content interface{}) string {
 }
 
 func strPtr(s string) *string { return &s }
+
+func normalizeFinishReason(reason string) string {
+	switch strings.ToLower(reason) {
+	case "complete", "stop", "end_turn":
+		return "stop"
+	case "max_tokens", "length":
+		return "length"
+	case "tool_call", "tool_calls":
+		return "tool_calls"
+	case "content_filter", "safety":
+		return "content_filter"
+	default:
+		return "stop"
+	}
+}
 
 // firstNonEmpty returns the first non-empty string
 func firstNonEmpty(vals ...string) string {

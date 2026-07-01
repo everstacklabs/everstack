@@ -3,64 +3,109 @@
  * Provides consistent icons and colors for each span category
  */
 
-import {
-    Zap,
-    Database,
-    Box,
-    Layers,
-    Activity,
-    RefreshCw,
-    type LucideIcon,
-} from 'lucide-react'
 import type { SpanCategory } from './traces-common'
 
 /**
- * Icon mapping for each span category
+ * Iconify icon name for each span category. We use Phosphor's **duotone** weight
+ * (`ph:*-duotone`) for one consistent, premium look: each glyph is a clean,
+ * widely-loved icon with a subtle two-tone fill that reads richer than a flat
+ * outline, and because both tones derive from `currentColor` it still tints with
+ * the per-category colour. The glyph is picked to be on-the-nose for each kind of
+ * span so the icon itself says what the span did. Render with
+ * `<Iconify.Icon icon={categoryIcons[c]} className="size-... <colour>" />`.
  */
-export const categoryIcons: Record<SpanCategory, LucideIcon> = {
-    gateway: Layers,
-    provider: Zap,
-    internal: Activity,
-    cache: Database,
-    function: Box,
-    tool_loop: RefreshCw,
+export const categoryIcons: Record<SpanCategory, string> = {
+    // Gateway-centric (legacy) categories
+    gateway: 'ph:sign-in-duotone',
+    provider: 'ph:brain-duotone',
+    internal: 'ph:cube-duotone',
+    cache: 'ph:database-duotone',
+    function: 'ph:function-duotone',
+    tool_loop: 'ph:arrows-clockwise-duotone',
+    // Semantic taxonomy
+    agent: 'octicon:ai-model-24',
+    tool: 'ph:wrench-duotone',
+    retriever: 'ph:magnifying-glass-duotone',
+    embedding: 'ph:vector-three-duotone',
+    sandbox: 'ph:terminal-window-duotone',
+    browser: 'ph:browser-duotone',
+    computer: 'ph:desktop-duotone',
+    guardrail: 'ph:shield-check-duotone',
+    scorer: 'ph:gauge-duotone',
+    workflow: 'ph:flow-arrow-duotone',
+    control: 'ph:git-branch-duotone',
+    http: 'ph:swap-duotone',
+    integration: 'ph:plugs-connected-duotone',
+    harness: 'ph:package-duotone',
+    media: 'ph:waveform-duotone',
 }
 
 /**
- * Color scheme for each span category
- * Uses Tailwind color classes with opacity variants
+ * Solid "filled chip" styling for the trace-tree badges: the box is the
+ * category's full colour and the glyph is a dark on-hue tone, so the chip reads
+ * like a saturated tag (the inverse of the faint-tint `categoryColors` used for
+ * inline badges elsewhere). Keyed to the same per-category hue families.
+ */
+export const categoryChipSolid: Record<SpanCategory, { bg: string; icon: string; border: string }> = {
+    gateway: { bg: 'bg-sky-500', icon: 'text-sky-950', border: 'border-sky-600' },
+    provider: { bg: 'bg-indigo-500', icon: 'text-indigo-950', border: 'border-indigo-600' },
+    internal: { bg: 'bg-brand-secondary-500', icon: 'text-brand-secondary-900', border: 'border-brand-secondary-600' },
+    cache: { bg: 'bg-amber-500', icon: 'text-amber-950', border: 'border-amber-600' },
+    function: { bg: 'bg-purple-500', icon: 'text-purple-950', border: 'border-purple-600' },
+    tool_loop: { bg: 'bg-blue-500', icon: 'text-blue-950', border: 'border-blue-600' },
+    agent: { bg: 'bg-emerald-500', icon: 'text-emerald-950', border: 'border-emerald-600' },
+    tool: { bg: 'bg-violet-500', icon: 'text-violet-950', border: 'border-violet-600' },
+    retriever: { bg: 'bg-yellow-500', icon: 'text-yellow-950', border: 'border-yellow-600' },
+    embedding: { bg: 'bg-fuchsia-500', icon: 'text-fuchsia-950', border: 'border-fuchsia-600' },
+    sandbox: { bg: 'bg-orange-500', icon: 'text-orange-950', border: 'border-orange-600' },
+    browser: { bg: 'bg-pink-500', icon: 'text-pink-950', border: 'border-pink-600' },
+    computer: { bg: 'bg-lime-500', icon: 'text-lime-950', border: 'border-lime-600' },
+    guardrail: { bg: 'bg-rose-500', icon: 'text-rose-950', border: 'border-rose-600' },
+    scorer: { bg: 'bg-green-500', icon: 'text-green-950', border: 'border-green-600' },
+    workflow: { bg: 'bg-teal-500', icon: 'text-teal-950', border: 'border-teal-600' },
+    control: { bg: 'bg-zinc-500', icon: 'text-zinc-950', border: 'border-zinc-600' },
+    http: { bg: 'bg-cyan-500', icon: 'text-cyan-950', border: 'border-cyan-600' },
+    integration: { bg: 'bg-red-500', icon: 'text-red-950', border: 'border-red-600' },
+    harness: { bg: 'bg-stone-500', icon: 'text-stone-950', border: 'border-stone-600' },
+    media: { bg: 'bg-gray-500', icon: 'text-gray-950', border: 'border-gray-600' },
+}
+
+/**
+ * Color scheme for each span category (tree badges).
+ *
+ * Every category gets its own hue so a trace tree reads like a legend at a
+ * glance: the icon says *what kind* of span, the colour reinforces it. Hues are
+ * assigned so the categories that commonly co-occur inside one trace (agent /
+ * provider / tool / retriever / http / sandbox / workflow) sit far apart on the
+ * wheel; the rarer plumbing categories (internal / control / harness) stay in
+ * the neutral grays so they recede. Tints follow the same `/15 bg, -300 text,
+ * /25 border` formula as the rest of the trace UI. Mirrors the timeline-bar hex
+ * map below.
  */
 export const categoryColors: Record<SpanCategory, { bg: string; text: string; border: string }> = {
-    gateway: {
-        bg: 'bg-blue-500/20',
-        text: 'text-blue-400',
-        border: 'border-blue-500/30',
-    },
-    provider: {
-        bg: 'bg-purple-500/20',
-        text: 'text-purple-400',
-        border: 'border-purple-500/30',
-    },
-    cache: {
-        bg: 'bg-emerald-500/20',
-        text: 'text-emerald-400',
-        border: 'border-emerald-500/30',
-    },
-    function: {
-        bg: 'bg-orange-500/20',
-        text: 'text-orange-400',
-        border: 'border-orange-500/30',
-    },
-    tool_loop: {
-        bg: 'bg-cyan-500/20',
-        text: 'text-cyan-400',
-        border: 'border-cyan-500/30',
-    },
-    internal: {
-        bg: 'bg-gray-500/20',
-        text: 'text-gray-400',
-        border: 'border-gray-500/30',
-    },
+    // Gateway-centric (legacy) categories
+    gateway: { bg: 'bg-sky-500/15', text: 'text-sky-300', border: 'border-sky-500/25' },
+    provider: { bg: 'bg-indigo-500/15', text: 'text-indigo-300', border: 'border-indigo-500/25' },
+    internal: { bg: 'bg-brand-secondary-500/15', text: 'text-brand-secondary-200', border: 'border-brand-secondary-500/25' },
+    cache: { bg: 'bg-amber-500/15', text: 'text-amber-300', border: 'border-amber-500/25' },
+    function: { bg: 'bg-purple-500/15', text: 'text-purple-300', border: 'border-purple-500/25' },
+    tool_loop: { bg: 'bg-blue-500/15', text: 'text-blue-300', border: 'border-blue-500/25' },
+    // Semantic taxonomy — one distinct hue each.
+    agent: { bg: 'bg-emerald-500/15', text: 'text-emerald-300', border: 'border-emerald-500/25' },
+    tool: { bg: 'bg-violet-500/15', text: 'text-violet-300', border: 'border-violet-500/25' },
+    retriever: { bg: 'bg-yellow-500/15', text: 'text-yellow-300', border: 'border-yellow-500/25' },
+    embedding: { bg: 'bg-fuchsia-500/15', text: 'text-fuchsia-300', border: 'border-fuchsia-500/25' },
+    sandbox: { bg: 'bg-orange-500/15', text: 'text-orange-300', border: 'border-orange-500/25' },
+    browser: { bg: 'bg-pink-500/15', text: 'text-pink-300', border: 'border-pink-500/25' },
+    computer: { bg: 'bg-lime-500/15', text: 'text-lime-300', border: 'border-lime-500/25' },
+    guardrail: { bg: 'bg-rose-500/15', text: 'text-rose-300', border: 'border-rose-500/25' },
+    scorer: { bg: 'bg-green-500/15', text: 'text-green-300', border: 'border-green-500/25' },
+    workflow: { bg: 'bg-teal-500/15', text: 'text-teal-300', border: 'border-teal-500/25' },
+    control: { bg: 'bg-zinc-500/15', text: 'text-zinc-300', border: 'border-zinc-500/25' },
+    http: { bg: 'bg-cyan-500/15', text: 'text-cyan-300', border: 'border-cyan-500/25' },
+    integration: { bg: 'bg-red-500/15', text: 'text-red-300', border: 'border-red-500/25' },
+    harness: { bg: 'bg-stone-500/15', text: 'text-stone-300', border: 'border-stone-500/25' },
+    media: { bg: 'bg-gray-500/15', text: 'text-gray-300', border: 'border-gray-500/25' },
 }
 
 /**
@@ -73,34 +118,48 @@ export const categoryLabels: Record<SpanCategory, string> = {
     cache: 'Cache',
     function: 'Function',
     tool_loop: 'Tool Loop',
+    agent: 'Agent',
+    tool: 'Tool',
+    retriever: 'Retriever',
+    embedding: 'Embedding',
+    sandbox: 'Sandbox',
+    browser: 'Browser',
+    computer: 'Computer',
+    guardrail: 'Guardrail',
+    scorer: 'Scorer',
+    workflow: 'Workflow',
+    control: 'Control',
+    http: 'HTTP',
+    integration: 'Integration',
+    harness: 'Harness',
+    media: 'Media',
 }
 
 /**
- * Timeline bar colors for each category (hex values for inline styles)
+ * Timeline (gantt) bar colors per category — muted hex for inline styles, one
+ * desaturated tone per category that lines up with the per-hue badges above so
+ * a bar and its tree badge read as the same category.
  */
 export const categoryTimelineColors: Record<SpanCategory, { fill: string; border: string }> = {
-    gateway: {
-        fill: '#3b82f6',   // blue-500
-        border: '#60a5fa', // blue-400
-    },
-    provider: {
-        fill: '#a855f7',   // purple-500
-        border: '#c084fc', // purple-400
-    },
-    cache: {
-        fill: '#10b981',   // emerald-500
-        border: '#34d399', // emerald-400
-    },
-    function: {
-        fill: '#f97316',   // orange-500
-        border: '#fb923c', // orange-400
-    },
-    tool_loop: {
-        fill: '#06b6d4',   // cyan-500
-        border: '#22d3ee', // cyan-400
-    },
-    internal: {
-        fill: '#6b7280',   // gray-500
-        border: '#9ca3af', // gray-400
-    },
+    gateway: { fill: '#3b82a8', border: '#5bb0d6' },     // sky
+    provider: { fill: '#6c70c9', border: '#8e92dd' },    // indigo (primary span)
+    internal: { fill: 'var(--color-brand-secondary-600)', border: 'var(--color-brand-secondary-400)' }, // brand accent
+    cache: { fill: '#bf9350', border: '#d6ad68' },       // amber
+    function: { fill: '#9b59c9', border: '#b87fe0' },    // purple
+    tool_loop: { fill: '#4f7fd1', border: '#6f9ce6' },   // blue
+    agent: { fill: '#3aa884', border: '#5bc7a3' },       // emerald
+    tool: { fill: '#8f73d1', border: '#ab93e1' },        // violet
+    retriever: { fill: '#c2a83e', border: '#d9c25c' },   // yellow
+    embedding: { fill: '#b14fb1', border: '#d06fd0' },   // fuchsia
+    sandbox: { fill: '#c47f3e', border: '#db9c5c' },     // orange
+    browser: { fill: '#c45a8a', border: '#db7faa' },     // pink
+    computer: { fill: '#84a83e', border: '#a3c75c' },    // lime
+    guardrail: { fill: '#c44f6a', border: '#db6f8a' },   // rose
+    scorer: { fill: '#4a9d5e', border: '#6cbd80' },      // green
+    workflow: { fill: '#3a9d92', border: '#5bbdb0' },    // teal
+    control: { fill: '#6b6b76', border: '#9595a3' },     // zinc
+    http: { fill: '#3a9da8', border: '#5bbdc7' },        // cyan
+    integration: { fill: '#c45050', border: '#db7070' }, // red
+    harness: { fill: '#79716b', border: '#a8a29e' },     // stone
+    media: { fill: '#6b7280', border: '#9ca3af' },       // gray
 }

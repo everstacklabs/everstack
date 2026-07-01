@@ -18,6 +18,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // ChatCompletion implements the streaming Connect signature.
@@ -307,7 +308,7 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 }
 
 // executeChatCommandWithModel creates and dispatches a CQRS command for chat completion.
-func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb.ChatCompletionRequest, resolvedModel, correlationID string) error {
+func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb.ChatCompletionRequest, resolvedModel, resolvedProvider, correlationID string) error {
 	// Get CQRS system from server context first, then try request context
 	var cqrsSystem *cqrs.System
 	var err error
@@ -364,9 +365,14 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 		stream = *req.Stream
 	}
 
-	// Create and dispatch the command with resolved model
-	// Get provider for the resolved model
-	provider := s.getProviderForModel(ctx, resolvedModel)
+	// Create and dispatch the command with the provider resolved on the request
+	// path. This handler runs in a background goroutine whose context carries no
+	// tenant, so re-resolving here via getProviderForModel would fall back to ""
+	// and the session/log provider would be blank. Only re-resolve as a fallback.
+	provider := resolvedProvider
+	if provider == "" {
+		provider = s.getProviderForModel(ctx, resolvedModel)
+	}
 
 	chatCmd := gateway.NewChatCompletionCommand(
 		resolvedModel,
@@ -387,11 +393,14 @@ func (s *Server) executeChatCommandWithModel(ctx context.Context, req *gatewaypb
 func (s *Server) getProviderForModel(ctx context.Context, model string) string {
 	router := s.routerFor(ctx)
 	if router == nil {
-		return "unknown"
+		// Return empty, not an "unknown" sentinel: a literal "unknown" is a
+		// non-empty value that pollutes the trace provider aggregation
+		// (anyIf(provider != '')) and surfaces as "Unknown" in the UI.
+		return ""
 	}
 	_, route, err := router.Resolve(model)
 	if err != nil {
-		return "unknown"
+		return ""
 	}
 	return route.ProviderName
 }
@@ -401,6 +410,43 @@ func (s *Server) getProviderForModel(ctx context.Context, model string) string {
 func (s *Server) extractUserID(ctx context.Context) string {
 	apiKeyHash := s.extractAPIKeyHash(ctx)
 	return contextkeys.ExtractUserID(ctx, apiKeyHash)
+}
+
+// extractSessionID returns a caller-supplied observability session id, from the
+// x-session-id / x-mf-session-id headers or a `session_id` field in per-call
+// request metadata. Returns "" when the caller supplied none, so the gateway
+// can fall back to the correlation id. This lets API callers group related
+// gateway traces under one session the same way agents/workflows do.
+func (s *Server) extractSessionID(ctx context.Context, meta *structpb.Struct) string {
+	if sid := contextkeys.ExtractSessionID(ctx); sid != "" {
+		return sid
+	}
+	if meta != nil {
+		if f, ok := meta.GetFields()["session_id"]; ok {
+			if sv := f.GetStringValue(); sv != "" {
+				return strings.TrimSpace(sv)
+			}
+		}
+	}
+	return ""
+}
+
+// extractThreadID returns a caller-supplied conversational thread id, from the
+// x-thread-id / x-mf-thread-id headers or a `thread_id` field in per-call
+// request metadata. Returns "" when none was supplied. A thread groups a
+// multi-turn conversation independently of the session grouping.
+func (s *Server) extractThreadID(ctx context.Context, meta *structpb.Struct) string {
+	if tid := contextkeys.ExtractThreadID(ctx); tid != "" {
+		return tid
+	}
+	if meta != nil {
+		if f, ok := meta.GetFields()["thread_id"]; ok {
+			if sv := f.GetStringValue(); sv != "" {
+				return strings.TrimSpace(sv)
+			}
+		}
+	}
+	return ""
 }
 
 // extractAPIKeyHash extracts and hashes the API key from context or headers.

@@ -15,6 +15,10 @@ type TraceContext struct {
 	// Session and user tracking
 	SessionID string
 	UserID    string
+	// ThreadID is the conversational continuation, distinct from SessionID. A
+	// session is a product-level grouping; a thread is the multi-turn
+	// conversation, which may live within or span sessions.
+	ThreadID string
 
 	// Deployment metadata
 	Release     string
@@ -43,6 +47,59 @@ func WithTraceContext(parent context.Context, tc *TraceContext) context.Context 
 	return context.WithValue(parent, traceContextKey, tc)
 }
 
+// WithSession stamps the observability session (and optionally user) onto the
+// trace context, so every span created downstream carries trace.session_id /
+// trace.user_id. This is the standard entry point every execution root (agent,
+// workflow, sandbox, eval, voice, function) calls so session is a consistent,
+// cross-module grouping key rather than an agent-only concept.
+//
+// Empty arguments are ignored, so callers can set just a session, just a user,
+// or both. The existing trace context is cloned rather than mutated in place to
+// avoid racing a TraceContext pointer shared with parent goroutines.
+func WithSession(parent context.Context, sessionID, userID string) context.Context {
+	if sessionID == "" && userID == "" {
+		return parent
+	}
+	tc := GetTraceContext(parent).clone()
+	if sessionID != "" {
+		tc.SessionID = sessionID
+	}
+	if userID != "" {
+		tc.UserID = userID
+	}
+	return WithTraceContext(parent, tc)
+}
+
+// clone returns a shallow copy of the trace context safe to mutate. Maps are
+// re-referenced (callers that need deep isolation should copy them), but the
+// mutex and step counter are reset so the copy tracks its own step sequence.
+func (tc *TraceContext) clone() *TraceContext {
+	if tc == nil {
+		return &TraceContext{
+			Metadata:        make(map[string]interface{}),
+			ModelParameters: make(map[string]interface{}),
+		}
+	}
+	cp := &TraceContext{
+		SessionID:       tc.SessionID,
+		UserID:          tc.UserID,
+		ThreadID:        tc.ThreadID,
+		Release:         tc.Release,
+		Environment:     tc.Environment,
+		Tags:            tc.Tags,
+		TraceName:       tc.TraceName,
+		Metadata:        tc.Metadata,
+		ModelParameters: tc.ModelParameters,
+	}
+	if cp.Metadata == nil {
+		cp.Metadata = make(map[string]interface{})
+	}
+	if cp.ModelParameters == nil {
+		cp.ModelParameters = make(map[string]interface{})
+	}
+	return cp
+}
+
 // GetTraceContext retrieves trace context from the context
 func GetTraceContext(ctx context.Context) *TraceContext {
 	if val := ctx.Value(traceContextKey); val != nil {
@@ -69,6 +126,10 @@ func (tc *TraceContext) ApplyToSpan(span trace.Span) {
 
 	if tc.UserID != "" {
 		span.SetAttributes(attribute.String(attrs.TraceUserID, tc.UserID))
+	}
+
+	if tc.ThreadID != "" {
+		span.SetAttributes(attribute.String(attrs.TraceThreadID, tc.ThreadID))
 	}
 
 	if tc.TraceName != "" {

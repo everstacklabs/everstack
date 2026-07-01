@@ -1,16 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { getTraceTree } from '@/server/traces'
-import type { SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { ui } from '@everstack/ui'
+import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import { ui, Iconify } from '@everstack/ui'
 import { Route } from '@/routes/observability/traces'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react'
+import { flattenSpanTree, countSpanNodes } from '@/utils/trace-tree-flatten'
 import { cn } from '@everstack/utils/functions/cn'
 import { useTracesStore } from '@/stores/traces-store'
 import { formatDuration, formatCost, calculatePercentage } from '@/utils/trace-formatters'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
-import { categoryIcons, categoryColors, categoryLabels } from '@/utils/span-display-helpers'
-import { getAttr } from '@/utils/traces-common'
+import { categoryIcons, categoryColors, categoryLabels, categoryChipSolid } from '@/utils/span-display-helpers'
+import { getProviderAsset } from '@/components/providers/provider-icon'
+import { getSpanCostUSD } from '@/utils/span-metrics'
+import { costBadgeCls, statusBadge, statusTint } from './trace-viz'
 import { DollarSign } from 'lucide-react'
 
 const { Badge, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
@@ -32,17 +36,39 @@ const CONNECTOR_OFFSET = 12  // horizontal offset from left edge to vertical lin
 const ROW_HEIGHT = 36        // base row height without metadata
 const ROW_HEIGHT_WITH_META = 56  // row height with metadata
 
-import type { SpanCategory } from '@/utils/traces-common'
+// Above this many spans, the recursive renderer janks; switch to a virtualized
+// flat list (performance mode: depth indentation instead of connector lines).
+const VIRTUALIZE_THRESHOLD = 200
+const VIRTUAL_ROW_HEIGHT = 40
 
-// Get icon component for span category
-function getCategoryIcon(category: SpanCategory) {
-    const baseClasses = "w-4 h-4 rounded flex items-center justify-center flex-shrink-0"
-    const Icon = categoryIcons[category]
-    const colors = categoryColors[category]
+import type { SpanDisplayConfig } from '@/utils/traces-common'
 
+// Render the span's category chip. Provider (model) spans show the real
+// provider/model brand logo (Claude, Cohere, ...) on a neutral chip; every other
+// category gets a full-colour chip with a dark on-hue glyph.
+function getCategoryIcon(displayConfig: SpanDisplayConfig) {
+    const { category } = displayConfig
+    const baseClasses = "w-5 h-5 rounded flex items-center justify-center flex-shrink-0"
+
+    if (category === 'provider' && displayConfig.provider) {
+        const asset = getProviderAsset(displayConfig.provider)
+        if (asset.type === 'image') {
+            return (
+                <div className={cn(baseClasses, "bg-white/10 border border-white/10")}>
+                    <img
+                        src={asset.value}
+                        alt=""
+                        className={cn("w-3.5 h-3.5 object-contain", asset.light && "brightness-0 invert")}
+                    />
+                </div>
+            )
+        }
+    }
+
+    const chip = categoryChipSolid[category]
     return (
-        <div className={cn(baseClasses, colors.bg, "border", colors.border)}>
-            <Icon className={cn("w-2.5 h-2.5", colors.text)} />
+        <div className={cn(baseClasses, chip.bg, "border", chip.border)}>
+            <Iconify.Icon icon={categoryIcons[category]} className={cn("w-3.5 h-3.5", chip.icon)} />
         </div>
     )
 }
@@ -159,8 +185,8 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                     <div className="flex-1 flex-col min-w-0 flex items-start justify-start gap-2 overflow-clip">
                         <div className="flex items-center gap-2 justify-between w-full text-sm text-white/90 truncate font-normal">
                             <div className="flex items-center gap-2">
-                                {getCategoryIcon(displayConfig.category)}
-                                <span className="truncate">{displayConfig.title}</span>
+                                {getCategoryIcon(displayConfig)}
+                                <span className="truncate text-xs">{displayConfig.title}</span>
                                 {displayConfig.subtitle && (
                                     <span className="text-xs text-white/50 truncate">{displayConfig.subtitle}</span>
                                 )}
@@ -168,10 +194,10 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                             <div className="flex items-center gap-2 flex-shrink-0">
                                 {/* Cost badge (P0.4) */}
                                 {(() => {
-                                    const costTotal = Number(getAttr(span, 'llm.cost.total') || 0)
+                                    const costTotal = getSpanCostUSD(span)
                                     if (costTotal <= 0) return null
                                     return (
-                                        <Badge className="text-[10px] px-1.5 py-0 h-4 font-normal bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 gap-0.5">
+                                        <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border gap-0.5', costBadgeCls)}>
                                             <DollarSign className="h-2.5 w-2.5" />
                                             {formatCost(costTotal)}
                                         </Badge>
@@ -191,12 +217,12 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                         </div>
                         {showMetadata && <div className="flex items-start justify-start gap-2">
                             {nodeName && (
-                                <Badge className="text-[10px] px-1.5 py-0 h-4 bg-purple-600/20 text-purple-300 border-purple-500/30 font-normal">
+                                <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border', statusBadge('neutral'))}>
                                     {nodeName}
                                 </Badge>
                             )}
                             {observationType && (
-                                <Badge className="text-[10px] px-1.5 py-0 h-4 bg-blue-600/20 text-blue-300 border-blue-500/30 font-normal">
+                                <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border', statusBadge('neutral'))}>
                                     {observationType}
                                 </Badge>
                             )}
@@ -228,6 +254,152 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                     </CollapsibleContent>
                 )}
             </Collapsible>
+        </div>
+    )
+}
+
+/**
+ * A single flat span row for the virtualized (performance-mode) renderer. No
+ * connector lines: depth is shown by indentation so each row is independent and
+ * can be windowed. Keeps the same icon/title/badges and click-to-select.
+ */
+function FlatSpanRow({
+    span,
+    depth,
+    hasChildren,
+    expanded,
+    selected,
+    hovered,
+    onToggle,
+}: {
+    span: Span
+    depth: number
+    hasChildren: boolean
+    expanded: boolean
+    selected: boolean
+    hovered: boolean
+    onToggle: () => void
+}) {
+    const navigate = Route.useNavigate()
+    const displayConfig = getSpanDisplayConfig(span)
+    const statusBadgeVariant =
+        span.statusCode?.toUpperCase() === 'ERROR'
+            ? 'error'
+            : span.statusCode?.toUpperCase() === 'OK'
+                ? 'success'
+                : 'default'
+
+    return (
+        <div
+            className={cn(
+                'flex w-full items-center gap-2 rounded border border-transparent px-2 py-1.5 text-sm transition-colors cursor-pointer',
+                selected
+                    ? 'bg-brand-secondary-500/10 border-brand-main-600/30'
+                    : hovered
+                        ? 'bg-brand-secondary-500/20 border-brand-secondary-500/50'
+                        : 'hover:bg-brand-secondary-500/10 hover:border-brand-main-600/30',
+            )}
+            style={{ paddingLeft: `${depth * INDENT_PER_LEVEL + 6}px`, height: VIRTUAL_ROW_HEIGHT }}
+            onClick={() => navigate({ search: (prev) => ({ ...prev, span: span.spanId || undefined }) })}
+        >
+            {hasChildren ? (
+                <button
+                    type="button"
+                    className="flex-shrink-0 rounded bg-brand-main-450 p-0.5"
+                    onClick={(e) => {
+                        e.stopPropagation()
+                        onToggle()
+                    }}
+                >
+                    {expanded ? (
+                        <ChevronDown className="h-3.5 w-3.5 text-white/40" />
+                    ) : (
+                        <ChevronRight className="h-3.5 w-3.5 text-white/40" />
+                    )}
+                </button>
+            ) : (
+                <div className="w-4 flex-shrink-0" />
+            )}
+            {getCategoryIcon(displayConfig)}
+            <span className="truncate text-white/90 text-xs">{displayConfig.title}</span>
+            {displayConfig.subtitle && (
+                <span className="truncate text-xs text-white/50">{displayConfig.subtitle}</span>
+            )}
+            <div className="ml-auto flex flex-shrink-0 items-center gap-2">
+                <span className="font-mono text-[10px] text-white/40">{formatDuration(span.duration)}</span>
+                <Badge variant={statusBadgeVariant} className="h-4 px-1.5 py-0 text-[10px] font-normal">
+                    {span.statusCode}
+                </Badge>
+            </div>
+        </div>
+    )
+}
+
+/** Virtualized flat-list renderer for very large traces. */
+function VirtualizedSpanTree({
+    root,
+    expandedMap,
+    onExpandedChange,
+    hoveredSpanId,
+    totalNodes,
+}: {
+    root: SpanTreeNode
+    expandedMap: Map<string, boolean>
+    onExpandedChange: (spanId: string, expanded: boolean) => void
+    hoveredSpanId?: string
+    totalNodes: number
+}) {
+    const search = Route.useSearch()
+    const selectedSpanId = search.span as string | undefined
+    const scrollRef = useRef<HTMLDivElement>(null)
+
+    const rows = useMemo(() => flattenSpanTree(root, expandedMap), [root, expandedMap])
+    const virtualizer = useVirtualizer({
+        count: rows.length,
+        getScrollElement: () => scrollRef.current,
+        estimateSize: () => VIRTUAL_ROW_HEIGHT,
+        overscan: 12,
+    })
+
+    return (
+        <div className="flex h-full flex-col">
+            <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-white/40">
+                <span className="rounded border border-brand-main-600 bg-brand-main-800/50 px-1.5 py-0.5">
+                    Performance mode
+                </span>
+                {totalNodes.toLocaleString()} spans, windowed for speed
+            </div>
+            <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
+                <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}>
+                    {virtualizer.getVirtualItems().map((vi) => {
+                        const row = rows[vi.index]
+                        return (
+                            <div
+                                key={row.spanId}
+                                style={{
+                                    position: 'absolute',
+                                    top: 0,
+                                    left: 0,
+                                    width: '100%',
+                                    transform: `translateY(${vi.start}px)`,
+                                }}
+                            >
+                                <FlatSpanRow
+                                    span={row.span as Span}
+                                    depth={row.depth}
+                                    hasChildren={row.hasChildren}
+                                    expanded={expandedMap.get(row.spanId) ?? true}
+                                    selected={selectedSpanId === row.spanId}
+                                    hovered={hoveredSpanId === row.spanId}
+                                    onToggle={() =>
+                                        onExpandedChange(row.spanId, !(expandedMap.get(row.spanId) ?? true))
+                                    }
+                                />
+                            </div>
+                        )
+                    })}
+                </div>
+            </div>
         </div>
     )
 }
@@ -328,7 +500,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
 
         if (error) {
             return (
-                <div className="flex items-center justify-center h-64 text-red-400">
+                <div className={cn('flex items-center justify-center h-64', statusTint.error.text)}>
                     Error loading trace tree: {error instanceof Error ? error.message : 'Unknown error'}
                 </div>
             )
@@ -344,6 +516,19 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
 
         // Get total duration from root span
         const totalDuration = treeRoot.span.duration
+        const totalNodes = countSpanNodes(treeRoot)
+
+        if (totalNodes > VIRTUALIZE_THRESHOLD) {
+            return (
+                <VirtualizedSpanTree
+                    root={treeRoot}
+                    expandedMap={expandedMap}
+                    onExpandedChange={handleExpandedChange}
+                    hoveredSpanId={hoveredSpanId}
+                    totalNodes={totalNodes}
+                />
+            )
+        }
 
         return (
             <div className="py-2">

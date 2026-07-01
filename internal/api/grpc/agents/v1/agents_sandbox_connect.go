@@ -674,15 +674,16 @@ func (s *Server) SetupMemory(ctx context.Context, _ *connect.Request[agentspb.Se
 
 	// Create the store and wire it up if not already done
 	if s.memoryStore == nil {
-		memStore, err := memory.NewPgVectorStore(s.db)
+		pgStore, err := memory.NewPgVectorStore(s.db)
 		if err != nil {
 			logger.WithFields("error", err.Error()).Error("SetupMemory: store creation failed")
 			telemetry.RecordError(span, err)
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
+		memStore := memory.NewTracedVectorStore(pgStore)
 
 		if s.engine != nil {
-			memEmbedder := memory.NewEmbedder(s.engine.GetRegistry(), s.engine.GetRouter())
+			memEmbedder := memory.NewTracedEmbedder(memory.NewEmbedder(s.engine.GetRegistry(), s.engine.GetRouter()))
 			s.SetMemoryBackend(memStore, memEmbedder)
 		} else {
 			s.memoryStore = memStore

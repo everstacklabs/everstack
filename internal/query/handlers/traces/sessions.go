@@ -113,7 +113,8 @@ func (h *ListSessionsHandler) Handle(ctx context.Context, q query.Query) (interf
 			error_count,
 			models,
 			tags,
-			environment
+			environment,
+			kinds
 		FROM trace_sessions FINAL
 		WHERE %s
 		ORDER BY %s
@@ -148,6 +149,7 @@ func (h *ListSessionsHandler) Handle(ctx context.Context, q query.Query) (interf
 			&s.Models,
 			&s.Tags,
 			&s.Environment,
+			&s.Kinds,
 		); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan session row")
 			continue
@@ -213,7 +215,8 @@ func (h *GetSessionHandler) Handle(ctx context.Context, q query.Query) (interfac
 			error_count,
 			models,
 			tags,
-			environment
+			environment,
+			kinds
 		FROM trace_sessions FINAL
 		WHERE %s
 		LIMIT 1

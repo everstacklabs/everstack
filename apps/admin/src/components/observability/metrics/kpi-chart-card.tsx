@@ -1,19 +1,21 @@
+import { useMemo } from 'react'
 import dayjs from 'dayjs'
 import { Info } from 'lucide-react'
-import { ui, recharts } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { formatDelta, type MetricPoint, shiftPreviousSeries } from './format'
 
-const { Card, CardContent, Badge, Tooltip: InfoTooltip } = ui
 const {
-  AreaChart,
-  Area,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} = recharts
+  Card,
+  CardContent,
+  Badge,
+  Tooltip: InfoTooltip,
+  EChart,
+  brandTooltip,
+  timeAxis,
+  valueAxis,
+  baseGrid,
+} = ui
 
 export function KpiChartCard({
   title,
@@ -23,7 +25,7 @@ export function KpiChartCard({
   data,
   previousData = [],
   color,
-  syncId = 'metrics-board',
+  syncId = 'metrics',
   height = 168,
   large = false,
   timeFmt,
@@ -55,8 +57,110 @@ export function KpiChartCard({
     currentStart,
     previousStart,
   )
-  const gradientId = `metric-${title.replace(/[^a-z0-9]/gi, '-').toLowerCase()}`
   const isUp = (delta ?? 0) > 0
   const isDown = (delta ?? 0) < 0
 
+  const option = useMemo(() => {
+    const series: Record<string, unknown>[] = []
+    if (shiftedPrevious.length > 0) {
+      series.push({
+        name: 'Previous',
+        type: 'line',
+        data: shiftedPrevious.map((p) => [p.timestamp, p.value]),
+        symbol: 'none',
+        lineStyle: { width: 1.5, type: 'dashed', color: 'rgba(255,255,255,0.38)' },
+        z: 1,
+        animation: false,
+      })
+    }
+    series.push({
+      name: 'Current',
+      type: 'line',
+      data: data.map((p) => [p.timestamp, p.value]),
+      symbol: 'none',
+      lineStyle: { width: large ? 2 : 1.75, color },
+      itemStyle: { color },
+      emphasis: { focus: 'none', itemStyle: { borderWidth: 0 } },
+      z: 2,
+    })
+    return {
+      grid: baseGrid({ left: 0, right: 8, top: 8, bottom: 0 }),
+      tooltip: brandTooltip({
+        headerFormatter: (v) => dayjs(Number(v)).format('MMM D, YYYY HH:mm'),
+        valueFormatter: (val) => tooltipFormatter(val),
+      }),
+      xAxis: timeAxis((v) => dayjs(v).format(timeFmt)),
+      yAxis: valueAxis(yFormatter, { min: 0 }),
+      series,
+    }
+  }, [data, shiftedPrevious, color, large, timeFmt, yFormatter, tooltipFormatter])
+
+  return (
+    <Card className="border-brand-main-700 bg-brand-main-950/80 rounded">
+      <CardContent className="px-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <span className="text-[11px] uppercase text-white/45">{title}</span>
+              {info && (
+                <InfoTooltip
+                  content={
+                    <span className="block w-max max-w-[240px] px-2 py-1 text-left text-xs text-white">
+                      {info}
+                    </span>
+                  }
+                >
+                  <Info className="size-3 shrink-0 text-white/30 transition-colors hover:text-white/60" />
+                </InfoTooltip>
+              )}
+            </div>
+            <div
+              className={cn(
+                'mt-1 font-mono font-semibold text-white tracking-normal',
+                large ? 'text-3xl' : 'text-xl',
+              )}
+            >
+              {value}
+            </div>
+          </div>
+          {delta !== undefined && (
+            <Badge
+              variant="outline"
+              className={cn(
+                'rounded border px-1.5 py-0 text-[10px] font-mono',
+                isUp &&
+                  'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
+                isDown && 'border-rose-500/30 bg-rose-500/10 text-rose-400',
+                !isUp && !isDown && 'border-white/10 bg-white/5 text-white/45',
+              )}
+            >
+              {formatDelta(delta)}
+            </Badge>
+          )}
+        </div>
+
+        <div className="mt-2">
+          <EChart
+            option={option}
+            height={height}
+            group={syncId}
+            notMerge
+            empty={data.length === 0}
+            onEvents={
+              onPointClick
+                ? {
+                    click: (params: any) => {
+                      const ts = Array.isArray(params?.value)
+                        ? Number(params.value[0])
+                        : Number(params?.data?.[0])
+                      if (Number.isFinite(ts)) onPointClick(ts)
+                    },
+                  }
+                : undefined
+            }
+          />
+        </div>
+      </CardContent>
+    </Card>
+  )
 }

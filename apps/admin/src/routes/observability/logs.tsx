@@ -4,6 +4,8 @@ import { streamLogs } from '@/server/logs'
 import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { LogsConsole } from '@/components/logs/logs-console'
 import { LogsControls } from '@/components/logs/logs-controls'
+import { LogColumnManager } from '@/components/logs/log-column-manager'
+import { SavedViews } from '@/components/traces/saved-views'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
@@ -182,10 +184,18 @@ function Logs() {
     const showLoading = !isLiveMode && (isLoading || isFetching) && logs.length === 0
 
     return (
-        <div className="flex flex-col h-screen w-full overflow-hidden">
+        <div data-density="compact" className="flex flex-col h-screen w-full overflow-hidden">
             <LogsControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />
+            <div className="flex items-center justify-end gap-2 px-2 py-1 border-b border-brand-main-700/60">
+                <LogColumnManager />
+                <SavedViews
+                    path="/observability/logs"
+                    search={search as Record<string, unknown>}
+                    onApply={(s) => navigate({ search: () => s as any, replace: true })}
+                />
+            </div>
             <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                 <LogsConsole
                     pageLogs={sortedLogs}

@@ -33,6 +33,8 @@ const tracesSearchSchema = z.object({
     panelCollapsed: z.string().optional(), // Left panel collapsed state
     treeExpanded: z.string().optional(), // Tree fully expanded state
     timeline: z.string().optional(), // Show classic timeline (waterfall-style) view
+    graph: z.string().optional(), // Show agent trajectory graph view
+    logs: z.string().optional(), // Show correlated OTLP logs for the trace
     // Multi-dimension filters (P0.3)
     statusCode: z.string().optional(), // OK, ERROR
     userId: z.string().optional(),
@@ -45,6 +47,7 @@ const tracesSearchSchema = z.object({
     maxCost: z.string().optional(),
     minDuration: z.string().optional(), // in ms
     maxDuration: z.string().optional(), // in ms
+    showOperational: z.string().optional(), // 'true' to include operational/noise traces
 })
 
 export const Route = createFileRoute('/observability/traces')({
@@ -171,7 +174,8 @@ function Traces() {
         maxCost: search.maxCost,
         minDuration: search.minDuration,
         maxDuration: search.maxDuration,
-    }), [search.statusCode, search.userId, search.sessionId, search.threadId, search.query, search.environment, search.tags, search.metadata, search.minCost, search.maxCost, search.minDuration, search.maxDuration])
+        showOperational: search.showOperational,
+    }), [search.statusCode, search.userId, search.sessionId, search.threadId, search.query, search.environment, search.tags, search.metadata, search.minCost, search.maxCost, search.minDuration, search.maxDuration, search.showOperational])
 
     const { data: traces = [], isLoading, isFetching, error, refetch, fetchNextPage, hasMore, isFetchingMore } = useStreamingQuery<Trace>({
         queryKeyPrefix: 'traces',
@@ -213,6 +217,7 @@ function Traces() {
                 maxCost: search.maxCost ? parseFloat(search.maxCost) : undefined,
                 minDurationNs: search.minDuration ? BigInt(Math.round(parseFloat(search.minDuration) * 1_000_000)) : undefined,
                 maxDurationNs: search.maxDuration ? BigInt(Math.round(parseFloat(search.maxDuration) * 1_000_000)) : undefined,
+                includeOperational: search.showOperational === 'true',
             })
 
             for await (const trace of streamTraces(request, { signal })) {
@@ -299,6 +304,7 @@ function Traces() {
                         provider: '',
                         statusCode: '',
                         correlationId: search.correlationId || '',
+                        includeOperational: true, // direct lookup: never hide the target
                     })
 
                     // Get just the first trace that matches

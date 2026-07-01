@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/logcolumns"
 	"github.com/everstacklabs/everstack/internal/query"
 	logshandler "github.com/everstacklabs/everstack/internal/query/handlers/logs"
 	logspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/logs/v1"
@@ -19,12 +21,20 @@ import (
 
 // Server implements the LogsService gRPC server
 type Server struct {
-	ctx context.Context
+	ctx        context.Context
+	logColumns *logcolumns.Store
 }
 
 // CreateServerWithContext creates a new logs gRPC server with context
 func CreateServerWithContext(ctx context.Context) *Server {
 	return &Server{ctx: ctx}
+}
+
+// SetLogColumnStore wires the tenant-scoped custom-log-column registry so the
+// logs list projects the LogAttributes fields a tenant cares about and the
+// column-management RPCs are served.
+func (s *Server) SetLogColumnStore(store *logcolumns.Store) {
+	s.logColumns = store
 }
 
 // FileDescriptor returns the file descriptor for this service
@@ -84,6 +94,21 @@ func (s *Server) ListLogs(
 
 	sent := make(map[string]string, 1024) // Track correlation_id -> status
 
+	// Resolve the tenant's custom log columns once; project them into both the
+	// backfill and tail queries so the list surfaces the LogAttributes fields
+	// the tenant registered. Failure is non-fatal: logs still stream without
+	// the extra columns.
+	var customCols []logshandler.CustomAttrColumn
+	if s.logColumns != nil {
+		if defs, derr := s.logColumns.List(ctx); derr != nil {
+			logger.WithError(derr).Warn("failed to list log custom columns")
+		} else {
+			for _, d := range defs {
+				customCols = append(customCols, logshandler.CustomAttrColumn{Key: d.Key, Ref: d.AttrKey})
+			}
+		}
+	}
+
 	// Get pagination parameters
 	pageSize := int(req.Msg.GetPageSize())
 	if pageSize <= 0 || pageSize > 1000 {
@@ -95,7 +120,7 @@ func (s *Server) ListLogs(
 	}
 
 	// Send initial batch
-	logs, err := logshandler.ListLogs(ctx, sys.QueryBus, from, to, "", "", pageSize, offset)
+	logs, err := logshandler.ListLogs(ctx, sys.QueryBus, from, to, "", "", pageSize, offset, customCols...)
 	if err == nil {
 		logger.WithFields("log_count", len(logs)).Debug("sending initial logs batch to client")
 		for _, log := range logs {
@@ -160,7 +185,7 @@ func (s *Server) ListLogs(
 			// In tail loop, don't use 'to' parameter to get latest logs
 			// Use smaller page size for tail loop, no offset needed (always get latest)
 			lookbackFrom := time.Now().Add(-60 * time.Second)
-			logs, err := logshandler.ListLogs(ctx, sys.QueryBus, lookbackFrom, time.Time{}, "", "", 100, 0)
+			logs, err := logshandler.ListLogs(ctx, sys.QueryBus, lookbackFrom, time.Time{}, "", "", 100, 0, customCols...)
 			if err != nil {
 				continue
 			}
@@ -223,6 +248,11 @@ func toProtoLog(log *query.RequestLogReadModel) *logspb.RequestLog {
 		AttemptedModels:  log.AllAttemptedModels,
 		FallbackOccurred: log.FallbackOccurred,
 		AttemptCount:     int32(log.AttemptCount),
+	}
+
+	// Resolved user-defined custom column values (LogAttributes-sourced).
+	if len(log.CustomAttrValues) > 0 {
+		pbLog.CustomColumns = log.CustomAttrValues
 	}
 
 	// Parse timestamp - try multiple formats
@@ -299,4 +329,74 @@ func toProtoLog(log *query.RequestLogReadModel) *logspb.RequestLog {
 	}
 
 	return pbLog
+}
+
+// ============================================================================
+// Custom log columns
+// ============================================================================
+
+func logColumnToProto(c logcolumns.Column) *logspb.LogCustomColumnDef {
+	return &logspb.LogCustomColumnDef{
+		Key:      c.Key,
+		Label:    c.Label,
+		AttrKey:  c.AttrKey,
+		Position: c.Position,
+	}
+}
+
+// ListLogCustomColumns returns the tenant's registered log columns.
+func (s *Server) ListLogCustomColumns(
+	ctx context.Context,
+	_ *connect.Request[logspb.ListLogCustomColumnsRequest],
+) (*connect.Response[logspb.ListLogCustomColumnsResponse], error) {
+	if s.logColumns == nil {
+		return connect.NewResponse(&logspb.ListLogCustomColumnsResponse{}), nil
+	}
+	defs, err := s.logColumns.List(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	cols := make([]*logspb.LogCustomColumnDef, 0, len(defs))
+	for _, d := range defs {
+		cols = append(cols, logColumnToProto(d))
+	}
+	return connect.NewResponse(&logspb.ListLogCustomColumnsResponse{Columns: cols}), nil
+}
+
+// UpsertLogCustomColumn creates or updates a log column definition.
+func (s *Server) UpsertLogCustomColumn(
+	ctx context.Context,
+	req *connect.Request[logspb.UpsertLogCustomColumnRequest],
+) (*connect.Response[logspb.UpsertLogCustomColumnResponse], error) {
+	if s.logColumns == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("log custom columns not configured"))
+	}
+	in := req.Msg.GetColumn()
+	if in == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("column is required"))
+	}
+	col := &logcolumns.Column{
+		Key:      strings.TrimSpace(in.GetKey()),
+		Label:    in.GetLabel(),
+		AttrKey:  strings.TrimSpace(in.GetAttrKey()),
+		Position: in.GetPosition(),
+	}
+	if err := s.logColumns.Put(ctx, col); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&logspb.UpsertLogCustomColumnResponse{Column: logColumnToProto(*col)}), nil
+}
+
+// DeleteLogCustomColumn removes a log column definition by key.
+func (s *Server) DeleteLogCustomColumn(
+	ctx context.Context,
+	req *connect.Request[logspb.DeleteLogCustomColumnRequest],
+) (*connect.Response[logspb.DeleteLogCustomColumnResponse], error) {
+	if s.logColumns == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, fmt.Errorf("log custom columns not configured"))
+	}
+	if err := s.logColumns.Delete(ctx, strings.TrimSpace(req.Msg.GetKey())); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&logspb.DeleteLogCustomColumnResponse{}), nil
 }

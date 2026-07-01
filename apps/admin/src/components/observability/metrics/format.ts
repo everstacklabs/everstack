@@ -78,13 +78,15 @@ export function formatDelta(delta: number | undefined): string {
  * carry error/warning/cost meaning. All map to CSS variables that are emitted
  * elsewhere in the bundle, so they resolve at runtime.
  */
+// Concrete colors (not CSS vars): recharts sets the SVG stroke attribute,
+// which does not resolve var(). Brand purple primary + semantic hues.
 export const BOARD_COLORS = {
-  requests: 'var(--color-brand-secondary-500)',
-  errors: 'var(--color-rose-500)',
-  errorRate: 'var(--color-amber-500)',
-  cost: 'var(--color-emerald-500)',
-  ttftP50: 'var(--color-brand-secondary-400)',
-  ttftP95: 'var(--color-brand-secondary-300)',
+  requests: '#826cf5',
+  errors: '#fb7185',
+  errorRate: '#fbbf24',
+  cost: '#34d399',
+  ttftP50: '#38bdf8',
+  ttftP95: '#a78bfa',
 } as const
 
 export function windowMsFromGranularity(granularity: string): number {

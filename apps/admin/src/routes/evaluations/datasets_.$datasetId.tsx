@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { usePlaygroundStore, type PlaygroundRole } from '@/stores/playground-store'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
@@ -88,6 +89,8 @@ function DatasetDetailPageContent() {
     const canEdit =
         can('resource:edit') || permissions.has('resource:edit', `dataset:${datasetId}`)
     const [importOpen, setImportOpen] = useState(false)
+    const navigate = useNavigate()
+    const loadConversation = usePlaygroundStore((s) => s.loadConversation)
 
     const columns: ColumnConfig<any>[] = useMemo(() => [
         {
@@ -133,6 +136,31 @@ function DatasetDetailPageContent() {
 
     const rowActions: RowAction<any>[] = useMemo(() => canEdit ? [
         {
+            label: 'Try in playground',
+            onClick: (item: any) => {
+                const input = item.input ?? {}
+                const roles = new Set(['system', 'user', 'assistant'])
+                const messages = Array.isArray(input.messages)
+                    ? input.messages
+                          .map((m: any) => ({
+                              role: (roles.has(m?.role) ? m.role : 'user') as PlaygroundRole,
+                              text:
+                                  typeof m?.content === 'string'
+                                      ? m.content
+                                      : JSON.stringify(m?.content ?? ''),
+                          }))
+                          .filter((m: { text: string }) => m.text)
+                    : [
+                          {
+                              role: 'user' as PlaygroundRole,
+                              text: JSON.stringify(input, null, 2),
+                          },
+                      ]
+                loadConversation({ messages })
+                navigate({ to: '/evaluations/playground' })
+            },
+        },
+        {
             label: 'Delete',
             variant: 'destructive' as const,
             onClick: (item: any) => {
@@ -140,7 +168,7 @@ function DatasetDetailPageContent() {
                 deleteItemMutation.mutate(item.id)
             },
         },
-    ] : [], [deleteItemMutation, canEdit])
+    ] : [], [deleteItemMutation, canEdit, loadConversation, navigate])
 
     if (datasetLoading) {
         return (

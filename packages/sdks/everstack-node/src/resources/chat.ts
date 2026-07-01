@@ -265,7 +265,7 @@ export class Completions<TModels extends string = AllModels> {
             const request = create(ChatCompletionRequestSchema, {
                 model: modelName,
                 messages,
-                stream: params.stream,
+                stream: params.stream ?? false,
             });
 
             // Add tools if provided

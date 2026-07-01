@@ -82,10 +82,16 @@ function ChatView({
   )
   const hasStoreEvents = (storeEntry?.events?.length ?? 0) > 0
 
-  // Reset pointer if session is truly not found (not just CQRS lag).
+  // Reset pointer ONLY for a stale pointer to a session that never loaded —
+  // e.g. a localStorage id for a session that was deleted server-side. We must
+  // never abandon an *active* session: right after a turn completes the store
+  // invalidates the session query, and a transient getSession failure (CQRS
+  // lag / refetch blip) would otherwise fork a brand-new session and wipe the
+  // history + context. If the session has ever loaded successfully (`session`
+  // is retained by React Query across refetch errors), keep it.
   useEffect(() => {
     if (!sessionId || !isSessionError || isStreaming) return
-    if (hasStoreEvents) return
+    if (hasStoreEvents || session) return
     const errorText = String(sessionError?.message ?? '').toLowerCase()
     const isNotFound =
       errorText.includes('not found') ||
@@ -98,6 +104,7 @@ function ChatView({
     isSessionError,
     isStreaming,
     hasStoreEvents,
+    session,
     resetSessionPointer,
     sessionError?.message,
   ])
@@ -125,12 +132,16 @@ function ChatView({
     if (!text) return
     setUserInput('')
 
-    if (effectiveSession) {
+    // Continue the existing session whenever we have a pointer to one. Only
+    // start a new session when there is genuinely none (fresh chat, or the
+    // user explicitly chose "New Session" — both leave sessionId null). Keying
+    // on the racy effectiveSession could fork a new session mid-conversation.
+    if (sessionId) {
       await sendMessage(text)
     } else {
       await startSession(text)
     }
-  }, [userInput, effectiveSession, sendMessage, startSession])
+  }, [userInput, sessionId, sendMessage, startSession])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {

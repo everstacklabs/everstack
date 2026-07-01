@@ -33,7 +33,10 @@
  */
 
 import type { Client } from "@connectrpc/connect";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 
 import { fromConnectError } from "../errors.js";
 
@@ -46,6 +49,78 @@ type MethodOptions<K extends keyof TracesClient> = Parameters<
 type MethodOutput<K extends keyof TracesClient> = Awaited<
   ReturnType<TracesClient[K]>
 >;
+
+export interface TraceSpanOptions {
+  traceId: string;
+  name: string;
+  type?: "SPAN" | "GENERATION" | "EVENT" | "CHAIN" | "TOOL" | string;
+  parentObservationId?: string;
+  source?: "SDK" | "API" | "USER" | string;
+  level?: "DEBUG" | "DEFAULT" | "WARNING" | "ERROR" | string;
+  statusMessage?: string;
+  model?: string;
+  input?: unknown;
+  output?: unknown;
+  inputMimeType?: string;
+  outputMimeType?: string;
+  inputTokens?: number | bigint;
+  outputTokens?: number | bigint;
+  totalTokens?: number | bigint;
+  inputCost?: number;
+  outputCost?: number;
+  totalCost?: number;
+  metadata?: Record<string, string>;
+  tags?: string[];
+}
+
+export interface CaptureOptions {
+  /** LLM provider (e.g. "openai", "anthropic"); sets the issue's provider facet. */
+  provider?: string;
+  /** Model id; sets the issue's model facet. */
+  model?: string;
+  /** HTTP status code, if the failure came from an HTTP call. */
+  statusCode?: number;
+  /** Group the capture into an existing trace; defaults to a fresh trace id. */
+  traceId?: string;
+  /** Display name for the captured event; defaults to the error type. */
+  name?: string;
+  /** Arbitrary extra tags recorded on the issue's events. */
+  context?: Record<string, string>;
+}
+
+export class TraceSpan {
+  readonly id: string;
+  readonly startedAt: Date;
+  options: TraceSpanOptions;
+
+  constructor(id: string, options: TraceSpanOptions) {
+    this.id = id;
+    this.startedAt = new Date();
+    this.options = { ...options };
+  }
+
+  setInput(input: unknown, mimeType?: string) {
+    const payload = serializeTracePayload(input, mimeType);
+    this.options.input = payload.data;
+    this.options.inputMimeType = payload.mimeType;
+  }
+
+  setOutput(output: unknown, mimeType?: string) {
+    const payload = serializeTracePayload(output, mimeType);
+    this.options.output = payload.data;
+    this.options.outputMimeType = payload.mimeType;
+  }
+
+  setMetadata(metadata: Record<string, string>) {
+    this.options.metadata = { ...(this.options.metadata ?? {}), ...metadata };
+  }
+
+  setTags(tags: string[]) {
+    this.options.tags = tags;
+  }
+}
+
+const currentObservationId = new AsyncLocalStorage<string>();
 
 export class Traces {
   /** Raw generated Connect client for advanced usage */
@@ -68,6 +143,50 @@ export class Traces {
       request: MethodInput<"deleteScore">,
       options?: MethodOptions<"deleteScore">,
     ) => this._call("deleteScore", request, options),
+  };
+
+  /**
+   * Append-only trace presentation overlays. These do not mutate raw OTEL
+   * spans; they render on top of the immutable trace data.
+   */
+  readonly overlays = {
+    get: (
+      request: MethodInput<"getTraceOverlay">,
+      options?: MethodOptions<"getTraceOverlay">,
+    ) => this._call("getTraceOverlay", request, options),
+    update: (
+      request: MethodInput<"updateTraceOverlay">,
+      options?: MethodOptions<"updateTraceOverlay">,
+    ) => this._call("updateTraceOverlay", request, options),
+  };
+
+  /**
+   * User/API-authored observations that render alongside raw spans.
+   */
+  readonly customObservations = {
+    create: (
+      request: MethodInput<"createCustomObservation">,
+      options?: MethodOptions<"createCustomObservation">,
+    ) => this._call("createCustomObservation", request, options),
+    createBatch: (
+      request: MethodInput<"batchCreateCustomObservations">,
+      options?: MethodOptions<"batchCreateCustomObservations">,
+    ) => this._call("batchCreateCustomObservations", request, options),
+    list: (
+      request: MethodInput<"listCustomObservations">,
+      options?: MethodOptions<"listCustomObservations">,
+    ) => this._call("listCustomObservations", request, options),
+  };
+
+  readonly annotations = {
+    create: (
+      request: MethodInput<"createTraceAnnotation">,
+      options?: MethodOptions<"createTraceAnnotation">,
+    ) => this._call("createTraceAnnotation", request, options),
+    list: (
+      request: MethodInput<"listTraceAnnotations">,
+      options?: MethodOptions<"listTraceAnnotations">,
+    ) => this._call("listTraceAnnotations", request, options),
   };
 
   /**
@@ -194,6 +313,125 @@ export class Traces {
   }
 
   /**
+   * Run a function inside a custom SDK span. The span write is append-only and
+   * can target a trace id before raw OTEL spans for that trace have arrived.
+   */
+  async withSpan<T>(
+    options: TraceSpanOptions,
+    fn: (span: TraceSpan) => T | Promise<T>,
+  ): Promise<T> {
+    const parentObservationId =
+      options.parentObservationId ?? currentObservationId.getStore();
+    const span = new TraceSpan(randomUUID(), {
+      ...options,
+      parentObservationId,
+      source: options.source ?? "SDK",
+    });
+
+    return currentObservationId.run(span.id, async () => {
+      let thrown: unknown;
+      try {
+        return await fn(span);
+      } catch (error) {
+        thrown = error;
+        throw error;
+      } finally {
+        await this.customObservations.create(traceSpanToRequest(span, thrown));
+      }
+    });
+  }
+
+  /**
+   * Wrap a function so every invocation records a custom SDK span.
+   */
+  wrap<Args extends unknown[], Result>(
+    options: Omit<TraceSpanOptions, "input" | "output">,
+    fn: (...args: Args) => Result | Promise<Result>,
+  ): (...args: Args) => Promise<Result> {
+    return async (...args: Args) =>
+      this.withSpan(
+        { ...options, input: args.length === 1 ? args[0] : args },
+        async (span) => {
+          const result = await fn(...args);
+          span.setOutput(result);
+          return result;
+        },
+      );
+  }
+
+  /**
+   * Report a caught error so it surfaces as an Issue.
+   *
+   * Records an ERROR-level observation; the backend groups recurring failures
+   * by a normalized signature of the error message into a single Issue
+   * (first/last seen, count, trend, lifecycle). `provider` / `model` /
+   * `statusCode` populate the issue's provider, model and category facets;
+   * `context` adds arbitrary tags.
+   *
+   * @example
+   * ```typescript
+   * try {
+   *   await openai.chat.completions.create(...);
+   * } catch (err) {
+   *   client.captureException(err, { provider: "openai", model: "gpt-4o" });
+   *   throw err;
+   * }
+   * ```
+   */
+  captureException(
+    error: unknown,
+    options: CaptureOptions = {},
+  ): Promise<MethodOutput<"createCustomObservation">> {
+    const err = error instanceof Error ? error : undefined;
+    const message = err ? err.message : String(error);
+    const errorType = err ? err.name : "Error";
+    const now = new Date();
+    return this.customObservations.create({
+      id: randomUUID(),
+      traceId: options.traceId ?? randomUUID(),
+      name: options.name ?? errorType,
+      type: "EVENT",
+      source: "SDK",
+      startTime: timestampFromDate(now),
+      endTime: timestampFromDate(now),
+      duration: 0n,
+      level: "ERROR",
+      statusMessage: message || errorType,
+      model: options.model,
+      metadata: issueMetadata(errorType, options),
+      tags: [],
+    });
+  }
+
+  /**
+   * Report a free-form failure message as an Issue. Only `ERROR`-level captures
+   * become Issues; lower levels are recorded as plain observations on the trace.
+   */
+  captureMessage(
+    message: string,
+    options: CaptureOptions & {
+      level?: "DEBUG" | "DEFAULT" | "WARNING" | "ERROR";
+    } = {},
+  ): Promise<MethodOutput<"createCustomObservation">> {
+    const now = new Date();
+    return this.customObservations.create({
+      id: randomUUID(),
+      traceId: options.traceId ?? randomUUID(),
+      name: options.name ?? "message",
+      type: "EVENT",
+      source: "SDK",
+      startTime: timestampFromDate(now),
+      endTime: timestampFromDate(now),
+      duration: 0n,
+      level: options.level ?? "ERROR",
+      statusMessage: message,
+      model: options.model,
+      metadata: issueMetadata(undefined, options),
+      tags: [],
+    });
+  }
+
+  /**
    * Paginated list of rich traces matching the given filter (session, user,
    * thread, environment, tags, model, provider).
    */
@@ -263,4 +501,83 @@ export class Traces {
   ): Promise<MethodOutput<"getObservationIO">> {
     return this._call("getObservationIO", request, options);
   }
+}
+
+function traceSpanToRequest(
+  span: TraceSpan,
+  error: unknown,
+): MethodInput<"createCustomObservation"> {
+  const endedAt = new Date();
+  const options = span.options;
+  const input = serializeTracePayload(options.input, options.inputMimeType);
+  const output = serializeTracePayload(options.output, options.outputMimeType);
+  const statusMessage =
+    error instanceof Error ? error.message : options.statusMessage;
+
+  return {
+    id: span.id,
+    traceId: options.traceId,
+    parentObservationId: options.parentObservationId,
+    name: options.name,
+    type: options.type ?? "SPAN",
+    source: options.source ?? "SDK",
+    startTime: timestampFromDate(span.startedAt),
+    endTime: timestampFromDate(endedAt),
+    duration:
+      BigInt(Math.max(0, endedAt.getTime() - span.startedAt.getTime())) *
+      1_000_000n,
+    level: error ? "ERROR" : (options.level ?? "DEFAULT"),
+    statusMessage,
+    model: options.model,
+    inputData: input.data,
+    outputData: output.data,
+    inputMimeType: input.mimeType,
+    outputMimeType: output.mimeType,
+    inputTokens: toBigInt(options.inputTokens),
+    outputTokens: toBigInt(options.outputTokens),
+    totalTokens: toBigInt(options.totalTokens),
+    inputCost: options.inputCost,
+    outputCost: options.outputCost,
+    totalCost: options.totalCost,
+    metadata: options.metadata ?? {},
+    tags: options.tags ?? [],
+  };
+}
+
+/**
+ * Build the observation metadata that the Issues backend reads as span
+ * attributes: `llm.provider`, `error.type` and `http.status_code` drive the
+ * issue's provider/model/category facets; `context` adds free-form tags.
+ */
+function issueMetadata(
+  errorType: string | undefined,
+  options: CaptureOptions,
+): Record<string, string> {
+  const md: Record<string, string> = {};
+  if (options.provider) md["llm.provider"] = options.provider;
+  if (errorType) md["error.type"] = errorType;
+  if (options.statusCode !== undefined)
+    md["http.status_code"] = String(options.statusCode);
+  if (options.context) Object.assign(md, options.context);
+  return md;
+}
+
+function serializeTracePayload(value: unknown, mimeType?: string) {
+  if (value === undefined) {
+    return { data: undefined, mimeType: undefined };
+  }
+  if (typeof value === "string") {
+    return { data: value, mimeType: mimeType ?? "text/plain" };
+  }
+  return {
+    data: JSON.stringify(value),
+    mimeType: mimeType ?? "application/json",
+  };
+}
+
+function toBigInt(value: number | bigint | undefined): bigint | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  return typeof value === "bigint" ? value : BigInt(value);
 }

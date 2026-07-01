@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+
+	"github.com/everstacklabs/everstack/internal/telemetry"
 )
 
 const (
@@ -120,6 +122,9 @@ func (c *Client) ListTools(ctx context.Context) ([]ToolInfo, error) {
 
 // CallTool invokes a tool on the MCP server and returns the result.
 func (c *Client) CallTool(ctx context.Context, name string, arguments map[string]interface{}) (*ToolCallResult, error) {
+	ctx, span := telemetry.StartMCPToolSpan(ctx, c.config.ID, name)
+	defer span.End()
+
 	params := ToolCallParams{
 		Name:      name,
 		Arguments: arguments,
@@ -127,11 +132,13 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments map[string
 
 	resp, err := c.call(ctx, "tools/call", params)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return nil, fmt.Errorf("mcp: tools/call %q: %w", name, err)
 	}
 
 	var result ToolCallResult
 	if err := json.Unmarshal(resp, &result); err != nil {
+		telemetry.RecordError(span, err)
 		return nil, fmt.Errorf("mcp: unmarshal tools/call result: %w", err)
 	}
 	return &result, nil

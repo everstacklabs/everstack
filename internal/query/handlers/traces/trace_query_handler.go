@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -38,7 +39,7 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 	if tenantID == "" {
 		// Fail closed — single-row trace lookup must be tenant-scoped
 		// or it will return foreign rows by trace_id collision.
-		return nil, fmt.Errorf("trace not found")
+		return nil, sql.ErrNoRows
 	}
 	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
 	tenantFilter := "AND " + tenantClause
@@ -123,9 +124,8 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 		return nil, fmt.Errorf("error iterating spans: %w", err)
 	}
 
-	// Ensure we return a non-nil slice even if empty
 	if spans == nil {
-		spans = []query.SpanReadModel{}
+		return nil, sql.ErrNoRows
 	}
 
 	return spans, nil
@@ -170,6 +170,20 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	whereConditions := []string{listTenantClause}
 	args := append([]interface{}{}, listTenantArgs...)
 
+	// Fold tenant semantic mappings into the coalesce for each typed field, so a
+	// tenant's own attribute names populate the built-in columns. With no
+	// mappings these are identical to the default coalesce fragments.
+	modelFrag := modelSQL(listQuery.extraKeys("model")...)
+	providerFrag := providerSQL(listQuery.extraKeys("provider")...)
+	sessionFrag := sessionSQL(listQuery.extraKeys("session")...)
+	userFrag := userSQL(listQuery.extraKeys("user")...)
+	inputFrag := traceInputSQL(listQuery.extraKeys("input")...)
+	outputFrag := traceOutputSQL(listQuery.extraKeys("output")...)
+	costFrag := costSQL(listQuery.extraKeys("cost")...)
+	inputTokensFrag := inputTokensSQL(listQuery.extraKeys("input_tokens")...)
+	outputTokensFrag := outputTokensSQL(listQuery.extraKeys("output_tokens")...)
+	totalTokensFrag := totalTokensSQL(listQuery.extraKeys("total_tokens")...)
+
 	if !listQuery.StartTime.IsZero() {
 		whereConditions = append(whereConditions, "Timestamp >= ?")
 		args = append(args, listQuery.StartTime)
@@ -181,12 +195,12 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	if listQuery.Model != "" {
-		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.requested'] = ? OR SpanAttributes['model.served'] = ? OR %s = ?)", modelSQL()))
+		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.requested'] = ? OR SpanAttributes['model.served'] = ? OR %s = ?)", modelFrag))
 		args = append(args, listQuery.Model, listQuery.Model, listQuery.Model)
 	}
 
 	if listQuery.Provider != "" {
-		whereConditions = append(whereConditions, fmt.Sprintf("%s = ?", providerSQL()))
+		whereConditions = append(whereConditions, fmt.Sprintf("%s = ?", providerFrag))
 		args = append(args, listQuery.Provider)
 	}
 
@@ -202,14 +216,14 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	// Multi-dimension filters (P0.3)
 	if listQuery.FilterUserID != "" {
 		subTC, subTA := tenantBridgeFilter(tenantID)
-		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND SpanAttributes['trace.user_id'] = ?)", subTC))
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, userFrag))
 		args = append(args, subTA...)
 		args = append(args, listQuery.FilterUserID)
 	}
 
 	if listQuery.FilterSessionID != "" {
 		subTC, subTA := tenantBridgeFilter(tenantID)
-		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND SpanAttributes['trace.session_id'] = ?)", subTC))
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", subTC, sessionFrag))
 		args = append(args, subTA...)
 		args = append(args, listQuery.FilterSessionID)
 	}
@@ -305,6 +319,32 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		havingClause = "HAVING " + joinConditions(havingConditions)
 	}
 
+	// User-defined attribute columns: project each as a map entry so its value
+	// surfaces from whichever span carries it. Keys are validated identifiers
+	// (safe to inline as map keys); refs are bound as parameters, so there is no
+	// injection surface. These params sit in the SELECT, ahead of the WHERE
+	// params, so they are prepended to args below.
+	customAttrProjection := ""
+	var customAttrSelectArgs []interface{}
+	if len(listQuery.CustomAttrColumns) > 0 {
+		pairs := make([]string, 0, len(listQuery.CustomAttrColumns))
+		for _, c := range listQuery.CustomAttrColumns {
+			pairs = append(pairs, fmt.Sprintf("'%s', max(SpanAttributes[?])", c.Key))
+			customAttrSelectArgs = append(customAttrSelectArgs, c.Ref)
+		}
+		customAttrProjection = ", map(" + strings.Join(pairs, ", ") + ") as custom_attr_columns"
+	}
+
+	// Tenant classification rules extend the built-in trace_kinds array. Pattern
+	// is bound (?), Kind is validated + inlined. These SELECT params come before
+	// the custom-attribute params (the kinds array is earlier in the SELECT).
+	classificationElements := ""
+	var classificationSelectArgs []interface{}
+	for _, rule := range listQuery.ClassificationRules {
+		classificationElements += fmt.Sprintf(", if(max(SpanName LIKE ?), '%s', '')", rule.Kind)
+		classificationSelectArgs = append(classificationSelectArgs, rule.Pattern)
+	}
+
 	// Build final query from otel_traces directly with aggregation (includes rich trace fields)
 	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
 	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
@@ -322,15 +362,32 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			anyIf(%s, %s != '') as provider,
 			any(SpanAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
-			maxIf(%s, ParentSpanId = '') as trace_input,
-			maxIf(%s, ParentSpanId = '') as trace_output,
-			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
-			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
+			argMinIf(%s, Timestamp, %s != '') as trace_input,
+			argMaxIf(%s, Timestamp, %s != '') as trace_output,
+			maxIf(%s, ParentSpanId = '') as user_id,
+			maxIf(%s, ParentSpanId = '') as session_id,
 			maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = '') as thread_id,
 			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
-			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
+			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters,
+			sum(%s) as input_tokens,
+			sum(%s) as output_tokens,
+			sum(%s) as total_tokens,
+			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), nullIf(toInt64OrZero(SpanAttributes['cache_read_tokens']), 0), 0)) as cached_tokens,
+			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
+			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
+			arrayFilter(x -> x != '', [
+				if(max(SpanName LIKE 'workflow.%%'), 'workflow', ''),
+				if(max(SpanName LIKE 'agent.%%'), 'agent', ''),
+				if(max(SpanName LIKE 'sandbox.%%'), 'sandbox', ''),
+				if(max(SpanName LIKE 'browser.%%'), 'browser', ''),
+				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')%s
+			]) as trace_kinds,
+			any(ServiceName) as service_name,
+			any(ScopeName) as scope_name,
+			maxIf(SpanAttributes['trace.name'], ParentSpanId = '') as trace_name_attr,
+			anyIf(SpanName, ParentSpanId = '') as root_span_name%s
 		FROM otel_traces
 		WHERE %s
 		GROUP BY TraceId
@@ -338,12 +395,24 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		ORDER BY start_time DESC
 		LIMIT ?
 		OFFSET ?`,
-		modelSQL(), modelSQL(),
-		providerSQL(), providerSQL(),
-		traceInputSQL(),
-		traceOutputSQL(),
-		costSQL(),
+		modelFrag, modelFrag,
+		providerFrag, providerFrag,
+		inputFrag, inputFrag,
+		outputFrag, outputFrag,
+		userFrag,
+		sessionFrag,
+		costFrag,
+		inputTokensFrag, outputTokensFrag, totalTokensFrag,
+		classificationElements,
+		customAttrProjection,
 		joinConditions(whereConditions), havingClause)
+
+	// SELECT-clause params precede the WHERE params in the SQL, so they go to the
+	// front of the arg list, in SELECT order: classification patterns (in the
+	// trace_kinds array) then custom-attribute refs (the trailing map column).
+	if selectArgs := append(append([]interface{}{}, classificationSelectArgs...), customAttrSelectArgs...); len(selectArgs) > 0 {
+		args = append(selectArgs, args...)
+	}
 
 	// Append HAVING args before LIMIT/OFFSET
 	args = append(args, havingArgs...)
@@ -378,7 +447,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		}
 
 		var trace query.TraceReadModel
-		if err := rows.Scan(
+		scanTargets := []interface{}{
 			&trace.TraceID,
 			&trace.StartTime,
 			&trace.EndTime,
@@ -400,7 +469,25 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			&trace.TotalSavings,
 			&trace.TotalCarbonSaved,
 			&trace.ModelParameters,
-		); err != nil {
+			&trace.InputTokens,
+			&trace.OutputTokens,
+			&trace.TotalTokens,
+			&trace.CachedTokens,
+			&trace.ReasoningTokens,
+			&trace.Metadata,
+			&trace.TraceKinds,
+			&trace.ServiceName,
+			&trace.ScopeName,
+			&trace.TraceNameAttr,
+			&trace.RootSpanName,
+		}
+		// The custom_attr_columns map column is present only when the query
+		// projected it; scan it into the read model when so.
+		if len(listQuery.CustomAttrColumns) > 0 {
+			trace.CustomAttrValues = map[string]string{}
+			scanTargets = append(scanTargets, &trace.CustomAttrValues)
+		}
+		if err := rows.Scan(scanTargets...); err != nil {
 			// Check if error is due to context cancellation
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				logger.WithFields("query_type", listQuery.QueryType()).Debug("query canceled by client during scan (expected)")
@@ -412,6 +499,9 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			logger.WithFields("error", err.Error()).Error("failed to scan trace row")
 			return nil, fmt.Errorf("failed to scan trace: %w", err)
 		}
+		// Fill in cost for token-only agent traces (Gemini CLI, Codex, GLM,
+		// Kimi) that emit no cost attribute — priced from the model catalog.
+		recomputeTraceCostIfMissing(&trace)
 		traces = append(traces, trace)
 	}
 
@@ -481,24 +571,40 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			anyIf(%s, %s != '') as provider,
 			anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != '') as tenant_id,
 			count(*) as span_count,
-			maxIf(%s, ParentSpanId = '') as trace_input,
-			maxIf(%s, ParentSpanId = '') as trace_output,
-			maxIf(SpanAttributes['trace.user_id'], ParentSpanId = '') as user_id,
-			maxIf(SpanAttributes['trace.session_id'], ParentSpanId = '') as session_id,
+			argMinIf(%s, Timestamp, %s != '') as trace_input,
+			argMaxIf(%s, Timestamp, %s != '') as trace_output,
+			maxIf(%s, ParentSpanId = '') as user_id,
+			maxIf(%s, ParentSpanId = '') as session_id,
 			maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = '') as thread_id,
 			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
-			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters
+			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters,
+			sum(%s) as input_tokens,
+			sum(%s) as output_tokens,
+			sum(%s) as total_tokens,
+			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), nullIf(toInt64OrZero(SpanAttributes['cache_read_tokens']), 0), 0)) as cached_tokens,
+			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
+			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
+			arrayFilter(x -> x != '', [
+				if(max(SpanName LIKE 'workflow.%%'), 'workflow', ''),
+				if(max(SpanName LIKE 'agent.%%'), 'agent', ''),
+				if(max(SpanName LIKE 'sandbox.%%'), 'sandbox', ''),
+				if(max(SpanName LIKE 'browser.%%'), 'browser', ''),
+				if(max(SpanName LIKE 'memory.%%') OR max(SpanName LIKE 'vector.%%'), 'memory', '')
+			]) as trace_kinds
 		FROM otel_traces
 		WHERE TraceId = ? AND %s
 		GROUP BY TraceId
 	`,
 		modelSQL(), modelSQL(),
 		providerSQL(), providerSQL(),
-		traceInputSQL(),
-		traceOutputSQL(),
+		traceInputSQL(), traceInputSQL(),
+		traceOutputSQL(), traceOutputSQL(),
+		userSQL(),
+		sessionSQL(),
 		costSQL(),
+		inputTokensSQL(), outputTokensSQL(), totalTokensSQL(),
 		getTraceTenantClause)
 
 	rows, err := h.conn.Query(ctx, sqlQuery, append([]interface{}{getTraceQuery.TraceID}, getTraceTenantArgs...)...)
@@ -538,6 +644,13 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		&trace.TotalSavings,
 		&trace.TotalCarbonSaved,
 		&trace.ModelParameters,
+		&trace.InputTokens,
+		&trace.OutputTokens,
+		&trace.TotalTokens,
+		&trace.CachedTokens,
+		&trace.ReasoningTokens,
+		&trace.Metadata,
+		&trace.TraceKinds,
 	); err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to scan trace row")
 		return nil, fmt.Errorf("failed to scan trace: %w", err)
@@ -547,6 +660,8 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		return nil, fmt.Errorf("error iterating trace: %w", err)
 	}
 
+	// Fill in cost for token-only agent traces priced from the model catalog.
+	recomputeTraceCostIfMissing(&trace)
 	return trace, nil
 }
 
@@ -668,9 +783,16 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("error iterating spans: %w", err)
 	}
+	if len(spans) == 0 {
+		return nil, sql.ErrNoRows
+	}
 
 	// Build tree structure
 	var rootNodes []*query.SpanTreeNode
+	parentBySpanID := make(map[string]string, len(spans))
+	for _, span := range spans {
+		parentBySpanID[span.SpanID] = span.ParentSpanID
+	}
 	for _, span := range spans {
 		node := spanMap[span.SpanID]
 		if span.ParentSpanID == "" {
@@ -679,6 +801,14 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 		} else {
 			// Child span - attach to parent
 			if parent, exists := spanMap[span.ParentSpanID]; exists {
+				if span.ParentSpanID == span.SpanID || traceTreeWouldCycle(span.SpanID, span.ParentSpanID, parentBySpanID) {
+					logger.WithFields(
+						"span_id", span.SpanID,
+						"parent_span_id", span.ParentSpanID,
+					).Warn("cyclic parent span relationship detected, treating as root")
+					rootNodes = append(rootNodes, node)
+					continue
+				}
 				parent.Children = append(parent.Children, node)
 			} else {
 				// Parent not found - treat as root
@@ -692,11 +822,30 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 	}
 
 	if len(rootNodes) == 0 {
-		return nil, sql.ErrNoRows
+		first := spans[0]
+		logger.WithFields(
+			"trace_id", treeQuery.TraceID,
+			"span_id", first.SpanID,
+		).Warn("trace tree has no explicit root, using earliest span as root")
+		rootNodes = append(rootNodes, spanMap[first.SpanID])
 	}
 
 	// Return the first root (should only be one in a well-formed trace)
 	return rootNodes[0], nil
+}
+
+func traceTreeWouldCycle(childID, parentID string, parentBySpanID map[string]string) bool {
+	seen := map[string]struct{}{}
+	for current := parentID; current != ""; current = parentBySpanID[current] {
+		if current == childID {
+			return true
+		}
+		if _, ok := seen[current]; ok {
+			return true
+		}
+		seen[current] = struct{}{}
+	}
+	return false
 }
 
 // TraceStatsHandler retrieves aggregate trace statistics

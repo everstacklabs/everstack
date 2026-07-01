@@ -138,11 +138,11 @@ type RealTimeMetricsReadModel struct {
 
 // ChunkMetadataReadModel represents detailed timing for a single streaming chunk
 type ChunkMetadataReadModel struct {
-	Index            int   `json:"index"`              // Chunk index (0-based)
-	TimestampMs      int64 `json:"timestamp_ms"`       // Unix timestamp when chunk was received
-	LatencyMs        int64 `json:"latency_ms"`         // Time since previous chunk (inter-chunk latency)
-	TokenCount       int   `json:"token_count"`        // Estimated tokens in this chunk
-	CumulativeTokens int   `json:"cumulative_tokens"`  // Running total of tokens received
+	Index            int   `json:"index"`             // Chunk index (0-based)
+	TimestampMs      int64 `json:"timestamp_ms"`      // Unix timestamp when chunk was received
+	LatencyMs        int64 `json:"latency_ms"`        // Time since previous chunk (inter-chunk latency)
+	TokenCount       int   `json:"token_count"`       // Estimated tokens in this chunk
+	CumulativeTokens int   `json:"cumulative_tokens"` // Running total of tokens received
 }
 
 // StreamingMetricsReadModel contains performance metrics for streaming responses
@@ -173,6 +173,21 @@ type FunctionExecutionReadModel struct {
 }
 
 // RequestLogReadModel represents a single gateway request log (grouped by correlation_id)
+// TraceLogReadModel is one raw OTLP log record correlated to a trace, returned
+// by the GetTraceLogs query. Unlike RequestLogReadModel (gateway request logs,
+// grouped by correlation_id) this is a generic per-record view that works for
+// any OTLP log source, including coding agents like Claude Code.
+type TraceLogReadModel struct {
+	Timestamp      time.Time         `json:"timestamp"`
+	SeverityText   string            `json:"severity_text"`
+	SeverityNumber int32             `json:"severity_number"`
+	Body           string            `json:"body"`
+	SpanID         string            `json:"span_id"`
+	ScopeName      string            `json:"scope_name"`
+	ServiceName    string            `json:"service_name"`
+	Attributes     map[string]string `json:"attributes"`
+}
+
 type RequestLogReadModel struct {
 	CorrelationID    string  `json:"correlation_id" db:"correlation_id"`
 	Timestamp        string  `json:"timestamp" db:"timestamp"`
@@ -209,6 +224,11 @@ type RequestLogReadModel struct {
 
 	// Function executions (for requests that triggered serverless functions)
 	FunctionExecutions []FunctionExecutionReadModel `json:"function_executions,omitempty"`
+
+	// CustomAttrValues holds resolved attribute-sourced custom log column
+	// values, keyed by column key. Only populated when the list query was
+	// given custom log columns.
+	CustomAttrValues map[string]string `json:"custom_attr_values,omitempty"`
 }
 
 // TraceReadModel represents a trace summary for analytics
@@ -235,6 +255,26 @@ type TraceReadModel struct {
 	TotalSavings     float64 `json:"total_savings" db:"TotalSavings"`
 	TotalCarbonSaved float64 `json:"total_carbon_saved" db:"TotalCarbonSaved"`
 	ModelParameters  string  `json:"model_parameters,omitempty" db:"ModelParameters"`
+	// Aggregated token usage + metadata for the traces list columns.
+	InputTokens     int64    `json:"input_tokens" db:"InputTokens"`
+	OutputTokens    int64    `json:"output_tokens" db:"OutputTokens"`
+	TotalTokens     int64    `json:"total_tokens" db:"TotalTokens"`
+	CachedTokens    int64    `json:"cached_tokens" db:"CachedTokens"`
+	ReasoningTokens int64    `json:"reasoning_tokens" db:"ReasoningTokens"`
+	Metadata        string   `json:"metadata,omitempty" db:"Metadata"`
+	TraceKinds      []string `json:"trace_kinds,omitempty" db:"TraceKinds"` // agent/workflow/sandbox/... derived from spans
+	// ServiceName / ScopeName identify the emitter (e.g. service "claude-code",
+	// scope "com.anthropic.claude_code.tracing"); used to derive the trace's
+	// client/agent. TraceNameAttr is the root span's trace.name attribute and
+	// RootSpanName is the root span name — the trace-name fallbacks.
+	ServiceName   string `json:"service_name,omitempty"`
+	ScopeName     string `json:"scope_name,omitempty"`
+	TraceNameAttr string `json:"trace_name_attr,omitempty"`
+	RootSpanName  string `json:"root_span_name,omitempty"`
+	// CustomAttrValues holds resolved attribute-sourced custom column values,
+	// keyed by column key. Only populated when the list query was given
+	// CustomAttrColumns. Metadata-sourced columns are resolved separately.
+	CustomAttrValues map[string]string `json:"custom_attr_values,omitempty"`
 }
 
 // SpanEvent represents an event that occurred during a span's lifetime

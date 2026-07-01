@@ -1,19 +1,41 @@
 import { Iconify } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 
-// Unified mapping for provider assets - returns either image path or icon name
-export function getProviderAsset(providerName: string): {
+type ProviderAsset = {
   type: 'image' | 'icon'
   value: string
-} {
+  light?: boolean
+}
+
+const LIGHT_IMAGE_PROVIDERS = new Set([
+  'anthropic',
+  'aws',
+  'cerebras',
+  'groq',
+  'ollama',
+  'openai',
+  'openrouter',
+  'moonshot',
+  'xai',
+  // Coding-agent marks that ship as monochrome black, inverted to white on the
+  // dark UI.
+  'cursor',
+  'github-copilot',
+])
+
+// Unified mapping for provider assets - returns either image path or icon name
+export function getProviderAsset(providerName: string): ProviderAsset {
+  const normalizedProvider = providerName?.trim().toLowerCase()
+
   // Handle empty, null, undefined, or "N/A" cases
-  if (!providerName || providerName.toLowerCase() === 'N/A') {
+  if (!normalizedProvider || normalizedProvider === 'n/a') {
     return { type: 'icon', value: 'hugeicons:ai-cloud' }
   }
 
-  const assetMap: Record<string, { type: 'image' | 'icon'; value: string }> = {
+  const assetMap: Record<string, ProviderAsset> = {
     openai: { type: 'image', value: '/providers/lobehub/openai.svg' },
     anthropic: { type: 'image', value: '/providers/lobehub/anthropic.svg' },
+    claude: { type: 'image', value: '/providers/lobehub/claude.svg' },
     google: { type: 'image', value: '/providers/lobehub/gemini.svg' },
     azure: { type: 'image', value: '/providers/lobehub/azure.svg' },
     'azure-openai': { type: 'image', value: '/providers/lobehub/azure.svg' },
@@ -36,14 +58,22 @@ export function getProviderAsset(providerName: string): {
     qwen: { type: 'image', value: '/providers/lobehub/qwen.svg' },
     minimax: { type: 'image', value: '/providers/lobehub/minimax.svg' },
     moonshot: { type: 'image', value: '/providers/lobehub/moonshot.svg' },
+    zhipu: { type: 'image', value: '/providers/lobehub/zhipu.svg' },
+    // Coding-agent brand marks (used for the trace-name client logo).
+    cursor: { type: 'image', value: '/providers/lobehub/cursor.svg' },
+    'github-copilot': { type: 'image', value: '/providers/lobehub/githubcopilot.svg' },
   }
 
-  return (
-    assetMap[providerName.toLowerCase()] || {
-      type: 'icon',
-      value: 'hugeicons:ai-cloud',
-    }
-  )
+  const asset = assetMap[normalizedProvider] || {
+    type: 'icon',
+    value: 'hugeicons:ai-cloud',
+  }
+
+  if (asset.type === 'image' && LIGHT_IMAGE_PROVIDERS.has(normalizedProvider)) {
+    return { ...asset, light: true }
+  }
+
+  return asset
 }
 
 // Component for provider icons
@@ -100,7 +130,11 @@ export function ProviderImage({
       <img
         src={asset.value}
         alt={`${providerName} logo`}
-        className={cn(sizeClasses[size], 'object-contain')}
+        className={cn(
+          sizeClasses[size],
+          'object-contain',
+          asset.light && 'brightness-0 invert',
+        )}
         onError={(e) => {
           // Hide image and show fallback icon
           const target = e.target as HTMLImageElement

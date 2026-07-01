@@ -149,13 +149,19 @@ func GetGlobalProviderMapper() *ProviderMapper {
 	return globalProviderMapper
 }
 
-// GetProviderForModel is a convenience function using the global mapper
-// Returns "unknown" if mapper not initialized or model not found
+// GetProviderForModel is a convenience function using the global mapper.
+// Returns "" when the provider cannot be determined (mapper not initialized or
+// model not found). Empty rather than an "unknown" sentinel: this value is
+// stamped as the "provider" span attribute, and a non-empty sentinel would win
+// the trace provider aggregation (anyIf(provider != '')) and render as
+// "Unknown" in the UI instead of falling back to the real provider.
 func GetProviderForModel(modelName string) string {
 	mapper := GetGlobalProviderMapper()
 	if mapper == nil {
-		// Mapper not initialized - return unknown
-		return "unknown"
+		return ""
 	}
-	return mapper.GetProviderForModel(modelName)
+	if p := mapper.GetProviderForModel(modelName); p != "unknown" {
+		return p
+	}
+	return ""
 }

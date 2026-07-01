@@ -47,14 +47,23 @@ type HealthSweeper struct {
 }
 
 // NewHealthSweeper returns a sweeper with production defaults.
+//
+// Cadence: a confirmed-dead row needs two consecutive authoritative
+// misses at least ConfirmAfter apart, so detection latency is roughly
+// one-to-two Intervals. With Interval=30s/ConfirmAfter=20s a dead VM
+// reaches the recoverable 'error' state (and thus the RecoveryChecker)
+// in ~30-60s instead of the old ~60-120s. ConfirmAfter stays < Interval
+// so the second tick confirms rather than waiting a third; the
+// two-strike rule itself is preserved to ride out fcagent rolling
+// restarts where Status briefly answers NotFound for healthy VMs.
 func NewHealthSweeper(db *sqlx.DB, repo *Repository, executor Executor) *HealthSweeper {
 	return &HealthSweeper{
 		db:           db,
 		repo:         repo,
 		executor:     executor,
 		leaderKey:    "sandbox-health-sweeper",
-		Interval:     60 * time.Second,
-		ConfirmAfter: 30 * time.Second,
+		Interval:     30 * time.Second,
+		ConfirmAfter: 20 * time.Second,
 		BatchLimit:   200,
 		suspects:     make(map[string]time.Time),
 	}

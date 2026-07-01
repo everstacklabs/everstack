@@ -19,6 +19,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/interop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/mcp"
@@ -74,6 +75,7 @@ type Server struct {
 	memoryEmbedder           memory.EmbedderInterface // Embedding generator for memory (may be nil)
 	memoryEmbeddingModel     string                   // Configured embedding model name
 	memoryEmbeddingDimension int                      // Configured embedding dimension
+	interopStore             *interop.Store           // Interop control plane (saved A2A remotes, etc.; may be nil)
 
 	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS
@@ -288,6 +290,12 @@ func (s *Server) GetSandboxManager() *sandbox.SandboxManager {
 func (s *Server) SetMemoryBackend(store memory.VectorStore, embedder memory.EmbedderInterface) {
 	s.memoryStore = store
 	s.memoryEmbedder = embedder
+}
+
+// SetInteropStore wires the interop control-plane store, enabling the
+// call_external_agent tool to resolve saved remote agents by name.
+func (s *Server) SetInteropStore(store *interop.Store) {
+	s.interopStore = store
 }
 
 // SetMemoryConfig sets the embedding model and dimension for memory tools.

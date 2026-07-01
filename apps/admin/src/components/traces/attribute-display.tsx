@@ -12,10 +12,10 @@ import { toast } from '@everstack/ui/components'
 import {
   formatAttributeName,
   detectAttributeType,
-  type AttributeType,
 } from '@/utils/attribute-formatter'
 import { safeJsonParse, formatNumber } from '@/utils/trace-formatters'
 import { JsonViewer } from '@/ui/json-viewer'
+import { statusTint } from './trace-viz'
 import dayjs from 'dayjs'
 
 const { Badge, Tooltip } = ui
@@ -58,7 +58,7 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
             href={value}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-xs text-sky-400 hover:text-sky-300 underline flex items-center gap-1 break-all"
+            className={cn('text-xs underline flex items-center gap-1 break-all', statusTint.info.text)}
           >
             {value}
             <ExternalLink className="w-3 h-3 flex-shrink-0" />
@@ -71,13 +71,13 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
           <div className="flex items-center gap-2">
             {isTrue ? (
               <>
-                <CheckCircle className="w-4 h-4 text-emerald-400" />
-                <span className="text-xs text-emerald-400">True</span>
+                <CheckCircle className={cn('w-4 h-4', statusTint.success.text)} />
+                <span className={cn('text-xs', statusTint.success.text)}>True</span>
               </>
             ) : (
               <>
-                <XCircle className="w-4 h-4 text-rose-400" />
-                <span className="text-xs text-rose-400">False</span>
+                <XCircle className={cn('w-4 h-4', statusTint.error.text)} />
+                <span className={cn('text-xs', statusTint.error.text)}>False</span>
               </>
             )}
           </div>
@@ -107,7 +107,7 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
 
       case 'uuid':
         return (
-          <span className="text-xs font-mono text-violet-400 break-all">
+          <span className={cn('text-xs font-mono break-all', statusTint.neutral.text)}>
             {value}
           </span>
         )
@@ -115,7 +115,7 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
       case 'hash':
         return (
           <Tooltip content={value}>
-            <span className="text-xs font-mono text-amber-400">
+            <span className={cn('text-xs font-mono', statusTint.neutral.text)}>
               {value.slice(0, 16)}...
             </span>
           </Tooltip>
@@ -131,58 +131,41 @@ export function AttributeDisplay({ attrKey, value, className }: AttributeDisplay
     }
   }
 
-  const getTypeBadge = (type: AttributeType) => {
-    const badges: Record<AttributeType, { color: string; label: string }> = {
-      json: { color: 'bg-violet-500/10 text-violet-400 border-violet-500/30', label: 'JSON' },
-      url: { color: 'bg-sky-500/10 text-sky-400 border-sky-500/30', label: 'URL' },
-      boolean: { color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30', label: 'Bool' },
-      number: { color: 'bg-amber-500/10 text-amber-400 border-amber-500/30', label: 'Number' },
-      timestamp: { color: 'bg-blue-500/10 text-blue-400 border-blue-500/30', label: 'Time' },
-      uuid: { color: 'bg-violet-500/10 text-violet-400 border-violet-500/30', label: 'UUID' },
-      hash: { color: 'bg-amber-500/10 text-amber-400 border-amber-500/30', label: 'Hash' },
-      string: { color: 'bg-zinc-500/10 text-zinc-400 border-zinc-500/30', label: 'Text' },
-    }
-
-    const badge = badges[type]
-    return (
-      <Badge variant="outline" className={cn('text-[10px] py-0 px-1.5', badge.color)}>
-        {badge.label}
-      </Badge>
-    )
-  }
+  // Inline value types (everything except JSON) sit on the same row as the key
+  // for a tight, scannable two-column layout. JSON spans the full width below.
+  const isBlock = type === 'json'
 
   return (
-    <div className={cn(
-      'flex flex-col gap-2 py-3 border-b border-brand-main-500/30 last:border-0',
-      className
-    )}>
-      {/* Header with name, type badge, and copy button */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-white/70">{formattedName}</span>
-          {getTypeBadge(type)}
+    <div
+      className={cn(
+        'group grid grid-cols-[minmax(0,11rem)_1fr] items-start gap-x-3 gap-y-1 border-b border-brand-main-500/20 py-1.5 last:border-0',
+        className,
+      )}
+    >
+      {/* Key column: formatted name over the raw dotted key. */}
+      <div className="min-w-0">
+        <div className="truncate text-xs font-medium text-white/70" title={formattedName}>
+          {formattedName}
         </div>
+        <div className="truncate font-mono text-[10px] text-white/30" title={attrKey}>
+          {attrKey}
+        </div>
+      </div>
+
+      {/* Value column with a copy affordance that appears on hover. */}
+      <div className={cn('flex min-w-0 items-start gap-2', isBlock && 'col-span-2 mt-1')}>
+        <div className="min-w-0 flex-1">{renderValue()}</div>
         <button
           onClick={handleCopy}
-          className="flex items-center gap-1 px-2 py-1 rounded hover:bg-brand-main-500/20 transition-colors"
+          className="shrink-0 rounded p-0.5 text-white/30 opacity-0 transition-opacity hover:text-white/70 group-hover:opacity-100"
           title="Copy value"
         >
           {copied ? (
-            <Check className="w-3 h-3 text-emerald-400" />
+            <Check className={cn('h-3 w-3', statusTint.success.text)} />
           ) : (
-            <Copy className="w-3 h-3 text-white/40 hover:text-white/70" />
+            <Copy className="h-3 w-3" />
           )}
         </button>
-      </div>
-
-      {/* Value */}
-      <div className="pl-0">
-        {renderValue()}
-      </div>
-
-      {/* Raw key for reference */}
-      <div className="text-[10px] text-white/30 font-mono">
-        {attrKey}
       </div>
     </div>
   )

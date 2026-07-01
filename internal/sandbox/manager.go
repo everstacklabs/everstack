@@ -18,7 +18,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/jmoiron/sqlx"
+	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -1804,12 +1807,21 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	cmdStr := strings.Join(req.Command, " ")
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecStart, "Executing command", map[string]interface{}{"command": cmdStr}, nil, "")
 
+	// Telemetry span for the command execution (traces-module-replan M1-T2).
+	// This is distinct from the operational recordEvent above: the span is a
+	// first-class sandbox observation that nests under the active agent turn.
+	execCtx, span := telemetry.StartSandboxExecSpan(ctx, inst.ID, sandboxExecOp(req.Command))
+	defer span.End()
+	span.SetAttributes(attribute.String(attrs.SandboxCommand, truncateForAttr(cmdStr, maxSandboxCmdAttr)))
+
 	defer m.touchLastUsed(sessionID)
 	start := time.Now()
-	result, err := m.backend.Exec(ctx, inst.ID, req)
+	result, err := m.backend.Exec(execCtx, inst.ID, req)
 
 	durationMs := time.Since(start).Milliseconds()
 	if err != nil {
+		span.SetAttributes(attribute.Int64(attrs.SandboxDurationMs, durationMs))
+		telemetry.RecordError(span, err)
 		// If the container/VM is gone, purge stale in-memory state so the
 		// next ensureSandbox call will create a fresh sandbox.
 		if errors.Is(err, ErrSandboxNotRunning) {
@@ -1819,6 +1831,14 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 		return nil, err
 	}
 
+	span.SetAttributes(
+		attribute.Int(attrs.SandboxExitCode, result.ExitCode),
+		attribute.Int64(attrs.SandboxDurationMs, durationMs),
+		attribute.Bool(attrs.SandboxTimedOut, result.TimedOut),
+		attribute.Int(attrs.SandboxStdoutBytes, len(result.Stdout)),
+		attribute.Int(attrs.SandboxStderrBytes, len(result.Stderr)),
+	)
+
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
 		"command":   cmdStr,
 		"exit_code": result.ExitCode,
@@ -1826,6 +1846,30 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	}, &durationMs, "")
 
 	return result, nil
+}
+
+// maxSandboxCmdAttr bounds the command string recorded on the exec span.
+const maxSandboxCmdAttr = 512
+
+// sandboxExecOp derives a low-cardinality operation label (the command's binary
+// basename) for the sandbox.exec span name. Falls back to "exec".
+func sandboxExecOp(cmd []string) string {
+	if len(cmd) == 0 {
+		return "exec"
+	}
+	base := filepath.Base(cmd[0])
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return "exec"
+	}
+	return base
+}
+
+// truncateForAttr bounds a string for use as a span attribute value.
+func truncateForAttr(s string, max int) string {
+	if len(s) > max {
+		return s[:max]
+	}
+	return s
 }
 
 // WriteFile writes content to a file in the session's sandbox.
@@ -1840,8 +1884,15 @@ func (m *SandboxManager) WriteFile(ctx context.Context, sessionID, path string, 
 	}
 
 	defer m.touchLastUsed(sessionID)
+	ctx, span := telemetry.StartSandboxFSSpan(ctx, "write", inst.ID)
+	defer span.End()
+	span.SetAttributes(
+		attribute.String(attrs.SandboxFSPath, path),
+		attribute.Int(attrs.SandboxFSBytes, len(content)),
+	)
 	err := m.backend.WriteFile(ctx, inst.ID, path, content)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		if errors.Is(err, ErrSandboxNotRunning) {
 			m.purgeStaleSandbox(sessionID, inst.ID)
 		}
@@ -1863,13 +1914,18 @@ func (m *SandboxManager) ReadFile(ctx context.Context, sessionID, path string) (
 	}
 
 	defer m.touchLastUsed(sessionID)
+	ctx, span := telemetry.StartSandboxFSSpan(ctx, "read", inst.ID)
+	defer span.End()
+	span.SetAttributes(attribute.String(attrs.SandboxFSPath, path))
 	data, err := m.backend.ReadFile(ctx, inst.ID, path)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		if errors.Is(err, ErrSandboxNotRunning) {
 			m.purgeStaleSandbox(sessionID, inst.ID)
 		}
 		return nil, err
 	}
+	span.SetAttributes(attribute.Int(attrs.SandboxFSBytes, len(data)))
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileRead, "File read", map[string]interface{}{"path": path}, nil, "")
 	return data, nil
 }
@@ -1886,13 +1942,18 @@ func (m *SandboxManager) ListFiles(ctx context.Context, sessionID, path string) 
 	}
 
 	defer m.touchLastUsed(sessionID)
+	ctx, span := telemetry.StartSandboxFSSpan(ctx, "list", inst.ID)
+	defer span.End()
+	span.SetAttributes(attribute.String(attrs.SandboxFSPath, path))
 	files, err := m.backend.ListFiles(ctx, inst.ID, path)
 	if err != nil {
+		telemetry.RecordError(span, err)
 		if errors.Is(err, ErrSandboxNotRunning) {
 			m.purgeStaleSandbox(sessionID, inst.ID)
 		}
 		return nil, err
 	}
+	span.SetAttributes(attribute.Int(attrs.SandboxFSEntries, len(files)))
 	return files, nil
 }
 
@@ -2892,6 +2953,40 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 
 // GetInstanceConfig retrieves the stored config for a sandbox instance by sandbox ID.
 // Used for recreating expired sandboxes with the same configuration.
+// IsSandboxRecoverable reports whether a sandbox the backend can no
+// longer find is expected to come back on its own. True when the
+// lifecycle row still wants it running (desired_state='running') and it
+// hasn't been (or isn't being) terminated — i.e. the HealthSweeper +
+// RecoveryChecker will revive it. Callers that observe a "VM gone" error
+// (e.g. the shell WebSocket) use this to decide whether to tell the
+// client to keep reconnecting through the restart ("recovering") or to
+// give up ("gone"). Best-effort: a nil DB, missing row, or query error
+// returns false (treat as terminal — safer than telling the client to
+// retry a sandbox that will never return).
+func (m *SandboxManager) IsSandboxRecoverable(ctx context.Context, sandboxID string) bool {
+	if m.db == nil || sandboxID == "" {
+		return false
+	}
+	var row struct {
+		Desired   string `db:"desired_state"`
+		Lifecycle string `db:"lifecycle_state"`
+	}
+	const q = `SELECT COALESCE(desired_state, '') AS desired_state,
+	                  COALESCE(lifecycle_state, '') AS lifecycle_state
+	             FROM sandbox_instances WHERE id = $1`
+	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
+		return false
+	}
+	if row.Desired != "running" {
+		return false
+	}
+	switch row.Lifecycle {
+	case "terminating", "terminated":
+		return false
+	}
+	return true
+}
+
 func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string) (*InstanceConfig, string, error) {
 	if m.db == nil {
 		return nil, "", fmt.Errorf("database not available")
@@ -4057,16 +4152,23 @@ func (m *SandboxManager) DeleteFile(ctx context.Context, sessionID string, paths
 	}
 	defer m.touchLastUsed(sessionID)
 
+	ctx, span := telemetry.StartSandboxFSSpan(ctx, "delete", inst.ID)
+	defer span.End()
+	span.SetAttributes(attribute.Int(attrs.SandboxFSEntries, len(paths)))
+
 	args := append([]string{"rm", "-f"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
 		Command: args,
 		Timeout: 30 * time.Second,
 	})
 	if err != nil {
+		telemetry.RecordError(span, err)
 		return fmt.Errorf("delete file failed: %w", err)
 	}
 	if result.ExitCode != 0 {
-		return fmt.Errorf("delete file failed: %s", result.Stderr)
+		delErr := fmt.Errorf("delete file failed: %s", result.Stderr)
+		telemetry.RecordError(span, delErr)
+		return delErr
 	}
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventFileDelete, "Files deleted", map[string]interface{}{"paths": paths}, nil, "")
 	return nil

@@ -141,6 +141,7 @@ const (
 	TraceInput     = "trace.input"      // JSON payload of input (full, not truncated)
 	TraceOutput    = "trace.output"     // JSON payload of output (full, not truncated)
 	TraceSessionID = "trace.session_id" // Session identifier
+	TraceThreadID  = "trace.thread_id"  // Conversational thread, distinct from session
 	TraceUserID    = "trace.user_id"    // User identifier (trace level)
 	TraceName      = "trace.name"       // Trace name/description
 	TraceTags      = "trace.tags"       // JSON array of tags
@@ -155,12 +156,66 @@ const (
 	FallbackTriggered = "fallback.triggered" // Whether fallback was triggered (bool)
 
 	// Observation metadata (Langfuse/Portkey compatibility)
-	ObservationType  = "observation.type"  // Type: SPAN, GENERATION, EVENT, CHAIN, TOOL
+	ObservationType  = "observation.type"  // Type: see telemetry.ObservationType taxonomy
 	ObservationLevel = "observation.level" // Level: DEFAULT, DEBUG, ERROR
 
+	// Observation provenance (traces-module-replan section 4.6 / 4.7)
+	ObservationPurpose = "observation.purpose"    // Purpose flag, e.g. "scorer" (excluded from host rollups)
+	ObservationOrigin  = "observation.origin"     // Origin: prod | playground | eval | replay | sdk
+	ExecIndex          = "observation.exec_index" // Execution ordering when timestamps collide
+
+	// Execution roots and trace composition (traces-module-replan section 4.7)
+	RootType     = "run.root_type"      // agent | workflow | pipeline | harness | eval | playground
+	RunID        = "run.id"             // Stable id of the execution root
+	ParentRunRef = "run.parent_run_ref" // Link to the parent run for nested roots
+
 	// Workflow/execution metadata
-	StepNumber = "step.number" // Execution step number for ordering
-	NodeName   = "node.name"   // Workflow node name
+	StepNumber   = "step.number"   // Execution step number for ordering
+	NodeName     = "node.name"     // Workflow node name
+	NodeType     = "node.type"     // Workflow node type (Studio): provider, cache, ifElse, ...
+	NodeID       = "node.id"       // Workflow node id, for canvas run-replay mapping
+	WorkflowID   = "workflow.id"   // Workflow definition id (span attribute)
+	WorkflowName = "workflow.name" // Workflow name (span attribute)
+
+	// Memory / vector store attributes (M1-T7)
+	VectorBackend       = "vector.backend"        // pgvector | qdrant | pinecone | weaviate
+	VectorOperation     = "vector.operation"      // query | store | add_documents
+	VectorCollection    = "vector.collection_id"  // Target collection
+	VectorTopK          = "vector.top_k"          // Requested neighbours
+	VectorResultCount   = "vector.result_count"   // Rows returned / written
+	EmbeddingModel      = "embedding.model"       // Embedding model id
+	EmbeddingDimension  = "embedding.dimension"   // Vector dimensionality
+	EmbeddingInputCount = "embedding.input_count" // Number of texts embedded
+
+	// Agent memory attributes (M1-T6)
+	MemoryOperation   = "memory.operation"    // retrieve | extract | consolidate
+	MemoryResultCount = "memory.result_count" // Memories retrieved / written
+
+	// Harness / ADK + integration attributes (M1-T8 / M1-T9)
+	HarnessPackages     = "harness.packages"     // Count of extra pip packages installed
+	IntegrationProvider = "integration.provider" // github | gitlab | linear | jira ...
+
+	// Browser automation attributes (M1-T4)
+	BrowserAction   = "browser.action"   // navigate | click | type | screenshot | ...
+	BrowserURL      = "browser.url"      // Target URL (navigate)
+	BrowserSelector = "browser.selector" // Element selector / index
+
+	// MCP / A2A attributes (M1-T10)
+	MCPServerID = "mcp.server_id" // MCP server id
+	MCPToolName = "mcp.tool_name" // MCP tool invoked
+	A2ATarget   = "a2a.target"    // Remote agent name or endpoint host
+
+	// Scorer / eval attributes (M3)
+	ScorerName            = "scorer.name"             // Scorer identifier
+	ScoreCount            = "scorer.score_count"      // Number of scores produced
+	ScoringState          = "scoring.state"           // Compact status summary (e.g. "2 done, 1 failed")
+	ScoringIdempotencyKey = "scoring.idempotency_key" // Per-scorer idempotency key for dedup/retry
+
+	// Guardrail span-event attributes (D7) — keys match the frontend parser in
+	// apps/admin/src/utils/guardrail-events.ts so checks render as a safety summary.
+	GuardrailResult     = "result"         // pass | block
+	GuardrailRule       = "guardrail.rule" // category/rule that fired
+	GuardrailViolations = "violations"     // detail of what was flagged
 
 	// Provider-specific metadata (enhanced observability)
 	ProviderAPIVersion = "provider.api_version" // Provider API version
@@ -542,13 +597,19 @@ const (
 	EventAgentToolCallEnd   = "agent.tool_call.end"
 
 	// Sandbox execution attributes
-	SandboxID         = "sandbox.id"
-	SandboxBackend    = "sandbox.backend"
-	SandboxImage      = "sandbox.image"
-	SandboxExitCode   = "sandbox.exit_code"
-	SandboxDurationMs = "sandbox.duration_ms"
-	SandboxTimedOut   = "sandbox.timed_out"
-	SandboxLanguage   = "sandbox.language"
+	SandboxID          = "sandbox.id"
+	SandboxBackend     = "sandbox.backend"
+	SandboxImage       = "sandbox.image"
+	SandboxExitCode    = "sandbox.exit_code"
+	SandboxDurationMs  = "sandbox.duration_ms"
+	SandboxTimedOut    = "sandbox.timed_out"
+	SandboxLanguage    = "sandbox.language"
+	SandboxCommand     = "sandbox.command"      // Executed command (truncated)
+	SandboxStdoutBytes = "sandbox.stdout_bytes" // Size of captured stdout
+	SandboxStderrBytes = "sandbox.stderr_bytes" // Size of captured stderr
+	SandboxFSPath      = "sandbox.fs.path"      // File path for an fs operation
+	SandboxFSBytes     = "sandbox.fs.bytes"     // Bytes read / written
+	SandboxFSEntries   = "sandbox.fs.entries"   // Directory entries listed / files deleted
 
 	// Sandbox span event names
 	EventSandboxCreate  = "sandbox.create"

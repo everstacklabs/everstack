@@ -10,6 +10,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry"
+	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // EngineDeps holds external dependencies needed by the engine.
@@ -45,6 +48,24 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 	if graph.StartID == "" {
 		return fmt.Errorf("workflow has no start node")
 	}
+
+	// Standard cross-module session: a workflow's runs share one session (the
+	// workflow definition is the logical group), so every invocation groups
+	// together in the Sessions view. A caller-supplied session_id/user_id in
+	// request metadata overrides. Stamped before the root span so the run span
+	// and all node spans inherit trace.session_id / trace.user_id.
+	wfSession := ec.WorkflowID
+	if s := ec.Metadata["session_id"]; s != "" {
+		wfSession = s
+	}
+	ctx = telemetry.WithSession(ctx, wfSession, ec.Metadata["user_id"])
+
+	// Workflow-run root span (traces-module-replan M1-T1). Node spans nest under
+	// it via runCtx; the per-node Ledger/NodeTimings already kept below now also
+	// surface as a real trace tree.
+	runCtx, runSpan := telemetry.StartWorkflowRunSpan(ctx, ec.WorkflowID, ec.ExecutionID, ec.TenantID)
+	defer runSpan.End()
+	ctx = runCtx
 
 	emitEvent := func(evt ExecutionEvent) {
 		evt.Timestamp = time.Now()
@@ -102,12 +123,14 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 			NodeLabel: currentNode.Label,
 		})
 
-		// Execute the node
+		// Execute the node (wrapped in a per-node span that nests under the run).
+		nodeCtx, nodeSpan := telemetry.StartWorkflowNodeSpan(ctx, currentNode.ID, currentNode.Type, currentNode.Label)
 		ec.ClearNodeData()
 		nodeStart := time.Now()
-		result := executor.Execute(ctx, currentNode, ec)
+		result := executor.Execute(nodeCtx, currentNode, ec)
 		durationMs := time.Since(nodeStart).Milliseconds()
 		ec.NodeTimings[currentNode.ID] = durationMs
+		nodeSpan.SetAttributes(attribute.Int64(attrs.LatencyMs, durationMs))
 
 		// Record node output in the execution ledger
 		outputData := result.Output
@@ -151,6 +174,8 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 				).
 				Info("workflow node error")
 
+			telemetry.RecordError(nodeSpan, result.Error)
+			nodeSpan.End()
 			return fmt.Errorf("node %s (%s) failed: %w", currentNode.ID, currentNode.Type, result.Error)
 		}
 
@@ -174,6 +199,8 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 					Build(),
 			).
 			Info("workflow node completed")
+
+		nodeSpan.End()
 
 		// After a provider node completes, async-write to cache if there was a cache miss
 		if (currentNode.Type == "provider" || currentNode.Type == "agent") && ec.CacheMiss && ec.Response != nil {
@@ -314,10 +341,10 @@ type exactCacheWriteRequest struct {
 }
 
 func (r *exactCacheWriteRequest) GetModel() string        { return r.model }
-func (r *exactCacheWriteRequest) GetTemperature() float64  { return r.temperature }
-func (r *exactCacheWriteRequest) GetMaxTokens() int        { return r.maxTokens }
-func (r *exactCacheWriteRequest) GetTopP() float64         { return r.topP }
-func (r *exactCacheWriteRequest) GetStream() bool          { return r.stream }
+func (r *exactCacheWriteRequest) GetTemperature() float64 { return r.temperature }
+func (r *exactCacheWriteRequest) GetMaxTokens() int       { return r.maxTokens }
+func (r *exactCacheWriteRequest) GetTopP() float64        { return r.topP }
+func (r *exactCacheWriteRequest) GetStream() bool         { return r.stream }
 
 func (r *exactCacheWriteRequest) GetMessages() []cache.Message {
 	msgs := make([]cache.Message, 0, len(r.messages))

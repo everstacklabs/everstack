@@ -97,6 +97,10 @@ message TraceSession {
   repeated string models = 11;
   repeated string tags = 12;
   string environment = 13;
+  // Execution kinds present in the session, e.g. ["agent"], ["workflow", "llm"],
+  // ["sandbox"]. Derived from each trace's root span so the Sessions view can
+  // show what a session actually is instead of an opaque id.
+  repeated string kinds = 14;
 }
 
 // ============================================================================

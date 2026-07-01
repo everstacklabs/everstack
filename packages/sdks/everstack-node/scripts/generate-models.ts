@@ -3,7 +3,7 @@
 /**
  * Model Type Generator
  *
- * Reads the model catalog from data/catalog/models.yaml and generates
+ * Reads the model catalog from model-catalog/providers and generates
  * TypeScript types for type-safe model autocomplete in the SDK.
  *
  * Usage: pnpm generate:models
@@ -18,17 +18,17 @@ import { parse } from "yaml";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Paths relative to package root
-const CATALOG_PATH = path.resolve(
+const CATALOG_DIR = path.resolve(
     __dirname,
-    "../../../../data/catalog/models.yaml"
+    process.env.EVERSTACK_MODEL_CATALOG_PATH ?? "../../../../model-catalog"
 );
 const OUTPUT_PATH = path.resolve(
     __dirname,
     "../src/generated/models.ts"
 );
 
-type Capability = "chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions" | "audio";
+type Capability = string;
+type Status = string;
 
 interface ModelEntry {
     name: string;
@@ -37,7 +37,7 @@ interface ModelEntry {
     max_tokens: number;
     input_cost_per_1k: number;
     output_cost_per_1k: number;
-    status: "stable" | "deprecated" | "experimental" | "preview";
+    status: Status;
 }
 
 interface ProviderEntry {
@@ -50,6 +50,34 @@ interface Catalog {
     providers: Record<string, ProviderEntry>;
 }
 
+interface ProviderConfig {
+    name?: string;
+    display_name?: string;
+    base_url?: string;
+}
+
+interface CatalogModelConfig {
+    name?: string;
+    display_name?: string;
+    capabilities?: Capability[];
+    status?: Status;
+    max_tokens?: number;
+    input_cost_per_1k?: number;
+    output_cost_per_1k?: number;
+    cost?: {
+        input_per_1k?: number;
+        output_per_1k?: number;
+    };
+    limits?: {
+        max_tokens?: number;
+    };
+}
+
+interface CatalogMetadata {
+    version?: string;
+    generatedAt?: string;
+}
+
 function toTitleCase(str: string): string {
     return str
         .split(/[-_]/)
@@ -57,11 +85,100 @@ function toTitleCase(str: string): string {
         .join("");
 }
 
-function generateModelsFile(catalog: Catalog): string {
+function quote(value: string): string {
+    return JSON.stringify(value);
+}
+
+function readYamlFile<T>(filePath: string): T {
+    return parse(fs.readFileSync(filePath, "utf-8")) as T;
+}
+
+function normalizeModel(model: CatalogModelConfig, modelPath: string): ModelEntry {
+    if (!model.name) {
+        throw new Error(`Model file missing name: ${modelPath}`);
+    }
+
+    return {
+        name: model.name,
+        display_name: model.display_name ?? model.name,
+        capabilities: model.capabilities ?? [],
+        max_tokens: model.limits?.max_tokens ?? model.max_tokens ?? 0,
+        input_cost_per_1k: model.cost?.input_per_1k ?? model.input_cost_per_1k ?? 0,
+        output_cost_per_1k: model.cost?.output_per_1k ?? model.output_cost_per_1k ?? 0,
+        status: model.status ?? "stable",
+    };
+}
+
+function loadCatalog(catalogDir: string): Catalog {
+    const providersDir = path.join(catalogDir, "providers");
+    if (!fs.existsSync(providersDir)) {
+        throw new Error(`Catalog providers directory not found: ${providersDir}`);
+    }
+
+    const providers: Record<string, ProviderEntry> = {};
+    const providerIds = fs
+        .readdirSync(providersDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort();
+
+    for (const providerId of providerIds) {
+        const providerDir = path.join(providersDir, providerId);
+        const providerPath = path.join(providerDir, "provider.yaml");
+        if (!fs.existsSync(providerPath)) {
+            continue;
+        }
+
+        const providerConfig = readYamlFile<ProviderConfig>(providerPath);
+        const modelsDir = path.join(providerDir, "models");
+        const models = fs.existsSync(modelsDir)
+            ? fs
+                  .readdirSync(modelsDir, { withFileTypes: true })
+                  .filter((entry) => entry.isFile() && entry.name.endsWith(".yaml"))
+                  .map((entry) => {
+                      const modelPath = path.join(modelsDir, entry.name);
+                      return normalizeModel(readYamlFile<CatalogModelConfig>(modelPath), modelPath);
+                  })
+            : [];
+
+        providers[providerId] = {
+            name: providerConfig.display_name ?? providerConfig.name ?? providerId,
+            base_url: providerConfig.base_url ?? "",
+            models,
+        };
+    }
+
+    return { providers };
+}
+
+function loadCatalogMetadata(catalogDir: string): CatalogMetadata {
+    const manifestPath = path.join(catalogDir, "manifest.yaml");
+    if (!fs.existsSync(manifestPath)) {
+        return {};
+    }
+
+    const manifest = readYamlFile<{ version?: string; generated_at?: string }>(manifestPath);
+    return {
+        version: manifest.version,
+        generatedAt: manifest.generated_at,
+    };
+}
+
+function generateStringUnionType(name: string, values: string[], fallback = "string"): string[] {
+    const uniqueValues = [...new Set(values)].sort();
+    if (uniqueValues.length === 0) {
+        return [`export type ${name} = ${fallback};`];
+    }
+
+    return [`export type ${name} =`, uniqueValues.map((value) => `  | ${quote(value)}`).join("\n") + ";"];
+}
+
+function generateModelsFile(catalog: Catalog, metadata: CatalogMetadata): string {
     const lines: string[] = [
         "// AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY",
-        "// Generated from data/catalog/models.yaml",
-        `// Last generated: ${new Date().toISOString()}`,
+        "// Generated from model-catalog/providers",
+        metadata.version ? `// Catalog version: ${metadata.version}` : "// Catalog version: unknown",
+        `// Catalog generated: ${metadata.generatedAt ?? new Date().toISOString()}`,
         "",
         "/* eslint-disable */",
         "",
@@ -93,14 +210,14 @@ function generateModelsFile(catalog: Catalog): string {
         const typeName = `${toTitleCase(providerId)}Model`;
         const modelLiterals: string[] = [];
 
-        // Filter to only stable models and sort by name
-        const stableModels = provider.models
+        // Filter out deprecated models and sort by name
+        const activeModels = provider.models
             .filter((m) => m.status !== "deprecated")
             .sort((a, b) => a.name.localeCompare(b.name));
 
-        for (const model of stableModels) {
+        for (const model of activeModels) {
             const fullModelId = `@${providerId}/${model.name}`;
-            modelLiterals.push(`  | "${fullModelId}"`);
+            modelLiterals.push(`  | ${quote(fullModelId)}`);
             allModelStrings.push(fullModelId);
 
             modelMetadata.push({
@@ -137,14 +254,28 @@ function generateModelsFile(catalog: Catalog): string {
     }
     lines.push("");
 
+    const allCapabilities = modelMetadata.flatMap((model) => model.capabilities);
+    lines.push("/**");
+    lines.push(" * Model capability identifiers present in the catalog");
+    lines.push(" */");
+    lines.push(...generateStringUnionType("Capability", allCapabilities));
+    lines.push("");
+
+    const allStatuses = modelMetadata.map((model) => model.status);
+    lines.push("/**");
+    lines.push(" * Model lifecycle statuses present in the catalog");
+    lines.push(" */");
+    lines.push(...generateStringUnionType("Status", allStatuses));
+    lines.push("");
+
     // Generate provider list
     lines.push("/**");
     lines.push(" * List of all provider identifiers");
     lines.push(" */");
     lines.push(`export const providers = [`);
     for (const [providerId, provider] of sortedProviders) {
-        if (provider.models && provider.models.length > 0) {
-            lines.push(`  "${providerId}",`);
+        if (provider.models?.some((model) => model.status !== "deprecated")) {
+            lines.push(`  ${quote(providerId)},`);
         }
     }
     lines.push(`] as const;`);
@@ -158,7 +289,7 @@ function generateModelsFile(catalog: Catalog): string {
     lines.push(" */");
     lines.push(`export const allModels: readonly AllModels[] = [`);
     for (const modelId of allModelStrings.sort()) {
-        lines.push(`  "${modelId}",`);
+        lines.push(`  ${quote(modelId)},`);
     }
     lines.push(`] as const;`);
     lines.push("");
@@ -177,11 +308,11 @@ function generateModelsFile(catalog: Catalog): string {
     lines.push("  /** Human-readable display name */");
     lines.push("  displayName: string;");
     lines.push("  /** Model capabilities */");
-    lines.push('  capabilities: readonly ("chat" | "embeddings" | "function_calling" | "vision" | "extended_thinking" | "computer_use" | "reasoning" | "rerank" | "completions" | "audio")[];');
+    lines.push("  capabilities: readonly Capability[];");
     lines.push("  /** Maximum context window in tokens */");
     lines.push("  maxTokens: number;");
     lines.push("  /** Model status */");
-    lines.push('  status: "stable" | "experimental" | "preview";');
+    lines.push("  status: Status;");
     lines.push("}");
     lines.push("");
 
@@ -192,15 +323,15 @@ function generateModelsFile(catalog: Catalog): string {
     lines.push("export const modelMetadata: readonly ModelMetadata[] = [");
     for (const meta of modelMetadata.sort((a, b) => a.id.localeCompare(b.id))) {
         lines.push("  {");
-        lines.push(`    id: "${meta.id}" as AllModels,`);
-        lines.push(`    provider: "${meta.provider}" as Provider,`);
-        lines.push(`    model: "${meta.model}",`);
-        lines.push(`    displayName: "${meta.displayName}",`);
+        lines.push(`    id: ${quote(meta.id)} as AllModels,`);
+        lines.push(`    provider: ${quote(meta.provider)} as Provider,`);
+        lines.push(`    model: ${quote(meta.model)},`);
+        lines.push(`    displayName: ${quote(meta.displayName)},`);
         lines.push(
-            `    capabilities: [${meta.capabilities.map((c) => `"${c}"`).join(", ")}],`
+            `    capabilities: [${meta.capabilities.map((c) => quote(c)).join(", ")}],`
         );
         lines.push(`    maxTokens: ${meta.maxTokens},`);
-        lines.push(`    status: "${meta.status}",`);
+        lines.push(`    status: ${quote(meta.status)} as Status,`);
         lines.push("  },");
     }
     lines.push("] as const;");
@@ -251,22 +382,16 @@ function generateModelsFile(catalog: Catalog): string {
 }
 
 async function main() {
-    console.log("Reading catalog from:", CATALOG_PATH);
-
-    if (!fs.existsSync(CATALOG_PATH)) {
-        console.error("Catalog file not found:", CATALOG_PATH);
-        process.exit(1);
-    }
-
-    const catalogContent = fs.readFileSync(CATALOG_PATH, "utf-8");
-    const catalog = parse(catalogContent) as Catalog;
+    console.log("Reading catalog from:", CATALOG_DIR);
+    const catalog = loadCatalog(CATALOG_DIR);
+    const metadata = loadCatalogMetadata(CATALOG_DIR);
 
     console.log(
         "Found providers:",
         Object.keys(catalog.providers).join(", ")
     );
 
-    const output = generateModelsFile(catalog);
+    const output = generateModelsFile(catalog, metadata);
 
     // Ensure output directory exists
     const outputDir = path.dirname(OUTPUT_PATH);

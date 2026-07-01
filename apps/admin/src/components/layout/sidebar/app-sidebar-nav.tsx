@@ -140,6 +140,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         href: '/gateway/mcp',
                         icon: 'octicon:mcp-16',
                     },
+                    {
+                        name: 'A2A',
+                        href: '/gateway/a2a',
+                        icon: 'lucide:waypoints',
+                    },
                     ...(featureSet?.has(FeatureKey.GUARDRAILS) ? [{
                         name: 'Guardrails',
                         href: '/gateway/guardrails' as const,
@@ -197,11 +202,8 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         href: '/evaluations/playground' as const,
                         icon: 'fluent:play-28-regular',
                     },
-                    {
-                        name: 'Prompt Partials',
-                        href: '/evaluations/prompt-partials' as const,
-                        icon: 'material-symbols:radio-button-partial',
-                    },
+                    // Prompt Partials stays out of the nav until the feature
+                    // ships — a permanent "coming soon" entry reads as unfinished.
                 ],
             }] : []),
         ],
@@ -296,6 +298,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                         name: 'Traces',
                         href: '/observability/traces',
                         icon: 'lucide:list-tree',
+                    },
+                    {
+                        name: 'Issues',
+                        href: '/observability/issues',
+                        icon: 'lucide:bug',
                     },
                 ],
             },

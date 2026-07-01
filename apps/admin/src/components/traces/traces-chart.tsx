@@ -1,20 +1,10 @@
-import { recharts } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { useMemo, useState, useRef } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import dayjs from 'dayjs'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
-const {
-  ComposedChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  ReferenceArea,
-  Scatter,
-} = recharts
+const { EChart, brandTooltip, timeAxis, valueAxis, baseGrid, SEMANTIC } = ui
 
 interface TracesChartProps {
   traces: Trace[]
@@ -148,46 +138,6 @@ export function TracesChart({
   )
   const hasErrorPoints = errorPoints.length > 0
 
-  const xTicks = useMemo(() => {
-    if (chartData.length === 0) return []
-
-    const minTimestamp = chartData[0].timestamp
-    const maxTimestamp = chartData[chartData.length - 1]?.timestamp
-    const totalRange = maxTimestamp - minTimestamp
-
-    let arrayLength: number
-    if (totalRange <= 960000) {
-      arrayLength = 15
-    } else {
-      arrayLength = 12
-    }
-
-    if (chartData.length <= arrayLength) {
-      return chartData.map((d) => d.timestamp)
-    }
-
-    const step = totalRange / arrayLength
-    return Array.from({ length: arrayLength }, (_, i) => {
-      const exactTick = minTimestamp + step * i
-      const closest = chartData.reduce((prev, curr) => {
-        return Math.abs(curr.timestamp - exactTick) <
-          Math.abs(prev.timestamp - exactTick)
-          ? curr
-          : prev
-      })
-      return closest.timestamp
-    })
-  }, [chartData])
-
-  const xDomain = useMemo(() => {
-    if (chartData.length === 0) return [0, 1]
-    const startTime = chartData[0].timestamp
-    const endTime = chartData[chartData.length - 1].timestamp
-    const toTime = new Date(to).getTime()
-    const domainEnd = Math.max(endTime, toTime)
-    return [startTime, domainEnd]
-  }, [chartData, to])
-
   const getTickFormat = useMemo(() => {
     const duration = new Date(to).getTime() - new Date(from).getTime()
     if (duration <= 86400000) return 'HH:mm'
@@ -195,136 +145,153 @@ export function TracesChart({
     return 'MMM D'
   }, [from, to])
 
-  const chartConfig = {
-    total: { label: 'Total', color: 'var(--color-brand-secondary-600)' },
-    success: { label: 'Success', color: 'var(--chart-2)' },
-    error: { label: 'Errors', color: '#b91c1c' },
-  }
-
-  const CustomTooltip = ({ active, payload }: any) => {
-    if (active && payload?.length) {
-      const point = payload[0]?.payload
-      if (!point) return null
-
-      const displayDate = dayjs(point.timestamp).format('MMM D, YYYY HH:mm')
-
-      return (
-        <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/95 backdrop-blur-sm p-3 shadow-lg">
-          <div className="font-medium text-white text-xs mb-2">
-            {displayDate}
-          </div>
-          <div className="space-y-1">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-1.5">
-                <div
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: chartConfig.success.color }}
-                />
-                <span className="text-white/60 text-xs">Success</span>
-              </div>
-              <span className="text-white text-xs font-mono">
-                {point.success}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-1.5">
-                <div
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: chartConfig.error.color }}
-                />
-                <span className="text-white/60 text-xs">Errors</span>
-              </div>
-              <span className="text-white text-xs font-mono">
-                {point.error}
-              </span>
-            </div>
-          </div>
-        </div>
-      )
-    }
-    return null
-  }
-
-  // Drag-to-zoom state and handlers
-  const [refAreaLeft, setRefAreaLeft] = useState<number | null>(null)
-  const [refAreaRight, setRefAreaRight] = useState<number | null>(null)
+  // Drag-to-zoom is reimplemented over zrender (ECharts has no recharts-style
+  // ReferenceArea). We track the dragged x-range in refs (read by the once-bound
+  // zr handlers) and mirror it into state purely to draw the selection markArea.
+  const [refLeft, setRefLeft] = useState<number | null>(null)
+  const [refRight, setRefRight] = useState<number | null>(null)
   const dragStartRef = useRef<number | null>(null)
+  const dragLastRef = useRef<number | null>(null)
   const isDraggingRef = useRef(false)
   const justDraggedRef = useRef(false)
+  // Keep live config out of the once-bound handlers' stale closure.
+  const cfgRef = useRef({ onZoom, intervalMs })
+  cfgRef.current = { onZoom, intervalMs }
 
-  const handleMouseDown = (e: any) => {
-    if (e?.activeLabel == null) return
-    dragStartRef.current = e.activeLabel
-    isDraggingRef.current = false
-    justDraggedRef.current = false
-    setRefAreaLeft(e.activeLabel)
-    setRefAreaRight(null)
-  }
-
-  const handleMouseMove = (e: any) => {
-    if (dragStartRef.current === null || e?.activeLabel == null) return
-    if (e.activeLabel !== dragStartRef.current) {
-      isDraggingRef.current = true
-      setRefAreaRight(e.activeLabel)
+  const option = useMemo(() => {
+    const successBar = {
+      name: 'Success',
+      type: 'bar',
+      barWidth: 8,
+      data: chartData.map((d) => [d.timestamp, d.success]),
+      itemStyle: { color: SEMANTIC.success, borderRadius: [2, 2, 0, 0] },
+      cursor: 'pointer',
     }
-  }
+    const errorScatter = {
+      name: 'Errors',
+      type: 'scatter',
+      symbolSize: 8,
+      data: errorPoints.map((d) => [d.timestamp, d.error]),
+      itemStyle: { color: SEMANTIC.error },
+      cursor: 'pointer',
+    }
 
-  const handleMouseUp = () => {
-    if (
-      isDraggingRef.current &&
-      refAreaLeft !== null &&
-      refAreaRight !== null &&
-      onZoom &&
-      chartData.length > 0
-    ) {
-      const [left, right] = [refAreaLeft, refAreaRight].sort((a, b) => a - b)
-      if (left !== right) {
-        onZoom(
-          new Date(left).toISOString(),
-          new Date(right + intervalMs).toISOString(),
-        )
+    const series: Record<string, unknown>[] = []
+    if (activeChart === 'total') {
+      series.push(successBar)
+      if (hasErrorPoints) series.push(errorScatter)
+    } else if (activeChart === 'success') {
+      series.push(successBar)
+    } else if (hasErrorPoints) {
+      series.push(errorScatter)
+    }
+
+    // Selection overlay while dragging.
+    if (refLeft !== null && refRight !== null && series[0]) {
+      series[0] = {
+        ...series[0],
+        markArea: {
+          silent: true,
+          itemStyle: { color: 'rgba(130,108,245,0.2)' },
+          data: [
+            [
+              { xAxis: Math.min(refLeft, refRight) },
+              { xAxis: Math.max(refLeft, refRight) },
+            ],
+          ],
+        },
       }
-      justDraggedRef.current = true
     }
 
-    dragStartRef.current = null
-    isDraggingRef.current = false
-    setRefAreaLeft(null)
-    setRefAreaRight(null)
-  }
+    return {
+      grid: baseGrid({ left: 5, right: 5, top: 5, bottom: 5 }),
+      tooltip: brandTooltip({
+        headerFormatter: (v) => dayjs(Number(v)).format('MMM D, YYYY HH:mm'),
+      }),
+      xAxis: timeAxis((v) => dayjs(v).format(getTickFormat)),
+      yAxis: valueAxis(undefined, { position: 'left', min: 0 }),
+      series: series.length > 0 ? series : [{ type: 'bar', data: [] }],
+    }
+  }, [chartData, errorPoints, hasErrorPoints, activeChart, refLeft, refRight, getTickFormat])
 
-  const resetDragState = () => {
-    dragStartRef.current = null
-    isDraggingRef.current = false
-    justDraggedRef.current = false
-    setRefAreaLeft(null)
-    setRefAreaRight(null)
-  }
+  // Bind low-level drag handlers once the instance exists.
+  const handleReady = useCallback((instance: any) => {
+    const zr = instance.getZr()
+    const tsAt = (offsetX: number): number | null => {
+      const v = instance.convertFromPixel({ xAxisIndex: 0 }, offsetX)
+      return typeof v === 'number' && Number.isFinite(v) ? v : null
+    }
 
-  const handleBarClick = (data: any) => {
+    zr.on('mousedown', (e: any) => {
+      const ts = tsAt(e.offsetX)
+      if (ts === null) return
+      dragStartRef.current = ts
+      dragLastRef.current = ts
+      isDraggingRef.current = false
+      justDraggedRef.current = false
+      setRefLeft(ts)
+      setRefRight(null)
+    })
+
+    zr.on('mousemove', (e: any) => {
+      if (dragStartRef.current === null) return
+      const ts = tsAt(e.offsetX)
+      if (ts === null) return
+      dragLastRef.current = ts
+      if (ts !== dragStartRef.current) {
+        isDraggingRef.current = true
+        setRefRight(ts)
+      }
+    })
+
+    const endDrag = () => {
+      const { onZoom: zoom, intervalMs: step } = cfgRef.current
+      const l0 = dragStartRef.current
+      const r0 = dragLastRef.current
+      if (isDraggingRef.current && l0 !== null && r0 !== null && zoom) {
+        const [left, right] = [l0, r0].sort((a, b) => a - b)
+        if (left !== right) {
+          zoom(
+            new Date(left).toISOString(),
+            new Date(right + step).toISOString(),
+          )
+          justDraggedRef.current = true
+        }
+      }
+      dragStartRef.current = null
+      dragLastRef.current = null
+      isDraggingRef.current = false
+      setRefLeft(null)
+      setRefRight(null)
+    }
+
+    zr.on('mouseup', endDrag)
+    zr.on('globalout', endDrag)
+  }, [])
+
+  // Click a bar/point to drill into its bucket (suppressed right after a drag).
+  const handleClick = useCallback((params: any) => {
     if (justDraggedRef.current) {
       justDraggedRef.current = false
       return
     }
-    if (!data?.payload?.timestamp || !onZoom) return
-    const start = data.payload.timestamp
-    const end = start + intervalMs
-    onZoom(new Date(start).toISOString(), new Date(end).toISOString())
-  }
+    const { onZoom: zoom, intervalMs: step } = cfgRef.current
+    const start = Array.isArray(params?.value) ? Number(params.value[0]) : NaN
+    if (!Number.isFinite(start) || !zoom) return
+    zoom(new Date(start).toISOString(), new Date(start + step).toISOString())
+  }, [])
 
-  const renderErrorDot = (props: any) => {
-    const errorCount = Number(props?.payload?.error ?? 0)
-    if (!Number.isFinite(errorCount) || errorCount <= 0) return <g />
-    if (props?.cx == null || props?.cy == null) return <g />
-    return (
-      <circle
-        cx={props.cx}
-        cy={props.cy}
-        r={4}
-        fill={chartConfig.error.color}
-        strokeWidth={0}
-      />
-    )
-  }
-
+  return (
+    <div className="w-full bg-brand-main-950 select-none [&_canvas]:cursor-crosshair">
+      <div className="py-4 px-2">
+        <EChart
+          option={option}
+          height={150}
+          notMerge
+          onReady={handleReady}
+          onEvents={{ click: handleClick }}
+        />
+      </div>
+    </div>
+  )
 }

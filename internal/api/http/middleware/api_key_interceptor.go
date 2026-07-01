@@ -170,6 +170,33 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 
+		// The inbound MCP server (/mcp) authenticates each request via its own
+		// Bearer path — the tenant's Everstack API key — inside the MCP handler.
+		// Let it through here so the standard Bearer rejection below doesn't 401
+		// external MCP clients (Claude Desktop, Cursor, ADK) before they reach
+		// it. Mirrors the /v1/deploy/ bypass above.
+		if path == "/mcp" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// The A2A server (/a2a/...) likewise authenticates each request via its
+		// own Bearer path (tenant Everstack API key) inside the A2A handlers.
+		if strings.HasPrefix(path, "/a2a/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// The OTLP/HTTP ingest receivers (/v1/{traces,logs,metrics} and the
+		// /api/public/otel/v1/* aliases) authenticate via their own Bearer
+		// API-key path (otlp.WithTenantAuth) — same rationale as /mcp: the
+		// shared gateway does not inject a per-request tenant into context, so
+		// these endpoints resolve the tenant from the key themselves.
+		if isOTLPIngestPath(path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		// Explicitly reject Authorization header for non-exempt routes
 		if hasAuthBearer(r.Header) {
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid authorization token; use "+common.EverstackApiKey, correlationID)
@@ -401,6 +428,19 @@ func hasAuthBearer(hdr http.Header) bool {
 		if key != "" {
 			return true
 		}
+	}
+	return false
+}
+
+// isOTLPIngestPath reports whether the path is one of the OTLP/HTTP ingest
+// receivers, which do their own Bearer API-key auth (otlp.WithTenantAuth) and
+// must therefore be exempt from the standard Bearer rejection above — mirroring
+// the /mcp and /a2a/ exemptions.
+func isOTLPIngestPath(path string) bool {
+	switch path {
+	case "/v1/traces", "/v1/logs", "/v1/metrics",
+		"/api/public/otel/v1/traces", "/api/public/otel/v1/logs", "/api/public/otel/v1/metrics":
+		return true
 	}
 	return false
 }

@@ -104,10 +104,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if userID := base.extractUserID(ctx); userID != "" {
 		traceCtx.UserID = userID
 	}
-	if apiKey := base.extractAPIKey(ctx); apiKey != "" {
-		// Use correlation ID as session ID (can be customized)
-		traceCtx.SessionID = correlationID
+	// Prefer a caller-supplied session (x-session-id header or `session_id` in
+	// request metadata) so API callers can group related traces; fall back to
+	// the per-request correlation id when none is provided.
+	sessionID := base.extractSessionID(ctx, req.GetMetadata())
+	if sessionID == "" {
+		sessionID = correlationID
 	}
+	traceCtx.SessionID = sessionID
+	// Caller-supplied conversational thread (optional), distinct from session.
+	traceCtx.ThreadID = base.extractThreadID(ctx, req.GetMetadata())
 
 	// Set environment and release from environment variables or defaults
 	traceCtx.Environment = "development"
@@ -283,7 +289,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	normSpan.End()
 
 	// Validate model exists BEFORE dispatching command with tracing
-	// This prevents session.started events for model-not-found errors
+	// This prevents session.started events for model-not-found errors.
+	// resolvedProvider carries the provider resolved here (in the request
+	// context, with the right tenant) into the async CQRS command, which would
+	// otherwise re-resolve under a tenant-less background context and blank out.
+	var resolvedProvider string
 	if base.routerFor(ctx) != nil {
 		resolveStart := time.Now()
 		ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
@@ -309,12 +319,21 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			return connect.NewError(connect.CodeNotFound, err)
 		}
 
+		// Prefer the resolved route's provider name. It is authoritative even
+		// when the FastPath router cache hands back a provider object whose
+		// Name() is generic/placeholder; fall back to the object name.
+		providerName := actualModel.ProviderName
+		if providerName == "" {
+			providerName = provider.Name()
+		}
+		resolvedProvider = providerName
+
 		// Use centralized setter for model resolution
 		fallbackSteps := base.fallbackPlan(ctx)
 		attrs.SetModelResolution(
 			resolveSpan,
 			model,                  // requested
-			provider.Name(),        // provider
+			providerName,           // provider
 			actualModel.ModelName,  // resolved
 			"direct",               // strategy
 			resolveDuration,        // durationMs
@@ -332,7 +351,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// under provider='' — per-provider error rates undercount as a
 		// result.
 		span.SetAttributes(
-			attribute.String("provider", provider.Name()),
+			attribute.String("provider", providerName),
 			attribute.String("model.served", actualModel.ModelName),
 		)
 
@@ -346,7 +365,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	go func() {
 		// Use background context to ensure command completes even if request is canceled
 		bgCtx := correlation.WithCorrelationID(context.Background(), correlationID)
-		if err := base.executeChatCommandWithModel(bgCtx, req, model, correlationID); err != nil {
+		if err := base.executeChatCommandWithModel(bgCtx, req, model, resolvedProvider, correlationID); err != nil {
 			logger.WithCategory(logger.CategoryOperational).SetFields("correlation_id", correlationID, "error", err.Error()).Warn("failed to execute CQRS chat command")
 		}
 	}()
@@ -581,6 +600,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				// Unmarshal cached response
 				var cachedResp gw.ChatCompletionResponse
 				if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
+					if !isValidCachedChatResponse(cachedResp) {
+						logger.WithFields(
+							"correlation_id", correlation.GetCorrelationID(ctx),
+							"cache_type", "exact",
+							"model", cachedResp.Model,
+							"response_id", cachedResp.ID,
+						).Warn("Fast-path: ignoring invalid cached chat response")
+						exactHit = false
+						goto exactCacheMiss
+					}
 					// Add cache headers to response
 					if md, ok := metadata.FromIncomingContext(ctx); ok {
 						md.Set("x-cache", "HIT")
@@ -667,6 +696,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					return send(toProtoResponse(cachedResp))
 				}
 			}
+		exactCacheMiss:
 			exactDurationMs = time.Since(exactStart).Milliseconds()
 
 			// 2. Check semantic cache (similarity-based)
@@ -704,91 +734,103 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						// Unmarshal cached response
 						var cachedResp gw.ChatCompletionResponse
 						if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
-							// Add cache headers to response
-							if md, ok := metadata.FromIncomingContext(ctx); ok {
-								md.Set("x-cache", "HIT")
-								md.Set("x-cache-type", "semantic")
+							if !isValidCachedChatResponse(cachedResp) {
+								logger.WithFields(
+									"correlation_id", correlation.GetCorrelationID(ctx),
+									"cache_type", "semantic",
+									"model", cachedResp.Model,
+									"response_id", cachedResp.ID,
+									"query_text", queryText,
+								).Warn("Fast-path: ignoring invalid cached chat response")
+								semanticHit = false
+								semanticDurationMs = time.Since(semanticStart).Milliseconds()
+							} else {
+								// Add cache headers to response
+								if md, ok := metadata.FromIncomingContext(ctx); ok {
+									md.Set("x-cache", "HIT")
+									md.Set("x-cache-type", "semantic")
+								}
+
+								// Set cache lookup details on cache span
+								cacheDurationMs := time.Since(cacheStartTime).Milliseconds()
+								attrs.SetCacheLookupDetails(cacheSpan, true, true, "semantic", cacheDurationMs,
+									exactChecked, exactHit, exactDurationMs,
+									semanticChecked, semanticHit, semanticDurationMs, 0, 0, 0)
+
+								// Add cache hit event
+								telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheLookupHit,
+									attribute.String("cache_type", "semantic"))
+								cacheSpan.SetStatus(codes.Ok, "semantic cache hit")
+								cacheSpan.End()
+
+								// === RECORD FULL METRICS FOR CACHE HIT ===
+								// Calculate cost savings (the cost we avoided by using cache)
+								semanticCachedProvider := base.getProviderForModel(ctx, cachedResp.Model)
+								costSaved := metrics.CalculateCost(semanticCachedProvider, cachedResp.Model,
+									cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
+
+								// Set cost details - actual cost is 0, savings is what we would have paid
+								attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
+
+								// Record Prometheus metrics for semantic cache hit
+								fpmetrics.RecordTokens(int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens))
+								fpmetrics.RecordCost(0, 0, costSaved.EstimatedUSD)
+
+								base.recordUsageMetrics(
+									int64(cachedResp.Usage.PromptTokens),
+									int64(cachedResp.Usage.CompletionTokens),
+									0, // No actual cost for cache hit
+									costSaved.EstimatedUSD,
+									true, // Cache hit
+								)
+
+								// Set root span business metrics
+								latencyMs := time.Since(startTime).Milliseconds()
+								attrs.SetRootSpanBusinessMetrics(span,
+									0, 0, 0, // cost input/output/total (0 for cached)
+									costSaved.EstimatedUSD,                   // cost savings
+									0,                                        // carbon grams
+									costSaved.CarbonSavedGrams,               // carbon saved
+									int64(cachedResp.Usage.PromptTokens),     // tokens input
+									int64(cachedResp.Usage.CompletionTokens), // tokens output
+									int64(cachedResp.Usage.TotalTokens),      // tokens total
+									latencyMs,                                // total latency
+									latencyMs,                                // TTFT (same as latency for cache)
+									0,                                        // provider latency (0 for cache)
+								)
+
+								// Set token usage
+								attrs.SetLLMTokens(span, int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens), int64(cachedResp.Usage.TotalTokens))
+
+								// Set response details
+								if len(cachedResp.Choices) > 0 {
+									responseText := extractTextFromContentParts(cachedResp.Choices[0].Message.Content)
+									attrs.SetResponseDetails(span, responseText, cachedResp.Choices[0].FinishReason, cachedResp.Model, cachedResp.Usage.CompletionTokens, len(responseText))
+								}
+
+								// Set cache hit attributes
+								span.SetAttributes(
+									attribute.Bool("cache.hit", true),
+									attribute.String("cache.type", "semantic"),
+									attribute.String("response.model", cachedResp.Model),
+									attribute.String("response.id", cachedResp.ID),
+								)
+
+								// Log cache hit with full details
+								logger.WithFields(
+									"correlation_id", correlation.GetCorrelationID(ctx),
+									"cache_type", "semantic",
+									"model", cachedResp.Model,
+									"tokens_total", cachedResp.Usage.TotalTokens,
+									"cost_saved_usd", costSaved.EstimatedUSD,
+									"latency_ms", latencyMs,
+									"query_text", queryText,
+								).Info("Cache HIT - request served from semantic cache")
+
+								span.SetStatus(codes.Ok, "cache hit - semantic")
+
+								return send(toProtoResponse(cachedResp))
 							}
-
-							// Set cache lookup details on cache span
-							cacheDurationMs := time.Since(cacheStartTime).Milliseconds()
-							attrs.SetCacheLookupDetails(cacheSpan, true, true, "semantic", cacheDurationMs,
-								exactChecked, exactHit, exactDurationMs,
-								semanticChecked, semanticHit, semanticDurationMs, 0, 0, 0)
-
-							// Add cache hit event
-							telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheLookupHit,
-								attribute.String("cache_type", "semantic"))
-							cacheSpan.SetStatus(codes.Ok, "semantic cache hit")
-							cacheSpan.End()
-
-							// === RECORD FULL METRICS FOR CACHE HIT ===
-							// Calculate cost savings (the cost we avoided by using cache)
-							semanticCachedProvider := base.getProviderForModel(ctx, cachedResp.Model)
-							costSaved := metrics.CalculateCost(semanticCachedProvider, cachedResp.Model,
-								cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
-
-							// Set cost details - actual cost is 0, savings is what we would have paid
-							attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
-
-							// Record Prometheus metrics for semantic cache hit
-							fpmetrics.RecordTokens(int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens))
-							fpmetrics.RecordCost(0, 0, costSaved.EstimatedUSD)
-
-							base.recordUsageMetrics(
-								int64(cachedResp.Usage.PromptTokens),
-								int64(cachedResp.Usage.CompletionTokens),
-								0, // No actual cost for cache hit
-								costSaved.EstimatedUSD,
-								true, // Cache hit
-							)
-
-							// Set root span business metrics
-							latencyMs := time.Since(startTime).Milliseconds()
-							attrs.SetRootSpanBusinessMetrics(span,
-								0, 0, 0, // cost input/output/total (0 for cached)
-								costSaved.EstimatedUSD,                   // cost savings
-								0,                                        // carbon grams
-								costSaved.CarbonSavedGrams,               // carbon saved
-								int64(cachedResp.Usage.PromptTokens),     // tokens input
-								int64(cachedResp.Usage.CompletionTokens), // tokens output
-								int64(cachedResp.Usage.TotalTokens),      // tokens total
-								latencyMs,                                // total latency
-								latencyMs,                                // TTFT (same as latency for cache)
-								0,                                        // provider latency (0 for cache)
-							)
-
-							// Set token usage
-							attrs.SetLLMTokens(span, int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens), int64(cachedResp.Usage.TotalTokens))
-
-							// Set response details
-							if len(cachedResp.Choices) > 0 {
-								responseText := extractTextFromContentParts(cachedResp.Choices[0].Message.Content)
-								attrs.SetResponseDetails(span, responseText, cachedResp.Choices[0].FinishReason, cachedResp.Model, cachedResp.Usage.CompletionTokens, len(responseText))
-							}
-
-							// Set cache hit attributes
-							span.SetAttributes(
-								attribute.Bool("cache.hit", true),
-								attribute.String("cache.type", "semantic"),
-								attribute.String("response.model", cachedResp.Model),
-								attribute.String("response.id", cachedResp.ID),
-							)
-
-							// Log cache hit with full details
-							logger.WithFields(
-								"correlation_id", correlation.GetCorrelationID(ctx),
-								"cache_type", "semantic",
-								"model", cachedResp.Model,
-								"tokens_total", cachedResp.Usage.TotalTokens,
-								"cost_saved_usd", costSaved.EstimatedUSD,
-								"latency_ms", latencyMs,
-								"query_text", queryText,
-							).Info("Cache HIT - request served from semantic cache")
-
-							span.SetStatus(codes.Ok, "cache hit - semantic")
-
-							return send(toProtoResponse(cachedResp))
 						} else {
 							logger.WithError(err).Warn("Failed to unmarshal semantic cache response")
 						}
@@ -997,6 +1039,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				parentSpanContext := span.SpanContext()
 
 				go func() {
+					if !isValidCachedChatResponse(resp) {
+						logger.WithFields(
+							"correlation_id", corrID,
+							"model", resp.Model,
+							"response_id", resp.ID,
+						).Warn("Fast-path: skipping cache store for invalid chat response")
+						return
+					}
 					// Create new context with trace information for async operation
 					// Use ContextWithRemoteSpanContext to properly link to parent span
 					asyncCtx := trace.ContextWithRemoteSpanContext(context.Background(), parentSpanContext)
@@ -1423,7 +1473,13 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	traceCtx := telemetry.GetTraceContext(ctx)
 	traceCtx.TraceName = "Embeddings"
 	traceCtx.UserID = userID
-	traceCtx.SessionID = correlationID
+	// Prefer a caller-supplied session over the correlation-id fallback.
+	embSessionID := base.extractSessionID(ctx, req.GetMetadata())
+	if embSessionID == "" {
+		embSessionID = correlationID
+	}
+	traceCtx.SessionID = embSessionID
+	traceCtx.ThreadID = base.extractThreadID(ctx, req.GetMetadata())
 
 	// Set environment and release from environment variables or defaults
 	traceCtx.Environment = "development"
@@ -1515,6 +1571,10 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	resolveStart := time.Now()
 	ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
 
+	// resolvedProvider carries the provider resolved here so the cost calc and
+	// root span below reuse it instead of re-resolving via getProviderForModel.
+	var resolvedProvider string
+
 	// Validate model exists BEFORE calling provider
 	if base.routerFor(ctx) != nil {
 		provider, actualModel, err := base.routerFor(ctx).ResolveWithContext(ctx, model)
@@ -1530,11 +1590,19 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			return connect.NewError(connect.CodeNotFound, err)
 		}
 
+		// Prefer the resolved route's provider name over the provider object's
+		// Name() (they can diverge via the FastPath router cache).
+		providerName := actualModel.ProviderName
+		if providerName == "" {
+			providerName = provider.Name()
+		}
+		resolvedProvider = providerName
+
 		// Set model resolution attributes
 		attrs.SetModelResolution(
 			resolveSpan,
 			model,                 // requested
-			provider.Name(),       // provider
+			providerName,          // provider
 			actualModel.ModelName, // resolved
 			"direct",              // strategy
 			resolveDuration,       // durationMs
@@ -1569,8 +1637,12 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			}
 		}
 
-		// Calculate cost
-		providerName := base.getProviderForModel(ctx, model)
+		// Calculate cost using the provider resolved above; only re-resolve as a
+		// fallback (e.g. when the router was unavailable at resolution time).
+		providerName := resolvedProvider
+		if providerName == "" {
+			providerName = base.getProviderForModel(ctx, model)
+		}
 		costDetails := metrics.CalculateCost(providerName, model, inputTokens, 0, 0)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
@@ -1910,6 +1982,21 @@ func extractTextFromContentParts(parts []gw.ContentPart) string {
 		}
 	}
 	return content
+}
+
+func isValidCachedChatResponse(resp gw.ChatCompletionResponse) bool {
+	if resp.Created.IsZero() || len(resp.Choices) == 0 {
+		return false
+	}
+	for _, choice := range resp.Choices {
+		if len(choice.Message.ToolCalls) > 0 {
+			return true
+		}
+		if strings.TrimSpace(extractTextFromContentParts(choice.Message.Content)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Helper functions for enhanced telemetry

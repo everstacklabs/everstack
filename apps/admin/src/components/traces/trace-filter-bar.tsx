@@ -3,6 +3,10 @@ import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { Filter, X } from 'lucide-react'
 import { useState } from 'react'
+import { ClassificationRulesManager } from './classification-rules-manager'
+import { SemanticMappingsManager } from './semantic-mappings-manager'
+import { CustomColumnManager } from './custom-column-manager'
+import { TraceListSettings } from './trace-list-settings'
 
 const { Badge, Button } = ui
 
@@ -111,6 +115,14 @@ export function TraceFilterBar() {
                         </div>
                     </>
                 )}
+
+                {/* View controls, on the right of the same toolbar row. */}
+                <div className="ml-auto flex items-center gap-2">
+                    <ClassificationRulesManager />
+                    <SemanticMappingsManager />
+                    <CustomColumnManager />
+                    <TraceListSettings />
+                </div>
             </div>
 
             {expanded && (

@@ -3,7 +3,13 @@
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { capitalize } from '@everstack/utils/functions/capitalize'
 import { getProviderName } from './extract-provider-name'
-import { getAttr, type SpanDisplayConfig } from './traces-common'
+import {
+  getAttr,
+  categoryFromObservationType,
+  categoryFromSpanName,
+  importanceForCategory,
+  type SpanDisplayConfig,
+} from './traces-common'
 
 // Docker API patterns for function execution
 const DOCKER_PATTERNS: Array<{ pattern: RegExp; name: string }> = [
@@ -88,9 +94,35 @@ const mappings: Record<string, string> = {
   'tool_loop.end': 'Tool Loop End',
 }
 
+// Acronyms that should render uppercase rather than title-cased, so a span name
+// like "claude_code.llm_request" reads "Claude Code LLM Request".
+const ACRONYMS = new Set([
+  'llm', 'api', 'mcp', 'a2a', 'id', 'url', 'http', 'https', 'ai', 'sql', 'json',
+  'ttft', 'rag', 'sdk', 'cli', 'io', 'fs', 'vm', 'gpu', 'cpu',
+])
+
+// humanize turns a technical span name into a readable title: it splits on dots,
+// underscores, spaces and dashes, title-cases each word, and uppercases known
+// acronyms. This is the generic fallback for span names we have no explicit
+// mapping for (e.g. external SDK telemetry like Claude Code).
+export function humanizeSpanName(spanName: string): string {
+  return spanName
+    .split(/[._\s-]+/)
+    .filter(Boolean)
+    .map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : capitalize(w)))
+    .join(' ')
+}
+
 export function getSpanDisplayName(spanName: string): string {
   // Check exact match first
   if (mappings[spanName]) return mappings[spanName]
+
+  // External coding-agent telemetry (Claude Code, etc.): keep the agent prefix
+  // but humanize the operation.
+  if (spanName.toLowerCase().startsWith('claude_code')) {
+    const rest = spanName.slice('claude_code'.length).replace(/^[._\s-]+/, '')
+    return rest ? `Claude Code: ${humanizeSpanName(rest)}` : 'Claude Code'
+  }
 
   // Check Docker API patterns
   for (const { pattern, name } of DOCKER_PATTERNS) {
@@ -129,8 +161,41 @@ export function getSpanDisplayName(spanName: string): string {
     return `Tool Loop ${operation.split('_').map(capitalize).join(' ')}`
   }
 
-  // Fallback: capitalize and format
-  return spanName.split('.').map(capitalize).join(' ')
+  // Semantic taxonomy span names (M1 emitter) — give the new namespaces readable
+  // titles instead of falling through to the generic dotted-name formatter.
+  if (spanName.startsWith('sandbox.fs.')) {
+    return `Sandbox FS: ${capitalize(spanName.slice('sandbox.fs.'.length))}`
+  }
+  if (spanName.startsWith('sandbox.exec.')) {
+    return `Sandbox Exec: ${spanName.slice('sandbox.exec.'.length)}`
+  }
+  if (spanName.startsWith('browser.')) {
+    return `Browser: ${capitalize(spanName.slice('browser.'.length))}`
+  }
+  if (spanName.startsWith('memory.')) {
+    return `Memory ${capitalize(spanName.slice('memory.'.length))}`
+  }
+  if (spanName === 'workflow.run') return 'Workflow Run'
+  if (spanName.startsWith('workflow.node.')) {
+    return `Workflow Node: ${capitalize(spanName.slice('workflow.node.'.length))}`
+  }
+  if (spanName === 'mcp.tool.call') return 'MCP Tool Call'
+  if (spanName === 'a2a.call') return 'A2A Call'
+  if (spanName === 'scorer.pipeline') return 'Scorer Pipeline'
+  if (spanName.startsWith('scorer.')) {
+    return `Scorer: ${spanName.slice('scorer.'.length).split('_').map(capitalize).join(' ')}`
+  }
+  if (spanName.startsWith('vector.')) {
+    return `Vector ${capitalize(spanName.slice('vector.'.length))}`
+  }
+  if (spanName === 'embedding.embed') return 'Embedding'
+  if (spanName === 'harness.run') return 'Harness Run'
+  if (spanName.startsWith('integration.')) {
+    return `Integration: ${capitalize(spanName.slice('integration.'.length))}`
+  }
+
+  // Fallback: humanize (splits on dots/underscores/dashes, uppercases acronyms)
+  return humanizeSpanName(spanName)
 }
 
 // Check if a span name matches Docker container patterns
@@ -144,8 +209,8 @@ export function getSpanDisplayConfig(span: Span): SpanDisplayConfig {
   const spanName = span.spanName
   const stepNumber = getAttr(span, 'step.number') || getAttr(span, 'span.step')
 
-  // Provider API calls (GENERATION type or provider.* spans)
-  if (obsType === 'GENERATION' || spanName.startsWith('provider.')) {
+  // Provider API calls (GENERATION/LLM type or provider.* spans)
+  if (obsType === 'GENERATION' || obsType === 'LLM' || spanName.startsWith('provider.')) {
     const model =
       getAttr(span, 'llm.response.model') || getAttr(span, 'llm.request.model')
     let title = getSpanDisplayName(spanName)
@@ -170,6 +235,19 @@ export function getSpanDisplayConfig(span: Span): SpanDisplayConfig {
       category: 'gateway',
       importance: 'primary',
       provider: provider,
+    }
+  }
+
+  // Semantic span types (agent / tool / sandbox / browser / memory / workflow /
+  // integration / harness / etc) set their observation.type explicitly at
+  // emission; map it straight to a category. Legacy types (SPAN/EVENT) return
+  // undefined here so the gateway-centric name matching below still runs.
+  const semanticCategory = categoryFromObservationType(obsType)
+  if (semanticCategory) {
+    return {
+      title: getSpanDisplayName(spanName),
+      category: semanticCategory,
+      importance: importanceForCategory(semanticCategory),
     }
   }
 
@@ -214,7 +292,20 @@ export function getSpanDisplayConfig(span: Span): SpanDisplayConfig {
     }
   }
 
-  // Fallback for unknown spans
+  // Unknown span name: infer a semantic category from the name itself. Handles
+  // external OTLP telemetry (Claude Code / Gemini CLI / Codex), the GenAI
+  // semconv, and `namespace:operation` app spans (db: / memory: / llm: / ...) so
+  // they get their own icon + colour instead of collapsing to a generic span.
+  const inferred = categoryFromSpanName(spanName)
+  if (inferred) {
+    return {
+      title: getSpanDisplayName(spanName),
+      category: inferred,
+      importance: importanceForCategory(inferred),
+    }
+  }
+
+  // Fallback for genuinely unknown spans
   return {
     title: getSpanDisplayName(spanName),
     category: 'internal',

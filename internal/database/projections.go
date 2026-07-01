@@ -384,6 +384,23 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
+	// Prompt library projections
+	if err := pm.bus.Subscribe("prompt-created-projection", "prompt.created", "prompts", pm.handlePromptCreated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("prompt-updated-projection", "prompt.updated", "prompts", pm.handlePromptUpdated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("prompt-deleted-projection", "prompt.deleted", "prompts", pm.handlePromptDeleted); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("prompt-version-created-projection", "prompt_version.created", "prompts", pm.handlePromptVersionCreated); err != nil {
+		return err
+	}
+	if err := pm.bus.Subscribe("prompt-version-labels-set-projection", "prompt_version.labels_set", "prompts", pm.handlePromptVersionLabelsSet); err != nil {
+		return err
+	}
+
 	// Annotation queue projections
 	if err := pm.bus.Subscribe("annotation-queue-created-projection", "annotation_queue.created", "annotation_queues", pm.handleAnnotationQueueCreated); err != nil {
 		return err
@@ -1736,14 +1753,21 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 		toolCallsJSON = []byte("[]")
 	}
 
+	// timeline is optional — a nil []byte persists as NULL, and the UI falls
+	// back to the flat fields for turns recorded before this column existed.
+	var timelineJSON []byte
+	if tl, ok := payload["timeline"]; ok && tl != nil {
+		timelineJSON, _ = json.Marshal(tl)
+	}
+
 	// Insert turn
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO agent_session_turns (
 			id, session_id, turn_number, status, user_input, assistant_output, tool_calls,
 			prompt_tokens, completion_tokens, total_tokens,
 			cache_read_input_tokens, cache_write_input_tokens,
-			latency_ms, error, created_at, completed_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz)
+			latency_ms, error, created_at, completed_at, timeline
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz, $17)
 		ON CONFLICT (session_id, turn_number) DO UPDATE SET
 			status=EXCLUDED.status, user_input=EXCLUDED.user_input, assistant_output=EXCLUDED.assistant_output,
 			tool_calls=EXCLUDED.tool_calls,
@@ -1752,14 +1776,15 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 			cache_read_input_tokens=EXCLUDED.cache_read_input_tokens,
 			cache_write_input_tokens=EXCLUDED.cache_write_input_tokens,
 			latency_ms=EXCLUDED.latency_ms, error=EXCLUDED.error,
-			completed_at=EXCLUDED.completed_at
+			completed_at=EXCLUDED.completed_at,
+			timeline=COALESCE(EXCLUDED.timeline, agent_session_turns.timeline)
 	`,
 		payload["id"], payload["session_id"], payload["turn_number"], payload["status"],
 		payload["user_input"], payload["assistant_output"], toolCallsJSON,
 		payload["prompt_tokens"], payload["completion_tokens"], payload["total_tokens"],
 		payloadInt(payload["cache_read_input_tokens"]), payloadInt(payload["cache_write_input_tokens"]),
 		payload["latency_ms"], payload["error"],
-		payload["created_at"], payload["completed_at"],
+		payload["created_at"], payload["completed_at"], timelineJSON,
 	)
 	if err != nil {
 		return err
@@ -2882,4 +2907,155 @@ func pqStringArray(arr []string) interface{} {
 		return "{}"
 	}
 	return "{" + strings.Join(arr, ",") + "}"
+}
+
+// ============================================================================
+// Prompt Library Projections
+// ============================================================================
+
+func (pm *ProjectionManager) handlePromptCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal prompt.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO prompts (id, tenant_id, name, description, tags, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET
+			name=EXCLUDED.name, description=EXCLUDED.description,
+			tags=EXCLUDED.tags, updated_at=EXCLUDED.updated_at
+	`,
+		payload["id"], payload["tenant_id"], payload["name"], payloadString(payload["description"]),
+		payloadJSON(payload["tags"]),
+		payload["created_at"], payload["updated_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handlePromptUpdated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal prompt.updated: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	setClauses := []string{"updated_at = $3::timestamptz"}
+	args := []interface{}{payload["id"], payload["tenant_id"], payload["updated_at"]}
+	argIndex := 4
+
+	if name, ok := payload["name"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("name = $%d", argIndex))
+		args = append(args, name)
+		argIndex++
+	}
+	if desc, ok := payload["description"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("description = $%d", argIndex))
+		args = append(args, desc)
+		argIndex++
+	}
+	if tags, ok := payload["tags"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("tags = $%d", argIndex))
+		args = append(args, payloadJSON(tags))
+		argIndex++
+	}
+
+	query := fmt.Sprintf("UPDATE prompts SET %s WHERE id = $1 AND tenant_id = $2", joinSetClauses(setClauses))
+	_, err := pm.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (pm *ProjectionManager) handlePromptDeleted(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal prompt.deleted: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx,
+		"UPDATE prompts SET archived_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2",
+		payload["id"], payload["tenant_id"], payload["deleted_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handlePromptVersionCreated(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal prompt_version.created: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO prompt_versions (
+			id, prompt_id, tenant_id, version, messages, config, labels,
+			commit_message, created_by, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+		ON CONFLICT (id) DO NOTHING
+	`,
+		payload["id"], payload["prompt_id"], payload["tenant_id"], payload["version"],
+		payloadJSON(payload["messages"]), payloadJSON(payload["config"]),
+		payloadJSON(payload["labels"]),
+		payloadString(payload["commit_message"]), payloadString(payload["created_by"]),
+		payload["created_at"],
+	)
+	if err != nil {
+		return err
+	}
+
+	// A new version is a meaningful change to the prompt itself.
+	_, err = pm.db.ExecContext(ctx,
+		"UPDATE prompts SET updated_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2",
+		payload["prompt_id"], payload["tenant_id"], payload["created_at"],
+	)
+	return err
+}
+
+func (pm *ProjectionManager) handlePromptVersionLabelsSet(ctx context.Context, event Event) error {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("failed to unmarshal prompt_version.labels_set: %w", err)
+	}
+	if pm.db == nil {
+		return nil
+	}
+
+	labelsJSON := payloadJSON(payload["labels"])
+
+	// A label belongs to at most one version of a prompt: strip the labels
+	// being assigned from every version first, then set the target's labels.
+	_, err := pm.db.ExecContext(ctx, `
+		UPDATE prompt_versions
+		SET labels = COALESCE((
+			SELECT jsonb_agg(elem) FROM jsonb_array_elements_text(labels) AS elem
+			WHERE elem NOT IN (SELECT jsonb_array_elements_text($3::jsonb))
+		), '[]'::jsonb)
+		WHERE prompt_id = $1 AND tenant_id = $2
+	`, payload["prompt_id"], payload["tenant_id"], labelsJSON)
+	if err != nil {
+		return err
+	}
+
+	_, err = pm.db.ExecContext(ctx, `
+		UPDATE prompt_versions SET labels = $4::jsonb
+		WHERE prompt_id = $1 AND tenant_id = $2 AND version = $3
+	`, payload["prompt_id"], payload["tenant_id"], payload["version"], labelsJSON)
+	if err != nil {
+		return err
+	}
+
+	_, err = pm.db.ExecContext(ctx,
+		"UPDATE prompts SET updated_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2",
+		payload["prompt_id"], payload["tenant_id"], payload["updated_at"],
+	)
+	return err
 }

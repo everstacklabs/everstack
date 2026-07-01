@@ -1,5 +1,5 @@
 ---
-title: "POST Speech to Text"
+title: "POST Speech-to-Text: Transcribe audio to text"
 description: "Speech-to-Text: Transcribe audio to text"
 full: true
 ---
@@ -46,7 +46,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "https://{instance}.{region}.everstack.ai/v1/audio/transcriptions" \
+curl -X POST "http://localhost:8089/v1/audio/transcriptions" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"file":"string","model":"string","language":"string","prompt":"string","responseFormat":"string","temperature":0,"timestampGranularities":["string"],"filename":"string"}'
@@ -56,7 +56,7 @@ curl -X POST "https://{instance}.{region}.everstack.ai/v1/audio/transcriptions" 
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/audio/transcriptions", {
+const response = await fetch("http://localhost:8089/v1/audio/transcriptions", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -85,7 +85,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "https://{instance}.{region}.everstack.ai/v1/audio/transcriptions",
+    "http://localhost:8089/v1/audio/transcriptions",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

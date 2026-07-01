@@ -1,5 +1,5 @@
 ---
-title: "POST Edit Image"
+title: "POST Edit an existing image"
 description: "Edit an existing image"
 full: true
 ---
@@ -45,7 +45,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "https://{instance}.{region}.everstack.ai/v1/images/edits" \
+curl -X POST "http://localhost:8089/v1/images/edits" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"image":"string","prompt":"string","mask":"string","model":"string","n":0,"size":"string","responseFormat":"string","user":"string","quality":"string"}'
@@ -55,7 +55,7 @@ curl -X POST "https://{instance}.{region}.everstack.ai/v1/images/edits" \
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/images/edits", {
+const response = await fetch("http://localhost:8089/v1/images/edits", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -83,7 +83,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "https://{instance}.{region}.everstack.ai/v1/images/edits",
+    "http://localhost:8089/v1/images/edits",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

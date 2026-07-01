@@ -1,5 +1,5 @@
 ---
-title: "POST Save Config YAML"
+title: "POST Save Config YAML saves YAML config and syncs to database"
 description: "SaveConfigYAML saves YAML config and syncs to database"
 full: true
 ---
@@ -37,7 +37,7 @@ full: true
 <Tab value="cURL">
 
 ```bash
-curl -X POST "https://{instance}.{region}.everstack.ai/v1/providers/config-yaml" \
+curl -X POST "http://localhost:8089/v1/providers/config-yaml" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"yamlContent":"string"}'
@@ -47,7 +47,7 @@ curl -X POST "https://{instance}.{region}.everstack.ai/v1/providers/config-yaml"
 <Tab value="JavaScript">
 
 ```js
-const response = await fetch("https://{instance}.{region}.everstack.ai/v1/providers/config-yaml", {
+const response = await fetch("http://localhost:8089/v1/providers/config-yaml", {
   method: "POST",
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
@@ -67,7 +67,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    "https://{instance}.{region}.everstack.ai/v1/providers/config-yaml",
+    "http://localhost:8089/v1/providers/config-yaml",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",

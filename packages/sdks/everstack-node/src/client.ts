@@ -47,7 +47,7 @@ import { Observability } from "./resources/observability.js";
 import { Rerank } from "./resources/rerank.js";
 import { Responses } from "./resources/responses.js";
 import { Scores } from "./resources/scores.js";
-import { Traces } from "./resources/traces.js";
+import { Traces, type CaptureOptions } from "./resources/traces.js";
 import { createTransport, type TransportOptions } from "./transport.js";
 import type { AllModels } from "./generated/models.js";
 import { EVERSTACK_GATEWAY_URL } from "./compat.js";
@@ -280,6 +280,36 @@ export class Everstack<TModels extends string = AllModels> {
     this.scores = new Scores(scoresClient);
     this.observability = new Observability(observabilityClient);
     this.traces = new Traces(tracesClient);
+  }
+
+  /**
+   * Report a caught error so it surfaces as an Issue. Convenience delegate for
+   * {@link Traces.captureException}.
+   *
+   * @example
+   * ```typescript
+   * try {
+   *   ...
+   * } catch (err) {
+   *   client.captureException(err, { provider: "openai", model: "gpt-4o" });
+   * }
+   * ```
+   */
+  captureException(error: unknown, options?: CaptureOptions) {
+    return this.traces.captureException(error, options);
+  }
+
+  /**
+   * Report a free-form failure message as an Issue (ERROR level). Convenience
+   * delegate for {@link Traces.captureMessage}.
+   */
+  captureMessage(
+    message: string,
+    options?: CaptureOptions & {
+      level?: "DEBUG" | "DEFAULT" | "WARNING" | "ERROR";
+    },
+  ) {
+    return this.traces.captureMessage(message, options);
   }
 
   /**

@@ -21,6 +21,9 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	a2aserver "github.com/everstacklabs/everstack/internal/a2a/server"
+	adk "github.com/everstacklabs/everstack/internal/adk"
+	"github.com/everstacklabs/everstack/internal/agents/agentrun"
 	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
@@ -40,12 +43,14 @@ import (
 	everstackv1 "github.com/everstacklabs/everstack/internal/api/grpc/everstack/v1"
 	functions "github.com/everstacklabs/everstack/internal/api/grpc/functions/v1"
 	gateway "github.com/everstacklabs/everstack/internal/api/grpc/gateway/v1"
+	issuessvc "github.com/everstacklabs/everstack/internal/api/grpc/issues/v1"
 	logs "github.com/everstacklabs/everstack/internal/api/grpc/logs/v1"
 	mcpsvc "github.com/everstacklabs/everstack/internal/api/grpc/mcp/v1"
 	memorysvc "github.com/everstacklabs/everstack/internal/api/grpc/memory/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
 	observability "github.com/everstacklabs/everstack/internal/api/grpc/observability/v1"
 	onboardingsvc "github.com/everstacklabs/everstack/internal/api/grpc/onboarding/v1"
+	prompts "github.com/everstacklabs/everstack/internal/api/grpc/prompts/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	grpcmw "github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
@@ -61,10 +66,12 @@ import (
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
 	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
 	telegrampkg "github.com/everstacklabs/everstack/internal/channels/telegram"
+	"github.com/everstacklabs/everstack/internal/classificationrules"
 	"github.com/everstacklabs/everstack/internal/commands"
 	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
 	internalcfg "github.com/everstacklabs/everstack/internal/config"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/customcolumns"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
@@ -74,6 +81,8 @@ import (
 	internalevents "github.com/everstacklabs/everstack/internal/events"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/interop"
+	issuepkg "github.com/everstacklabs/everstack/internal/issues"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
@@ -81,7 +90,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/region"
+	"github.com/everstacklabs/everstack/internal/logcolumns"
 	"github.com/everstacklabs/everstack/internal/mcp"
+	mcpserver "github.com/everstacklabs/everstack/internal/mcp/server"
+	mcpserverauth "github.com/everstacklabs/everstack/internal/mcp/serverauth"
+	mcpserverprovider "github.com/everstacklabs/everstack/internal/mcp/serverprovider"
 	"github.com/everstacklabs/everstack/internal/memory"
 	internalnet "github.com/everstacklabs/everstack/internal/net"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
@@ -99,6 +112,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
+	"github.com/everstacklabs/everstack/internal/semanticmappings"
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
@@ -109,7 +123,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
+	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
+	"github.com/everstacklabs/everstack/internal/traceviews"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
@@ -494,19 +510,53 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// the API-key middleware; clients cannot impersonate other
 					// tenants — the handler stamps the authenticated tenant on
 					// every received span before insert.
+					// OTLP receivers resolve the tenant from the presented
+					// Everstack API key (Authorization: Bearer <key>), exactly
+					// like the inbound MCP server. This works on the shared
+					// gateway, where no per-request tenant is injected into
+					// context and the api-key interceptor would otherwise reject
+					// the Bearer token (see isOTLPIngestPath bypass).
+					otlpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
+
 					otlpHandler := otlphttp.NewTracesHandler(chConn)
 					router.Handle(
 						"/api/public/otel/v1/traces",
-						middleware.WithAPIKeyValidation(otlpHandler, false),
+						otlphttp.WithTenantAuth(otlpHandler, otlpAuth),
 					).Methods(http.MethodPost, http.MethodOptions)
 					// Common alternate path that some OTel SDKs default to —
 					// expose both so we don't surprise customers who set
 					// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://api.everstack.ai/v1/traces.
 					router.Handle(
 						"/v1/traces",
-						middleware.WithAPIKeyValidation(otlpHandler, false),
+						otlphttp.WithTenantAuth(otlpHandler, otlpAuth),
 					).Methods(http.MethodPost, http.MethodOptions)
 					logger.Info("OTLP/HTTP traces receiver mounted at /api/public/otel/v1/traces")
+
+					// OTLP/HTTP logs + metrics receivers — companions to the
+					// traces receiver above so an external OTel source (e.g.
+					// Claude Code) can ship all three signals to one
+					// API-key-authenticated, tenant-isolated endpoint family.
+					// Same tenant-stamping isolation as traces.
+					otlpLogsHandler := otlphttp.NewLogsHandler(chConn)
+					router.Handle(
+						"/api/public/otel/v1/logs",
+						otlphttp.WithTenantAuth(otlpLogsHandler, otlpAuth),
+					).Methods(http.MethodPost, http.MethodOptions)
+					router.Handle(
+						"/v1/logs",
+						otlphttp.WithTenantAuth(otlpLogsHandler, otlpAuth),
+					).Methods(http.MethodPost, http.MethodOptions)
+
+					otlpMetricsHandler := otlphttp.NewMetricsHandler(chConn)
+					router.Handle(
+						"/api/public/otel/v1/metrics",
+						otlphttp.WithTenantAuth(otlpMetricsHandler, otlpAuth),
+					).Methods(http.MethodPost, http.MethodOptions)
+					router.Handle(
+						"/v1/metrics",
+						otlphttp.WithTenantAuth(otlpMetricsHandler, otlpAuth),
+					).Methods(http.MethodPost, http.MethodOptions)
+					logger.Info("OTLP/HTTP logs + metrics receivers mounted at /api/public/otel/v1/{logs,metrics}")
 				}
 			}
 		}
@@ -1911,6 +1961,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			}()
 			log.Printf("[sandbox] health sweeper enabled (interval=%s)", healthSweeper.Interval)
+
+			// RecoveryChecker: the automatic counterpart to a manual
+			// Recover(). Re-converges rows the HealthSweeper moved to the
+			// recoverable 'error' state (e.g. error_reason='vm_not_found')
+			// back toward their preserved desired_state, with bounded
+			// per-row backoff and an attempt cap. Without this a dead VM
+			// the user wanted running parks in 'error' for 365 days.
+			recoveryChecker := sandboxlc.NewRecoveryChecker(agentsDB, repo)
+			go func() {
+				if err := recoveryChecker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+					logger.WithError(err).Error("sandbox_recovery_checker: stopped with error")
+				}
+			}()
+			log.Printf("[sandbox] recovery checker enabled (interval=%s, max_attempts=%d)",
+				recoveryChecker.Interval, recoveryChecker.MaxAttempts)
 		}
 
 		// Wire trooper manager for trooper provisioning/lifecycle
@@ -2503,6 +2568,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			evalRunner.SetRegressionNotifier(regNotifier)
 			logger.Info("alerts: eval regression notifier wired")
 		}
+
+		// ─── Issues (error tracking) ─────────────────────────────────
+		// Derives issue groups from error spans in the trace store; triage
+		// state lives in Postgres (agentsDB). Needs the eval ClickHouse conn.
+		if evalClickHouseConn != nil {
+			issuesSvc := issuepkg.NewService(evalClickHouseConn, agentsDB)
+			issuesServer := issuessvc.CreateServer(ctx, issuesSvc)
+			if err := apis.RegisterService(ctx, issuesServer); err != nil {
+				logger.WithError(err).Warn("issues: failed to register issues service")
+			} else {
+				logger.Info("issues: error-tracking service initialized")
+			}
+		}
 	}
 
 	// ─── Storage service (created early so voice + workflows can use it) ──
@@ -2593,6 +2671,108 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		apis.HandleFunc("/mcp/oauth/initiate", mcpServer.HandleOAuthInitiate())
 		apis.HandleFunc("/mcp/oauth/callback", mcpServer.HandleOAuthCallback())
 		logger.Info("mcp: service registered")
+
+		// Expose Everstack itself as an MCP server (inbound counterpart to the
+		// federated client above): external MCP clients (Claude Desktop, Cursor,
+		// Google ADK, ...) connect to /mcp and call a tenant-scoped slice of
+		// Everstack tools. Each request authenticates via the tenant's Everstack
+		// API key as a Bearer token; the memory backend (if configured) adds the
+		// memory_query / memory_store tools on top of the builtins.
+		if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+			// Shared agent runner: lets run_agent (MCP) and the A2A server invoke
+			// deployed agents. Only built when the deployment invoker is wired.
+			var agentRunner *agentrun.Runner
+			if deployInvoker != nil {
+				agentRunner = agentrun.New(deployInvoker, agentdeploy.NewPostgresStore(agentsDB))
+			}
+			// ADK runtime: run Google ADK agents in tenant-scoped sandboxes.
+			// ON BY DEFAULT wherever a sandbox backend exists - ADK is a universal
+			// capability, NOT gated by plan or an enable flag, and there is no
+			// off-switch. Egress is the safety control (not a gate): on multi-tenant
+			// cloud (sharedMode) the sandbox is "whitelist"-only - never wide-open
+			// "allow" - so arbitrary caller code can reach only the package
+			// registries + the model endpoint, never the metadata service, internal
+			// cluster, or other sandboxes. Self-hosted is single-tenant, so it
+			// defers to the operator's EVS_ADK_NETWORK_MODE (default = manager's).
+			var adkRuntime *adk.Runtime
+			if sandboxMgr != nil {
+				networkMode := os.Getenv("EVS_ADK_NETWORK_MODE")
+				if sharedMode && networkMode == "" {
+					networkMode = "whitelist" // never wide-open egress on shared infra
+				}
+				// Route ADK model calls through the Everstack gateway so agents reach
+				// the instance's configured providers (with metering + traces) instead
+				// of opening egress to arbitrary model vendors. The sandbox-reachable
+				// gateway URL is deployment-specific config (set by the operator
+				// self-hosted, or the control plane per managed instance - never by an
+				// end user); its host is added to the egress allowlist.
+				var allowedHosts []string
+				var adkEnv map[string]string
+				if base := strings.TrimSpace(os.Getenv("EVS_ADK_MODEL_BASE_URL")); base != "" {
+					adkEnv = map[string]string{"OPENAI_BASE_URL": base, "OPENAI_API_BASE": base}
+					if key := strings.TrimSpace(os.Getenv("EVS_ADK_MODEL_API_KEY")); key != "" {
+						adkEnv["OPENAI_API_KEY"] = key
+					}
+					if u, err := url.Parse(base); err == nil && u.Host != "" {
+						allowedHosts = append(sandbox.DefaultAllowedHosts(), u.Host)
+					}
+				}
+				adkRuntime = adk.New(adk.NewSandboxManagerAdapter(sandboxMgr, adk.AdapterConfig{
+					NetworkMode:  networkMode,
+					AllowedHosts: allowedHosts,
+					EnvVars:      adkEnv,
+				}))
+				logger.Infof("mcp: run_adk_agent enabled (ADK runtime on; network_mode=%q, model_routing=%t)", networkMode, adkEnv != nil)
+			}
+
+			// Interop control plane: per-tenant tool exposure, A2A publish flags,
+			// and the saved-remote registry. Backed by the primary DB (== agentsDB).
+			interopStore := interop.NewStore(agentsDB)
+			agentsServer.SetInteropStore(interopStore)
+
+			mcpToolProvider := mcpserverprovider.New(mcpserverprovider.Deps{
+				MemStore:        memStore,
+				MemEmbedder:     memEmbedder,
+				MemModel:        memDefaultModel,
+				MemDim:          memDefaultDim,
+				HTTPClient:      http.DefaultClient,
+				WebSearchAPIKey: os.Getenv("EVS_BRAVE_SEARCH_API_KEY"),
+				JinaAPIKey:      os.Getenv("EVS_JINA_API_KEY"),
+				AgentsDB:        agentsDB,
+				Runner:          agentRunner,
+				ADK:             adkRuntime,
+				ToolSettings:    interopStore,
+				// ADKEnabled deliberately unset: ADK is ungated (universal), so the
+				// provider exposes run_adk_agent whenever the runtime exists.
+			})
+			mcpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
+			mcpInbound := mcpserver.New(mcpToolProvider, mcpAuth, nil)
+			apis.HandleFunc("/mcp", mcpInbound.ServeHTTP)
+			logger.Info("mcp: inbound server mounted at /mcp (authenticate with an Everstack API key as a Bearer token)")
+
+			// Admin control-plane endpoints for the interop UI (first-party,
+			// tenant resolved from request context).
+			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).Mount(apis)
+
+			// A2A server: expose deployed Everstack agents as A2A agents so
+			// external A2A clients (Google ADK, ...) can use them as sub-agents.
+			// A2A is opt-in per agent via the interop publish flag.
+			if agentRunner != nil {
+				a2aSrv := a2aserver.New(a2aserver.Deps{
+					Agents:    a2aserver.NewDBAgentLookup(agentsDB),
+					Runner:    agentRunner,
+					Auth:      mcpAuth,
+					Publisher: interopStore,
+					// PublicURL left empty: Agent Card URLs are derived from the
+					// inbound request (scheme + host), which is correct behind the
+					// reverse proxy without hardcoding a base URL.
+				})
+				a2aSrv.Mount(apis)
+				logger.Info("a2a: server mounted at /a2a (agent cards + message/send; authenticate with an Everstack API key as a Bearer token)")
+			}
+		} else {
+			logger.Warn("mcp: inbound server not mounted (no primary DB for API-key auth)")
+		}
 	}
 
 	// Register Events gRPC service (Connect) — gated by audit_logs feature
@@ -2709,7 +2889,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithError(err).Warn("Failed to open ClickHouse for score recorder")
 		} else {
 			scoreRecorder := scores.NewRecorder(chScoreDB)
+			overlayRecorder := traceoverlays.NewRecorder(chScoreDB)
 			tracesServer.SetScoreRecorder(scoreRecorder)
+			tracesServer.SetOverlayRecorder(overlayRecorder)
+			tracesServer.SetCustomColumnStore(customcolumns.NewStore(chScoreDB))
+			// Custom log columns reuse the same overlay ClickHouse handle.
+			logsServer.SetLogColumnStore(logcolumns.NewStore(chScoreDB))
+			tracesServer.SetTraceViewStore(traceviews.NewStore(chScoreDB))
+			tracesServer.SetSemanticMappingStore(semanticmappings.NewStore(chScoreDB))
+			tracesServer.SetClassificationRuleStore(classificationrules.NewStore(chScoreDB))
 			// Wire auto-scoring into agent turns
 			agentsServer.SetScoreRecorder(scoreRecorder)
 			// Wire the sampling-eval-rules runner so it can write to
@@ -2772,6 +2960,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		evalServer.SetSamplingRunner(evalRunner)
 	}
 	if err := apis.RegisterService(ctx, evalServer); err != nil {
+		return nil, err
+	}
+
+	// Register Prompts gRPC service (Connect) - gated by prompt management feature
+	promptServer := prompts.CreatePromptServerWithContext(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		promptServer.SetDB(initRes.Primary.RW)
+	}
+	promptServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"prompt_management",
+		"Prompt Management",
+		enterprise.Edition(),
+	))
+	if err := apis.RegisterService(ctx, promptServer); err != nil {
 		return nil, err
 	}
 

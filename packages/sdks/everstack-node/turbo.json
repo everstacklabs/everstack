@@ -7,7 +7,8 @@
     },
     "generate:models": {
       "inputs": [
-        "../../data/catalog/models.yaml",
+        "../../../model-catalog/providers/**",
+        "../../../model-catalog/manifest.yaml",
         "scripts/generate-models.ts"
       ],
       "outputs": ["src/generated/models.ts"]

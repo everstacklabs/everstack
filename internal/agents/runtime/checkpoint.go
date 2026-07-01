@@ -63,6 +63,11 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 					etc.Function.Arguments = tc.Function.Arguments
 					meta := state.ToolResults[tc.ID]
 					etc.Result = meta.Result
+					if tc.Function.Name == "ask_user" {
+						// Persist the user's actual words, not the LLM-steering
+						// wrapper baked into the ask_user result.
+						etc.Result = DisplayUserAnswer(meta.Result)
+					}
 					s := meta.Success
 					etc.Success = &s
 					etc.DurationMs = meta.DurationMs
@@ -86,6 +91,11 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 				}
 			}
 		}
+
+		// Build the ordered per-turn timeline (interleaved assistant text,
+		// tool calls, and HITL exchanges) so the UI can replay the turn in
+		// true chronological order after a reload.
+		timelineJSON := buildTurnTimeline(state)
 
 		// Determine session status from loop state
 		sessionStatus := "running"
@@ -131,6 +141,7 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 		)
 		cmd.CacheReadInputTokens = int32(state.TurnUsage.CacheReadTokens)
 		cmd.CacheWriteInputTokens = int32(state.TurnUsage.CacheWriteTokens)
+		cmd.Timeline = timelineJSON
 
 		if err := b.sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 			logger.WithFields(
