@@ -1,6 +1,6 @@
 ---
 title: Trace Coding Agents
-description: Stream OpenTelemetry traces from Claude Code, Gemini CLI, Codex, and other coding agents into your Everstack instance — no SDK required.
+description: Stream OpenTelemetry traces from Claude Code, Gemini CLI, Codex, GitHub Copilot, Cursor, and other coding agents into your Everstack instance — no SDK required.
 icon: Bot
 ---
 
@@ -31,6 +31,12 @@ attribute conventions into one schema, so they all render the same way.
   </Card>
   <Card icon={<MoonshotIcon />} title="Kimi" href="/docs/getting-started/observability/coding-agents/kimi">
     Kimi (Moonshot) via Claude Code.
+  </Card>
+  <Card icon={<CursorIcon />} title="Cursor" href="/docs/getting-started/observability/coding-agents/cursor">
+    Routed through the Everstack gateway (no native OTel).
+  </Card>
+  <Card icon={<GitHubCopilotIcon />} title="GitHub Copilot" href="/docs/getting-started/observability/coding-agents/github-copilot">
+    Native OTel from Copilot Chat and the Copilot SDK/CLI.
   </Card>
 </Cards>
 

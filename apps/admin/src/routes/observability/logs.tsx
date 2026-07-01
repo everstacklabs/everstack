@@ -4,6 +4,7 @@ import { streamLogs } from '@/server/logs'
 import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { LogsConsole } from '@/components/logs/logs-console'
 import { LogsControls } from '@/components/logs/logs-controls'
+import { LogColumnManager } from '@/components/logs/log-column-manager'
 import { SavedViews } from '@/components/traces/saved-views'
 import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
 import { z } from 'zod'
@@ -187,7 +188,8 @@ function Logs() {
             <LogsControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />
-            <div className="flex items-center justify-end px-2 py-1 border-b border-brand-main-700/60">
+            <div className="flex items-center justify-end gap-2 px-2 py-1 border-b border-brand-main-700/60">
+                <LogColumnManager />
                 <SavedViews
                     path="/observability/logs"
                     search={search as Record<string, unknown>}

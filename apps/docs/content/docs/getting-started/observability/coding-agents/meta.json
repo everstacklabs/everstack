@@ -1,4 +1,4 @@
 {
   "title": "Coding Agents",
-  "pages": ["index", "claude-code", "gemini-cli", "codex", "glm", "kimi"]
+  "pages": ["index", "claude-code", "gemini-cli", "codex", "github-copilot", "cursor", "glm", "kimi"]
 }

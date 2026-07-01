@@ -17,6 +17,10 @@ const LIGHT_IMAGE_PROVIDERS = new Set([
   'openrouter',
   'moonshot',
   'xai',
+  // Coding-agent marks that ship as monochrome black, inverted to white on the
+  // dark UI.
+  'cursor',
+  'github-copilot',
 ])
 
 // Unified mapping for provider assets - returns either image path or icon name
@@ -55,6 +59,9 @@ export function getProviderAsset(providerName: string): ProviderAsset {
     minimax: { type: 'image', value: '/providers/lobehub/minimax.svg' },
     moonshot: { type: 'image', value: '/providers/lobehub/moonshot.svg' },
     zhipu: { type: 'image', value: '/providers/lobehub/zhipu.svg' },
+    // Coding-agent brand marks (used for the trace-name client logo).
+    cursor: { type: 'image', value: '/providers/lobehub/cursor.svg' },
+    'github-copilot': { type: 'image', value: '/providers/lobehub/githubcopilot.svg' },
   }
 
   const asset = assetMap[normalizedProvider] || {

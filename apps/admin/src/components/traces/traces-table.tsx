@@ -41,14 +41,16 @@ const RESERVED_CLIENT_KEY = '__everstack_client'
 const RESERVED_TRACE_NAME_KEY = '__everstack_trace_name'
 
 // Map a coding-agent client to a provider name so we reuse the provider logos:
-// Claude mark for Claude Code, OpenAI for Codex, Gemini for Gemini CLI, and
-// Zhipu / Moonshot for GLM / Kimi.
+// Claude mark for Claude Code, OpenAI for Codex, Gemini for Gemini CLI, Zhipu /
+// Moonshot for GLM / Kimi, and the Cursor / GitHub Copilot brand marks.
 const CLIENT_TO_PROVIDER: Record<string, string> = {
     'claude-code': 'claude',
     codex: 'openai',
     'gemini-cli': 'google',
     glm: 'zhipu',
     kimi: 'moonshot',
+    cursor: 'cursor',
+    'github-copilot': 'github-copilot',
 }
 
 // formatCustomColumnValue renders a resolved custom-column string per its

@@ -2,6 +2,7 @@ const BASE = "/providers/lobehub";
 
 const MONO_PROVIDERS = new Set([
   "openai", "anthropic", "groq", "xai", "openrouter", "ollama", "moonshot",
+  "cursor", "githubcopilot",
 ]);
 
 function ProviderImg({ name }: { name: string }) {
@@ -42,3 +43,5 @@ export function QwenIcon() { return <ProviderImg name="qwen" />; }
 export function MinimaxIcon() { return <ProviderImg name="minimax" />; }
 export function MoonshotIcon() { return <ProviderImg name="moonshot" />; }
 export function ZhipuIcon() { return <ProviderImg name="zhipu" />; }
+export function CursorIcon() { return <ProviderImg name="cursor" />; }
+export function GitHubCopilotIcon() { return <ProviderImg name="githubcopilot" />; }

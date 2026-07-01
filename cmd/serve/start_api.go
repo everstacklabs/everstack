@@ -90,6 +90,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/region"
+	"github.com/everstacklabs/everstack/internal/logcolumns"
 	"github.com/everstacklabs/everstack/internal/mcp"
 	mcpserver "github.com/everstacklabs/everstack/internal/mcp/server"
 	mcpserverauth "github.com/everstacklabs/everstack/internal/mcp/serverauth"
@@ -2888,6 +2889,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			tracesServer.SetScoreRecorder(scoreRecorder)
 			tracesServer.SetOverlayRecorder(overlayRecorder)
 			tracesServer.SetCustomColumnStore(customcolumns.NewStore(chScoreDB))
+			// Custom log columns reuse the same overlay ClickHouse handle.
+			logsServer.SetLogColumnStore(logcolumns.NewStore(chScoreDB))
 			tracesServer.SetTraceViewStore(traceviews.NewStore(chScoreDB))
 			tracesServer.SetSemanticMappingStore(semanticmappings.NewStore(chScoreDB))
 			tracesServer.SetClassificationRuleStore(classificationrules.NewStore(chScoreDB))

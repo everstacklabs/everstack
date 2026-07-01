@@ -672,6 +672,10 @@ func deriveAgentClient(serviceName, scopeName string) (clientKey, displayName st
 		return "codex", "Codex"
 	case strings.Contains(s, "gemini") || strings.Contains(scope, "gemini"):
 		return "gemini-cli", "Gemini CLI"
+	case strings.Contains(s, "cursor") || strings.Contains(scope, "cursor"):
+		return "cursor", "Cursor"
+	case strings.Contains(s, "copilot") || strings.Contains(scope, "copilot"):
+		return "github-copilot", "GitHub Copilot"
 	}
 	return "", ""
 }
