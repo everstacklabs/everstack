@@ -69,6 +69,7 @@ const CODING_AGENT_PREFIXES = [
     'claude_code', 'claude-code', 'claudecode',
     'gemini_cli', 'gemini-cli', 'geminicli',
     'codex', 'opencode', 'aider', 'cline', 'goose', 'crush', 'amp',
+    'cursor', 'copilot', 'github_copilot', 'github-copilot',
 ]
 
 /**

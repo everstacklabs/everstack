@@ -5,7 +5,9 @@ import { icons as lucideIcons } from 'lucide-react';
 import {
   AnthropicIcon,
   ClaudeIcon,
+  CursorIcon,
   GeminiIcon,
+  GitHubCopilotIcon,
   MoonshotIcon,
   OpenAIIcon,
   ZhipuIcon,
@@ -21,6 +23,8 @@ const providerIcons: Record<string, () => ReactElement> = {
   openai: OpenAIIcon,
   moonshot: MoonshotIcon,
   zhipu: ZhipuIcon,
+  cursor: CursorIcon,
+  copilot: GitHubCopilotIcon,
 };
 
 export const source = loader({
