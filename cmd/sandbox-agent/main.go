@@ -71,35 +71,48 @@ func main() {
 	fmt.Fprintf(os.Stderr, "sandbox-agent: listening on port %d\n", listenPort)
 
 	// Apply egress network policy (SANDBOX_NETWORK_BLOCK_ALL + SANDBOX_NETWORK_ALLOW_CIDRS).
-	// Runs synchronously before any user traffic can flow so the policy is active from t=0.
-	// Best-effort: failures are logged and the agent continues normally.
+	// Runs synchronously before any user traffic can flow so the policy is active from t=0
+	// (i.e. before the HTTP control plane below starts serving exec/shell). Best-effort:
+	// local iptables, non-blocking; failures are logged and the agent continues normally.
 	applyNetworkPolicy()
 
-	// Join customer Tailnet if SANDBOX_TAILSCALE_AUTH_KEY is set.
-	applyTailscaleVPN()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
 
-	// Mount external storage (S3, R2, GCS, Azure) from SANDBOX_MOUNTS_JSON.
-	applyStorageMounts()
+	// Start the HTTP control plane FIRST — before any optional, network-dependent
+	// setup below. Binds to 0.0.0.0 so the listener is up regardless of whether eth0
+	// has been configured yet; once the host writes the network config over vsock and
+	// brings eth0 up, the listener is immediately reachable over the TAP IP.
+	//
+	// This ordering is load-bearing for VM survival. The host's WaitForAgentReady probes
+	// :8080 within 10s of boot, and its per-VM health loop reaps the VM at 5 minutes if
+	// :8080 never answers. applyTailscaleVPN runs `tailscale up`, which BLOCKS until it
+	// can reach the Tailscale control plane — but eth0 isn't up until the host configures
+	// it AFTER boot. If that (or a slow rclone mount / Xvfb start) ran before this bind,
+	// :8080 would never come up and every Tailscale/mount/computer-use sandbox would be
+	// killed at 5m while systemd still showed the unit "active". Bind liveness first.
+	// Failures to bind don't kill the vsock path; the existing command flow keeps working.
+	httpServer := startHTTPServer(ctx)
 
-	// Start Computer Use (Xvfb + XFCE4) if SANDBOX_COMPUTER_USE=1.
-	startComputerUse()
+	// Optional, feature-gated setup — each early-returns when its env var is unset. Run
+	// off the critical path (original relative order preserved) so a slow or hanging init
+	// can never delay the :8080 liveness bind above or the vsock accept loop below. The
+	// feature endpoints guard themselves until ready (e.g. /computer/* returns 503 via
+	// requireComputerUse until Xvfb is up), so serving before these finish is safe.
+	go func() {
+		// Join customer Tailnet if SANDBOX_TAILSCALE_AUTH_KEY is set.
+		applyTailscaleVPN()
+		// Mount external storage (S3, R2, GCS, Azure) from SANDBOX_MOUNTS_JSON.
+		applyStorageMounts()
+		// Start Computer Use (Xvfb + XFCE4) if SANDBOX_COMPUTER_USE=1.
+		startComputerUse()
+	}()
 
 	// Pre-warm tmux + bash so the user's first shell_open lands on a
 	// hot daemon with already-paged-in profile scripts. Fire-and-
 	// forget; failures degrade to "first shell pays the cold cost
 	// as before" rather than breaking anything.
 	go warmupShellEnvironment()
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-
-	// Start the HTTP control plane. Binds to 0.0.0.0 so the listener is
-	// up regardless of whether eth0 has been configured yet — once the
-	// host writes the network config via vsock and brings eth0 up, the
-	// listener is immediately reachable from the host over the TAP IP.
-	// Failures to bind don't kill the vsock path; we want the existing
-	// command flow to keep working even if HTTP fails to come up.
-	httpServer := startHTTPServer(ctx)
 
 	go func() {
 		<-ctx.Done()

@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -42,7 +43,11 @@ const (
 )
 
 var (
-	computerUseEnabled bool
+	// computerUseEnabled is set true once startComputerUse has brought up Xvfb.
+	// Atomic because startComputerUse now runs in a background goroutine (so a
+	// slow Xvfb start can't block the :8080 liveness bind), which means the
+	// /computer/* handlers can read this flag concurrently with the write.
+	computerUseEnabled atomic.Bool
 	recordingsMu       sync.Mutex
 	activeRecordings   = map[string]*exec.Cmd{}
 )
@@ -72,12 +77,12 @@ func startComputerUse() {
 		fmt.Fprintf(os.Stderr, "sandbox-agent: startxfce4 failed (continuing without desktop): %v\n", err)
 	}
 
-	computerUseEnabled = true
+	computerUseEnabled.Store(true)
 	fmt.Fprintf(os.Stderr, "sandbox-agent: computer use enabled (display=%s, res=%s)\n", xvfbDisplay, xvfbRes)
 }
 
 func requireComputerUse(w http.ResponseWriter) bool {
-	if !computerUseEnabled {
+	if !computerUseEnabled.Load() {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]string{

@@ -234,8 +234,18 @@ PubkeyAuthentication yes
 AllowUsers sandbox
 EOF
 
-# Serial console for Firecracker
-RUN systemctl enable serial-getty@ttyS0.service
+# Serial console for Firecracker: MASK the interactive getty.
+#
+# The kernel cmdline carries `console=ttyS0`, so systemd's getty generator
+# auto-instantiates serial-getty@ttyS0.service. But the host VMM does not wire
+# an interactive stdin to ttyS0 (launcher.go leaves cmd.Stdin unset → /dev/null),
+# so the getty blocks on dev-ttyS0.device for the full 90s DefaultTimeoutStartSec
+# and prints the alarming "Timed out waiting for device /dev/ttyS0 / Dependency
+# failed for Serial Getty on ttyS0" lines on every boot. We never use an
+# interactive serial LOGIN (control is via the vsock/HTTP agent + SSH), and
+# console OUTPUT still flows to console.log regardless of the getty. Mask (not
+# disable) because the generator would re-create it; masking silences the stall.
+RUN systemctl mask serial-getty@ttyS0.service
 
 # Docker is installed but NOT auto-started. dockerd in a Firecracker
 # microVM is the single biggest cause of the "VM dies ~5 minutes after
