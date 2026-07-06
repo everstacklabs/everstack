@@ -3,6 +3,8 @@ package firecracker
 import (
 	"context"
 	"os"
+	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -131,6 +133,32 @@ func (r *OrphanReaper) sweep() {
 	if killed > 0 {
 		logger.WithFields("count", killed).Info("orphan_reaper: sweep complete")
 	}
+}
+
+// podSliceRe extracts the Kubernetes pod-level cgroup slice
+// (e.g. "kubepods-burstable-pod<uid>.slice") from a /proc/<pid>/cgroup
+// file. The pod UID uses underscores. This segment is identical for a
+// process and every child it forks, but DIFFERS between two fcagent
+// pods (two DaemonSets) colocated on one node — the exact distinction
+// the reaper needs so prod's reaper never kills dev's VMs.
+var podSliceRe = regexp.MustCompile(`pod[0-9a-fA-F_]+\.slice`)
+
+// parseCgroupOwner reduces a /proc/<pid>/cgroup file to an ownership
+// fingerprint. On Kubernetes it's the pod-slice segment (stable across
+// the pod's containers and any child processes); otherwise it falls
+// back to the cgroup v2 unified path, then the raw content. A
+// firecracker VM inherits its launching fcagent's cgroup, so the VM's
+// fingerprint equals its owner's; a peer DaemonSet's VM differs.
+func parseCgroupOwner(content string) string {
+	if m := podSliceRe.FindString(content); m != "" {
+		return m
+	}
+	for _, line := range strings.Split(strings.TrimSpace(content), "\n") {
+		if strings.HasPrefix(line, "0::") {
+			return strings.TrimPrefix(line, "0::")
+		}
+	}
+	return strings.TrimSpace(content)
 }
 
 func pidSet(pids []int) map[int]struct{} {

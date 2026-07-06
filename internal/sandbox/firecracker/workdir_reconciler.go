@@ -238,6 +238,16 @@ func (r *WorkdirReconciler) Sweep() (*SweepResult, error) {
 		// VM. Skip and let Recover handle it on the next agent start.
 		// (Shouldn't happen in steady state — Recover runs at boot —
 		// but cheap to check and prevents data loss from a misfire.)
+		//
+		// CROSS-DAEMONSET SAFETY: when two fcagent DaemonSets share a
+		// node (everstack-dev + everstack-prod) they also share this
+		// hostPath workdir, so a peer's live VM appears here as an
+		// "untracked" dir. This aliveness check is what stops us from
+		// RemoveAll-ing a peer's running VM out from under it — but only
+		// because hostPID=true lets Signal(0) see the peer's PID across
+		// pods. If fcagent ever drops hostPID, this guard goes blind and
+		// cross-DS workdir reaping re-opens; scope by cgroup ownership
+		// (see cgroupOwnerID in orphan_reaper) or split the hostPaths.
 		if isAliveByStateFile(vmDir) {
 			res.Live++
 			continue
