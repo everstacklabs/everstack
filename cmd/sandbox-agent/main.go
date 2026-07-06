@@ -204,6 +204,8 @@ func handleRequest(req rpcRequest) rpcResponse {
 		return handleSessionKill(req.Params)
 	case toolbox.MethodConfigureMounts:
 		return handleConfigureMounts(req.Params)
+	case toolbox.MethodSetAgentToken:
+		return handleSetAgentToken(req.Params)
 	default:
 		return rpcResponse{Error: fmt.Sprintf("unknown method: %s", req.Method)}
 	}
@@ -223,6 +225,21 @@ func handleConfigureMounts(params json.RawMessage) rpcResponse {
 			fmt.Fprintf(os.Stderr, "sandbox-agent: mount %s@%s: %v\n", m.Type, m.MountPath, err)
 		}
 	}
+	return rpcResponse{Result: "ok"}
+}
+
+// handleSetAgentToken stores the per-VM :8080 bearer token pushed by the host
+// over vsock. vsock is host<->guest only (per-VM CID + host-side UDS, no
+// inter-VM routing), so this delivery channel can't be observed by a peer guest.
+func handleSetAgentToken(params json.RawMessage) rpcResponse {
+	var cmd toolbox.SetAgentTokenRequest
+	if err := json.Unmarshal(params, &cmd); err != nil {
+		return rpcResponse{Error: "invalid set_agent_token params: " + err.Error()}
+	}
+	if cmd.Token == "" {
+		return rpcResponse{Error: "set_agent_token: empty token"}
+	}
+	setAgentToken(cmd.Token)
 	return rpcResponse{Result: "ok"}
 }
 

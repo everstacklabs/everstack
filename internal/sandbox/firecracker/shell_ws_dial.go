@@ -94,7 +94,7 @@ var envValue = func(key string) string {
 //
 // We surface ErrSessionGone for the "session_gone" error string so
 // callers don't have to string-match — same convention vsock uses.
-func OpenShellViaWS(ctx context.Context, guestIP string, params ShellOpenParams) (net.Conn, ShellOpenResult, error) {
+func OpenShellViaWS(ctx context.Context, guestIP, token string, params ShellOpenParams) (net.Conn, ShellOpenResult, error) {
 	if guestIP == "" {
 		return nil, ShellOpenResult{}, errors.New("OpenShellViaWS: empty guestIP")
 	}
@@ -107,11 +107,16 @@ func OpenShellViaWS(ctx context.Context, guestIP string, params ShellOpenParams)
 	dialCtx, dialCancel := context.WithTimeout(ctx, 30*time.Second)
 	defer dialCancel()
 
-	c, _, err := websocket.Dial(dialCtx, url, &websocket.DialOptions{
-		// No custom HTTP client — defaults are fine for the in-cluster
-		// path. If we ever need mTLS or auth headers, set them here.
+	dialOpts := &websocket.DialOptions{
 		HTTPClient: &http.Client{Timeout: 30 * time.Second},
-	})
+	}
+	// Per-VM bearer token on the WS handshake — same auth the guest requires on
+	// every :8080 endpoint except /health. Without it a co-resident guest could
+	// open a shell into this VM.
+	if token != "" {
+		dialOpts.HTTPHeader = http.Header{"Authorization": {"Bearer " + token}}
+	}
+	c, _, err := websocket.Dial(dialCtx, url, dialOpts)
 	if err != nil {
 		return nil, ShellOpenResult{}, fmt.Errorf("%w: ws dial %s: %v", ErrShellWSUnavailable, url, err)
 	}

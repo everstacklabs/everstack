@@ -744,7 +744,7 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 	transport := selectShellTransport(vm)
 	switch transport {
 	case shellTransportWS:
-		conn, result, err = OpenShellViaWS(ctx, vm.Network.GuestIP, shellParams)
+		conn, result, err = OpenShellViaWS(ctx, vm.Network.GuestIP, vm.AgentToken, shellParams)
 		if errors.Is(err, ErrShellWSUnavailable) {
 			logger.WithFields("sandbox_id", id, "error", err.Error()).
 				Debug("firecracker: shell WS unavailable, falling back to vsock")

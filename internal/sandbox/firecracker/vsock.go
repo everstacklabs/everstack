@@ -145,6 +145,14 @@ func (c *VsockClient) WriteFile(ctx context.Context, path string, content []byte
 	return err
 }
 
+// SetAgentToken pushes the per-VM :8080 bearer token to the guest agent over
+// vsock (host-only channel). The guest then requires this token on every
+// authenticated HTTP endpoint. Called at boot and re-pushed on recovery.
+func (c *VsockClient) SetAgentToken(ctx context.Context, token string) error {
+	_, err := c.call(ctx, toolbox.MethodSetAgentToken, toolbox.SetAgentTokenRequest{Token: token})
+	return err
+}
+
 // ConfigureMountsCommand asks the guest agent to FUSE-mount the given storage
 // mounts. Firecracker delivers no environment to the guest, so mounts (and
 // their per-mount scoped credentials) are pushed over vsock after boot rather

@@ -3,6 +3,8 @@ package firecracker
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -32,6 +34,14 @@ type MicroVM struct {
 	MemoryMB   int64
 	Vsock      *VsockClient
 	Network    *NetworkConfig
+
+	// AgentToken is the per-VM bearer token required on every authenticated
+	// :8080 endpoint. Generated at create, pushed to the guest over vsock
+	// (host-only), and held in memory ONLY — never persisted to state.json, so
+	// a live RCE-grade secret is never written to disk. On fcagent restart the
+	// recovery path regenerates and re-pushes it (recovery.go). Empty for
+	// NetworkDeny / no-guest-IP VMs, which never use :8080.
+	AgentToken string
 
 	// Health monitors the in-guest agent's HTTP /health endpoint at
 	// 20s × 100ms ticks. Started once the readiness probe passes in
@@ -332,10 +342,23 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	// of self-test failures. We log loudly and let the VM through; the
 	// caller will fail fast on the first real Exec when they try to
 	// use it, giving the operator a clearer signal.
+	// Per-VM :8080 auth token. Generated once here and pushed to the guest
+	// over vsock inside configureGuestNetwork (host-only channel), before the
+	// host ever issues an authenticated HTTP request. NetworkDeny VMs skip the
+	// whole block below and never use :8080, so they keep an empty token.
+	agentToken, tokErr := generateAgentToken()
+	if tokErr != nil {
+		killAndReap()
+		if netCfg != nil {
+			CleanupNetwork(netCfg)
+		}
+		return nil, tokErr
+	}
+
 	if netCfg != nil {
 		var lastErr error
 		for attempt := 1; attempt <= 2; attempt++ {
-			lastErr = configureGuestNetwork(ctx, id, vsockClient, netCfg)
+			lastErr = configureGuestNetwork(ctx, id, vsockClient, netCfg, agentToken)
 			if lastErr == nil {
 				break
 			}
@@ -380,6 +403,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 		MemoryMB:   memoryMB,
 		Vsock:      vsockClient,
 		Network:    netCfg,
+		AgentToken: agentToken,
 		workDir:    vmWorkDir,
 	}
 	// Bring the state machine up to the post-readiness state. The
@@ -550,6 +574,18 @@ func validateKVMAccess() error {
 // In production, use a proper allocator with persistence.
 var cidCounter uint32 = 3 // Start at 3 (0, 1, 2 are reserved)
 
+// generateAgentToken returns a random per-VM bearer token for the guest's :8080
+// control plane (32 bytes of crypto/rand, hex-encoded → 64 chars). Distinct per
+// VM: see the SECURITY INVARIANT in cmd/sandbox-agent/auth.go — never share one
+// token across VMs.
+func generateAgentToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate agent token: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
 func allocateCID() uint32 {
 	cidCounter++
 	return cidCounter
@@ -578,7 +614,7 @@ func allocateCID() uint32 {
 // can't reach a thing, their app surfaces the error directly. Gating
 // every provision on a public-internet check turned the platform into
 // "the internet is up" rather than "the agent is up."
-func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *VsockClient, netCfg *NetworkConfig) error {
+func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *VsockClient, netCfg *NetworkConfig, agentToken string) error {
 	// /etc/resolv.conf — vsock-only because eth0 isn't routable yet.
 	var resolv strings.Builder
 	for _, ns := range netCfg.GuestResolvers() {
@@ -586,6 +622,17 @@ func configureGuestNetwork(ctx context.Context, sandboxID string, vsockClient *V
 	}
 	if err := vsockClient.WriteFile(ctx, "/etc/resolv.conf", []byte(resolv.String())); err != nil {
 		return fmt.Errorf("write /etc/resolv.conf: %w", err)
+	}
+
+	// Push the per-VM :8080 bearer token over vsock (host-only) BEFORE the guest
+	// serves any authenticated HTTP. Until this lands the guest middleware
+	// default-denies every non-/health request, so a co-resident guest can't
+	// call /toolbox/exec during the boot window. Idempotent across the retry
+	// loop in CreateVM (a repeat push just overwrites the same value).
+	if agentToken != "" {
+		if err := vsockClient.SetAgentToken(ctx, agentToken); err != nil {
+			return fmt.Errorf("push agent token: %w", err)
+		}
 	}
 
 	// Pin the guest's eth0 MTU to the same value we put on the TAP so the

@@ -58,8 +58,11 @@ func startHTTPServer(ctx context.Context) *http.Server {
 	mux.HandleFunc("/toolbox/sessions/kill", handleHTTPToolboxRPC(toolbox.MethodSessionKill))
 	mux.HandleFunc("/toolbox/mounts/configure", handleHTTPToolboxRPC(toolbox.MethodConfigureMounts))
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", httpListenPort),
-		Handler:           mux,
+		Addr: fmt.Sprintf(":%d", httpListenPort),
+		// authMiddleware enforces the per-VM bearer token on every endpoint
+		// except /health. Without it, any co-resident guest that can reach this
+		// IP could call /toolbox/exec unauthenticated. See auth.go.
+		Handler:           authMiddleware(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		// The toolbox exec endpoint can legitimately run for minutes. It enforces
 		// its own per-command timeout, so the server write side must not impose a

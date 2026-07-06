@@ -16,7 +16,17 @@ const (
 	MethodSessionKill     = "session_kill"
 	MethodShellOpen       = "shell_open"
 	MethodConfigureMounts = "configure_mounts"
+	// MethodSetAgentToken pushes the per-VM :8080 bearer token from the host
+	// to the guest over the (host-only) vsock channel. The guest stores it and
+	// requires it on every authenticated HTTP endpoint.
+	MethodSetAgentToken = "set_agent_token"
 )
+
+// SetAgentTokenRequest carries the per-VM auth token pushed host -> guest over
+// vsock. The token is a random 32-byte hex string, distinct per VM.
+type SetAgentTokenRequest struct {
+	Token string `json:"token"`
+}
 
 type ExecRequest struct {
 	ID        string            `json:"id"`

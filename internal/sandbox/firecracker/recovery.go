@@ -313,6 +313,26 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 		b.vms[id] = vm
 		b.mu.Unlock()
 
+		// Re-establish the per-VM :8080 auth token. This fcagent process
+		// restarted and lost the in-memory token, but the guest agent kept
+		// running (a fcagent restart doesn't restart the guest) and still holds
+		// its original boot token. Generate a fresh token and push it over
+		// vsock (host-only) so host and guest agree again — set_agent_token
+		// overwrites the guest's value. Without this, every authenticated :8080
+		// call below (and after) would 401 and silently fall back to vsock.
+		if vm.Network != nil && vm.Network.GuestIP != "" && vm.Vsock != nil {
+			if token, terr := generateAgentToken(); terr == nil {
+				tokCtx, tokCancel := context.WithTimeout(ctx, 3*time.Second)
+				if perr := vm.Vsock.SetAgentToken(tokCtx, token); perr == nil {
+					vm.AgentToken = token
+				} else {
+					logger.WithFields("sandbox_id", id, "error", perr.Error()).
+						Warn("firecracker_recover: failed to re-push agent token; :8080 will fall back to vsock until next reprovision")
+				}
+				tokCancel()
+			}
+		}
+
 		// Probe the guest for its live tmux sessions and record the
 		// count. The sessions themselves survived the agent restart
 		// (they live inside the VM, not in this process); this just
