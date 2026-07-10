@@ -113,6 +113,22 @@ func TestMetricSelectExpr(t *testing.T) {
 	}
 }
 
+func TestIsEventDrivenMetric(t *testing.T) {
+	eventDriven := []string{"eval.regression", "eval.anything"}
+	for _, m := range eventDriven {
+		if !isEventDrivenMetric(m) {
+			t.Errorf("expected %q to be event-driven", m)
+		}
+	}
+
+	polled := []string{"error_rate", "score.avg.task_completion.efficiency", "p95_latency_ms", "evaluation"}
+	for _, m := range polled {
+		if isEventDrivenMetric(m) {
+			t.Errorf("expected %q to be polled, not event-driven", m)
+		}
+	}
+}
+
 func TestIsBreached(t *testing.T) {
 	tests := []struct {
 		op        string

@@ -249,6 +249,7 @@ func (h *GetSessionHandler) Handle(ctx context.Context, q query.Query) (interfac
 		&s.Models,
 		&s.Tags,
 		&s.Environment,
+		&s.Kinds,
 	); err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to scan session row")
 		return nil, fmt.Errorf("failed to scan session: %w", err)
