@@ -20,6 +20,7 @@ import (
 type AgentServer struct {
 	fcpb.UnimplementedFirecrackerAgentServer
 	backend  *firecracker.FirecrackerBackend
+	funcEnvs *FunctionEnvManager
 	nodeName string
 }
 
@@ -44,6 +45,13 @@ func NewAgentServer(backend *firecracker.FirecrackerBackend, nodeName string) *A
 // flag is true, so the field write is observed.
 func (s *AgentServer) SetBackend(b *firecracker.FirecrackerBackend) {
 	s.backend = b
+}
+
+// SetFunctionEnvManager installs the isolated-function runtime after the
+// backend is ready. Until set, InvokeFunction returns Unavailable — the
+// readiness gate keeps callers away before this point anyway.
+func (s *AgentServer) SetFunctionEnvManager(m *FunctionEnvManager) {
+	s.funcEnvs = m
 }
 
 func (s *AgentServer) CreateSandbox(ctx context.Context, req *fcpb.CreateSandboxRequest) (*fcpb.SandboxInstance, error) {
@@ -430,8 +438,8 @@ const (
 	snapshotChunkBytes        = 1 << 20 // 1 MiB
 	snapshotInVMArchivePath   = "/tmp/everstack_snapshot.tar.gz"
 	restoreInVMArchivePath    = "/tmp/everstack_restore.tar.gz"
-	snapshotDefaultSourcePath = "/trooper"
-	snapshotDefaultDestPath   = "/trooper"
+	snapshotDefaultSourcePath = "/workspace"
+	snapshotDefaultDestPath   = "/workspace"
 	snapshotTarTimeout        = 90 * time.Second
 )
 

@@ -46,6 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     dnsutils \
     netcat-openbsd \
     jq \
+    unzip \
     git \
     haveged \
     sudo \
@@ -73,6 +74,25 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
   && corepack enable \
   && corepack prepare pnpm@latest yarn@stable --activate \
   && node --version && npm --version && pnpm --version
+
+# Deno: the third supported isolated-function runtime. Deno ships a single
+# self-contained static binary (no runtime deps), so we just drop the
+# pinned release on PATH system-wide — `deno run` then works for every
+# user and for the function wrapper. TARGETARCH is re-declared here because
+# ARGs don't cross stage boundaries; it maps to Deno's release arch names.
+ARG TARGETARCH
+ARG DENO_VERSION=v2.1.4
+RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) DENO_ARCH=x86_64-unknown-linux-gnu ;; \
+      arm64) DENO_ARCH=aarch64-unknown-linux-gnu ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/denoland/deno/releases/download/${DENO_VERSION}/deno-${DENO_ARCH}.zip" -o /tmp/deno.zip; \
+    unzip -o /tmp/deno.zip -d /usr/local/bin; \
+    rm -f /tmp/deno.zip; \
+    chmod +x /usr/local/bin/deno; \
+    deno --version
 
 # Guest agent binary
 COPY --from=builder /sandbox-agent /usr/local/bin/sandbox-agent
@@ -126,9 +146,9 @@ RUN useradd -m -s /bin/bash sandbox \
   && usermod -aG sudo,docker sandbox \
   && echo "sandbox ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-sandbox \
   && chmod 0440 /etc/sudoers.d/90-sandbox \
-  && mkdir -p /trooper \
-  && chown sandbox:sandbox /trooper \
-  && chmod 775 /trooper
+  && mkdir -p /workspace \
+  && chown sandbox:sandbox /workspace \
+  && chmod 775 /workspace
 
 # Per-user npm global prefix so `npm install -g <pkg>` works WITHOUT sudo.
 # NodeSource installs node into /usr, whose global module dir

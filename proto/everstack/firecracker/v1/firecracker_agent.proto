@@ -89,6 +89,14 @@ service FirecrackerAgent {
 
   // UnexposePort removes a previously exposed microVM port mapping.
   rpc UnexposePort(UnexposePortRequest) returns (Empty);
+
+  // InvokeFunction runs an isolated function inside a persistent, per-
+  // function execution environment (a reused microVM). The agent keeps
+  // the environment warm across invocations keyed by env_key, health-
+  // checks it before each dispatch, and transparently recreates it if
+  // the guest has died. This is the FaaS execution path — distinct from
+  // the sandbox lifecycle RPCs above, which manage user-facing sandboxes.
+  rpc InvokeFunction(InvokeFunctionRequest) returns (InvokeFunctionResult);
 }
 
 message Empty {}
@@ -241,6 +249,63 @@ message UnexposePortRequest {
   int32 port = 2;
 }
 
+// --- Isolated function execution ---
+//
+// InvokeFunction targets a *persistent execution environment*, not a
+// one-shot VM. The agent reuses a warm microVM across invocations,
+// keyed by env_key, and recreates it transparently if the guest dies.
+// This contract is intentionally decoupled from the retention policy:
+// phase 1 tears the env down on a short idle TTL; later phases keep it
+// warm and add snapshot restore — all behind this same wire shape.
+
+message InvokeFunctionRequest {
+  // Stable identity of the deployed function (UUID). Combined with
+  // env_key to route to (or create) the persistent execution env.
+  string function_id = 1;
+  string tenant_id = 2;
+  // Per-invocation correlation id (maps to the execution request id).
+  string request_id = 3;
+
+  // env_key fully determines the environment: the agent reuses an
+  // existing env iff its key matches, else creates a fresh one. The
+  // gateway computes it as a hash over (runtime, code, packages,
+  // resource limits) so any change to the function or its sizing spins
+  // a new env and lets the old one idle out. Immutable per code revision.
+  string env_key = 4;
+
+  string runtime = 5;               // "nodejs20" | "python3" | "deno"
+  string code = 6;
+  repeated string packages = 7;
+  // JSON-encoded argument object passed to the handler.
+  string args_json = 8;
+
+  // Per-invocation execution timeout — applies to the handler process,
+  // NOT the environment lifetime.
+  int32 timeout_ms = 9;
+
+  // Environment sizing. Applied once when the env's VM is created and
+  // baked into env_key so differing sizes never share a VM.
+  int64 memory_mb = 10;
+  double vcpus = 11;
+
+  string network_mode = 12;         // "deny" | "whitelist" | "allow"
+  repeated string allowed_hosts = 13;
+}
+
+message InvokeFunctionResult {
+  bool success = 1;
+  // JSON-encoded return value from the handler.
+  string result_json = 2;
+  string stdout = 3;
+  string stderr = 4;
+  string error = 5;
+  string error_type = 6;            // "timeout"|"oom"|"syntax"|"runtime"|"network"|""
+  int64 duration_ms = 7;
+  // cold_start is true when this invocation created the environment
+  // rather than reusing a warm one — for cold-start metrics.
+  bool cold_start = 8;
+}
+
 // --- Logs ---
 
 message LogsRequest {
@@ -373,7 +438,7 @@ message KillSessionRequest {
 
 message SnapshotRequest {
   string sandbox_id = 1;
-  // Absolute directory inside the VM to archive (e.g. "/trooper").
+  // Absolute directory inside the VM to archive (e.g. "/workspace").
   string source_path = 2;
   // Optional cap, in bytes. The server enforces this against the
   // running tar size and aborts the stream if exceeded so a runaway
@@ -390,7 +455,7 @@ message RestoreChunk {
   // frames may leave them empty; the server reads them only from the
   // first frame and pipes data straight into the in-VM tar process.
   string sandbox_id = 1;
-  // Absolute directory inside the VM to extract into (e.g. "/trooper").
+  // Absolute directory inside the VM to extract into (e.g. "/workspace").
   string dest_path = 2;
   bytes data = 3;
 }

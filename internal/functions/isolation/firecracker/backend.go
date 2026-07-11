@@ -1,13 +1,17 @@
 // Package firecracker provides a Firecracker-based isolated function backend.
+//
+// This is the in-gateway (local) backend: it boots a microVM in the same
+// process, so it requires KVM + the firecracker binary on the host. On
+// the VPS/managed topology the gateway pod has neither — use the
+// firecracker-agent backend (internal/functions/isolation/fcagent),
+// which dials the remote KVM-enabled agents instead. Both share the same
+// runtime dispatch via internal/functions/isolation/fnexec.
 package firecracker
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
-	"path"
 	"runtime"
 	"strings"
 	"sync"
@@ -15,6 +19,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
+	"github.com/everstacklabs/everstack/internal/functions/isolation/fnexec"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
@@ -141,7 +146,7 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 		NetworkMode:    toSandboxNetworkMode(req.NetworkMode),
 		AllowedHosts:   req.AllowedHosts,
 		DNSServers:     b.config.DNSServers,
-		WorkDir:        "/trooper",
+		WorkDir:        "/workspace",
 	}
 
 	vm, err := sandboxfirecracker.CreateVM(b.config.Firecracker, vmID, vmCfg)
@@ -164,7 +169,11 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 		}
 	}()
 
-	result := b.executeInVM(ctx, vm, req)
+	dispatchStart := time.Now()
+	result := fnexec.Dispatch(ctx, microVMExecer{vm: vm}, b.config.GuestWorkDir, b.config.CleanupOnExit, req)
+	if result != nil {
+		result.DurationMS = time.Since(dispatchStart).Milliseconds()
+	}
 	b.totalDurationMs.Add(result.DurationMS)
 	if !result.Success {
 		b.totalErrors.Add(1)
@@ -177,12 +186,7 @@ func (b *Backend) Execute(ctx context.Context, req isolation.ExecutionRequest) (
 
 // SupportsRuntime checks if a runtime is supported.
 func (b *Backend) SupportsRuntime(runtime isolation.Runtime) bool {
-	switch runtime {
-	case isolation.RuntimeNodeJS20, isolation.RuntimeDeno, isolation.RuntimePython3:
-		return true
-	default:
-		return false
-	}
+	return fnexec.SupportsRuntime(runtime)
 }
 
 // Stats returns backend statistics.
@@ -202,294 +206,39 @@ func (b *Backend) Stats() isolation.BackendStats {
 	}
 }
 
-func (b *Backend) executeInVM(ctx context.Context, vm *sandboxfirecracker.MicroVM, req isolation.ExecutionRequest) *isolation.ExecutionResult {
-	start := time.Now()
-	workDir := path.Join(b.config.GuestWorkDir, safeID(req.RequestID))
-	if workDir == b.config.GuestWorkDir {
-		workDir = path.Join(b.config.GuestWorkDir, safeID(uuid.NewString()))
-	}
+// microVMExecer adapts a Firecracker MicroVM's toolbox to fnexec.Execer.
+type microVMExecer struct {
+	vm *sandboxfirecracker.MicroVM
+}
 
-	if _, err := vm.ToolboxExec(ctx, sandboxfirecracker.ExecCommand{
-		ID:        "mkdir",
-		Command:   []string{"mkdir", "-p", workDir},
-		TimeoutMS: 5000,
-	}); err != nil {
-		return &isolation.ExecutionResult{
-			Success:    false,
-			Error:      fmt.Sprintf("failed to prepare workdir: %v", err),
-			ErrorType:  isolation.ErrorTypeRuntime,
-			DurationMS: time.Since(start).Milliseconds(),
-		}
-	}
-
-	if b.config.CleanupOnExit {
-		defer func() {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_, _ = vm.ToolboxExec(cleanupCtx, sandboxfirecracker.ExecCommand{
-				ID:        "cleanup",
-				Command:   []string{"rm", "-rf", workDir},
-				TimeoutMS: 5000,
-			})
-		}()
-	}
-
-	runtimeCfg, err := runtimeExecutionConfig(req.Runtime, workDir)
-	if err != nil {
-		return &isolation.ExecutionResult{
-			Success:    false,
-			Error:      err.Error(),
-			ErrorType:  isolation.ErrorTypeRuntime,
-			DurationMS: time.Since(start).Milliseconds(),
-		}
-	}
-
-	codePath := path.Join(workDir, runtimeCfg.CodeFilename)
-	if err := vm.ToolboxWriteFile(ctx, codePath, []byte(req.Code)); err != nil {
-		return &isolation.ExecutionResult{
-			Success:    false,
-			Error:      fmt.Sprintf("failed to write code file: %v", err),
-			ErrorType:  isolation.ErrorTypeRuntime,
-			DurationMS: time.Since(start).Milliseconds(),
-		}
-	}
-
-	if len(req.Packages) > 0 {
-		if err := b.installPackages(ctx, vm, req, runtimeCfg, workDir); err != nil {
-			return &isolation.ExecutionResult{
-				Success:    false,
-				Error:      err.Error(),
-				ErrorType:  isolation.ErrorTypeRuntime,
-				DurationMS: time.Since(start).Milliseconds(),
-			}
-		}
-	}
-
-	wrapperPath := path.Join(workDir, runtimeCfg.WrapperFilename)
-	wrapper := runtimeCfg.WrapperSource
-	if err := vm.ToolboxWriteFile(ctx, wrapperPath, []byte(wrapper)); err != nil {
-		return &isolation.ExecutionResult{
-			Success:    false,
-			Error:      fmt.Sprintf("failed to write runtime wrapper: %v", err),
-			ErrorType:  isolation.ErrorTypeRuntime,
-			DurationMS: time.Since(start).Milliseconds(),
-		}
-	}
-
-	argsJSON, _ := json.Marshal(req.Arguments)
-	cmd, env := runtimeCfg.BuildCommand(codePath, wrapperPath, string(argsJSON), req)
-	execResult, err := vm.ToolboxExec(ctx, sandboxfirecracker.ExecCommand{
-		ID:        "run",
-		Command:   cmd,
-		WorkDir:   workDir,
-		Env:       env,
-		TimeoutMS: req.TimeoutMS,
+func (e microVMExecer) Exec(ctx context.Context, cmd fnexec.ExecCall) (*fnexec.ExecOutcome, error) {
+	res, err := e.vm.ToolboxExec(ctx, sandboxfirecracker.ExecCommand{
+		Command:   cmd.Command,
+		WorkDir:   cmd.WorkDir,
+		Env:       cmd.Env,
+		TimeoutMS: cmd.TimeoutMS,
 	})
 	if err != nil {
-		return &isolation.ExecutionResult{
-			Success:    false,
-			Error:      fmt.Sprintf("runtime execution failed: %v", err),
-			ErrorType:  isolation.ErrorTypeRuntime,
-			DurationMS: time.Since(start).Milliseconds(),
-		}
+		return nil, err
 	}
-
-	result := parseExecutionResult(execResult.Stdout, execResult.Stderr, execResult.ExitCode, execResult.TimedOut)
-	result.DurationMS = time.Since(start).Milliseconds()
-	return result
+	return &fnexec.ExecOutcome{
+		Stdout:   res.Stdout,
+		Stderr:   res.Stderr,
+		ExitCode: res.ExitCode,
+		TimedOut: res.TimedOut,
+	}, nil
 }
 
-func (b *Backend) installPackages(ctx context.Context, vm *sandboxfirecracker.MicroVM, req isolation.ExecutionRequest, runtimeCfg runtimeConfig, workDir string) error {
-	switch req.Runtime {
-	case isolation.RuntimeNodeJS20:
-		pkgJSON := `{"name":"function","type":"module"}`
-		if err := vm.ToolboxWriteFile(ctx, path.Join(workDir, "package.json"), []byte(pkgJSON)); err != nil {
-			return fmt.Errorf("failed to write package.json: %w", err)
-		}
-		cmd := append([]string{"npm", "install", "--prefix", workDir}, req.Packages...)
-		res, err := vm.ToolboxExec(ctx, sandboxfirecracker.ExecCommand{
-			ID:        "npm-install",
-			Command:   cmd,
-			WorkDir:   workDir,
-			TimeoutMS: installTimeoutMs(req.TimeoutMS),
-		})
-		if err != nil {
-			return fmt.Errorf("npm install failed: %w", err)
-		}
-		if res.ExitCode != 0 {
-			return fmt.Errorf("npm install failed: %s", strings.TrimSpace(nonEmpty(res.Stderr, res.Stdout)))
-		}
-	case isolation.RuntimePython3:
-		cmd := []string{"python3", "-m", "pip", "install", "--target", workDir}
-		cmd = append(cmd, req.Packages...)
-		res, err := vm.ToolboxExec(ctx, sandboxfirecracker.ExecCommand{
-			ID:        "pip-install",
-			Command:   cmd,
-			WorkDir:   workDir,
-			TimeoutMS: installTimeoutMs(req.TimeoutMS),
-		})
-		if err != nil {
-			return fmt.Errorf("pip install failed: %w", err)
-		}
-		if res.ExitCode != 0 {
-			return fmt.Errorf("pip install failed: %s", strings.TrimSpace(nonEmpty(res.Stderr, res.Stdout)))
-		}
-	case isolation.RuntimeDeno:
-		// Deno uses URL/module imports directly, no package install step.
-	default:
-		return fmt.Errorf("unsupported runtime %q for package install", runtimeCfg.Runtime)
-	}
-	return nil
-}
-
-type runtimeConfig struct {
-	Runtime         isolation.Runtime
-	CodeFilename    string
-	WrapperFilename string
-	WrapperSource   string
-	BuildCommand    func(codePath, wrapperPath, argsJSON string, req isolation.ExecutionRequest) ([]string, map[string]string)
-}
-
-func runtimeExecutionConfig(rt isolation.Runtime, workDir string) (runtimeConfig, error) {
-	switch rt {
-	case isolation.RuntimeNodeJS20:
-		return runtimeConfig{
-			Runtime:         rt,
-			CodeFilename:    "function.mjs",
-			WrapperFilename: "wrapper.mjs",
-			WrapperSource:   nodeWrapperSource,
-			BuildCommand: func(codePath, wrapperPath, argsJSON string, _ isolation.ExecutionRequest) ([]string, map[string]string) {
-				return []string{"node", wrapperPath, codePath, argsJSON}, map[string]string{
-					"NODE_PATH": path.Join(workDir, "node_modules"),
-				}
-			},
-		}, nil
-	case isolation.RuntimeDeno:
-		return runtimeConfig{
-			Runtime:         rt,
-			CodeFilename:    "function.ts",
-			WrapperFilename: "wrapper.ts",
-			WrapperSource:   denoWrapperSource,
-			BuildCommand: func(codePath, wrapperPath, argsJSON string, req isolation.ExecutionRequest) ([]string, map[string]string) {
-				cmd := []string{"deno", "run", "--allow-read=/tmp", "--allow-write=/tmp", "--allow-env"}
-				switch req.NetworkMode {
-				case isolation.NetworkAllow:
-					cmd = append(cmd, "--allow-net")
-				case isolation.NetworkWhitelist:
-					if len(req.AllowedHosts) > 0 {
-						cmd = append(cmd, "--allow-net="+strings.Join(req.AllowedHosts, ","))
-					}
-				}
-				cmd = append(cmd, wrapperPath, codePath, argsJSON)
-				return cmd, nil
-			},
-		}, nil
-	case isolation.RuntimePython3:
-		return runtimeConfig{
-			Runtime:         rt,
-			CodeFilename:    "function.py",
-			WrapperFilename: "wrapper.py",
-			WrapperSource:   pythonWrapperSource,
-			BuildCommand: func(codePath, wrapperPath, argsJSON string, _ isolation.ExecutionRequest) ([]string, map[string]string) {
-				return []string{"python3", wrapperPath, codePath, argsJSON}, map[string]string{
-					"PYTHONPATH": workDir,
-				}
-			},
-		}, nil
-	default:
-		return runtimeConfig{}, fmt.Errorf("unsupported runtime: %s", rt)
-	}
-}
-
-func parseExecutionResult(stdout, stderr string, exitCode int, timedOut bool) *isolation.ExecutionResult {
-	result := &isolation.ExecutionResult{
-		Success: exitCode == 0 && !timedOut,
-		Stdout:  truncateOutput(stdout),
-		Stderr:  truncateOutput(stderr),
-	}
-
-	if timedOut {
-		result.Success = false
-		result.ErrorType = isolation.ErrorTypeTimeout
-		result.Error = "execution timeout exceeded"
-		return result
-	}
-
-	if exitCode != 0 {
-		result.Success = false
-		result.ErrorType = isolation.ErrorTypeRuntime
-		result.Error = strings.TrimSpace(nonEmpty(stderr, fmt.Sprintf("process exited with code %d", exitCode)))
-		if exitCode == 137 {
-			result.ErrorType = isolation.ErrorTypeOOM
-			result.Error = "out of memory"
-		} else if strings.Contains(stderr, "SyntaxError") {
-			result.ErrorType = isolation.ErrorTypeSyntax
-		}
-		return result
-	}
-
-	lines := bytes.Split([]byte(stdout), []byte("\n"))
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := bytes.TrimSpace(lines[i])
-		if len(line) == 0 {
-			continue
-		}
-
-		var wrapped struct {
-			Result interface{} `json:"__result__"`
-		}
-		if err := json.Unmarshal(line, &wrapped); err == nil {
-			result.Result = wrapped.Result
-			return result
-		}
-
-		var direct struct {
-			Success bool        `json:"success"`
-			Result  interface{} `json:"result"`
-			Error   string      `json:"error"`
-		}
-		if err := json.Unmarshal(line, &direct); err == nil {
-			result.Success = direct.Success
-			result.Result = direct.Result
-			if !direct.Success && direct.Error != "" {
-				result.Error = direct.Error
-				result.ErrorType = isolation.ErrorTypeRuntime
-			}
-			return result
-		}
-	}
-
-	result.Result = stdout
-	return result
+func (e microVMExecer) WriteFile(ctx context.Context, path string, content []byte) error {
+	return e.vm.ToolboxWriteFile(ctx, path, content)
 }
 
 func buildVMID(requestID string) string {
-	if requestID == "" {
-		requestID = uuid.NewString()
-	}
-	requestID = safeID(requestID)
+	requestID = fnexec.SafeID(requestID)
 	if len(requestID) > 20 {
 		requestID = requestID[:20]
 	}
 	return "fn-" + requestID + "-" + uuid.NewString()[:8]
-}
-
-func safeID(s string) string {
-	if s == "" {
-		return uuid.NewString()
-	}
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'):
-			b.WriteRune(r)
-		case r == '-' || r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteRune('_')
-		}
-	}
-	return b.String()
 }
 
 func (b *Backend) rootfsForRuntime(rt isolation.Runtime) string {
@@ -513,19 +262,6 @@ func timeoutSeconds(timeoutMS int) int {
 	return sec
 }
 
-func installTimeoutMs(timeoutMS int) int {
-	if timeoutMS <= 0 {
-		return 60000
-	}
-	if timeoutMS < 30000 {
-		return 30000
-	}
-	if timeoutMS > 120000 {
-		return 120000
-	}
-	return timeoutMS
-}
-
 func toSandboxNetworkMode(m isolation.NetworkMode) sandbox.NetworkMode {
 	switch m {
 	case isolation.NetworkAllow:
@@ -535,21 +271,6 @@ func toSandboxNetworkMode(m isolation.NetworkMode) sandbox.NetworkMode {
 	default:
 		return sandbox.NetworkDeny
 	}
-}
-
-func nonEmpty(primary, fallback string) string {
-	if strings.TrimSpace(primary) != "" {
-		return primary
-	}
-	return fallback
-}
-
-func truncateOutput(s string) string {
-	const maxLen = 1 << 20 // 1MB
-	if len(s) > maxLen {
-		return s[:maxLen] + "\n... (output truncated at 1MB)"
-	}
-	return s
 }
 
 func validateConfig(cfg Config) error {
@@ -579,40 +300,3 @@ func validateConfig(cfg Config) error {
 	}
 	return nil
 }
-
-const nodeWrapperSource = `const codePath = process.argv[2];
-const args = JSON.parse(process.argv[3] || "{}");
-const mod = await import("file://" + codePath);
-const handler = mod.default ?? mod.handler ?? mod.main ?? mod;
-const value = typeof handler === "function" ? await handler(args) : handler;
-console.log(JSON.stringify({ __result__: value }));`
-
-const denoWrapperSource = `const codePath = Deno.args[0];
-const args = JSON.parse(Deno.args[1] || "{}");
-const mod = await import("file://" + codePath);
-const handler = mod.default ?? mod.handler ?? mod.main ?? mod;
-const value = typeof handler === "function" ? await handler(args) : handler;
-console.log(JSON.stringify({ __result__: value }));`
-
-const pythonWrapperSource = `import asyncio
-import importlib.util
-import json
-import sys
-
-code_path = sys.argv[1]
-args = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
-
-spec = importlib.util.spec_from_file_location("function", code_path)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-
-handler = getattr(mod, "handler", None) or getattr(mod, "main", None) or getattr(mod, "default", None)
-if callable(handler):
-    if asyncio.iscoroutinefunction(handler):
-        result = asyncio.run(handler(args))
-    else:
-        result = handler(args)
-else:
-    result = handler
-
-print(json.dumps({"__result__": result}, default=str))`
