@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -76,6 +77,15 @@ type sseWriter struct {
 	buf         []byte
 	format      string
 	wroteHeader bool
+
+	// Per-stream state for the "openai" chunk format: the first frame's
+	// id/model/created are reused on every chunk (OpenAI keeps them stable
+	// across a stream), and roleSent tracks which choice indexes have had
+	// their priming `delta: {"role":"assistant"}` emitted.
+	streamID      string
+	streamModel   string
+	streamCreated int64
+	roleSent      map[int]bool
 }
 
 // Implement http.Flusher to avoid "Flush not supported" errors.
@@ -172,16 +182,55 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 	if !ok {
 		obj = top
 	}
-	// Attempt to extract delta text from our response shape
-	// Expected shape: choices[0].message.content[0].text
-	text := ""
-	if choices, ok := obj["choices"].([]interface{}); ok && len(choices) > 0 {
-		if ch, ok := choices[0].(map[string]interface{}); ok {
+
+	// Error frames (gateway error middleware or grpc-gateway status JSON)
+	// must not be swallowed into an empty delta — surface them as an OpenAI
+	// error payload so clients fail loudly instead of "completing" empty.
+	if errBody := openAIErrorFromFrame(obj); errBody != nil {
+		return errBody
+	}
+
+	// Track stream-stable fields from whichever frame carries them.
+	if id, ok := obj["id"].(string); ok && id != "" {
+		s.streamID = id
+	}
+	if m, ok := obj["model"].(string); ok && m != "" {
+		s.streamModel = m
+	}
+	if s.streamCreated == 0 {
+		switch c := obj["created"].(type) {
+		case float64:
+			s.streamCreated = int64(c)
+		case string:
+			var n int64
+			if _, err := fmt.Sscanf(c, "%d", &n); err == nil {
+				s.streamCreated = n
+			}
+		}
+	}
+	if s.roleSent == nil {
+		s.roleSent = map[int]bool{}
+	}
+
+	outChoices := make([]map[string]interface{}, 0, 1)
+	if choices, ok := obj["choices"].([]interface{}); ok {
+		for i, c := range choices {
+			ch, ok := c.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			idx := i
+			if v, ok := ch["index"].(float64); ok {
+				idx = int(v)
+			}
+			text := ""
 			if msg, ok := ch["message"].(map[string]interface{}); ok {
-				if content, ok := msg["content"].([]interface{}); ok && len(content) > 0 {
-					if part, ok := content[0].(map[string]interface{}); ok {
-						if t, ok := part["text"].(string); ok {
-							text = t
+				if content, ok := msg["content"].([]interface{}); ok {
+					for _, p := range content {
+						if part, ok := p.(map[string]interface{}); ok {
+							if t, ok := part["text"].(string); ok {
+								text += t
+							}
 						}
 					}
 				}
@@ -192,19 +241,77 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 					text = c
 				}
 			}
+
+			delta := map[string]interface{}{}
+			if !s.roleSent[idx] {
+				delta["role"] = "assistant"
+				s.roleSent[idx] = true
+			}
+			if text != "" {
+				delta["content"] = text
+			}
+
+			var finish interface{}
+			if fr, ok := ch["finish_reason"].(string); ok && fr != "" {
+				finish = strings.ToLower(strings.TrimPrefix(fr, "FINISH_REASON_"))
+			}
+
+			outChoices = append(outChoices, map[string]interface{}{
+				"index":         idx,
+				"delta":         delta,
+				"finish_reason": finish,
+			})
 		}
 	}
-	// Build OpenAI-style chunk
+
 	chunk := map[string]interface{}{
-		"id":     obj["id"],
-		"object": "chat.completion.chunk",
-		"choices": []map[string]interface{}{
-			{"delta": map[string]interface{}{"content": text}},
-		},
+		"id":      s.streamID,
+		"object":  "chat.completion.chunk",
+		"created": s.streamCreated,
+		"model":   s.streamModel,
+		"choices": outChoices,
+	}
+	// Usage arrives on the final frame; forward it the way OpenAI does with
+	// stream_options.include_usage (an extra field is harmless otherwise).
+	if u, ok := obj["usage"].(map[string]interface{}); ok && len(u) > 0 {
+		chunk["usage"] = u
 	}
 	b, err := json.Marshal(chunk)
 	if err != nil {
 		return []byte(line)
+	}
+	return b
+}
+
+// openAIErrorFromFrame returns an OpenAI-shaped error body when the frame is
+// an error payload ({"error":{...}} or a bare grpc-gateway {"code","message"}
+// status), or nil when the frame is a normal delta.
+func openAIErrorFromFrame(obj map[string]interface{}) []byte {
+	var message string
+	if e, ok := obj["error"].(map[string]interface{}); ok {
+		if m, ok := e["message"].(string); ok && m != "" {
+			message = m
+		}
+	} else if m, ok := obj["message"].(string); ok && m != "" {
+		if _, hasCode := obj["code"]; hasCode {
+			if _, hasChoices := obj["choices"]; !hasChoices {
+				message = m
+			}
+		}
+	}
+	if message == "" {
+		return nil
+	}
+	b, err := json.Marshal(map[string]interface{}{
+		"error": map[string]interface{}{
+			"message": message,
+			"type":    "api_error",
+			"param":   nil,
+			"code":    nil,
+		},
+	})
+	if err != nil {
+		return nil
 	}
 	return b
 }
