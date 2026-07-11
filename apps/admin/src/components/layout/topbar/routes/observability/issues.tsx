@@ -27,12 +27,12 @@ function IssuesStatusFilter() {
         navigate({ to: '.', search: (prev: Record<string, unknown>) => ({ ...prev, status: value }), replace: true })
       }
     >
-      <SelectTrigger className="h-8 w-[150px] border-brand-main-600 bg-brand-main-800 text-sm text-white">
+      <SelectTrigger className="h-8 w-[150px] border-brand-main-600 bg-brand-main-800 text-sm text-white light:text-brand-main-50">
         <SelectValue placeholder="Status" />
       </SelectTrigger>
       <SelectContent className="border-brand-main-600 bg-brand-main-800">
         {STATUS_OPTIONS.map((o) => (
-          <SelectItem key={o.value} value={o.value} className="text-white focus:bg-brand-main-700">
+          <SelectItem key={o.value} value={o.value} className="text-white light:text-brand-main-50 focus:bg-brand-main-700">
             {o.label}
           </SelectItem>
         ))}
@@ -51,14 +51,14 @@ function IssuesRangeFilter() {
         navigate({ to: '.', search: (prev: Record<string, unknown>) => ({ ...prev, range: value }), replace: true })
       }
     >
-      <SelectTrigger className="h-8 w-[150px] border-brand-main-600 bg-brand-main-800 text-sm text-white">
+      <SelectTrigger className="h-8 w-[150px] border-brand-main-600 bg-brand-main-800 text-sm text-white light:text-brand-main-50">
         <SelectValue />
       </SelectTrigger>
       <SelectContent className="border-brand-main-600 bg-brand-main-800">
         {Object.entries(TIME_RANGE_LABELS)
-          .filter(([key]) => key !== 'custom')
+          .filter(([key]) => key !=='custom')
           .map(([key, label]) => (
-            <SelectItem key={key} value={key} className="text-white focus:bg-brand-main-700">
+            <SelectItem key={key} value={key} className="text-white light:text-brand-main-50 focus:bg-brand-main-700">
               {label}
             </SelectItem>
           ))}

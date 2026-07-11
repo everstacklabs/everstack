@@ -34,7 +34,7 @@ function TraceCompare() {
             <div className="shrink-0 px-4 py-2 border-b border-brand-main-700 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                     <GitCompare className="h-4 w-4 text-brand-secondary-400" />
-                    <span className="text-sm font-medium text-white">Compare traces</span>
+                    <span className="text-sm font-medium text-white light:text-brand-main-50">Compare traces</span>
                 </div>
                 <div className="flex items-center gap-2 text-xs">
                     <input
@@ -42,7 +42,7 @@ function TraceCompare() {
                         placeholder="Trace A id"
                         value={traceAId}
                         onChange={(e) => navigate({ search: (p) => ({ ...p, a: e.target.value || undefined }), replace: true })}
-                        className="w-64 bg-brand-main-700/60 text-zinc-200 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
+                        className="w-64 bg-brand-main-700/60 text-zinc-200 light:text-zinc-800 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
                     />
                     <Button
                         variant="ghost"
@@ -55,23 +55,23 @@ function TraceCompare() {
                             })
                         }
                     >
-                        <ArrowLeftRight className="h-3.5 w-3.5 text-white/60" />
+                        <ArrowLeftRight className="h-3.5 w-3.5 text-white/60 light:text-black/60" />
                     </Button>
                     <input
                         type="text"
                         placeholder="Trace B id"
                         value={traceBId}
                         onChange={(e) => navigate({ search: (p) => ({ ...p, b: e.target.value || undefined }), replace: true })}
-                        className="w-64 bg-brand-main-700/60 text-zinc-200 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
+                        className="w-64 bg-brand-main-700/60 text-zinc-200 light:text-zinc-800 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
                     />
                 </div>
             </div>
 
             {(!traceAId || !traceBId) ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-white/40 gap-2">
+                <div className="flex-1 flex flex-col items-center justify-center text-white/40 light:text-black/40 gap-2">
                     <GitCompare className="size-8 opacity-30" />
                     <div className="text-sm">Enter two trace IDs to compare</div>
-                    <div className="text-xs text-white/30">Output diff · score deltas · latency/cost/token deltas</div>
+                    <div className="text-xs text-white/30 light:text-black/30">Output diff · score deltas · latency/cost/token deltas</div>
                 </div>
             ) : (
                 <ComparePanels traceAId={traceAId} traceBId={traceBId} />
@@ -84,7 +84,7 @@ function ComparePanels({ traceAId, traceBId }: { traceAId: string; traceBId: str
     return (
         <div className="flex-1 min-h-0 grid grid-cols-2 gap-3 p-3 overflow-auto">
             <TracePane label="A" traceId={traceAId} accent="text-brand-secondary-300" />
-            <TracePane label="B" traceId={traceBId} accent="text-amber-300" />
+            <TracePane label="B" traceId={traceBId} accent="text-amber-300 light:text-amber-700" />
             <div className="col-span-2">
                 <DeltasBar traceAId={traceAId} traceBId={traceBId} />
             </div>
@@ -120,7 +120,7 @@ function TracePane({ label, traceId, accent }: { label: string; traceId: string;
     if (isLoading) {
         return (
             <Card className="border-brand-main-500 bg-brand-main-900/40">
-                <CardContent className="p-6 flex items-center justify-center text-white/40 text-xs">
+                <CardContent className="p-6 flex items-center justify-center text-white/40 light:text-black/40 text-xs">
                     <Loader2 className="size-4 animate-spin mr-2" /> Loading trace {label}…
                 </CardContent>
             </Card>
@@ -129,7 +129,7 @@ function TracePane({ label, traceId, accent }: { label: string; traceId: string;
     if (!trace) {
         return (
             <Card className="border-brand-main-500 bg-brand-main-900/40">
-                <CardContent className="p-6 text-white/40 text-xs">Trace {label} not found</CardContent>
+                <CardContent className="p-6 text-white/40 light:text-black/40 text-xs">Trace {label} not found</CardContent>
             </Card>
         )
     }
@@ -144,7 +144,7 @@ function TracePane({ label, traceId, accent }: { label: string; traceId: string;
                 <CardTitle className={cn('text-sm font-mono', accent)}>
                     {label}: {trace.traceId.slice(0, 12)}…
                 </CardTitle>
-                <Badge variant="outline" className="text-[10px] text-white/60 border-brand-main-500">
+                <Badge variant="outline" className="text-[10px] text-white/60 light:text-black/60 border-brand-main-500">
                     {trace.status}
                 </Badge>
             </CardHeader>
@@ -159,13 +159,13 @@ function TracePane({ label, traceId, accent }: { label: string; traceId: string;
                 )}
                 {scores.length > 0 && (
                     <div className="pt-1.5 border-t border-brand-main-700/60">
-                        <div className="text-[10px] text-white/40 mb-1">Scores</div>
+                        <div className="text-[10px] text-white/40 light:text-black/40 mb-1">Scores</div>
                         <div className="flex flex-wrap gap-1">
                             {scores.map((s) => (
                                 <Badge
                                     key={s.id}
                                     variant="outline"
-                                    className="text-[10px] text-white/70 border-brand-main-500"
+                                    className="text-[10px] text-white/70 light:text-black/70 border-brand-main-500"
                                 >
                                     {s.name}: {scoreDisplay(s)}
                                 </Badge>
@@ -181,8 +181,8 @@ function TracePane({ label, traceId, accent }: { label: string; traceId: string;
 function Row({ k, v }: { k: string; v: string }) {
     return (
         <div className="flex items-center justify-between">
-            <span className="text-white/40">{k}</span>
-            <span className="text-white/90 font-mono">{v}</span>
+            <span className="text-white/40 light:text-black/40">{k}</span>
+            <span className="text-white/90 light:text-black/90 font-mono">{v}</span>
         </div>
     )
 }
@@ -207,7 +207,7 @@ function DeltasBar({ traceAId, traceBId }: { traceAId: string; traceBId: string 
     return (
         <Card className="border-brand-main-500 bg-brand-main-900/40">
             <CardHeader className="!pb-1.5">
-                <CardTitle className="text-white text-sm">Deltas (B − A)</CardTitle>
+                <CardTitle className="text-white light:text-brand-main-50 text-sm">Deltas (B − A)</CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-3 gap-3 text-xs">
                 <Delta label="Duration" value={formatDuration(Math.abs(dDur))} sign={dDur} />
@@ -220,10 +220,10 @@ function DeltasBar({ traceAId, traceBId }: { traceAId: string; traceBId: string 
 
 function Delta({ label, value, sign }: { label: string; value: string; sign: number }) {
     const arrow = sign === 0 ? null : sign > 0 ? <ArrowRight className="size-3.5" /> : <ArrowLeft className="size-3.5" />
-    const color = sign === 0 ? 'text-white/50' : sign > 0 ? 'text-amber-400' : 'text-emerald-400'
+    const color = sign === 0 ? 'text-white/50 light:text-black/50' : sign > 0 ? 'text-amber-400 light:text-amber-700' : 'text-emerald-400 light:text-emerald-600'
     return (
         <div className="flex items-center justify-between rounded border border-brand-main-500/60 px-2 py-1 bg-brand-main-700/30">
-            <span className="text-white/50">{label}</span>
+            <span className="text-white/50 light:text-black/50">{label}</span>
             <span className={cn('font-mono flex items-center gap-1', color)}>
                 {arrow}
                 {sign === 0 ? '—' : (sign > 0 ? '+' : '−') + value}
@@ -246,10 +246,10 @@ function OutputDiff({ traceAId, traceBId }: { traceAId: string; traceBId: string
     return (
         <Card className="border-brand-main-500 bg-brand-main-900/40">
             <CardHeader className="!pb-1.5 flex flex-row items-center justify-between">
-                <CardTitle className="text-white text-sm flex items-center gap-2">
+                <CardTitle className="text-white light:text-brand-main-50 text-sm flex items-center gap-2">
                     Output diff
-                    <span className="text-[10px] text-emerald-400 font-mono">+{stats.adds}</span>
-                    <span className="text-[10px] text-rose-400 font-mono">−{stats.deletes}</span>
+                    <span className="text-[10px] text-emerald-400 light:text-emerald-600 font-mono">+{stats.adds}</span>
+                    <span className="text-[10px] text-rose-400 light:text-rose-600 font-mono">−{stats.deletes}</span>
                 </CardTitle>
                 <div className="flex items-center bg-brand-main-700 rounded p-0.5 text-[11px]">
                     {(['unified', 'split'] as const).map((m) => (
@@ -259,7 +259,7 @@ function OutputDiff({ traceAId, traceBId }: { traceAId: string; traceBId: string
                             onClick={() => setSide(m)}
                             className={cn(
                                 'px-2 py-0.5 rounded transition-colors',
-                                side === m ? 'bg-brand-main-500 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                                side === m ? 'bg-brand-main-500 text-white light:text-brand-main-50' : 'text-zinc-400 light:text-zinc-600 hover:text-zinc-200 light:hover:text-zinc-800'
                             )}
                         >
                             {m}
@@ -269,7 +269,7 @@ function OutputDiff({ traceAId, traceBId }: { traceAId: string; traceBId: string
             </CardHeader>
             <CardContent className="!pt-0 text-xs">
                 {!aOutput && !bOutput ? (
-                    <div className="text-white/30 text-xs py-4 text-center">
+                    <div className="text-white/30 light:text-black/30 text-xs py-4 text-center">
                         <ArrowDown className="size-4 mx-auto opacity-30 mb-1" />
                         No outputs to diff on either trace.
                     </div>
@@ -291,10 +291,10 @@ function UnifiedDiff({ ops }: { ops: DiffOp[] }) {
                     key={i}
                     className={
                         op.type === 'insert'
-                            ? 'bg-emerald-500/15 text-emerald-300 rounded px-px'
+                            ? 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600 rounded px-px'
                             : op.type === 'delete'
-                              ? 'bg-rose-500/15 text-rose-300 line-through rounded px-px'
-                              : 'text-zinc-300'
+                              ? 'bg-rose-500/15 text-rose-300 light:text-rose-600 line-through rounded px-px'
+                              : 'text-zinc-300 light:text-zinc-700'
                     }
                 >
                     {op.value}
@@ -312,26 +312,26 @@ function SplitDiff({ aOutput, bOutput, ops }: { aOutput: string; bOutput: string
                     op.type === 'insert' ? null : (
                         <span
                             key={`a${i}`}
-                            className={op.type === 'delete' ? 'bg-rose-500/15 text-rose-300 rounded px-px' : 'text-zinc-300'}
+                            className={op.type === 'delete' ? 'bg-rose-500/15 text-rose-300 light:text-rose-600 rounded px-px' : 'text-zinc-300 light:text-zinc-700'}
                         >
                             {op.value}
                         </span>
                     ),
                 )}
-                {!aOutput && <span className="text-white/30">(empty)</span>}
+                {!aOutput && <span className="text-white/30 light:text-black/30">(empty)</span>}
             </pre>
             <pre className="font-mono text-[11px] whitespace-pre-wrap leading-relaxed bg-brand-main-950/60 rounded p-2 border border-brand-main-700/60 max-h-[480px] overflow-auto">
                 {ops.map((op, i) =>
                     op.type === 'delete' ? null : (
                         <span
                             key={`b${i}`}
-                            className={op.type === 'insert' ? 'bg-emerald-500/15 text-emerald-300 rounded px-px' : 'text-zinc-300'}
+                            className={op.type === 'insert' ? 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600 rounded px-px' : 'text-zinc-300 light:text-zinc-700'}
                         >
                             {op.value}
                         </span>
                     ),
                 )}
-                {!bOutput && <span className="text-white/30">(empty)</span>}
+                {!bOutput && <span className="text-white/30 light:text-black/30">(empty)</span>}
             </pre>
         </div>
     )

@@ -102,9 +102,9 @@ print(response.json())`
                     <Tabs defaultValue="details" className="space-y-4">
                         <div className="flex items-center justify-between gap-3">
                             <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                                <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="details">Details</TabsTrigger>
-                                <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="usage">Usage</TabsTrigger>
-                                <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="invocations">Invocations</TabsTrigger>
+                                <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="details">Details</TabsTrigger>
+                                <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="usage">Usage</TabsTrigger>
+                                <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="invocations">Invocations</TabsTrigger>
                             </TabsList>
                             <div className="flex flex-wrap items-center justify-end gap-2">
                                 {deployment.status === 'active' && (
@@ -138,7 +138,7 @@ print(response.json())`
 
                         <TabsContent value="details" className="mt-0 space-y-4">
                             <div className="rounded-md border border-brand-main-700/30 bg-brand-main-800/20 p-3 space-y-3">
-                                <div className="text-[11px] text-white/45 uppercase tracking-wider">Details</div>
+                                <div className="text-[11px] text-white/45 uppercase tracking-wider light:text-black/45">Details</div>
                                 <div className="grid grid-cols-2 gap-3">
                                     <InfoField label="Version" value={`v${deployment.version}`} />
                                     <InfoField label="Deployed By" value={deployment.deployedBy || '-'} />
@@ -152,14 +152,14 @@ print(response.json())`
 
                                 {deployment.description && (
                                     <div className="space-y-1">
-                                        <div className="text-[11px] text-white/45 uppercase tracking-wider">Description</div>
+                                        <div className="text-[11px] text-white/45 uppercase tracking-wider light:text-black/45">Description</div>
                                         <div className="text-sm text-brand-main-100">{deployment.description}</div>
                                     </div>
                                 )}
 
                                 {deployment.changelog && (
                                     <div className="space-y-1">
-                                        <div className="text-[11px] text-white/45 uppercase tracking-wider">Changelog</div>
+                                        <div className="text-[11px] text-white/45 uppercase tracking-wider light:text-black/45">Changelog</div>
                                         <div className="text-sm text-brand-main-100 whitespace-pre-wrap">{deployment.changelog}</div>
                                     </div>
                                 )}
@@ -170,7 +170,7 @@ print(response.json())`
 
                         <TabsContent value="usage" className="mt-0">
                             <div className="rounded-md border border-brand-main-700/30 bg-brand-main-800/20 p-3 space-y-3">
-                                <div className="text-[11px] text-white/45 uppercase tracking-wider">Endpoints</div>
+                                <div className="text-[11px] text-white/45 uppercase tracking-wider light:text-black/45">Endpoints</div>
                                 <div className="space-y-1.5">
                                     <EndpointRow
                                         label="Invoke (sync)"
@@ -187,12 +187,12 @@ print(response.json())`
                                 </div>
 
                                 <div className="space-y-2">
-                                    <div className="text-[11px] text-white/45 uppercase tracking-wider">Code Examples</div>
+                                    <div className="text-[11px] text-white/45 uppercase tracking-wider light:text-black/45">Code Examples</div>
                                     <Tabs defaultValue="curl" className="space-y-2">
                                         <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
-                                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="curl">cURL</TabsTrigger>
-                                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="javascript">JavaScript</TabsTrigger>
-                                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1" value="python">Python</TabsTrigger>
+                                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="curl">cURL</TabsTrigger>
+                                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="javascript">JavaScript</TabsTrigger>
+                                            <TabsTrigger className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 light:hover:text-brand-main-50" value="python">Python</TabsTrigger>
                                         </TabsList>
                                         <TabsContent value="curl" className="mt-0">
                                             <CodeExampleBlock
@@ -219,7 +219,7 @@ print(response.json())`
 
                         <TabsContent value="invocations" className="mt-0">
                             <div className="rounded-md border border-brand-main-700/30 bg-brand-main-800/20 p-3 space-y-2">
-                                <div className="text-[11px] text-white/45 uppercase tracking-wider">
+                                <div className="text-[11px] text-white/45 uppercase tracking-wider light:text-black/45">
                                     Recent Invocations {invocationData?.total ? `(${invocationData.total})` : ''}
                                 </div>
                                 {(!invocationData?.invocations || invocationData.invocations.length === 0) ? (
@@ -253,7 +253,7 @@ function CopyIconButton({ copied, onCopy, label }: { copied: boolean; onCopy: ()
             type="button"
             onClick={onCopy}
             title={label}
-            className="inline-flex items-center justify-center rounded border border-brand-main-600/40 bg-brand-main-900/60 p-1 text-brand-main-300 hover:text-white hover:border-brand-main-500 transition-colors"
+            className="inline-flex items-center justify-center rounded border border-brand-main-600/40 bg-brand-main-900/60 p-1 text-brand-main-300 hover:text-white hover:border-brand-main-500 transition-colors light:hover:text-brand-main-50"
         >
             {copied ? <Check className="size-3 text-green-400" /> : <Copy className="size-3" />}
         </button>
@@ -317,7 +317,7 @@ function InvocationStatusBadge({ status }: { status: string }) {
 function InfoField({ label, value }: { label: string; value: string }) {
     return (
         <div className="space-y-0.5">
-            <div className="text-[10px] text-white/40 uppercase tracking-wider">{label}</div>
+            <div className="text-[10px] text-white/40 uppercase tracking-wider light:text-black/40">{label}</div>
             <div className="text-sm text-brand-main-100">{value}</div>
         </div>
     )

@@ -20,15 +20,15 @@ type IntegrationCardProps = {
 const STATUS_META: Record<IntegrationStatus, { label: string; className: string }> = {
     live: {
         label: 'Live',
-        className: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
+        className: 'border-zinc-500/40 bg-zinc-800/30 light:bg-zinc-200/60 text-zinc-300 light:text-zinc-700',
     },
     beta: {
         label: 'Beta',
-        className: 'border-zinc-500/40 bg-zinc-800/30 text-zinc-300',
+        className: 'border-zinc-500/40 bg-zinc-800/30 light:bg-zinc-200/60 text-zinc-300 light:text-zinc-700',
     },
     coming_soon: {
         label: 'Coming Soon',
-        className: 'border-zinc-600/40 bg-zinc-800/20 text-zinc-400',
+        className: 'border-zinc-600/40 bg-zinc-800/20 light:bg-zinc-200/40 text-zinc-400 light:text-zinc-600',
     },
 }
 
@@ -50,16 +50,16 @@ export function IntegrationCard({
                 <div className="flex items-start justify-between gap-4">
                     <div className="space-y-1.5">
                         <div className="flex items-center gap-2">
-                            <Iconify.Icon icon={icon} className="w-4.5 h-4.5 text-zinc-100" />
-                            <CardTitle className="text-white text-base">{name}</CardTitle>
+                            <Iconify.Icon icon={icon} className="w-4.5 h-4.5 text-zinc-100 light:text-zinc-900" />
+                            <CardTitle className="text-white light:text-brand-main-50 text-base">{name}</CardTitle>
                             <Badge className={meta.className}>{meta.label}</Badge>
                         </div>
-                        <CardDescription className="text-zinc-400 text-xs">{description}</CardDescription>
+                        <CardDescription className="text-zinc-400 light:text-zinc-600 text-xs">{description}</CardDescription>
                     </div>
                     {action}
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                    <Badge variant="outline" className="text-[10px] text-zinc-300 border-brand-main-600">
+                    <Badge variant="outline" className="text-[10px] text-zinc-300 light:text-zinc-700 border-brand-main-600">
                         {category}
                     </Badge>
                     {capabilities && capabilities.length > 0 ? (
@@ -73,7 +73,7 @@ export function IntegrationCard({
                         {capabilities.map((capability) => (
                             <span
                                 key={capability}
-                                className="inline-flex items-center rounded border border-brand-main-600 bg-brand-main-900/45 px-2 py-0.5 text-[10px] text-zinc-300"
+                                className="inline-flex items-center rounded border border-brand-main-600 bg-brand-main-900/45 px-2 py-0.5 text-[10px] text-zinc-300 light:text-zinc-700"
                             >
                                 {capability}
                             </span>

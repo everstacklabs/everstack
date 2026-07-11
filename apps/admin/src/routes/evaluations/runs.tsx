@@ -46,12 +46,12 @@ export const Route = createFileRoute('/evaluations/runs')({
 function StatusIcon({ status }: { status?: string }) {
   const s = status?.toLowerCase()
   if (s === 'completed')
-    return <Check className="h-4 w-4 text-emerald-400" />
+    return <Check className="h-4 w-4 text-emerald-400 light:text-emerald-600" />
   if (s === 'running')
-    return <Activity className="h-4 w-4 text-blue-400 animate-pulse" />
-  if (s === 'failed') return <X className="h-4 w-4 text-red-400" />
-  if (s === 'cancelled') return <X className="h-4 w-4 text-white/40" />
-  return <Clock className="h-4 w-4 text-yellow-400" />
+    return <Activity className="h-4 w-4 text-blue-400 light:text-blue-600 animate-pulse" />
+  if (s === 'failed') return <X className="h-4 w-4 text-red-400 light:text-red-600" />
+  if (s === 'cancelled') return <X className="h-4 w-4 text-white/40 light:text-black/40" />
+  return <Clock className="h-4 w-4 text-yellow-400 light:text-yellow-700" />
 }
 
 function EvalRunsPage() {
@@ -163,7 +163,7 @@ function EvalRunsPageContent() {
         <span className="truncate font-medium text-brand-secondary-100 text-xs flex items-center gap-1.5">
           {run.name}
           {run.isBaseline && (
-            <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-400 border border-amber-500/30 flex-shrink-0">
+            <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-400 light:text-amber-700 border border-amber-500/30 flex-shrink-0">
               <Flag className="h-2.5 w-2.5" /> Baseline
             </span>
           )}
@@ -180,7 +180,7 @@ function EvalRunsPageContent() {
           <StatusIcon status={run.status} />
           {run.regressionResult?.hasRegression && (
             <span title="Regression detected">
-              <TrendingDown className="h-3.5 w-3.5 text-red-400" />
+              <TrendingDown className="h-3.5 w-3.5 text-red-400 light:text-red-600" />
             </span>
           )}
         </span>

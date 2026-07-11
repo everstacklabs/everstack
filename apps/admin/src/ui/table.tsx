@@ -1,24 +1,47 @@
 import { cn } from '@/lib/utils';
 import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, ui } from '@everstack/ui';
+import { Check, Copy, Eye, GripVertical } from 'lucide-react';
+import { toast } from '@everstack/ui/components';
+import { copyToClipboard } from '@everstack/utils/functions/clipboard';
+const { Checkbox, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } = ui;
 import type { ReactNode } from 'react';
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { memo, useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
 export type SortDirection = 'asc' | 'desc' | null;
 export type { ColumnDef, Row } from '@tanstack/react-table';
 
+export type ColumnSizing = 'fixed' | 'content' | 'fluid';
+export type CellKind = 'text' | 'code' | 'number' | 'date' | 'status' | 'json' | 'money';
+export type CellAlign = 'left' | 'center' | 'right';
+export type TableDensity = 'compact' | 'comfortable';
+export type ColumnSummary<T = any> = (rows: T[], column: ColumnConfig<T>) => ReactNode | string | number | false | null | undefined;
+
+type ColumnValue = unknown;
 
 export interface ColumnConfig<T = any> {
     id: string;
     header: string;
     width?: string | number;
+    defaultWidth?: string | number;
     minWidth?: number;
     maxWidth?: number;
+    sizing?: ColumnSizing;
+    grow?: number;
+    truncate?: boolean;
+    align?: CellAlign;
+    kind?: CellKind;
     accessor?: keyof T | string;
     render?: (row: T) => ReactNode;
+    tooltip?: (row: T, value: ColumnValue) => ReactNode | string | false | null | undefined;
+    preview?: (row: T, value: ColumnValue) => ReactNode | false | null | undefined;
+    copyValue?: (row: T, value: ColumnValue) => string | false | null | undefined;
+    summary?: ColumnSummary<T>;
+    headerTooltip?: ReactNode | string;
     className?: string;
     sortable?: boolean;
     resizable?: boolean;
+    reorderable?: boolean;
 }
 
 export interface RowAction<T = any> {
@@ -27,9 +50,14 @@ export interface RowAction<T = any> {
     onClick: (row: T) => void;
     variant?: 'default' | 'destructive';
     disabled?: (row: T) => boolean;
+    disabledReason?: (row: T) => ReactNode | string | undefined;
+    hidden?: (row: T) => boolean;
+    group?: string;
+    shortcut?: string;
 }
 
 interface ResponsiveTableProps<T = any> {
+    tableId?: string;
     columns: ColumnConfig<T>[];
     data: T[];
     onRowClick?: (row: T) => void;
@@ -50,15 +78,394 @@ interface ResponsiveTableProps<T = any> {
     rowActions?: RowAction<T>[];
     loadingState?: ReactNode;
     enableResizing?: boolean;
+    enableColumnReorder?: boolean;
+    enableColumnPersistence?: boolean;
+    enableCellTooltips?: boolean;
+    enableOverflowTooltips?: boolean;
+    enableStickyActions?: boolean;
+    forceLeftAlign?: boolean;
+    density?: TableDensity;
     enableVirtualization?: boolean;
     estimatedRowHeight?: number;
     onScrollNearEnd?: () => void;
     isLoadingMore?: boolean;
 }
 
+const TABLE_STORAGE_PREFIX = 'everstack:table-widths:';
+const TABLE_ORDER_STORAGE_PREFIX = 'everstack:table-order:';
+const CELL_TOOLTIP_DELAY_MS = 300;
 
+function widthToPx(width: string | number | undefined): number | undefined {
+    if (typeof width === 'number' && Number.isFinite(width)) return width;
+    if (typeof width !== 'string') return undefined;
+    const trimmed = width.trim();
+    if (!trimmed.endsWith('px')) return undefined;
+    const parsed = Number.parseInt(trimmed.slice(0, -2), 10);
+    return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function defaultWidthForColumn(col: Partial<ColumnConfig<any>> & { id: string }): number {
+    const configured = widthToPx(col.defaultWidth ?? col.width);
+    if (configured) return configured;
+
+    if (col.sizing === 'fixed') return 96;
+    if (col.sizing === 'content') return 180;
+    if (col.sizing === 'fluid') return 320;
+
+    switch (col.kind) {
+        case 'number':
+        case 'money':
+            return 120;
+        case 'date':
+            return 170;
+        case 'status':
+            return 130;
+        case 'code':
+            return 220;
+        case 'json':
+            return 280;
+        default:
+            return 150;
+    }
+}
+
+function getMinWidth(col: Partial<ColumnConfig<any>> & { id: string }): number {
+    if (col.minWidth) return col.minWidth;
+    if (col.sizing === 'fixed') return defaultWidthForColumn(col);
+    if (col.sizing === 'fluid') return 160;
+    if (col.kind === 'status') return 96;
+    if (col.kind === 'number' || col.kind === 'money') return 88;
+    return 80;
+}
+
+function getMaxWidth(col: Partial<ColumnConfig<any>> & { id: string }): number | undefined {
+    if (col.maxWidth) return col.maxWidth;
+    if (col.sizing === 'fixed') return defaultWidthForColumn(col);
+    return undefined;
+}
+
+// Helper: Get column width as px string
+function getColumnWidth(col: Partial<ColumnConfig<any>> & { id: string }, columnWidths: Map<string, string>): string {
+    const stateWidth = columnWidths.get(col.id);
+    if (stateWidth) return stateWidth;
+    return `${defaultWidthForColumn(col)}px`;
+}
+
+// Helper: Get column width in pixels
+function getColumnWidthPx(col: Partial<ColumnConfig<any>> & { id: string }, columnWidths: Map<string, string>): number {
+    const widthStr = getColumnWidth(col, columnWidths);
+    let n = widthToPx(widthStr) ?? defaultWidthForColumn(col);
+    const maxWidth = getMaxWidth(col);
+    n = Math.max(n, getMinWidth(col));
+    if (maxWidth) n = Math.min(n, maxWidth);
+    return n;
+}
+
+function loadPersistedWidths(tableId: string | undefined): Map<string, string> | null {
+    if (!tableId || typeof window === 'undefined') return null;
+    try {
+        const raw = window.localStorage.getItem(`${TABLE_STORAGE_PREFIX}${tableId}`);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return null;
+        return new Map(
+            Object.entries(parsed)
+                .filter(([, value]) => typeof value === 'string')
+                .map(([key, value]) => [key, value as string]),
+        );
+    } catch {
+        return null;
+    }
+}
+
+function persistWidths(tableId: string | undefined, widths: Map<string, string>) {
+    if (!tableId || typeof window === 'undefined') return;
+    try {
+        window.localStorage.setItem(
+            `${TABLE_STORAGE_PREFIX}${tableId}`,
+            JSON.stringify(Object.fromEntries(widths)),
+        );
+    } catch {
+        // localStorage can be unavailable in private windows; resizing should still work.
+    }
+}
+
+function loadPersistedOrder(tableId: string | undefined): string[] | null {
+    if (!tableId || typeof window === 'undefined') return null;
+    try {
+        const raw = window.localStorage.getItem(`${TABLE_ORDER_STORAGE_PREFIX}${tableId}`);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return null;
+        return parsed.filter((id): id is string => typeof id === 'string' && id.length > 0);
+    } catch {
+        return null;
+    }
+}
+
+function persistOrder(tableId: string | undefined, order: string[]) {
+    if (!tableId || typeof window === 'undefined') return;
+    try {
+        window.localStorage.setItem(`${TABLE_ORDER_STORAGE_PREFIX}${tableId}`, JSON.stringify(order));
+    } catch {
+        // localStorage can be unavailable in private windows; reordering should still work.
+    }
+}
+
+function reconcileColumnOrder<T>(columns: ColumnConfig<T>[], order: string[] | null | undefined): string[] {
+    const columnIds = columns.map((column) => column.id);
+    if (!order || order.length === 0) return columnIds;
+
+    const available = new Set(columnIds);
+    const ordered = order.filter((id) => available.has(id));
+    const seen = new Set(ordered);
+    for (const id of columnIds) {
+        if (!seen.has(id)) ordered.push(id);
+    }
+    return ordered;
+}
+
+function orderColumns<T>(columns: ColumnConfig<T>[], order: string[]): ColumnConfig<T>[] {
+    const byId = new Map(columns.map((column) => [column.id, column]));
+    const ordered = order.map((id) => byId.get(id)).filter((column): column is ColumnConfig<T> => !!column);
+    const seen = new Set(ordered.map((column) => column.id));
+    return [
+        ...ordered,
+        ...columns.filter((column) => !seen.has(column.id)),
+    ];
+}
+
+function getCellValue<T>(row: T, column: ColumnConfig<T>): unknown {
+    if (!column.accessor) return undefined;
+    return (row as any)[column.accessor];
+}
+
+function stringifyValue(value: unknown): string {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+        return String(value);
+    }
+    try {
+        return JSON.stringify(value, null, 2);
+    } catch {
+        return String(value);
+    }
+}
+
+function alignClass(align?: CellAlign) {
+    if (align === 'right') return 'justify-end text-right';
+    if (align === 'center') return 'justify-center text-center';
+    return 'justify-start text-left';
+}
+
+function kindClass(kind?: CellKind) {
+    if (kind === 'code' || kind === 'json') return 'font-mono text-xs';
+    if (kind === 'number' || kind === 'money') return 'font-mono tabular-nums';
+    if (kind === 'date') return 'font-mono text-xs tabular-nums';
+    return '';
+}
+
+function DataCellInner<T>({
+    row,
+    column,
+    density,
+    enableCellTooltips,
+    enableOverflowTooltips,
+    forceLeftAlign,
+}: {
+    row: T;
+    column: ColumnConfig<T>;
+    density: TableDensity;
+    enableCellTooltips: boolean;
+    enableOverflowTooltips: boolean;
+    forceLeftAlign: boolean;
+}) {
+    const value = getCellValue(row, column);
+    const content = column.render ? column.render(row) : stringifyValue(value);
+    const [copied, setCopied] = useState(false);
+    const [isTooltipArmed, setIsTooltipArmed] = useState(false);
+    const [isOverflowing, setIsOverflowing] = useState(false);
+    const [overflowText, setOverflowText] = useState('');
+    const contentRef = useRef<HTMLDivElement>(null);
+    const tooltipDelayRef = useRef<number | null>(null);
+    const explicitTooltip = enableCellTooltips && isTooltipArmed ? column.tooltip?.(row, value) : undefined;
+    const shouldMeasureOverflow =
+        enableCellTooltips &&
+        isTooltipArmed &&
+        enableOverflowTooltips &&
+        explicitTooltip !== false &&
+        (explicitTooltip === undefined || explicitTooltip === null);
+
+    useEffect(() => {
+        if (enableCellTooltips) return;
+        if (tooltipDelayRef.current !== null) {
+            window.clearTimeout(tooltipDelayRef.current);
+            tooltipDelayRef.current = null;
+        }
+        setIsTooltipArmed(false);
+    }, [enableCellTooltips]);
+
+    useEffect(() => {
+        return () => {
+            if (tooltipDelayRef.current !== null) {
+                window.clearTimeout(tooltipDelayRef.current);
+            }
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!shouldMeasureOverflow) {
+            setIsOverflowing(false);
+            setOverflowText('');
+            return;
+        }
+        const el = contentRef.current;
+        if (!el) return;
+        const update = () => {
+            const overflowing = el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+            setIsOverflowing(overflowing);
+            setOverflowText(overflowing ? el.textContent?.trim() ?? '' : '');
+        };
+        update();
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [content, column.id, shouldMeasureOverflow]);
+
+    const fallbackTooltip = shouldMeasureOverflow && isOverflowing ? stringifyValue(value) || overflowText : undefined;
+    const tooltipContent = enableCellTooltips
+        ? explicitTooltip === false
+            ? undefined
+            : explicitTooltip ?? fallbackTooltip
+        : undefined;
+    const preview = column.preview?.(row, value);
+    const copyText = column.copyValue
+        ? column.copyValue(row, value)
+        : column.kind === 'code' || column.kind === 'json'
+            ? stringifyValue(value)
+            : undefined;
+    const showTools = !!preview || !!copyText;
+    const truncate = column.truncate !== false;
+
+    const handleCopy = async (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if (!copyText) return;
+        await copyToClipboard(copyText);
+        toast.success('Copied to clipboard');
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1200);
+    };
+
+    const scheduleTooltip = () => {
+        if (!enableCellTooltips) return;
+        if (tooltipDelayRef.current !== null) {
+            window.clearTimeout(tooltipDelayRef.current);
+        }
+        tooltipDelayRef.current = window.setTimeout(() => {
+            tooltipDelayRef.current = null;
+            setIsTooltipArmed(true);
+        }, CELL_TOOLTIP_DELAY_MS);
+    };
+
+    const dismissTooltip = () => {
+        if (tooltipDelayRef.current !== null) {
+            window.clearTimeout(tooltipDelayRef.current);
+            tooltipDelayRef.current = null;
+        }
+        setIsTooltipArmed(false);
+    };
+
+    const contentNode = (
+        <div
+            ref={contentRef}
+            className={cn(
+                'min-w-0 max-w-full',
+                truncate ? 'w-fit truncate' : 'whitespace-normal break-words',
+                kindClass(column.kind),
+            )}
+        >
+            {content}
+        </div>
+    );
+
+    const body = (
+        <div
+            onPointerEnter={scheduleTooltip}
+            onPointerLeave={dismissTooltip}
+            onPointerDown={dismissTooltip}
+            className={cn(
+                'flex min-w-0 flex-1',
+                !forceLeftAlign && column.align === 'right' && 'justify-end',
+                !forceLeftAlign && column.align === 'center' && 'justify-center',
+            )}
+        >
+            {tooltipContent ? (
+                <Tooltip content={tooltipContent} side="top" align="center" forceOpen={isTooltipArmed}>
+                    {contentNode}
+                </Tooltip>
+            ) : contentNode}
+        </div>
+    );
+
+    return (
+        <div
+            className={cn(
+                'group/cell flex min-w-0 items-center gap-2 overflow-hidden text-sm text-brand-main-50 light:text-black/90',
+                density === 'compact' ? 'px-3 py-1.5' : 'px-4 py-2',
+                forceLeftAlign ? alignClass('left') : alignClass(column.align),
+                column.className,
+            )}
+        >
+            {body}
+
+            {showTools && (
+                <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/cell:opacity-100 focus-within:opacity-100">
+                    {preview && (
+                        <Popover>
+                            <PopoverTrigger asChild>
+                                <button
+                                    type="button"
+                                    aria-label="Preview cell"
+                                    title="Preview"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="rounded border border-brand-main-600 bg-brand-main-800/70 p-1 text-white/45 transition-colors hover:border-brand-secondary-500/50 hover:text-brand-secondary-300 light:text-black/45"
+                                >
+                                    <Eye className="size-3" />
+                                </button>
+                            </PopoverTrigger>
+                            <PopoverContent
+                                align="end"
+                                side="bottom"
+                                sideOffset={6}
+                                className="max-h-96 w-96 overflow-auto border-brand-main-600 bg-brand-main-900 p-3 text-xs text-white/80 shadow-xl light:text-black/80"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                {preview}
+                            </PopoverContent>
+                        </Popover>
+                    )}
+                    {copyText && (
+                        <button
+                            type="button"
+                            aria-label={copied ? 'Copied cell value' : 'Copy cell value'}
+                            title={copied ? 'Copied' : 'Copy'}
+                            onClick={handleCopy}
+                            className="rounded border border-brand-main-600 bg-brand-main-800/70 p-1 text-white/45 transition-colors hover:border-brand-secondary-500/50 hover:text-brand-secondary-300 light:text-black/45"
+                        >
+                            {copied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
+                        </button>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+const DataCell = memo(DataCellInner) as typeof DataCellInner;
 
 export function ResponsiveTable<T = any>({
+    tableId,
     columns,
     data,
     onRowClick,
@@ -77,6 +484,13 @@ export function ResponsiveTable<T = any>({
     onSortChange,
     rowActions,
     enableResizing = true,
+    enableColumnReorder = false,
+    enableColumnPersistence = true,
+    enableCellTooltips = false,
+    enableOverflowTooltips = false,
+    enableStickyActions = true,
+    forceLeftAlign = false,
+    density = 'comfortable',
     enableVirtualization = false,
     estimatedRowHeight = 40,
     onScrollNearEnd,
@@ -88,14 +502,22 @@ export function ResponsiveTable<T = any>({
     const [internalSortDirection, setInternalSortDirection] = useState<SortDirection>(null);
     const effectiveSortColumn = sortColumn ?? internalSortColumn;
     const effectiveSortDirection = sortDirection ?? internalSortDirection;
+    const storageTableId = enableColumnPersistence ? tableId : undefined;
+    const [draggingColumn, setDraggingColumn] = useState<string | null>(null);
+    const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
 
     // Column widths for resizing
     const [columnWidths, setColumnWidths] = useState<Map<string, string>>(
-        new Map(columns.map(col => [col.id, getColumnWidth(col, new Map())]))
+        () => loadPersistedWidths(storageTableId) ?? new Map(columns.map(col => [col.id, getColumnWidth(col, new Map())]))
     );
 
     // Track which columns have been manually resized
-    const [manuallyResizedColumns, setManuallyResizedColumns] = useState<Set<string>>(new Set());
+    const [manuallyResizedColumns, setManuallyResizedColumns] = useState<Set<string>>(
+        () => new Set(loadPersistedWidths(storageTableId)?.keys() ?? []),
+    );
+    const [columnOrder, setColumnOrder] = useState<string[]>(
+        () => reconcileColumnOrder(columns, loadPersistedOrder(storageTableId)),
+    );
 
     // Resizing state
     const [resizingColumn, setResizingColumn] = useState<string | null>(null);
@@ -109,9 +531,34 @@ export function ResponsiveTable<T = any>({
 
     // Update column widths when columns change
     useEffect(() => {
-        setColumnWidths(new Map(columns.map(col => [col.id, getColumnWidth(col, new Map())])));
-        setManuallyResizedColumns(new Set()); // Reset manual resize tracking on column change
-    }, [columns]);
+        const persisted = loadPersistedWidths(storageTableId);
+        setColumnWidths(new Map(columns.map((col) => [col.id, persisted?.get(col.id) ?? getColumnWidth(col, new Map())])));
+        setManuallyResizedColumns(new Set(persisted?.keys() ?? []));
+    }, [columns, storageTableId]);
+
+    useEffect(() => {
+        setColumnOrder((current) => reconcileColumnOrder(columns, loadPersistedOrder(storageTableId) ?? current));
+    }, [columns, storageTableId]);
+
+    useEffect(() => {
+        if (!storageTableId) return;
+        if (manuallyResizedColumns.size === 0) {
+            if (typeof window !== 'undefined') {
+                try {
+                    window.localStorage.removeItem(`${TABLE_STORAGE_PREFIX}${storageTableId}`);
+                } catch {
+                    // localStorage can be unavailable in private windows.
+                }
+            }
+            return;
+        }
+        persistWidths(storageTableId, columnWidths);
+    }, [columnWidths, manuallyResizedColumns, storageTableId]);
+
+    useEffect(() => {
+        if (!storageTableId || !enableColumnReorder) return;
+        persistOrder(storageTableId, reconcileColumnOrder(columns, columnOrder));
+    }, [columnOrder, columns, enableColumnReorder, storageTableId]);
 
     // Track container width
     useEffect(() => {
@@ -169,12 +616,33 @@ export function ResponsiveTable<T = any>({
     }, [rowVirtualizer.getVirtualItems(), data.length, enableVirtualization, onScrollNearEnd]);
 
 
+    const orderedColumns = useMemo(
+        () => enableColumnReorder ? orderColumns(columns, columnOrder) : columns,
+        [columns, columnOrder, enableColumnReorder],
+    );
+
     // Build all columns (selection + data + actions)
-    const allColumns = [
-        ...(enableSelection ? [{ id: '__selection', header: '', width: '40px', minWidth: 40, maxWidth: 40, resizable: false }] : []),
-        ...columns,
-        ...(rowActions?.length ? [{ id: '__actions', header: '', width: '50px', minWidth: 50, maxWidth: 50, resizable: false }] : []),
-    ];
+    const allColumns = useMemo(
+        () => [
+            ...(enableSelection
+                ? [{ id: '__selection', header: '', width: 40, minWidth: 40, maxWidth: 40, sizing: 'fixed' as const, resizable: false }]
+                : []),
+            ...orderedColumns,
+            ...(rowActions?.length
+                ? [{ id: '__actions', header: '', width: 56, minWidth: 56, maxWidth: 56, sizing: 'fixed' as const, resizable: false }]
+                : []),
+        ],
+        [orderedColumns, enableSelection, rowActions?.length],
+    );
+    const showSummaryRow = orderedColumns.some((column) => !!column.summary);
+    const columnSummaries = useMemo(() => {
+        const summaries = new Map<string, ReactNode | string | number | false | null | undefined>();
+        if (!showSummaryRow) return summaries;
+        for (const column of orderedColumns) {
+            summaries.set(column.id, column.summary?.(data, column));
+        }
+        return summaries;
+    }, [data, orderedColumns, showSummaryRow]);
 
 
     const autoColumns = allColumns.filter(col => !manuallyResizedColumns.has(col.id));
@@ -184,9 +652,11 @@ export function ResponsiveTable<T = any>({
 
     // Generate grid template - use flexible units when stretching to fill
     const gridTemplate = allColumns.map((col) => {
+        const minWidth = getMinWidth(col);
+        const maxWidth = getMaxWidth(col);
 
         // If column has fixed max width (like actions), keep it fixed
-        if (maxWidth && maxWidth === widthPx) {
+        if ((col as ColumnConfig<T>).sizing === 'fixed' || (maxWidth && maxWidth === widthPx)) {
             return `${widthPx}px`;
         }
 
@@ -196,8 +666,9 @@ export function ResponsiveTable<T = any>({
         }
 
         // Use minmax with 1fr to allow columns to grow when stretching
-        if (shouldStretchToFill) {
-            return `minmax(${minWidth}px, 1fr)`;
+        if (shouldStretchToFill && !maxWidth) {
+            const grow = (col as ColumnConfig<T>).grow ?? ((col as ColumnConfig<T>).sizing === 'fluid' ? 2 : 1);
+            return `minmax(${minWidth}px, ${grow}fr)`;
         }
 
         return `${widthPx}px`;
@@ -241,6 +712,62 @@ export function ResponsiveTable<T = any>({
         onSelectionChange(newSelection);
     }, [selectedRows, onSelectionChange]);
 
+    const isColumnReorderable = useCallback((column: Partial<ColumnConfig<T>> & { id: string }) => {
+        if (!enableColumnReorder) return false;
+        if (column.id === '__selection' || column.id === '__actions') return false;
+        return (column as ColumnConfig<T>).reorderable !== false;
+    }, [enableColumnReorder]);
+
+    const moveColumn = useCallback((sourceId: string, targetId: string) => {
+        if (!sourceId || !targetId || sourceId === targetId) return;
+        const source = columns.find((column) => column.id === sourceId);
+        const target = columns.find((column) => column.id === targetId);
+        if (!source || !target || source.reorderable === false || target.reorderable === false) return;
+
+        setColumnOrder((current) => {
+            const next = reconcileColumnOrder(columns, current);
+            const from = next.indexOf(sourceId);
+            const to = next.indexOf(targetId);
+            if (from < 0 || to < 0) return current;
+
+            next.splice(from, 1);
+            next.splice(to, 0, sourceId);
+            return next;
+        });
+    }, [columns]);
+
+    const handleColumnDragStart = useCallback((e: React.DragEvent, columnId: string) => {
+        e.stopPropagation();
+        setDraggingColumn(columnId);
+        setDragOverColumn(null);
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', columnId);
+    }, []);
+
+    const handleColumnDragOver = useCallback((e: React.DragEvent, columnId: string) => {
+        if (!draggingColumn || draggingColumn === columnId) return;
+        const target = allColumns.find((column) => column.id === columnId);
+        if (!target || !isColumnReorderable(target)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        setDragOverColumn(columnId);
+    }, [allColumns, draggingColumn, isColumnReorderable]);
+
+    const handleColumnDrop = useCallback((e: React.DragEvent, columnId: string) => {
+        const sourceId = draggingColumn || e.dataTransfer.getData('text/plain');
+        if (!sourceId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        moveColumn(sourceId, columnId);
+        setDraggingColumn(null);
+        setDragOverColumn(null);
+    }, [draggingColumn, moveColumn]);
+
+    const handleColumnDragEnd = useCallback(() => {
+        setDraggingColumn(null);
+        setDragOverColumn(null);
+    }, []);
+
     // Resizing
     const handleResizeStart = useCallback((e: React.MouseEvent, columnId: string) => {
         e.preventDefault();
@@ -277,6 +804,9 @@ export function ResponsiveTable<T = any>({
 
             let newWidth = resizeStartWidth.current + (e.clientX - resizeStartX.current);
 
+            // Apply min/max constraints
+            const minWidth = getMinWidth(column);
+            const maxWidth = getMaxWidth(column);
 
             newWidth = Math.max(newWidth, minWidth);
             if (maxWidth) newWidth = Math.min(newWidth, maxWidth);
@@ -301,6 +831,24 @@ export function ResponsiveTable<T = any>({
         };
     }, [resizingColumn, allColumns]);
 
+    const handleResizeReset = useCallback((e: React.MouseEvent, columnId: string) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const column = allColumns.find(col => col.id === columnId);
+        if (!column) return;
+
+        setColumnWidths(prev => {
+            const updated = new Map(prev);
+            updated.set(columnId, `${defaultWidthForColumn(column)}px`);
+            return updated;
+        });
+        setManuallyResizedColumns(prev => {
+            const updated = new Set(prev);
+            updated.delete(columnId);
+            return updated;
+        });
+    }, [allColumns]);
+
     const isAllSelected = data.length > 0 && selectedRows.size === data.length;
     const isSomeSelected = selectedRows.size > 0 && selectedRows.size < data.length;
 
@@ -320,5 +868,9 @@ export function ResponsiveTable<T = any>({
 
 // Row actions dropdown menu component
 function RowActionsMenu<T>({ row, actions }: { row: T; actions: RowAction<T>[] }) {
+    const [open, setOpen] = useState(false);
+    const visibleActions = actions.filter((action) => !action.hidden?.(row));
+
+    if (visibleActions.length === 0) return null;
 
 }

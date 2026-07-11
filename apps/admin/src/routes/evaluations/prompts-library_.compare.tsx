@@ -37,9 +37,9 @@ export const Route = createFileRoute('/evaluations/prompts-library_/compare')({
 })
 
 const roleStyles: Record<string, string> = {
-    system: 'text-amber-300/90 border-amber-400/30 bg-amber-400/5',
+    system: 'text-amber-300/90 light:text-amber-700/90 border-amber-400/30 bg-amber-400/5',
     user: 'text-brand-secondary-300 border-brand-secondary-500/30 bg-brand-secondary-500/5',
-    assistant: 'text-emerald-300/90 border-emerald-400/30 bg-emerald-400/5',
+    assistant: 'text-emerald-300/90 light:text-emerald-600/90 border-emerald-400/30 bg-emerald-400/5',
 }
 
 function PromptComparePage() {
@@ -87,7 +87,7 @@ function PromptCompareContent() {
                 />
                 <SideSelector
                     label="B"
-                    accent="text-amber-300"
+                    accent="text-amber-300 light:text-amber-700"
                     prompts={prompts}
                     promptId={search.rp}
                     versions={rightVersions}
@@ -98,17 +98,17 @@ function PromptCompareContent() {
             </div>
 
             {!search.lp || !search.rp ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-white/40 gap-2">
+                <div className="flex-1 flex flex-col items-center justify-center text-white/40 light:text-black/40 gap-2">
                     <GitCompare className="size-8 opacity-30" />
                     <div className="text-sm">Pick a prompt version on each side to compare</div>
-                    <div className="text-xs text-white/30">Message-by-message word diff · config diff</div>
+                    <div className="text-xs text-white/30 light:text-black/30">Message-by-message word diff · config diff</div>
                 </div>
             ) : !leftVersions || !rightVersions ? (
-                <div className="flex-1 flex items-center justify-center text-white/40 text-xs">
+                <div className="flex-1 flex items-center justify-center text-white/40 light:text-black/40 text-xs">
                     <Loader loaderText="Loading versions..." />
                 </div>
             ) : !left || !right ? (
-                <div className="flex-1 flex items-center justify-center text-white/40 text-xs">
+                <div className="flex-1 flex items-center justify-center text-white/40 light:text-black/40 text-xs">
                     One side has no versions yet.
                 </div>
             ) : (
@@ -162,7 +162,7 @@ function SideSelector({
                 </SelectTrigger>
                 <SelectContent className="bg-brand-main-900 border-brand-main-500">
                     {(prompts ?? []).map((p) => (
-                        <SelectItem key={p.id} value={p.id} className="text-xs text-white/80">
+                        <SelectItem key={p.id} value={p.id} className="text-xs text-white/80 light:text-black/80">
                             {p.name}
                         </SelectItem>
                     ))}
@@ -178,7 +178,7 @@ function SideSelector({
                 </SelectTrigger>
                 <SelectContent className="bg-brand-main-900 border-brand-main-500">
                     {(versions ?? []).map((v) => (
-                        <SelectItem key={v.id} value={String(v.version)} className="text-xs text-white/80">
+                        <SelectItem key={v.id} value={String(v.version)} className="text-xs text-white/80 light:text-black/80">
                             v{v.version}
                         </SelectItem>
                     ))}
@@ -200,7 +200,7 @@ function ConfigDiff({ left, right }: { left: PromptVersion; right: PromptVersion
     return (
         <Card className="border-brand-main-500 bg-brand-main-900/40">
             <CardHeader className="!pb-1.5">
-                <CardTitle className="text-white text-sm">Config</CardTitle>
+                <CardTitle className="text-white light:text-brand-main-50 text-sm">Config</CardTitle>
             </CardHeader>
             <CardContent className="!pt-0">
                 <table className="w-full text-xs">
@@ -209,11 +209,11 @@ function ConfigDiff({ left, right }: { left: PromptVersion; right: PromptVersion
                             const differs = r.av !== r.bv
                             return (
                                 <tr key={r.k} className="border-b border-brand-main-700/30 last:border-0">
-                                    <td className="py-1.5 pr-3 text-white/40 w-32">{r.k}</td>
-                                    <td className={cn('py-1.5 px-3 font-mono', differs ? 'text-rose-300' : 'text-white/80')}>
+                                    <td className="py-1.5 pr-3 text-white/40 light:text-black/40 w-32">{r.k}</td>
+                                    <td className={cn('py-1.5 px-3 font-mono', differs ? 'text-rose-300 light:text-rose-600' : 'text-white/80 light:text-black/80')}>
                                         {r.av}
                                     </td>
-                                    <td className={cn('py-1.5 px-3 font-mono', differs ? 'text-emerald-300' : 'text-white/80')}>
+                                    <td className={cn('py-1.5 px-3 font-mono', differs ? 'text-emerald-300 light:text-emerald-600' : 'text-white/80 light:text-black/80')}>
                                         {r.bv}
                                     </td>
                                 </tr>
@@ -236,10 +236,10 @@ function MessagesDiff({ left, right }: { left: PromptVersion; right: PromptVersi
     return (
         <Card className="border-brand-main-500 bg-brand-main-900/40">
             <CardHeader className="!pb-1.5 flex flex-row items-center justify-between">
-                <CardTitle className="text-white text-sm">Messages</CardTitle>
-                <span className="text-[10px] text-white/30">
-                    <span className="text-rose-300">removed</span> ·{' '}
-                    <span className="text-emerald-300">added</span>
+                <CardTitle className="text-white light:text-brand-main-50 text-sm">Messages</CardTitle>
+                <span className="text-[10px] text-white/30 light:text-black/30">
+                    <span className="text-rose-300 light:text-rose-600">removed</span> ·{' '}
+                    <span className="text-emerald-300 light:text-emerald-600">added</span>
                 </span>
             </CardHeader>
             <CardContent className="!pt-0 space-y-2">
@@ -287,7 +287,7 @@ function DiffPane({
                 <span
                     className={cn(
                         'rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide',
-                        roleStyles[role ?? ''] ?? 'text-white/40 border-brand-main-500',
+                        roleStyles[role ?? ''] ?? 'text-white/40 light:text-black/40 border-brand-main-500',
                     )}
                 >
                     {role ?? '(none)'}
@@ -295,7 +295,7 @@ function DiffPane({
             </div>
             <div className="px-2 py-1.5 text-xs font-mono whitespace-pre-wrap leading-relaxed">
                 {missing ? (
-                    <span className="text-white/25">(no message)</span>
+                    <span className="text-white/25 light:text-black/25">(no message)</span>
                 ) : (
                     ops.map((op, i) => {
                         if (side === 'left' && op.type === 'insert') return null
@@ -304,9 +304,9 @@ function DiffPane({
                             <span
                                 key={i}
                                 className={cn(
-                                    op.type === 'delete' && 'bg-rose-500/20 text-rose-300 line-through',
-                                    op.type === 'insert' && 'bg-emerald-500/20 text-emerald-200',
-                                    op.type === 'equal' && 'text-zinc-200',
+                                    op.type === 'delete' && 'bg-rose-500/20 text-rose-300 light:text-rose-600 line-through',
+                                    op.type === 'insert' && 'bg-emerald-500/20 text-emerald-200 light:text-emerald-600',
+                                    op.type === 'equal' && 'text-zinc-200 light:text-zinc-800',
                                 )}
                             >
                                 {op.value}

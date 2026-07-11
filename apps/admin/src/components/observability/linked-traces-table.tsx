@@ -99,7 +99,7 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center py-8 text-white/60">
+            <div className="flex items-center justify-center py-8 text-white/60 light:text-black/60">
                 <Loader loaderText="Loading traces..." />
             </div>
         )
@@ -107,7 +107,7 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
 
     if (traces.length === 0) {
         return (
-            <div className="text-center py-6 text-white/30 text-sm">
+            <div className="text-center py-6 text-white/30 text-sm light:text-black/30">
                 No traces found for this {sessionId ? 'session' : 'user'}.
             </div>
         )

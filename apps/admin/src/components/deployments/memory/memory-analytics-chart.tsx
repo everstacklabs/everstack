@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import dayjs from 'dayjs'
 import type { AnalyticsBucket } from '@/server/memory'
 
-const { EChart, brandTooltip, categoryAxis, valueAxis, baseGrid, BRAND_PALETTE, SEMANTIC } = ui
+const { EChart, brandTooltip, categoryAxis, valueAxis, baseGrid, BRAND_PALETTE, SEMANTIC, useChartMode } = ui
 
 interface MemoryAnalyticsChartProps {
     buckets: AnalyticsBucket[]
@@ -29,6 +29,9 @@ function getTickFormat(buckets: AnalyticsBucket[]): string {
 }
 
 export function MemoryAnalyticsChart({ buckets }: MemoryAnalyticsChartProps) {
+    // BRAND_PALETTE/SEMANTIC resolve against the current theme at read time;
+    // `mode` in the memo deps rebuilds the option on theme toggle.
+    const mode = useChartMode()
     const chartData = useMemo<ChartPoint[]>(() => {
         return buckets.map((b) => {
             const ts = new Date(b.timestamp).getTime()
@@ -55,7 +58,8 @@ export function MemoryAnalyticsChart({ buckets }: MemoryAnalyticsChartProps) {
                 { key: 'delete', name: 'Deletes', color: BRAND_PALETTE[3] },
                 { key: 'error', name: 'Errors', color: SEMANTIC.error },
             ] as const,
-        [],
+        // BRAND_PALETTE/SEMANTIC are theme-aware getters; rebuild on toggle.
+        [mode],
     )
 
     const option = useMemo(() => {
@@ -93,7 +97,7 @@ export function MemoryAnalyticsChart({ buckets }: MemoryAnalyticsChartProps) {
     if (chartData.length === 0) {
         return (
             <div className="flex flex-col items-center justify-center h-[150px]">
-                <p className="text-sm text-white/40">No analytics data for this time range.</p>
+                <p className="text-sm text-white/40 light:text-black/40">No analytics data for this time range.</p>
             </div>
         )
     }

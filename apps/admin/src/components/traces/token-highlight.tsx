@@ -66,13 +66,13 @@ function parseLogprobs(raw: string): TokenEntry[] | null {
  *   logprob ≈ -1.5   → uncertain       → amber
  *   logprob ≤ -3     → very uncertain  → rose
  */
-function logprobColor(lp: number): { bg: string; border: string } {
+function logprobColor(lp: number): string {
     const p = Math.exp(lp) // probability, in (0,1]
-    if (p >= 0.85) return { bg: 'rgba(16,185,129,0.18)', border: 'rgba(16,185,129,0.35)' }
-    if (p >= 0.6) return { bg: 'rgba(34,197,94,0.18)', border: 'rgba(34,197,94,0.35)' }
-    if (p >= 0.4) return { bg: 'rgba(245,158,11,0.18)', border: 'rgba(245,158,11,0.35)' }
-    if (p >= 0.2) return { bg: 'rgba(249,115,22,0.22)', border: 'rgba(249,115,22,0.40)' }
-    return { bg: 'rgba(244,63,94,0.22)', border: 'rgba(244,63,94,0.40)' }
+    if (p >= 0.85) return 'bg-emerald-500/15 border-emerald-500/30'
+    if (p >= 0.6) return 'bg-green-500/15 border-green-500/30'
+    if (p >= 0.4) return 'bg-amber-500/15 border-amber-500/30'
+    if (p >= 0.2) return 'bg-orange-500/20 border-orange-500/40'
+    return 'bg-rose-500/20 border-rose-500/40'
 }
 
 export function isTokenHighlightable(span: Span): boolean {
@@ -109,11 +109,11 @@ export function TokenHighlight({ span }: TokenHighlightProps) {
     return (
         <div className="rounded border border-brand-main-500 bg-brand-main-900/40">
             <div className="flex items-center justify-between px-3 py-1.5 border-b border-brand-main-700">
-                <div className="flex items-center gap-2 text-xs text-white/80">
+                <div className="flex items-center gap-2 text-xs text-brand-main-50 light:text-black">
                     <Info className="h-3 w-3 text-brand-main-200" />
                     Token confidence
                     {stats && (
-                        <span className="text-[10px] text-white/40 font-mono">
+                        <span className="text-[10px] text-brand-main-50 light:text-black">
                             ({stats.count} tokens · avg p {stats.avg.toFixed(2)}
                             {stats.low > 0 && `, ${stats.low} below 0.2`})
                         </span>
@@ -122,22 +122,21 @@ export function TokenHighlight({ span }: TokenHighlightProps) {
                 <button
                     type="button"
                     onClick={() => setHighlight((h) => !h)}
-                    className="text-[10px] text-white/40 hover:text-white inline-flex items-center gap-1"
+                    className="text-[10px] text-brand-main-50 hover:text-brand-main-50 inline-flex items-center gap-1 light:text-black light:hover:text-brand-main-50"
                 >
                     {highlight ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
                     {highlight ? 'Plain' : 'Highlight'}
                 </button>
             </div>
-            <div className="px-3 py-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap max-h-72 overflow-auto">
+            <div className="px-3 py-2 text-[12px] leading-relaxed whitespace-pre-wrap max-h-72 overflow-auto">
                 {tokens.map((t, i) =>
                     highlight ? (
                         <Tooltip key={i} content={<TokenTooltip entry={t} />}>
                             <span
-                                className="inline rounded-sm px-px"
-                                style={{
-                                    backgroundColor: logprobColor(t.logprob).bg,
-                                    border: `1px solid ${logprobColor(t.logprob).border}`,
-                                }}
+                                className={cn(
+                                    'inline rounded border px-px',
+                                    logprobColor(t.logprob),
+                                )}
                             >
                                 {t.token}
                             </span>
@@ -155,17 +154,17 @@ function TokenTooltip({ entry }: { entry: TokenEntry }) {
     const prob = Math.exp(entry.logprob)
     return (
         <div className="text-[10px] space-y-1">
-            <div className="font-mono text-white/90">
+            <div className="text-brand-main-50 light:text-black">
                 "{entry.token}"
             </div>
-            <div className="text-white/60 font-mono">
+            <div className="text-brand-main-50 light:text-black">
                 logprob {entry.logprob.toFixed(3)} · p {prob.toFixed(3)}
             </div>
             {entry.topLogprobs && entry.topLogprobs.length > 0 && (
-                <div className={cn('pt-1 border-t border-white/10 space-y-0.5')}>
-                    <div className="text-white/40">alternatives</div>
+                <div className={cn('pt-1 border-t border-white/10 space-y-0.5 light:border-black/10')}>
+                    <div className="text-brand-main-50 light:text-black">alternatives</div>
                     {entry.topLogprobs.slice(0, 5).map((alt, i) => (
-                        <div key={i} className="flex justify-between gap-3 font-mono text-white/60">
+                        <div key={i} className="flex justify-between gap-3 text-brand-main-50 light:text-black">
                             <span className="truncate max-w-[100px]">"{alt.token}"</span>
                             <span>{Math.exp(alt.logprob).toFixed(3)}</span>
                         </div>

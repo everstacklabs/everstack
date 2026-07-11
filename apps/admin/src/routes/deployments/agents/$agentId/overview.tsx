@@ -46,7 +46,7 @@ function ConfigField({
 }) {
   return (
     <div className="flex items-start justify-between gap-3 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2.5">
-      <div className="text-[10px] uppercase tracking-wide text-white/40">
+      <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
         {label}
       </div>
       <div
@@ -69,11 +69,11 @@ function StatCard({
 }) {
   return (
     <div className="rounded border border-brand-main-600 bg-brand-main-900/50 px-4 py-3">
-      <div className="text-[10px] uppercase tracking-wide text-white/40">
+      <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
         {label}
       </div>
       <div
-        className={`mt-2 text-sm text-white ${mono ? 'font-mono' : 'font-medium'}`}
+        className={`mt-2 text-sm text-white light:text-brand-main-50 ${mono ? 'font-mono' : 'font-medium'}`}
       >
         {value}
       </div>
@@ -99,8 +99,8 @@ function SectionCard({
           <Icon className="h-4 w-4" />
         </div>
         <div>
-          <div className="text-sm font-medium text-white">{title}</div>
-          <div className="text-xs text-white/50">{description}</div>
+          <div className="text-sm font-medium text-white light:text-brand-main-50">{title}</div>
+          <div className="text-xs text-white/50 light:text-black/50">{description}</div>
         </div>
       </div>
       {children}

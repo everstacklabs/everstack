@@ -19,7 +19,7 @@ function TanStackQueryDemo() {
 
   return (
     <div
-      className="flex items-center justify-center min-h-screen bg-gradient-to-br from-purple-100 to-blue-100 p-4 text-white"
+      className="flex items-center justify-center min-h-screen bg-gradient-to-br from-purple-100 to-blue-100 p-4 text-white light:text-brand-main-50"
       style={{
         backgroundImage:
           'radial-gradient(50% 50% at 95% 5%, #f4a460 0%, #8b4513 70%, #1a0f0a 100%)',
@@ -33,9 +33,9 @@ function TanStackQueryDemo() {
           {data.map((todo) => (
             <li
               key={todo.id}
-              className="bg-white/10 border border-white/20 rounded-lg p-3 backdrop-blur-sm shadow-md"
+              className="bg-white/10 border border-white/20 rounded-lg p-3 backdrop-blur-sm shadow-md light:bg-black/10 light:border-black/20"
             >
-              <span className="text-lg text-white">{todo.name}</span>
+              <span className="text-lg text-white light:text-brand-main-50">{todo.name}</span>
             </li>
           ))}
         </ul>

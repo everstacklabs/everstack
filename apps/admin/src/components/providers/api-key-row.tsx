@@ -44,31 +44,31 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
             {/* Key Info */}
             <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                    <div className="text-sm font-medium text-white truncate">
+                    <div className="text-sm font-medium text-white light:text-brand-main-50 truncate">
                         {apiKey.keyName}
                     </div>
 
                     {/* Add "from Config" badge */}
                     {isConfigKey && (
-                        <span className="text-xs px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 border border-blue-600/30">
+                        <span className="text-xs px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 light:text-blue-600 border border-blue-600/30">
                             Config
                         </span>
                     )}
 
                     {!apiKey.isActive && (
-                        <span className="text-xs px-1.5 py-0.5 rounded bg-yellow-600/20 text-yellow-400 border border-yellow-600/30">
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-yellow-600/20 text-yellow-400 light:text-yellow-700 border border-yellow-600/30">
                             Inactive
                         </span>
                     )}
                 </div>
-                <div className="text-xs text-white/50 font-mono">
+                <div className="text-xs text-white/50 light:text-black/50 font-mono">
                     {truncateString(apiKey.keyMasked)}
                 </div>
             </div>
 
             {/* Weight Control - disable for config keys */}
             <div className="flex items-center gap-2">
-                <Label className="text-xs text-white/60 whitespace-nowrap">Weight:</Label>
+                <Label className="text-xs text-white/60 light:text-black/60 whitespace-nowrap">Weight:</Label>
                 {isEditing && !isConfigKey ? (
                     <div className="flex items-center gap-1">
                         <Input
@@ -76,7 +76,7 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                             min="1"
                             value={weight}
                             onChange={(e) => handleWeightChange(e.target.value)}
-                            className="w-16 h-7 text-sm bg-brand-main-600 border-brand-main-400 text-white"
+                            className="w-16 h-7 text-sm bg-brand-main-600 border-brand-main-400 text-white light:text-brand-main-50"
                             autoFocus
                         />
                         <Button
@@ -86,7 +86,7 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                             onClick={handleWeightSave}
                             className="h-7 w-7 p-0"
                         >
-                            <Iconify.Icon icon="heroicons:check" className="size-4 text-green-400" />
+                            <Iconify.Icon icon="heroicons:check" className="size-4 text-green-400 light:text-green-600" />
                         </Button>
                     </div>
                 ) : (
@@ -95,7 +95,7 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                         onClick={() => !isConfigKey && setIsEditing(true)}
                         disabled={isConfigKey}
                         className={cn(
-                            "text-sm text-white px-2 py-0.5 rounded transition-colors",
+                            "text-sm text-white light:text-brand-main-50 px-2 py-0.5 rounded transition-colors",
                             isConfigKey
                                 ? "bg-brand-main-500 border border-brand-main-400 cursor-not-allowed opacity-50"
                                 : "bg-brand-main-500 border border-brand-main-400 hover:bg-brand-main-500"
@@ -120,7 +120,7 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                 >
                     <Iconify.Icon
                         icon={apiKey.isActive ? "heroicons:eye" : "heroicons:eye-slash"}
-                        className={cn("size-4", apiKey.isActive ? "text-blue-400" : "text-gray-400", isConfigKey && "opacity-50")}
+                        className={cn("size-4", apiKey.isActive ? "text-blue-400 light:text-blue-600" : "text-gray-400 light:text-gray-600", isConfigKey && "opacity-50")}
                     />
                 </Button>
                 <Button
@@ -132,7 +132,7 @@ export function APIKeyRow({ apiKey, onUpdateWeight, onToggle, onDelete }: APIKey
                     title={isConfigKey ? "Config keys cannot be deleted from UI" : "Delete"}
                     disabled={isConfigKey}
                 >
-                    <Iconify.Icon icon="heroicons:trash" className={cn("size-4 text-red-400", isConfigKey && "opacity-50")} />
+                    <Iconify.Icon icon="heroicons:trash" className={cn("size-4 text-red-400 light:text-red-600", isConfigKey && "opacity-50")} />
                 </Button>
             </div>
         </div>

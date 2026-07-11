@@ -115,19 +115,19 @@ export function SandboxCronDetailSheet({
             <div className="flex items-center justify-between gap-3">
               <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
                 <TabsTrigger
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
+                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
                   value="details"
                 >
                   Details
                 </TabsTrigger>
                 <TabsTrigger
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
+                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
                   value="activity"
                 >
                   Activity
                 </TabsTrigger>
                 <TabsTrigger
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
+                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
                   value="history"
                 >
                   History ({executions.length})
@@ -206,7 +206,7 @@ export function SandboxCronDetailSheet({
                           <div className="text-sm text-brand-main-100">
                             Auto Recreate
                           </div>
-                          <div className="text-[10px] text-white/50">
+                          <div className="text-[10px] text-white/50 light:text-black/50">
                             Recreate if sandbox restarts
                           </div>
                         </div>
@@ -286,7 +286,7 @@ export function SandboxCronDetailSheet({
                   </div>
 
                   <div className="space-y-2">
-                    <div className="text-[10px] uppercase tracking-wide text-white/40">
+                    <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
                       Command
                     </div>
                     <div className="whitespace-pre-wrap break-all rounded border border-brand-main-600 bg-brand-main-900/50 p-3 font-mono text-xs text-brand-main-100">
@@ -294,7 +294,7 @@ export function SandboxCronDetailSheet({
                     </div>
                   </div>
 
-                  <div className="text-[10px] uppercase tracking-wide text-white/40">
+                  <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
                     Run Stats
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -322,7 +322,7 @@ export function SandboxCronDetailSheet({
                   </div>
                   {cron.lastError && (
                     <div className="space-y-2">
-                      <div className="text-[10px] uppercase tracking-wide text-white/40">
+                      <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
                         Last Error
                       </div>
                       <div className="whitespace-pre-wrap break-all rounded border border-red-500/25 bg-red-500/5 p-3 text-xs text-red-200">
@@ -368,10 +368,10 @@ export function SandboxCronDetailSheet({
             <TabsContent value="history" className="mt-0 space-y-3">
               {executions.length === 0 ? (
                 <div className="rounded border border-dashed border-brand-main-600 bg-brand-main-900/30 px-3 py-8 text-center">
-                  <div className="text-sm font-medium text-white">
+                  <div className="text-sm font-medium text-white light:text-brand-main-50">
                     No recorded executions yet
                   </div>
-                  <div className="mt-1 text-xs text-white/50">
+                  <div className="mt-1 text-xs text-white/50 light:text-black/50">
                     Executions will appear here when this schedule runs.
                   </div>
                 </div>
@@ -388,11 +388,11 @@ export function SandboxCronDetailSheet({
                         >
                           {execution.status}
                         </span>
-                        <span className="text-[11px] text-white/40">
+                        <span className="text-[11px] text-white/40 light:text-black/40">
                           {formatTimestamp(execution.createdAt)}
                         </span>
                       </div>
-                      <div className="mt-2 text-xs text-white/50">
+                      <div className="mt-2 text-xs text-white/50 light:text-black/50">
                         Duration: {execution.durationMs}ms
                       </div>
                       {execution.error && (
@@ -443,7 +443,7 @@ export function SandboxCronDetailSheet({
 function ActivityRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2">
-      <div className="text-[10px] uppercase tracking-wide text-white/40">
+      <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
         {label}
       </div>
       <div className="mt-1 text-sm text-brand-main-100">{value}</div>
@@ -462,7 +462,7 @@ function ConfigField({
 }) {
   return (
     <div className="space-y-0.5">
-      <div className="text-[10px] uppercase tracking-wide text-white/40">
+      <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
         {label}
       </div>
       <div

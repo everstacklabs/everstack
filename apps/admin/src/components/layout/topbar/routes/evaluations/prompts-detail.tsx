@@ -32,7 +32,7 @@ function PromptBreadcrumb() {
         <div className="flex items-center gap-1.5">
             <Link
                 to="/evaluations/prompts-library"
-                className="text-sm font-normal text-brand-main-300 hover:text-white/80 transition-colors"
+                className="text-sm font-normal text-brand-main-300 hover:text-white/80 light:hover:text-black/80 transition-colors"
             >
                 Prompts
             </Link>
@@ -40,9 +40,9 @@ function PromptBreadcrumb() {
                 <>
                     <span className="text-brand-main-400 text-sm">/</span>
                     {isLoading ? (
-                        <span className="inline-block h-4 w-24 rounded bg-white/10 animate-pulse" />
+                        <span className="inline-block h-4 w-24 rounded bg-white/10 light:bg-black/10 animate-pulse" />
                     ) : (
-                        <span className="text-sm text-white font-normal">
+                        <span className="text-sm text-white light:text-brand-main-50 font-normal">
                             {prompt?.name ?? promptId.substring(0, 12) + '...'}
                         </span>
                     )}

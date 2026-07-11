@@ -129,14 +129,14 @@ function CodeBlock({ code }: { code: string }) {
   }
   return (
     <div className="group relative">
-      <pre className="overflow-x-auto rounded border border-brand-main-700 bg-brand-main-900/70 p-3 font-mono text-[11px] leading-relaxed text-white/80">
+      <pre className="overflow-x-auto rounded border border-brand-main-700 bg-brand-main-900/70 p-3 font-mono text-[11px] leading-relaxed text-white/80 light:text-black/80">
         {code}
       </pre>
       <button
         type="button"
         onClick={copy}
         aria-label="Copy code"
-        className="absolute right-2 top-2 rounded border border-brand-main-700 bg-brand-main-800 p-1.5 text-white/50 opacity-0 transition hover:text-white/90 group-hover:opacity-100"
+        className="absolute right-2 top-2 rounded border border-brand-main-700 bg-brand-main-800 p-1.5 text-white/50 opacity-0 transition hover:text-white/90 light:text-black/50 light:hover:text-black/90 group-hover:opacity-100"
       >
         <Iconify.Icon icon={copied ? 'lucide:check' : 'lucide:copy'} className="size-3.5" />
       </button>
@@ -149,7 +149,7 @@ function SnippetList({ snippets }: { snippets: Snippet[] }) {
     <div className="space-y-4">
       {snippets.map((s) => (
         <div key={s.label} className="space-y-1.5">
-          <div className="text-[11px] font-medium uppercase tracking-wide text-white/40">{s.label}</div>
+          <div className="text-[11px] font-medium uppercase tracking-wide text-white/40 light:text-black/40">{s.label}</div>
           <CodeBlock code={s.code} />
         </div>
       ))}
@@ -177,7 +177,7 @@ export function IssueConnectSheet({ variant = 'cta' }: { variant?: 'topbar' | 'c
       <SheetContent side="right" className="flex w-full flex-col gap-0 sm:min-w-[560px]">
         <SheetHeader>
           <SheetTitle>Send errors from your code</SheetTitle>
-          <SheetDescription className="mt-1 text-xs leading-relaxed text-white/55">
+          <SheetDescription className="mt-1 text-xs leading-relaxed text-white/55 light:text-black/55">
             Issues are detected automatically, not created by hand. Any failed LLM call you proxy through
             the Everstack gateway already shows up here. To report errors from code that does not go
             through the gateway, use the SDK helpers below. Everstack groups recurring failures by their

@@ -1,30 +1,30 @@
-"use client"
+"use client";
 
-import * as React from "react"
-import * as SheetPrimitive from "@radix-ui/react-dialog"
-import { XIcon } from "lucide-react"
-import { cn } from "../../lib/utils.js"
+import * as React from "react";
+import * as SheetPrimitive from "@radix-ui/react-dialog";
+import { XIcon } from "lucide-react";
+import { cn } from "../../lib/utils.js";
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />
+  return <SheetPrimitive.Root data-slot="sheet" {...props} />;
 }
 
 function SheetTrigger({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Trigger>) {
-  return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />
+  return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
 }
 
 function SheetClose({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Close>) {
-  return <SheetPrimitive.Close data-slot="sheet-close" {...props} />
+  return <SheetPrimitive.Close data-slot="sheet-close" {...props} />;
 }
 
 function SheetPortal({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
+  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
 }
 
 function SheetOverlay({
@@ -36,11 +36,11 @@ function SheetOverlay({
       data-slot="sheet-overlay"
       className={cn(
         "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50",
-        className
+        className,
       )}
       {...props}
     />
-  )
+  );
 }
 
 function SheetContent({
@@ -50,8 +50,8 @@ function SheetContent({
   overlayClassName,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
-  side?: "top" | "right" | "bottom" | "left"
-  overlayClassName?: string
+  side?: "top" | "right" | "bottom" | "left";
+  overlayClassName?: string;
 }) {
   return (
     <SheetPortal>
@@ -59,59 +59,62 @@ function SheetContent({
       <SheetPrimitive.Content
         data-slot="sheet-content"
         className={cn(
-          "bg-brand-main-700 text-white data-[state=open]:animate-in pt-0 data-[state=closed]:animate-out fixed z-50 flex flex-col shadow-lg transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500 data-[state=open]:focus:outline-none data-[state=open]:focus:ring-0 data-[state=closed]:focus:ring-0 data-[state=open]:focus:ring-offset-0 data-[state=open]:focus:outline-hidden",
+          "bg-brand-main-700 light:bg-background text-white light:text-foreground data-[state=open]:animate-in pt-0 data-[state=closed]:animate-out fixed z-50 flex flex-col shadow-lg transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500 data-[state=open]:focus:outline-none data-[state=open]:focus:ring-0 data-[state=closed]:focus:ring-0 data-[state=open]:focus:ring-offset-0 data-[state=open]:focus:outline-hidden",
           side === "right" &&
-          "data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right inset-y-0 right-0 h-full w-3/4 border-l border-brand-main-600 sm:max-w-sm data-[state=closed]:focus:ring-0 data-[state=closed]:focus:ring-offset-0 data-[state=closed]:focus:outline-hidden",
+            "data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right inset-y-0 right-0 h-full w-3/4 border-l border-brand-main-600 light:border-border sm:max-w-sm data-[state=closed]:focus:ring-0 data-[state=closed]:focus:ring-offset-0 data-[state=closed]:focus:outline-hidden",
           side === "left" &&
-          "data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left inset-y-0 left-0 h-full w-3/4 border-r border-brand-main-600 sm:max-w-sm data-[state=closed]:focus:ring-0 data-[state=closed]:focus:ring-offset-0 data-[state=closed]:focus:outline-hidden",
+            "data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left inset-y-0 left-0 h-full w-3/4 border-r border-brand-main-600 light:border-border sm:max-w-sm data-[state=closed]:focus:ring-0 data-[state=closed]:focus:ring-offset-0 data-[state=closed]:focus:outline-hidden",
           side === "top" &&
-          "data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top inset-x-0 top-0 h-auto border-b border-brand-main-600 data-[state=closed]:focus:ring-0 data-[state=closed]:focus:ring-offset-0 data-[state=closed]:focus:outline-hidden",
+            "data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top inset-x-0 top-0 h-auto border-b border-brand-main-600 light:border-border data-[state=closed]:focus:ring-0 data-[state=closed]:focus:ring-offset-0 data-[state=closed]:focus:outline-hidden",
           side === "bottom" &&
-          "data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom inset-x-0 bottom-0 h-auto border-t border-brand-main-600 data-[state=closed]:focus:ring-0 data-[state=closed]:focus:ring-offset-0 data-[state=closed]:focus:outline-hidden",
-          className
+            "data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom inset-x-0 bottom-0 h-auto border-t border-brand-main-600 light:border-border data-[state=closed]:focus:ring-0 data-[state=closed]:focus:ring-offset-0 data-[state=closed]:focus:outline-hidden",
+          className,
         )}
         {...props}
       >
         {children}
       </SheetPrimitive.Content>
     </SheetPortal>
-  )
+  );
 }
 
 function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div className="flex items-center justify-between min-h-[51px] px-4 border-b border-brand-main-500">
+    <div className="flex items-center justify-between min-h-10 px-3 border-b border-brand-main-500 light:border-border">
       <div
         data-slot="sheet-header"
         className={cn("flex", className)}
         {...props}
       />
-      <SheetPrimitive.Close className="hover:bg-white/10 rounded-sm p-1.5 opacity-70 transition-opacity hover:opacity-100 focus:ring-0 focus:ring-white/20 focus:ring-offset-0 focus:outline-hidden disabled:pointer-events-none z-10">
+      <SheetPrimitive.Close className="hover:bg-white/10 light:hover:bg-black/10 rounded-sm p-1 opacity-70 transition-opacity hover:opacity-100 focus:ring-0 focus:ring-white/20 light:focus:ring-black/20 focus:ring-offset-0 focus:outline-hidden disabled:pointer-events-none z-10 light:text-muted-foreground light:hover:text-foreground">
         <XIcon className="size-4" />
         <span className="sr-only">Close</span>
       </SheetPrimitive.Close>
     </div>
-  )
+  );
 }
 
 function SheetBody({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-body"
-      className={cn("flex-1 overflow-y-auto px-3", className)}
+      className={cn("flex-1 overflow-y-auto px-2.5 text-white light:text-foreground", className)}
       {...props}
     />
-  )
+  );
 }
 
 function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-footer"
-      className={cn("mt-auto flex flex-col gap-2 px-6 py-4 border-t border-brand-main-600", className)}
+      className={cn(
+        "mt-auto flex flex-col gap-2 px-3 py-2.5 border-t border-brand-main-600 light:border-border",
+        className,
+      )}
       {...props}
     />
-  )
+  );
 }
 
 function SheetTitle({
@@ -121,10 +124,13 @@ function SheetTitle({
   return (
     <SheetPrimitive.Title
       data-slot="sheet-title"
-      className={cn("text-white font-semibold text-lg", className)}
+      className={cn(
+        "text-white light:text-foreground font-semibold text-base",
+        className,
+      )}
       {...props}
     />
-  )
+  );
 }
 
 function SheetDescription({
@@ -134,10 +140,10 @@ function SheetDescription({
   return (
     <SheetPrimitive.Description
       data-slot="sheet-description"
-      className={cn("text-white/70 text-sm", className)}
+      className={cn("text-white/70 light:text-muted-foreground text-xs", className)}
       {...props}
     />
-  )
+  );
 }
 
 export {
@@ -150,4 +156,4 @@ export {
   SheetFooter,
   SheetTitle,
   SheetDescription,
-}
+};

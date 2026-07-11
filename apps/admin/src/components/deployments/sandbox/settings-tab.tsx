@@ -39,7 +39,7 @@ export function SettingsTab() {
 
     if (!inst) {
         return (
-            <div className="flex items-center justify-center h-full text-sm text-white/50">
+            <div className="flex items-center justify-center h-full text-sm text-white/50 light:text-black/50">
                 Sandbox not found.
             </div>
         )
@@ -77,29 +77,29 @@ export function SettingsTab() {
         <div className="h-full overflow-y-auto p-4 space-y-4 max-w-3xl">
             {/* Identity */}
             <section className="rounded-lg border border-brand-main-700 bg-brand-main-900/50 p-4">
-                <h3 className="text-sm font-medium text-white/80 mb-3">Sandbox</h3>
+                <h3 className="text-sm font-medium text-white/80 light:text-black/80 mb-3">Sandbox</h3>
                 <dl className="grid grid-cols-[140px_1fr] gap-y-2 text-sm">
-                    <dt className="text-white/45">Name</dt>
-                    <dd className="text-white/85">{inst.name?.trim() || '(unnamed)'}</dd>
-                    <dt className="text-white/45">State</dt>
-                    <dd className="text-white/85">{sandboxStatusLabel(inst)}</dd>
-                    <dt className="text-white/45">ID</dt>
-                    <dd className="text-white/85 font-mono text-xs">{inst.id}</dd>
+                    <dt className="text-white/45 light:text-black/45">Name</dt>
+                    <dd className="text-white/85 light:text-black/85">{inst.name?.trim() || '(unnamed)'}</dd>
+                    <dt className="text-white/45 light:text-black/45">State</dt>
+                    <dd className="text-white/85 light:text-black/85">{sandboxStatusLabel(inst)}</dd>
+                    <dt className="text-white/45 light:text-black/45">ID</dt>
+                    <dd className="text-white/85 light:text-black/85 font-mono text-xs">{inst.id}</dd>
                     {inst.shortCode && (
                         <>
-                            <dt className="text-white/45">Short code</dt>
-                            <dd className="text-white/85 font-mono text-xs">{inst.shortCode}</dd>
+                            <dt className="text-white/45 light:text-black/45">Short code</dt>
+                            <dd className="text-white/85 light:text-black/85 font-mono text-xs">{inst.shortCode}</dd>
                         </>
                     )}
-                    <dt className="text-white/45">Image</dt>
-                    <dd className="text-white/85 font-mono text-xs">{inst.image}</dd>
-                    <dt className="text-white/45">Backend</dt>
-                    <dd className="text-white/85">{inst.backend}</dd>
-                    <dt className="text-white/45">Created</dt>
-                    <dd className="text-white/85">{inst.createdAt ? new Date(inst.createdAt).toLocaleString() : ''}</dd>
+                    <dt className="text-white/45 light:text-black/45">Image</dt>
+                    <dd className="text-white/85 light:text-black/85 font-mono text-xs">{inst.image}</dd>
+                    <dt className="text-white/45 light:text-black/45">Backend</dt>
+                    <dd className="text-white/85 light:text-black/85">{inst.backend}</dd>
+                    <dt className="text-white/45 light:text-black/45">Created</dt>
+                    <dd className="text-white/85 light:text-black/85">{inst.createdAt ? new Date(inst.createdAt).toLocaleString() : ''}</dd>
                     {inst.errorReason && (
                         <>
-                            <dt className="text-white/45">Error reason</dt>
+                            <dt className="text-white/45 light:text-black/45">Error reason</dt>
                             <dd className="text-brand-secondary-200 font-mono text-xs">{inst.errorReason}</dd>
                         </>
                     )}
@@ -108,8 +108,8 @@ export function SettingsTab() {
 
             {/* Auto-lifecycle */}
             <section className="rounded-lg border border-brand-main-700 bg-brand-main-900/50 p-4">
-                <h3 className="text-sm font-medium text-white/80 mb-1">Auto-lifecycle</h3>
-                <p className="text-xs text-white/45 mb-4 leading-relaxed">
+                <h3 className="text-sm font-medium text-white/80 light:text-black/80 mb-1">Auto-lifecycle</h3>
+                <p className="text-xs text-white/45 light:text-black/45 mb-4 leading-relaxed">
                     Intervals are in minutes. Auto-stop counts from the last activity (shell input,
                     commands, preview traffic); auto-archive and auto-delete count from when the
                     sandbox stopped.
@@ -152,18 +152,18 @@ export function SettingsTab() {
             {/* Troubleshooting: the one place the legacy session id is
                 visible, for support correlation with gateway logs. */}
             <details className="rounded-lg border border-brand-main-700 bg-brand-main-900/30 p-4">
-                <summary className="text-xs text-white/45 cursor-pointer select-none">
+                <summary className="text-xs text-white/45 light:text-black/45 cursor-pointer select-none">
                     Troubleshooting details
                 </summary>
                 <dl className="grid grid-cols-[140px_1fr] gap-y-2 text-sm mt-3">
-                    <dt className="text-white/45">Session ID</dt>
-                    <dd className="text-white/70 font-mono text-xs break-all">{inst.sessionId}</dd>
-                    <dt className="text-white/45">Container ID</dt>
-                    <dd className="text-white/70 font-mono text-xs break-all">{inst.containerId || '(none)'}</dd>
-                    <dt className="text-white/45">Lifecycle state</dt>
-                    <dd className="text-white/70 font-mono text-xs">{inst.lifecycleState || inst.status}</dd>
-                    <dt className="text-white/45">Desired state</dt>
-                    <dd className="text-white/70 font-mono text-xs">{inst.desiredState || '(unknown)'}</dd>
+                    <dt className="text-white/45 light:text-black/45">Session ID</dt>
+                    <dd className="text-white/70 light:text-black/70 font-mono text-xs break-all">{inst.sessionId}</dd>
+                    <dt className="text-white/45 light:text-black/45">Container ID</dt>
+                    <dd className="text-white/70 light:text-black/70 font-mono text-xs break-all">{inst.containerId || '(none)'}</dd>
+                    <dt className="text-white/45 light:text-black/45">Lifecycle state</dt>
+                    <dd className="text-white/70 light:text-black/70 font-mono text-xs">{inst.lifecycleState || inst.status}</dd>
+                    <dt className="text-white/45 light:text-black/45">Desired state</dt>
+                    <dd className="text-white/70 light:text-black/70 font-mono text-xs">{inst.desiredState || '(unknown)'}</dd>
                 </dl>
             </details>
         </div>
@@ -185,17 +185,17 @@ function IntervalField({
 }) {
     return (
         <label className="flex flex-col gap-1">
-            <span className="text-xs text-white/55">
-                {label} <span className="text-white/30">({hint})</span>
+            <span className="text-xs text-white/55 light:text-black/55">
+                {label} <span className="text-white/30 light:text-black/30">({hint})</span>
             </span>
             <input
                 type="number"
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
                 placeholder={current}
-                className="bg-brand-main-800 border border-brand-main-600 rounded px-2.5 py-1.5 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-brand-secondary-500/50"
+                className="bg-brand-main-800 border border-brand-main-600 rounded px-2.5 py-1.5 text-sm text-white light:text-brand-main-50 placeholder:text-white/30 light:placeholder:text-black/30 focus:outline-none focus:border-brand-secondary-500/50"
             />
-            <span className="text-[10px] text-white/35">current: {current}</span>
+            <span className="text-[10px] text-white/35 light:text-black/35">current: {current}</span>
         </label>
     )
 }

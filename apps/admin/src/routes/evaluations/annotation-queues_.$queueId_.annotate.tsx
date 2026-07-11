@@ -43,12 +43,12 @@ function MetricCard({
                             <div className="text-brand-secondary-300">{icon}</div>
                         </div>
                         <div className="min-w-0">
-                            <div className="text-xs text-white uppercase tracking-wide truncate">
+                            <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
                                 {label}
                             </div>
                         </div>
                     </div>
-                    <div className="text-sm font-semibold text-white">
+                    <div className="text-sm font-semibold text-white light:text-brand-main-50">
                         {value}
                     </div>
                 </div>
@@ -265,7 +265,7 @@ function AnnotateTrooperPageContent() {
                         }
                     />
                 </div>
-                <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-white/30">
+                <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-white/30 light:text-black/30">
                     <Keyboard className="h-3 w-3" />
                     <span>
                         <kbd className="font-mono">Enter</kbd> submit ·{' '}
@@ -289,13 +289,13 @@ function AnnotateTrooperPageContent() {
                             <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-2">
                                 <Iconify.Icon icon="heroicons:check-circle" className="size-10 text-brand-secondary-700" />
                             </span>
-                            <h3 className="text-lg font-medium text-white">All items annotated!</h3>
-                            <p className="text-sm text-white/60 text-center">
+                            <h3 className="text-lg font-medium text-white light:text-brand-main-50">All items annotated!</h3>
+                            <p className="text-sm text-white/60 light:text-black/60 text-center">
                                 There are no more pending items in this queue.
                             </p>
                             <Button
                                 variant="outline"
-                                className="border-brand-main-600 text-brand-main-100 hover:text-white"
+                                className="border-brand-main-600 text-brand-main-100 hover:text-white light:hover:text-brand-main-50"
                                 onClick={() => navigate({ to: '/evaluations/annotation-queues/$queueId', params: { queueId } })}
                             >
                                 Back to Queue
@@ -305,7 +305,7 @@ function AnnotateTrooperPageContent() {
                         <div className="space-y-3">
                             <div className="flex items-center gap-4 text-xs">
                                 <div className="flex items-center gap-1.5">
-                                    <span className="text-white/40">Trace ID</span>
+                                    <span className="text-white/40 light:text-black/40">Trace ID</span>
                                     <Link
                                         to="/observability/traces"
                                         search={{ trace: currentItem.traceId } as any}
@@ -318,8 +318,8 @@ function AnnotateTrooperPageContent() {
                                 </div>
                                 {currentItem.observationId && (
                                     <div className="flex items-center gap-1.5">
-                                        <span className="text-white/40">Observation</span>
-                                        <span className="font-mono text-white">{currentItem.observationId}</span>
+                                        <span className="text-white/40 light:text-black/40">Observation</span>
+                                        <span className="font-mono text-white light:text-brand-main-50">{currentItem.observationId}</span>
                                     </div>
                                 )}
                             </div>
@@ -327,12 +327,12 @@ function AnnotateTrooperPageContent() {
                             <Card className="border-brand-main-600 bg-brand-main-900/50">
                                 <CardContent>
                                     <div className="bg-brand-main-950 rounded p-4 border border-brand-main-600 min-h-[300px]">
-                                        <p className="text-white/40 text-sm italic">
+                                        <p className="text-white/40 light:text-black/40 text-sm italic">
                                             Trace viewer will be integrated here. The trace data for {currentItem.traceId} would be displayed,
                                             showing the full request/response, model used, and any observations.
                                         </p>
                                         {currentItem.metadata && (
-                                            <pre className="mt-4 text-xs text-white/60 font-mono overflow-auto">
+                                            <pre className="mt-4 text-xs text-white/60 light:text-black/60 font-mono overflow-auto">
                                                 {JSON.stringify(currentItem.metadata, null, 2)}
                                             </pre>
                                         )}
@@ -347,16 +347,16 @@ function AnnotateTrooperPageContent() {
                 <div className="w-[380px] overflow-auto p-4 bg-brand-main-950/50">
                     {currentItem && (
                         <div className="space-y-5">
-                            <h3 className="text-white text-sm font-medium uppercase tracking-wide">Scores</h3>
+                            <h3 className="text-white light:text-brand-main-50 text-sm font-medium uppercase tracking-wide">Scores</h3>
 
                             {relevantConfigs.length === 0 ? (
-                                <p className="text-white/40 text-sm">No score configs assigned to this queue.</p>
+                                <p className="text-white/40 light:text-black/40 text-sm">No score configs assigned to this queue.</p>
                             ) : (
                                 relevantConfigs.map((config: any) => (
                                     <div key={config.id} className="space-y-2">
                                         <Label className="text-brand-main-100">{config.name}</Label>
                                         {config.description && (
-                                            <p className="text-white/40 text-xs">{config.description}</p>
+                                            <p className="text-white/40 light:text-black/40 text-xs">{config.description}</p>
                                         )}
 
                                         {config.dataType === 'boolean' ? (
@@ -367,7 +367,7 @@ function AnnotateTrooperPageContent() {
                                                     variant={scores[config.id] === 1 ? 'default' : 'outline'}
                                                     className={scores[config.id] === 1
                                                         ? 'bg-emerald-600 hover:bg-emerald-500'
-                                                        : 'border-brand-main-600 text-brand-main-100 hover:text-white'}
+                                                        : 'border-brand-main-600 text-brand-main-100 hover:text-white light:hover:text-brand-main-50'}
                                                     onClick={() => handleScoreChange(config.id, 1)}
                                                 >
                                                     Yes
@@ -378,7 +378,7 @@ function AnnotateTrooperPageContent() {
                                                     variant={scores[config.id] === 0 ? 'default' : 'outline'}
                                                     className={scores[config.id] === 0
                                                         ? 'bg-red-600 hover:bg-red-500'
-                                                        : 'border-brand-main-600 text-brand-main-100 hover:text-white'}
+                                                        : 'border-brand-main-600 text-brand-main-100 hover:text-white light:hover:text-brand-main-50'}
                                                     onClick={() => handleScoreChange(config.id, 0)}
                                                 >
                                                     No
@@ -393,7 +393,7 @@ function AnnotateTrooperPageContent() {
                                                 value={scores[config.id] ?? ''}
                                                 onChange={(e) => handleScoreChange(config.id, Number(e.target.value))}
                                                 placeholder={`${config.minValue ?? 0} - ${config.maxValue ?? 1}`}
-                                                className="border-brand-main-700 bg-brand-main-900/60 text-white w-full"
+                                                className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50 w-full"
                                             />
                                         )}
                                     </div>
@@ -408,18 +408,18 @@ function AnnotateTrooperPageContent() {
                                     onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setComment(e.target.value)}
                                     rows={3}
                                     placeholder="Any additional notes... (Cmd+Enter to submit)"
-                                    className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                    className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                 />
                             </div>
 
                             <div className="flex gap-2 pt-2">
                                 <Button
                                     variant="outline"
-                                    className="flex-1 border-brand-main-600 text-brand-main-100 hover:text-white"
+                                    className="flex-1 border-brand-main-600 text-brand-main-100 hover:text-white light:hover:text-brand-main-50"
                                     onClick={handleSkip}
                                     disabled={isSkipping}
                                 >
-                                    {isSkipping ? 'Skipping...' : 'Skip'}
+                                    {isSkipping ?'Skipping...' : 'Skip'}
                                 </Button>
                                 <Button
                                     className="flex-1"
@@ -431,7 +431,7 @@ function AnnotateTrooperPageContent() {
                             </div>
 
                             {submitMutation.error && (
-                                <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+                                <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600">
                                     {(submitMutation.error as Error).message}
                                 </div>
                             )}

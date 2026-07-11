@@ -45,11 +45,11 @@ function FunctionsPage() {
     <div className="flex flex-col h-full w-full">
       <div className="min-h-0 h-full justify-center items-center overflow-hidden flex flex-col">
         {isLoading ? (
-          <div className="flex-1 flex items-center justify-center text-white/70">
+          <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
             <Loader loaderText="Loading functions..." />
           </div>
         ) : error ? (
-          <div className="flex-1 flex items-center justify-center text-red-400">
+          <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
             Error loading functions: {error.message}
           </div>
         ) : functions.length === 0 ? (
@@ -63,10 +63,10 @@ function FunctionsPage() {
                 />
               </div>
             </div>
-            <h3 className="text-base font-medium text-white mb-2">
+            <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
               No functions yet
             </h3>
-            <p className="text-sm text-white/50 max-w-md text-center leading-relaxed mb-4">
+            <p className="text-sm text-white/50 light:text-black/50 max-w-md text-center leading-relaxed mb-4">
               Create reusable tools that let agents call your APIs, services,
               and custom logic for lookups, actions, and lightweight processing.
             </p>
@@ -89,10 +89,10 @@ function FunctionsPage() {
                     />
                   </div>
                   <div className="flex-1 space-y-1.5 pr-2">
-                    <p className="text-sm font-medium leading-none text-white">
+                    <p className="text-sm font-medium leading-none text-white light:text-brand-main-50">
                       Recommended first function patterns
                     </p>
-                    <p className="text-sm leading-relaxed text-white/55">
+                    <p className="text-sm leading-relaxed text-white/55 light:text-black/55">
                       Start with a few stable tools like customer lookup, order
                       history, ticket creation, or lightweight data transforms.
                       Functions work best when each tool exposes one clear action.
@@ -101,7 +101,7 @@ function FunctionsPage() {
                   <button
                     type="button"
                     onClick={dismissBanner}
-                    className="shrink-0 rounded p-1 text-white/40 hover:text-white hover:bg-brand-main-600 transition-colors"
+                    className="shrink-0 rounded p-1 text-white/40 light:text-black/40 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-600 transition-colors"
                   >
                     <X size={14} />
                   </button>

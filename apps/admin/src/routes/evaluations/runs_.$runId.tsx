@@ -31,11 +31,11 @@ export const Route = createFileRoute('/evaluations/runs_/$runId')({
 
 function StatusIcon({ status }: { status?: string }) {
     const s = status?.toLowerCase()
-    if (s === 'completed') return <Check className="h-4 w-4 text-emerald-400" />
-    if (s === 'running') return <Activity className="h-4 w-4 text-blue-400 animate-pulse" />
-    if (s === 'failed') return <X className="h-4 w-4 text-red-400" />
-    if (s === 'cancelled') return <X className="h-4 w-4 text-white/40" />
-    return <Clock className="h-4 w-4 text-yellow-400" />
+    if (s === 'completed') return <Check className="h-4 w-4 text-emerald-400 light:text-emerald-600" />
+    if (s === 'running') return <Activity className="h-4 w-4 text-blue-400 light:text-blue-600 animate-pulse" />
+    if (s === 'failed') return <X className="h-4 w-4 text-red-400 light:text-red-600" />
+    if (s === 'cancelled') return <X className="h-4 w-4 text-white/40 light:text-black/40" />
+    return <Clock className="h-4 w-4 text-yellow-400 light:text-yellow-700" />
 }
 
 function MetricCard({
@@ -56,12 +56,12 @@ function MetricCard({
                             <div className="text-brand-secondary-300">{icon}</div>
                         </div>
                         <div className="min-w-0">
-                            <div className="text-xs text-white uppercase tracking-wide truncate">
+                            <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
                                 {label}
                             </div>
                         </div>
                     </div>
-                    <div className="text-sm font-semibold text-white">
+                    <div className="text-sm font-semibold text-white light:text-brand-main-50">
                         {value}
                     </div>
                 </div>
@@ -190,7 +190,7 @@ function EvalRunDetailPageContent() {
                     ? JSON.stringify(item.input)
                     : null
                 return (
-                    <span className="truncate font-mono text-xs text-white">
+                    <span className="truncate font-mono text-xs text-white light:text-brand-main-50">
                         {val ?? '-'}
                     </span>
                 )
@@ -206,7 +206,7 @@ function EvalRunDetailPageContent() {
                     ? JSON.stringify(item.output)
                     : null
                 return (
-                    <span className="truncate font-mono text-xs text-white/60">
+                    <span className="truncate font-mono text-xs text-white/60 light:text-black/60">
                         {val ?? '-'}
                     </span>
                 )
@@ -225,7 +225,7 @@ function EvalRunDetailPageContent() {
             width: 200,
             minWidth: 120,
             render: (item: any) => (
-                <span className="truncate text-xs text-red-400">
+                <span className="truncate text-xs text-red-400 light:text-red-600">
                     {item.error || '-'}
                 </span>
             ),
@@ -237,16 +237,16 @@ function EvalRunDetailPageContent() {
             minWidth: 140,
             render: (item: any) => {
                 if (!item.scores || Object.keys(item.scores).length === 0) {
-                    return <span className="text-xs text-white/60">-</span>
+                    return <span className="text-xs text-white/60 light:text-black/60">-</span>
                 }
                 const entries = Object.entries(item.scores).filter(
                     ([k]) => !k.endsWith('_reason') && !k.endsWith('_error')
                 )
                 if (entries.length === 0) {
-                    return <span className="text-xs text-white/60">-</span>
+                    return <span className="text-xs text-white/60 light:text-black/60">-</span>
                 }
                 return (
-                    <span className="text-xs text-white/60">
+                    <span className="text-xs text-white/60 light:text-black/60">
                         {entries.map(([k, v]) => {
                             const display = v === true ? 'Pass' : v === false ? 'Fail' : typeof v === 'number' ? (v as number).toFixed(2) : String(v)
                             return `${k}: ${display}`
@@ -261,7 +261,7 @@ function EvalRunDetailPageContent() {
             width: 100,
             minWidth: 80,
             render: (item: any) => (
-                <span className="p-0.5 text-xs text-white/60">
+                <span className="p-0.5 text-xs text-white/60 light:text-black/60">
                     {item.latencyMs ? `${item.latencyMs}ms` : '-'}
                 </span>
             ),
@@ -273,7 +273,7 @@ function EvalRunDetailPageContent() {
             minWidth: 80,
             render: (item: any) => {
                 const tid: string | undefined = item.traceId || item.trace_id
-                if (!tid) return <span className="text-xs text-white/30">-</span>
+                if (!tid) return <span className="text-xs text-white/30 light:text-black/30">-</span>
                 return (
                     <a
                         href={`/observability/traces?trace=${encodeURIComponent(tid)}`}
@@ -298,13 +298,13 @@ function EvalRunDetailPageContent() {
 
     if (!run) {
         return (
-            <div className="flex flex-col flex-1 items-center justify-center text-white/70 gap-4">
+            <div className="flex flex-col flex-1 items-center justify-center text-white/70 light:text-black/70 gap-4">
                 <div className="text-center flex flex-col justify-center items-center space-y-2">
                     <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
                         <Iconify.Icon icon="heroicons:beaker" className="size-10 text-brand-secondary-700" />
                     </span>
-                    <h3 className="text-lg font-medium text-white">Eval run not found</h3>
-                    <p className="text-sm w-2/3 mb-4 text-center text-white/60">
+                    <h3 className="text-lg font-medium text-white light:text-brand-main-50">Eval run not found</h3>
+                    <p className="text-sm w-2/3 mb-4 text-center text-white/60 light:text-black/60">
                         The evaluation run you're looking for doesn't exist or has been deleted.
                     </p>
                 </div>
@@ -332,7 +332,7 @@ function EvalRunDetailPageContent() {
                 {/* Actions */}
                 <div className="flex items-center justify-end gap-2">
                     {isBaseline && (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-amber-500/20 text-amber-400 light:text-amber-700 border border-amber-500/30">
                             <Flag className="h-3 w-3" /> Baseline
                         </span>
                     )}
@@ -413,8 +413,8 @@ function EvalRunDetailPageContent() {
                         <CardContent className="!py-3">
                             <div className="space-y-2">
                                 <div className="flex justify-between text-xs">
-                                    <span className="text-white/40">{processedItems} of {totalItems} items processed ({completedItems} passed, {failedItems} failed)</span>
-                                    <span className="text-white/40">{Math.round(progressPercent)}%</span>
+                                    <span className="text-white/40 light:text-black/40">{processedItems} of {totalItems} items processed ({completedItems} passed, {failedItems} failed)</span>
+                                    <span className="text-white/40 light:text-black/40">{Math.round(progressPercent)}%</span>
                                 </div>
                                 <Progress value={progressPercent} className="h-1.5" />
                             </div>
@@ -426,18 +426,18 @@ function EvalRunDetailPageContent() {
                 {summary && (summary as any).scores?.length > 0 && (
                     <Card className="border-brand-main-600 bg-brand-main-900/50">
                         <CardHeader className="!pb-2">
-                            <CardTitle className="text-white text-sm font-medium">Score Summary</CardTitle>
+                            <CardTitle className="text-white light:text-brand-main-50 text-sm font-medium">Score Summary</CardTitle>
                         </CardHeader>
                         <CardContent className="!pt-0">
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                                 {(summary as any).scores.map((score: any) => (
                                     <div key={score.name} className="bg-brand-main-800/50 rounded-md p-3 border border-brand-main-600">
-                                        <div className="text-white/40 text-xs uppercase tracking-wide">{score.name}</div>
-                                        <div className="text-xl font-bold text-white mt-1">
+                                        <div className="text-white/40 light:text-black/40 text-xs uppercase tracking-wide">{score.name}</div>
+                                        <div className="text-xl font-bold text-white light:text-brand-main-50 mt-1">
                                             {typeof score.avgScore === 'number' ? score.avgScore.toFixed(2) : score.avgScore ?? '-'}
                                         </div>
                                         {score.minScore !== undefined && (
-                                            <div className="text-[10px] text-white/30 mt-1">
+                                            <div className="text-[10px] text-white/30 light:text-black/30 mt-1">
                                                 min: {score.minScore?.toFixed?.(2) ?? score.minScore} / max: {score.maxScore?.toFixed?.(2) ?? score.maxScore}
                                             </div>
                                         )}
@@ -450,26 +450,26 @@ function EvalRunDetailPageContent() {
 
                 {/* Regression Result */}
                 {hasRegression && regressedScores.length > 0 && (
-                    <Card className="border-red-500/30 bg-red-950/20">
+                    <Card className="border-red-500/30 bg-red-950/20 light:bg-red-50">
                         <CardHeader className="!pb-2">
-                            <CardTitle className="text-red-400 text-sm font-medium flex items-center gap-2">
+                            <CardTitle className="text-red-400 light:text-red-600 text-sm font-medium flex items-center gap-2">
                                 <TrendingDown className="h-4 w-4" /> Regression Detected
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="!pt-0">
-                            <p className="text-xs text-white/50 mb-3">
+                            <p className="text-xs text-white/50 light:text-black/50 mb-3">
                                 {regressedScores.length} score{regressedScores.length > 1 ? 's' : ''} regressed compared to baseline run
                             </p>
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                                 {regressedScores.map((score: any) => (
-                                    <div key={score.scoreName} className="bg-red-900/20 rounded-md p-3 border border-red-500/20">
-                                        <div className="text-white/40 text-xs uppercase tracking-wide">{score.scoreName}</div>
+                                    <div key={score.scoreName} className="bg-red-900/20 light:bg-red-100 rounded-md p-3 border border-red-500/20">
+                                        <div className="text-white/40 light:text-black/40 text-xs uppercase tracking-wide">{score.scoreName}</div>
                                         <div className="flex items-center gap-2 mt-1">
-                                            <span className="text-white/50 text-sm">{score.baselineAvg?.toFixed(2)}</span>
-                                            <ArrowDown className="h-3 w-3 text-red-400" />
-                                            <span className="text-red-400 text-sm font-bold">{score.currentAvg?.toFixed(2)}</span>
+                                            <span className="text-white/50 light:text-black/50 text-sm">{score.baselineAvg?.toFixed(2)}</span>
+                                            <ArrowDown className="h-3 w-3 text-red-400 light:text-red-600" />
+                                            <span className="text-red-400 light:text-red-600 text-sm font-bold">{score.currentAvg?.toFixed(2)}</span>
                                         </div>
-                                        <div className="text-[10px] text-red-400/60 mt-1">
+                                        <div className="text-[10px] text-red-400/60 light:text-red-600/60 mt-1">
                                             {(score.deltaPercent * -100)?.toFixed(1)}% drop
                                         </div>
                                     </div>
@@ -496,7 +496,7 @@ function EvalRunDetailPageContent() {
                         <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
                             <Iconify.Icon icon="heroicons:beaker" className="size-8 text-brand-secondary-700" />
                         </span>
-                        <p className="text-sm text-white/40">
+                        <p className="text-sm text-white/40 light:text-black/40">
                             {isRunning || isPending ? 'Evaluation in progress...' : 'No items evaluated.'}
                         </p>
                     </div>

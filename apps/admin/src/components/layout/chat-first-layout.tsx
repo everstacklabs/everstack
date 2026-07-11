@@ -29,6 +29,6 @@ function ContextPanelContent({
   }
 
   return (
-    <p className="text-sm text-white/50">No content to display.</p>
+    <p className="text-sm text-white/50 light:text-black/50">No content to display.</p>
   )
 }

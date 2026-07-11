@@ -61,7 +61,7 @@ function SessionsPage() {
                             <Badge
                                 key={k}
                                 variant="outline"
-                                className="text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/80 capitalize"
+                                className="text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/80 light:text-black/80 capitalize"
                             >
                                 {k}
                             </Badge>
@@ -123,7 +123,7 @@ function SessionsPage() {
             width: 80,
             minWidth: 60,
             render: (s: any) => (
-                <span className={`text-xs ${s.errorCount > 0 ? 'text-red-400' : 'text-brand-main-100/50'}`}>
+                <span className={`text-xs ${s.errorCount > 0 ? 'text-red-400 light:text-red-600' : 'text-brand-main-100/50'}`}>
                     {s.errorCount ?? 0}
                 </span>
             ),
@@ -153,7 +153,7 @@ function SessionsPage() {
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
             {isLoading ? (
-                <div className="flex-1 flex items-center justify-center text-white/70">
+                <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                     <Loader loaderText="Loading sessions..." />
                 </div>
             ) : sessions.length === 0 ? (
@@ -164,8 +164,8 @@ function SessionsPage() {
                             <Iconify.Icon icon="lucide:user-plus" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white mb-2">No sessions found</h3>
-                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sessions found</h3>
+                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                         Sessions are created automatically when traces include a session_id. Start sending traces with session IDs to see them here.
                     </p>
                 </div>

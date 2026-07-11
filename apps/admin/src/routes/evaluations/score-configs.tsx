@@ -126,12 +126,12 @@ function ScoreConfigsPageContent() {
 
   const categoryBadge = (category: string) => {
     const map: Record<string, string> = {
-      rag: 'bg-blue-500/15 text-blue-300',
-      safety: 'bg-red-500/15 text-red-300',
+      rag: 'bg-blue-500/15 text-blue-300 light:text-blue-600',
+      safety: 'bg-red-500/15 text-red-300 light:text-red-600',
     }
     return (
       <span
-        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[category] ?? 'bg-white/10 text-white/45'}`}
+        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[category] ?? 'bg-white/10 light:bg-black/10 text-white/45 light:text-black/45'} light:text-black/45`}
       >
         {category}
       </span>
@@ -151,10 +151,15 @@ function ScoreConfigsPageContent() {
 
   const dataTypeBadge = (type: string) => {
     const map: Record<string, string> = {
+      numeric: 'bg-blue-500/15 text-blue-300 light:text-blue-600',
+      boolean: 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600',
+      categorical: 'bg-purple-500/15 text-purple-300 light:text-purple-600',
+      llm_judge: 'bg-amber-500/15 text-amber-300 light:text-amber-700',
+      code_scorer: 'bg-cyan-500/15 text-cyan-300 light:text-cyan-700',
     }
     return (
       <span
-        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[type?.toLowerCase()] ?? 'bg-white/10 text-white/45'}`}
+        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[type?.toLowerCase()] ?? 'bg-white/10 light:bg-black/10 text-white/45 light:text-black/45'} light:text-black/45`}
       >
         {type}
       </span>

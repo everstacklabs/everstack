@@ -18,7 +18,7 @@ export function IfElseConfigForm({ config, onChange }: Props) {
                     value={config.conditionType}
                     onValueChange={(v) => onChange({ ...config, conditionType: v as IfElseConfig['conditionType'] })}
                 >
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -33,7 +33,7 @@ export function IfElseConfigForm({ config, onChange }: Props) {
                 <Input
                     value={config.conditionExpression}
                     onChange={(e) => onChange({ ...config, conditionExpression: e.target.value })}
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     placeholder={config.conditionType === 'jsonpath' ? '$.data.active' : config.conditionType === 'header' ? 'content-type contains json' : 'response.status === 200'}
                 />
                 <p className="text-xs text-brand-main-400">{HELP_TEXT[config.conditionType]}</p>

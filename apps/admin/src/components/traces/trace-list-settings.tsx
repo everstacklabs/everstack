@@ -37,11 +37,11 @@ export function TraceListSettings() {
             >
                 <div className="flex items-start justify-between gap-3">
                     <div className="flex flex-col gap-0.5">
-                        <Label className="flex items-center gap-1.5 text-xs text-white/90">
-                            <EyeOff className="size-3.5 text-white/40" />
+                        <Label className="flex items-center gap-1.5 text-xs text-brand-main-50 light:text-black">
+                            <EyeOff className="size-3.5 text-brand-main-50 light:text-black" />
                             Show operational traces
                         </Label>
-                        <span className="text-[11px] text-white/40 leading-snug">
+                        <span className="text-[11px] text-brand-main-50 leading-snug light:text-black">
                             Health checks and external interaction wrappers (no model, tokens,
                             or cost) are hidden by default.
                         </span>

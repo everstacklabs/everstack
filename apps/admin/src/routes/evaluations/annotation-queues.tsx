@@ -142,10 +142,10 @@ function AnnotationQueuesPageContent() {
         width: 200,
         render: (row: any) => (
           <div className="flex gap-1.5">
-            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-500/15 text-amber-300">
+            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-500/15 text-amber-300 light:text-amber-700">
               {row.pendingCount ?? 0} pending
             </span>
-            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-300">
+            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-300 light:text-emerald-600">
               {row.completedCount ?? 0} done
             </span>
           </div>

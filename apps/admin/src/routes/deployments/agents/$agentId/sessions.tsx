@@ -23,8 +23,8 @@ function SessionsRoute() {
                             <Iconify.Icon icon="heroicons:chat-bubble-left-right" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white mb-2">No sessions yet</h3>
-                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sessions yet</h3>
+                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                         Sessions are created when the agent is run via the API or chat.
                     </p>
                 </div>

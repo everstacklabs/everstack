@@ -88,32 +88,32 @@ export function TraceLogs({ traceId, sessionId, selectedSpanId }: TraceLogsProps
         <div className="flex h-full flex-col px-3 py-2">
             <div className="mb-2 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                    <Iconify.Icon icon="ph:scroll-duotone" className="size-4 text-white/60" />
-                    <span className="text-sm font-semibold text-white">Logs</span>
-                    <span className="text-xs text-white/40">{visible.length}</span>
+                    <Iconify.Icon icon="ph:scroll-duotone" className="size-4 text-brand-main-50 light:text-black" />
+                    <span className="text-sm font-semibold text-brand-main-50 light:text-brand-main-50">Logs</span>
+                    <span className="text-xs text-brand-main-50 light:text-black">{visible.length}</span>
                 </div>
                 {selectedSpanId && (
                     <button
                         type="button"
                         onClick={() => setOnlySelected((v) => !v)}
-                        className="rounded border border-brand-main-500 px-2 py-0.5 text-[11px] text-white/70 hover:bg-brand-main-600"
+                        className="rounded border border-brand-main-500 px-2 py-0.5 text-[11px] text-brand-main-50 hover:bg-brand-main-600 light:text-black"
                     >
-                        {onlySelected ? 'Showing selected span — show all' : 'Show selected span only'}
+                        {onlySelected ?'Showing selected span — show all' : 'Show selected span only'}
                     </button>
                 )}
             </div>
 
-            {isLoading && <div className="py-8 text-center text-xs text-white/40">Loading logs…</div>}
+            {isLoading && <div className="py-8 text-center text-xs text-brand-main-50 light:text-black">Loading logs…</div>}
             {isError && (
                 <div className="py-8 text-center text-xs text-rose-300">Failed to load logs for this trace.</div>
             )}
             {!isLoading && !isError && visible.length === 0 && (
-                <div className="py-8 text-center text-xs text-white/40">
+                <div className="py-8 text-center text-xs text-brand-main-50 light:text-black">
                     No correlated logs for this trace.
                 </div>
             )}
 
-            <div className="min-h-0 flex-1 space-y-0.5 overflow-auto font-mono text-xs">
+            <div className="min-h-0 flex-1 space-y-0.5 overflow-auto text-xs">
                 {visible.map((r, i) => {
                     const sev = severityStyle(r.severityText)
                     const when = formatTime(tsToDate(r.timestamp))
@@ -130,9 +130,9 @@ export function TraceLogs({ traceId, sessionId, selectedSpanId }: TraceLogsProps
                             >
                                 <Iconify.Icon
                                     icon={isOpen ? 'ph:caret-down' : 'ph:caret-right'}
-                                    className="mt-0.5 size-3 shrink-0 text-white/30"
+                                    className="mt-0.5 size-3 shrink-0 text-brand-main-50 light:text-black"
                                 />
-                                <span className="shrink-0 text-white/40">{when}</span>
+                                <span className="shrink-0 text-brand-main-50 light:text-black">{when}</span>
                                 <Badge
                                     className={cn(
                                         'h-4 shrink-0 border px-1 py-0 text-[10px] font-normal uppercase',
@@ -145,7 +145,7 @@ export function TraceLogs({ traceId, sessionId, selectedSpanId }: TraceLogsProps
                                 </Badge>
                                 <span className="shrink-0 text-brand-secondary-200">{label}</span>
                                 {r.body && (
-                                    <span className={cn('truncate text-white/70', isOpen && 'whitespace-pre-wrap break-words')}>
+                                    <span className={cn('truncate text-brand-main-50 light:text-black', isOpen && 'whitespace-pre-wrap break-words')}>
                                         {r.body}
                                     </span>
                                 )}
@@ -154,7 +154,7 @@ export function TraceLogs({ traceId, sessionId, selectedSpanId }: TraceLogsProps
                             {isOpen && (
                                 <div className="space-y-2 px-3 pb-2 pl-7">
                                     {r.body && (
-                                        <pre className="whitespace-pre-wrap break-words rounded bg-brand-main-600/40 p-2 text-white/80">
+                                        <pre className="whitespace-pre-wrap break-words rounded bg-brand-main-600/40 p-2 text-brand-main-50 light:text-black">
                                             {r.body}
                                         </pre>
                                     )}
@@ -162,14 +162,14 @@ export function TraceLogs({ traceId, sessionId, selectedSpanId }: TraceLogsProps
                                         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
                                             {attrKeys.map((k) => (
                                                 <div key={k} className="contents">
-                                                    <dt className="text-white/40">{k}</dt>
-                                                    <dd className="break-words text-white/80">{attrs[k]}</dd>
+                                                    <dt className="text-brand-main-50 light:text-black">{k}</dt>
+                                                    <dd className="break-words text-brand-main-50 light:text-black">{attrs[k]}</dd>
                                                 </div>
                                             ))}
                                         </dl>
                                     )}
                                     {r.spanId && (
-                                        <div className="text-[10px] text-white/30">span {r.spanId}</div>
+                                        <div className="text-[10px] text-brand-main-50 light:text-black">span {r.spanId}</div>
                                     )}
                                 </div>
                             )}

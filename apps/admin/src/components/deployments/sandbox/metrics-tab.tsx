@@ -65,7 +65,7 @@ export function MetricsTab() {
                 <SandboxSessionPicker />
 
                 {isStreaming && (
-                    <span className="flex items-center gap-1 text-xs text-green-400">
+                    <span className="flex items-center gap-1 text-xs text-green-400 light:text-green-600">
                         <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
                         Live
                     </span>
@@ -80,8 +80,8 @@ export function MetricsTab() {
                             <Iconify.Icon icon="heroicons:chart-bar" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white mb-2">No session selected</h3>
-                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No session selected</h3>
+                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                         Select a running sandbox session to view metrics.
                     </p>
                 </div>
@@ -148,7 +148,7 @@ export function MetricsTab() {
                     {/* Execution History */}
                     {executions.length > 0 && (
                         <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-4">
-                            <h3 className="text-sm font-medium text-white/80 mb-3">Execution History</h3>
+                            <h3 className="text-sm font-medium text-white/80 light:text-black/80 mb-3">Execution History</h3>
                             <div className="space-y-2">
                                 {executions.slice(0, 20).map((exec) => (
                                     <div
@@ -156,11 +156,11 @@ export function MetricsTab() {
                                         className="flex items-center gap-3 text-sm"
                                     >
                                         <span className={`w-2 h-2 rounded-full ${exec.exitCode === 0 ? 'bg-green-500' : 'bg-red-500'}`} />
-                                        <span className="font-mono text-white/70 truncate flex-1" title={exec.command}>
+                                        <span className="font-mono text-white/70 light:text-black/70 truncate flex-1" title={exec.command}>
                                             {exec.command.length > 80 ? exec.command.slice(0, 80) + '...' : exec.command}
                                         </span>
-                                        <span className="text-white/40 text-xs">{exec.durationMs}ms</span>
-                                        <span className={`text-xs ${exec.exitCode === 0 ? 'text-green-400' : 'text-red-400'}`}>
+                                        <span className="text-white/40 light:text-black/40 text-xs">{exec.durationMs}ms</span>
+                                        <span className={`text-xs ${exec.exitCode === 0 ? 'text-green-400 light:text-green-600' : 'text-red-400 light:text-red-600'}`}>
                                             exit {exec.exitCode}
                                         </span>
                                     </div>
@@ -181,9 +181,9 @@ function StatCard({ label, value, subtitle }: {
 }) {
     return (
         <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-3">
-            <p className="text-xs text-white/50 mb-1">{label}</p>
-            <p className="text-xl font-bold text-white">{value}</p>
-            {subtitle && <p className="text-[11px] text-white/30">{subtitle}</p>}
+            <p className="text-xs text-white/50 light:text-black/50 mb-1">{label}</p>
+            <p className="text-xl font-bold text-white light:text-brand-main-50">{value}</p>
+            {subtitle && <p className="text-[11px] text-white/30 light:text-black/30">{subtitle}</p>}
         </div>
     )
 }
@@ -240,10 +240,10 @@ function MetricsChart({ title, data, dataKey, unit, domain, strokeColor, fillCol
 
     return (
         <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-4">
-            <h3 className="text-sm font-bold text-white mb-1">{title}</h3>
+            <h3 className="text-sm font-bold text-white light:text-brand-main-50 mb-1">{title}</h3>
             {currentValue && (
                 <>
-                    <p className="text-xs text-white/50 mb-2">Used: {currentValue}</p>
+                    <p className="text-xs text-white/50 light:text-black/50 mb-2">Used: {currentValue}</p>
                     {barPercent > 0 && (
                         <div className="w-full bg-brand-main-700 rounded-full h-1.5 mb-3">
                             <div
@@ -255,7 +255,7 @@ function MetricsChart({ title, data, dataKey, unit, domain, strokeColor, fillCol
                 </>
             )}
             <EChart option={option} height={160} />
-            <p className="text-[10px] text-white/30 text-center mt-1">usage</p>
+            <p className="text-[10px] text-white/30 light:text-black/30 text-center mt-1">usage</p>
         </div>
     )
 }

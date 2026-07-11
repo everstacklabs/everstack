@@ -199,7 +199,7 @@ export function AttachedFilesPreview({
                 loading="lazy"
               />
               <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent px-2 py-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                <span className="text-[10px] text-white/80 truncate block">
+                <span className="text-[10px] text-white/80 truncate block light:text-black/80">
                   {att.name}
                 </span>
               </div>
@@ -242,7 +242,7 @@ function parseSearchSources(
 }
 
 function normalizeUrl(raw: string): string {
-  return raw.replace(/[),.;!?]+$/g, '')
+  return raw.replace(/[),.;!?]+$/g,'')
 }
 
 function extractLinksFromMarkdown(text: string): string[] {
@@ -548,23 +548,23 @@ export function TurnCard({
               key={`reasoning-${segIdx}`}
               className="min-w-0 group/reasoning"
             >
-              <summary className="flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-xs text-white/30 hover:text-white/40 transition-colors select-none list-none [&::-webkit-details-marker]:hidden">
+              <summary className="flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-xs text-white/30 hover:text-white/40 transition-colors select-none list-none [&::-webkit-details-marker]:hidden light:text-black/30 light:hover:text-black/40">
                 <Brain className="w-3 h-3" />
                 <span>Reasoning</span>
                 <ChevronDown className="w-3 h-3 ml-auto transition-transform group-open/reasoning:rotate-180" />
               </summary>
-              <div className="mt-1 px-3 text-xs whitespace-pre-wrap leading-relaxed text-white/30">
+              <div className="mt-1 px-3 text-xs whitespace-pre-wrap leading-relaxed text-white/30 light:text-black/30">
                 {seg.content}
               </div>
             </details>
           )
         }
-        if (seg.kind === 'hitl') {
+        if (seg.kind ==='hitl') {
           return (
             <div key={`hitl-${seg.id}`} className="space-y-2">
               <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
                 <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
-                <div className="text-sm text-white/80">{seg.question}</div>
+                <div className="text-sm text-white/80 light:text-black/80">{seg.question}</div>
               </div>
               {seg.cancelled ? (
                 <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-yellow-500/20 bg-yellow-500/5">
@@ -576,7 +576,7 @@ export function TurnCard({
               ) : seg.response ? (
                 <div className="flex justify-end">
                   <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                    <MentionText className="text-sm text-white/90 whitespace-pre-wrap">
+                    <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
                       {seg.response}
                     </MentionText>
                   </div>
@@ -602,15 +602,15 @@ export function TurnCard({
               <div
                 onClick={() =>
                   setToolCallDetailsOverride(
-                    showToolDetails ? 'closed' : 'open',
+                    showToolDetails ?'closed' : 'open',
                   )
                 }
                 className="flex cursor-pointer items-center gap-2 rounded px-3 py-2 border border-brand-secondary-600/30 bg-brand-main-900/40"
               >
-                <span className="text-xs text-white/70">
+                <span className="text-xs text-white/70 light:text-black/70">
                   Used {calls.length} tool{calls.length === 1 ? '' : 's'}
                   {segBreakdown && (
-                    <span className="text-white/45"> ({segBreakdown})</span>
+                    <span className="text-white/45 light:text-black/45"> ({segBreakdown})</span>
                   )}
                   {segFailed.length > 0 && (
                     <span className="text-red-400">
@@ -635,7 +635,7 @@ export function TurnCard({
       {/* Assistant message */}
       {turn.assistantOutput && (
         <div className="min-w-0">
-          <div className="group/turn relative w-full py-3 pr-20 text-sm text-white/90">
+          <div className="group/turn relative w-full py-3 pr-20 text-sm text-white/90 light:text-black/90">
             <AgentMarkdown variant="chat">{turn.assistantOutput}</AgentMarkdown>
             {(onCopy || onRetry || onShare || onFeedback) && (
               <div className="absolute right-0 top-2 z-10 inline-flex items-center gap-1 rounded border border-brand-main-500 bg-brand-main-900/85 px-1 py-0.5 backdrop-blur-sm opacity-100 transition-opacity md:opacity-0 md:pointer-events-none md:group-hover/turn:opacity-100 md:group-hover/turn:pointer-events-auto md:group-focus-within/turn:opacity-100 md:group-focus-within/turn:pointer-events-auto">
@@ -645,7 +645,7 @@ export function TurnCard({
                       type="button"
                       onClick={() => onCopy(turn)}
                       disabled={disableActions}
-                      className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors disabled:opacity-40"
+                      className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors disabled:opacity-40 light:text-black/40 light:hover:text-black/80"
                     >
                       <Copy className="w-3 h-3" />
                     </button>
@@ -657,7 +657,7 @@ export function TurnCard({
                       type="button"
                       onClick={() => onRetry(turn)}
                       disabled={disableActions || !turn.userInput}
-                      className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors disabled:opacity-40"
+                      className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors disabled:opacity-40 light:text-black/40 light:hover:text-black/80"
                     >
                       <RotateCcw className="w-3 h-3" />
                     </button>
@@ -669,7 +669,7 @@ export function TurnCard({
                       type="button"
                       onClick={() => onShare(turn)}
                       disabled={disableActions}
-                      className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors disabled:opacity-40"
+                      className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors disabled:opacity-40 light:text-black/40 light:hover:text-black/80"
                     >
                       <Share2 className="w-3 h-3" />
                     </button>
@@ -680,13 +680,13 @@ export function TurnCard({
                     <Tooltip content="Helpful" side="top">
                       <button
                         type="button"
-                        onClick={() => onFeedback(turn.id, 'up')}
+                        onClick={() => onFeedback(turn.id,'up')}
                         disabled={disableActions}
                         className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                           feedbackValue === 'up'
                             ? 'text-green-300 bg-green-500/10'
-                            : 'text-white/40 hover:text-white/80 hover:bg-brand-main-800/60'
-                        }`}
+                            : 'text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 light:text-black/40 light:hover:text-black/80'
+                        } light:hover:text-black/80`}
                       >
                         <ThumbsUp className="w-3 h-3" />
                       </button>
@@ -699,8 +699,8 @@ export function TurnCard({
                         className={`inline-flex items-center justify-center w-6 h-6 rounded transition-colors ${
                           feedbackValue === 'down'
                             ? 'text-red-300 bg-red-500/10'
-                            : 'text-white/40 hover:text-white/80 hover:bg-brand-main-800/60'
-                        }`}
+                            : 'text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 light:text-black/40 light:hover:text-black/80'
+                        } light:hover:text-black/80`}
                       >
                         <ThumbsDown className="w-3 h-3" />
                       </button>
@@ -717,62 +717,62 @@ export function TurnCard({
                       side="top"
                       delayDuration={150}
                       content={
-                        <div className="w-72 p-3 text-xs text-white space-y-2">
+                        <div className="w-72 p-3 text-xs text-white space-y-2 light:text-brand-main-50">
                           <div className="flex items-center justify-between gap-3">
                             <span className="font-medium">Token usage</span>
-                            <span className="font-mono tabular-nums text-white/60">
+                            <span className="font-mono tabular-nums text-white/60 light:text-black/60">
                               Turn {turn.turnNumber}
                             </span>
                           </div>
                           <div className="space-y-1">
-                            <div className="flex justify-between text-white/70">
+                            <div className="flex justify-between text-white/70 light:text-black/70">
                               <span>Prompt</span>
-                              <span className="font-mono tabular-nums text-white">
+                              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
                                 {turn.promptTokens.toLocaleString()}
                               </span>
                             </div>
                             {hasCacheBreakdown && (
                               <>
-                                <div className="flex justify-between pl-3 text-white/55">
+                                <div className="flex justify-between pl-3 text-white/55 light:text-black/55">
                                   <span>· Fresh</span>
-                                  <span className="font-mono tabular-nums text-white/85">
+                                  <span className="font-mono tabular-nums text-white/85 light:text-black/85">
                                     {fresh.toLocaleString()}
                                   </span>
                                 </div>
                                 {cacheRead > 0 && (
-                                  <div className="flex justify-between pl-3 text-white/55">
+                                  <div className="flex justify-between pl-3 text-white/55 light:text-black/55">
                                     <span>· Cache read</span>
-                                    <span className="font-mono tabular-nums text-white/85">
+                                    <span className="font-mono tabular-nums text-white/85 light:text-black/85">
                                       {cacheRead.toLocaleString()}
                                     </span>
                                   </div>
                                 )}
                                 {cacheWrite > 0 && (
-                                  <div className="flex justify-between pl-3 text-white/55">
+                                  <div className="flex justify-between pl-3 text-white/55 light:text-black/55">
                                     <span>· Cache write</span>
-                                    <span className="font-mono tabular-nums text-white/85">
+                                    <span className="font-mono tabular-nums text-white/85 light:text-black/85">
                                       {cacheWrite.toLocaleString()}
                                     </span>
                                   </div>
                                 )}
                               </>
                             )}
-                            <div className="flex justify-between text-white/70">
+                            <div className="flex justify-between text-white/70 light:text-black/70">
                               <span>Completion</span>
-                              <span className="font-mono tabular-nums text-white">
+                              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
                                 {turn.completionTokens.toLocaleString()}
                               </span>
                             </div>
-                            <div className="flex justify-between border-t border-white/10 pt-1 text-white/70">
+                            <div className="flex justify-between border-t border-white/10 pt-1 text-white/70 light:border-black/10 light:text-black/70">
                               <span>Total</span>
-                              <span className="font-mono tabular-nums text-white">
+                              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
                                 {turn.totalTokens.toLocaleString()}
                               </span>
                             </div>
                           </div>
-                          <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed">
+                          <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed light:border-black/10 light:text-black/40">
                             {hasCacheBreakdown
-                              ? 'Cache reads are billed at ~10% the fresh rate; cache writes at ~125% (Anthropic). The context-window indicator counts all three as occupancy.'
+                              ?'Cache reads are billed at ~10% the fresh rate; cache writes at ~125% (Anthropic). The context-window indicator counts all three as occupancy.'
                               : 'Prompt tokens include the full conversation history sent to the model on this turn, so they grow with each turn. The context window indicator shows the most recent prompt size.'}
                           </div>
                         </div>
@@ -780,7 +780,7 @@ export function TurnCard({
                     >
                       <button
                         type="button"
-                        className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors"
+                        className="inline-flex items-center justify-center w-6 h-6 rounded text-white/40 hover:text-white/80 hover:bg-brand-main-800/60 transition-colors light:text-black/40 light:hover:text-black/80"
                         aria-label="Token usage breakdown"
                       >
                         <Info className="w-3 h-3" />
@@ -793,7 +793,7 @@ export function TurnCard({
           </div>
           {sources.length > 0 && (
             <div className="mt-3">
-              <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-white/30 mb-2">
+              <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-white/30 mb-2 light:text-black/30">
                 Sources
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -814,14 +814,14 @@ export function TurnCard({
                           className="w-3.5 h-3.5 rounded-sm shrink-0"
                           loading="lazy"
                         />
-                        <span className="text-[9px] text-white/30 truncate">
+                        <span className="text-[9px] text-white/30 truncate light:text-black/30">
                           {domain}
                         </span>
                       </div>
-                      <div className="text-[11px] text-white/80 font-medium leading-tight line-clamp-2">
+                      <div className="text-[11px] text-white/80 font-medium leading-tight line-clamp-2 light:text-black/80">
                         {src.title}
                       </div>
-                      <div className="text-[10px] text-white/40 leading-tight mt-1 line-clamp-2">
+                      <div className="text-[10px] text-white/40 leading-tight mt-1 line-clamp-2 light:text-black/40">
                         {src.description}
                       </div>
                     </a>
@@ -832,7 +832,7 @@ export function TurnCard({
           )}
           {linkEmbeds.length > 0 && (
             <div className="mt-3">
-              <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-white/30 mb-2">
+              <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-white/30 mb-2 light:text-black/30">
                 Links
               </div>
               <div className="flex flex-wrap gap-2">
@@ -842,9 +842,9 @@ export function TurnCard({
                     href={url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 rounded-full border border-brand-main-700/40 bg-brand-main-900/40 px-3 py-1.5 text-[11px] text-white/70 hover:text-white/90 hover:border-brand-secondary-500/40 transition-colors"
+                    className="inline-flex items-center gap-2 rounded-full border border-brand-main-700/40 bg-brand-main-900/40 px-3 py-1.5 text-[11px] text-white/70 hover:text-white/90 hover:border-brand-secondary-500/40 transition-colors light:text-black/70 light:hover:text-black/90"
                   >
-                    <LinkIcon className="w-3 h-3 text-white/40" />
+                    <LinkIcon className="w-3 h-3 text-white/40 light:text-black/40" />
                     <span className="max-w-[220px] truncate">
                       {extractDomain(url)}
                     </span>
@@ -864,17 +864,17 @@ export function TurnCard({
       )}
 
       {/* Subtle turn metadata */}
-      <div className="flex items-center gap-2 text-[10px] text-white/20 select-none">
+      <div className="flex items-center gap-2 text-[10px] text-white/20 select-none light:text-black/20">
         <span>Turn {turn.turnNumber}</span>
         {model && (
           <>
-            <span className="text-white/10">·</span>
+            <span className="text-white/10 light:text-black/10">·</span>
             <span>{model}</span>
           </>
         )}
         {latencyMs > 0 && (
           <>
-            <span className="text-white/10">·</span>
+            <span className="text-white/10 light:text-black/10">·</span>
             <span>{latencyMs}ms</span>
           </>
         )}

@@ -52,7 +52,7 @@ function ParamsPopover({
             <PopoverTrigger asChild>
                 <button
                     type="button"
-                    className="p-1 rounded text-white/40 hover:text-white hover:bg-brand-main-700/60 transition-colors"
+                    className="p-1 rounded text-white/40 hover:text-white hover:bg-brand-main-700/60 transition-colors light:text-black/40 light:hover:text-brand-main-50"
                     title="Sampling parameters"
                 >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -63,9 +63,9 @@ function ParamsPopover({
                 className="w-64 bg-brand-main-900 border-brand-main-500 p-3 space-y-3"
             >
                 <div className="space-y-1">
-                    <label className="text-[10px] text-white/40 uppercase tracking-wide flex justify-between">
+                    <label className="text-[10px] text-white/40 uppercase tracking-wide flex justify-between light:text-black/40">
                         <span>Temperature</span>
-                        <span className="font-mono text-white/70">
+                        <span className="font-mono text-white/70 light:text-black/70">
                             {variant.temperature.toFixed(2)}
                         </span>
                     </label>
@@ -80,9 +80,9 @@ function ParamsPopover({
                     />
                 </div>
                 <div className="space-y-1">
-                    <label className="text-[10px] text-white/40 uppercase tracking-wide flex justify-between">
+                    <label className="text-[10px] text-white/40 uppercase tracking-wide flex justify-between light:text-black/40">
                         <span>Top P</span>
-                        <span className="font-mono text-white/70">
+                        <span className="font-mono text-white/70 light:text-black/70">
                             {variant.topP !== undefined ? variant.topP.toFixed(2) : 'default'}
                         </span>
                     </label>
@@ -97,7 +97,7 @@ function ParamsPopover({
                     />
                 </div>
                 <div className="space-y-1">
-                    <label className="text-[10px] text-white/40 uppercase tracking-wide">
+                    <label className="text-[10px] text-white/40 uppercase tracking-wide light:text-black/40">
                         Max tokens
                     </label>
                     <input
@@ -151,7 +151,7 @@ export function VariantColumn({
         <Card className="border-brand-main-500 bg-brand-main-900/40 flex-1 min-w-[300px] overflow-hidden flex flex-col">
             {/* Header: model picker + params + run controls */}
             <div className="flex items-center gap-1.5 px-2.5 py-2 border-b border-brand-main-700">
-                <span className="text-[10px] font-mono text-white/30 shrink-0">
+                <span className="text-[10px] font-mono text-white/30 shrink-0 light:text-black/30">
                     {String.fromCharCode(65 + index)}
                 </span>
                 <div className="flex-1 min-w-0">
@@ -165,7 +165,7 @@ export function VariantColumn({
                             </SelectTrigger>
                             <SelectContent className="bg-brand-main-900 border-brand-main-500">
                                 {modelOptions.map((m) => (
-                                    <SelectItem key={m} value={m} className="text-xs text-white/80">
+                                    <SelectItem key={m} value={m} className="text-xs text-white/80 light:text-black/80">
                                         {m}
                                     </SelectItem>
                                 ))}
@@ -196,7 +196,7 @@ export function VariantColumn({
                         type="button"
                         onClick={onRun}
                         disabled={!variant.model.trim()}
-                        className="p-1 rounded text-brand-secondary-300 hover:bg-brand-secondary-500/10 disabled:text-white/20 disabled:hover:bg-transparent transition-colors"
+                        className="p-1 rounded text-brand-secondary-300 hover:bg-brand-secondary-500/10 disabled:text-white/20 disabled:hover:bg-transparent transition-colors light:disabled:text-black/20"
                         title="Run this variant"
                     >
                         <Play className="h-3.5 w-3.5" />
@@ -206,7 +206,7 @@ export function VariantColumn({
                     <button
                         type="button"
                         onClick={onRemove}
-                        className="p-1 rounded text-white/30 hover:text-rose-400 transition-colors"
+                        className="p-1 rounded text-white/30 hover:text-rose-400 transition-colors light:text-black/30"
                         title="Remove variant"
                     >
                         <X className="h-3.5 w-3.5" />
@@ -226,11 +226,11 @@ export function VariantColumn({
                         )}
                     </pre>
                 ) : streaming ? (
-                    <div className="flex items-center gap-2 text-white/40">
+                    <div className="flex items-center gap-2 text-white/40 light:text-black/40">
                         <Loader2 className="h-3 w-3 animate-spin" /> Waiting for first token…
                     </div>
                 ) : (
-                    <div className="text-white/25">
+                    <div className="text-white/25 light:text-black/25">
                         {variant.model.trim()
                             ? 'Run to see the response.'
                             : 'Pick a model to run this variant.'}
@@ -241,7 +241,7 @@ export function VariantColumn({
             {/* Footer: timings + trace link + copy */}
             <div
                 className={cn(
-                    'flex items-center gap-3 px-2.5 py-1.5 border-t border-brand-main-700 text-[10px] text-white/40',
+                    'flex items-center gap-3 px-2.5 py-1.5 border-t border-brand-main-700 text-[10px] text-white/40 light:text-black/40',
                     status === 'idle' && !run?.text && 'opacity-0 pointer-events-none',
                 )}
             >
@@ -263,7 +263,7 @@ export function VariantColumn({
                                 ...p,
                                 trace: run.traceId,
                             })}
-                            className="font-mono hover:text-white transition-colors"
+                            className="font-mono hover:text-white transition-colors light:hover:text-brand-main-50"
                         >
                             trace {run.traceId.slice(0, 8)}…
                         </Link>
@@ -272,7 +272,7 @@ export function VariantColumn({
                         <button
                             type="button"
                             onClick={onAddToDataset}
-                            className="p-0.5 rounded hover:text-white transition-colors"
+                            className="p-0.5 rounded hover:text-white transition-colors light:hover:text-brand-main-50"
                             title="Add this run to a dataset"
                         >
                             <Database className="h-3 w-3" />
@@ -282,7 +282,7 @@ export function VariantColumn({
                         <button
                             type="button"
                             onClick={copyOutput}
-                            className="p-0.5 rounded hover:text-white transition-colors"
+                            className="p-0.5 rounded hover:text-white transition-colors light:hover:text-brand-main-50"
                             title="Copy output"
                         >
                             {copied ? (

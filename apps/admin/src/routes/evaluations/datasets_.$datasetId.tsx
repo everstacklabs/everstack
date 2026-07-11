@@ -40,12 +40,12 @@ function MetricCard({
                             <div className="text-brand-secondary-300">{icon}</div>
                         </div>
                         <div className="min-w-0">
-                            <div className="text-xs text-white uppercase tracking-wide truncate">
+                            <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
                                 {label}
                             </div>
                         </div>
                     </div>
-                    <div className="text-sm font-semibold text-white">
+                    <div className="text-sm font-semibold text-white light:text-brand-main-50">
                         {value}
                     </div>
                 </div>
@@ -88,7 +88,7 @@ function DatasetDetailPageContent() {
             width: 350,
             minWidth: 200,
             render: (item: any) => (
-                <span className="truncate font-mono text-xs text-white">
+                <span className="truncate font-mono text-xs text-white light:text-brand-main-50">
                     {JSON.stringify(item.input)}
                 </span>
             ),
@@ -99,7 +99,7 @@ function DatasetDetailPageContent() {
             width: 300,
             minWidth: 150,
             render: (item: any) => (
-                <span className="truncate font-mono text-xs text-white/60">
+                <span className="truncate font-mono text-xs text-white/60 light:text-black/60">
                     {item.expectedOutput ? JSON.stringify(item.expectedOutput) : '-'}
                 </span>
             ),
@@ -111,11 +111,11 @@ function DatasetDetailPageContent() {
             minWidth: 80,
             render: (item: any) => (
                 item.sourceTraceId ? (
-                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-400">
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-400 light:text-blue-600">
                         trace
                     </span>
                 ) : (
-                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-white/10 text-white/45">
+                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-white/10 light:bg-black/10 text-white/45 light:text-black/45">
                         manual
                     </span>
                 )
@@ -169,13 +169,13 @@ function DatasetDetailPageContent() {
 
     if (!dataset) {
         return (
-            <div className="flex flex-col flex-1 items-center justify-center text-white/70 gap-4">
+            <div className="flex flex-col flex-1 items-center justify-center text-white/70 light:text-black/70 gap-4">
                 <div className="text-center flex flex-col justify-center items-center space-y-2">
                     <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
                         <Iconify.Icon icon="heroicons:circle-stack" className="size-10 text-brand-secondary-700" />
                     </span>
-                    <h3 className="text-lg font-medium text-white">Dataset not found</h3>
-                    <p className="text-sm w-2/3 mb-4 text-center text-white/60">
+                    <h3 className="text-lg font-medium text-white light:text-brand-main-50">Dataset not found</h3>
+                    <p className="text-sm w-2/3 mb-4 text-center text-white/60 light:text-black/60">
                         The dataset you're looking for doesn't exist or has been deleted.
                     </p>
                 </div>
@@ -244,7 +244,7 @@ function DatasetDetailPageContent() {
                             <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
                                 <Iconify.Icon icon="heroicons:inbox" className="size-8 text-brand-secondary-700" />
                             </span>
-                            <p className="text-sm text-white/40">No items yet. Add items manually or import from traces.</p>
+                            <p className="text-sm text-white/40 light:text-black/40">No items yet. Add items manually or import from traces.</p>
                         </div>
                     }
                 />

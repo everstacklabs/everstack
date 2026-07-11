@@ -9,7 +9,7 @@ export function STTConfigForm({ config, onChange }: Props) {
             <div className="space-y-1.5">
                 <Label className="text-sm text-brand-main-200">Provider</Label>
                 <Select value={config.provider} onValueChange={(v) => onChange({ ...config, provider: v })}>
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -20,7 +20,7 @@ export function STTConfigForm({ config, onChange }: Props) {
             <div className="space-y-1.5">
                 <Label className="text-sm text-brand-main-200">Model</Label>
                 <Select value={config.model} onValueChange={(v) => onChange({ ...config, model: v })}>
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -33,14 +33,14 @@ export function STTConfigForm({ config, onChange }: Props) {
                 <Input
                     value={config.language}
                     onChange={(e) => onChange({ ...config, language: e.target.value })}
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     placeholder="en (ISO-639-1)"
                 />
             </div>
             <div className="space-y-1.5">
                 <Label className="text-sm text-brand-main-200">Response Format</Label>
                 <Select value={config.responseFormat} onValueChange={(v) => onChange({ ...config, responseFormat: v })}>
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

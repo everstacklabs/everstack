@@ -47,7 +47,7 @@ export function RateLimitForm({ config, onChange }: RateLimitFormProps) {
       {/* Enable Toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white text-sm">Enable Rate Limiting</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable Rate Limiting</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Limit the number of requests per minute
           </p>
@@ -68,7 +68,7 @@ export function RateLimitForm({ config, onChange }: RateLimitFormProps) {
               onChange={(e) =>
                 updateConfig({ requestsPerMinute: parseInt(e.target.value) || 0 })
               }
-              className="bg-brand-main-700/50 border-brand-main-500 text-white"
+              className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
             />
           </Field>
           <Field label="Burst Size" hint="Maximum burst above the rate limit">
@@ -79,7 +79,7 @@ export function RateLimitForm({ config, onChange }: RateLimitFormProps) {
               onChange={(e) =>
                 updateConfig({ burst: parseInt(e.target.value) || 0 })
               }
-              className="bg-brand-main-700/50 border-brand-main-500 text-white"
+              className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
             />
           </Field>
           <Field label="Rate Limit Key" hint="How to identify unique clients">
@@ -87,7 +87,7 @@ export function RateLimitForm({ config, onChange }: RateLimitFormProps) {
               value={config.keySource}
               onValueChange={(value) => updateConfig({ keySource: value })}
             >
-              <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+              <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                 <SelectValue placeholder="Select key source" />
               </SelectTrigger>
               <SelectContent>

@@ -38,7 +38,7 @@ export function AgentA2aCard({ agentId, hasDeployment }: { agentId: string; hasD
             </div>
 
             {!hasDeployment ? (
-                <p className="text-[11px] text-amber-300/80">
+                <p className="text-[11px] text-amber-300/80 light:text-amber-700/80">
                     {isPublished
                         ? 'Published but has no active deployment — A2A calls will fail until you deploy it.'
                         : 'This agent needs an active deployment before it can be published over A2A.'}
@@ -48,13 +48,13 @@ export function AgentA2aCard({ agentId, hasDeployment }: { agentId: string; hasD
             {isPublished ? (
                 <div className="space-y-2">
                     <div className="space-y-1">
-                        <span className="text-[11px] text-white/45 uppercase tracking-wider">
+                        <span className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
                             Agent Card URL
                         </span>
                         <CopyField value={a2aAgentCardUrl(agentId)} />
                     </div>
                     <div className="space-y-1">
-                        <span className="text-[11px] text-white/45 uppercase tracking-wider">
+                        <span className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
                             A2A endpoint
                         </span>
                         <CopyField value={a2aEndpointUrl(agentId)} />

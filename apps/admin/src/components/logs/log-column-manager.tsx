@@ -89,7 +89,7 @@ export function LogColumnManager() {
                 <Settings2 className='size-3.5' />
                 Columns
                 {columns.length > 0 && (
-                    <span className='text-white/50'>({columns.length})</span>
+                    <span className='text-white/50 light:text-black/50'>({columns.length})</span>
                 )}
             </Button>
 
@@ -103,7 +103,7 @@ export function LogColumnManager() {
 
                     <div className='flex flex-col gap-2 mt-2'>
                         {columns.length === 0 ? (
-                            <p className='text-xs text-white/40 py-2'>
+                            <p className='text-xs text-white/40 light:text-black/40 py-2'>
                                 No custom columns yet. Add one below.
                             </p>
                         ) : (
@@ -113,10 +113,10 @@ export function LogColumnManager() {
                                     className='flex items-center justify-between gap-2 rounded-md border border-brand-main-600 bg-brand-main-800/60 px-3 py-2'
                                 >
                                     <div className='flex flex-col min-w-0'>
-                                        <span className='text-xs text-white/90 truncate'>
+                                        <span className='text-xs text-white/90 light:text-black/90 truncate'>
                                             {c.label}
                                         </span>
-                                        <span className='text-[11px] text-white/40 font-mono truncate'>
+                                        <span className='text-[11px] text-white/40 light:text-black/40 font-mono truncate'>
                                             {c.attrKey}
                                         </span>
                                     </div>
@@ -127,7 +127,7 @@ export function LogColumnManager() {
                                         disabled={remove.isPending}
                                         onClick={() => remove.mutate(c.key)}
                                     >
-                                        <Trash2 className='size-3.5 text-white/50' />
+                                        <Trash2 className='size-3.5 text-white/50 light:text-black/50' />
                                     </Button>
                                 </div>
                             ))
@@ -145,7 +145,7 @@ export function LogColumnManager() {
                                     className='h-8 text-xs'
                                 />
                                 {key !== '' && !keyValid && (
-                                    <span className='text-[11px] text-red-400'>
+                                    <span className='text-[11px] text-red-400 light:text-red-600'>
                                         Letters, numbers, underscore only.
                                     </span>
                                 )}

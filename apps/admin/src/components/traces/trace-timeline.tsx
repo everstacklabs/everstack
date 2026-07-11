@@ -9,6 +9,7 @@ import { Route } from '@/routes/observability/traces'
 import { formatDuration } from '@/utils/trace-formatters'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { categoryTimelineColors, categoryLabels } from '@/utils/span-display-helpers'
+import { timelineStatusColors } from './trace-viz'
 
 const { Tooltip, TooltipProvider, Button } = ui
 
@@ -18,29 +19,21 @@ interface TraceTimelineProps {
     selectedSpanId?: string
 }
 
-// Get color based on status (muted: green = ok, rose = error, slate = unset)
+// Muted status colours (green = ok, rose = error, slate = unset) come from the
+// shared trace-viz palette so no raw hex lives in the component.
+function statusColorSet(statusCode: string): { fill: string; border: string } {
+    return (
+        timelineStatusColors[statusCode as keyof typeof timelineStatusColors] ??
+        timelineStatusColors.UNSET
+    )
+}
+
 function getStatusColor(statusCode: string): string {
-    switch (statusCode) {
-        case 'OK':
-            return '#3f9e7f' // muted emerald
-        case 'ERROR':
-            return '#d4566a' // muted rose
-        case 'UNSET':
-        default:
-            return '#647488' // slate
-    }
+    return statusColorSet(statusCode).fill
 }
 
 function getStatusBorderColor(statusCode: string): string {
-    switch (statusCode) {
-        case 'OK':
-            return '#5cb89a'
-        case 'ERROR':
-            return '#e27d8d'
-        case 'UNSET':
-        default:
-            return '#93a3b6'
-    }
+    return statusColorSet(statusCode).border
 }
 
 // Build hierarchical structure from flat span list
@@ -94,6 +87,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
     const [isHovered, setIsHovered] = useState(false)
     const isSelected = selectedSpanId === span.spanId
     const navigate = Route.useNavigate()
+    const chartMode = ui.useChartMode()
 
     // Get display configuration for this span
     const displayConfig = useMemo(() => getSpanDisplayConfig(span), [span])
@@ -148,11 +142,11 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
             {/* Row background with hover effect */}
             <div
                 className={cn(
-                    "absolute left-0 right-0 border-b border-white/5 transition-all cursor-pointer",
-                    "hover:bg-white/5",
-                    rowIndex === 0 && "border-t border-white/10",
+                    "absolute left-0 right-0 border-b border-white/5 light:border-black/5 transition-all cursor-pointer",
+                    "hover:bg-white/5 light:hover:bg-black/5",
+                    rowIndex === 0 && "border-t border-white/10 light:border-black/10",
                     isSelected && "bg-brand-secondary-600/30 border-brand-secondary-500/30",
-                    isHovered && !isSelected && "bg-white/[0.03]"
+                    isHovered && !isSelected && "bg-white/[0.03] light:bg-black/[0.03]"
                 )}
                 style={{
                     top: `${topPosition}px`,
@@ -175,7 +169,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                 style={{
                     top: `${topPosition}px`,
                     height: `${rowHeight}px`,
-                    width: '280px',
+                    width:'280px',
                 }}
             >
                 {/* Tree hierarchy lines */}
@@ -240,9 +234,9 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                             }}
                         >
                             {isExpanded ? (
-                                <ChevronDown className="w-3 h-3 text-white/40" />
+                                <ChevronDown className="w-3 h-3 text-brand-main-50 light:text-black" />
                             ) : (
-                                <ChevronRight className="w-3 h-3 text-white/40" />
+                                <ChevronRight className="w-3 h-3 text-brand-main-50 light:text-black" />
                             )}
                         </div>
                     ) : (
@@ -256,9 +250,9 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                     />
 
                     {/* Span name (formatted) */}
-                    <span className="truncate text-white/80 font-medium">{displayConfig.title}</span>
+                    <span className="truncate text-brand-main-50 light:text-black font-medium">{displayConfig.title}</span>
                     {displayConfig.subtitle && (
-                        <span className="truncate text-white/50 text-[10px]">{displayConfig.subtitle}</span>
+                        <span className="truncate text-brand-main-50 light:text-black text-[10px]">{displayConfig.subtitle}</span>
                     )}
                 </div>
             </div>
@@ -267,7 +261,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
             <div
                 className="absolute z-20 pointer-events-none"
                 style={{
-                    left: '280px', // 280px + 12px padding
+                    left:'280px', // 280px + 12px padding
                     right: '100px', // 100px + 12px padding
                     top: `${topPosition}px`,
                     height: `${rowHeight}px`,
@@ -278,36 +272,37 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                         <div className="p-2 space-y-1">
                             <div className="font-semibold text-sm">{displayConfig.title}</div>
                             {displayConfig.subtitle && (
-                                <div className="text-xs text-white/80">{displayConfig.subtitle}</div>
+                                <div className="text-xs text-brand-main-50 light:text-black">{displayConfig.subtitle}</div>
                             )}
                             <div className="flex items-center gap-1 text-xs">
                                 <span
                                     className="inline-flex items-center justify-center w-2 h-2 rounded-full"
                                     style={{ backgroundColor: timelineColors.fill }}
                                 />
-                                <span style={{ color: timelineColors.border }}>{categoryLabels[displayConfig.category]}</span>
+                                {/* The pale border tone reads well on the dark tooltip; on light, use the deeper fill tone. */}
+                                <span style={{ color: chartMode ==='light' ? timelineColors.fill : timelineColors.border }}>{categoryLabels[displayConfig.category]}</span>
                             </div>
                             {nodeName && (
-                                <div className="text-xs text-white/60">Node: {nodeName}</div>
+                                <div className="text-xs text-brand-main-50 light:text-black">Node: {nodeName}</div>
                             )}
                             {observationType && (
-                                <div className="text-xs text-white/60">Type: {observationType}</div>
+                                <div className="text-xs text-brand-main-50 light:text-black">Type: {observationType}</div>
                             )}
-                            <div className="text-xs text-white/70">Duration: {formatDuration(span.duration)}</div>
-                            <div className="text-xs text-white/70">Status: {span.statusCode}</div>
-                            <div className="text-xs text-white/70">Kind: {span.spanKind}</div>
+                            <div className="text-xs text-brand-main-50 light:text-black">Duration: {formatDuration(span.duration)}</div>
+                            <div className="text-xs text-brand-main-50 light:text-black">Status: {span.statusCode}</div>
+                            <div className="text-xs text-brand-main-50 light:text-black">Kind: {span.spanKind}</div>
                         </div>
                     }>
                         <div
                             className={cn(
                                 "absolute rounded transition-all text-brand-secondary-500 cursor-pointer pointer-events-auto",
                                 isSelected && "ring-2 ring-brand-secondary-500 ring-offset-1 ring-offset-brand-main-700",
-                                isHovered && !isSelected && "ring-1 ring-white/30"
+                                isHovered && !isSelected && "ring-1 ring-white/30 light:ring-black/30"
                             )}
                             style={{
                                 left: `${leftPercent}%`,
                                 width: `${Math.max(widthPercent, 0.5)}%`,
-                                top: '6px',
+                                top:'6px',
                                 height: '24px',
                                 backgroundColor: color,
                                 border: isSelected ? `1px solid ${borderColor}` : '1px solid transparent',
@@ -325,7 +320,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                         >
                             {/* Duration label inside bar */}
                             {widthPercent > 5 && (
-                                <div className="px-2 text-[10px] text-brand-secondary-700 font-mono font-semibold truncate leading-6 flex items-center h-full">
+                                <div className="px-2 text-[10px] text-brand-secondary-700 font-semibold truncate leading-6 flex items-center h-full">
                                     {formatDuration(span.duration)}
                                 </div>
                             )}
@@ -343,7 +338,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                     width: '100px',
                 }}
             >
-                <span className="text-[11px] text-white/50 font-mono">
+                <span className="text-[11px] text-brand-main-50 light:text-black ">
                     {formatDuration(span.duration)}
                 </span>
             </div>
@@ -358,6 +353,7 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
     const [dragStart, setDragStart] = useState<number | null>(null)
     const [dragEnd, setDragEnd] = useState<number | null>(null)
     const timelineRef = useRef<HTMLDivElement>(null)
+    const chartMode = ui.useChartMode()
 
     const { data: spans, isLoading, error } = useQuery({
         queryKey: ['trace-spans', traceId],
@@ -428,22 +424,22 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
     if (isLoading) {
         return (
             <div className="flex items-center justify-center h-64">
-                <Loader2 className="size-6 animate-spin text-white/70" />
+                <Loader2 className="size-6 animate-spin text-brand-main-50 light:text-black" />
             </div>
         )
     }
 
     if (error) {
         return (
-            <div className="flex items-center justify-center h-64 text-rose-300">
-                Error loading trace timeline: {error instanceof Error ? error.message : 'Unknown error'}
+            <div className="flex items-center justify-center h-64 text-rose-300 light:text-rose-600">
+                Error loading trace timeline: {error instanceof Error ? error.message :'Unknown error'}
             </div>
         )
     }
 
     if (!spans || spans.length === 0) {
         return (
-            <div className="flex items-center justify-center h-64 text-white/70">
+            <div className="flex items-center justify-center h-64 text-brand-main-50 light:text-black">
                 No spans found for this trace
             </div>
         )
@@ -452,7 +448,7 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
     // Calculate timeline bounds (convert protobuf Timestamp to nanoseconds)
     const timestamps = spans
         .map(s => s.timestamp ? (
-            (typeof s.timestamp.seconds === 'bigint' ? s.timestamp.seconds : BigInt(s.timestamp.seconds || 0)) * BigInt(1_000_000_000) +
+            (typeof s.timestamp.seconds ==='bigint' ? s.timestamp.seconds : BigInt(s.timestamp.seconds || 0)) * BigInt(1_000_000_000) +
             (typeof s.timestamp.nanos === 'bigint' ? s.timestamp.nanos : BigInt(s.timestamp.nanos || 0))
         ) : BigInt(0))
         .filter(t => t > BigInt(0))
@@ -520,12 +516,12 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
             {/* Timeline Header */}
             <div className="flex items-center justify-between px-4 py-2.5 bg-brand-main-500/50 rounded-md border border-brand-main-500/20">
                 <div className="flex items-center gap-4">
-                    <div className="text-xs text-white/60">
-                        Total Duration: <span className="text-white font-mono font-semibold ml-1">{formatDuration(totalDuration)}</span>
+                    <div className="text-xs text-brand-main-50 light:text-black">
+                        Total Duration: <span className="text-brand-main-50 light:text-brand-main-50 font-semibold ml-1">{formatDuration(totalDuration)}</span>
                     </div>
-                    <div className="w-px h-4 bg-white/20" />
-                    <div className="text-xs text-white/60">
-                        Spans: <span className="text-white font-mono font-semibold ml-1">{spans.length}</span>
+                    <div className="w-px h-4 bg-white/20 light:bg-black/20" />
+                    <div className="text-xs text-brand-main-50 light:text-black">
+                        Spans: <span className="text-brand-main-50 light:text-brand-main-50 font-semibold ml-1">{spans.length}</span>
                     </div>
                 </div>
 
@@ -533,30 +529,30 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
                 <div className="flex items-center gap-3 text-[10px]">
                     <div className="flex items-center gap-1.5">
                         <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getStatusColor('OK') }} />
-                        <span className="text-white/60">Success</span>
+                        <span className="text-brand-main-50 light:text-black">Success</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                         <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getStatusColor('ERROR') }} />
-                        <span className="text-white/60">Error</span>
+                        <span className="text-brand-main-50 light:text-black">Error</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                         <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: getStatusColor('UNSET') }} />
-                        <span className="text-white/60">Unset</span>
+                        <span className="text-brand-main-50 light:text-black">Unset</span>
                     </div>
                 </div>
             </div>
 
             {/* Timeline Canvas */}
-            <div className="relative w-full border border-white/10 rounded-lg overflow-hidden">
+            <div className="relative w-full border border-white/10 light:border-black/10 rounded-lg overflow-hidden">
                 {/* Column Headers */}
-                <div className="sticky top-0 z-30 flex items-center gap-3 px-3 py-2 bg-brand-main-700/50 border-b border-white/10 backdrop-blur-sm">
-                    <div className="flex-shrink-0 text-[10px] font-semibold text-white/50 uppercase tracking-wider" style={{ width: '280px' }}>
+                <div className="sticky top-0 z-30 flex items-center gap-3 px-3 py-2 bg-brand-main-700/50 border-b border-white/10 light:border-black/10 backdrop-blur-sm">
+                    <div className="flex-shrink-0 text-[10px] font-semibold text-brand-main-50 light:text-black uppercase tracking-wider" style={{ width: '280px' }}>
                         Span Name
                     </div>
-                    <div className="flex-1 text-[10px] font-semibold text-white/50 uppercase tracking-wider">
+                    <div className="flex-1 text-[10px] font-semibold text-brand-main-50 light:text-black uppercase tracking-wider">
                         Timeline
                     </div>
-                    <div className="flex-shrink-0 w-[100px] text-right text-[10px] font-semibold text-white/50 uppercase tracking-wider">
+                    <div className="flex-shrink-0 w-[100px] text-right text-[10px] font-semibold text-brand-main-50 light:text-black uppercase tracking-wider">
                         Duration
                     </div>
                 </div>
@@ -636,7 +632,7 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
                                     className="absolute flex flex-col select-none items-center pointer-events-none"
                                     style={{ left: `${percent}%`, transform: 'translateX(-50%)' }}
                                 >
-                                    <div className="text-[10px] text-white/50 font-mono font-semibold">
+                                    <div className="text-[10px] text-brand-main-50 light:text-black font-semibold">
                                         {displayMs.toFixed(0)}ms
                                     </div>
                                 </div>
@@ -655,7 +651,9 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
                                 className="absolute top-0 bottom-0 border-l"
                                 style={{
                                     left: `${percent}%`,
-                                    borderColor: percent === 0 || percent === 100 ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.1)'
+                                    borderColor: chartMode === 'light'
+                                        ? (percent === 0 || percent === 100 ? 'rgba(0, 0, 0, 0.15)' : 'rgba(0, 0, 0, 0.1)')
+                                        : (percent === 0 || percent === 100 ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.1)')
                                 }}
                             />
                         ))}

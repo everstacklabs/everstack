@@ -108,6 +108,17 @@ export function McpServersList() {
             header: 'Name',
             width: 220,
             minWidth: 140,
+            render: (server: McpServer) => (
+                <div className="flex min-w-0 items-center gap-2">
+                    <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/20 light:border-black/20"
+                        style={{ backgroundColor: healthColor(server.healthStatus) }}
+                    />
+                    <span className="truncate font-medium text-brand-secondary-100 text-xs">
+                        {server.name}
+                    </span>
+                </div>
+            ),
         },
         {
             id: 'url',
@@ -126,7 +137,7 @@ export function McpServersList() {
             width: 140,
             minWidth: 100,
             render: (server: McpServer) => (
-                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-300">
+                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-300 light:text-blue-600">
                     {transportLabel(server.transportType)}
                 </span>
             ),
@@ -137,7 +148,7 @@ export function McpServersList() {
             width: 80,
             minWidth: 60,
             render: (server: McpServer) => (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-300">
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-300 light:text-purple-600">
                     {server.toolCount}
                 </span>
             ),
@@ -155,9 +166,9 @@ export function McpServersList() {
                     <span
                         className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
                             isHealthy
-                                ? 'bg-emerald-500/15 text-emerald-300'
+                                ? 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600'
                                 : isUnhealthy
-                                    ? 'bg-red-500/15 text-red-300'
+                                    ? 'bg-red-500/15 text-red-300 light:text-red-600'
                                     : 'bg-brand-main-700/50 text-brand-main-200'
                         }`}
                     >
@@ -192,7 +203,7 @@ export function McpServersList() {
                 <div className="flex items-center gap-2 justify-center" data-row-actions>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors"
+                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 light:hover:text-blue-600 transition-colors"
                         onClick={() => handleRefreshTools(server)}
                         disabled={discoverMutation.isPending}
                         title="Refresh tools"
@@ -201,7 +212,7 @@ export function McpServersList() {
                     </button>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors"
+                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 light:hover:text-blue-600 transition-colors"
                         onClick={() => setEditServer(server)}
                         title="Edit server"
                     >
@@ -209,7 +220,7 @@ export function McpServersList() {
                     </button>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors"
                         onClick={() => {
                             setDeleteConfirmId(server.id)
                             setDeleteConfirmName(server.name)
@@ -241,10 +252,10 @@ export function McpServersList() {
                                 />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
                             No MCP servers registered
                         </h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Register an MCP server to expose its tools through the gateway.
                         </p>
                     </div>

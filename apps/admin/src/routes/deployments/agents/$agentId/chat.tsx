@@ -178,10 +178,10 @@ function ChatView({
             <Sparkles className="size-8 text-brand-secondary-400" />
           </div>
         </div>
-        <h3 className="text-base font-medium text-white mb-2">
+        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
           Message {agentName}
         </h3>
-        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
           Start a conversation below to begin a session.
         </p>
       </div>
@@ -208,7 +208,7 @@ function ChatView({
                   variant="transparent"
                   title="Attach files"
                   onClick={() => fileInputRef.current?.click()}
-                  className="rounded-sm text-white/35 transition-colors hover:bg-brand-main-800/50 hover:text-white/60"
+                  className="rounded-sm text-white/35 light:text-black/35 transition-colors hover:bg-brand-main-800/50 hover:text-white/60 light:hover:text-black/60"
                 >
                   <Paperclip className="h-4 w-4" />
                 </Button>
@@ -223,7 +223,7 @@ function ChatView({
                     input.multiple = true
                     input.click()
                   }}
-                  className="rounded-sm text-white/35 transition-colors hover:bg-brand-main-800/50 hover:text-white/60"
+                  className="rounded-sm text-white/35 light:text-black/35 transition-colors hover:bg-brand-main-800/50 hover:text-white/60 light:hover:text-black/60"
                 >
                   <ImageIcon className="h-4 w-4" />
                 </Button>
@@ -231,11 +231,11 @@ function ChatView({
               <div className="flex items-center gap-2">
                 {userInput.trim() && (
                   <span className="hidden select-none items-center gap-1 text-[11px] font-light text-brand-main-300 sm:flex">
-                    <kbd className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-mono opacity-50">
+                    <kbd className="rounded bg-white/10 light:bg-black/10 px-1.5 py-0.5 text-[10px] font-mono opacity-50">
                       &crarr;
                     </kbd>
                     to send &middot;
-                    <kbd className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-mono opacity-50">
+                    <kbd className="rounded bg-white/10 light:bg-black/10 px-1.5 py-0.5 text-[10px] font-mono opacity-50">
                       &uArr;&crarr;
                     </kbd>
                     for newline

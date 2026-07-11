@@ -33,15 +33,15 @@ export function CatalogUpdateBanner() {
                     </span>
                     <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                            <span className="text-xs font-medium text-white">
+                            <span className="text-xs font-medium text-white light:text-brand-main-50">
                                 Provider catalog updated
                             </span>
-                            <span className="text-xs text-white/45">
+                            <span className="text-xs text-white/45 light:text-black/45">
                                 {totalNewItems} change{totalNewItems === 1 ? '' : 's'}
                             </span>
                         </div>
                         {summaryParts.length > 0 && (
-                            <p className="mt-0.5 truncate text-xs text-white/55">
+                            <p className="mt-0.5 truncate text-xs text-white/55 light:text-black/55">
                                 {summaryParts.join(', ')}
                             </p>
                         )}
@@ -51,7 +51,7 @@ export function CatalogUpdateBanner() {
                     size="sm"
                     variant="ghost"
                     onClick={() => setShowChangelog(true)}
-                    className="h-7 shrink-0 rounded-xs px-2 text-xs text-white/75 hover:bg-brand-main-700 hover:text-white"
+                    className="h-7 shrink-0 rounded-xs px-2 text-xs text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50"
                 >
                     <Iconify.Icon icon="material-symbols:history" className="size-4" />
                     Changelog

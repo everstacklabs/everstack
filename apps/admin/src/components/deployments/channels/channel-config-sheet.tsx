@@ -188,13 +188,13 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent className="bg-brand-main-900 border-l-brand-main-500 w-full sm:max-w-[500px]">
                 <SheetHeader className="flex items-center space-x-2.5">
-                    <SheetTitle className="text-white text-base font-semibold flex items-center gap-2">
+                    <SheetTitle className="text-white light:text-brand-main-50 text-base font-semibold flex items-center gap-2">
                         {selectedPlatform && (
                             <Iconify.Icon icon={selectedPlatform.icon} className="h-5 w-5" />
                         )}
                         <span>{mode === 'create' ? 'Add Channel' : `Edit ${name || 'Channel'}`}</span>
                     </SheetTitle>
-                    <SheetDescription className="text-white/60 mt-1 text-xs">
+                    <SheetDescription className="text-white/60 light:text-black/60 mt-1 text-xs">
                         {mode === 'create'
                             ? 'Connect an agent to a messaging platform.'
                             : 'Update channel configuration and credentials.'}
@@ -207,19 +207,19 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                             <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
                                 <TabsTrigger
                                     value="general"
-                                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
                                 >
                                     General
                                 </TabsTrigger>
                                 <TabsTrigger
                                     value="credentials"
-                                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
                                 >
                                     Credentials
                                 </TabsTrigger>
                                 <TabsTrigger
                                     value="advanced"
-                                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
                                 >
                                     Advanced
                                 </TabsTrigger>
@@ -229,28 +229,28 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                             <TabsContent value="general" className="space-y-4 mt-0">
                                 <div className="space-y-4">
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">
-                                            Name <span className="text-red-400">*</span>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">
+                                            Name <span className="text-red-400 light:text-red-600">*</span>
                                         </Label>
                                         <Input
                                             placeholder="e.g., Discord Support Bot"
                                             value={name}
                                             onChange={(e) => setName(e.target.value)}
-                                            className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                            className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                             required
                                         />
                                     </div>
 
                                     {mode === 'create' && (
                                         <div className="space-y-2">
-                                            <Label className="text-white font-medium">
-                                                Platform <span className="text-red-400">*</span>
+                                            <Label className="text-white light:text-brand-main-50 font-medium">
+                                                Platform <span className="text-red-400 light:text-red-600">*</span>
                                             </Label>
                                             <Select value={platform} onValueChange={setPlatform}>
-                                                <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200">
+                                                <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                                     <SelectValue />
                                                 </SelectTrigger>
-                                                <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                                                <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                                     {PLATFORM_OPTIONS.map((opt) => (
                                                         <SelectItem key={opt.value} value={opt.value}>
                                                             <span className="inline-flex items-center gap-2">
@@ -265,15 +265,15 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                     )}
 
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Agent</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Agent</Label>
                                         <Select value={agentId || '__dispatcher__'} onValueChange={(v) => setAgentId(v === '__dispatcher__' ? '' : v)}>
-                                            <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200">
+                                            <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                                 <SelectValue placeholder="Select an agent..." />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                                            <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                                 <SelectItem value="__dispatcher__">
                                                     <span className="inline-flex items-center gap-2">
-                                                        <Iconify.Icon icon="lucide:route" className="h-4 w-4 text-amber-400" />
+                                                        <Iconify.Icon icon="lucide:route" className="h-4 w-4 text-amber-400 light:text-amber-700" />
                                                         Dispatcher mode (auto-route)
                                                     </span>
                                                 </SelectItem>
@@ -284,7 +284,7 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                                 ))}
                                             </SelectContent>
                                         </Select>
-                                        <p className="text-xs text-white/40">
+                                        <p className="text-xs text-white/40 light:text-black/40">
                                             {agentId
                                                 ? 'Messages will be routed to this agent. Users can still mention other agents by name.'
                                                 : 'No default agent. Messages will be auto-routed with confirmation, or users can mention an agent by name.'}
@@ -292,12 +292,12 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                     </div>
 
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Session Mode</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Session Mode</Label>
                                         <Select value={sessionMode} onValueChange={setSessionMode}>
-                                            <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200">
+                                            <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                                 <SelectValue />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                                            <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                                 {SESSION_MODE_OPTIONS.map((opt) => (
                                                     <SelectItem key={opt.value} value={opt.value}>
                                                         {opt.label}
@@ -305,7 +305,7 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                                 ))}
                                             </SelectContent>
                                         </Select>
-                                        <p className="text-xs text-white/40">
+                                        <p className="text-xs text-white/40 light:text-black/40">
                                             {SESSION_MODE_OPTIONS.find(o => o.value === sessionMode)?.description}
                                         </p>
                                     </div>
@@ -313,8 +313,8 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                     {mode === 'edit' && (
                                         <div className="flex items-center justify-between py-2 px-3 rounded-md bg-brand-main-800/50 border border-brand-main-600">
                                             <div>
-                                                <Label className="text-white font-medium">Enabled</Label>
-                                                <p className="text-xs text-white/40">Toggle channel on/off without deleting</p>
+                                                <Label className="text-white light:text-brand-main-50 font-medium">Enabled</Label>
+                                                <p className="text-xs text-white/40 light:text-black/40">Toggle channel on/off without deleting</p>
                                             </div>
                                             <Switch checked={enabled} onCheckedChange={setEnabled} />
                                         </div>
@@ -326,17 +326,17 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                             <TabsContent value="credentials" className="space-y-4 mt-0">
                                 <div className="space-y-4">
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">
-                                            Bot Token {mode === 'create' && <span className="text-red-400">*</span>}
+                                        <Label className="text-white light:text-brand-main-50 font-medium">
+                                            Bot Token {mode === 'create' && <span className="text-red-400 light:text-red-600">*</span>}
                                         </Label>
                                         <Input
                                             type="password"
                                             placeholder={mode === 'edit' ? '(unchanged — enter to replace)' : 'Enter bot token...'}
                                             value={botToken}
                                             onChange={(e) => setBotToken(e.target.value)}
-                                            className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm font-mono"
+                                            className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm font-mono"
                                         />
-                                        <p className="text-xs text-white/40">
+                                        <p className="text-xs text-white/40 light:text-black/40">
                                             {Number(platform) === Platform.DISCORD && 'From Discord Developer Portal → Bot → Token'}
                                             {Number(platform) === Platform.SLACK && 'Bot User OAuth Token (xoxb-...) from Slack App settings'}
                                             {Number(platform) === Platform.TELEGRAM && 'Token from @BotFather on Telegram'}
@@ -345,17 +345,17 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
 
                                     {isSlack && (
                                         <div className="space-y-2">
-                                            <Label className="text-white font-medium">
-                                                App-Level Token {mode === 'create' && <span className="text-red-400">*</span>}
+                                            <Label className="text-white light:text-brand-main-50 font-medium">
+                                                App-Level Token {mode === 'create' && <span className="text-red-400 light:text-red-600">*</span>}
                                             </Label>
                                             <Input
                                                 type="password"
                                                 placeholder={mode === 'edit' ? '(unchanged — enter to replace)' : 'xapp-...'}
                                                 value={appToken}
                                                 onChange={(e) => setAppToken(e.target.value)}
-                                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm font-mono"
+                                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm font-mono"
                                             />
-                                            <p className="text-xs text-white/40">
+                                            <p className="text-xs text-white/40 light:text-black/40">
                                                 Required for Socket Mode. From Slack App → Basic Info → App-Level Tokens.
                                             </p>
                                         </div>
@@ -363,8 +363,8 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
 
                                     <div className="rounded-md border border-brand-main-600 bg-brand-main-800/30 p-3">
                                         <div className="flex items-start gap-2">
-                                            <Iconify.Icon icon="lucide:shield-check" className="h-4 w-4 text-emerald-400 mt-0.5 shrink-0" />
-                                            <p className="text-xs text-white/50">
+                                            <Iconify.Icon icon="lucide:shield-check" className="h-4 w-4 text-emerald-400 light:text-emerald-600 mt-0.5 shrink-0" />
+                                            <p className="text-xs text-white/50 light:text-black/50">
                                                 Credentials are encrypted at rest using AES-256-GCM and are never returned in API responses.
                                             </p>
                                         </div>
@@ -376,7 +376,7 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                             <TabsContent value="advanced" className="space-y-4 mt-0">
                                 <div className="space-y-4">
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Allowed Channels</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Allowed Channels</Label>
                                         {canListChannels && platformChannels && platformChannels.length > 0 ? (
                                             <div className="space-y-2 max-h-48 overflow-y-auto scrollbar-macos rounded-md border border-brand-main-600 bg-brand-main-800/30 p-2">
                                                 {platformChannels.map(ch => {
@@ -398,7 +398,7 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                                                 }}
                                                                 className="rounded border-brand-main-600 bg-brand-main-900"
                                                             />
-                                                            <span className="text-sm text-white truncate">{ch.name}</span>
+                                                            <span className="text-sm text-white light:text-brand-main-50 truncate">{ch.name}</span>
                                                             <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-brand-main-700/50 text-brand-main-200">
                                                                 {ch.type}
                                                             </span>
@@ -407,16 +407,16 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                                 })}
                                             </div>
                                         ) : canListChannels && platformChannelsLoading ? (
-                                            <p className="text-xs text-white/40">Loading channels...</p>
+                                            <p className="text-xs text-white/40 light:text-black/40">Loading channels...</p>
                                         ) : (
                                             <Input
                                                 placeholder="Channel IDs, comma-separated (empty = all)"
                                                 value={allowedChannels}
                                                 onChange={(e) => setAllowedChannels(e.target.value)}
-                                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                             />
                                         )}
-                                        <p className="text-xs text-white/40">
+                                        <p className="text-xs text-white/40 light:text-black/40">
                                             {canListChannels && platformChannels && platformChannels.length > 0
                                                 ? 'Select which channels the bot should respond in. Unchecked = all channels.'
                                                 : mode === 'create'
@@ -426,26 +426,26 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                     </div>
 
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Web Search Policy</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Web Search Policy</Label>
                                         <Select value={webSearchMode} onValueChange={(value) => setWebSearchMode(value as 'auto' | 'on' | 'off')}>
-                                            <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200">
+                                            <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                                 <SelectValue placeholder="Select web search policy" />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                                            <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                                 <SelectItem value="auto">Auto (detect intent)</SelectItem>
                                                 <SelectItem value="on">On (always enabled)</SelectItem>
                                                 <SelectItem value="off">Off</SelectItem>
                                             </SelectContent>
                                         </Select>
-                                        <p className="text-xs text-white/40">
+                                        <p className="text-xs text-white/40 light:text-black/40">
                                             Auto enables web search when users explicitly ask for it (recommended for Slack).
                                         </p>
                                     </div>
 
                                     <div className="flex items-start justify-between gap-4 rounded-lg border border-brand-main-700/40 bg-brand-main-900/40 px-3 py-2">
                                         <div className="space-y-1">
-                                            <Label className="text-white font-medium">Web Search Auto-Retry</Label>
-                                            <p className="text-xs text-white/40">
+                                            <Label className="text-white light:text-brand-main-50 font-medium">Web Search Auto-Retry</Label>
+                                            <p className="text-xs text-white/40 light:text-black/40">
                                                 If a message requests web search but the policy would block it, retry the turn with web search enabled.
                                             </p>
                                         </div>
@@ -453,38 +453,38 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                     </div>
 
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Mention Prefix</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Mention Prefix</Label>
                                         <Input
                                             placeholder='e.g., "!ask" or "/agent"'
                                             value={mentionPrefix}
                                             onChange={(e) => setMentionPrefix(e.target.value)}
-                                            className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                            className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                         />
-                                        <p className="text-xs text-white/40">
+                                        <p className="text-xs text-white/40 light:text-black/40">
                                             Alternative to @mention — bot responds to messages starting with this prefix.
                                         </p>
                                     </div>
 
                                     <div className="grid grid-cols-2 gap-4">
                                         <div className="space-y-2">
-                                            <Label className="text-white font-medium">Rate Limit</Label>
+                                            <Label className="text-white light:text-brand-main-50 font-medium">Rate Limit</Label>
                                             <Input
                                                 type="number"
                                                 value={maxMessagesPerMinute}
                                                 onChange={(e) => setMaxMessagesPerMinute(Number(e.target.value))}
-                                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                             />
-                                            <p className="text-xs text-white/40">Messages per minute</p>
+                                            <p className="text-xs text-white/40 light:text-black/40">Messages per minute</p>
                                         </div>
                                         <div className="space-y-2">
-                                            <Label className="text-white font-medium">Max Response</Label>
+                                            <Label className="text-white light:text-brand-main-50 font-medium">Max Response</Label>
                                             <Input
                                                 type="number"
                                                 value={maxResponseLength}
                                                 onChange={(e) => setMaxResponseLength(Number(e.target.value))}
-                                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                             />
-                                            <p className="text-xs text-white/40">Characters per message</p>
+                                            <p className="text-xs text-white/40 light:text-black/40">Characters per message</p>
                                         </div>
                                     </div>
                                 </div>

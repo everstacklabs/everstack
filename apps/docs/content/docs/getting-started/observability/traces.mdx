@@ -109,3 +109,7 @@ observability:
 - **`trace_fallbacks`** (`true`) -- Emit spans when fallback routing activates, capturing both the failed primary and the successful fallback.
 
 For the full configuration schema, see the [API reference](/api-reference/gateway).
+
+## Searching traces
+
+Filter the trace list with **ESQL**, the Everstack Search Query Language: `status:error provider:anthropic cost > 0.05`, `tool.error exists`, `root.status:error`. See the [ESQL search reference](/getting-started/observability/search).

@@ -72,11 +72,11 @@ function BuiltinMetricButton() {
 
     const categoryBadge = (category: string) => {
         const map: Record<string, string> = {
-            rag: 'bg-blue-500/15 text-blue-300',
-            safety: 'bg-red-500/15 text-red-300',
+            rag: 'bg-blue-500/15 text-blue-300 light:text-blue-600',
+            safety: 'bg-red-500/15 text-red-300 light:text-red-600',
         }
         return (
-            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[category] ?? 'bg-white/10 text-white/45'}`}>
+            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[category] ?? 'bg-white/10 light:bg-black/10 text-white/45 light:text-black/45'} light:text-black/45`}>
                 {category}
             </span>
         )
@@ -104,7 +104,7 @@ function BuiltinMetricButton() {
                                     className="flex flex-col gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900/40 p-4 text-left transition-colors hover:border-brand-secondary-500/50 hover:bg-brand-main-900/60"
                                 >
                                     <div className="flex items-center gap-2">
-                                        <span className="text-sm font-medium text-white">{metric.name}</span>
+                                        <span className="text-sm font-medium text-white light:text-brand-main-50">{metric.name}</span>
                                         {categoryBadge(metric.category)}
                                     </div>
                                     <p className="text-xs text-brand-main-100 line-clamp-2">{metric.description}</p>
@@ -123,61 +123,61 @@ function BuiltinMetricButton() {
                     <SheetBody>
                         <form onSubmit={handleCreate} className="space-y-4 py-4">
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Name</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Name</Label>
                                 <Input
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
                                     required
-                                    className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                 />
                             </div>
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Description</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Description</Label>
                                 <Input
                                     value={description}
                                     onChange={(e) => setDescription(e.target.value)}
-                                    className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                 />
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
-                                    <Label className="text-white font-medium">Min Value</Label>
+                                    <Label className="text-white light:text-brand-main-50 font-medium">Min Value</Label>
                                     <Input
                                         type="number"
                                         value={minValue}
                                         onChange={(e) => setMinValue(e.target.value)}
-                                        className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                        className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                     />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label className="text-white font-medium">Max Value</Label>
+                                    <Label className="text-white light:text-brand-main-50 font-medium">Max Value</Label>
                                     <Input
                                         type="number"
                                         value={maxValue}
                                         onChange={(e) => setMaxValue(e.target.value)}
-                                        className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                        className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                     />
                                 </div>
                             </div>
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Eval Prompt</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Eval Prompt</Label>
                                 <Textarea
                                     value={evalPrompt}
                                     onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setEvalPrompt(e.target.value)}
                                     rows={6}
-                                    className="bg-brand-main-700 border-brand-main-500 text-white text-xs"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 text-xs"
                                 />
-                                <p className="text-xs text-white/40">
+                                <p className="text-xs text-white/40 light:text-black/40">
                                     Available variables: {'{{input}}'}, {'{{output}}'}, {'{{expected_output}}'}, {'{{context}}'}
                                 </p>
                             </div>
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Eval Model</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Eval Model</Label>
                                 <Input
                                     placeholder="e.g., gpt-4o, claude-sonnet-4-20250514 (leave empty to auto-detect)"
                                     value={evalModel}
                                     onChange={(e) => setEvalModel(e.target.value)}
-                                    className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                 />
                             </div>
                             <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">
@@ -262,29 +262,29 @@ function NewScoreConfigButton() {
 
                     <SheetBody>
                         {createMutation.error && (
-                            <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+                            <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600">
                                 {(createMutation.error as Error).message}
                             </div>
                         )}
 
                         <form onSubmit={handleCreate} className="space-y-4 py-4">
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Name</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Name</Label>
                                 <Input
                                     placeholder="e.g., Relevance, Correctness, Helpfulness"
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
                                     required
-                                    className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                 />
                             </div>
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Data Type</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Data Type</Label>
                                 <Select value={dataType} onValueChange={setDataType}>
-                                    <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 h-8 text-sm">
+                                    <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800 h-8 text-sm">
                                         <SelectValue />
                                     </SelectTrigger>
-                                    <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                                    <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                         <SelectItem value="numeric">Numeric</SelectItem>
                                         <SelectItem value="boolean">Boolean</SelectItem>
                                         <SelectItem value="categorical">Categorical</SelectItem>
@@ -294,59 +294,59 @@ function NewScoreConfigButton() {
                                 </Select>
                             </div>
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Description</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Description</Label>
                                 <Input
                                     placeholder="What does this score measure?"
                                     value={description}
                                     onChange={(e) => setDescription(e.target.value)}
-                                    className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                 />
                             </div>
                             {dataType === 'numeric' && (
                                 <div className="grid grid-cols-2 gap-4">
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Min Value</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Min Value</Label>
                                         <Input
                                             type="number"
                                             placeholder="0"
                                             value={minValue}
                                             onChange={(e) => setMinValue(e.target.value)}
-                                            className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                            className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                         />
                                     </div>
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Max Value</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Max Value</Label>
                                         <Input
                                             type="number"
                                             placeholder="1"
                                             value={maxValue}
                                             onChange={(e) => setMaxValue(e.target.value)}
-                                            className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                            className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                         />
                                     </div>
                                 </div>
                             )}
                             {dataType === 'llm_judge' && (
                                 <div className="space-y-2">
-                                    <Label className="text-white font-medium">Eval Prompt</Label>
+                                    <Label className="text-white light:text-brand-main-50 font-medium">Eval Prompt</Label>
                                     <Textarea
                                         placeholder="You are an expert evaluator. Score the following response on a scale of 0-1 for relevance..."
                                         value={evalPrompt}
                                         onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setEvalPrompt(e.target.value)}
                                         rows={4}
-                                        className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                        className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                     />
                                 </div>
                             )}
                             {dataType === 'code_scorer' && (
                                 <>
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Language</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Language</Label>
                                         <Select value={scorerLanguage} onValueChange={setScorerLanguage}>
-                                            <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 h-8 text-sm">
+                                            <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800 h-8 text-sm">
                                                 <SelectValue />
                                             </SelectTrigger>
-                                            <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                                            <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                                 <SelectItem value="python">Python</SelectItem>
                                                 <SelectItem value="javascript">JavaScript</SelectItem>
                                                 <SelectItem value="typescript">TypeScript</SelectItem>
@@ -354,7 +354,7 @@ function NewScoreConfigButton() {
                                         </Select>
                                     </div>
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Scorer Code</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Scorer Code</Label>
                                         <Textarea
                                             placeholder={scorerLanguage === 'python'
                                                 ? 'import json, sys\ndata = json.load(sys.stdin)\nprint(json.dumps({"score": 1.0, "reason": "..."}))'
@@ -363,9 +363,9 @@ function NewScoreConfigButton() {
                                             value={scorerCode}
                                             onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setScorerCode(e.target.value)}
                                             rows={8}
-                                            className="bg-brand-main-700 border-brand-main-500 text-white text-sm font-mono"
+                                            className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 text-sm font-mono"
                                         />
-                                        <p className="text-xs text-white/40">
+                                        <p className="text-xs text-white/40 light:text-black/40">
                                             Script receives {'{input, output, expected_output, context, metadata}'} on stdin.
                                             Write {'{"score": <number>, "reason": "..."}'} to stdout.
                                         </p>
@@ -381,10 +381,10 @@ function NewScoreConfigButton() {
                                         onChange={(e) => setUseSandbox(e.target.checked)}
                                         className="rounded border-brand-main-600 bg-brand-main-900"
                                     />
-                                    <Label htmlFor="topbar-use-sandbox" className="text-white font-medium text-sm cursor-pointer">
+                                    <Label htmlFor="topbar-use-sandbox" className="text-white light:text-brand-main-50 font-medium text-sm cursor-pointer">
                                         Run in sandbox
                                     </Label>
-                                    <span className="text-xs text-white/40">Isolated container</span>
+                                    <span className="text-xs text-white/40 light:text-black/40">Isolated container</span>
                                 </div>
                             )}
                             <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">

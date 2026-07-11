@@ -199,7 +199,13 @@ export { Responses } from "./resources/responses.js";
 export { Observability } from "./resources/observability.js";
 export { Scores } from "./resources/scores.js";
 export { Traces, TraceSpan } from "./resources/traces.js";
-export type { TraceSpanOptions } from "./resources/traces.js";
+export type { TraceSpanOptions, TraceEmitConfig } from "./resources/traces.js";
+export { OtelSpan } from "./tracing/otel-span.js";
+export type {
+  OtelSpanOptions,
+  ObservationType,
+  SpanKind,
+} from "./tracing/otel-span.js";
 
 // New resource types
 export type {

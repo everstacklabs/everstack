@@ -4,7 +4,7 @@ const STATUS_CONFIG: Record<string, { label: string; bg: string; text: string; d
     CHANNEL_STATUS_CONNECTED: {
         label: 'Connected',
         bg: 'bg-emerald-500/15',
-        text: 'text-emerald-300',
+        text: 'text-emerald-300 light:text-emerald-600',
         dot: 'bg-emerald-400',
     },
     CHANNEL_STATUS_DISCONNECTED: {
@@ -16,13 +16,13 @@ const STATUS_CONFIG: Record<string, { label: string; bg: string; text: string; d
     CHANNEL_STATUS_CONNECTING: {
         label: 'Connecting',
         bg: 'bg-amber-500/15',
-        text: 'text-amber-300',
+        text: 'text-amber-300 light:text-amber-700',
         dot: 'bg-amber-400 animate-pulse',
     },
     CHANNEL_STATUS_ERROR: {
         label: 'Error',
         bg: 'bg-red-500/15',
-        text: 'text-red-300',
+        text: 'text-red-300 light:text-red-600',
         dot: 'bg-red-400',
     },
 }
@@ -43,8 +43,8 @@ const PLATFORM_ICON_MAP: Record<string, { icon: string; label: string; color: st
     discord: { icon: 'simple-icons:discord', label: 'Discord', color: 'text-[#5865F2]' },
     slack: { icon: 'simple-icons:slack', label: 'Slack', color: 'text-[#E01E5A]' },
     telegram: { icon: 'simple-icons:telegram', label: 'Telegram', color: 'text-[#26A5E4]' },
-    admin_ui: { icon: 'lucide:monitor', label: 'UI', color: 'text-white/40' },
-    api: { icon: 'lucide:code-2', label: 'API', color: 'text-white/40' },
+    admin_ui: { icon: 'lucide:monitor', label: 'UI', color: 'text-white/40 light:text-black/40' },
+    api: { icon: 'lucide:code-2', label: 'API', color: 'text-white/40 light:text-black/40' },
 }
 
 export function PlatformSourceBadge({ source }: { source: string }) {

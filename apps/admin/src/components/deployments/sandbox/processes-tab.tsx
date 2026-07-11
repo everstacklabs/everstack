@@ -159,7 +159,7 @@ export function ProcessesTab() {
             {/* Session list */}
             <aside className="w-60 shrink-0 border-r border-brand-main-700 p-3 flex flex-col gap-2 overflow-y-auto">
                 <div className="flex items-center justify-between">
-                    <h3 className="text-xs uppercase tracking-wider text-white/40">Sessions</h3>
+                    <h3 className="text-xs uppercase tracking-wider text-white/40 light:text-black/40">Sessions</h3>
                     <button
                         onClick={handleCreateSession}
                         className="flex items-center gap-1 px-2 py-1 text-xs text-brand-secondary-300 hover:text-brand-secondary-200 hover:bg-brand-secondary-500/10 rounded"
@@ -169,9 +169,9 @@ export function ProcessesTab() {
                     </button>
                 </div>
                 {isLoading ? (
-                    <p className="text-xs text-white/40">Loading…</p>
+                    <p className="text-xs text-white/40 light:text-black/40">Loading…</p>
                 ) : sessions.length === 0 ? (
-                    <p className="text-xs text-white/40 leading-relaxed">
+                    <p className="text-xs text-white/40 light:text-black/40 leading-relaxed">
                         No sessions yet. Create one to run commands with persistent shell state.
                     </p>
                 ) : (
@@ -180,9 +180,9 @@ export function ProcessesTab() {
                             key={id}
                             className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded text-xs cursor-pointer border ${
                                 id === activeSession
-                                    ? 'bg-brand-secondary-500/15 border-brand-secondary-500/40 text-white'
-                                    : 'bg-brand-main-800/50 border-transparent text-white/60 hover:text-white/80 hover:bg-brand-main-700/50'
-                            }`}
+                                    ? 'bg-brand-secondary-500/15 border-brand-secondary-500/40 text-white light:text-brand-main-50'
+                                    : 'bg-brand-main-800/50 border-transparent text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80 hover:bg-brand-main-700/50'
+                            } light:text-brand-main-50`}
                             onClick={() => setActiveSession(id)}
                         >
                             <span className="font-mono truncate">{id}</span>
@@ -191,7 +191,7 @@ export function ProcessesTab() {
                                     e.stopPropagation()
                                     handleDeleteSession(id)
                                 }}
-                                className="p-0.5 rounded text-white/30 hover:text-red-400 hover:bg-red-500/10"
+                                className="p-0.5 rounded text-white/30 light:text-black/30 hover:text-red-400 light:hover:text-red-600 hover:bg-red-500/10"
                                 title="Delete session"
                                 aria-label={`Delete session ${id}`}
                             >
@@ -210,32 +210,32 @@ export function ProcessesTab() {
                     <>
                         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 font-mono text-xs">
                             {history.length === 0 && (
-                                <p className="text-white/35 font-sans">
+                                <p className="text-white/35 light:text-black/35 font-sans">
                                     Session <span className="font-mono">{activeSession}</span> ready. Commands share cwd and environment.
                                 </p>
                             )}
                             {history.map((entry) => (
                                 <div key={entry.commandId}>
                                     <div className="flex items-center gap-2 text-brand-secondary-300">
-                                        <span className="text-white/30">$</span>
+                                        <span className="text-white/30 light:text-black/30">$</span>
                                         <span className="break-all">{entry.command}</span>
                                         {entry.running ? (
                                             <span className="text-[10px] font-sans uppercase tracking-wider text-brand-secondary-400 animate-pulse">
                                                 running
                                             </span>
                                         ) : entry.exitCode !== undefined && String(entry.exitCode) !== '0' ? (
-                                            <span className="text-[10px] font-sans text-red-400">exit {entry.exitCode}</span>
+                                            <span className="text-[10px] font-sans text-red-400 light:text-red-600">exit {entry.exitCode}</span>
                                         ) : null}
                                     </div>
                                     {entry.output && (
-                                        <pre className="mt-1 whitespace-pre-wrap break-all text-white/75">{entry.output}</pre>
+                                        <pre className="mt-1 whitespace-pre-wrap break-all text-white/75 light:text-black/75">{entry.output}</pre>
                                     )}
                                 </div>
                             ))}
                             <div ref={outputEndRef} />
                         </div>
                         <div className="border-t border-brand-main-700 p-3 flex items-center gap-2">
-                            <span className="text-white/30 font-mono text-sm">$</span>
+                            <span className="text-white/30 light:text-black/30 font-mono text-sm">$</span>
                             <input
                                 value={command}
                                 onChange={(e) => setCommand(e.target.value)}
@@ -247,9 +247,9 @@ export function ProcessesTab() {
                                 }}
                                 placeholder="Run a command in this session…"
                                 disabled={executing}
-                                className="flex-1 bg-brand-main-800 border border-brand-main-600 rounded px-3 py-1.5 text-sm font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-brand-secondary-500/50 disabled:opacity-50"
+                                className="flex-1 bg-brand-main-800 border border-brand-main-600 rounded px-3 py-1.5 text-sm font-mono text-white light:text-brand-main-50 placeholder:text-white/30 light:placeholder:text-black/30 focus:outline-none focus:border-brand-secondary-500/50 disabled:opacity-50"
                             />
-                            <label className="flex items-center gap-1.5 text-xs text-white/55 cursor-pointer select-none">
+                            <label className="flex items-center gap-1.5 text-xs text-white/55 light:text-black/55 cursor-pointer select-none">
                                 <input
                                     type="checkbox"
                                     checked={runAsync}
@@ -280,8 +280,8 @@ export function ProcessesTab() {
 function EmptyState({ message }: { message: string }) {
     return (
         <div className="flex flex-col items-center justify-center h-full pb-16 px-6">
-            <Iconify.Icon icon="heroicons:command-line" className="size-8 text-white/25 mb-3" />
-            <p className="text-sm text-white/50 max-w-md text-center leading-relaxed">{message}</p>
+            <Iconify.Icon icon="heroicons:command-line" className="size-8 text-white/25 light:text-black/25 mb-3" />
+            <p className="text-sm text-white/50 light:text-black/50 max-w-md text-center leading-relaxed">{message}</p>
         </div>
     )
 }

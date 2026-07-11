@@ -119,7 +119,7 @@ export function MetricsToolbar({
     <TooltipProvider>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Select value={environment} onValueChange={onEnvironmentChange}>
-          <SelectTrigger className="h-8 min-w-[132px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+          <SelectTrigger className="h-8 min-w-[132px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
             <SelectValue placeholder="All envs" />
           </SelectTrigger>
           <SelectContent className="border-brand-main-600 bg-brand-main-900">
@@ -133,7 +133,7 @@ export function MetricsToolbar({
         </Select>
 
         <Select value={provider} onValueChange={onProviderChange}>
-          <SelectTrigger className="h-8 min-w-[150px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+          <SelectTrigger className="h-8 min-w-[150px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
             <SelectValue placeholder="All providers" />
           </SelectTrigger>
           <SelectContent className="border-brand-main-600 bg-brand-main-900">
@@ -147,7 +147,7 @@ export function MetricsToolbar({
         </Select>
 
         <Select value={model} onValueChange={onModelChange}>
-          <SelectTrigger className="h-8 min-w-[168px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+          <SelectTrigger className="h-8 min-w-[168px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
             <SelectValue placeholder="All models" />
           </SelectTrigger>
           <SelectContent className="border-brand-main-600 bg-brand-main-900">
@@ -161,7 +161,7 @@ export function MetricsToolbar({
         </Select>
 
         <Select value={granularity} onValueChange={onGranularityChange}>
-          <SelectTrigger className="h-8 w-[118px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+          <SelectTrigger className="h-8 w-[118px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="border-brand-main-600 bg-brand-main-900">
@@ -188,12 +188,12 @@ export function MetricsToolbar({
           >
             {timeRange === 'custom' ? (
               <PopoverTrigger asChild>
-                <SelectTrigger className="h-8 min-w-[200px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+                <SelectTrigger className="h-8 min-w-[200px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
                   <SelectValue>{formatCustomRange()}</SelectValue>
                 </SelectTrigger>
               </PopoverTrigger>
             ) : (
-              <SelectTrigger className="h-8 w-[112px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+              <SelectTrigger className="h-8 w-[112px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
                 <SelectValue />
               </SelectTrigger>
             )}
@@ -232,7 +232,7 @@ export function MetricsToolbar({
           </PopoverContent>
         </Popover>
 
-        <label className="flex h-8 items-center gap-2 rounded border border-brand-main-600 bg-brand-main-800/50 px-2 text-xs text-white/70">
+        <label className="flex h-8 items-center gap-2 rounded border border-brand-main-600 bg-brand-main-800/50 px-2 text-xs text-white/70 light:text-black/70">
           Compare
           <Switch checked={compare} onCheckedChange={onCompareChange} />
         </label>
@@ -298,7 +298,7 @@ export function MetricsToolbar({
         >
           <RefreshCw className="size-3.5" />
         </Button>
-        <span className="hidden text-[10px] text-white/35 2xl:block">
+        <span className="hidden text-[10px] text-white/35 light:text-black/35 2xl:block">
           Updated {lastUpdated}
         </span>
       </div>

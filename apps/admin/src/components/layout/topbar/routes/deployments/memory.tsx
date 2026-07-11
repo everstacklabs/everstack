@@ -22,13 +22,13 @@ function MemoryBreadcrumb() {
                     <Iconify.Icon icon="lucide:arrow-left" className="w-3 h-3" />
                 </Button>
             )} */}
-            <Link to="/deployments/memory" search={{ tab: 'collections' }} className="text-sm font-semibold text-brand-main-300 hover:text-white/80 transition-colors">
+            <Link to="/deployments/memory" search={{ tab: 'collections' }} className="text-sm font-semibold text-brand-main-300 hover:text-white/80 light:hover:text-black/80 transition-colors">
                 Memory
             </Link>
             {collectionName && (
                 <>
-                    <span className="text-white/30 text-sm">/</span>
-                    <span className="text-sm text-white font-normal">
+                    <span className="text-white/30 light:text-black/30 text-sm">/</span>
+                    <span className="text-sm text-white light:text-brand-main-50 font-normal">
                         {collectionName}
                     </span>
                 </>

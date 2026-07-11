@@ -9,18 +9,18 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-brand-secondary-200 border border-brand-secondary-500 font-medium text-brand-secondary-800 hover:bg-brand-secondary-400",
+        default: "bg-brand-secondary-200 border border-brand-secondary-500 font-medium text-brand-secondary-800 light:text-brand-secondary-900 hover:bg-brand-secondary-400",
         transparent: "bg-transparent border border-transparent hover:bg-transparent hover:text-brand-main-100 hover:border-transparent hover:bg-brand-main-800/50 transition-colors",
         destructive:
-          "bg-red-500/20 border border-red-500/50 text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 focus-visible:ring-destructive/40",
+          "bg-red-500/20 border border-red-500/50 text-white light:text-red-700 hover:bg-destructive/90 light:hover:text-white focus-visible:ring-destructive/20 focus-visible:ring-destructive/40",
         outline:
-          "border border-brand-main-500 bg-brand-main-950/10 font-medium shadow-xs hover:bg-brand-main-700 hover:text-white hover:border-brand-main-600",
+          "border border-brand-main-500 bg-brand-main-950/10 font-medium text-brand-main-50 shadow-xs hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 hover:border-brand-main-600",
         secondary:
-          "bg-brand-main-500 font-medium active:bg-brand-main-600 border border-brand-main-500 text-brand-main-50 hover:text-white hover:bg-brand-main-500",
+          "bg-brand-main-500 font-medium active:bg-brand-main-600 border border-brand-main-500 text-brand-main-50 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-500",
         muted:
-          "hover:bg-accent hover:text-accent-foreground text-white border border-transparent bg-brand-main-700 hover:border-brand-secondary-500/10",
+          "hover:bg-accent hover:text-accent-foreground text-white light:text-brand-main-50 border border-transparent bg-brand-main-700 light:bg-brand-main-800 hover:border-brand-secondary-500/10",
         ghost:
-          "hover:bg-accent bg-brand-main-800 hover:text-white border border-brand-main-600 hover:bg-brand-main-700 hover:border-brand-main-500",
+          "hover:bg-accent bg-brand-main-800 light:bg-brand-main-950 hover:text-white light:hover:text-brand-main-50 border border-brand-main-600 hover:bg-brand-main-700 light:hover:bg-brand-main-800 hover:border-brand-main-500",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {

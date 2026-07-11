@@ -73,8 +73,8 @@ export function AuthGuard({ children }: AuthGuardProps) {
     // Show loading state while checking auth
     if (authModeLoading || sessionLoading) {
         return (
-            <div className="flex h-screen items-center justify-center bg-zinc-950">
-                <div className="text-zinc-400">Loading...</div>
+            <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
+                <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
             </div>
         )
     }
@@ -91,15 +91,15 @@ export function AuthGuard({ children }: AuthGuardProps) {
         // until the browser navigates.
         if (isCloudManaged()) {
             return (
-                <div className="flex h-screen items-center justify-center bg-zinc-950">
-                    <div className="text-zinc-400">Redirecting to cloud sign-in…</div>
+                <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
+                    <div className="text-zinc-400 light:text-zinc-600">Redirecting to cloud sign-in…</div>
                 </div>
             )
         }
         // Self-hosted: route locally (instance /login or /register).
         return (
-            <div className="flex h-screen items-center justify-center bg-zinc-950">
-                <div className="text-zinc-400">Redirecting…</div>
+            <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
+                <div className="text-zinc-400 light:text-zinc-600">Redirecting…</div>
                 <Navigate to={authMode.mode === 'self_hosted' && !authMode.hasUsers ? '/register' : '/login'} />
             </div>
         )

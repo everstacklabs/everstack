@@ -208,6 +208,7 @@ func (s *Server) ListTraces(
 	listQuery.CustomAttrColumns = ccAttrCols
 	listQuery.SemanticMappings = semMappings
 	listQuery.ClassificationRules = classRules
+	applyTraceFilterClauses(listQuery, req.Msg.GetFilters())
 
 	// Apply multi-dimension filters (P0.3)
 	if req.Msg.UserId != nil {
@@ -277,6 +278,9 @@ func (s *Server) ListTraces(
 			logger.Debug("initial traces fetch canceled by client")
 			return nil
 		}
+		if len(req.Msg.GetFilters()) > 0 {
+			return connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		logger.WithError(err).Error("failed to fetch initial traces")
 	}
 
@@ -326,9 +330,13 @@ func (s *Server) ListTraces(
 			tailQuery.CustomAttrColumns = ccAttrCols
 			tailQuery.SemanticMappings = semMappings
 			tailQuery.ClassificationRules = classRules
+			applyTraceFilterClauses(tailQuery, req.Msg.GetFilters())
 
 			result, err := sys.QueryBus.Execute(ctx, tailQuery)
 			if err != nil {
+				if len(req.Msg.GetFilters()) > 0 {
+					return connect.NewError(connect.CodeInvalidArgument, err)
+				}
 				continue
 			}
 
@@ -365,6 +373,17 @@ func (s *Server) ListTraces(
 				sent[trace.TraceID] = true
 			}
 		}
+	}
+}
+
+func applyTraceFilterClauses(listQuery *traceshandler.ListTracesQuery, filters []*tracespb.TraceFilterClause) {
+	for _, f := range filters {
+		listQuery.Clauses = append(listQuery.Clauses, traceshandler.TraceFilterClause{
+			Scope: traceshandler.ClauseScope(f.GetScope()),
+			Field: f.GetField(),
+			Op:    traceshandler.ClauseOp(f.GetOp()),
+			Value: f.GetValue(),
+		})
 	}
 }
 

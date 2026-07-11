@@ -25,9 +25,9 @@ export const Route = createFileRoute('/evaluations/runs_/compare')({
 
 const ACCENTS = [
     'text-brand-secondary-300',
-    'text-amber-300',
-    'text-emerald-300',
-    'text-sky-300',
+    'text-amber-300 light:text-amber-700',
+    'text-emerald-300 light:text-emerald-600',
+    'text-sky-300 light:text-sky-700',
 ]
 
 type ScoreEntry = { avgScore?: number; minScore?: number; maxScore?: number; count?: number }
@@ -88,7 +88,7 @@ function EvalRunsCompare() {
 
 function EmptyState() {
     return (
-        <div className="flex-1 flex flex-col items-center justify-center text-white/40 gap-2">
+        <div className="flex-1 flex flex-col items-center justify-center text-white/40 light:text-black/40 gap-2">
             <GitCompare className="size-8 opacity-30" />
             <div className="text-sm">Select at least two eval runs to compare</div>
             <Link
@@ -130,7 +130,7 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/40 text-xs">
+            <div className="flex-1 flex items-center justify-center text-white/40 light:text-black/40 text-xs">
                 <Loader2 className="size-4 animate-spin mr-2" /> Loading runs…
             </div>
         )
@@ -138,7 +138,7 @@ function ComparePanels({ runIds }: { runIds: string[] }) {
 
     if (runs.length < 2) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/40 text-xs">
+            <div className="flex-1 flex items-center justify-center text-white/40 light:text-black/40 text-xs">
                 Could not load two or more of the selected runs.
             </div>
         )
@@ -188,18 +188,18 @@ function OverallVerdict({
         : improved > 0 ? 'Significant improvement'
         : 'No significant change'
     const tone =
-        regressed > 0 ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-        : improved > 0 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-        : 'border-amber-500/25 bg-amber-500/8 text-amber-300/90'
+        regressed > 0 ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 light:text-rose-600'
+        : improved > 0 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 light:text-emerald-600'
+        : 'border-amber-500/25 bg-amber-500/8 text-amber-300/90 light:text-amber-700/90'
 
     return (
         <div className={cn('rounded border px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs', tone)}>
             <span className="font-medium">{headline}</span>
-            <span className="text-white/55">
+            <span className="text-white/55 light:text-black/55">
                 {improved} improved · {regressed} regressed · {inconclusive} inconclusive
             </span>
             {costUp !== null && (
-                <span className="text-white/55">
+                <span className="text-white/55 light:text-black/55">
                     cost {costUp ? 'up' : 'down'} (significant)
                 </span>
             )}
@@ -224,12 +224,12 @@ function RunCard({ run, accent }: { run: EvalRun; accent: string }) {
                     {r.isBaseline && (
                         <Badge
                             variant="outline"
-                            className="text-[10px] text-amber-400 border-amber-500/30 inline-flex items-center gap-0.5"
+                            className="text-[10px] text-amber-400 light:text-amber-700 border-amber-500/30 inline-flex items-center gap-0.5"
                         >
                             <Flag className="h-2.5 w-2.5" /> Baseline
                         </Badge>
                     )}
-                    <Badge variant="outline" className="text-[10px] text-white/60 border-brand-main-500">
+                    <Badge variant="outline" className="text-[10px] text-white/60 light:text-black/60 border-brand-main-500">
                         {r.status ?? 'unknown'}
                     </Badge>
                 </div>
@@ -247,8 +247,8 @@ function RunCard({ run, accent }: { run: EvalRun; accent: string }) {
 function Row({ k, v }: { k: string; v: string }) {
     return (
         <div className="flex items-center justify-between">
-            <span className="text-white/40">{k}</span>
-            <span className="text-white/90 font-mono">{v}</span>
+            <span className="text-white/40 light:text-black/40">{k}</span>
+            <span className="text-white/90 light:text-black/90 font-mono">{v}</span>
         </div>
     )
 }
@@ -260,7 +260,7 @@ function ScoreMatrix({ runs, significance }: { runs: EvalRun[]; significance: Re
     if (scorerNames.length === 0) {
         return (
             <Card className="border-brand-main-500 bg-brand-main-900/40">
-                <CardContent className="p-6 text-center text-white/30 text-xs">
+                <CardContent className="p-6 text-center text-white/30 light:text-black/30 text-xs">
                     None of these runs have scores yet.
                 </CardContent>
             </Card>
@@ -270,10 +270,10 @@ function ScoreMatrix({ runs, significance }: { runs: EvalRun[]; significance: Re
     return (
         <Card className="border-brand-main-500 bg-brand-main-900/40">
             <CardHeader className="!pb-1.5">
-                <CardTitle className="text-white text-sm flex items-center gap-2">
+                <CardTitle className="text-white light:text-brand-main-50 text-sm flex items-center gap-2">
                     <GitCompare className="h-3.5 w-3.5 text-brand-secondary-400" />
                     Score comparison
-                    <span className="text-[10px] text-white/30 font-normal">
+                    <span className="text-[10px] text-white/30 light:text-black/30 font-normal">
                         (best per row highlighted{runs.length === 2 ? ', Δ vs first run' : ''})
                     </span>
                 </CardTitle>
@@ -281,7 +281,7 @@ function ScoreMatrix({ runs, significance }: { runs: EvalRun[]; significance: Re
             <CardContent className="!pt-0 overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                     <thead>
-                        <tr className="text-white/40 border-b border-brand-main-700/60">
+                        <tr className="text-white/40 light:text-black/40 border-b border-brand-main-700/60">
                             <th className="text-left font-normal py-1.5 pr-3">Scorer</th>
                             {runs.map((run, i) => (
                                 <th
@@ -309,15 +309,15 @@ function ScoreMatrix({ runs, significance }: { runs: EvalRun[]; significance: Re
                                     : undefined
                             return (
                                 <tr key={name} className="border-b border-brand-main-700/30 last:border-0">
-                                    <td className="py-1.5 pr-3 text-white/70">{name}</td>
+                                    <td className="py-1.5 pr-3 text-white/70 light:text-black/70">{name}</td>
                                     {values.map((v, i) => (
                                         <td
                                             key={i}
                                             className={cn(
                                                 'py-1.5 px-3 text-right font-mono',
                                                 v !== undefined && best !== undefined && v === best
-                                                    ? 'text-emerald-300'
-                                                    : 'text-white/80',
+                                                    ? 'text-emerald-300 light:text-emerald-600'
+                                                    : 'text-white/80 light:text-black/80',
                                             )}
                                         >
                                             {v !== undefined ? v.toFixed(3) : '—'}
@@ -343,10 +343,10 @@ function ScoreMatrix({ runs, significance }: { runs: EvalRun[]; significance: Re
 }
 
 const VERDICT_STYLE: Record<PairedComparison['verdict'], { cls: string; label: string }> = {
-    improvement: { cls: 'text-emerald-400', label: 'improvement' },
-    regression: { cls: 'text-rose-400', label: 'regression' },
-    inconclusive: { cls: 'text-amber-400/80', label: 'not significant' },
-    insufficient: { cls: 'text-white/30', label: 'n too low' },
+    improvement: { cls: 'text-emerald-400 light:text-emerald-600', label: 'improvement' },
+    regression: { cls: 'text-rose-400 light:text-rose-600', label: 'regression' },
+    inconclusive: { cls: 'text-amber-400/80 light:text-amber-700/80', label: 'not significant' },
+    insufficient: { cls: 'text-white/30 light:text-black/30', label: 'n too low' },
 }
 
 /**
@@ -364,7 +364,7 @@ function SignificanceCell({ s }: { s: PairedComparison }) {
                 {Math.abs(s.meanDiff).toFixed(3)}
             </span>
             {s.verdict !== 'insufficient' && (
-                <span className="text-[10px] text-white/40 font-mono">
+                <span className="text-[10px] text-white/40 light:text-black/40 font-mono">
                     [{s.ciLow.toFixed(2)}, {s.ciHigh.toFixed(2)}]
                 </span>
             )}
@@ -383,16 +383,16 @@ function CostLatencyMatrix({ cl }: { cl: { cost: PairedComparison; latency: Pair
     return (
         <Card className="border-brand-main-500 bg-brand-main-900/40">
             <CardHeader className="!pb-1.5">
-                <CardTitle className="text-white text-sm flex items-center gap-2">
+                <CardTitle className="text-white light:text-brand-main-50 text-sm flex items-center gap-2">
                     <GitCompare className="h-3.5 w-3.5 text-brand-secondary-400" />
                     Cost & latency
-                    <span className="text-[10px] text-white/30 font-normal">(lower is better · 95% CI)</span>
+                    <span className="text-[10px] text-white/30 light:text-black/30 font-normal">(lower is better · 95% CI)</span>
                 </CardTitle>
             </CardHeader>
             <CardContent className="!pt-0 overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                     <thead>
-                        <tr className="text-white/40 border-b border-brand-main-700/60">
+                        <tr className="text-white/40 light:text-black/40 border-b border-brand-main-700/60">
                             <th className="text-left font-normal py-1.5 pr-3">Metric</th>
                             <th className="text-right font-normal py-1.5 px-3">Baseline</th>
                             <th className="text-right font-normal py-1.5 px-3">Candidate</th>
@@ -402,9 +402,9 @@ function CostLatencyMatrix({ cl }: { cl: { cost: PairedComparison; latency: Pair
                     <tbody>
                         {rows.map((row) => (
                             <tr key={row.label} className="border-b border-brand-main-700/30 last:border-0">
-                                <td className="py-1.5 pr-3 text-white/70">{row.label}</td>
-                                <td className="py-1.5 px-3 text-right font-mono text-white/80">{row.fmt(row.s.meanA)}</td>
-                                <td className="py-1.5 px-3 text-right font-mono text-white/80">{row.fmt(row.s.meanB)}</td>
+                                <td className="py-1.5 pr-3 text-white/70 light:text-black/70">{row.label}</td>
+                                <td className="py-1.5 px-3 text-right font-mono text-white/80 light:text-black/80">{row.fmt(row.s.meanA)}</td>
+                                <td className="py-1.5 px-3 text-right font-mono text-white/80 light:text-black/80">{row.fmt(row.s.meanB)}</td>
                                 <td className="py-1.5 pl-3 text-right font-mono align-top">
                                     <MetricDeltaCell s={row.s} fmt={row.fmt} />
                                 </td>
@@ -419,11 +419,11 @@ function CostLatencyMatrix({ cl }: { cl: { cost: PairedComparison; latency: Pair
 
 /** Lower-is-better delta (cost/latency): CI<0 = cheaper/faster, CI>0 = worse. */
 function MetricDeltaCell({ s, fmt }: { s: PairedComparison; fmt: (n: number) => string }) {
-    if (s.verdict === 'insufficient') return <span className="text-white/30">n too low</span>
+    if (s.verdict === 'insufficient') return <span className="text-white/30 light:text-black/30">n too low</span>
     const significant = s.verdict === 'improvement' || s.verdict === 'regression'
     const good = significant && s.meanDiff < 0
     const bad = significant && s.meanDiff > 0
-    const cls = good ? 'text-emerald-400' : bad ? 'text-rose-400' : 'text-amber-400/80'
+    const cls = good ? 'text-emerald-400 light:text-emerald-600' : bad ? 'text-rose-400 light:text-rose-600' : 'text-amber-400/80 light:text-amber-700/80'
     const sign = s.meanDiff > 0 ? '+' : s.meanDiff < 0 ? '−' : ''
     const label = !significant ? 'no significant change' : good ? 'cheaper/faster' : 'more expensive/slower'
     return (
@@ -432,7 +432,7 @@ function MetricDeltaCell({ s, fmt }: { s: PairedComparison; fmt: (n: number) => 
                 {sign}
                 {fmt(Math.abs(s.meanDiff))}
             </span>
-            <span className="text-[10px] text-white/40 font-mono">
+            <span className="text-[10px] text-white/40 light:text-black/40 font-mono">
                 [{fmt(s.ciLow)}, {fmt(s.ciHigh)}]
             </span>
             <span className={cn('text-[10px]', cls)}>
@@ -443,11 +443,11 @@ function MetricDeltaCell({ s, fmt }: { s: PairedComparison; fmt: (n: number) => 
 }
 
 function DeltaCell({ delta }: { delta?: number }) {
-    if (delta === undefined) return <span className="text-white/30">—</span>
-    if (Math.abs(delta) < 1e-9) return <span className="text-white/40">0</span>
+    if (delta === undefined) return <span className="text-white/30 light:text-black/30">—</span>
+    if (Math.abs(delta) < 1e-9) return <span className="text-white/40 light:text-black/40">0</span>
     const up = delta > 0
     return (
-        <span className={cn('inline-flex items-center gap-1', up ? 'text-emerald-400' : 'text-rose-400')}>
+        <span className={cn('inline-flex items-center gap-1', up ? 'text-emerald-400 light:text-emerald-600' : 'text-rose-400 light:text-rose-600')}>
             {up ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
             {up ? '+' : '−'}
             {Math.abs(delta).toFixed(3)}

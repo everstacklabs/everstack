@@ -15,8 +15,8 @@ function formatDate(ts?: string | null): string {
 }
 
 const STATUS_STYLES: Record<string, string> = {
-    enabled: 'bg-green-500/20 text-green-400 border-green-500/30',
-    disabled: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
+    enabled: 'bg-green-500/20 text-green-400 light:text-green-600 border-green-500/30',
+    disabled: 'bg-gray-500/20 text-gray-400 light:text-gray-600 border-gray-500/30',
 }
 
 // ─── Main Component ─────────────────────────────────────────────────
@@ -115,8 +115,8 @@ export function CronsTab() {
                                 <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No session selected</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No session selected</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Select a running session to manage crons.
                         </p>
                     </div>
@@ -125,7 +125,7 @@ export function CronsTab() {
                         <Loader loaderText="Loading crons..." />
                     </div>
                 ) : error ? (
-                    <div className="flex items-center justify-center h-full text-red-400 text-sm">
+                    <div className="flex items-center justify-center h-full text-red-400 light:text-red-600 text-sm">
                         Error loading crons: {error.message}
                     </div>
                 ) : crons.length === 0 ? (
@@ -136,8 +136,8 @@ export function CronsTab() {
                                 <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No cron jobs</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No cron jobs</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Create a cron to run commands on a schedule.
                         </p>
                     </div>
@@ -145,7 +145,7 @@ export function CronsTab() {
                     <div className="p-4">
                         <table className="w-full text-sm">
                             <thead>
-                                <tr className="border-b border-brand-main-600 text-white/40 text-xs uppercase">
+                                <tr className="border-b border-brand-main-600 text-white/40 light:text-black/40 text-xs uppercase">
                                     <th className="text-left py-2 px-3 font-medium">Name</th>
                                     <th className="text-left py-2 px-3 font-medium">Schedule</th>
                                     <th className="text-left py-2 px-3 font-medium">Command</th>
@@ -162,9 +162,9 @@ export function CronsTab() {
                                         key={cron.id}
                                         className="border-b border-brand-main-700/50 hover:bg-brand-main-800/50"
                                     >
-                                        <td className="py-2.5 px-3 text-white/80 font-medium">{cron.name}</td>
-                                        <td className="py-2.5 px-3 font-mono text-xs text-white/60">{cron.schedule}</td>
-                                        <td className="py-2.5 px-3 font-mono text-xs text-white/50 max-w-[200px] truncate" title={cron.command}>
+                                        <td className="py-2.5 px-3 text-white/80 light:text-black/80 font-medium">{cron.name}</td>
+                                        <td className="py-2.5 px-3 font-mono text-xs text-white/60 light:text-black/60">{cron.schedule}</td>
+                                        <td className="py-2.5 px-3 font-mono text-xs text-white/50 light:text-black/50 max-w-[200px] truncate" title={cron.command}>
                                             {cron.command}
                                         </td>
                                         <td className="py-2.5 px-3">
@@ -172,20 +172,20 @@ export function CronsTab() {
                                                 {cron.enabled ? 'enabled' : 'disabled'}
                                             </span>
                                         </td>
-                                        <td className="py-2.5 px-3 text-white/50 text-xs">
+                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">
                                             {cron.runCount}
                                             {cron.errorCount > 0 && (
-                                                <span className="text-red-400 ml-1">({cron.errorCount} err)</span>
+                                                <span className="text-red-400 light:text-red-600 ml-1">({cron.errorCount} err)</span>
                                             )}
                                         </td>
-                                        <td className="py-2.5 px-3 text-white/50 text-xs">{formatDate(cron.lastRunAt)}</td>
-                                        <td className="py-2.5 px-3 text-white/50 text-xs">{formatDate(cron.nextRunAt)}</td>
+                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{formatDate(cron.lastRunAt)}</td>
+                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{formatDate(cron.nextRunAt)}</td>
                                         <td className="py-2.5 px-3 text-right">
                                             <div className="flex items-center justify-end gap-1">
                                                 <button
                                                     onClick={() => handleToggle(String(cron.id), cron.enabled)}
                                                     disabled={updateMutation.isPending}
-                                                    className="p-1 rounded text-white/40 hover:text-white/70 hover:bg-brand-main-700/50 transition-colors disabled:opacity-50"
+                                                    className="p-1 rounded text-white/40 light:text-black/40 hover:text-white/70 light:hover:text-black/70 hover:bg-brand-main-700/50 transition-colors disabled:opacity-50"
                                                     title={cron.enabled ? 'Disable' : 'Enable'}
                                                 >
                                                     <Iconify.Icon
@@ -196,7 +196,7 @@ export function CronsTab() {
                                                 <button
                                                     onClick={() => handleDelete(String(cron.id), cron.name)}
                                                     disabled={deleteMutation.isPending}
-                                                    className="p-1 rounded text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                                                    className="p-1 rounded text-red-400 light:text-red-600 hover:text-red-300 light:hover:text-red-600 hover:bg-red-500/10 transition-colors disabled:opacity-50"
                                                     title="Delete"
                                                 >
                                                     <Iconify.Icon icon="heroicons:trash" className="size-4" />
@@ -215,11 +215,11 @@ export function CronsTab() {
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent className="bg-brand-main-900 border-brand-main-600">
                     <DialogHeader>
-                        <DialogTitle className="text-white">New Cron Job</DialogTitle>
+                        <DialogTitle className="text-white light:text-brand-main-50">New Cron Job</DialogTitle>
                     </DialogHeader>
                     <div className="space-y-4 py-2">
                         <div className="space-y-1.5">
-                            <Label htmlFor="cronName" className="text-xs text-white/60">Name</Label>
+                            <Label htmlFor="cronName" className="text-xs text-white/60 light:text-black/60">Name</Label>
                             <Input
                                 id="cronName"
                                 value={newName}
@@ -229,7 +229,7 @@ export function CronsTab() {
                             />
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor="cronSchedule" className="text-xs text-white/60">Schedule (cron expression)</Label>
+                            <Label htmlFor="cronSchedule" className="text-xs text-white/60 light:text-black/60">Schedule (cron expression)</Label>
                             <Input
                                 id="cronSchedule"
                                 value={newSchedule}
@@ -237,10 +237,10 @@ export function CronsTab() {
                                 placeholder="*/5 * * * *"
                                 className="w-full font-mono"
                             />
-                            <p className="text-[10px] text-white/30">minute hour day-of-month month day-of-week</p>
+                            <p className="text-[10px] text-white/30 light:text-black/30">minute hour day-of-month month day-of-week</p>
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor="cronCommand" className="text-xs text-white/60">Command</Label>
+                            <Label htmlFor="cronCommand" className="text-xs text-white/60 light:text-black/60">Command</Label>
                             <Input
                                 id="cronCommand"
                                 value={newCommand}
@@ -250,7 +250,7 @@ export function CronsTab() {
                             />
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor="cronTimeout" className="text-xs text-white/60">Timeout (seconds)</Label>
+                            <Label htmlFor="cronTimeout" className="text-xs text-white/60 light:text-black/60">Timeout (seconds)</Label>
                             <Input
                                 id="cronTimeout"
                                 type="number"
@@ -266,7 +266,7 @@ export function CronsTab() {
                                 checked={newAutoRecreate}
                                 onCheckedChange={setNewAutoRecreate}
                             />
-                            <Label className="text-xs text-white/60">Auto-recreate sandbox if destroyed</Label>
+                            <Label className="text-xs text-white/60 light:text-black/60">Auto-recreate sandbox if destroyed</Label>
                         </div>
                     </div>
                     <DialogFooter>

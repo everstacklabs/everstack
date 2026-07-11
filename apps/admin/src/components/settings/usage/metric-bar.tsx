@@ -49,16 +49,16 @@ export function MetricBar({ label, value, limit, unit = '', description, formatt
             {/* Header */}
             <div className="flex items-baseline justify-between">
                 <div className="flex-1">
-                    <div className="text-sm font-medium text-white">{label}</div>
+                    <div className="text-sm font-medium text-white light:text-brand-main-50">{label}</div>
                     {description && (
-                        <div className="text-xs text-white/40 mt-0.5">{description}</div>
+                        <div className="text-xs text-white/40 light:text-black/40 mt-0.5">{description}</div>
                     )}
                 </div>
                 <div className="text-right">
-                    <div className="text-lg font-semibold font-mono text-white">
+                    <div className="text-lg font-semibold font-mono text-white light:text-brand-main-50">
                         {displayValue}
                     </div>
-                    <div className="text-xs text-white/40">
+                    <div className="text-xs text-white/40 light:text-black/40">
                         of {displayLimit}
                     </div>
                 </div>
@@ -67,7 +67,7 @@ export function MetricBar({ label, value, limit, unit = '', description, formatt
             {/* Progress Bar with Limit Marker */}
             <div className="relative h-2">
                 {/* Background */}
-                <div className="absolute inset-0 rounded-full bg-white/5 ring-1 ring-inset ring-white/10" />
+                <div className="absolute inset-0 rounded-full bg-white/5 light:bg-black/5 ring-1 ring-inset ring-white/10 light:ring-black/10" />
 
                 {/* Progress */}
                 <div
@@ -87,11 +87,11 @@ export function MetricBar({ label, value, limit, unit = '', description, formatt
 
             {/* Stats */}
             <div className="flex items-center justify-between text-xs">
-                <span className="text-white/40">
+                <span className="text-white/40 light:text-black/40">
                     {isUnlimited ? 'Unlimited' : `${percentage.toFixed(1)}% used`}
                 </span>
                 {!isUnlimited && (
-                    <span className="text-white/40">
+                    <span className="text-white/40 light:text-black/40">
                         {formatter ? formatter(limit - value) : unit === '$' ? formatCurrency(Math.max(0, limit - value)) : formatValue(Math.max(0, limit - value))} remaining
                     </span>
                 )}

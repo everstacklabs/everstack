@@ -293,6 +293,15 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		args = append(args, listQuery.StatusCode)
 	}
 
+	if len(listQuery.Clauses) > 0 {
+		clauseConds, clauseArgs, err := compileClauses(listQuery.Clauses, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		whereConditions = append(whereConditions, clauseConds...)
+		args = append(args, clauseArgs...)
+	}
+
 	// Build HAVING clauses for post-aggregation filters (cost, duration)
 	havingConditions := []string{}
 	havingArgs := []interface{}{}
@@ -357,9 +366,9 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
-			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
-			anyIf(%s, %s != '') as llm_model,
-			anyIf(%s, %s != '') as provider,
+			argMaxIf(coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.resolved'], ''), ''), Timestamp, SpanAttributes['model.served'] != '' OR SpanAttributes['model.resolved'] != '') as served_model,
+			%s as llm_model,
+			%s as provider,
 			any(SpanAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
 			argMinIf(%s, Timestamp, %s != '') as trace_input,
@@ -395,8 +404,8 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		ORDER BY start_time DESC
 		LIMIT ?
 		OFFSET ?`,
-		modelFrag, modelFrag,
-		providerFrag, providerFrag,
+		latestSuccessfulGenExpr(modelFrag, providerFrag, modelFrag),
+		latestSuccessfulGenExpr(providerFrag, providerFrag, modelFrag),
 		inputFrag, inputFrag,
 		outputFrag, outputFrag,
 		userFrag,
@@ -566,9 +575,9 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
-			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
-			anyIf(%s, %s != '') as llm_model,
-			anyIf(%s, %s != '') as provider,
+			argMaxIf(coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.resolved'], ''), ''), Timestamp, SpanAttributes['model.served'] != '' OR SpanAttributes['model.resolved'] != '') as served_model,
+			%s as llm_model,
+			%s as provider,
 			anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != '') as tenant_id,
 			count(*) as span_count,
 			argMinIf(%s, Timestamp, %s != '') as trace_input,
@@ -597,8 +606,8 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		WHERE TraceId = ? AND %s
 		GROUP BY TraceId
 	`,
-		modelSQL(), modelSQL(),
-		providerSQL(), providerSQL(),
+		latestSuccessfulGenExpr(modelSQL(), providerSQL(), modelSQL()),
+		latestSuccessfulGenExpr(providerSQL(), providerSQL(), modelSQL()),
 		traceInputSQL(), traceInputSQL(),
 		traceOutputSQL(), traceOutputSQL(),
 		userSQL(),

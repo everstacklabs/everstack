@@ -435,7 +435,7 @@ export function getStatusIcon(status: string | null | undefined): ReactNode {
     return (
       <Iconify.Icon
         icon="lucide:question-mark-circle"
-        className="size-4 text-yellow-400"
+        className="size-4 text-yellow-400 light:text-yellow-700"
       />
     )
 
@@ -443,27 +443,27 @@ export function getStatusIcon(status: string | null | undefined): ReactNode {
     return (
       <Iconify.Icon
         icon="mi:circle-check"
-        className="size-4 text-emerald-400/50"
+        className="size-4 text-emerald-400/50 light:text-emerald-600/60"
       />
     )
   if (status === 'error')
     return (
       <Iconify.Icon
         icon="lucide:x-circle"
-        className="size-4 text-rose-400/50"
+        className="size-4 text-rose-400/50 light:text-rose-600/60"
       />
     )
   if (status === 'pending')
     return (
       <Iconify.Icon
         icon="lucide:question-mark-circle"
-        className="size-4 text-yellow-400"
+        className="size-4 text-yellow-400 light:text-yellow-700"
       />
     )
   return (
     <Iconify.Icon
       icon="lucide:question-mark-circle"
-      className="size-4 text-yellow-400"
+      className="size-4 text-yellow-400 light:text-yellow-700"
     />
   )
 }

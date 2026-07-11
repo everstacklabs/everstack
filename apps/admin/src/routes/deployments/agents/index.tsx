@@ -76,19 +76,19 @@ function AgentsPage() {
         <div className="px-3 pt-2">
           <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
             <TabsTrigger
-              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
               value="agents"
             >
               Agents
             </TabsTrigger>
             <TabsTrigger
-              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
               value="sessions"
             >
               Sessions
             </TabsTrigger>
             <TabsTrigger
-              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
               value="approvals"
             >
               Approvals
@@ -142,7 +142,7 @@ function SessionsTab() {
 
   if (isLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center text-white/70">
+      <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
         <Loader loaderText="Loading sessions..." />
       </div>
     )
@@ -150,7 +150,7 @@ function SessionsTab() {
 
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center text-red-400">
+      <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
         Error loading sessions: {error.message}
       </div>
     )
@@ -168,10 +168,10 @@ function SessionsTab() {
             />
           </div>
         </div>
-        <h3 className="text-base font-medium text-white mb-2">
+        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
           No sessions yet
         </h3>
-        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
           Sessions are created when agents are run via the API or chat.
         </p>
       </div>

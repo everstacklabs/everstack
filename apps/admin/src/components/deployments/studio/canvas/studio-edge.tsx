@@ -6,6 +6,7 @@ import {
     type EdgeProps,
 } from '@xyflow/react'
 import { Plus, X } from 'lucide-react'
+import { ui } from '@everstack/ui'
 import { useStudioStore } from '@/stores/studio-store'
 import { useVersionDiffContext } from './version-diff-context'
 
@@ -25,6 +26,7 @@ export function StudioEdgeComponent({
     const setPendingEdgeInsert = useStudioStore((s) => s.setPendingEdgeInsert)
     const versionDiff = useVersionDiffContext()
 
+    const isLight = ui.useChartMode() === 'light'
     const isHovered = hoveredEdgeId === id
     const isDiffHighlighted = versionDiff.activeVersion !== null && versionDiff.edgeIds.has(id)
 
@@ -61,7 +63,11 @@ export function StudioEdgeComponent({
                 markerEnd={markerEnd}
                 style={{
                     ...style,
-                    stroke: isDiffHighlighted ? '#fbbf24' : isHovered ? '#737373' : '#525252',
+                    stroke: isDiffHighlighted
+                        ? '#fbbf24'
+                        : isHovered
+                          ? isLight ? '#525252' : '#737373'
+                          : isLight ? '#a3a3a3' : '#525252',
                     strokeWidth: isDiffHighlighted ? 2.5 : 2,
                     strokeDasharray: isHovered ? 'none' : undefined,
                     animation: isHovered ? 'none' : undefined,

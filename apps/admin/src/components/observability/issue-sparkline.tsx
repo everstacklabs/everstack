@@ -81,9 +81,9 @@ export function IssueSparkline({
           style={{ left: hover.x, top: hover.y - 6 }}
         >
           {bucketMs > 0 && from && (
-            <div className="text-white/55">{dayjs(from.getTime() + hover.idx * bucketMs).format('MMM D, HH:mm')}</div>
+            <div className="text-white/55 light:text-black/55">{dayjs(from.getTime() + hover.idx * bucketMs).format('MMM D, HH:mm')}</div>
           )}
-          <div className="font-mono text-white">{data[hover.idx]} events</div>
+          <div className="font-mono text-white light:text-brand-main-50">{data[hover.idx]} events</div>
         </div>
       )}
     </div>

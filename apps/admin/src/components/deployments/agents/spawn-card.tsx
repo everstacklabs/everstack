@@ -52,23 +52,23 @@ export function SpawnCard({
                     className="flex items-center gap-2 w-full px-3 py-1.5 rounded-md bg-brand-main-800/30 hover:bg-brand-main-800/50 transition-colors text-left"
                 >
                     {statusIndicator}
-                    <GitBranch className="w-3 h-3 text-white/25" />
-                    <span className="text-[11px] font-mono text-white/40">spawn</span>
+                    <GitBranch className="w-3 h-3 text-white/25 light:text-black/25" />
+                    <span className="text-[11px] font-mono text-white/40 light:text-black/40">spawn</span>
                     {agentId && (
-                        <span className="text-[10px] text-white/20 font-mono">{agentId.slice(0, 8)}</span>
+                        <span className="text-[10px] text-white/20 light:text-black/20 font-mono">{agentId.slice(0, 8)}</span>
                     )}
-                    <span className="text-[10px] text-white/30 truncate max-w-[200px]">{task}</span>
+                    <span className="text-[10px] text-white/30 light:text-black/30 truncate max-w-[200px]">{task}</span>
                     <span className="ml-auto flex items-center gap-2">
                         {tokensUsed != null && tokensUsed > 0 && (
-                            <span className="text-[10px] text-white/20">{tokensUsed} tok</span>
+                            <span className="text-[10px] text-white/20 light:text-black/20">{tokensUsed} tok</span>
                         )}
                         {durationMs != null && durationMs > 0 && (
-                            <span className="text-[10px] text-white/20">{durationMs}ms</span>
+                            <span className="text-[10px] text-white/20 light:text-black/20">{durationMs}ms</span>
                         )}
                         {open ? (
-                            <ChevronDown className="w-3 h-3 text-white/25" />
+                            <ChevronDown className="w-3 h-3 text-white/25 light:text-black/25" />
                         ) : (
-                            <ChevronRight className="w-3 h-3 text-white/25" />
+                            <ChevronRight className="w-3 h-3 text-white/25 light:text-black/25" />
                         )}
                     </span>
                 </button>
@@ -94,13 +94,13 @@ export function SpawnCard({
 
                     {/* Child text output */}
                     {childText && (
-                        <div className="rounded-md bg-brand-main-900/40 p-2 text-[12px] text-white/50 whitespace-pre-wrap">
+                        <div className="rounded-md bg-brand-main-900/40 p-2 text-[12px] text-white/50 light:text-black/50 whitespace-pre-wrap">
                             {childText}
                         </div>
                     )}
 
                     {events.length === 0 && status === 'running' && (
-                        <div className="text-[10px] text-white/25 py-1">Starting...</div>
+                        <div className="text-[10px] text-white/25 light:text-black/25 py-1">Starting...</div>
                     )}
                 </div>
             </CollapsibleContent>

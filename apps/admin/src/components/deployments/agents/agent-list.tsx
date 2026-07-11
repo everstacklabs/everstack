@@ -85,7 +85,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
 
     if (listAgentsQuery.isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70">
+            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                 <Loader loaderText="Loading agents..." />
             </div>
         )
@@ -93,7 +93,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
 
     if (listAgentsQuery.error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400">
+            <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
                 Error loading agents: {listAgentsQuery.error.message}
             </div>
         )
@@ -130,6 +130,36 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
             header: 'Name',
             width: 260,
             minWidth: 140,
+            render: (agent: AgentDefinition) => (
+                <div className="flex min-w-0 overflow-hidden items-center gap-2">
+                    <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/20 light:border-black/20"
+                        style={{ backgroundColor: agent.color || '#64748b' }}
+                    />
+                    <span className="truncate font-medium text-brand-secondary-100 text-xs">
+                        {agent.name}
+                    </span>
+                    <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${agent.mode === AgentMode.SUBAGENT
+                                ? 'bg-amber-500/15 text-amber-300 light:text-amber-700'
+                                : 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600'
+                            }`}
+                    >
+                        {agent.mode === AgentMode.SUBAGENT ? (
+                            <span className="inline-flex items-center gap-1">
+                                <Bot className="h-3 w-3" />
+                                Subagent
+                            </span>
+                        ) : 'Primary'}
+                    </span>
+                    {agent.hidden && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium bg-brand-main-700/50 text-brand-main-200">
+                            <EyeOff className="h-3 w-3" />
+                            Hidden
+                        </span>
+                    )}
+                </div>
+            ),
         },
         {
             id: 'status',
@@ -142,7 +172,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                         agent.lifecycleStatus > 0 ? (
                             <LifecycleStatusPill status={agent.lifecycleStatus} />
                         ) : (
-                            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-300">
+                            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-300 light:text-blue-600">
                                 Persistent
                             </span>
                         )
@@ -167,7 +197,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
             width: 80,
             minWidth: 60,
             render: (agent: AgentDefinition) => (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-300">
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-300 light:text-purple-600">
                     {agent.tools?.length ?? 0}
                 </span>
             ),
@@ -226,7 +256,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                     <div className="flex items-center gap-2 justify-center" data-row-actions>
                         <button
                             type="button"
-                            className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors"
+                            className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 light:hover:text-blue-600 transition-colors"
                             onClick={() => onEdit?.(agent)}
                             title="Edit agent"
                         >
@@ -235,7 +265,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                         {canTerminate && (
                             <button
                                 type="button"
-                                className="p-1 rounded text-white/55 hover:bg-red-500/15 hover:text-red-400 transition-colors"
+                                className="p-1 rounded text-white/55 light:text-black/55 hover:bg-red-500/15 hover:text-red-400 light:hover:text-red-600 transition-colors"
                                 onClick={() => setTerminateTarget(agent)}
                                 title="Terminate agent (stops the sandbox)"
                             >
@@ -244,7 +274,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                         )}
                         <button
                             type="button"
-                            className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                            className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors"
                             onClick={() => {
                                 setDeleteConfirmId(agent.id)
                                 setDeleteConfirmName(agent.name)
@@ -263,7 +293,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
         <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
             <div className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 border-b border-brand-main-800/40 bg-brand-main-900/20">
                 <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-white/45 uppercase tracking-wider">Mode</span>
+                    <span className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Mode</span>
                     <Select value={modeFilter} onValueChange={(value) => setModeFilter(value as 'all' | 'primary' | 'subagent')}>
                         <SelectTrigger className="h-8 w-[150px] bg-brand-main-900/60 border-brand-main-700 text-xs text-zinc-200">
                             <SelectValue />
@@ -276,7 +306,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                     </Select>
                 </div>
                 <div className="flex items-center gap-2">
-                    <span className="text-xs text-white/60">Include hidden</span>
+                    <span className="text-xs text-white/60 light:text-black/60">Include hidden</span>
                     <Switch checked={includeHidden} onCheckedChange={setIncludeHidden} />
                 </div>
             </div>
@@ -296,14 +326,14 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                                 />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">
+                        <h3 className="text-base font-medium text-white mb-2 light:text-brand-main-50">
                             No agents yet
                         </h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed light:text-black/50">
                             Create your first agent to get started. Agents can be configured with tools, skills, and custom behavior.
                         </p>
                     </div>
-                ) : 'No agents match your search.'}
+                ) :'No agents match your search.'}
                 onRowClick={(agent) => navigate({ to: '/deployments/agents/$agentId', params: { agentId: agent.id } })}
                 rowKey={(agent) => agent.id}
             />
@@ -343,10 +373,10 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                                 <XCircle size={18} className="text-red-400" />
                             </div>
                             <div className="flex-1 min-w-0">
-                                <AlertDialogTitle className="text-white text-[15px] font-semibold leading-tight">
+                                <AlertDialogTitle className="text-white text-[15px] font-semibold leading-tight light:text-brand-main-50">
                                     Terminate agent?
                                 </AlertDialogTitle>
-                                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 leading-relaxed">
+                                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 leading-relaxed light:text-black/55">
                                     Stops{' '}
                                     <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-brand-main-800 text-brand-secondary-300 border border-brand-main-700">
                                         {terminateTarget?.name}
@@ -359,7 +389,7 @@ export function AgentList({ onEdit, lifecycleMode }: AgentListProps) {
                     <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
                         <AlertDialogCancel
                             disabled={terminateSandboxMutation.isPending}
-                            className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 hover:bg-brand-main-800 hover:text-white"
+                            className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 hover:bg-brand-main-800 hover:text-white light:text-black/75 light:hover:text-brand-main-50"
                         >
                             Cancel
                         </AlertDialogCancel>

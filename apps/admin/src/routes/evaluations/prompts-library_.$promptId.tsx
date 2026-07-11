@@ -28,9 +28,9 @@ export const Route = createFileRoute('/evaluations/prompts-library_/$promptId')(
 })
 
 const roleStyles: Record<string, string> = {
-    system: 'text-amber-300/90 border-amber-400/30 bg-amber-400/5',
+    system: 'text-amber-300/90 light:text-amber-700/90 border-amber-400/30 bg-amber-400/5',
     user: 'text-brand-secondary-300 border-brand-secondary-500/30 bg-brand-secondary-500/5',
-    assistant: 'text-emerald-300/90 border-emerald-400/30 bg-emerald-400/5',
+    assistant: 'text-emerald-300/90 light:text-emerald-600/90 border-emerald-400/30 bg-emerald-400/5',
 }
 
 function PromptDetailPage() {
@@ -70,7 +70,7 @@ function PromptDetailContent() {
 
     if (promptLoading || versionsLoading) {
         return (
-            <div className="flex-1 h-full flex items-center justify-center text-white/70">
+            <div className="flex-1 h-full flex items-center justify-center text-white/70 light:text-black/70">
                 <Loader loaderText="Loading prompt..." />
             </div>
         )
@@ -78,7 +78,7 @@ function PromptDetailContent() {
 
     if (!prompt) {
         return (
-            <div className="flex-1 h-full flex flex-col items-center justify-center gap-3 text-white/50 text-sm">
+            <div className="flex-1 h-full flex flex-col items-center justify-center gap-3 text-white/50 light:text-black/50 text-sm">
                 Prompt not found.
                 <Link
                     to="/evaluations/prompts-library"
@@ -95,13 +95,13 @@ function PromptDetailContent() {
             {(prompt.description || (prompt.tags?.length ?? 0) > 0) && (
                 <div className="shrink-0 flex items-center gap-2 flex-wrap">
                     {prompt.description && (
-                        <span className="text-xs text-white/50">{prompt.description}</span>
+                        <span className="text-xs text-white/50 light:text-black/50">{prompt.description}</span>
                     )}
                     {prompt.tags?.map((tag) => (
                         <Badge
                             key={tag}
                             variant="outline"
-                            className="text-[10px] border-brand-main-500 text-white/60"
+                            className="text-[10px] border-brand-main-500 text-white/60 light:text-black/60"
                         >
                             {tag}
                         </Badge>
@@ -111,8 +111,8 @@ function PromptDetailContent() {
 
             {sorted.length === 0 ? (
                 <Card className="border-brand-main-500 bg-brand-main-900/40 flex-1 flex flex-col items-center justify-center gap-2">
-                    <p className="text-sm text-white/50">No versions yet.</p>
-                    <p className="text-xs text-white/30 max-w-sm text-center">
+                    <p className="text-sm text-white/50 light:text-black/50">No versions yet.</p>
+                    <p className="text-xs text-white/30 light:text-black/30 max-w-sm text-center">
                         Create version 1 from the New version button above, or build the
                         conversation in the playground and save it to this prompt.
                     </p>
@@ -121,7 +121,7 @@ function PromptDetailContent() {
                 <div className="flex gap-3 flex-1 min-h-0">
                     {/* Version history */}
                     <Card className="border-brand-main-500 bg-brand-main-900/40 w-[260px] shrink-0 overflow-hidden flex flex-col">
-                        <div className="px-3 py-2 border-b border-brand-main-700 text-sm font-medium text-white">
+                        <div className="px-3 py-2 border-b border-brand-main-700 text-sm font-medium text-white light:text-brand-main-50">
                             Versions
                         </div>
                         <div className="flex-1 overflow-auto">
@@ -143,16 +143,16 @@ function PromptDetailContent() {
                                             <Badge
                                                 key={label}
                                                 variant="outline"
-                                                className="text-[10px] border-emerald-400/30 text-emerald-300"
+                                                className="text-[10px] border-emerald-400/30 text-emerald-300 light:text-emerald-600"
                                             >
                                                 {label}
                                             </Badge>
                                         ))}
                                     </div>
-                                    <div className="text-[11px] text-white/50 truncate mt-0.5">
+                                    <div className="text-[11px] text-white/50 light:text-black/50 truncate mt-0.5">
                                         {v.commitMessage || 'No commit message'}
                                     </div>
-                                    <div className="text-[10px] text-white/30 mt-0.5">
+                                    <div className="text-[10px] text-white/30 light:text-black/30 mt-0.5">
                                         {v.createdAt ? formatTimestamp(v.createdAt) : ''}
                                     </div>
                                 </button>
@@ -164,7 +164,7 @@ function PromptDetailContent() {
                     {current && (
                         <Card className="border-brand-main-500 bg-brand-main-900/40 flex-1 min-w-0 overflow-hidden flex flex-col">
                             <div className="px-3 py-2 border-b border-brand-main-700 flex items-center gap-3">
-                                <span className="text-sm font-medium text-white">
+                                <span className="text-sm font-medium text-white light:text-brand-main-50">
                                     Version {current.version}
                                 </span>
                                 <ConfigSummary version={current} />
@@ -178,7 +178,7 @@ function PromptDetailContent() {
                                                 rp: promptId,
                                                 rv: current.version,
                                             }}
-                                            className="inline-flex items-center gap-1 text-[11px] rounded border px-2 py-0.5 transition-colors border-brand-main-500 text-white/50 hover:text-white"
+                                            className="inline-flex items-center gap-1 text-[11px] rounded border px-2 py-0.5 transition-colors border-brand-main-500 text-white/50 light:text-black/50 hover:text-white light:hover:text-brand-main-50"
                                         >
                                             <GitCompare className="h-3 w-3" />
                                             Diff vs v{previous.version}
@@ -203,7 +203,7 @@ function PromptDetailContent() {
                                                 {m.role}
                                             </span>
                                         </div>
-                                        <div className="px-2 py-1.5 text-xs font-mono text-zinc-200 whitespace-pre-wrap leading-relaxed">
+                                        <div className="px-2 py-1.5 text-xs font-mono text-zinc-200 light:text-zinc-800 whitespace-pre-wrap leading-relaxed">
                                             {m.content}
                                         </div>
                                     </div>
@@ -224,7 +224,7 @@ function ConfigSummary({ version }: { version: PromptVersion }) {
     if (config.temperature !== undefined) parts.push(`temp ${config.temperature}`)
     if (config.maxTokens !== undefined) parts.push(`max ${config.maxTokens}`)
     if (parts.length === 0) return null
-    return <span className="text-[10px] font-mono text-white/40">{parts.join(' · ')}</span>
+    return <span className="text-[10px] font-mono text-white/40 light:text-black/40">{parts.join(' · ')}</span>
 }
 
 function LabelsEditor({ promptId, version }: { promptId: string; version: PromptVersion }) {
@@ -250,13 +250,13 @@ function LabelsEditor({ promptId, version }: { promptId: string; version: Prompt
                 <Badge
                     key={label}
                     variant="outline"
-                    className="text-[10px] border-emerald-400/30 text-emerald-300 inline-flex items-center gap-1"
+                    className="text-[10px] border-emerald-400/30 text-emerald-300 light:text-emerald-600 inline-flex items-center gap-1"
                 >
                     {label}
                     <button
                         type="button"
                         onClick={() => void save(labels.filter((l) => l !== label))}
-                        className="hover:text-rose-300"
+                        className="hover:text-rose-300 light:hover:text-rose-600"
                         title={`Remove ${label}`}
                     >
                         <X className="h-2.5 w-2.5" />
@@ -267,7 +267,7 @@ function LabelsEditor({ promptId, version }: { promptId: string; version: Prompt
                 <button
                     type="button"
                     onClick={() => void save([...labels, 'production'])}
-                    className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-emerald-300 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
+                    className="inline-flex items-center gap-1 text-[11px] text-white/50 light:text-black/50 hover:text-emerald-300 light:hover:text-emerald-600 border border-brand-main-500 rounded px-2 py-0.5 transition-colors"
                     title="Mark this version as production"
                 >
                     <Tag className="h-3 w-3" /> production

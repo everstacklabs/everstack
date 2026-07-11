@@ -29,7 +29,7 @@ export function IntegrationPlaceholderCard(props: IntegrationPlaceholderCardProp
                 </Button>
             }
         >
-            <div className="rounded border border-dashed border-brand-main-500/40 bg-brand-main-800/30 p-2.5 text-xs text-zinc-400">
+            <div className="rounded border border-dashed border-brand-main-500/40 bg-brand-main-800/30 p-2.5 text-xs text-zinc-400 light:text-zinc-600">
                 On the roadmap. This will activate once backend APIs are available.
             </div>
         </IntegrationCard>

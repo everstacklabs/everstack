@@ -248,7 +248,7 @@ export function EditFunctionDialog({
             <span
               className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                 enabled
-                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
+                  ? 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600 border border-emerald-500/25'
                   : 'bg-brand-main-500/30 text-brand-main-200 border border-brand-main-500/25'
               }`}
             >
@@ -258,7 +258,7 @@ export function EditFunctionDialog({
               {getModeLabel(mode)}
             </span>
           </SheetTitle>
-          <p className="text-sm leading-relaxed text-white/55">
+          <p className="text-sm leading-relaxed text-white/55 light:text-black/55">
             {MODE_HELP[mode]}
           </p>
         </SheetHeader>
@@ -275,7 +275,7 @@ export function EditFunctionDialog({
               <div className="flex items-center justify-between rounded-lg border border-brand-main-600 bg-brand-main-800 p-3">
                 <div>
                   <Label>Enabled</Label>
-                  <p className="text-xs text-white/40">
+                  <p className="text-xs text-white/40 light:text-black/40">
                     Function is available to agents and workflows when selected
                   </p>
                 </div>
@@ -301,7 +301,7 @@ export function EditFunctionDialog({
                   onChange={(e) => setDescription(e.target.value)}
                   className="bg-brand-main-800 border-brand-main-600 min-h-[80px]"
                 />
-                <p className="text-xs text-white/40">
+                <p className="text-xs text-white/40 light:text-black/40">
                   Describe when the model should use this function and what
                   outcome it returns.
                 </p>
@@ -309,10 +309,10 @@ export function EditFunctionDialog({
 
               <div className="space-y-2">
                 <Label>Mode</Label>
-                <div className="px-3 py-2 rounded border border-brand-main-600 bg-brand-main-800 text-white/50 text-sm">
+                <div className="px-3 py-2 rounded border border-brand-main-600 bg-brand-main-800 text-white/50 light:text-black/50 text-sm">
                   {getModeLabel(mode)}
                 </div>
-                <p className="text-xs text-white/40">
+                <p className="text-xs text-white/40 light:text-black/40">
                   {MODE_HELP[mode]} Execution mode cannot be changed after
                   creation.
                 </p>
@@ -326,7 +326,7 @@ export function EditFunctionDialog({
                     onChange={setParametersJson}
                     height="160px"
                   />
-                  <p className="text-xs text-white/40">
+                  <p className="text-xs text-white/40 light:text-black/40">
                     Keep parameter schemas tight so the runtime only exposes the
                     inputs this tool really needs.
                   </p>
@@ -355,10 +355,10 @@ export function EditFunctionDialog({
                         value={webhookMethod}
                         onValueChange={setWebhookMethod}
                       >
-                        <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white">
+                        <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="bg-brand-main-800 border-brand-main-600 text-white">
+                        <SelectContent className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50">
                           {HTTP_METHODS.map((method) => (
                             <SelectItem key={method} value={method}>
                               {method}
@@ -421,10 +421,10 @@ export function EditFunctionDialog({
                         value={proxyMethod}
                         onValueChange={setProxyMethod}
                       >
-                        <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white">
+                        <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="bg-brand-main-800 border-brand-main-600 text-white">
+                        <SelectContent className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50">
                           {HTTP_METHODS.map((method) => (
                             <SelectItem key={method} value={method}>
                               {method}
@@ -442,10 +442,10 @@ export function EditFunctionDialog({
                   <div className="space-y-2">
                     <Label htmlFor="runtime">Runtime *</Label>
                     <Select value={runtime} onValueChange={setRuntime}>
-                      <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white">
+                      <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50">
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent className="bg-brand-main-800 border-brand-main-600 text-white">
+                      <SelectContent className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50">
                         <SelectItem value="nodejs20">Node.js 20</SelectItem>
                         <SelectItem value="deno">Deno (TypeScript)</SelectItem>
                         <SelectItem value="python3">Python 3</SelectItem>
@@ -491,7 +491,7 @@ export function EditFunctionDialog({
                       onChange={(e) => setPackages(e.target.value)}
                       className="bg-brand-main-800 border-brand-main-600 min-h-[80px] font-mono text-sm"
                     />
-                    <p className="text-xs text-white/40">
+                    <p className="text-xs text-white/40 light:text-black/40">
                       {runtime === 'python3'
                         ? 'Pip packages, one per line or comma-separated'
                         : runtime === 'deno'
@@ -509,7 +509,7 @@ export function EditFunctionDialog({
                       onChange={(e) => setDockerHost(e.target.value)}
                       className="bg-brand-main-800 border-brand-main-600"
                     />
-                    <p className="text-xs text-white/40">
+                    <p className="text-xs text-white/40 light:text-black/40">
                       Optional: specify a remote Docker host (e.g.,
                       tcp://remote:2375)
                     </p>
@@ -528,7 +528,7 @@ export function EditFunctionDialog({
                   onChange={(e) => setTimeoutMs(e.target.value)}
                   className="bg-brand-main-800 border-brand-main-600"
                 />
-                <p className="text-xs text-white/40">
+                <p className="text-xs text-white/40 light:text-black/40">
                   Maximum time the function can run
                 </p>
               </div>
@@ -542,7 +542,7 @@ export function EditFunctionDialog({
                   onChange={(e) => setMemoryMb(e.target.value)}
                   className="bg-brand-main-800 border-brand-main-600"
                 />
-                <p className="text-xs text-white/40">
+                <p className="text-xs text-white/40 light:text-black/40">
                   Memory allocated for the function
                 </p>
               </div>
@@ -556,7 +556,7 @@ export function EditFunctionDialog({
                   onChange={(e) => setMaxRetries(e.target.value)}
                   className="bg-brand-main-800 border-brand-main-600"
                 />
-                <p className="text-xs text-white/40">
+                <p className="text-xs text-white/40 light:text-black/40">
                   Number of retries on failure
                 </p>
               </div>

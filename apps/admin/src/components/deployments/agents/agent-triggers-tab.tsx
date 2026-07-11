@@ -27,7 +27,7 @@ import type { SandboxCron } from '@/server/sandbox'
 const { Button, Checkbox, Tabs, TabsList, TabsTrigger, Tooltip, TooltipProvider } = ui
 
 const TAB_CLASS =
-  'relative flex items-center gap-1.5 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 text-xs'
+  'relative flex items-center gap-1.5 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 text-xs light:hover:text-brand-main-50'
 
 const TRIGGER_TYPE_ICONS: Record<string, string> = {
   cron: 'heroicons:clock',
@@ -209,7 +209,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
 
   if (triggersLoading) {
     return (
-      <div className="h-full flex items-center justify-center text-sm text-white/50">
+      <div className="h-full flex items-center justify-center text-sm text-white/50 light:text-black/50">
         <Loader loaderText="Loading automations..." />
       </div>
     )
@@ -295,10 +295,10 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
       minWidth: 140,
       render: (cron) => (
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-white">
+          <div className="truncate text-sm font-medium text-white light:text-brand-main-50">
             {cron.name}
           </div>
-          <div className="mt-0.5 text-[11px] text-white/40">
+          <div className="mt-0.5 text-[11px] text-white/40 light:text-black/40">
             Updated {formatDate(cron.updatedAt)}
           </div>
         </div>
@@ -310,7 +310,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
       width: 110,
       minWidth: 90,
       render: (cron) => (
-        <span className="truncate font-mono text-xs text-white/60">
+        <span className="truncate font-mono text-xs text-white/60 light:text-black/60">
           {cron.schedule}
         </span>
       ),
@@ -322,7 +322,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
       minWidth: 120,
       render: (cron) => (
         <span
-          className="block truncate font-mono text-xs text-white/50"
+          className="block truncate font-mono text-xs text-white/50 light:text-black/50"
           title={cron.command}
         >
           {cron.command}
@@ -350,7 +350,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
       minWidth: 60,
       maxWidth: 90,
       render: (cron) => (
-        <span className="text-xs text-white/55">
+        <span className="text-xs text-white/55 light:text-black/55">
           {cron.runCount}
           {cron.errorCount > 0 && (
             <span className="ml-1 text-red-400">({cron.errorCount} err)</span>
@@ -365,7 +365,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
       minWidth: 100,
       maxWidth: 140,
       render: (cron) => (
-        <span className="text-xs text-white/50">
+        <span className="text-xs text-white/50 light:text-black/50">
           {formatDate(cron.nextRunAt)}
         </span>
       ),
@@ -382,7 +382,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
             <Tooltip content={cron.enabled ? 'Disable' : 'Enable'}>
               <button
                 type="button"
-                className="rounded p-1.5 text-white/40 transition-colors hover:bg-brand-main-800/60 hover:text-white/70 disabled:opacity-50"
+                className="rounded p-1.5 text-white/40 transition-colors hover:bg-brand-main-800/60 hover:text-white/70 disabled:opacity-50 light:text-black/40 light:hover:text-black/70"
                 onClick={(e) => {
                   e.stopPropagation()
                   handleCronToggle(cron)
@@ -398,7 +398,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
             </Tooltip>
             <Tooltip
               content={
-                runningCronId === String(cron.id) ? 'Running...' : 'Run now'
+                runningCronId === String(cron.id) ?'Running...' : 'Run now'
               }
             >
               <button
@@ -558,7 +558,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Search..."
-            className="h-8 w-48 rounded border border-brand-main-600 bg-brand-main-800/50 px-2.5 text-xs text-white placeholder:text-white/30 focus:border-brand-secondary-500/40 focus:outline-none"
+            className="h-8 w-48 rounded border border-brand-main-600 bg-brand-main-800/50 px-2.5 text-xs text-white placeholder:text-white/30 focus:border-brand-secondary-500/40 focus:outline-none light:text-brand-main-50 light:placeholder:text-black/30"
           />
           <Button
             size="sm"
@@ -585,7 +585,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                 icon="heroicons:bolt"
                 title={
                   triggers.length === 0
-                    ? 'No triggers configured'
+                    ?'No triggers configured'
                     : 'No matching triggers'
                 }
                 description={
@@ -628,10 +628,10 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                         />
                       </span>
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-white">
+                        <div className="truncate text-sm font-medium text-white light:text-brand-main-50">
                           {t.name}
                         </div>
-                        <div className="flex items-center gap-2 text-[11px] text-white/40">
+                        <div className="flex items-center gap-2 text-[11px] text-white/40 light:text-black/40">
                           <span className="uppercase">
                             {TRIGGER_TYPE_LABELS[t.triggerType] ?? t.triggerType}
                           </span>
@@ -665,7 +665,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                       </span>
                       <button
                         type="button"
-                        className="rounded px-2 py-1 text-xs text-white/50 transition-colors hover:bg-brand-main-800/60 hover:text-white/70"
+                        className="rounded px-2 py-1 text-xs text-white/50 transition-colors hover:bg-brand-main-800/60 hover:text-white/70 light:text-black/50 light:hover:text-black/70"
                         onClick={(e) => {
                           e.stopPropagation()
                           updateTrigger.mutate({
@@ -674,7 +674,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                           })
                         }}
                       >
-                        {t.enabled ? 'Disable' : 'Enable'}
+                        {t.enabled ?'Disable' : 'Enable'}
                       </button>
                       <button
                         type="button"
@@ -708,7 +708,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                 description="This section appears for persistent agents, where cron jobs can live inside the long-running sandbox."
               />
             ) : cronsLoading ? (
-              <div className="py-8 text-center text-sm text-white/50">
+              <div className="py-8 text-center text-sm text-white/50 light:text-black/50">
                 Loading schedules...
               </div>
             ) : cronsError ? (
@@ -772,13 +772,13 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm text-white/80">
+                        <div className="text-sm text-white/80 light:text-black/80">
                           {run.cronName}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/35">
+                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
                           <span>{new Date(run.createdAt).toLocaleString()}</span>
                           {run.cronSchedule && (
-                            <span className="font-mono text-white/25">{run.cronSchedule}</span>
+                            <span className="font-mono text-white/25 light:text-black/25">{run.cronSchedule}</span>
                           )}
                         </div>
                       </div>
@@ -786,7 +786,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                         <span className="rounded border border-red-500/25 bg-red-500/15 px-2 py-0.5 text-[10px] font-medium text-red-300">
                           failed
                         </span>
-                        <span className="text-white/30">
+                        <span className="text-white/30 light:text-black/30">
                           {run.durationMs}ms
                         </span>
                       </div>
@@ -814,12 +814,12 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                     className={`flex items-center justify-between gap-4 px-4 py-2.5 ${i !== upcomingCrons.length - 1 ? 'border-b border-brand-main-700/40' : 'border-b border-brand-main-700/60'}`}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm text-white/80">{cron.name}</div>
-                      <div className="mt-0.5 font-mono text-[11px] text-white/35">
+                      <div className="text-sm text-white/80 light:text-black/80">{cron.name}</div>
+                      <div className="mt-0.5 font-mono text-[11px] text-white/35 light:text-black/35">
                         {cron.schedule}
                       </div>
                     </div>
-                    <span className="shrink-0 text-xs text-white/50">
+                    <span className="shrink-0 text-xs text-white/50 light:text-black/50">
                       {formatRelativeTime(cron.nextRunAt!)}
                     </span>
                   </div>
@@ -847,13 +847,13 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm text-white/80">
+                        <div className="text-sm text-white/80 light:text-black/80">
                           {run.cronName}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/35">
+                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
                           <span>{new Date(run.createdAt).toLocaleString()}</span>
                           {run.cronSchedule && (
-                            <span className="font-mono text-white/25">{run.cronSchedule}</span>
+                            <span className="font-mono text-white/25 light:text-black/25">{run.cronSchedule}</span>
                           )}
                         </div>
                       </div>
@@ -863,7 +863,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                         >
                           {run.status}
                         </span>
-                        <span className="text-white/30">
+                        <span className="text-white/30 light:text-black/30">
                           {run.durationMs}ms
                         </span>
                       </div>
@@ -939,8 +939,8 @@ function StatBadge({
   active: number
 }) {
   return (
-    <div className="flex items-center gap-1.5 text-xs text-white/50">
-      <span className="text-white/70 font-medium">{value}</span>
+    <div className="flex items-center gap-1.5 text-xs text-white/50 light:text-black/50">
+      <span className="text-white/70 font-medium light:text-black/70">{value}</span>
       <span>{label}</span>
       {active > 0 && (
         <span className="text-emerald-400/70">({active} active)</span>
@@ -953,7 +953,7 @@ function SectionHeader({ icon, title }: { icon: string; title: string }) {
   return (
     <div className="flex items-center gap-2.5 border-b border-brand-main-700/40 bg-brand-main-900/30 px-4 py-2">
       <Iconify.Icon icon={icon} className="size-3.5 text-brand-secondary-400" />
-      <span className="text-xs font-medium text-white/70">{title}</span>
+      <span className="text-xs font-medium text-white/70 light:text-black/70">{title}</span>
     </div>
   )
 }
@@ -975,8 +975,8 @@ function EmptyAutomationState({
           <Iconify.Icon icon={icon} className="size-8 text-brand-secondary-400" />
         </div>
       </div>
-      <h3 className="text-base font-medium text-white mb-2">{title}</h3>
-      <p className="text-sm text-white/50 max-w-sm leading-relaxed">
+      <h3 className="text-base font-medium text-white mb-2 light:text-brand-main-50">{title}</h3>
+      <p className="text-sm text-white/50 max-w-sm leading-relaxed light:text-black/50">
         {description}
       </p>
     </div>
@@ -1000,18 +1000,18 @@ function BulkActionBar({
 
   return (
     <div className="flex items-center gap-2 border-b border-brand-main-700/40 bg-brand-main-800/30 px-4 py-1.5 text-xs">
-      <span className="text-white/45">{count} selected</span>
+      <span className="text-white/45 light:text-black/45">{count} selected</span>
       <button
         type="button"
         onClick={onEnable}
-        className="rounded px-2 py-0.5 text-white/60 transition-colors hover:bg-brand-main-700/40 hover:text-white"
+        className="rounded px-2 py-0.5 text-white/60 transition-colors hover:bg-brand-main-700/40 hover:text-white light:text-black/60 light:hover:text-brand-main-50"
       >
         Enable {noun}
       </button>
       <button
         type="button"
         onClick={onDisable}
-        className="rounded px-2 py-0.5 text-white/60 transition-colors hover:bg-brand-main-700/40 hover:text-white"
+        className="rounded px-2 py-0.5 text-white/60 transition-colors hover:bg-brand-main-700/40 hover:text-white light:text-black/60 light:hover:text-brand-main-50"
       >
         Disable {noun}
       </button>

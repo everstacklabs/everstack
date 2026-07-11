@@ -54,14 +54,14 @@ export function ShellStatusPanel({
     return (
         <div className="flex items-center gap-2 px-4 py-1 bg-brand-main-900 border-b border-brand-main-700">
             <div className={`w-2 h-2 rounded-full ${stateColor}`} />
-            <span className="text-xs text-white/70 font-medium">{stateLabel}</span>
+            <span className="text-xs text-white/70 light:text-black/70 font-medium">{stateLabel}</span>
             {isGone && (
-                <span className="text-xs text-white/40">
+                <span className="text-xs text-white/40 light:text-black/40">
                     Reprovision it from the Instances tab to start a new shell.
                 </span>
             )}
             {isRecovering && !isConnected && (
-                <span className="text-xs text-white/40">
+                <span className="text-xs text-white/40 light:text-black/40">
                     The VM restarted; your shell will reconnect automatically.
                 </span>
             )}

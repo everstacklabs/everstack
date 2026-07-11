@@ -163,7 +163,7 @@ export function SandboxSessionPicker() {
     if (pinned) {
         const inst = instances.find((i) => i.id === activeSandboxId)
         return (
-            <span className="text-sm text-white/80">
+            <span className="text-sm text-white/80 light:text-black/80">
                 {inst ? formatInstanceLabel(inst) : activeSandboxId}
             </span>
         )
@@ -171,13 +171,13 @@ export function SandboxSessionPicker() {
 
     return (
         <>
-            <label className="text-xs text-white/50">Sandbox:</label>
+            <label className="text-xs text-white/50 light:text-black/50">Sandbox:</label>
             <Select
                 value={activeSandboxId ?? ''}
                 onValueChange={(value) => setSelectedSandboxId(value)}
                 disabled={runningInstances.length === 0}
             >
-                <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white text-sm min-w-[200px] h-8">
+                <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50 text-sm min-w-[200px] h-8">
                     <SelectValue placeholder={runningInstances.length === 0 ? 'No active sandboxes' : 'Select a sandbox...'} />
                 </SelectTrigger>
                 <SelectContent>
@@ -200,7 +200,7 @@ export function SandboxPicker() {
     if (pinned) {
         const inst = instances.find((i) => i.id === activeSandboxId)
         return (
-            <span className="text-sm text-white/80">
+            <span className="text-sm text-white/80 light:text-black/80">
                 {inst?.name?.trim() || activeSandboxId}
             </span>
         )
@@ -208,13 +208,13 @@ export function SandboxPicker() {
 
     return (
         <>
-            <label className="text-xs text-white/50">Sandbox:</label>
+            <label className="text-xs text-white/50 light:text-black/50">Sandbox:</label>
             <Select
                 value={activeSandboxId ?? ''}
                 onValueChange={(value) => setSelectedSandboxId(value)}
                 disabled={instances.length === 0}
             >
-                <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white text-sm min-w-[200px] h-8">
+                <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50 text-sm min-w-[200px] h-8">
                     <SelectValue placeholder={instances.length === 0 ? 'No sandboxes' : 'Select a sandbox...'} />
                 </SelectTrigger>
                 <SelectContent>

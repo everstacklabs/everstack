@@ -7,3 +7,4 @@ export * from './outcomes';
 export * from './alerts';
 export * from './sessions';
 export * from './users';
+export * from './saved-queries';

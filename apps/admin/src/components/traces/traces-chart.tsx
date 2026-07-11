@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import dayjs from 'dayjs'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 
-const { EChart, brandTooltip, timeAxis, valueAxis, baseGrid, SEMANTIC } = ui
+const { EChart, brandTooltip, valueAxis, baseGrid, SEMANTIC } = ui
 
 interface TracesChartProps {
   traces: Trace[]
@@ -145,15 +145,29 @@ export function TracesChart({
     return 'MMM D'
   }, [from, to])
 
+  // Pin the axis bounds and force a fixed tick interval so ticks stay evenly
+  // spread. A bare `type: 'time'` axis auto-places ticks at "nice" boundaries
+  // and drops overlapping labels, which reads as an uneven spread.
+  const xAxisBounds = useMemo(() => {
+    if (chartData.length === 0) return {}
+    const min = chartData[0].timestamp
+    const last = chartData[chartData.length - 1].timestamp
+    const max = Math.max(last, new Date(to).getTime())
+    const range = max - min
+    if (range <= 0) return { min, max }
+    const tickCount = range <= 960000 ? 15 : 12
+    return { min, max, interval: range / tickCount }
+  }, [chartData, to])
+
   // Drag-to-zoom is reimplemented over zrender (ECharts has no recharts-style
   // ReferenceArea). We track the dragged x-range in refs (read by the once-bound
   // zr handlers) and mirror it into state purely to draw the selection markArea.
   const [refLeft, setRefLeft] = useState<number | null>(null)
   const [refRight, setRefRight] = useState<number | null>(null)
   const dragStartRef = useRef<number | null>(null)
+  const dragStartPxRef = useRef<number | null>(null)
   const dragLastRef = useRef<number | null>(null)
   const isDraggingRef = useRef(false)
-  const justDraggedRef = useRef(false)
   // Keep live config out of the once-bound handlers' stale closure.
   const cfgRef = useRef({ onZoom, intervalMs })
   cfgRef.current = { onZoom, intervalMs }
@@ -208,11 +222,22 @@ export function TracesChart({
       tooltip: brandTooltip({
         headerFormatter: (v) => dayjs(Number(v)).format('MMM D, YYYY HH:mm'),
       }),
-      xAxis: timeAxis((v) => dayjs(v).format(getTickFormat)),
+      // A `type: 'value'` axis (raw epoch ms) honors `interval` exactly, so
+      // ticks land at min + k*interval — evenly spread in pixels. `type: 'time'`
+      // ignores a custom interval and snaps to calendar boundaries, which drifts
+      // uneven at the pinned max edge.
+      xAxis: {
+        type: 'value',
+        axisLabel: {
+          hideOverlap: true,
+          formatter: (v: number) => dayjs(v).format(getTickFormat),
+        },
+        ...xAxisBounds,
+      },
       yAxis: valueAxis(undefined, { position: 'left', min: 0 }),
       series: series.length > 0 ? series : [{ type: 'bar', data: [] }],
     }
-  }, [chartData, errorPoints, hasErrorPoints, activeChart, refLeft, refRight, getTickFormat])
+  }, [chartData, errorPoints, hasErrorPoints, activeChart, refLeft, refRight, getTickFormat, xAxisBounds])
 
   // Bind low-level drag handlers once the instance exists.
   const handleReady = useCallback((instance: any) => {
@@ -222,63 +247,73 @@ export function TracesChart({
       return typeof v === 'number' && Number.isFinite(v) ? v : null
     }
 
+    // Movement under this many pixels is treated as a click, not a drag —
+    // real clicks carry a few px of jitter that would otherwise convert to
+    // minutes on a multi-day axis and hijack the click-to-drill path.
+    const DRAG_PX_THRESHOLD = 4
+
     zr.on('mousedown', (e: any) => {
       const ts = tsAt(e.offsetX)
       if (ts === null) return
       dragStartRef.current = ts
+      dragStartPxRef.current = e.offsetX
       dragLastRef.current = ts
       isDraggingRef.current = false
-      justDraggedRef.current = false
       setRefLeft(ts)
       setRefRight(null)
     })
 
     zr.on('mousemove', (e: any) => {
-      if (dragStartRef.current === null) return
+      if (dragStartRef.current === null || dragStartPxRef.current === null) return
       const ts = tsAt(e.offsetX)
       if (ts === null) return
       dragLastRef.current = ts
-      if (ts !== dragStartRef.current) {
+      if (Math.abs(e.offsetX - dragStartPxRef.current) > DRAG_PX_THRESHOLD) {
         isDraggingRef.current = true
         setRefRight(ts)
       }
     })
 
-    const endDrag = () => {
+    // A release resolves to either a drag-zoom (moved past the threshold) or a
+    // click that drills into the single bucket under the pointer. Both are
+    // handled here on zrender rather than via ECharts' series `click`, which
+    // only fires on the 8px bar graphic and misses clicks next to it.
+    const finish = (allowClick: boolean) => {
       const { onZoom: zoom, intervalMs: step } = cfgRef.current
+      const dragged = isDraggingRef.current
       const l0 = dragStartRef.current
       const r0 = dragLastRef.current
-      if (isDraggingRef.current && l0 !== null && r0 !== null && zoom) {
-        const [left, right] = [l0, r0].sort((a, b) => a - b)
-        if (left !== right) {
-          zoom(
-            new Date(left).toISOString(),
-            new Date(right + step).toISOString(),
-          )
-          justDraggedRef.current = true
-        }
-      }
+
       dragStartRef.current = null
+      dragStartPxRef.current = null
       dragLastRef.current = null
       isDraggingRef.current = false
       setRefLeft(null)
       setRefRight(null)
+
+      if (!zoom) return
+      if (dragged) {
+        if (l0 !== null && r0 !== null) {
+          const [left, right] = [l0, r0].sort((a, b) => a - b)
+          if (left !== right) {
+            zoom(
+              new Date(left).toISOString(),
+              new Date(right + step).toISOString(),
+            )
+          }
+        }
+      } else if (allowClick && l0 !== null) {
+        // Snap the pointer time to its bucket window [start, start + step).
+        const bucketStart = Math.floor(l0 / step) * step
+        zoom(
+          new Date(bucketStart).toISOString(),
+          new Date(bucketStart + step).toISOString(),
+        )
+      }
     }
 
-    zr.on('mouseup', endDrag)
-    zr.on('globalout', endDrag)
-  }, [])
-
-  // Click a bar/point to drill into its bucket (suppressed right after a drag).
-  const handleClick = useCallback((params: any) => {
-    if (justDraggedRef.current) {
-      justDraggedRef.current = false
-      return
-    }
-    const { onZoom: zoom, intervalMs: step } = cfgRef.current
-    const start = Array.isArray(params?.value) ? Number(params.value[0]) : NaN
-    if (!Number.isFinite(start) || !zoom) return
-    zoom(new Date(start).toISOString(), new Date(start + step).toISOString())
+    zr.on('mouseup', () => finish(true))
+    zr.on('globalout', () => finish(false))
   }, [])
 
   return (
@@ -289,7 +324,6 @@ export function TracesChart({
           height={150}
           notMerge
           onReady={handleReady}
-          onEvents={{ click: handleClick }}
         />
       </div>
     </div>

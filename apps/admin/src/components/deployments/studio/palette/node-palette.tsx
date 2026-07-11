@@ -38,7 +38,7 @@ export function NodePalette() {
                 <div className="flex flex-col items-center pt-3">
                     <button
                         onClick={handleCollapse}
-                        className="rounded p-1.5 text-brand-main-400 hover:bg-brand-main-800 hover:text-white transition-colors"
+                        className="rounded p-1.5 text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
                         title="Expand palette"
                     >
                         <Icon icon="lucide:panel-right" className="text-brand-main-400 h-4 w-4" />
@@ -55,7 +55,7 @@ export function NodePalette() {
                         />
                         <button
                             onClick={handleCollapse}
-                            className="rounded p-1.5 text-brand-main-400 hover:bg-brand-main-800 hover:text-white transition-colors"
+                            className="rounded p-1.5 text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
                             title="Collapse palette"
                         >
                             <Icon icon="lucide:panel-left" className="text-brand-main-400 h-4 w-4" />
@@ -68,7 +68,7 @@ export function NodePalette() {
                             </span>
                             <button
                                 onClick={() => setPendingEdgeInsert(null)}
-                                className="text-brand-main-400 hover:text-white transition-colors"
+                                className="text-brand-main-400 hover:text-white light:hover:text-brand-main-50 transition-colors"
                             >
                                 <Icon icon="lucide:x" className="h-3.5 w-3.5" />
                             </button>

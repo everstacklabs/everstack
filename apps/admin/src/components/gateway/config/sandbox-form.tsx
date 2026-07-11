@@ -75,7 +75,7 @@ function SectionHeader({
       className="flex items-center justify-between w-full py-2.5 group"
     >
       <div className="text-left">
-        <h4 className="text-sm font-semibold text-white">{title}</h4>
+        <h4 className="text-sm font-semibold text-white light:text-brand-main-50">{title}</h4>
         <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
       </div>
       <Iconify.Icon
@@ -297,7 +297,7 @@ export function SandboxForm({
       {/* Enable Toggle — always visible */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <span className="text-sm text-white">Enable Sandbox</span>
+          <span className="text-sm text-white light:text-brand-main-50">Enable Sandbox</span>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Run agent code in isolated sandbox environments
           </p>
@@ -333,7 +333,7 @@ export function SandboxForm({
                   value={backend}
                   onValueChange={(value) => updateSandbox({ backend: value })}
                 >
-                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -355,7 +355,7 @@ export function SandboxForm({
                     updateSandbox({ defaultImage: e.target.value })
                   }
                   placeholder="everstack/sandbox:base"
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
             </div>
@@ -368,7 +368,7 @@ export function SandboxForm({
                     updateSandbox({ maxCpu: Number.parseFloat(value) })
                   }
                 >
-                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -387,7 +387,7 @@ export function SandboxForm({
                     updateSandbox({ maxMemoryMb: parseInteger(value, 4096) })
                   }
                 >
-                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -408,7 +408,7 @@ export function SandboxForm({
                     updateSandbox({ maxDiskMb: parseInteger(value, 4096) })
                   }
                 >
-                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -431,7 +431,7 @@ export function SandboxForm({
                     })
                   }
                 >
-                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                  <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -464,7 +464,7 @@ export function SandboxForm({
                   <p className="text-[11px] text-brand-main-200">
                     Base hourly estimate
                   </p>
-                  <p className="text-sm font-semibold text-emerald-200">
+                  <p className="text-sm font-semibold text-emerald-200 light:text-emerald-600">
                     {formatCurrency(
                       estimatedPricing.hourly,
                       sandboxPricing.currency,
@@ -475,7 +475,7 @@ export function SandboxForm({
                   <p className="text-[11px] text-brand-main-200">
                     Est. monthly total (30 days)
                   </p>
-                  <p className="text-sm font-semibold text-sky-200">
+                  <p className="text-sm font-semibold text-sky-200 light:text-sky-700">
                     {formatCurrency(
                       estimatedPricing.monthly,
                       sandboxPricing.currency,
@@ -532,10 +532,10 @@ export function SandboxForm({
                         </p>
                         <div className="mt-1 grid grid-cols-3 gap-2">
                           <div className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5">
-                            <p className="text-[10px] text-emerald-200">
+                            <p className="text-[10px] text-emerald-200 light:text-emerald-600">
                               Hourly
                             </p>
-                            <p className="text-xs font-semibold text-emerald-100">
+                            <p className="text-xs font-semibold text-emerald-100 light:text-emerald-900">
                               {formatCurrency(
                                 estimatedPricing.hourly,
                                 sandboxPricing.currency,
@@ -543,8 +543,8 @@ export function SandboxForm({
                             </p>
                           </div>
                           <div className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-1.5">
-                            <p className="text-[10px] text-sky-200">24 Hours</p>
-                            <p className="text-xs font-semibold text-sky-100">
+                            <p className="text-[10px] text-sky-200 light:text-sky-700">24 Hours</p>
+                            <p className="text-xs font-semibold text-sky-100 light:text-sky-900">
                               {formatCurrency(
                                 estimatedPricing.daily,
                                 sandboxPricing.currency,
@@ -552,10 +552,10 @@ export function SandboxForm({
                             </p>
                           </div>
                           <div className="rounded border border-violet-500/30 bg-violet-500/10 px-2 py-1.5">
-                            <p className="text-[10px] text-violet-200">
+                            <p className="text-[10px] text-violet-200 light:text-violet-600">
                               30 Days
                             </p>
-                            <p className="text-xs font-semibold text-violet-100">
+                            <p className="text-xs font-semibold text-violet-100 light:text-violet-900">
                               {formatCurrency(
                                 estimatedPricing.monthly,
                                 sandboxPricing.currency,
@@ -649,7 +649,7 @@ export function SandboxForm({
                             )}
                           </p>
                         </div>
-                        <div className="grid grid-cols-4 gap-2 border-t border-brand-main-600/40 pt-1.5 text-[11px] font-semibold text-white">
+                        <div className="grid grid-cols-4 gap-2 border-t border-brand-main-600/40 pt-1.5 text-[11px] font-semibold text-white light:text-brand-main-50">
                           <p>Total</p>
                           <p>
                             {formatNumber(
@@ -673,7 +673,7 @@ export function SandboxForm({
                 </Collapsible>
               </div>
               {!sandboxPricing.enabled && (
-                <p className="mt-2 text-[11px] text-amber-300">
+                <p className="mt-2 text-[11px] text-amber-300 light:text-amber-700">
                   Internal pricing is currently disabled, so estimates resolve
                   to zero.
                 </p>
@@ -718,7 +718,7 @@ export function SandboxForm({
                         })
                       }
                       placeholder="everstack/sandbox:base, ghcr.io/everstacklabs/runtime:*"
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field
@@ -731,7 +731,7 @@ export function SandboxForm({
                         updateSandbox({ dnsServers: parseCsv(e.target.value) })
                       }
                       placeholder="1.1.1.1, 8.8.8.8"
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -752,7 +752,7 @@ export function SandboxForm({
                           ),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Max Concurrent Creates" hint="0 = unlimited">
@@ -764,7 +764,7 @@ export function SandboxForm({
                           maxConcurrentCreates: parseInteger(e.target.value, 0),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -804,7 +804,7 @@ export function SandboxForm({
                       updateSandboxNested('docker', { host: e.target.value })
                     }
                     placeholder="unix:///var/run/docker.sock"
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <div className="grid grid-cols-2 gap-4">
@@ -843,7 +843,7 @@ export function SandboxForm({
                         })
                       }
                       placeholder="everstack-sandboxes"
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Image Pull Policy">
@@ -855,7 +855,7 @@ export function SandboxForm({
                         })
                       }
                       placeholder="IfNotPresent"
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -868,7 +868,7 @@ export function SandboxForm({
                           serviceAccount: e.target.value,
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field
@@ -882,7 +882,7 @@ export function SandboxForm({
                           kubeconfig: e.target.value,
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -911,7 +911,7 @@ export function SandboxForm({
                       updateSandboxNested('kubernetes', { nodeSelector })
                     }}
                     placeholder="kubernetes.io/os=linux, node-type=general"
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
               </>
@@ -931,7 +931,7 @@ export function SandboxForm({
                           binaryPath: e.target.value,
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field
@@ -945,7 +945,7 @@ export function SandboxForm({
                           kernelPath: e.target.value,
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -958,7 +958,7 @@ export function SandboxForm({
                           rootfsDir: e.target.value,
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Work Directory">
@@ -969,7 +969,7 @@ export function SandboxForm({
                           workDir: e.target.value,
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -987,7 +987,7 @@ export function SandboxForm({
                           poolMinSize: parseInteger(e.target.value, 0),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Max Size">
@@ -999,7 +999,7 @@ export function SandboxForm({
                           poolMaxSize: parseInteger(e.target.value, 0),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Max Total">
@@ -1011,7 +1011,7 @@ export function SandboxForm({
                           poolMaxTotal: parseInteger(e.target.value, 0),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Replenish Batch">
@@ -1023,7 +1023,7 @@ export function SandboxForm({
                           replenishBatch: parseInteger(e.target.value, 0),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -1039,7 +1039,7 @@ export function SandboxForm({
                           replenishIntervalMs: parseInteger(e.target.value, 0),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <SwitchField
@@ -1084,7 +1084,7 @@ export function SandboxForm({
                     updateSandboxNested('ssh', { listenAddr: e.target.value })
                   }
                   placeholder=":2222"
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
               <Field label="Host" hint="External hostname for SSH connections">
@@ -1093,7 +1093,7 @@ export function SandboxForm({
                   onChange={(e) =>
                     updateSandboxNested('ssh', { host: e.target.value })
                   }
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
             </div>
@@ -1149,7 +1149,7 @@ export function SandboxForm({
                     })
                   }
                   placeholder="*.sandbox.example.com"
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
               <Field label="Listen Address">
@@ -1161,7 +1161,7 @@ export function SandboxForm({
                     })
                   }
                   placeholder=":8443"
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
               <Field label="Max Ports / Sandbox">
@@ -1173,7 +1173,7 @@ export function SandboxForm({
                       maxPortsPerSandbox: parseInteger(e.target.value, 5),
                     })
                   }
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
             </div>
@@ -1190,7 +1190,7 @@ export function SandboxForm({
                       requestTimeoutSeconds: parseInteger(e.target.value, 120),
                     })
                   }
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
               <Field label="Max Request Body" hint="Megabytes">
@@ -1202,7 +1202,7 @@ export function SandboxForm({
                       maxRequestBodyMb: parseInteger(e.target.value, 50),
                     })
                   }
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
             </div>
@@ -1247,7 +1247,7 @@ export function SandboxForm({
                           certPath: e.target.value,
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Key Path">
@@ -1258,7 +1258,7 @@ export function SandboxForm({
                           keyPath: e.target.value,
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Autocert Directory">
@@ -1271,7 +1271,7 @@ export function SandboxForm({
                           autocertDir: e.target.value,
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -1304,7 +1304,7 @@ export function SandboxForm({
                           allowedOrigins: parseCsv(e.target.value),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Allowed Methods" hint="Comma-separated">
@@ -1317,7 +1317,7 @@ export function SandboxForm({
                           allowedMethods: parseCsv(e.target.value),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -1332,7 +1332,7 @@ export function SandboxForm({
                           allowedHeaders: parseCsv(e.target.value),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Max Age" hint="Seconds">
@@ -1347,7 +1347,7 @@ export function SandboxForm({
                           maxAgeSeconds: parseInteger(e.target.value, 3600),
                         })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>

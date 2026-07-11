@@ -282,30 +282,30 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
             <Dialog open={open} onOpenChange={onOpenChange}>
                 <DialogContent className="bg-brand-main-900 border-brand-main-500 max-w-2xl max-h-[80vh] overflow-y-auto scrollbar-macos">
                     <DialogHeader>
-                        <DialogTitle className="text-white">
+                        <DialogTitle className="text-white light:text-brand-main-50">
                             Configure {catalog?.displayName || providerName}
                         </DialogTitle>
-                        <DialogDescription className="text-white/60">
+                        <DialogDescription className="text-white/60 light:text-black/60">
                             Set up your API credentials and select which models to enable for this provider.
                         </DialogDescription>
                     </DialogHeader>
 
                     {isLoadingProvider ? (
                         <div className="flex items-center justify-center py-8">
-                            <div className="text-white/60">Loading provider details...</div>
+                            <div className="text-white/60 light:text-black/60">Loading provider details...</div>
                         </div>
                     ) : (
                         <form onSubmit={handleSubmit} className="space-y-6">
                             {/* Multi-API Key Management - Always show for consistency */}
                             <div className="space-y-3">
                                 <div className="flex items-center justify-between">
-                                    <Label className="text-white">API Keys</Label>
+                                    <Label className="text-white light:text-brand-main-50">API Keys</Label>
                                     <Button
                                         type="button"
                                         variant="ghost"
                                         size="sm"
                                         onClick={() => setShowAddKeyForm(!showAddKeyForm)}
-                                        className="text-blue-400 hover:text-blue-300 hover:bg-blue-500/10"
+                                        className="text-blue-400 light:text-blue-600 hover:text-blue-300 light:hover:text-blue-600 hover:bg-blue-500/10"
                                     >
                                         <Iconify.Icon icon={showAddKeyForm ? "heroicons:x-mark" : "heroicons:plus"} className="size-4 mr-1" />
                                         {showAddKeyForm ? 'Cancel' : 'Add Key'}
@@ -316,39 +316,39 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                 {showAddKeyForm && (
                                     <div className="border border-brand-main-500 rounded-md p-4 space-y-3 bg-brand-main-800/50">
                                         <div className="space-y-2">
-                                            <Label htmlFor="newKeyName" className="text-white text-sm">Key Name</Label>
+                                            <Label htmlFor="newKeyName" className="text-white light:text-brand-main-50 text-sm">Key Name</Label>
                                             <Input
                                                 id="newKeyName"
                                                 value={newKeyName}
                                                 onChange={(e) => setNewKeyName(e.target.value)}
                                                 placeholder="e.g., Production Key, Backup Key"
-                                                className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/40"
+                                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 placeholder:text-white/40 light:placeholder:text-black/40"
                                                 required
                                             />
                                         </div>
                                         <div className="space-y-2">
-                                            <Label htmlFor="newKeyValue" className="text-white text-sm">API Key</Label>
+                                            <Label htmlFor="newKeyValue" className="text-white light:text-brand-main-50 text-sm">API Key</Label>
                                             <Input
                                                 id="newKeyValue"
                                                 type="password"
                                                 value={newKeyValue}
                                                 onChange={(e) => setNewKeyValue(e.target.value)}
                                                 placeholder="Enter API key"
-                                                className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/40"
+                                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 placeholder:text-white/40 light:placeholder:text-black/40"
                                                 required
                                             />
                                         </div>
                                         <div className="space-y-2">
-                                            <Label htmlFor="newKeyWeight" className="text-white text-sm">Weight (for load balancing)</Label>
+                                            <Label htmlFor="newKeyWeight" className="text-white light:text-brand-main-50 text-sm">Weight (for load balancing)</Label>
                                             <Input
                                                 id="newKeyWeight"
                                                 type="number"
                                                 min="1"
                                                 value={newKeyWeight}
                                                 onChange={(e) => setNewKeyWeight(parseInt(e.target.value) || 1)}
-                                                className="bg-brand-main-700 border-brand-main-500 text-white"
+                                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50"
                                             />
-                                            <p className="text-xs text-white/50">Higher weight = more traffic</p>
+                                            <p className="text-xs text-white/50 light:text-black/50">Higher weight = more traffic</p>
                                         </div>
                                         <Button
                                             type="button"
@@ -385,7 +385,7 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                             />
                                         ))
                                     ) : (
-                                        <div className="text-center text-white/50 py-4 border border-brand-main-500 rounded-md bg-brand-main-900/50">
+                                        <div className="text-center text-white/50 light:text-black/50 py-4 border border-brand-main-500 rounded-md bg-brand-main-900/50">
                                             No API keys configured yet. Click "Add Key" to get started.
                                         </div>
                                     )}
@@ -394,8 +394,8 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
 
                             {/* Base URL */}
                             <div className="space-y-2">
-                                <Label htmlFor="baseUrl" className="text-white">
-                                    Base URL <span className="text-red-400">*</span>
+                                <Label htmlFor="baseUrl" className="text-white light:text-brand-main-50">
+                                    Base URL <span className="text-red-400 light:text-red-600">*</span>
                                 </Label>
                                 <Input
                                     id="baseUrl"
@@ -403,18 +403,18 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                     value={customBaseUrl}
                                     onChange={(e) => setCustomBaseUrl(e.target.value)}
                                     placeholder={catalog?.baseUrl || 'https://api.example.com/v1'}
-                                    className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/40"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 placeholder:text-white/40 light:placeholder:text-black/40"
                                     required
                                 />
-                                <p className="text-xs text-white/50">
+                                <p className="text-xs text-white/50 light:text-black/50">
                                     Default: {catalog?.baseUrl}
                                 </p>
                             </div>
 
                             {/* Max Tokens */}
                             <div className="space-y-2">
-                                <Label htmlFor="maxTokens" className="text-white">
-                                    Max Tokens <span className="text-red-400">*</span>
+                                <Label htmlFor="maxTokens" className="text-white light:text-brand-main-50">
+                                    Max Tokens <span className="text-red-400 light:text-red-600">*</span>
                                 </Label>
                                 <Input
                                     id="maxTokens"
@@ -423,10 +423,10 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                     max="1000000"
                                     value={maxTokens}
                                     onChange={(e) => setMaxTokens(parseInt(e.target.value) || 4096)}
-                                    className="bg-brand-main-700 border-brand-main-500 text-white"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50"
                                     required
                                 />
-                                <p className="text-xs text-white/50">
+                                <p className="text-xs text-white/50 light:text-black/50">
                                     Maximum tokens for responses (default: 4096)
                                 </p>
                             </div>
@@ -434,32 +434,32 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                             {/* Model Selection */}
                             <div className="space-y-3">
                                 <div className="flex items-center justify-between">
-                                    <Label className="text-white">
-                                        Enabled Models <span className="text-red-400">*</span>
+                                    <Label className="text-white light:text-brand-main-50">
+                                        Enabled Models <span className="text-red-400 light:text-red-600">*</span>
                                     </Label>
                                     <div className="flex gap-2 items-center">
                                         <button
                                             type="button"
                                             onClick={selectAllModels}
-                                            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                                            className="text-xs text-blue-400 light:text-blue-600 hover:text-blue-300 light:hover:text-blue-600 transition-colors"
                                         >
                                             Select All
                                         </button>
-                                        <span className="text-white/30">|</span>
+                                        <span className="text-white/30 light:text-black/30">|</span>
                                         <button
                                             type="button"
                                             onClick={deselectAllModels}
-                                            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                                            className="text-xs text-blue-400 light:text-blue-600 hover:text-blue-300 light:hover:text-blue-600 transition-colors"
                                         >
                                             Deselect All
                                         </button>
                                         {isMetaProvider && (
                                             <>
-                                                <span className="text-white/30">|</span>
+                                                <span className="text-white/30 light:text-black/30">|</span>
                                                 <button
                                                     type="button"
                                                     onClick={() => setDiscoveryDialogOpen(true)}
-                                                    className="text-xs text-green-400 hover:text-green-300 transition-colors flex items-center gap-1"
+                                                    className="text-xs text-green-400 light:text-green-600 hover:text-green-300 light:hover:text-green-600 transition-colors flex items-center gap-1"
                                                 >
                                                     <Iconify.Icon icon="heroicons:plus-circle" className="size-3" />
                                                     Discover Models
@@ -487,13 +487,13 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                             >
                                                 <div className="flex items-center justify-center mt-0.5">
                                                     {selectedModels.has(model.name) ? (
-                                                        <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-blue-400" />
+                                                        <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-blue-400 light:text-blue-600" />
                                                     ) : (
                                                         <div className="size-5 rounded-full border-2 border-brand-main-400" />
                                                     )}
                                                 </div>
                                                 <div className="flex items-start justify-between w-full">
-                                                    <div className="text-white font-medium text-sm flex-1">
+                                                    <div className="text-white light:text-brand-main-50 font-medium text-sm flex-1">
                                                         <div className="flex items-center gap-1.5">
                                                             {model.displayName}
                                                             <button
@@ -502,18 +502,18 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                                                     e.stopPropagation()
                                                                     handleCopy(model.name)
                                                                 }}
-                                                                className="invisible group-hover/model:visible p-1 hover:bg-white/20 rounded flex-shrink-0 transition-all"
+                                                                className="invisible group-hover/model:visible p-1 hover:bg-white/20 light:hover:bg-black/20 rounded flex-shrink-0 transition-all"
                                                                 title="Copy model name"
                                                             >
-                                                                <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5 text-white/70 hover:text-white" />
+                                                                <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50" />
                                                             </button>
                                                         </div>
-                                                        <p className="text-xs text-white/50 truncate mt-0.5">
+                                                        <p className="text-xs text-white/50 light:text-black/50 truncate mt-0.5">
                                                             {model.name}
                                                         </p>
                                                     </div>
                                                     {model.maxTokens && (
-                                                        <p className="text-xs text-white/40 ml-2">
+                                                        <p className="text-xs text-white/40 light:text-black/40 ml-2">
                                                             Max tokens: {model.maxTokens.toString()}
                                                         </p>
                                                     )}
@@ -537,13 +537,13 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                             >
                                                 <div className="flex items-center justify-center mt-0.5">
                                                     {selectedModels.has(model.modelName) ? (
-                                                        <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-green-400" />
+                                                        <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-green-400 light:text-green-600" />
                                                     ) : (
                                                         <div className="size-5 rounded-full border-2 border-brand-main-400" />
                                                     )}
                                                 </div>
                                                 <div className="flex-1 min-w-0">
-                                                    <div className="text-white font-medium text-sm flex items-center gap-1.5">
+                                                    <div className="text-white light:text-brand-main-50 font-medium text-sm flex items-center gap-1.5">
                                                         {model.displayName}
                                                         <button
                                                             type="button"
@@ -551,14 +551,14 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                                                 e.stopPropagation()
                                                                 handleCopy(model.modelName)
                                                             }}
-                                                            className="invisible group-hover/model:visible p-1 hover:bg-white/20 rounded flex-shrink-0 transition-all"
+                                                            className="invisible group-hover/model:visible p-1 hover:bg-white/20 light:hover:bg-black/20 rounded flex-shrink-0 transition-all"
                                                             title="Copy model name"
                                                         >
-                                                            <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5 text-white/70 hover:text-white" />
+                                                            <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50" />
                                                         </button>
-                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/20 text-green-400">Custom</span>
+                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 light:text-green-600">Custom</span>
                                                     </div>
-                                                    <p className="text-xs text-white/50 truncate mt-0.5">
+                                                    <p className="text-xs text-white/50 light:text-black/50 truncate mt-0.5">
                                                         {model.modelName}
                                                     </p>
                                                 </div>
@@ -568,13 +568,13 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
 
                                     {/* No Models Available */}
                                     {(!catalog?.models || catalog.models.length === 0) && customModels.length === 0 && (
-                                        <div className="text-center text-white/50 py-4">
+                                        <div className="text-center text-white/50 light:text-black/50 py-4">
                                             {isMetaProvider ? 'No models configured. Click "Discover Models" to add some.' : 'No models available for this provider'}
                                         </div>
                                     )}
                                 </div>
 
-                                <p className="text-xs text-white/50">
+                                <p className="text-xs text-white/50 light:text-black/50">
                                     Selected: {selectedModels.size} of {catalog?.models?.length || 0} models
                                 </p>
                             </div>
@@ -591,11 +591,11 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                             onChange={(e) => setIsDefaultProvider(e.target.checked)}
                                             className="w-4 h-4 text-blue-600 bg-brand-main-700 border-brand-main-500 rounded focus:ring-blue-500 focus:ring-2"
                                         />
-                                        <Label htmlFor="isDefaultProvider" className="text-white cursor-pointer">
+                                        <Label htmlFor="isDefaultProvider" className="text-white light:text-brand-main-50 cursor-pointer">
                                             Set as default provider
                                         </Label>
                                     </div>
-                                    <p className="text-xs text-white/50 ml-7">
+                                    <p className="text-xs text-white/50 light:text-black/50 ml-7">
                                         Default provider will be used when no specific provider is requested. Only one provider can be default at a time.
                                     </p>
                                 </div>
@@ -603,14 +603,14 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                 {/* Default Model Selection */}
                                 {selectedModels.size > 0 && (
                                     <div className="space-y-2">
-                                        <Label htmlFor="defaultModel" className="text-white">
+                                        <Label htmlFor="defaultModel" className="text-white light:text-brand-main-50">
                                             Default Model (Optional)
                                         </Label>
                                         <select
                                             id="defaultModel"
                                             value={defaultModel}
                                             onChange={(e) => setDefaultModel(e.target.value)}
-                                            className="w-full bg-brand-main-700 border border-brand-main-500 text-white rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                            className="w-full bg-brand-main-700 border border-brand-main-500 text-white light:text-brand-main-50 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                                         >
                                             <option value="">No default model</option>
                                             {Array.from(selectedModels).map((modelName) => (
@@ -619,7 +619,7 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                                 </option>
                                             ))}
                                         </select>
-                                        <p className="text-xs text-white/50">
+                                        <p className="text-xs text-white/50 light:text-black/50">
                                             Default model for this provider when no specific model is requested
                                         </p>
                                     </div>
@@ -631,7 +631,7 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                     type="button"
                                     variant="ghost"
                                     onClick={() => onOpenChange(false)}
-                                    className="text-white hover:bg-brand-main-700"
+                                    className="text-white light:text-brand-main-50 hover:bg-brand-main-700"
                                 >
                                     Cancel
                                 </Button>

@@ -8,6 +8,8 @@ export interface TimeRangeResult {
 export const TIME_RANGE_LABELS: Record<TimeRangePreset, string> = {
     '15m': 'Last 15 minutes',
     '1h': 'Last 1 hour',
+    '6h': 'Last 6 hours',
+    '12h': 'Last 12 hours',
     '24h': 'Last 24 hours',
     '3d': 'Last 3 days',
     '7d': 'Last 7 days',
@@ -20,6 +22,8 @@ export const TIME_RANGE_LABELS: Record<TimeRangePreset, string> = {
 const TIME_RANGE_MS: Record<Exclude<TimeRangePreset, 'custom'>, number> = {
     '15m': 15 * 60 * 1000,
     '1h': 60 * 60 * 1000,
+    '6h': 6 * 60 * 60 * 1000,
+    '12h': 12 * 60 * 60 * 1000,
     '24h': 24 * 60 * 60 * 1000,
     '3d': 3 * 24 * 60 * 60 * 1000,
     '7d': 7 * 24 * 60 * 60 * 1000,

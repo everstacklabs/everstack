@@ -75,13 +75,13 @@ export function CompareRunsButton({
                 <SheetContent side="right" className="min-w-[460px]">
                     <SheetHeader>
                         <SheetTitle>Compare Eval Runs</SheetTitle>
-                        <SheetDescription className="text-white/60 mt-1 text-xs">
+                        <SheetDescription className="text-white/60 mt-1 text-xs light:text-black/60">
                             Select two or more runs to compare scores side by side.
                         </SheetDescription>
                     </SheetHeader>
                     <SheetBody>
                         {!runs || runs.length === 0 ? (
-                            <p className="text-xs text-white/50">No eval runs yet.</p>
+                            <p className="text-xs text-white/50 light:text-black/50">No eval runs yet.</p>
                         ) : (
                             <div className="space-y-1.5">
                                 {runs.map((run) => {
@@ -105,7 +105,7 @@ export function CompareRunsButton({
                                                 <span className="block text-xs font-medium text-brand-secondary-100 truncate">
                                                     {run.name}
                                                 </span>
-                                                <span className="block text-[10px] text-white/40 mt-0.5">
+                                                <span className="block text-[10px] text-white/40 mt-0.5 light:text-black/40">
                                                     {(run as { status?: string }).status ?? 'unknown'}
                                                     {run.createdAt
                                                         ? ` · ${formatTimestamp(run.createdAt)}`

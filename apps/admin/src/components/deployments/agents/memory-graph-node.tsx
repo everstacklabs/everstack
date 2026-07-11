@@ -63,7 +63,7 @@ function MemoryGraphNodeComponent({ id, data }: NodeProps<MemoryGraphNode>) {
             <Icon className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium text-white">
+            <div className="truncate text-sm font-medium text-white light:text-brand-main-50">
               {memory.factKey || label}
             </div>
             <div className="text-xs text-brand-main-400">{label}</div>

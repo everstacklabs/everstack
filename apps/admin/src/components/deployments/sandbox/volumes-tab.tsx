@@ -67,7 +67,7 @@ export function VolumesTab() {
         <div className="flex flex-col h-full">
             {/* Controls */}
             <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
-                <span className="text-xs text-white/40">{volumes.length} volume{volumes.length === 1 ? '' : 's'}</span>
+                <span className="text-xs text-white/40 light:text-black/40">{volumes.length} volume{volumes.length === 1 ? '' : 's'}</span>
                 <div className="flex-1" />
                 <button
                     onClick={() => setDialogOpen(true)}
@@ -85,7 +85,7 @@ export function VolumesTab() {
                         <Loader loaderText="Loading volumes..." />
                     </div>
                 ) : error ? (
-                    <div className="flex items-center justify-center h-full text-red-400 text-sm">
+                    <div className="flex items-center justify-center h-full text-red-400 light:text-red-600 text-sm">
                         Error loading volumes: {error.message}
                     </div>
                 ) : volumes.length === 0 ? (
@@ -96,8 +96,8 @@ export function VolumesTab() {
                                 <Iconify.Icon icon="heroicons:circle-stack" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No volumes</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No volumes</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Create a persistent volume to share data across sandboxes and survive restarts.
                         </p>
                     </div>
@@ -105,7 +105,7 @@ export function VolumesTab() {
                     <div className="p-4">
                         <table className="w-full text-sm">
                             <thead>
-                                <tr className="border-b border-brand-main-600 text-white/40 text-xs uppercase">
+                                <tr className="border-b border-brand-main-600 text-white/40 light:text-black/40 text-xs uppercase">
                                     <th className="text-left py-2 px-3 font-medium">Name</th>
                                     <th className="text-left py-2 px-3 font-medium">ID</th>
                                     <th className="text-left py-2 px-3 font-medium">Used</th>
@@ -117,16 +117,16 @@ export function VolumesTab() {
                             <tbody>
                                 {volumes.map((vol) => (
                                     <tr key={vol.id} className="border-b border-brand-main-700/50 hover:bg-brand-main-800/50">
-                                        <td className="py-2.5 px-3 text-white/80 font-medium">{vol.name}</td>
-                                        <td className="py-2.5 px-3 font-mono text-xs text-white/40 max-w-[180px] truncate" title={vol.id}>{vol.id}</td>
-                                        <td className="py-2.5 px-3 text-white/50 text-xs">{formatBytes(vol.usedBytes ?? 0)}</td>
-                                        <td className="py-2.5 px-3 text-white/50 text-xs">{vol.sizeBytes ? formatBytes(vol.sizeBytes) : 'Unlimited'}</td>
-                                        <td className="py-2.5 px-3 text-white/50 text-xs">{formatDate(vol.createdAt)}</td>
+                                        <td className="py-2.5 px-3 text-white/80 light:text-black/80 font-medium">{vol.name}</td>
+                                        <td className="py-2.5 px-3 font-mono text-xs text-white/40 light:text-black/40 max-w-[180px] truncate" title={vol.id}>{vol.id}</td>
+                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{formatBytes(vol.usedBytes ?? 0)}</td>
+                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{vol.sizeBytes ? formatBytes(vol.sizeBytes) : 'Unlimited'}</td>
+                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{formatDate(vol.createdAt)}</td>
                                         <td className="py-2.5 px-3 text-right">
                                             <button
                                                 onClick={() => handleDelete(vol.id, vol.name)}
                                                 disabled={deleteMutation.isPending}
-                                                className="p-1 rounded text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                                                className="p-1 rounded text-red-400 light:text-red-600 hover:text-red-300 light:hover:text-red-600 hover:bg-red-500/10 transition-colors disabled:opacity-50"
                                                 title="Delete"
                                             >
                                                 <Iconify.Icon icon="heroicons:trash" className="size-4" />
@@ -144,18 +144,18 @@ export function VolumesTab() {
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent className="bg-brand-main-900 border-brand-main-600">
                     <DialogHeader>
-                        <DialogTitle className="text-white">New Volume</DialogTitle>
+                        <DialogTitle className="text-white light:text-brand-main-50">New Volume</DialogTitle>
                     </DialogHeader>
                     <div className="space-y-4 py-2">
                         <div className="space-y-1.5">
-                            <Label htmlFor="volumeName" className="text-xs text-white/60">Name</Label>
+                            <Label htmlFor="volumeName" className="text-xs text-white/60 light:text-black/60">Name</Label>
                             <Input id="volumeName" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. shared-data" className="w-full" />
-                            <p className="text-[10px] text-white/30">Mount it into a sandbox at create time via the volume mounts field.</p>
+                            <p className="text-[10px] text-white/30 light:text-black/30">Mount it into a sandbox at create time via the volume mounts field.</p>
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor="volumeSize" className="text-xs text-white/60">Capacity quota (GiB, optional)</Label>
+                            <Label htmlFor="volumeSize" className="text-xs text-white/60 light:text-black/60">Capacity quota (GiB, optional)</Label>
                             <Input id="volumeSize" type="number" min={0} value={newSizeGb} onChange={(e) => setNewSizeGb(e.target.value)} placeholder="Unlimited" className="w-full" />
-                            <p className="text-[10px] text-white/30">Storage is billed by measured usage; the quota only caps growth.</p>
+                            <p className="text-[10px] text-white/30 light:text-black/30">Storage is billed by measured usage; the quota only caps growth.</p>
                         </div>
                     </div>
                     <DialogFooter>

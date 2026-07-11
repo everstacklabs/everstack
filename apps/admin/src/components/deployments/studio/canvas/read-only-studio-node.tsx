@@ -53,7 +53,7 @@ function ReadOnlyStudioNodeComponent({ data, selected }: NodeProps<StudioNode>) 
                         <Icon icon={meta.icon} className="h-4 w-4" />
                     </div>
                     <div className="flex-1 min-w-0">
-                        <div className="text-sm font-medium text-white truncate">
+                        <div className="text-sm font-medium text-white light:text-brand-main-50 truncate">
                             {nodeData.label}
                         </div>
                         <div className="text-xs text-brand-main-400">

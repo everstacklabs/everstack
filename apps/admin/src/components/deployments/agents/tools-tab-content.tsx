@@ -160,7 +160,7 @@ export function ToolsTabContent({
       {/* Header */}
       <div className="flex items-center gap-3">
         <div className="relative flex-1">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/30" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/30 light:text-black/30" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -169,7 +169,7 @@ export function ToolsTabContent({
           />
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[11px] text-white/50 tabular-nums">
+          <span className="text-[11px] text-white/50 tabular-nums light:text-black/50">
             {enabledToolCount} enabled
           </span>
           {enabledToolCount > 0 && (
@@ -178,7 +178,7 @@ export function ToolsTabContent({
               variant="ghost"
               size="sm"
               onClick={handleClearAll}
-              className="h-6 px-2 text-[11px] text-white/40 hover:text-white/70"
+              className="h-6 px-2 text-[11px] text-white/40 hover:text-white/70 light:text-black/40 light:hover:text-black/70"
             >
               Clear all
             </Button>
@@ -232,11 +232,11 @@ export function ToolsTabContent({
                   className="mt-0.5 border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
                 />
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-white/85 truncate">
+                  <div className="text-xs font-medium text-white/85 truncate light:text-black/85">
                     {fn.name}
                   </div>
                   {fn.description && (
-                    <div className="mt-1 text-[11px] text-white/40 leading-tight line-clamp-2">
+                    <div className="mt-1 text-[11px] text-white/40 leading-tight line-clamp-2 light:text-black/40">
                       {fn.description}
                     </div>
                   )}
@@ -251,7 +251,7 @@ export function ToolsTabContent({
         availableFunctions.length === 0 &&
         mcpToolsByServer.length === 0 &&
         searchLower && (
-          <div className="text-center py-8 text-sm text-white/40">
+          <div className="text-center py-8 text-sm text-white/40 light:text-black/40">
             No tools matching "{search}"
           </div>
         )}
@@ -327,14 +327,14 @@ function ToolCategorySection({
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-white/85">
+            <span className="text-xs font-medium text-white/85 light:text-black/85">
               {category.label}
             </span>
-            <span className="text-[10px] text-white/35 tabular-nums">
+            <span className="text-[10px] text-white/35 tabular-nums light:text-black/35">
               {selectedInCat.length}/{totalInCat}
             </span>
           </div>
-          <div className="text-[11px] text-white/40 leading-tight">
+          <div className="text-[11px] text-white/40 leading-tight light:text-black/40">
             {category.description}
           </div>
         </div>
@@ -378,17 +378,17 @@ function ToolCategorySection({
               className="mt-0.5 border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs font-medium text-white/85">
+              <div className="flex items-center gap-2 text-xs font-medium text-white/85 light:text-black/85">
                 <span className="truncate">{tool.label}</span>
                 {tool.isRuntime ? (
                   <span className="text-[10px] text-brand-secondary-300/70">
                     Built-in
                   </span>
                 ) : tool.isExplicit ? (
-                  <span className="text-[10px] text-white/30">Explicit</span>
+                  <span className="text-[10px] text-white/30 light:text-black/30">Explicit</span>
                 ) : null}
               </div>
-              <div className="mt-1 text-[11px] leading-tight text-white/40 line-clamp-2">
+              <div className="mt-1 text-[11px] leading-tight text-white/40 line-clamp-2 light:text-black/40">
                 {tool.description}
               </div>
             </div>
@@ -442,12 +442,12 @@ function FunctionsCategoryHeader({
       />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-white/85">Functions</span>
-          <span className="text-[10px] text-white/35 tabular-nums">
+          <span className="text-xs font-medium text-white/85 light:text-black/85">Functions</span>
+          <span className="text-[10px] text-white/35 tabular-nums light:text-black/35">
             {functionSelectedCount}/{totalFunctions}
           </span>
         </div>
-        <div className="text-[11px] text-white/40 leading-tight">
+        <div className="text-[11px] text-white/40 leading-tight light:text-black/40">
           User-created serverless functions registered in your workspace.
         </div>
       </div>
@@ -502,14 +502,14 @@ function McpServerSection({
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-white/85 truncate">
+            <span className="text-xs font-medium text-white/85 truncate light:text-black/85">
               MCP · {serverName}
             </span>
-            <span className="text-[10px] text-white/35 tabular-nums">
+            <span className="text-[10px] text-white/35 tabular-nums light:text-black/35">
               {selectedInGroup.length}/{toolNames.length}
             </span>
           </div>
-          <div className="text-[11px] text-white/40 leading-tight">
+          <div className="text-[11px] text-white/40 leading-tight light:text-black/40">
             Tools federated from this MCP server.
           </div>
         </div>
@@ -527,14 +527,14 @@ function McpServerSection({
               className="mt-0.5 border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs font-medium text-white/85">
+              <div className="flex items-center gap-2 text-xs font-medium text-white/85 light:text-black/85">
                 <span className="truncate">{tool.toolName}</span>
                 <span className="text-[10px] text-brand-secondary-300/70">
                   MCP
                 </span>
               </div>
               {tool.description && (
-                <div className="mt-1 text-[11px] leading-tight text-white/40 line-clamp-2">
+                <div className="mt-1 text-[11px] leading-tight text-white/40 line-clamp-2 light:text-black/40">
                   {tool.description}
                 </div>
               )}

@@ -24,7 +24,7 @@ export function FunctionConfigForm({ config, onChange }: Props) {
             <div className="space-y-1.5 w-full">
                 <Label className="text-sm text-brand-main-200">Function</Label>
                 <Select value={config.functionId} onValueChange={handleFunctionSelect}>
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                         <SelectValue placeholder={isLoading ? 'Loading...' : 'Select a function'} />
                     </SelectTrigger>
                     <SelectContent>
@@ -46,7 +46,7 @@ export function FunctionConfigForm({ config, onChange }: Props) {
             )}
             <div className="space-y-1.5">
                 <Label className="text-sm text-brand-main-200">Timeout (ms)</Label>
-                <Input type="number" value={config.timeoutMs} onChange={(e) => onChange({ ...config, timeoutMs: Number(e.target.value) })} className="bg-brand-main-700/50 border-brand-main-500 text-white" />
+                <Input type="number" value={config.timeoutMs} onChange={(e) => onChange({ ...config, timeoutMs: Number(e.target.value) })} className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50" />
             </div>
         </div>
     )

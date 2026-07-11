@@ -418,6 +418,13 @@ message DeleteCustomColumnRequest {
 
 message DeleteCustomColumnResponse {}
 
+message TraceFilterClause {
+  string scope = 1;  // "any" | "root"
+  string field = 2;  // logical esql field id: model, provider, user, session, thread, correlation, status, tool.name, tokens.total, or metadata.<key>
+  string op    = 3;  // "=", "!=", ">", ">=", "<", "<=", "exists"
+  string value = 4;
+}
+
 // ListTracesRequest filters traces by various criteria
 message ListTracesRequest {
   google.protobuf.Timestamp from = 1;
@@ -451,6 +458,8 @@ message ListTracesRequest {
   // Include operational/noise traces (health checks, external interaction
   // wrappers). Defaults to false, so the list hides them unless asked.
   optional bool include_operational = 21;
+
+  repeated TraceFilterClause filters = 22;
 }
 
 // Score represents a quality/evaluation score for a trace or observation

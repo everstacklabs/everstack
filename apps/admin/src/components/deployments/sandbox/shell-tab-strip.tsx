@@ -63,7 +63,7 @@ export function ShellTabStrip({
     if (isSandboxGone) {
         return (
             <div className="flex items-center gap-1 px-3 py-1 bg-brand-main-900/60 border-b border-brand-main-700">
-                <span className="text-[10px] uppercase tracking-wider text-white/30 px-2">
+                <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30 px-2">
                     Sandbox no longer running
                 </span>
                 <div className="flex-1" />
@@ -78,7 +78,7 @@ export function ShellTabStrip({
     if (isLoading) {
         return (
             <div className="flex items-center gap-1 px-3 py-1 bg-brand-main-900/60 border-b border-brand-main-700">
-                <span className="text-[10px] uppercase tracking-wider text-white/30 px-2">
+                <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30 px-2">
                     Loading sessions…
                 </span>
                 <div className="flex-1" />
@@ -90,7 +90,7 @@ export function ShellTabStrip({
     return (
         <div className="flex items-center gap-1 px-2 py-1 bg-brand-main-900/60 border-b border-brand-main-700 overflow-x-auto">
             {sessions.length === 0 ? (
-                <span className="text-[10px] uppercase tracking-wider text-white/30 px-2">
+                <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30 px-2">
                     No sessions
                 </span>
             ) : (
@@ -131,16 +131,16 @@ function TabButton({ index, row, isActive, onSelect, onKill, disabled }: TabButt
         <div
             className={`flex items-center gap-1.5 pl-2.5 pr-1 py-1 text-xs rounded border ${
                 isActive
-                    ? 'bg-brand-secondary-500/15 border-brand-secondary-500/40 text-white'
-                    : 'bg-brand-main-800/50 border-transparent text-white/60 hover:text-white/80 hover:bg-brand-main-700/50'
-            } shrink-0 cursor-pointer transition-colors`}
+                    ? 'bg-brand-secondary-500/15 border-brand-secondary-500/40 text-white light:text-brand-main-50'
+                    : 'bg-brand-main-800/50 border-transparent text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80 hover:bg-brand-main-700/50'
+            } shrink-0 cursor-pointer transition-colors light:text-brand-main-50`}
             onClick={onSelect}
             title={`${label} · ${row.id}`}
             role="tab"
             aria-selected={isActive}
         >
             <span className="font-medium">{label}</span>
-            <span className="text-[10px] text-white/40 font-mono">{shortId}</span>
+            <span className="text-[10px] text-white/40 light:text-black/40 font-mono">{shortId}</span>
             {row.attached_clients > 0 && (
                 <span
                     className="w-1.5 h-1.5 rounded-full bg-green-400"
@@ -152,7 +152,7 @@ function TabButton({ index, row, isActive, onSelect, onKill, disabled }: TabButt
             <button
                 onClick={onKill}
                 disabled={disabled}
-                className="p-0.5 rounded text-white/30 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="p-0.5 rounded text-white/30 light:text-black/30 hover:text-red-400 light:hover:text-red-600 hover:bg-red-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Kill this session"
                 aria-label="Kill session"
             >

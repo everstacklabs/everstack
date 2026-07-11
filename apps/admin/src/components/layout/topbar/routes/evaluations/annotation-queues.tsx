@@ -69,40 +69,40 @@ function NewQueueButton() {
 
                     <SheetBody>
                         {createMutation.error && (
-                            <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+                            <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600">
                                 {(createMutation.error as Error).message}
                             </div>
                         )}
 
                         <form onSubmit={handleCreate} className="space-y-4 py-4">
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Name</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Name</Label>
                                 <Input
                                     placeholder="e.g., Customer Support QA"
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
                                     required
-                                    className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                 />
                             </div>
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Description</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Description</Label>
                                 <Textarea
                                     placeholder="Describe the annotation task..."
                                     value={description}
                                     onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value)}
                                     rows={2}
-                                    className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                    className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                 />
                             </div>
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Score Configs</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Score Configs</Label>
                                 <div className="space-y-1 max-h-32 overflow-y-auto border border-brand-main-700/40 rounded-lg p-3 bg-brand-main-900/40">
                                     {!scoreConfigs || scoreConfigs.length === 0 ? (
-                                        <p className="text-white/45 text-sm">No score configs. Create some in Score Configurations first.</p>
+                                        <p className="text-white/45 light:text-black/45 text-sm">No score configs. Create some in Score Configurations first.</p>
                                     ) : (
                                         scoreConfigs.map((sc: any) => (
-                                            <label key={sc.id} className="flex items-center gap-2 text-sm text-zinc-300 cursor-pointer hover:text-white py-1">
+                                            <label key={sc.id} className="flex items-center gap-2 text-sm text-zinc-300 light:text-zinc-700 cursor-pointer hover:text-white light:hover:text-brand-main-50 py-1">
                                                 <input
                                                     type="checkbox"
                                                     checked={selectedScoreConfigIds.includes(sc.id)}
@@ -110,7 +110,7 @@ function NewQueueButton() {
                                                     className="rounded border-brand-main-700"
                                                 />
                                                 {sc.name}
-                                                <span className="text-white/45 text-xs">({sc.dataType})</span>
+                                                <span className="text-white/45 light:text-black/45 text-xs">({sc.dataType})</span>
                                             </label>
                                         ))
                                     )}

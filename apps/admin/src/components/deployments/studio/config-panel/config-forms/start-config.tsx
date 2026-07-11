@@ -11,7 +11,7 @@ export function StartConfigForm({ config, onChange }: Props) {
                 <textarea
                     value={config.systemPrompt ?? ''}
                     onChange={(e) => onChange({ ...config, systemPrompt: e.target.value })}
-                    className="w-full rounded-md bg-brand-main-700/50 border border-brand-main-500 text-white text-sm px-3 py-2 min-h-[80px] resize-y placeholder:text-brand-main-400 focus:outline-none focus:ring-2 focus:ring-brand-secondary-500"
+                    className="w-full rounded-md bg-brand-main-700/50 border border-brand-main-500 text-white light:text-brand-main-50 text-sm px-3 py-2 min-h-[80px] resize-y placeholder:text-brand-main-400 focus:outline-none focus:ring-2 focus:ring-brand-secondary-500"
                     placeholder="You are a helpful assistant..."
                 />
             </div>

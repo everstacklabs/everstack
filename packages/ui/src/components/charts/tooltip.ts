@@ -6,9 +6,11 @@
  * row, then one row per series with a colour swatch, the series name, and a
  * right-aligned mono value. ECharts tooltips render to a DOM node inside the
  * chart container, so we build the markup with inline styles to stay faithful
- * regardless of which app consumes the UI package.
+ * regardless of which app consumes the UI package. Panel colours resolve at
+ * hover time via `panelColors()` so the tooltip tracks theme toggles even when
+ * the surrounding option object is memoized.
  */
-import { AXIS } from './theme.js'
+import { AXIS, panelColors } from './theme.js'
 
 /** One series datum, normalised across `axis` and `item` triggers. */
 interface TipRow {
@@ -30,9 +32,6 @@ export interface BrandTooltipOptions {
     /** Hide rows whose value is null/0 (e.g. empty buckets). */
     hideZero?: boolean
 }
-
-const PANEL_BG = 'oklch(0.1823 0.0107 268.1014 / 0.96)' // brand-main-900/96
-const PANEL_BORDER = 'oklch(0.254 0.0253 271.2464)' // brand-main-600
 
 function esc(s: string): string {
     return String(s).replace(
@@ -74,6 +73,8 @@ export function brandTooltip(opts: BrandTooltipOptions = {}): Record<string, unk
             const list: any[] = Array.isArray(params) ? params : [params]
             if (list.length === 0) return ''
 
+            const panel = panelColors()
+
             const headerRaw = list[0]?.axisValueLabel ?? list[0]?.axisValue ?? list[0]?.name
             const header = headerFormatter
                 ? headerFormatter(list[0]?.axisValue ?? headerRaw)
@@ -94,18 +95,18 @@ export function brandTooltip(opts: BrandTooltipOptions = {}): Record<string, unk
                 .map(
                     (r) => `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:12px;line-height:1.4">
-              <span style="display:flex;align-items:center;gap:6px;color:rgba(255,255,255,0.6)">
+              <span style="display:flex;align-items:center;gap:6px;color:${panel.name}">
                 <span style="display:inline-block;width:8px;height:8px;border-radius:9999px;background:${r.color}"></span>
                 ${esc(r.name)}
               </span>
-              <span style="font-family:${AXIS.monoFamily};color:#fff">${esc(valueFormatter(r.value, r.name, r.param))}</span>
+              <span style="font-family:${AXIS.monoFamily};color:${panel.value}">${esc(valueFormatter(r.value, r.name, r.param))}</span>
             </div>`,
                 )
                 .join('')
 
             return `
-        <div style="border-radius:8px;border:1px solid ${PANEL_BORDER};background:${PANEL_BG};backdrop-filter:blur(4px);padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,0.4)">
-          ${header ? `<div style="font-size:11px;color:rgba(255,255,255,0.5);margin-bottom:6px">${header}</div>` : ''}
+        <div style="border-radius:8px;border:1px solid ${panel.border};background:${panel.bg};backdrop-filter:blur(4px);padding:10px 12px;box-shadow:${panel.shadow}">
+          ${header ? `<div style="font-size:11px;color:${panel.header};margin-bottom:6px">${header}</div>` : ''}
           <div style="display:flex;flex-direction:column;gap:2px">${body}</div>
         </div>`
         },

@@ -8,13 +8,13 @@ import { ui } from '@everstack/ui'
 const { Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody } = ui
 
 const STATUS_LABEL: Record<number, { label: string; className: string }> = {
-    [SessionStatus.CREATED]: { label: 'Created', className: 'bg-gray-500/20 text-gray-400' },
-    [SessionStatus.RUNNING]: { label: 'Running', className: 'bg-green-500/20 text-green-300' },
-    [SessionStatus.WAITING_FOR_INPUT]: { label: 'Waiting', className: 'bg-amber-500/20 text-amber-300' },
-    [SessionStatus.WAITING_FOR_APPROVAL]: { label: 'Approval', className: 'bg-amber-500/20 text-amber-300' },
+    [SessionStatus.CREATED]: { label: 'Created', className: 'bg-gray-500/20 text-gray-400 light:text-gray-600' },
+    [SessionStatus.RUNNING]: { label: 'Running', className: 'bg-green-500/20 text-green-300 light:text-green-600' },
+    [SessionStatus.WAITING_FOR_INPUT]: { label: 'Waiting', className: 'bg-amber-500/20 text-amber-300 light:text-amber-700' },
+    [SessionStatus.WAITING_FOR_APPROVAL]: { label: 'Approval', className: 'bg-amber-500/20 text-amber-300 light:text-amber-700' },
     [SessionStatus.COMPLETED]: { label: 'Done', className: 'bg-brand-secondary-400/20 text-brand-secondary-300' },
-    [SessionStatus.FAILED]: { label: 'Failed', className: 'bg-red-500/20 text-red-400' },
-    [SessionStatus.CANCELLED]: { label: 'Cancelled', className: 'bg-gray-500/20 text-gray-400' },
+    [SessionStatus.FAILED]: { label: 'Failed', className: 'bg-red-500/20 text-red-400 light:text-red-600' },
+    [SessionStatus.CANCELLED]: { label: 'Cancelled', className: 'bg-gray-500/20 text-gray-400 light:text-gray-600' },
 }
 
 function formatRelativeTime(ts: { seconds?: bigint; nanos?: number } | string | undefined): string {
@@ -57,7 +57,7 @@ export function ChatSessionSwitcher({ agentId, currentSessionId, onSwitch, onNew
                 type="button"
                 size="xs"
                 variant="ghost"
-                className="text-xs text-brand-main-300 hover:text-white gap-1"
+                className="text-xs text-brand-main-300 hover:text-white light:hover:text-brand-main-50 gap-1"
                 onClick={() => setOpen(true)}
             >
                 Sessions
@@ -68,7 +68,7 @@ export function ChatSessionSwitcher({ agentId, currentSessionId, onSwitch, onNew
                 className="w-full sm:max-w-[420px] max-h-[100vh] overflow-hidden border-brand-main-700 bg-brand-main-900"
             >
                 <SheetHeader>
-                    <SheetTitle className="text-sm text-white">Sessions</SheetTitle>
+                    <SheetTitle className="text-sm text-white light:text-brand-main-50">Sessions</SheetTitle>
                 </SheetHeader>
                 <SheetBody className="py-4 flex h-full min-h-0 flex-col gap-3">
                     <button
@@ -99,9 +99,9 @@ export function ChatSessionSwitcher({ agentId, currentSessionId, onSwitch, onNew
                                     onClick={() => { onSwitch(s.id); setOpen(false) }}
                                     className={`flex w-full flex-col gap-1 rounded-md border px-3 py-2 text-left text-xs transition-colors ${
                                         isCurrent
-                                            ? 'border-brand-secondary-500/40 bg-brand-secondary-600/10 text-white'
+                                            ? 'border-brand-secondary-500/40 bg-brand-secondary-600/10 text-white light:text-brand-main-50'
                                             : 'border-brand-main-700/60 text-brand-main-200 hover:bg-brand-main-800/70'
-                                    }`}
+                                    } light:text-brand-main-50`}
                                 >
                                     <span className="truncate">{label}</span>
                                     <div className="flex items-center gap-2 text-brand-main-400">

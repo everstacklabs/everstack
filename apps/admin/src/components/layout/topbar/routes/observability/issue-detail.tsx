@@ -33,14 +33,14 @@ function IssueBreadcrumb() {
   const title = data?.issue?.title || data?.issue?.signature || fingerprint.slice(0, 12)
   return (
     <div className="flex min-w-0 items-center gap-1.5">
-      <Link to="/observability/issues" search={{ range: '24h', status: 'all' }} className="text-sm font-normal text-brand-main-300 transition-colors hover:text-white/80">
+      <Link to="/observability/issues" search={{ range: '24h', status: 'all' }} className="text-sm font-normal text-brand-main-300 transition-colors hover:text-white/80 light:hover:text-black/80">
         Issues
       </Link>
       <span className="text-sm text-brand-main-400">/</span>
       {isLoading ? (
-        <span className="inline-block h-4 w-32 animate-pulse rounded bg-white/10" />
+        <span className="inline-block h-4 w-32 animate-pulse rounded bg-white/10 light:bg-black/10" />
       ) : (
-        <span className="max-w-[420px] truncate text-sm font-normal text-white" title={title}>
+        <span className="max-w-[420px] truncate text-sm font-normal text-white light:text-brand-main-50" title={title}>
           {title}
         </span>
       )}
@@ -63,7 +63,7 @@ function IssueActions() {
     return (
       <Button
         variant="outline"
-        className="gap-1 border-brand-main-600 bg-brand-main-800 text-brand-main-100 hover:bg-brand-main-700 hover:text-white"
+        className="gap-1 border-brand-main-600 bg-brand-main-800 text-brand-main-100 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50"
         disabled={update.isPending}
         onClick={() => apply(IssueStatus.UNRESOLVED)}
       >
@@ -77,7 +77,7 @@ function IssueActions() {
     <div className="flex items-center gap-2">
       <Button
         variant="outline"
-        className="gap-1 border-brand-main-600 bg-brand-main-800 text-brand-main-100 hover:bg-brand-main-700 hover:text-white"
+        className="gap-1 border-brand-main-600 bg-brand-main-800 text-brand-main-100 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50"
         disabled={update.isPending}
         onClick={() => apply(IssueStatus.RESOLVED)}
       >
@@ -86,7 +86,7 @@ function IssueActions() {
       </Button>
       <Button
         variant="ghost"
-        className="gap-1 text-white/70"
+        className="gap-1 text-white/70 light:text-black/70"
         disabled={update.isPending}
         onClick={() => apply(IssueStatus.IGNORED)}
       >

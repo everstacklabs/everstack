@@ -58,30 +58,30 @@ function NewDatasetButton() {
                     </SheetHeader>
 
                     {createMutation.error && (
-                        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+                        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600">
                             {(createMutation.error as Error).message}
                         </div>
                     )}
 
                     <form onSubmit={handleCreate} className="space-y-4 p-4">
                         <div className="space-y-2">
-                            <Label className="text-white font-medium">Name</Label>
+                            <Label className="text-white light:text-brand-main-50 font-medium">Name</Label>
                             <Input
                                 placeholder="My Evaluation Dataset"
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
                                 required
-                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                             />
                         </div>
                         <div className="space-y-2">
-                            <Label className="text-white font-medium">Description</Label>
+                            <Label className="text-white light:text-brand-main-50 font-medium">Description</Label>
                             <Textarea
                                 placeholder="Describe what this dataset evaluates..."
                                 value={description}
                                 onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value)}
                                 rows={3}
-                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                             />
                         </div>
                         <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">

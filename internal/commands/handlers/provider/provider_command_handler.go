@@ -123,6 +123,20 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 		return nil, fmt.Errorf("failed to save configuration: %w", err)
 	}
 
+	if apiKey != "" {
+		configKey := &provider_api_keys.ProviderAPIKey{
+			ProviderConfigID: config.ID,
+			KeyName:          "Config API Key",
+			KeyEncrypted:     apiKey,
+			Weight:           1,
+			IsActive:         true,
+			Source:           "config",
+		}
+		if err := h.apiKeyRepo.UpsertConfigKey(ctx, configKey); err != nil {
+			return nil, fmt.Errorf("failed to sync configuration API key: %w", err)
+		}
+	}
+
 	// Emit event
 	event := providerEvents.ProviderConfiguredEvent{
 		ProviderName:   config.ProviderName,

@@ -49,7 +49,7 @@ export function EvalItemSheet({ item, open, onClose, onPrevious, onNext, canGoPr
                 <SheetHeader className="w-full">
                     <SheetTitle className="w-full">
                         <div className="flex items-center justify-between w-full">
-                            <div className="flex items-center gap-2 py-2.5 text-sm text-white font-semibold">
+                            <div className="flex items-center gap-2 py-2.5 text-sm text-white font-semibold light:text-brand-main-50">
                                 <NavigationButtons
                                     canGoPrevious={canGoPrevious}
                                     canGoNext={canGoNext}
@@ -59,7 +59,7 @@ export function EvalItemSheet({ item, open, onClose, onPrevious, onNext, canGoPr
                                     nextLabel="Next Item"
                                     iconClassName="size-3"
                                 />
-                                <span className="text-white/70 text-xs font-mono">
+                                <span className="text-white/70 text-xs font-mono light:text-black/70">
                                     {item.id?.substring(0, 12)}...
                                 </span>
                             </div>
@@ -72,39 +72,39 @@ export function EvalItemSheet({ item, open, onClose, onPrevious, onNext, canGoPr
                 <SheetBody>
                     <div className="space-y-4 mt-4">
                         {/* Overview */}
-                        <div className="space-y-2 border-b border-dotted border-white/10 pb-4">
-                            <h3 className="text-sm font-semibold text-white/80">Overview</h3>
+                        <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
+                            <h3 className="text-sm font-semibold text-white/80 light:text-black/80">Overview</h3>
                             <div className="grid grid-cols-3 gap-3 text-sm">
                                 <div className="space-y-1">
-                                    <div className="text-white/50 text-xs">Status</div>
+                                    <div className="text-white/50 text-xs light:text-black/50">Status</div>
                                     <Badge variant="secondary" className={status.className}>
                                         {status.label}
                                     </Badge>
                                 </div>
                                 <div className="space-y-1">
-                                    <div className="text-white/50 text-xs">Latency</div>
-                                    <div className="text-white/90 font-mono text-xs">
+                                    <div className="text-white/50 text-xs light:text-black/50">Latency</div>
+                                    <div className="text-white/90 font-mono text-xs light:text-black/90">
                                         {item.latencyMs ? `${item.latencyMs}ms` : '-'}
                                     </div>
                                 </div>
                                 <div className="space-y-1">
-                                    <div className="text-white/50 text-xs">Cost</div>
-                                    <div className="text-white/90 font-mono text-xs">
+                                    <div className="text-white/50 text-xs light:text-black/50">Cost</div>
+                                    <div className="text-white/90 font-mono text-xs light:text-black/90">
                                         {item.cost ? `$${Number(item.cost).toFixed(4)}` : '-'}
                                     </div>
                                 </div>
                                 {item.traceId && (
                                     <div className="space-y-1">
-                                        <div className="text-white/50 text-xs">Trace ID</div>
-                                        <div className="text-white/90 font-mono text-xs break-all">
+                                        <div className="text-white/50 text-xs light:text-black/50">Trace ID</div>
+                                        <div className="text-white/90 font-mono text-xs break-all light:text-black/90">
                                             {item.traceId}
                                         </div>
                                     </div>
                                 )}
                                 {item.datasetItemId && (
                                     <div className="space-y-1">
-                                        <div className="text-white/50 text-xs">Dataset Item</div>
-                                        <div className="text-white/90 font-mono text-xs break-all">
+                                        <div className="text-white/50 text-xs light:text-black/50">Dataset Item</div>
+                                        <div className="text-white/90 font-mono text-xs break-all light:text-black/90">
                                             {item.datasetItemId}
                                         </div>
                                     </div>
@@ -114,7 +114,7 @@ export function EvalItemSheet({ item, open, onClose, onPrevious, onNext, canGoPr
 
                         {/* Error */}
                         {item.error && (
-                            <div className="space-y-2 border-b border-dotted border-white/10 pb-4">
+                            <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
                                 <h3 className="text-sm font-semibold text-red-400">Error</h3>
                                 <pre className="text-xs text-red-300 bg-red-500/10 p-3 rounded border border-red-500/20 whitespace-pre-wrap max-h-[150px] overflow-y-auto scrollbar-macos">
                                     {item.error}
@@ -124,8 +124,8 @@ export function EvalItemSheet({ item, open, onClose, onPrevious, onNext, canGoPr
 
                         {/* Scores */}
                         {hasScores && (
-                            <div className="space-y-2 border-b border-dotted border-white/10 pb-4">
-                                <h3 className="text-sm font-semibold text-white/80">Scores</h3>
+                            <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
+                                <h3 className="text-sm font-semibold text-white/80 light:text-black/80">Scores</h3>
                                 <div className="grid grid-cols-3 gap-3">
                                     {Object.entries(item.scores)
                                         .filter(([name]) => !name.endsWith('_reason') && !name.endsWith('_error'))
@@ -133,16 +133,16 @@ export function EvalItemSheet({ item, open, onClose, onPrevious, onNext, canGoPr
                                             const reason = item.scores[name + '_reason'] as string | undefined
                                             const error = item.scores[name + '_error'] as string | undefined
                                             return (
-                                                <div key={name} className="bg-white/5 rounded-md p-3 border border-white/10">
-                                                    <div className="text-white/50 text-xs uppercase tracking-wide">{name}</div>
+                                                <div key={name} className="bg-white/5 rounded-md p-3 border border-white/10 light:bg-black/5 light:border-black/10">
+                                                    <div className="text-white/50 text-xs uppercase tracking-wide light:text-black/50">{name}</div>
                                                     <div className={cn(
                                                         'text-lg font-bold mt-1',
-                                                        value === true ? 'text-emerald-400' : value === false ? 'text-red-400' : 'text-white'
+                                                        value === true ? 'text-emerald-400' : value === false ? 'text-red-400' : 'text-white light:text-brand-main-50'
                                                     )}>
                                                         {value === true ? 'Pass' : value === false ? 'Fail' : typeof value === 'number' ? value.toFixed(2) : String(value)}
                                                     </div>
                                                     {reason && (
-                                                        <p className="text-[11px] text-white/40 mt-1.5 leading-relaxed">{reason}</p>
+                                                        <p className="text-[11px] text-white/40 mt-1.5 leading-relaxed light:text-black/40">{reason}</p>
                                                     )}
                                                     {error && (
                                                         <p className="text-[11px] text-red-400/70 mt-1.5 leading-relaxed">{error}</p>
@@ -156,25 +156,25 @@ export function EvalItemSheet({ item, open, onClose, onPrevious, onNext, canGoPr
 
                         {/* Token Usage */}
                         {hasTokenUsage && (
-                            <div className="space-y-2 border-b border-dotted border-white/10 pb-4">
-                                <h3 className="text-sm font-semibold text-white/80">Token Usage</h3>
+                            <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
+                                <h3 className="text-sm font-semibold text-white/80 light:text-black/80">Token Usage</h3>
                                 <div className="grid grid-cols-3 gap-3 text-sm">
                                     {item.tokenUsage.prompt_tokens != null && (
                                         <div className="space-y-1">
-                                            <div className="text-white/50 text-xs">Input</div>
-                                            <div className="text-white/90 font-mono">{Number(item.tokenUsage.prompt_tokens).toLocaleString()}</div>
+                                            <div className="text-white/50 text-xs light:text-black/50">Input</div>
+                                            <div className="text-white/90 font-mono light:text-black/90">{Number(item.tokenUsage.prompt_tokens).toLocaleString()}</div>
                                         </div>
                                     )}
                                     {item.tokenUsage.completion_tokens != null && (
                                         <div className="space-y-1">
-                                            <div className="text-white/50 text-xs">Output</div>
-                                            <div className="text-white/90 font-mono">{Number(item.tokenUsage.completion_tokens).toLocaleString()}</div>
+                                            <div className="text-white/50 text-xs light:text-black/50">Output</div>
+                                            <div className="text-white/90 font-mono light:text-black/90">{Number(item.tokenUsage.completion_tokens).toLocaleString()}</div>
                                         </div>
                                     )}
                                     {item.tokenUsage.total_tokens != null && (
                                         <div className="space-y-1">
-                                            <div className="text-white/50 text-xs">Total</div>
-                                            <div className="text-white/90 font-mono">{Number(item.tokenUsage.total_tokens).toLocaleString()}</div>
+                                            <div className="text-white/50 text-xs light:text-black/50">Total</div>
+                                            <div className="text-white/90 font-mono light:text-black/90">{Number(item.tokenUsage.total_tokens).toLocaleString()}</div>
                                         </div>
                                     )}
                                 </div>
@@ -182,34 +182,34 @@ export function EvalItemSheet({ item, open, onClose, onPrevious, onNext, canGoPr
                         )}
 
                         {/* Input */}
-                        <div className="space-y-2 border-b border-dotted border-white/10 pb-4">
-                            <h3 className="text-sm font-semibold text-white/80">Input</h3>
+                        <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
+                            <h3 className="text-sm font-semibold text-white/80 light:text-black/80">Input</h3>
                             {hasInput ? (
-                                <div className="bg-white/5 p-3 rounded border border-white/10 overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-macos">
+                                <div className="bg-white/5 p-3 rounded border border-white/10 overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-macos light:bg-black/5 light:border-black/10">
                                     <JsonViewer data={item.input} collapsed={false} showControls={true} />
                                 </div>
                             ) : (
-                                <div className="text-xs text-white/40 italic">No input data</div>
+                                <div className="text-xs text-white/40 italic light:text-black/40">No input data</div>
                             )}
                         </div>
 
                         {/* Output */}
-                        <div className="space-y-2 border-b border-dotted border-white/10 pb-4">
-                            <h3 className="text-sm font-semibold text-white/80">Output</h3>
+                        <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
+                            <h3 className="text-sm font-semibold text-white/80 light:text-black/80">Output</h3>
                             {hasOutput ? (
-                                <div className="bg-white/5 p-3 rounded border border-white/10 overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-macos">
+                                <div className="bg-white/5 p-3 rounded border border-white/10 overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-macos light:bg-black/5 light:border-black/10">
                                     <JsonViewer data={item.output} collapsed={false} showControls={true} />
                                 </div>
                             ) : (
-                                <div className="text-xs text-white/40 italic">No output data</div>
+                                <div className="text-xs text-white/40 italic light:text-black/40">No output data</div>
                             )}
                         </div>
 
                         {/* Expected Output */}
                         {hasExpectedOutput && (
                             <div className="space-y-2 pb-4">
-                                <h3 className="text-sm font-semibold text-white/80">Expected Output</h3>
-                                <div className="bg-white/5 p-3 rounded border border-white/10 overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-macos">
+                                <h3 className="text-sm font-semibold text-white/80 light:text-black/80">Expected Output</h3>
+                                <div className="bg-white/5 p-3 rounded border border-white/10 overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-macos light:bg-black/5 light:border-black/10">
                                     <JsonViewer data={item.expectedOutput} collapsed={false} showControls={true} />
                                 </div>
                             </div>

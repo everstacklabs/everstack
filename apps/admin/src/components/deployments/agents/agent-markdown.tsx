@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Marked } from 'marked'
 import morphdom from 'morphdom'
-import type { BundledLanguage } from 'shiki'
+import { highlightCode } from '@/lib/shiki'
 
 // ── Marked instance ─────────────────────────────────────────────────────────
 
@@ -160,48 +160,14 @@ function decorateDOM(container: HTMLElement, isStreaming: boolean) {
     })
 }
 
-// ── Shiki singleton ──────────────────────────────────────────────────────────
-
-type Highlighter = Awaited<ReturnType<typeof import('shiki')['createHighlighter']>>
-let highlighterPromise: Promise<Highlighter> | null = null
-const loadedLangs = new Set<string>()
-
-function getHighlighter(): Promise<Highlighter> {
-    if (!highlighterPromise) {
-        highlighterPromise = import('shiki').then((mod) =>
-            mod.createHighlighter({ themes: ['catppuccin-mocha'], langs: [] }),
-        )
-    }
-    return highlighterPromise
-}
+// ── Shiki highlighting (shared singleton in @/lib/shiki) ──────────────────────
 
 async function highlightCodeBlock(codeEl: HTMLElement, language: string) {
-    try {
-        const highlighter = await getHighlighter()
-        const lang = language.toLowerCase() as BundledLanguage
-        if (!loadedLangs.has(lang)) {
-            try { await highlighter.loadLanguage(lang); loadedLangs.add(lang) }
-            catch {
-                if (!loadedLangs.has('plaintext')) {
-                    try { await highlighter.loadLanguage('plaintext' as BundledLanguage) } catch { /* noop */ }
-                    loadedLangs.add('plaintext')
-                }
-            }
-        }
-        const code = codeEl.textContent ?? ''
-        const html = highlighter.codeToHtml(code, {
-            lang: loadedLangs.has(lang) ? lang : 'plaintext',
-            theme: 'catppuccin-mocha',
-        })
-        // Extract inner content from Shiki's wrapping <pre><code>
-        const temp = document.createElement('div')
-        temp.innerHTML = html
-        const shikiCode = temp.querySelector('code')
-        if (shikiCode) {
-            codeEl.innerHTML = shikiCode.innerHTML
-            codeEl.className = shikiCode.className
-        }
-    } catch { /* Highlighting failed silently */ }
+    const res = await highlightCode(codeEl.textContent ?? '', language)
+    if (res) {
+        codeEl.innerHTML = res.innerHtml
+        codeEl.className = res.codeClass
+    }
 }
 
 // ── AgentMarkdown ────────────────────────────────────────────────────────────

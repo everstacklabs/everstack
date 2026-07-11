@@ -117,11 +117,11 @@ export function GenerationPlayback({ span }: GenerationPlaybackProps) {
     return (
         <Card className="border-brand-main-500 bg-brand-main-900/40">
             <CardHeader className="!pb-1.5 flex flex-row items-center justify-between">
-                <CardTitle className="text-white text-sm flex items-center gap-1.5">
+                <CardTitle className="text-brand-main-50 text-sm flex items-center gap-1.5 light:text-brand-main-50">
                     <Zap className={cn('h-3.5 w-3.5', statusTint.info.text)} />
                     Stream playback
                 </CardTitle>
-                <div className="flex items-center gap-2 text-[10px] text-white/40 font-mono">
+                <div className="flex items-center gap-2 text-[10px] text-brand-main-50 light:text-black">
                     <span>TTFT {formatDuration(BigInt(Math.round(ttftNs)))}</span>
                     <span>·</span>
                     <span>{(perTokenNs / 1_000_000).toFixed(1)}ms/token</span>
@@ -139,7 +139,7 @@ export function GenerationPlayback({ span }: GenerationPlaybackProps) {
                         }}
                     >
                         {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                        <span className="ml-1 text-[11px]">{playing ? 'Pause' : 'Play'}</span>
+                        <span className="ml-1 text-[11px]">{playing ?'Pause' : 'Play'}</span>
                     </Button>
                     <Button
                         size="sm"
@@ -163,12 +163,12 @@ export function GenerationPlayback({ span }: GenerationPlaybackProps) {
                         }}
                         className="flex-1 accent-brand-secondary-500"
                     />
-                    <span className="font-mono text-[10px] text-white/50 tabular-nums w-20 text-right">
+                    <span className="text-[10px] text-brand-main-50 tabular-nums w-20 text-right light:text-black">
                         {(progressMs / 1000).toFixed(2)}s / {(totalDurationMs / 1000).toFixed(2)}s
                     </span>
                 </div>
 
-                <div className="font-mono text-[12px] leading-relaxed rounded border border-brand-main-700/60 bg-brand-main-950/60 p-3 min-h-[160px] max-h-[320px] overflow-auto">
+                <div className="text-[12px] leading-relaxed rounded border border-brand-main-700/60 bg-brand-main-950/60 p-3 min-h-[160px] max-h-[320px] overflow-auto">
                     {inTtft ? (
                         <span className={cn('inline-flex items-center gap-1.5 animate-pulse text-xs', statusTint.info.text)}>
                             <span className={cn('inline-block w-1.5 h-1.5 rounded-full', statusTint.info.dot)} />

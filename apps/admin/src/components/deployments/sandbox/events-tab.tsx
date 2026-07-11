@@ -98,10 +98,10 @@ const CATEGORY_STYLES: Record<EventCategory, { dot: string; border: string; icon
 }
 
 const CATEGORY_TEXT: Record<EventCategory, string> = {
-    success: 'text-emerald-300',
+    success: 'text-emerald-300 light:text-emerald-600',
     info: 'text-brand-secondary-300',
-    warning: 'text-amber-300',
-    error: 'text-red-300',
+    warning: 'text-amber-300 light:text-amber-700',
+    error: 'text-red-300 light:text-red-600',
 }
 
 function getCategory(type: string): EventCategory {
@@ -325,8 +325,8 @@ function SingleEventRow({ event }: { event: SandboxEvent }) {
         <div className="flex gap-4 group">
             {/* Left: timestamp */}
             <div className="w-20 shrink-0 text-right">
-                <p className="text-xs text-white/40 font-mono">{formatTimestamp(event.timestamp)}</p>
-                <p className="text-[10px] text-white/20 font-mono">{formatDate(event.timestamp)}</p>
+                <p className="text-xs text-white/40 light:text-black/40 font-mono">{formatTimestamp(event.timestamp)}</p>
+                <p className="text-[10px] text-white/20 light:text-black/20 font-mono">{formatDate(event.timestamp)}</p>
             </div>
 
             {/* Timeline line + dot */}
@@ -341,18 +341,18 @@ function SingleEventRow({ event }: { event: SandboxEvent }) {
                     <Iconify.Icon icon={style.icon} className={`size-4 ${textColor}`} />
                     <span className={`text-sm font-medium ${textColor}`}>{getEventLabel(event.type)}</span>
                     {event.durationMs != null && event.durationMs > 0 && (
-                        <span className="text-[10px] bg-brand-main-700 text-white/50 rounded px-1.5 py-0.5">
+                        <span className="text-[10px] bg-brand-main-700 text-white/50 light:text-black/50 rounded px-1.5 py-0.5">
                             {event.durationMs}ms
                         </span>
                     )}
                 </div>
                 {event.message && (
-                    <p className="text-sm text-white/60 mt-0.5">{event.message}</p>
+                    <p className="text-sm text-white/60 light:text-black/60 mt-0.5">{event.message}</p>
                 )}
                 {event.metadata && Object.keys(event.metadata).length > 0 && (
                     <button
                         onClick={() => setExpanded(!expanded)}
-                        className="text-[11px] text-white/30 hover:text-white/50 mt-1 flex items-center gap-1"
+                        className="text-[11px] text-white/30 light:text-black/30 hover:text-white/50 light:hover:text-black/50 mt-1 flex items-center gap-1"
                     >
                         <Iconify.Icon
                             icon="heroicons:chevron-right"
@@ -362,7 +362,7 @@ function SingleEventRow({ event }: { event: SandboxEvent }) {
                     </button>
                 )}
                 {expanded && event.metadata && (
-                    <pre className="mt-1 text-[11px] text-white/40 bg-brand-main-900 border border-brand-main-700 rounded p-2 overflow-x-auto max-w-lg">
+                    <pre className="mt-1 text-[11px] text-white/40 light:text-black/40 bg-brand-main-900 border border-brand-main-700 rounded p-2 overflow-x-auto max-w-lg">
                         {JSON.stringify(event.metadata, null, 2)}
                     </pre>
                 )}
@@ -377,21 +377,21 @@ function InlineEventRow({ event }: { event: SandboxEvent }) {
     return (
         <div className="py-1 pl-1">
             <div className="flex items-center gap-2">
-                <span className="text-[11px] text-white/30 font-mono shrink-0 w-16 text-right">
+                <span className="text-[11px] text-white/30 light:text-black/30 font-mono shrink-0 w-16 text-right">
                     {formatTimestamp(event.timestamp)}
                 </span>
-                <span className="text-xs text-white/50 flex-1 min-w-0 truncate">
+                <span className="text-xs text-white/50 light:text-black/50 flex-1 min-w-0 truncate">
                     {event.message || getEventLabel(event.type)}
                 </span>
                 {event.durationMs != null && event.durationMs > 0 && (
-                    <span className="text-[10px] bg-brand-main-700 text-white/40 rounded px-1 py-0.5 shrink-0">
+                    <span className="text-[10px] bg-brand-main-700 text-white/40 light:text-black/40 rounded px-1 py-0.5 shrink-0">
                         {event.durationMs}ms
                     </span>
                 )}
                 {event.metadata && Object.keys(event.metadata).length > 0 && (
                     <button
                         onClick={() => setExpanded(!expanded)}
-                        className="text-[10px] text-white/20 hover:text-white/40 shrink-0"
+                        className="text-[10px] text-white/20 light:text-black/20 hover:text-white/40 light:hover:text-black/40 shrink-0"
                     >
                         <Iconify.Icon
                             icon="heroicons:chevron-right"
@@ -401,7 +401,7 @@ function InlineEventRow({ event }: { event: SandboxEvent }) {
                 )}
             </div>
             {expanded && event.metadata && (
-                <pre className="mt-1 ml-[4.5rem] text-[10px] text-white/30 bg-brand-main-900 border border-brand-main-700 rounded p-1.5 overflow-x-auto max-w-sm">
+                <pre className="mt-1 ml-[4.5rem] text-[10px] text-white/30 light:text-black/30 bg-brand-main-900 border border-brand-main-700 rounded p-1.5 overflow-x-auto max-w-sm">
                     {JSON.stringify(event.metadata, null, 2)}
                 </pre>
             )}
@@ -418,9 +418,9 @@ function GroupedEventRow({ group }: { group: EventGroup }) {
         <div className="flex gap-4 group">
             {/* Left: time range */}
             <div className="w-20 shrink-0 text-right">
-                <p className="text-xs text-white/40 font-mono">{formatTimestamp(group.firstTimestamp)}</p>
+                <p className="text-xs text-white/40 light:text-black/40 font-mono">{formatTimestamp(group.firstTimestamp)}</p>
                 {group.firstTimestamp !== group.lastTimestamp && (
-                    <p className="text-[10px] text-white/20 font-mono">→ {formatTimestamp(group.lastTimestamp)}</p>
+                    <p className="text-[10px] text-white/20 light:text-black/20 font-mono">→ {formatTimestamp(group.lastTimestamp)}</p>
                 )}
             </div>
 
@@ -439,16 +439,16 @@ function GroupedEventRow({ group }: { group: EventGroup }) {
                             <span className={`text-sm font-medium ${textColor}`}>
                                 {group.events.length}x {getEventLabel(group.type)}
                             </span>
-                            <span className="text-[10px] bg-brand-main-700 text-white/40 rounded-full px-1.5 py-0.5">
+                            <span className="text-[10px] bg-brand-main-700 text-white/40 light:text-black/40 rounded-full px-1.5 py-0.5">
                                 {group.events.length}
                             </span>
                             <Iconify.Icon
                                 icon="heroicons:chevron-down"
-                                className="size-3 text-white/30 transition-transform [[data-state=open]>&]:rotate-180"
+                                className="size-3 text-white/30 light:text-black/30 transition-transform [[data-state=open]>&]:rotate-180"
                             />
                         </div>
                         {firstEvent.message && (
-                            <p className="text-xs text-white/40 mt-0.5 truncate">{firstEvent.message}</p>
+                            <p className="text-xs text-white/40 light:text-black/40 mt-0.5 truncate">{firstEvent.message}</p>
                         )}
                     </CollapsibleTrigger>
                     <CollapsibleContent>
@@ -562,7 +562,7 @@ export function EventsTab() {
                 <div className="flex-1" />
 
                 {allEvents.length > 0 && (
-                    <span className="text-[10px] text-white/30 font-mono">
+                    <span className="text-[10px] text-white/30 light:text-black/30 font-mono">
                         {filteredEvents.length}/{allEvents.length} events, {eventGroups.length} groups
                     </span>
                 )}
@@ -570,7 +570,7 @@ export function EventsTab() {
                 {isStreaming ? (
                     <button
                         onClick={stop}
-                        className="flex items-center gap-1 text-xs bg-red-500/20 text-red-400 border border-red-500/30 rounded px-2 py-1 hover:bg-red-500/30"
+                        className="flex items-center gap-1 text-xs bg-red-500/20 text-red-400 light:text-red-600 border border-red-500/30 rounded px-2 py-1 hover:bg-red-500/30"
                     >
                         <Iconify.Icon icon="heroicons:stop-solid" className="size-3" />
                         Stop
@@ -588,7 +588,7 @@ export function EventsTab() {
 
                 <button
                     onClick={clear}
-                    className="text-xs text-white/50 hover:text-white/70"
+                    className="text-xs text-white/50 light:text-black/50 hover:text-white/70 light:hover:text-black/70"
                 >
                     Clear
                 </button>
@@ -597,7 +597,7 @@ export function EventsTab() {
             {/* Timeline */}
             <div className="flex-1 overflow-y-auto bg-brand-main-900 p-4">
                 {isLoading ? (
-                    <div className="flex items-center justify-center h-full text-white/30">
+                    <div className="flex items-center justify-center h-full text-white/30 light:text-black/30">
                         <Iconify.Icon icon="heroicons:arrow-path" className="size-5 animate-spin mr-2" />
                         Loading events...
                     </div>
@@ -609,8 +609,8 @@ export function EventsTab() {
                                 <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No sandbox selected</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sandbox selected</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Select a sandbox to view events.
                         </p>
                     </div>
@@ -622,8 +622,8 @@ export function EventsTab() {
                                 <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No events recorded yet</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No events recorded yet</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Events will appear as the sandbox runs.
                         </p>
                     </div>
@@ -635,7 +635,7 @@ export function EventsTab() {
                                 <Iconify.Icon icon="heroicons:funnel" className="size-7 text-brand-secondary-400/70" />
                             </div>
                         </div>
-                        <h3 className="text-sm font-medium text-white mb-1">No events match filters</h3>
+                        <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No events match filters</h3>
                         <button
                             onClick={resetFilters}
                             className="text-sm text-brand-secondary-400 hover:text-brand-secondary-300 mt-2"

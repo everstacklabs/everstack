@@ -200,7 +200,7 @@ export function AgentMemoryTab({ agentId, memoryEnabled }: AgentMemoryTabProps) 
                             variant="outline"
                             size="sm"
                             onClick={() => setShowCreateDialog(true)}
-                            className="gap-1 h-8 text-xs border-brand-main-600 text-zinc-400 hover:text-white"
+                            className="gap-1 h-8 text-xs border-brand-main-600 text-zinc-400 hover:text-white light:hover:text-brand-main-50"
                         >
                             <Plus className="w-3 h-3" />
                             Add
@@ -274,8 +274,8 @@ function EmptyState({ memoryEnabled }: { memoryEnabled?: boolean }) {
                     <Brain className="size-8 text-brand-secondary-400" />
                 </div>
             </div>
-            <h3 className="text-base font-medium text-white mb-2">No memories yet</h3>
-            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+            <h3 className="text-base font-medium text-white mb-2 light:text-brand-main-50">No memories yet</h3>
+            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed light:text-black/50">
                 Memories are automatically extracted from agent conversations.
                 {memoryEnabled === false && (
                     <> Auto-extract is currently disabled — enable it in the agent's Memory config.</>

@@ -87,7 +87,7 @@ function StepIcon({ step, isCurrent }: { step: { complete: boolean; icon: string
                 transition={{ type: 'spring', stiffness: 400, damping: 15 }}
                 className="flex size-5 items-center justify-center rounded bg-emerald-500/20 shrink-0"
             >
-                <Iconify.Icon icon="lucide:check" className="size-3 text-emerald-400" />
+                <Iconify.Icon icon="lucide:check" className="size-3 text-emerald-400 light:text-emerald-600" />
             </motion.div>
         )
     }
@@ -99,8 +99,8 @@ function StepIcon({ step, isCurrent }: { step: { complete: boolean; icon: string
         )
     }
     return (
-        <div className="flex size-5 items-center justify-center rounded bg-white/5 shrink-0">
-            <Iconify.Icon icon={step.icon} className="size-3 text-white/20" />
+        <div className="flex size-5 items-center justify-center rounded bg-white/5 light:bg-black/5 shrink-0">
+            <Iconify.Icon icon={step.icon} className="size-3 text-white/20 light:text-black/20" />
         </div>
     )
 }
@@ -152,7 +152,7 @@ function OnboardingSnippetSheet({
                     <div className="rounded-md border border-brand-main-700/30 bg-brand-main-800/20 p-3 space-y-4">
                         {/* Endpoints */}
                         <div className="space-y-2">
-                            <div className="text-[11px] text-white/45 uppercase tracking-wider">Endpoints</div>
+                            <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Endpoints</div>
                             <div className="space-y-1.5">
                                 <CopyableEndpointRow
                                     label={hasOpenAI ? 'Responses' : 'Chat'}
@@ -181,7 +181,7 @@ function OnboardingSnippetSheet({
 
                         {/* Code Examples */}
                         <div className="space-y-2">
-                            <div className="text-[11px] text-white/45 uppercase tracking-wider">Code Examples</div>
+                            <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Code Examples</div>
                             <Tabs defaultValue="curl" className="space-y-2">
                                 <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
                                     <TabsTrigger className={TAB_TRIGGER_CLASS} value="curl">cURL</TabsTrigger>
@@ -202,7 +202,7 @@ function OnboardingSnippetSheet({
 
                         {/* Hint */}
                         <div className="rounded bg-brand-main-900/40 border border-brand-main-700/20 px-3 py-2.5">
-                            <p className="text-xs text-white/40 leading-relaxed">
+                            <p className="text-xs text-white/40 light:text-black/40 leading-relaxed">
                                 Replace <code className="text-brand-secondary-400/70 font-mono">&lt;YOUR_KEY&gt;</code> with
                                 an API key from{' '}
                                 <Link to="/vault/api-keys" className="text-brand-secondary-400 hover:underline" onClick={() => onOpenChange(false)}>
@@ -237,10 +237,10 @@ function CopyableEndpointRow({
                 type="button"
                 onClick={onCopy}
                 title={`Copy ${label} URL`}
-                className="inline-flex items-center justify-center rounded border border-brand-main-600/40 bg-brand-main-900/60 p-1 text-brand-main-300 hover:text-white hover:border-brand-main-500 transition-colors shrink-0"
+                className="inline-flex items-center justify-center rounded border border-brand-main-600/40 bg-brand-main-900/60 p-1 text-brand-main-300 hover:text-white light:hover:text-brand-main-50 hover:border-brand-main-500 transition-colors shrink-0"
             >
                 {copied
-                    ? <Iconify.Icon icon="lucide:check" className="size-3 text-green-400" />
+                    ? <Iconify.Icon icon="lucide:check" className="size-3 text-green-400 light:text-green-600" />
                     : <Iconify.Icon icon="lucide:copy" className="size-3" />
                 }
             </button>

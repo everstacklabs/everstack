@@ -33,8 +33,8 @@ export function SSHKeysSection() {
                             <Iconify.Icon icon="heroicons:key" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white mb-2">No SSH keys configured</h3>
-                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No SSH keys configured</h3>
+                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                         Manage SSH keys for sandbox access. Keys are scoped to your user within this organization.
                     </p>
                 </div>
@@ -48,10 +48,10 @@ export function SSHKeysSection() {
                             <div className="flex-1 min-w-0">
                                 <div className="flex items-center gap-2">
                                     <Iconify.Icon icon="heroicons:key" className="size-4 text-brand-secondary-400 shrink-0" />
-                                    <span className="text-sm font-medium text-white truncate">{key.name}</span>
-                                    <span className="text-[10px] px-1.5 py-0.5 bg-brand-main-700 text-white/50 rounded">{key.keyType}</span>
+                                    <span className="text-sm font-medium text-white light:text-brand-main-50 truncate">{key.name}</span>
+                                    <span className="text-[10px] px-1.5 py-0.5 bg-brand-main-700 text-white/50 light:text-black/50 rounded">{key.keyType}</span>
                                 </div>
-                                <div className="mt-1 flex items-center gap-3 text-xs text-white/40">
+                                <div className="mt-1 flex items-center gap-3 text-xs text-white/40 light:text-black/40">
                                     <span className="font-mono truncate">{key.fingerprint}</span>
                                     {key.lastUsedAt && (
                                         <span>Last used: {new Date(key.lastUsedAt).toLocaleDateString()}</span>
@@ -67,13 +67,13 @@ export function SSHKeysSection() {
                                         <button
                                             onClick={() => handleDelete(key.id)}
                                             disabled={deleteMutation.isPending}
-                                            className="px-2 py-1 text-xs text-red-400 hover:text-red-300 transition-colors disabled:opacity-50"
+                                            className="px-2 py-1 text-xs text-red-400 light:text-red-600 hover:text-red-300 light:hover:text-red-600 transition-colors disabled:opacity-50"
                                         >
                                             Confirm
                                         </button>
                                         <button
                                             onClick={() => setConfirmDelete(null)}
-                                            className="px-2 py-1 text-xs text-white/40 hover:text-white/60 transition-colors"
+                                            className="px-2 py-1 text-xs text-white/40 light:text-black/40 hover:text-white/60 light:hover:text-black/60 transition-colors"
                                         >
                                             Cancel
                                         </button>
@@ -81,7 +81,7 @@ export function SSHKeysSection() {
                                 ) : (
                                     <button
                                         onClick={() => setConfirmDelete(key.id)}
-                                        className="p-1 rounded text-red-400/60 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                                        className="p-1 rounded text-red-400/60 light:text-red-600/60 hover:text-red-400 light:hover:text-red-600 hover:bg-red-500/10 transition-colors"
                                         title="Delete key"
                                     >
                                         <Iconify.Icon icon="heroicons:trash" className="size-4" />

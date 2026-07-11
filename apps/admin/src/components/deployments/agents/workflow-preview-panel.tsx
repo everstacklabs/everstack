@@ -10,6 +10,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { ExternalLink } from 'lucide-react'
+import { ui } from '@everstack/ui'
 
 import { NODE_REGISTRY, getDefaultConfig } from '../studio/node-registry'
 import type { StudioNodeType, StudioNodeData, NodeConfig } from '../studio/types'
@@ -44,6 +45,8 @@ const previewNodeTypes = { studioNode: ReadOnlyStudioNode }
 // ---------------------------------------------------------------------------
 
 export function WorkflowPreviewPanel({ data }: { data: WorkflowPreviewData }) {
+    const chartMode = ui.useChartMode()
+    const isLight = chartMode === 'light'
     const nodeTypeMap = useMemo(
         () => new Map(data.nodes.map((n) => [n.id, n.type])),
         [data.nodes],
@@ -91,11 +94,11 @@ export function WorkflowPreviewPanel({ data }: { data: WorkflowPreviewData }) {
                     target: e.target,
                     sourceHandle: sh,
                     targetHandle: th,
-                    style: { stroke: '#ffffff25', strokeWidth: 1.5 },
+                    style: { stroke: isLight ? '#00000025' : '#ffffff25', strokeWidth: 1.5 },
                     animated: true,
                 }
             }),
-        [data.edges, nodeTypeMap],
+        [data.edges, nodeTypeMap, isLight],
     )
 
     const needsConfig = data.nodes.some((n) => n.status === 'needs_config')
@@ -104,21 +107,21 @@ export function WorkflowPreviewPanel({ data }: { data: WorkflowPreviewData }) {
         <div className="flex flex-col h-full">
             {/* Workflow info */}
             <div className="px-3 py-2 border-b border-brand-main-700/30 space-y-1.5 shrink-0">
-                <h4 className="text-xs font-medium text-white/80">{data.name}</h4>
+                <h4 className="text-xs font-medium text-white/80 light:text-black/80">{data.name}</h4>
                 {data.description && (
-                    <p className="text-[10px] text-white/35 leading-tight">{data.description}</p>
+                    <p className="text-[10px] text-white/35 light:text-black/35 leading-tight">{data.description}</p>
                 )}
                 <div className="flex items-center gap-2">
                     <span
                         className={`px-1.5 py-0.5 rounded-full text-[9px] font-medium ${
                             needsConfig
-                                ? 'bg-amber-500/15 text-amber-400'
-                                : 'bg-green-500/15 text-green-400'
+                                ? 'bg-amber-500/15 text-amber-400 light:text-amber-700'
+                                : 'bg-green-500/15 text-green-400 light:text-green-600'
                         }`}
                     >
                         {needsConfig ? 'Needs Config' : 'Ready'}
                     </span>
-                    <span className="text-[10px] text-white/25">
+                    <span className="text-[10px] text-white/25 light:text-black/25">
                         {data.nodes.length} node{data.nodes.length !== 1 ? 's' : ''}
                     </span>
                 </div>
@@ -143,7 +146,7 @@ export function WorkflowPreviewPanel({ data }: { data: WorkflowPreviewData }) {
                         fitViewOptions={{ padding: 0.3 }}
                         proOptions={{ hideAttribution: true }}
                     >
-                        <Background variant={BackgroundVariant.Dots} gap={20} size={0.5} color="#ffffff08" />
+                        <Background variant={BackgroundVariant.Dots} gap={20} size={0.5} color={isLight ? '#00000008' : '#ffffff08'} />
                     </ReactFlow>
                 </ReactFlowProvider>
             </div>

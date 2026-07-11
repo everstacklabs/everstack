@@ -129,7 +129,7 @@ export function OverviewTab() {
 
   if (overviewLoading || instancesLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center text-white/70">
+      <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
         <Loader loaderText="Loading sandbox overview..." />
       </div>
     )
@@ -137,7 +137,7 @@ export function OverviewTab() {
 
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center text-red-400">
+      <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
         Error loading overview: {error.message}
       </div>
     )
@@ -150,10 +150,10 @@ export function OverviewTab() {
           icon="heroicons:cube-transparent"
           className="size-8 text-brand-secondary-400 mb-4"
         />
-        <h3 className="text-base font-medium text-white mb-2">
+        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
           Sandbox not available
         </h3>
-        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
           Sandbox runtime is not available. Contact your administrator.
         </p>
       </div>
@@ -221,8 +221,8 @@ export function OverviewTab() {
       <div className="rounded-md border border-brand-main-600 bg-brand-main-800/50 p-4 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-medium text-white/85">Capacity</h3>
-            <p className="text-xs text-white/45">
+            <h3 className="text-sm font-medium text-white/85 light:text-black/85">Capacity</h3>
+            <p className="text-xs text-white/45 light:text-black/45">
               {overview.totalInstances} total sandboxes, {running.length}{' '}
               currently running
             </p>
@@ -245,7 +245,7 @@ export function OverviewTab() {
             style={{ width: `${Math.min(100, capacityUsed)}%` }}
           />
         </div>
-        <div className="flex items-center justify-between text-xs text-white/45">
+        <div className="flex items-center justify-between text-xs text-white/45 light:text-black/45">
           <span>{capacityUsed.toFixed(0)}% used</span>
           <span>
             {Math.max(0, overview.maxSandboxes - running.length)} slots
@@ -256,7 +256,7 @@ export function OverviewTab() {
 
       <div className="rounded-md border border-brand-main-600 bg-brand-main-800/50 p-4">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-medium text-white/85">Recent activity</h3>
+          <h3 className="text-sm font-medium text-white/85 light:text-black/85">Recent activity</h3>
           <button
             onClick={() =>
               navigate({
@@ -269,7 +269,7 @@ export function OverviewTab() {
           </button>
         </div>
         {recent.length === 0 ? (
-          <p className="text-sm text-white/40">
+          <p className="text-sm text-white/40 light:text-black/40">
             Sandboxes will appear here after an agent uses one.
           </p>
         ) : (
@@ -280,16 +280,16 @@ export function OverviewTab() {
                 className="flex items-center justify-between gap-4 py-2"
               >
                 <div className="min-w-0">
-                  <p className="truncate text-sm text-white/80">
+                  <p className="truncate text-sm text-white/80 light:text-black/80">
                     {inst.name?.trim() || inst.id}
                   </p>
-                  <p className="truncate text-xs text-white/40">{inst.image}</p>
+                  <p className="truncate text-xs text-white/40 light:text-black/40">{inst.image}</p>
                 </div>
                 <div className="shrink-0 text-right">
-                  <p className="text-xs text-white/60 capitalize">
+                  <p className="text-xs text-white/60 light:text-black/60 capitalize">
                     {sandboxStatusLabel(inst)}
                   </p>
-                  <p className="text-xs text-white/35">
+                  <p className="text-xs text-white/35 light:text-black/35">
                     {formatRelative(inst.lastUsedAt || inst.createdAt)}
                   </p>
                 </div>
@@ -323,14 +323,14 @@ function SummaryTile({
         : tone === 'bad'
           ? 'text-brand-secondary-200 font-bold'
           : tone === 'quiet'
-            ? 'text-white/55'
-            : 'text-white'
+            ? 'text-white/55 light:text-black/55'
+            : 'text-white light:text-brand-main-50'
   return (
     <div className="rounded-md border border-brand-main-600 bg-brand-main-800/50 p-3">
-      <p className="text-xs text-white/45 mb-1">{label}</p>
+      <p className="text-xs text-white/45 light:text-black/45 mb-1">{label}</p>
       <p className={`text-xl font-semibold truncate ${toneClass}`}>{value}</p>
       {subtitle && (
-        <p className="text-[11px] text-white/35 truncate">{subtitle}</p>
+        <p className="text-[11px] text-white/35 light:text-black/35 truncate">{subtitle}</p>
       )}
     </div>
   )

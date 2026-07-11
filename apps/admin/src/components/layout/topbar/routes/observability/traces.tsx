@@ -11,7 +11,7 @@ export const ObservabilityTracesActions: ActionGroup[] = [
                 label: 'Export Traces',
                 icon: Download,
                 variant: 'outline',
-                className: 'border-brand-main-600 text-white hover:bg-brand-main-800 hover:text-white',
+                className: 'border-brand-main-600 text-white light:text-brand-main-50 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50',
                 onClick: () => () => {
                     // TODO: Implement export functionality
                     console.log('Export traces clicked')

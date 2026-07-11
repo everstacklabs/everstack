@@ -124,7 +124,7 @@ function PromptsLibraryContent() {
             width: 90,
             minWidth: 70,
             render: (prompt) => (
-                <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-purple-500/20 text-purple-300">
+                <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-purple-500/20 text-purple-300 light:text-purple-600">
                     {prompt.versionCount > 0 ? `v${prompt.latestVersion}` : 'empty'}
                 </span>
             ),
@@ -137,7 +137,7 @@ function PromptsLibraryContent() {
             render: (prompt) => {
                 const entries = Object.entries(prompt.labels ?? {})
                 if (entries.length === 0) {
-                    return <span className="text-xs text-white/30">-</span>
+                    return <span className="text-xs text-white/30 light:text-black/30">-</span>
                 }
                 return (
                     <div className="flex items-center gap-1 overflow-hidden">
@@ -145,7 +145,7 @@ function PromptsLibraryContent() {
                             <Badge
                                 key={label}
                                 variant="outline"
-                                className="text-[10px] border-emerald-400/30 text-emerald-300 shrink-0"
+                                className="text-[10px] border-emerald-400/30 text-emerald-300 light:text-emerald-600 shrink-0"
                             >
                                 {label} → v{version}
                             </Badge>
@@ -166,14 +166,14 @@ function PromptsLibraryContent() {
                             <Badge
                                 key={tag}
                                 variant="outline"
-                                className="text-[10px] border-brand-main-500 text-white/60 shrink-0"
+                                className="text-[10px] border-brand-main-500 text-white/60 light:text-black/60 shrink-0"
                             >
                                 {tag}
                             </Badge>
                         ))}
                     </div>
                 ) : (
-                    <span className="text-xs text-white/30">-</span>
+                    <span className="text-xs text-white/30 light:text-black/30">-</span>
                 ),
         },
         {
@@ -198,7 +198,7 @@ function PromptsLibraryContent() {
                 <div className="flex items-center justify-center" data-row-actions>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors"
                         onClick={() => setDeleteConfirm({ id: prompt.id, name: prompt.name })}
                         title="Delete prompt"
                     >

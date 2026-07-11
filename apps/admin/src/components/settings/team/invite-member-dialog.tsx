@@ -1,8 +1,5 @@
 import { useState } from 'react'
-import {
-  useInviteTeamMember,
-  getRoleValue,
-} from '@/hooks/auth'
+import { useInviteTeamMember, getRoleValue } from '@/hooks/auth'
 import { ui } from '@everstack/ui'
 
 const {
@@ -27,7 +24,10 @@ interface InviteMemberDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-export function InviteMemberDialog({ open, onOpenChange }: InviteMemberDialogProps) {
+export function InviteMemberDialog({
+  open,
+  onOpenChange,
+}: InviteMemberDialogProps) {
   const inviteMutation = useInviteTeamMember()
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState('member')

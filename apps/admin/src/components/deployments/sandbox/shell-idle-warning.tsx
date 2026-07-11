@@ -105,9 +105,9 @@ export function ShellIdleWarning({ instance }: ShellIdleWarningProps) {
     const isPastDeadline = remainingMs <= 0
 
     const containerClass = isUrgent
-        ? 'bg-red-500/15 border-b border-red-500/40 text-red-200'
-        : 'bg-yellow-500/10 border-b border-yellow-500/30 text-yellow-200'
-    const iconClass = isUrgent ? 'text-red-400 animate-pulse' : 'text-yellow-400'
+        ? 'bg-red-500/15 border-b border-red-500/40 text-red-200 light:text-red-600'
+        : 'bg-yellow-500/10 border-b border-yellow-500/30 text-yellow-200 light:text-yellow-700'
+    const iconClass = isUrgent ? 'text-red-400 light:text-red-600 animate-pulse' : 'text-yellow-400 light:text-yellow-700'
 
     return (
         <div
@@ -127,7 +127,7 @@ export function ShellIdleWarning({ instance }: ShellIdleWarningProps) {
             <button
                 onClick={handleExtend}
                 disabled={extendMutation.isPending}
-                className="text-xs font-medium px-2 py-0.5 rounded border border-current/40 hover:bg-white/5 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="text-xs font-medium px-2 py-0.5 rounded border border-current/40 hover:bg-white/5 light:hover:bg-black/5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
                 {extendMutation.isPending ? 'Extending…' : 'Stay open (+30m)'}
             </button>

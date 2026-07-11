@@ -118,7 +118,7 @@ function DatasetsPageContent() {
             width: 80,
             minWidth: 60,
             render: (dataset: any) => (
-                <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-purple-500/20 text-purple-300">
+                <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-purple-500/20 text-purple-300 light:text-purple-600">
                     {dataset.itemCount ?? 0}
                 </span>
             ),
@@ -145,7 +145,7 @@ function DatasetsPageContent() {
                 <div className="flex items-center justify-center" data-row-actions>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors"
                         onClick={() => {
                             setDeleteConfirmId(dataset.id)
                             setDeleteConfirmName(dataset.name)

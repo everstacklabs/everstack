@@ -26,7 +26,7 @@ export function RecentSessions() {
   if (isLoading) {
     return (
       <div className="space-y-2">
-        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
+        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40 light:text-black/40">
           Recent sessions
         </h3>
         <div className="space-y-1">
@@ -44,17 +44,17 @@ export function RecentSessions() {
   if (!sessions.length) {
     return (
       <div className="space-y-2">
-        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
+        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40 light:text-black/40">
           Recent sessions
         </h3>
-        <p className="text-xs text-white/30">No recent conversations.</p>
+        <p className="text-xs text-white/30 light:text-black/30">No recent conversations.</p>
       </div>
     )
   }
 
   return (
     <div className="space-y-2">
-      <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
+      <h3 className="text-xs font-medium uppercase tracking-wider text-white/40 light:text-black/40">
         Recent sessions
       </h3>
       <div className="space-y-0.5">
@@ -76,12 +76,12 @@ export function RecentSessions() {
               }
               className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-brand-main-800/60 group"
             >
-              <MessageSquare className="size-3.5 shrink-0 text-white/20 group-hover:text-white/35" />
+              <MessageSquare className="size-3.5 shrink-0 text-white/20 light:text-black/20 group-hover:text-white/35 light:group-hover:text-black/35" />
               <div className="min-w-0 flex-1">
-                <p className="text-xs text-white/60 group-hover:text-white/80 truncate">
+                <p className="text-xs text-white/60 light:text-black/60 group-hover:text-white/80 light:group-hover:text-black/80 truncate">
                   {preview}
                 </p>
-                <p className="text-[10px] text-white/25 mt-0.5">
+                <p className="text-[10px] text-white/25 light:text-black/25 mt-0.5">
                   {agentName} &middot; {session.turnCount} turn
                   {session.turnCount !== 1 ? 's' : ''}
                 </p>

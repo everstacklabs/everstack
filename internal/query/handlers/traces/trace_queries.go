@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/google/uuid"
 )
 
 // GetTraceByIDQuery retrieves all spans for a specific trace
@@ -54,11 +54,12 @@ type ListTracesQuery struct {
 	Tags            []string `json:"tags,omitempty"`
 	FullTextQuery   string   `json:"full_text_query,omitempty"`
 	// Metadata predicates expressed as "key=value" strings.
-	Metadata []string `json:"metadata,omitempty"`
-	MinCost         *float64 `json:"min_cost,omitempty"`
-	MaxCost         *float64 `json:"max_cost,omitempty"`
-	MinDurationNs   *int64   `json:"min_duration_ns,omitempty"`
-	MaxDurationNs   *int64   `json:"max_duration_ns,omitempty"`
+	Metadata      []string            `json:"metadata,omitempty"`
+	Clauses       []TraceFilterClause `json:"clauses,omitempty"`
+	MinCost       *float64            `json:"min_cost,omitempty"`
+	MaxCost       *float64            `json:"max_cost,omitempty"`
+	MinDurationNs *int64              `json:"min_duration_ns,omitempty"`
+	MaxDurationNs *int64              `json:"max_duration_ns,omitempty"`
 
 	// CustomAttrColumns are user-defined columns sourced from a span attribute.
 	// The handler projects each as max(SpanAttributes[?]) so the value surfaces

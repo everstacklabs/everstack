@@ -30,12 +30,12 @@ export const DeploymentsSandboxesNewActions: ActionGroup[] = [
                 <Link
                     to="/deployments/sandboxes"
                     search={{ tab: 'instances' }}
-                    className="text-sm font-normal text-brand-main-300 hover:text-white/80 transition-colors"
+                    className="text-sm font-normal text-brand-main-300 hover:text-white/80 light:hover:text-black/80 transition-colors"
                 >
                     Sandboxes
                 </Link>
                 <span className="text-brand-main-400 text-sm">/</span>
-                <span className="text-sm text-white font-normal">New</span>
+                <span className="text-sm text-white light:text-brand-main-50 font-normal">New</span>
             </span>
         ),
         actions: [],
@@ -128,16 +128,16 @@ function SandboxDetailBreadcrumb() {
             <Link
                 to="/deployments/sandboxes"
                 search={{ tab: 'instances' }}
-                className="text-sm font-normal text-brand-main-300 hover:text-white/80 transition-colors"
+                className="text-sm font-normal text-brand-main-300 hover:text-white/80 light:hover:text-black/80 transition-colors"
             >
                 Sandboxes
             </Link>
             <span className="text-brand-main-400 text-sm">/</span>
-            <span className="text-sm text-white font-normal truncate max-w-[280px]">
+            <span className="text-sm text-white light:text-brand-main-50 font-normal truncate max-w-[280px]">
                 {inst?.name?.trim() || sandboxId}
             </span>
             {inst && (
-                <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-main-700/50 text-white/70 border border-brand-main-600">
+                <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-main-700/50 text-white/70 light:text-black/70 border border-brand-main-600">
                     {sandboxStatusLabel(inst)}
                 </span>
             )}
@@ -244,7 +244,7 @@ function SandboxLifecycleActions() {
                     variant="outline"
                     size="default"
                     disabled={pending}
-                    className="text-white/60 hover:text-red-300 hover:border-red-500/40"
+                    className="text-white/60 light:text-black/60 hover:text-red-300 light:hover:text-red-600 hover:border-red-500/40"
                     onClick={() => {
                         if (
                             !window.confirm(

@@ -13,7 +13,7 @@ function LoginPage() {
     if (authModeLoading) {
         return (
             <AuthLayout>
-                <div className="text-zinc-400">Loading...</div>
+                <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
             </AuthLayout>
         )
     }
@@ -41,8 +41,8 @@ function LoginPage() {
         return (
             <AuthLayout>
                 <div className="text-center space-y-4">
-                    <h2 className="text-lg font-semibold text-white">Sign in</h2>
-                    <p className="text-sm text-zinc-400 max-w-sm mx-auto">
+                    <h2 className="text-lg font-semibold text-white light:text-brand-main-50">Sign in</h2>
+                    <p className="text-sm text-zinc-400 light:text-zinc-600 max-w-sm mx-auto">
                         You're signed out of this instance. Sign in again with your Everstack account.
                     </p>
                     <button

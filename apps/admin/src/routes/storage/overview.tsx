@@ -63,10 +63,10 @@ const PROVIDER_LABELS: Record<number, string> = {
 }
 
 const PURPOSE_COLORS: Record<number, string> = {
-    [ObjectPurpose.DATASET]: 'bg-purple-500/20 text-purple-300',
-    [ObjectPurpose.ARTIFACT]: 'bg-blue-500/20 text-blue-300',
-    [ObjectPurpose.UPLOAD]: 'bg-gray-500/20 text-gray-300',
-    [ObjectPurpose.EVAL_RESULT]: 'bg-green-500/20 text-green-300',
+    [ObjectPurpose.DATASET]: 'bg-purple-500/20 text-purple-300 light:text-purple-600',
+    [ObjectPurpose.ARTIFACT]: 'bg-blue-500/20 text-blue-300 light:text-blue-600',
+    [ObjectPurpose.UPLOAD]: 'bg-gray-500/20 text-gray-300 light:text-gray-700',
+    [ObjectPurpose.EVAL_RESULT]: 'bg-green-500/20 text-green-300 light:text-green-600',
 }
 
 const PURPOSE_LABELS: Record<number, string> = {
@@ -185,7 +185,7 @@ function ConfigurationsTab() {
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center text-white/70 py-16">
+            <div className="flex items-center justify-center text-white/70 light:text-black/70 py-16">
                 <Loader loaderText="Loading storage configurations..." />
             </div>
         )
@@ -204,12 +204,12 @@ function ConfigurationsTab() {
                         <Iconify.Icon icon="heroicons:cloud-arrow-up" className="size-8 text-brand-secondary-400" />
                     </div>
                 </div>
-                <h3 className="text-base font-medium text-white mb-2">No storage configurations</h3>
-                <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No storage configurations</h3>
+                <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                     Configure object storage backends (S3, GCS, R2, MinIO) for datasets, uploads, and artifacts.
                 </p>
-                <p className="text-xs text-white/30 mt-3">
-                    Use the <strong className="text-white/50">Add Storage Config</strong> button in the topbar to get started.
+                <p className="text-xs text-white/30 light:text-black/30 mt-3">
+                    Use the <strong className="text-white/50 light:text-black/50">Add Storage Config</strong> button in the topbar to get started.
                 </p>
             </div>
         )
@@ -235,7 +235,7 @@ function ConfigurationsTab() {
             width: 180,
             minWidth: 120,
             render: (config) => (
-                <span className="text-white font-mono text-sm">{config.bucket}</span>
+                <span className="text-white light:text-brand-main-50 font-mono text-sm">{config.bucket}</span>
             ),
         },
         {
@@ -244,7 +244,7 @@ function ConfigurationsTab() {
             width: 120,
             minWidth: 80,
             render: (config) => (
-                <span className="text-white/60">{config.region || '-'}</span>
+                <span className="text-white/60 light:text-black/60">{config.region || '-'}</span>
             ),
         },
         {
@@ -253,7 +253,7 @@ function ConfigurationsTab() {
             width: 200,
             minWidth: 100,
             render: (config) => (
-                <span className="text-white/60 text-sm truncate max-w-[200px]">
+                <span className="text-white/60 light:text-black/60 text-sm truncate max-w-[200px]">
                     {config.endpoint || '-'}
                 </span>
             ),
@@ -264,7 +264,7 @@ function ConfigurationsTab() {
             width: 140,
             minWidth: 80,
             render: (config) => (
-                <span className="text-white/60 font-mono text-sm">{config.pathPrefix || '-'}</span>
+                <span className="text-white/60 light:text-black/60 font-mono text-sm">{config.pathPrefix || '-'}</span>
             ),
         },
         {
@@ -274,13 +274,35 @@ function ConfigurationsTab() {
             minWidth: 90,
             maxWidth: 90,
             resizable: false,
+            render: (config) => (
+                <div className="flex items-center justify-end gap-1" data-row-actions>
+                    <Button
+                        variant="ghost"
+                        onClick={() => openEdit(config)}
+                        className="text-white/60 light:text-black/60 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-700/40"
+                    >
+                        <Pencil className="h-2.5 w-2.5" />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        onClick={() => {
+                            setDeleteConfirmId(config.id)
+                            setDeleteConfirmBucket(config.bucket)
+                        }}
+                        disabled={deleteMutation.isPending}
+                        className="text-red-400 light:text-red-600 hover:text-red-300 light:hover:text-red-600 hover:bg-red-500/10"
+                    >
+                        <Trash2 className="h-2.5 w-2.5" />
+                    </Button>
+                </div>
+            ),
         },
     ]
 
     return (
         <>
             <div className='px-4'>
-                <div className="text-[11px] text-white/45 uppercase tracking-wider">Storage Backends</div>
+                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Storage Backends</div>
                 <p className="text-sm text-brand-main-200 mt-1">Configure storage backends for datasets, uploads, and artifacts.</p>
             </div>
 
@@ -313,7 +335,7 @@ function ConfigurationsTab() {
                     </SheetHeader>
 
                     {updateMutation.error && (
-                        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 mx-4">
+                        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600 mx-4">
                             {(updateMutation.error as Error).message}
                         </div>
                     )}
@@ -331,7 +353,7 @@ function ConfigurationsTab() {
                                     placeholder="my-bucket"
                                     value={editBucket}
                                     onChange={(e) => setEditBucket(e.target.value)}
-                                    className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                    className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                 />
                             </div>
                             <div className="grid grid-cols-2 gap-4">
@@ -341,7 +363,7 @@ function ConfigurationsTab() {
                                         placeholder="us-east-1"
                                         value={editRegion}
                                         onChange={(e) => setEditRegion(e.target.value)}
-                                        className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                        className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                     />
                                 </div>
                                 <div className="space-y-2">
@@ -350,7 +372,7 @@ function ConfigurationsTab() {
                                         placeholder="https://s3.amazonaws.com"
                                         value={editEndpoint}
                                         onChange={(e) => setEditEndpoint(e.target.value)}
-                                        className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                        className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                     />
                                 </div>
                             </div>
@@ -361,7 +383,7 @@ function ConfigurationsTab() {
                                         placeholder="Leave blank to keep existing"
                                         value={editAccessKeyId}
                                         onChange={(e) => setEditAccessKeyId(e.target.value)}
-                                        className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                        className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                     />
                                 </div>
                                 <div className="space-y-2">
@@ -371,7 +393,7 @@ function ConfigurationsTab() {
                                         placeholder="Leave blank to keep existing"
                                         value={editSecretAccessKey}
                                         onChange={(e) => setEditSecretAccessKey(e.target.value)}
-                                        className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                        className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                     />
                                 </div>
                             </div>
@@ -381,7 +403,7 @@ function ConfigurationsTab() {
                                     placeholder="data/"
                                     value={editPathPrefix}
                                     onChange={(e) => setEditPathPrefix(e.target.value)}
-                                    className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                    className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                 />
                             </div>
                             <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">
@@ -405,7 +427,7 @@ function ConfigurationsTab() {
                 <SheetContent side="right" className="min-w-[400px]">
                     <SheetHeader>
                         <SheetTitle>Delete Storage Configuration</SheetTitle>
-                        <SheetDescription className="text-white/60 mt-1 text-xs">
+                        <SheetDescription className="text-white/60 light:text-black/60 mt-1 text-xs">
                             Are you sure you want to delete the storage configuration for bucket{' '}
                             <strong className="text-brand-main-100">{deleteConfirmBucket}</strong>?
                             This action cannot be undone.
@@ -529,7 +551,7 @@ function ObjectsTab() {
                 }
                 return (
                     <div className="flex items-center gap-2">
-                        <File size={15} className="text-white/40 flex-shrink-0" />
+                        <File size={15} className="text-white/40 light:text-black/40 flex-shrink-0" />
                         <span className="truncate font-mono text-xs text-brand-secondary-100">{entry.name}</span>
                     </div>
                 )
@@ -543,7 +565,7 @@ function ObjectsTab() {
             render: (entry) => {
                 if (entry.type === 'folder') return null
                 const purpose = entry.object.purpose ?? 0
-                const colorClass = PURPOSE_COLORS[purpose] || 'bg-gray-500/20 text-gray-300'
+                const colorClass = PURPOSE_COLORS[purpose] || 'bg-gray-500/20 text-gray-300 light:text-gray-700'
                 const label = PURPOSE_LABELS[purpose] || '-'
                 return (
                     <span className={`px-1.5 py-0.5 rounded text-xs font-medium ${colorClass}`}>
@@ -607,7 +629,7 @@ function ObjectsTab() {
                         </button>
                         <button
                             type="button"
-                            className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                            className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors"
                             onClick={() => {
                                 setDeleteConfirmId(obj.id)
                                 setDeleteConfirmName(obj.filename || 'this object')
@@ -624,7 +646,7 @@ function ObjectsTab() {
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center text-white/70 py-16">
+            <div className="flex items-center justify-center text-white/70 light:text-black/70 py-16">
                 <Loader loaderText="Loading objects..." />
             </div>
         )
@@ -642,7 +664,7 @@ function ObjectsTab() {
     return (
         <>
             <div className='px-4'>
-                <div className="text-[11px] text-white/45 uppercase tracking-wider">Stored Objects</div>
+                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Stored Objects</div>
                 <p className="text-sm text-brand-main-200 mt-1">Files uploaded through datasets, evaluations, and the presigned upload API.</p>
             </div>
 
@@ -655,7 +677,7 @@ function ObjectsTab() {
 
             <div className="flex items-center gap-3 px-4">
                 <Select value={purposeFilter} onValueChange={setPurposeFilter}>
-                    <SelectTrigger className="w-[180px] border-brand-main-700 bg-brand-main-900/60 text-white h-8 text-sm">
+                    <SelectTrigger className="w-[180px] border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50 h-8 text-sm">
                         <SelectValue placeholder="Filter by purpose" />
                     </SelectTrigger>
                     <SelectContent className="bg-brand-main-900/60 border-brand-main-700">
@@ -668,7 +690,7 @@ function ObjectsTab() {
                 </Select>
                 <Button
                     variant="outline"
-                    className="gap-1.5 border-brand-main-700 bg-brand-main-900/60 text-white hover:bg-brand-main-800"
+                    className="gap-1.5 border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50 hover:bg-brand-main-800"
                     disabled={syncMutation.isPending}
                     onClick={() => {
                         syncMutation.mutate(undefined, {
@@ -694,17 +716,17 @@ function ObjectsTab() {
             <div className="flex items-center gap-1 text-sm flex-wrap px-4">
                 <button
                     type="button"
-                    className={`hover:text-white transition-colors ${currentPath.length === 0 ? 'text-white font-medium' : 'text-white/60'}`}
+                    className={`hover:text-white light:hover:text-brand-main-50 transition-colors ${currentPath.length === 0 ? 'text-white light:text-brand-main-50 font-medium' : 'text-white/60 light:text-black/60'}`}
                     onClick={() => setCurrentPath([])}
                 >
                     Objects
                 </button>
                 {currentPath.map((segment, i) => (
                     <span key={i} className="flex items-center gap-1">
-                        <ChevronRight size={14} className="text-white/30" />
+                        <ChevronRight size={14} className="text-white/30 light:text-black/30" />
                         <button
                             type="button"
-                            className={`hover:text-white transition-colors ${i === currentPath.length - 1 ? 'text-white font-medium' : 'text-white/60'}`}
+                            className={`hover:text-white light:hover:text-brand-main-50 transition-colors ${i === currentPath.length - 1 ? 'text-white light:text-brand-main-50 font-medium' : 'text-white/60 light:text-black/60'}`}
                             onClick={() => setCurrentPath(currentPath.slice(0, i + 1))}
                         >
                             {segment}
@@ -721,10 +743,10 @@ function ObjectsTab() {
                             <Iconify.Icon icon="heroicons:archive-box" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white mb-2">
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
                         {purposeFilter !== 'all' ? 'No matching objects' : 'No objects yet'}
                     </h3>
-                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                         {purposeFilter !== 'all'
                             ? `No objects with purpose "${PURPOSE_LABELS[Number(purposeFilter)] ?? purposeFilter}" found.`
                             : 'Objects appear here when uploaded through datasets, evaluations, or the presigned upload API.'}
@@ -738,8 +760,8 @@ function ObjectsTab() {
                             <Iconify.Icon icon="heroicons:folder-open" className="size-7 text-brand-secondary-400/70" />
                         </div>
                     </div>
-                    <h3 className="text-sm font-medium text-white mb-1">Empty folder</h3>
-                    <p className="text-xs text-white/40">This folder has no files or subfolders.</p>
+                    <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">Empty folder</h3>
+                    <p className="text-xs text-white/40 light:text-black/40">This folder has no files or subfolders.</p>
                 </div>
             ) : (
                 <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
@@ -767,7 +789,7 @@ function ObjectsTab() {
                 <SheetContent side="right" className="min-w-[400px]">
                     <SheetHeader>
                         <SheetTitle>Delete Object</SheetTitle>
-                        <SheetDescription className="text-white/60 mt-1 text-xs">
+                        <SheetDescription className="text-white/60 light:text-black/60 mt-1 text-xs">
                             Are you sure you want to delete{' '}
                             <strong className="text-brand-main-100">{deleteConfirmName}</strong>?
                             This action cannot be undone.
@@ -809,7 +831,7 @@ function UsageTab() {
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center text-white/70 py-16">
+            <div className="flex items-center justify-center text-white/70 light:text-black/70 py-16">
                 <Loader loaderText="Loading usage data..." />
             </div>
         )
@@ -818,7 +840,7 @@ function UsageTab() {
     return (
         <>
             <div className="px-4">
-                <div className="text-[11px] text-white/45 uppercase tracking-wider">Current Usage</div>
+                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Current Usage</div>
                 <p className="text-sm text-brand-main-200 mt-1">Storage consumption and quota limits.</p>
             </div>
 
@@ -833,10 +855,10 @@ function UsageTab() {
                     <CardContent className="pt-4">
                         <div className="space-y-2">
                             <div className="flex justify-between text-sm">
-                                <span className="text-white/60">
+                                <span className="text-white/60 light:text-black/60">
                                     {formatBytes(bytesUsed)} of {formatBytes(bytesQuota)} used
                                 </span>
-                                <span className="text-white/60">{Math.round(usagePercent)}%</span>
+                                <span className="text-white/60 light:text-black/60">{Math.round(usagePercent)}%</span>
                             </div>
                             <Progress value={usagePercent} className="h-2" />
                         </div>
@@ -852,8 +874,8 @@ function UsageTab() {
                             <Iconify.Icon icon="lucide:hard-drive" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white mb-2">No usage data</h3>
-                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No usage data</h3>
+                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                         Configure a storage backend to start tracking usage and quota consumption.
                     </p>
                 </div>

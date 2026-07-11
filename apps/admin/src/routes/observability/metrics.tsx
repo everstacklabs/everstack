@@ -524,25 +524,25 @@ function MetricsDashboardPageContent() {
           >
             <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
               <TabsTrigger
-                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
                 value="overview"
               >
                 Overview
               </TabsTrigger>
               <TabsTrigger
-                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
                 value="requests"
               >
                 Requests
               </TabsTrigger>
               <TabsTrigger
-                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
                 value="performance"
               >
                 Performance
               </TabsTrigger>
               <TabsTrigger
-                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1"
+                className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
                 value="costs"
               >
                 Costs
@@ -962,7 +962,7 @@ function MetricCard({
               <div className="text-brand-secondary-300">{icon}</div>
             </div>
             <div className="min-w-0">
-              <div className="text-xs text-white uppercase tracking-wide truncate">
+              <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
                 {label}
               </div>
             </div>
@@ -970,7 +970,7 @@ function MetricCard({
           {isLoading ? (
             <div className="h-4 w-10 bg-brand-main-800/60 rounded animate-pulse" />
           ) : (
-            <div className="text-sm font-semibold text-white">{value}</div>
+            <div className="text-sm font-semibold text-white light:text-brand-main-50">{value}</div>
           )}
         </div>
       </CardContent>

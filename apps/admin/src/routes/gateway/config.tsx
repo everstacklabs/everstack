@@ -240,7 +240,7 @@ function ConfigSection<T extends ConfigSectionName>({
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-48 text-red-400">
+      <div className="flex items-center justify-center h-48 text-red-400 light:text-red-600">
         <Iconify.Icon icon="mdi:alert-circle" className="h-5 w-5 mr-2" />
         Failed to load configuration
       </div>

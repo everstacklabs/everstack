@@ -30,9 +30,9 @@ function formatDuration(ms: number): string {
 }
 
 const statusConfig: Record<string, { label: string; color: string; bg: string }> = {
-    running: { label: 'Running', color: 'text-blue-400', bg: 'bg-blue-500/20' },
-    completed: { label: 'Completed', color: 'text-emerald-400', bg: 'bg-emerald-500/20' },
-    failed: { label: 'Failed', color: 'text-red-400', bg: 'bg-red-500/20' },
+    running: { label: 'Running', color: 'text-blue-400 light:text-blue-600', bg: 'bg-blue-500/20' },
+    completed: { label: 'Completed', color: 'text-emerald-400 light:text-emerald-600', bg: 'bg-emerald-500/20' },
+    failed: { label: 'Failed', color: 'text-red-400 light:text-red-600', bg: 'bg-red-500/20' },
 }
 
 export function ExecutionDetail() {
@@ -164,12 +164,12 @@ export function ExecutionDetail() {
             <div className="p-4">
                 <button
                     onClick={clearSelectedExecution}
-                    className="flex items-center gap-1 text-xs text-brand-main-400 hover:text-white transition-colors mb-3"
+                    className="flex items-center gap-1 text-xs text-brand-main-400 hover:text-white light:hover:text-brand-main-50 transition-colors mb-3"
                 >
                     <Icon icon="lucide:arrow-left" className="h-3 w-3" />
                     Back
                 </button>
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-400">
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-400 light:text-red-600">
                     {error}
                 </div>
             </div>

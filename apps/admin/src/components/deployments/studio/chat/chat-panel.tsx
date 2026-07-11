@@ -12,7 +12,9 @@ interface ChatPanelContentProps {
     layout: 'right' | 'bottom'
 }
 
-const PROSE_CLASSES = 'prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-pre:my-2 prose-pre:bg-brand-main-950 prose-pre:border prose-pre:border-brand-main-700 prose-code:text-brand-secondary-300 prose-code:before:content-none prose-code:after:content-none prose-strong:text-white prose-a:text-brand-secondary-400'
+// In light mode, re-point the prose-invert palette vars at theme-aware tokens so
+// inverted prose renders dark text (dark mode untouched: the vars keep their defaults).
+const PROSE_CLASSES = 'prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-pre:my-2 prose-pre:bg-brand-main-950 prose-pre:border prose-pre:border-brand-main-700 prose-code:text-brand-secondary-300 prose-code:before:content-none prose-code:after:content-none prose-strong:text-white light:prose-strong:text-brand-main-50 prose-a:text-brand-secondary-400 light:[--tw-prose-invert-body:var(--color-brand-main-100)] light:[--tw-prose-invert-headings:var(--color-brand-main-50)] light:[--tw-prose-invert-bold:var(--color-brand-main-50)] light:[--tw-prose-invert-bullets:var(--color-brand-main-300)] light:[--tw-prose-invert-counters:var(--color-brand-main-300)] light:[--tw-prose-invert-quotes:var(--color-brand-main-100)] light:[--tw-prose-invert-hr:var(--color-brand-main-700)]'
 
 const TAB_ICONS: Record<StudioTab, string> = {
     chat: 'lucide:message-square',
@@ -98,7 +100,7 @@ function ChatAudioPlayer({ audio, contentType }: { audio: string; contentType?: 
                 onClick={toggle}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-main-700 hover:bg-brand-main-600 transition-colors"
             >
-                <Icon icon={playing ? 'lucide:pause' : 'lucide:play'} className="h-3.5 w-3.5 text-white" />
+                <Icon icon={playing ? 'lucide:pause' : 'lucide:play'} className="h-3.5 w-3.5 text-white light:text-brand-main-50" />
             </button>
             <div className="flex-1 min-w-0 space-y-1">
                 <input
@@ -111,10 +113,10 @@ function ChatAudioPlayer({ audio, contentType }: { audio: string; contentType?: 
                     className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-brand-main-700 accent-emerald-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-500"
                 />
                 <div className="flex items-center justify-between">
-                    <span className="text-[10px] text-white/40">
+                    <span className="text-[10px] text-white/40 light:text-black/40">
                         {fmt(currentTime)}{duration > 0 ? ` / ${fmt(duration)}` : ''}
                     </span>
-                    <span className="text-[10px] text-white/40">{contentType || 'audio/wav'}</span>
+                    <span className="text-[10px] text-white/40 light:text-black/40">{contentType || 'audio/wav'}</span>
                 </div>
             </div>
             <button
@@ -123,7 +125,7 @@ function ChatAudioPlayer({ audio, contentType }: { audio: string; contentType?: 
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-brand-main-700 transition-colors"
                 title="Download audio"
             >
-                <Icon icon="lucide:download" className="h-3.5 w-3.5 text-white/50 hover:text-white" />
+                <Icon icon="lucide:download" className="h-3.5 w-3.5 text-white/50 light:text-black/50 hover:text-white light:hover:text-brand-main-50" />
             </button>
         </div>
     )
@@ -221,18 +223,18 @@ function renderHeaders(
                         value={key}
                         onChange={(e) => updateHeader(key, e.target.value, value)}
                         placeholder="Key"
-                        className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white placeholder-brand-main-500 focus:border-brand-secondary-500 focus:outline-none"
+                        className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-brand-secondary-500 focus:outline-none"
                     />
                     <input
                         value={value}
                         onChange={(e) => updateHeader(key, key, e.target.value)}
                         placeholder="Value"
                         type={key.toLowerCase().includes('key') || key.toLowerCase().includes('auth') || key.toLowerCase().includes('token') || key.toLowerCase().includes('secret') ? 'password' : 'text'}
-                        className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white placeholder-brand-main-500 focus:border-brand-secondary-500 focus:outline-none"
+                        className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-brand-secondary-500 focus:outline-none"
                     />
                     <button
                         onClick={() => removeHeader(key)}
-                        className="p-0.5 text-brand-main-500 hover:text-red-400 transition-colors"
+                        className="p-0.5 text-brand-main-500 hover:text-red-400 light:hover:text-red-600 transition-colors"
                     >
                         <Icon icon="lucide:x" className="h-3 w-3" />
                     </button>

@@ -92,7 +92,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                         <div className="space-y-2">
                             <Label>Webhook Secret</Label>
                             <Input readOnly value={webhookResult.secret} className="font-mono text-xs" />
-                            <p className="text-[11px] text-yellow-400">
+                            <p className="text-[11px] text-yellow-400 light:text-yellow-700">
                                 Copy this secret now. It will not be shown again.
                             </p>
                         </div>
@@ -128,7 +128,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                                         onClick={() => setTriggerType(type)}
                                     >
                                         <div className="text-sm font-medium text-brand-secondary-100">{label}</div>
-                                        <div className="text-[11px] text-white/40">{desc}</div>
+                                        <div className="text-[11px] text-white/40 light:text-black/40">{desc}</div>
                                     </button>
                                 ))}
                             </div>
@@ -155,7 +155,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                                         placeholder="*/5 * * * *"
                                         className="font-mono"
                                     />
-                                    <p className="text-[11px] text-white/40">Standard cron format: minute hour day month weekday</p>
+                                    <p className="text-[11px] text-white/40 light:text-black/40">Standard cron format: minute hour day month weekday</p>
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Timezone</Label>
@@ -169,7 +169,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                         )}
 
                         {triggerType === 'webhook' && (
-                            <div className="text-sm text-white/60">
+                            <div className="text-sm text-white/60 light:text-black/60">
                                 A unique webhook URL and HMAC secret will be generated automatically.
                             </div>
                         )}

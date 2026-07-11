@@ -47,7 +47,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
       {/* Enable Toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white text-sm">Enable Caching</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable Caching</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Cache responses to reduce API costs
           </p>
@@ -66,7 +66,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
                 value={config.type}
                 onValueChange={(value) => updateConfig({ type: value })}
               >
-                <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                   <SelectValue placeholder="Select cache type" />
                 </SelectTrigger>
                 <SelectContent>
@@ -83,7 +83,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
                 value={config.ttl}
                 onChange={(e) => updateConfig({ ttl: e.target.value })}
                 placeholder="10m"
-                className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
               />
             </Field>
           </div>
@@ -98,7 +98,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
                 onChange={(e) =>
                   updateConfig({ memoryMaxSize: parseInt(e.target.value) || 50000 })
                 }
-                className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
               />
             </Field>
           )}
@@ -111,7 +111,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
                   value={config.redisAddress ?? ''}
                   onChange={(e) => updateConfig({ redisAddress: e.target.value })}
                   placeholder="localhost:6379"
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
               <Field label="Database" hint="Redis database number (0-15)">
@@ -123,7 +123,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
                   onChange={(e) =>
                     updateConfig({ redisDb: parseInt(e.target.value) || 0 })
                   }
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
               <Field label="Pool Size" hint="Redis connection pool size">
@@ -134,7 +134,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
                   onChange={(e) =>
                     updateConfig({ redisPoolSize: parseInt(e.target.value) || 100 })
                   }
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
             </div>

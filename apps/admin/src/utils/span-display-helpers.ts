@@ -4,6 +4,7 @@
  */
 
 import type { SpanCategory } from './traces-common'
+import { categoryFromSpanName } from './traces-common'
 
 /**
  * Iconify icon name for each span category. We use Phosphor's **duotone** weight
@@ -84,28 +85,28 @@ export const categoryChipSolid: Record<SpanCategory, { bg: string; icon: string;
  */
 export const categoryColors: Record<SpanCategory, { bg: string; text: string; border: string }> = {
     // Gateway-centric (legacy) categories
-    gateway: { bg: 'bg-sky-500/15', text: 'text-sky-300', border: 'border-sky-500/25' },
-    provider: { bg: 'bg-indigo-500/15', text: 'text-indigo-300', border: 'border-indigo-500/25' },
+    gateway: { bg: 'bg-sky-500/15', text: 'text-sky-300 light:text-sky-700', border: 'border-sky-500/25' },
+    provider: { bg: 'bg-indigo-500/15', text: 'text-indigo-300 light:text-indigo-600', border: 'border-indigo-500/25' },
     internal: { bg: 'bg-brand-secondary-500/15', text: 'text-brand-secondary-200', border: 'border-brand-secondary-500/25' },
-    cache: { bg: 'bg-amber-500/15', text: 'text-amber-300', border: 'border-amber-500/25' },
-    function: { bg: 'bg-purple-500/15', text: 'text-purple-300', border: 'border-purple-500/25' },
-    tool_loop: { bg: 'bg-blue-500/15', text: 'text-blue-300', border: 'border-blue-500/25' },
+    cache: { bg: 'bg-amber-500/15', text: 'text-amber-300 light:text-amber-700', border: 'border-amber-500/25' },
+    function: { bg: 'bg-purple-500/15', text: 'text-purple-300 light:text-purple-600', border: 'border-purple-500/25' },
+    tool_loop: { bg: 'bg-blue-500/15', text: 'text-blue-300 light:text-blue-600', border: 'border-blue-500/25' },
     // Semantic taxonomy — one distinct hue each.
-    agent: { bg: 'bg-emerald-500/15', text: 'text-emerald-300', border: 'border-emerald-500/25' },
-    tool: { bg: 'bg-violet-500/15', text: 'text-violet-300', border: 'border-violet-500/25' },
-    retriever: { bg: 'bg-yellow-500/15', text: 'text-yellow-300', border: 'border-yellow-500/25' },
-    embedding: { bg: 'bg-fuchsia-500/15', text: 'text-fuchsia-300', border: 'border-fuchsia-500/25' },
-    sandbox: { bg: 'bg-orange-500/15', text: 'text-orange-300', border: 'border-orange-500/25' },
-    browser: { bg: 'bg-pink-500/15', text: 'text-pink-300', border: 'border-pink-500/25' },
-    computer: { bg: 'bg-lime-500/15', text: 'text-lime-300', border: 'border-lime-500/25' },
-    guardrail: { bg: 'bg-rose-500/15', text: 'text-rose-300', border: 'border-rose-500/25' },
-    scorer: { bg: 'bg-green-500/15', text: 'text-green-300', border: 'border-green-500/25' },
-    workflow: { bg: 'bg-teal-500/15', text: 'text-teal-300', border: 'border-teal-500/25' },
-    control: { bg: 'bg-zinc-500/15', text: 'text-zinc-300', border: 'border-zinc-500/25' },
-    http: { bg: 'bg-cyan-500/15', text: 'text-cyan-300', border: 'border-cyan-500/25' },
-    integration: { bg: 'bg-red-500/15', text: 'text-red-300', border: 'border-red-500/25' },
-    harness: { bg: 'bg-stone-500/15', text: 'text-stone-300', border: 'border-stone-500/25' },
-    media: { bg: 'bg-gray-500/15', text: 'text-gray-300', border: 'border-gray-500/25' },
+    agent: { bg: 'bg-emerald-500/15', text: 'text-emerald-300 light:text-emerald-600', border: 'border-emerald-500/25' },
+    tool: { bg: 'bg-violet-500/15', text: 'text-violet-300 light:text-violet-600', border: 'border-violet-500/25' },
+    retriever: { bg: 'bg-yellow-500/15', text: 'text-yellow-300 light:text-yellow-700', border: 'border-yellow-500/25' },
+    embedding: { bg: 'bg-fuchsia-500/15', text: 'text-fuchsia-300 light:text-fuchsia-600', border: 'border-fuchsia-500/25' },
+    sandbox: { bg: 'bg-orange-500/15', text: 'text-orange-300 light:text-orange-600', border: 'border-orange-500/25' },
+    browser: { bg: 'bg-pink-500/15', text: 'text-pink-300 light:text-pink-600', border: 'border-pink-500/25' },
+    computer: { bg: 'bg-lime-500/15', text: 'text-lime-300 light:text-lime-700', border: 'border-lime-500/25' },
+    guardrail: { bg: 'bg-rose-500/15', text: 'text-rose-300 light:text-rose-600', border: 'border-rose-500/25' },
+    scorer: { bg: 'bg-green-500/15', text: 'text-green-300 light:text-green-600', border: 'border-green-500/25' },
+    workflow: { bg: 'bg-teal-500/15', text: 'text-teal-300 light:text-teal-600', border: 'border-teal-500/25' },
+    control: { bg: 'bg-zinc-500/15', text: 'text-zinc-300 light:text-zinc-600', border: 'border-zinc-500/25' },
+    http: { bg: 'bg-cyan-500/15', text: 'text-cyan-300 light:text-cyan-700', border: 'border-cyan-500/25' },
+    integration: { bg: 'bg-red-500/15', text: 'text-red-300 light:text-red-600', border: 'border-red-500/25' },
+    harness: { bg: 'bg-stone-500/15', text: 'text-stone-300 light:text-stone-600', border: 'border-stone-500/25' },
+    media: { bg: 'bg-gray-500/15', text: 'text-gray-300 light:text-gray-600', border: 'border-gray-500/25' },
 }
 
 /**
@@ -162,4 +163,31 @@ export const categoryTimelineColors: Record<SpanCategory, { fill: string; border
     integration: { fill: '#c45050', border: '#db7070' }, // red
     harness: { fill: '#79716b', border: '#a8a29e' },     // stone
     media: { fill: '#6b7280', border: '#9ca3af' },       // gray
+}
+
+/**
+ * Badge (glyph + solid chip colours) for a trace/span *name*, as shown in the
+ * traces table and tree. Resolves the name to a semantic category when possible;
+ * otherwise falls back to a stable hashed pick over the same palette so each
+ * unnamed trace still reads with a consistent, distinct badge.
+ */
+export function getTraceNameBadge(name: string): {
+    icon: string
+    bg: string
+    iconColor: string
+    border: string
+} {
+    const category = categoryFromSpanName(name)
+    if (category) {
+        const chip = categoryChipSolid[category]
+        return { icon: categoryIcons[category], bg: chip.bg, iconColor: chip.icon, border: chip.border }
+    }
+    const keys = Object.keys(categoryChipSolid) as SpanCategory[]
+    let h = 0
+    for (let i = 0; i < name.length; i++) {
+        h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0
+    }
+    const pick = keys[Math.abs(h) % keys.length]
+    const chip = categoryChipSolid[pick]
+    return { icon: categoryIcons[pick], bg: chip.bg, iconColor: chip.icon, border: chip.border }
 }

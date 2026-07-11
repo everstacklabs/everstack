@@ -96,7 +96,7 @@ export function NewVersionSheet({
             <SheetContent side="right" className="min-w-[480px]">
                 <SheetHeader>
                     <SheetTitle>New Version (v{nextVersion})</SheetTitle>
-                    <SheetDescription className="text-white/60 mt-1 text-xs">
+                    <SheetDescription className="text-white/60 mt-1 text-xs light:text-black/60">
                         {baseVersion
                             ? `Starting from v${baseVersion.version}. Versions are immutable once created.`
                             : 'Versions are immutable once created.'}
@@ -122,7 +122,7 @@ export function NewVersionSheet({
                                             </SelectTrigger>
                                             <SelectContent className="bg-brand-main-900 border-brand-main-500">
                                                 {(['system', 'user', 'assistant'] as const).map((r) => (
-                                                    <SelectItem key={r} value={r} className="text-xs text-white/80">
+                                                    <SelectItem key={r} value={r} className="text-xs text-white/80 light:text-black/80">
                                                         {r}
                                                     </SelectItem>
                                                 ))}
@@ -132,7 +132,7 @@ export function NewVersionSheet({
                                             <button
                                                 type="button"
                                                 onClick={() => remove(i)}
-                                                className="p-0.5 rounded text-white/30 hover:text-rose-400 transition-colors"
+                                                className="p-0.5 rounded text-white/30 hover:text-rose-400 transition-colors light:text-black/30"
                                                 title="Remove message"
                                             >
                                                 <X className="h-3 w-3" />
@@ -145,7 +145,7 @@ export function NewVersionSheet({
                                             update(i, { content: e.target.value })
                                         }
                                         rows={4}
-                                        className="bg-brand-main-900 border-brand-main-600 text-white text-xs font-mono"
+                                        className="bg-brand-main-900 border-brand-main-600 text-white text-xs font-mono light:text-brand-main-50"
                                     />
                                 </div>
                             ))}
@@ -154,7 +154,7 @@ export function NewVersionSheet({
                             </Button>
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="commit-message" className="text-white font-medium">
+                            <Label htmlFor="commit-message" className="text-white font-medium light:text-brand-main-50">
                                 Commit message
                             </Label>
                             <Input
@@ -162,7 +162,7 @@ export function NewVersionSheet({
                                 placeholder="What changed?"
                                 value={commitMessage}
                                 onChange={(e) => setCommitMessage(e.target.value)}
-                                className="bg-brand-main-900 border-brand-main-600 text-white h-8 text-sm"
+                                className="bg-brand-main-900 border-brand-main-600 text-white h-8 text-sm light:text-brand-main-50"
                             />
                         </div>
                         <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">

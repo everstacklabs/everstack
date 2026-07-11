@@ -135,11 +135,11 @@ function useUnexposePort(sessionId: string | undefined) {
 // ─── Status Helpers ─────────────────────────────────────────────────
 
 const STATUS_STYLES: Record<string, string> = {
-    active: 'bg-green-500/20 text-green-400 border-green-500/30',
-    listening: 'bg-green-500/20 text-green-400 border-green-500/30',
-    pending: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-    closed: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
-    error: 'bg-red-500/20 text-red-400 border-red-500/30',
+    active: 'bg-green-500/20 text-green-400 light:text-green-600 border-green-500/30',
+    listening: 'bg-green-500/20 text-green-400 light:text-green-600 border-green-500/30',
+    pending: 'bg-yellow-500/20 text-yellow-400 light:text-yellow-700 border-yellow-500/30',
+    closed: 'bg-gray-500/20 text-gray-400 light:text-gray-600 border-gray-500/30',
+    error: 'bg-red-500/20 text-red-400 light:text-red-600 border-red-500/30',
 }
 
 const STATUS_DOT_COLORS: Record<string, string> = {
@@ -242,7 +242,7 @@ export function PortsTab() {
                 <button
                     onClick={refreshPorts}
                     disabled={!sessionId}
-                    className="flex items-center gap-1 text-xs text-white/50 hover:text-white/80 border border-brand-main-600 rounded px-2.5 py-1 hover:border-brand-main-500 disabled:opacity-50"
+                    className="flex items-center gap-1 text-xs text-white/50 light:text-black/50 hover:text-white/80 light:hover:text-black/80 border border-brand-main-600 rounded px-2.5 py-1 hover:border-brand-main-500 disabled:opacity-50"
                     title="Refresh"
                 >
                     <Iconify.Icon icon="heroicons:arrow-path" className="size-3" />
@@ -269,8 +269,8 @@ export function PortsTab() {
                                 <Iconify.Icon icon="heroicons:globe-alt" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No session selected</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No session selected</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Select a running session to manage ports.
                         </p>
                     </div>
@@ -279,7 +279,7 @@ export function PortsTab() {
                         <Loader loaderText="Loading ports..." />
                     </div>
                 ) : error ? (
-                    <div className="flex items-center justify-center h-full text-red-400 text-sm">
+                    <div className="flex items-center justify-center h-full text-red-400 light:text-red-600 text-sm">
                         Error loading ports: {error.message}
                     </div>
                 ) : (
@@ -288,8 +288,8 @@ export function PortsTab() {
                         {unexposedDetected.length > 0 && (
                             <div>
                                 <div className="flex items-center gap-2 mb-2">
-                                    <Iconify.Icon icon="heroicons:signal" className="size-3.5 text-blue-400" />
-                                    <span className="text-xs text-white/50 uppercase font-medium">Detected Ports</span>
+                                    <Iconify.Icon icon="heroicons:signal" className="size-3.5 text-blue-400 light:text-blue-600" />
+                                    <span className="text-xs text-white/50 light:text-black/50 uppercase font-medium">Detected Ports</span>
                                 </div>
                                 <div className="flex flex-wrap gap-2">
                                     {unexposedDetected.map((dp) => (
@@ -300,12 +300,12 @@ export function PortsTab() {
                                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-brand-main-600 bg-brand-main-800/50 hover:bg-brand-main-700/50 hover:border-brand-secondary-500/40 transition-colors text-xs disabled:opacity-50"
                                             title={`Expose port ${dp.port}${dp.process ? ` (${dp.process})` : ''}`}
                                         >
-                                            <span className="font-mono text-white/80">{dp.port}</span>
+                                            <span className="font-mono text-white/80 light:text-black/80">{dp.port}</span>
                                             {dp.process && (
-                                                <span className="text-white/40">({dp.process})</span>
+                                                <span className="text-white/40 light:text-black/40">({dp.process})</span>
                                             )}
                                             {isLocalhost(dp.address) && (
-                                                <span className="px-1 py-0 rounded text-[10px] bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">
+                                                <span className="px-1 py-0 rounded text-[10px] bg-yellow-500/20 text-yellow-400 light:text-yellow-700 border border-yellow-500/30">
                                                     localhost
                                                 </span>
                                             )}
@@ -326,8 +326,8 @@ export function PortsTab() {
                                             <Iconify.Icon icon="heroicons:globe-alt" className="size-8 text-brand-secondary-400" />
                                         </div>
                                     </div>
-                                    <h3 className="text-base font-medium text-white mb-2">No exposed ports</h3>
-                                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No exposed ports</h3>
+                                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                                         {detectedLoading
                                             ? 'Scanning for listening processes inside the sandbox…'
                                             : 'Nothing is listening inside the sandbox yet. Start your server (e.g. npm run dev) and detected ports will appear here for one-click expose. You can also expose a port manually with the button above.'}
@@ -338,13 +338,13 @@ export function PortsTab() {
                             <div>
                                 {unexposedDetected.length > 0 && (
                                     <div className="flex items-center gap-2 mb-2">
-                                        <Iconify.Icon icon="heroicons:globe-alt" className="size-3.5 text-green-400" />
-                                        <span className="text-xs text-white/50 uppercase font-medium">Exposed Ports</span>
+                                        <Iconify.Icon icon="heroicons:globe-alt" className="size-3.5 text-green-400 light:text-green-600" />
+                                        <span className="text-xs text-white/50 light:text-black/50 uppercase font-medium">Exposed Ports</span>
                                     </div>
                                 )}
                                 <table className="w-full text-sm">
                                     <thead>
-                                        <tr className="border-b border-brand-main-600 text-white/40 text-xs uppercase">
+                                        <tr className="border-b border-brand-main-600 text-white/40 light:text-black/40 text-xs uppercase">
                                             <th className="text-left py-2 px-3 font-medium">Port</th>
                                             <th className="text-left py-2 px-3 font-medium">Protocol</th>
                                             <th className="text-left py-2 px-3 font-medium">URL</th>
@@ -359,8 +359,8 @@ export function PortsTab() {
                                                 key={`${p.port}-${p.protocol}`}
                                                 className="border-b border-brand-main-700/50 hover:bg-brand-main-800/50"
                                             >
-                                                <td className="py-2.5 px-3 font-mono text-white/80">{p.port}</td>
-                                                <td className="py-2.5 px-3 text-white/60 uppercase text-xs">{p.protocol}</td>
+                                                <td className="py-2.5 px-3 font-mono text-white/80 light:text-black/80">{p.port}</td>
+                                                <td className="py-2.5 px-3 text-white/60 light:text-black/60 uppercase text-xs">{p.protocol}</td>
                                                 <td className="py-2.5 px-3">
                                                     {p.url ? (
                                                         <div className="flex items-center gap-2 min-w-0">
@@ -372,7 +372,7 @@ export function PortsTab() {
                                                             </span>
                                                             <button
                                                                 onClick={() => copyToClipboard(p.url)}
-                                                                className="p-0.5 rounded text-white/40 hover:text-white/70 hover:bg-white/5 transition-colors shrink-0"
+                                                                className="p-0.5 rounded text-white/40 light:text-black/40 hover:text-white/70 light:hover:text-black/70 hover:bg-white/5 light:hover:bg-black/5 transition-colors shrink-0"
                                                                 title="Copy URL"
                                                             >
                                                                 <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5" />
@@ -381,7 +381,7 @@ export function PortsTab() {
                                                                 href={p.url}
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
-                                                                className="p-0.5 rounded text-white/40 hover:text-white/70 hover:bg-white/5 transition-colors shrink-0"
+                                                                className="p-0.5 rounded text-white/40 light:text-black/40 hover:text-white/70 light:hover:text-black/70 hover:bg-white/5 light:hover:bg-black/5 transition-colors shrink-0"
                                                                 title="Open in new tab"
                                                             >
                                                                 <Iconify.Icon icon="heroicons:arrow-top-right-on-square" className="size-3.5" />
@@ -401,7 +401,7 @@ export function PortsTab() {
                                                                             setSharingPort(null)
                                                                         }
                                                                     }}
-                                                                    className="p-0.5 rounded text-white/40 hover:text-brand-secondary-400 hover:bg-white/5 transition-colors shrink-0 disabled:opacity-40"
+                                                                    className="p-0.5 rounded text-white/40 light:text-black/40 hover:text-brand-secondary-400 hover:bg-white/5 light:hover:bg-black/5 transition-colors shrink-0 disabled:opacity-40"
                                                                     title="Copy signed share URL (1h expiry)"
                                                                 >
                                                                     <Iconify.Icon icon={sharingPort === p.port ? 'heroicons:arrow-path' : 'heroicons:share'} className="size-3.5" />
@@ -409,7 +409,7 @@ export function PortsTab() {
                                                             )}
                                                         </div>
                                                     ) : (
-                                                        <span className="text-white/30 text-xs">--</span>
+                                                        <span className="text-white/30 light:text-black/30 text-xs">--</span>
                                                     )}
                                                 </td>
                                                 <td className="py-2.5 px-3">
@@ -418,14 +418,14 @@ export function PortsTab() {
                                                         {p.status}
                                                     </span>
                                                 </td>
-                                                <td className="py-2.5 px-3 text-white/50 text-xs">
+                                                <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">
                                                     {p.createdAt ? new Date(p.createdAt).toLocaleString() : '--'}
                                                 </td>
                                                 <td className="py-2.5 px-3 text-right">
                                                     <button
                                                         onClick={() => handleUnexpose(p.port, p.protocol)}
                                                         disabled={unexposeMutation.isPending}
-                                                        className="p-1 rounded text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                                                        className="p-1 rounded text-red-400 light:text-red-600 hover:text-red-300 light:hover:text-red-600 hover:bg-red-500/10 transition-colors disabled:opacity-50"
                                                         title="Close port"
                                                     >
                                                         <Iconify.Icon icon="heroicons:x-mark" className="size-4" />
@@ -445,11 +445,11 @@ export function PortsTab() {
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent className="bg-brand-main-900 border-brand-main-600">
                     <DialogHeader>
-                        <DialogTitle className="text-white">Expose Port</DialogTitle>
+                        <DialogTitle className="text-white light:text-brand-main-50">Expose Port</DialogTitle>
                     </DialogHeader>
                     <div className="space-y-4 py-2">
                         <div className="space-y-1.5">
-                            <Label htmlFor="portNumber" className="text-xs text-white/60">Port Number</Label>
+                            <Label htmlFor="portNumber" className="text-xs text-white/60 light:text-black/60">Port Number</Label>
                             <Input
                                 id="portNumber"
                                 type="number"
@@ -463,7 +463,7 @@ export function PortsTab() {
                                     if (e.key === 'Enter') handleExpose()
                                 }}
                             />
-                            <p className="text-[11px] text-white/40 leading-relaxed">
+                            <p className="text-[11px] text-white/40 light:text-black/40 leading-relaxed">
                                 Protocol: TCP. UDP forwarding is not currently supported by
                                 the sandbox backend.
                             </p>

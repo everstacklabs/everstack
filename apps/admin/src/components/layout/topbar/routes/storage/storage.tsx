@@ -76,7 +76,7 @@ function AddStorageConfigButton() {
                     </SheetHeader>
 
                     {configureMutation.error && (
-                        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 mx-4">
+                        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600 mx-4">
                             {(configureMutation.error as Error).message}
                         </div>
                     )}
@@ -86,7 +86,7 @@ function AddStorageConfigButton() {
                             <div className="space-y-2">
                                 <Label className="text-brand-main-200">Provider</Label>
                                 <Select value={String(provider)} onValueChange={(v) => setProvider(Number(v) as StorageProvider)}>
-                                    <SelectTrigger className="border-brand-main-700 bg-brand-main-900/60 text-white">
+                                    <SelectTrigger className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent className="bg-brand-main-900/60 border-brand-main-700">
@@ -104,7 +104,7 @@ function AddStorageConfigButton() {
                                     value={bucket}
                                     onChange={(e) => setBucket(e.target.value)}
                                     required
-                                    className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                    className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                 />
                             </div>
                             <div className="grid grid-cols-2 gap-4">
@@ -114,7 +114,7 @@ function AddStorageConfigButton() {
                                         placeholder="us-east-1"
                                         value={region}
                                         onChange={(e) => setRegion(e.target.value)}
-                                        className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                        className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                     />
                                 </div>
                                 <div className="space-y-2">
@@ -123,7 +123,7 @@ function AddStorageConfigButton() {
                                         placeholder="https://s3.amazonaws.com"
                                         value={endpoint}
                                         onChange={(e) => setEndpoint(e.target.value)}
-                                        className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                        className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                     />
                                 </div>
                             </div>
@@ -134,7 +134,7 @@ function AddStorageConfigButton() {
                                         placeholder="AKIA..."
                                         value={accessKeyId}
                                         onChange={(e) => setAccessKeyId(e.target.value)}
-                                        className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                        className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                     />
                                 </div>
                                 <div className="space-y-2">
@@ -144,7 +144,7 @@ function AddStorageConfigButton() {
                                         placeholder="Secret..."
                                         value={secretAccessKey}
                                         onChange={(e) => setSecretAccessKey(e.target.value)}
-                                        className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                        className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                     />
                                 </div>
                             </div>
@@ -154,7 +154,7 @@ function AddStorageConfigButton() {
                                     placeholder="data/"
                                     value={pathPrefix}
                                     onChange={(e) => setPathPrefix(e.target.value)}
-                                    className="border-brand-main-700 bg-brand-main-900/60 text-white"
+                                    className="border-brand-main-700 bg-brand-main-900/60 text-white light:text-brand-main-50"
                                 />
                             </div>
                             <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">

@@ -10,7 +10,7 @@ export function PinnedAgents() {
   if (isLoading) {
     return (
       <div className="space-y-1.5">
-        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
+        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40 light:text-black/40">
           Agents
         </h3>
         {[1, 2, 3].map((i) => (
@@ -26,10 +26,10 @@ export function PinnedAgents() {
   if (!agents?.length) {
     return (
       <div className="space-y-1.5">
-        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
+        <h3 className="text-xs font-medium uppercase tracking-wider text-white/40 light:text-black/40">
           Agents
         </h3>
-        <p className="text-xs text-white/30">
+        <p className="text-xs text-white/30 light:text-black/30">
           No agents yet.
         </p>
       </div>
@@ -38,7 +38,7 @@ export function PinnedAgents() {
 
   return (
     <div className="space-y-1.5">
-      <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
+      <h3 className="text-xs font-medium uppercase tracking-wider text-white/40 light:text-black/40">
         Agents
       </h3>
       <div className="space-y-0.5">
@@ -68,8 +68,8 @@ function AgentRow({
       onClick={onClick}
       className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-brand-main-800/60 group"
     >
-      <Bot className="size-3.5 shrink-0 text-white/20 group-hover:text-white/35" />
-      <p className="text-xs text-white/60 group-hover:text-white/80 truncate">
+      <Bot className="size-3.5 shrink-0 text-white/20 light:text-black/20 group-hover:text-white/35 light:group-hover:text-black/35" />
+      <p className="text-xs text-white/60 light:text-black/60 group-hover:text-white/80 light:group-hover:text-black/80 truncate">
         {agent.name}
       </p>
     </button>

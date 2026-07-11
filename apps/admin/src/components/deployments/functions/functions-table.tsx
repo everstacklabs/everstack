@@ -18,7 +18,7 @@ interface FunctionsTableProps {
 
 const MethodBadge = ({ method }: { method: string }) => {
     return (
-        <span className={`px-1 py-0.5 rounded text-[10px] mr-1 font-medium whitespace-nowrap ${method === 'POST' ? 'bg-blue-500/20 text-blue-300' : method === 'GET' ? 'bg-green-500/20 text-green-300' : method === 'PUT' ? 'bg-yellow-500/20 text-yellow-300' : method === 'DELETE' ? 'bg-red-500/20 text-red-300' : 'bg-gray-500/20 text-gray-400'
+        <span className={`px-1 py-0.5 rounded text-[10px] mr-1 font-medium whitespace-nowrap ${method === 'POST' ? 'bg-blue-500/20 text-blue-300 light:text-blue-600' : method === 'GET' ? 'bg-green-500/20 text-green-300 light:text-green-600' : method === 'PUT' ? 'bg-yellow-500/20 text-yellow-300 light:text-yellow-700' : method === 'DELETE' ? 'bg-red-500/20 text-red-300 light:text-red-600' : 'bg-gray-500/20 text-gray-400 light:text-gray-600'
             }`}>
             {method}
         </span>
@@ -26,13 +26,13 @@ const MethodBadge = ({ method }: { method: string }) => {
 }
 
 const RUNTIME_DISPLAY: Record<string, { label: string; className: string }> = {
-    nodejs20: { label: 'Node.js 20', className: 'bg-green-500/20 text-green-300' },
-    deno: { label: 'Deno', className: 'bg-blue-500/20 text-blue-300' },
-    python3: { label: 'Python 3', className: 'bg-yellow-500/20 text-yellow-300' },
+    nodejs20: { label: 'Node.js 20', className: 'bg-green-500/20 text-green-300 light:text-green-600' },
+    deno: { label: 'Deno', className: 'bg-blue-500/20 text-blue-300 light:text-blue-600' },
+    python3: { label: 'Python 3', className: 'bg-yellow-500/20 text-yellow-300 light:text-yellow-700' },
 }
 
 const RuntimeBadge = ({ runtime }: { runtime: string }) => {
-    const display = RUNTIME_DISPLAY[runtime] ?? { label: runtime, className: 'bg-gray-500/20 text-gray-400' }
+    const display = RUNTIME_DISPLAY[runtime] ?? { label: runtime, className: 'bg-gray-500/20 text-gray-400 light:text-gray-600' }
     return (
         <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap ${display.className}`}>
             {display.label}
@@ -183,7 +183,7 @@ export function FunctionsTable({ functions, onEdit }: FunctionsTableProps) {
                 <div className='flex items-center gap-2 justify-center'>
                     <button
                         type='button'
-                        className='p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors'
+                        className='p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 light:hover:text-blue-600 transition-colors'
                         onClick={() => onEdit?.(fn)}
                         title='Edit function'
                     >
@@ -191,7 +191,7 @@ export function FunctionsTable({ functions, onEdit }: FunctionsTableProps) {
                     </button>
                     <button
                         type='button'
-                        className='p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors'
+                        className='p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors'
                         onClick={() => {
                             setDeleteConfirmId(fn.id)
                             setDeleteConfirmName(fn.name)

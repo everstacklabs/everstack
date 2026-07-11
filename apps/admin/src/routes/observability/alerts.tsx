@@ -74,16 +74,18 @@ export const Route = createFileRoute('/observability/alerts')({
 function severityBadge(severity: number) {
     const label = severityLabel(severity)
     const colors: Record<string, string> = {
-        warning: 'bg-yellow-500/15 text-yellow-300',
+        critical: 'bg-red-500/15 text-red-300 light:text-red-600',
+        warning: 'bg-yellow-500/15 text-yellow-300 light:text-yellow-700',
+        info: 'bg-blue-500/15 text-blue-300 light:text-blue-600',
     }
     return colors[label] ?? 'bg-brand-main-700/50 text-brand-main-200'
 }
 
 function statusBadge(status: string) {
     const colors: Record<string, string> = {
-        firing: 'bg-red-500/15 text-red-300',
-        acknowledged: 'bg-yellow-500/15 text-yellow-300',
-        resolved: 'bg-green-500/15 text-green-300',
+        firing: 'bg-red-500/15 text-red-300 light:text-red-600',
+        acknowledged: 'bg-yellow-500/15 text-yellow-300 light:text-yellow-700',
+        resolved: 'bg-green-500/15 text-green-300 light:text-green-600',
     }
     return colors[status] ?? 'bg-brand-main-700/50 text-brand-main-200'
 }
@@ -91,9 +93,9 @@ function statusBadge(status: string) {
 function categoryBadge(category: number) {
     const label = categoryLabel(category)
     const colors: Record<string, string> = {
-        performance: 'bg-purple-500/15 text-purple-300',
-        cost: 'bg-emerald-500/15 text-emerald-300',
-        provider: 'bg-amber-500/15 text-amber-300',
+        performance: 'bg-purple-500/15 text-purple-300 light:text-purple-600',
+        cost: 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600',
+        provider: 'bg-amber-500/15 text-amber-300 light:text-amber-700',
         custom: 'bg-brand-main-700/50 text-brand-main-200',
     }
     return colors[label] ?? 'bg-brand-main-700/50 text-brand-main-200'
@@ -197,7 +199,7 @@ function AlertsPageContent() {
                         <TabsTrigger className={TAB_TRIGGER_CLASS} value="history">
                             History
                             {summary && summary.firingCount > 0 && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-500/15 text-red-300">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-500/15 text-red-300 light:text-red-600">
                                     {summary.firingCount}
                                 </span>
                             )}
@@ -247,7 +249,7 @@ function RulesTab() {
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70">
+            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                 <Loader loaderText="Loading alert rules..." />
             </div>
         )
@@ -255,7 +257,7 @@ function RulesTab() {
 
     if (error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400">
+            <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
                 Error loading alert rules: {error.message}
             </div>
         )
@@ -292,7 +294,7 @@ function RulesTab() {
             render: (rule) => (
                 <div className="flex min-w-0 items-center gap-2">
                     {firingRuleIds.has(rule.id) && (
-                        <BellRing className="h-3.5 w-3.5 shrink-0 text-red-400 animate-pulse" />
+                        <BellRing className="h-3.5 w-3.5 shrink-0 text-red-400 light:text-red-600 animate-pulse" />
                     )}
                     <span className="truncate font-medium text-brand-secondary-100 text-xs">
                         {rule.name}
@@ -363,7 +365,7 @@ function RulesTab() {
                 <div className="flex items-center gap-2 justify-center" data-row-actions>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors text-brand-main-200"
+                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 light:hover:text-blue-600 transition-colors text-brand-main-200"
                         onClick={() => setEditRule(rule)}
                         title="Edit rule"
                     >
@@ -371,7 +373,7 @@ function RulesTab() {
                     </button>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors"
                         onClick={() => {
                             setDeleteConfirmId(rule.id)
                             setDeleteConfirmName(rule.name)
@@ -390,12 +392,12 @@ function RulesTab() {
             {/* Filter bar */}
             <div className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 border-b border-brand-main-800/40 bg-brand-main-900/20">
                 <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-white/45 uppercase tracking-wider">Category</span>
+                    <span className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Category</span>
                     <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                        <SelectTrigger className="h-8 w-[150px] bg-brand-main-900/60 border-brand-main-700 text-xs text-zinc-200">
+                        <SelectTrigger className="h-8 w-[150px] bg-brand-main-900/60 border-brand-main-700 text-xs text-zinc-200 light:text-zinc-800">
                             <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                             <SelectItem value="all">All categories</SelectItem>
                             <SelectItem value="performance">Performance</SelectItem>
                             <SelectItem value="cost">Cost</SelectItem>
@@ -408,7 +410,7 @@ function RulesTab() {
                     <Button
                         size="sm"
                         variant="outline"
-                        className="h-8 text-xs border-brand-main-700 text-zinc-200 hover:text-white hover:bg-brand-main-800"
+                        className="h-8 text-xs border-brand-main-700 text-zinc-200 light:text-zinc-800 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-800"
                         onClick={() => seedBuiltin.mutate()}
                         disabled={seedBuiltin.isPending}
                     >
@@ -431,8 +433,8 @@ function RulesTab() {
                                 <Iconify.Icon icon="solar:bell-linear" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No alert rules found</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No alert rules found</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Click "Seed Built-in Rules" to get started with pre-configured alert rules.
                         </p>
                     </div>
@@ -482,9 +484,9 @@ const STATUS_INDICATOR: Record<string, string> = {
 }
 
 const SEVERITY_ICON_COLOR: Record<string, string> = {
-    critical: 'text-red-400',
-    warning: 'text-yellow-400',
-    info: 'text-blue-400',
+    critical: 'text-red-400 light:text-red-600',
+    warning: 'text-yellow-400 light:text-yellow-700',
+    info: 'text-blue-400 light:text-blue-600',
 }
 
 function HistoryTab() {
@@ -501,7 +503,7 @@ function HistoryTab() {
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70">
+            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                 <Loader loaderText="Loading alert events..." />
             </div>
         )
@@ -509,7 +511,7 @@ function HistoryTab() {
 
     if (error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400">
+            <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
                 Error loading alert events: {error.message}
             </div>
         )
@@ -523,19 +525,19 @@ function HistoryTab() {
             <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
                 {/* Filter bar */}
                 <div className="shrink-0 flex items-center gap-3 px-3 py-2 border-b border-brand-main-800/40 bg-brand-main-900/20">
-                    <span className="text-[11px] text-white/45 uppercase tracking-wider">Status</span>
+                    <span className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">Status</span>
                     <Select value={statusFilter} onValueChange={setStatusFilter}>
-                        <SelectTrigger className="h-8 w-[160px] bg-brand-main-900/60 border-brand-main-700 text-xs text-zinc-200">
+                        <SelectTrigger className="h-8 w-[160px] bg-brand-main-900/60 border-brand-main-700 text-xs text-zinc-200 light:text-zinc-800">
                             <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                             <SelectItem value="all">All events</SelectItem>
                             <SelectItem value="firing">Firing{firingCount > 0 ? ` (${firingCount})` : ''}</SelectItem>
                             <SelectItem value="acknowledged">Acknowledged{ackCount > 0 ? ` (${ackCount})` : ''}</SelectItem>
                             <SelectItem value="resolved">Resolved</SelectItem>
                         </SelectContent>
                     </Select>
-                    <span className="text-[11px] text-white/30 ml-auto">
+                    <span className="text-[11px] text-white/30 light:text-black/30 ml-auto">
                         {filteredEvents.length} event{filteredEvents.length !== 1 ? 's' : ''}
                     </span>
                 </div>
@@ -543,7 +545,7 @@ function HistoryTab() {
                 {/* Log feed */}
                 <div className="flex-1 overflow-y-auto scrollbar-macos">
                     {!filteredEvents.length ? (
-                        <div className="flex-1 flex items-center justify-center text-white/50 py-20">
+                        <div className="flex-1 flex items-center justify-center text-white/50 light:text-black/50 py-20">
                             {events?.length ? 'No events match this filter.' : 'No alert events yet. When alerts fire, they will appear here.'}
                         </div>
                     ) : (
@@ -578,7 +580,7 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
             <div className="shrink-0 flex flex-col items-center gap-1 pt-0.5 w-[130px]">
                 <div className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_INDICATOR[status] ?? STATUS_INDICATOR.resolved}`} />
-                    <span className="text-[11px] text-white/40 font-mono tabular-nums">
+                    <span className="text-[11px] text-white/40 light:text-black/40 font-mono tabular-nums">
                         {formatTimestamp(event.firedAt)}
                     </span>
                 </div>
@@ -588,10 +590,10 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
             <div className="flex-1 min-w-0 flex flex-col gap-1">
                 {/* Rule name + badges */}
                 <div className="flex items-center gap-2 flex-wrap">
-                    <span className={`${SEVERITY_ICON_COLOR[severity] ?? 'text-white/50'}`}>
+                    <span className={`${SEVERITY_ICON_COLOR[severity] ?? 'text-white/50 light:text-black/50'}`}>
                         {severity === 'critical' ? <BellRing size={13} /> : severity === 'warning' ? <BellRing size={13} /> : <Clock size={13} />}
                     </span>
-                    <span className="text-sm font-medium text-white truncate">
+                    <span className="text-sm font-medium text-white light:text-brand-main-50 truncate">
                         {event.alertRuleName || 'Unknown Rule'}
                     </span>
                     <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${statusBadge(status)}`}>
@@ -603,9 +605,9 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
                 </div>
 
                 {/* Metric line */}
-                <div className="flex items-center gap-1.5 text-[11px] text-white/40 font-mono">
-                    <span className="text-white/60">{event.metricValue.toFixed(2)}</span>
-                    <ArrowRight size={10} className="text-white/25" />
+                <div className="flex items-center gap-1.5 text-[11px] text-white/40 light:text-black/40 font-mono">
+                    <span className="text-white/60 light:text-black/60">{event.metricValue.toFixed(2)}</span>
+                    <ArrowRight size={10} className="text-white/25 light:text-black/25" />
                     <span>threshold {event.threshold.toFixed(2)}</span>
                     {event.notificationCount > 1 && (
                         <span className="ml-2 px-1.5 py-0.5 rounded bg-brand-main-700/50 text-brand-main-200 text-[10px] font-medium">
@@ -622,12 +624,12 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
                         <Tooltip
                             side="bottom"
                             delayDuration={200}
-                            contentClassName="rounded bg-brand-main-600 border-brand-main-500 px-2 py-1 text-xs text-white"
+                            contentClassName="rounded bg-brand-main-600 border-brand-main-500 px-2 py-1 text-xs text-white light:text-brand-main-50"
                             content="Acknowledge — silence re-notifications"
                         >
                             <button
                                 type="button"
-                                className="p-1.5 rounded hover:bg-yellow-500/20 hover:text-yellow-400 transition-colors text-brand-main-300"
+                                className="p-1.5 rounded hover:bg-yellow-500/20 hover:text-yellow-400 light:hover:text-yellow-700 transition-colors text-brand-main-300"
                                 onClick={onAcknowledge}
                             >
                                 <Eye size={14} />
@@ -636,12 +638,12 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
                         <Tooltip
                             side="bottom"
                             delayDuration={200}
-                            contentClassName="rounded bg-brand-main-600 border-brand-main-500 px-2 py-1 text-xs text-white"
+                            contentClassName="rounded bg-brand-main-600 border-brand-main-500 px-2 py-1 text-xs text-white light:text-brand-main-50"
                             content="Resolve — mark as no longer firing"
                         >
                             <button
                                 type="button"
-                                className="p-1.5 rounded hover:bg-green-500/20 hover:text-green-400 transition-colors text-brand-main-300"
+                                className="p-1.5 rounded hover:bg-green-500/20 hover:text-green-400 light:hover:text-green-600 transition-colors text-brand-main-300"
                                 onClick={onResolve}
                             >
                                 <CheckCircle size={14} />
@@ -653,12 +655,12 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
                     <Tooltip
                         side="bottom"
                         delayDuration={200}
-                        contentClassName="rounded bg-brand-main-600 border-brand-main-500 px-2 py-1 text-xs text-white"
+                        contentClassName="rounded bg-brand-main-600 border-brand-main-500 px-2 py-1 text-xs text-white light:text-brand-main-50"
                         content="Resolve — mark as no longer firing"
                     >
                         <button
                             type="button"
-                            className="p-1.5 rounded hover:bg-green-500/20 hover:text-green-400 transition-colors text-brand-main-300"
+                            className="p-1.5 rounded hover:bg-green-500/20 hover:text-green-400 light:hover:text-green-600 transition-colors text-brand-main-300"
                             onClick={onResolve}
                         >
                             <CheckCircle size={14} />
@@ -666,7 +668,7 @@ function HistoryLogRow({ event, onAcknowledge, onResolve }: {
                     </Tooltip>
                 )}
                 {status === 'resolved' && (
-                    <span className="text-[10px] text-white/25 pr-1">resolved</span>
+                    <span className="text-[10px] text-white/25 light:text-black/25 pr-1">resolved</span>
                 )}
             </div>
         </div>
@@ -694,7 +696,7 @@ function TargetsTab() {
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70">
+            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                 <Loader loaderText="Loading notification targets..." />
             </div>
         )
@@ -702,7 +704,7 @@ function TargetsTab() {
 
     if (error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400">
+            <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
                 Error loading notification targets: {error.message}
             </div>
         )
@@ -757,26 +759,26 @@ function TargetsTab() {
                     <div className="flex min-w-0 items-center gap-2">
                         {/* Platform / type icon */}
                         {plat ? (
-                            <Iconify.Icon icon={plat.icon} className="h-4 w-4 shrink-0 text-white/60" />
+                            <Iconify.Icon icon={plat.icon} className="h-4 w-4 shrink-0 text-white/60 light:text-black/60" />
                         ) : target.targetType === NotificationTargetType.WEBHOOK ? (
-                            <Globe className="h-4 w-4 shrink-0 text-amber-400/70" />
+                            <Globe className="h-4 w-4 shrink-0 text-amber-400/70 light:text-amber-700/70" />
                         ) : target.targetType === NotificationTargetType.EMAIL ? (
-                            <Mail className="h-4 w-4 shrink-0 text-blue-400/70" />
+                            <Mail className="h-4 w-4 shrink-0 text-blue-400/70 light:text-blue-600/70" />
                         ) : null}
                         <span className="truncate font-medium text-brand-secondary-100 text-xs">
                             {target.name}
                         </span>
                         {plat && (
-                            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-300">
+                            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-300 light:text-emerald-600">
                                 {plat.label}
                             </span>
                         )}
                         {!plat && (
                             <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${target.targetType === NotificationTargetType.CHANNEL
-                                ? 'bg-emerald-500/15 text-emerald-300'
+                                ? 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600'
                                 : target.targetType === NotificationTargetType.WEBHOOK
-                                    ? 'bg-amber-500/15 text-amber-300'
-                                    : 'bg-blue-500/15 text-blue-300'
+                                    ? 'bg-amber-500/15 text-amber-300 light:text-amber-700'
+                                    : 'bg-blue-500/15 text-blue-300 light:text-blue-600'
                                 }`}>
                                 {targetTypeLabel(target.targetType)}
                             </span>
@@ -816,7 +818,7 @@ function TargetsTab() {
                 if (target.emailAddresses?.length) {
                     return <span className="truncate text-xs text-brand-main-100">{target.emailAddresses.length} email(s)</span>
                 }
-                return <span className="text-xs text-white/30">—</span>
+                return <span className="text-xs text-white/30 light:text-black/30">—</span>
             },
         },
         {
@@ -845,7 +847,7 @@ function TargetsTab() {
                 <div className="flex items-center gap-2 justify-center" data-row-actions>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors text-brand-main-200"
+                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 light:hover:text-blue-600 transition-colors text-brand-main-200"
                         onClick={() => setEditTarget(target)}
                         title="Edit target"
                     >
@@ -853,7 +855,7 @@ function TargetsTab() {
                     </button>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors text-brand-main-200"
+                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 light:hover:text-blue-600 transition-colors text-brand-main-200"
                         onClick={() => handleTest(target.id)}
                         title="Test target"
                     >
@@ -861,7 +863,7 @@ function TargetsTab() {
                     </button>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors text-brand-main-200"
+                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors text-brand-main-200"
                         onClick={() => {
                             setDeleteConfirmId(target.id)
                             setDeleteConfirmName(target.name)
@@ -890,8 +892,8 @@ function TargetsTab() {
                                 <Iconify.Icon icon="solar:bell-linear" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No notification targets</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No notification targets</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Create a target to receive alert notifications via your existing channels.
                         </p>
                     </div>

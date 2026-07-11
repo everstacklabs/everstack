@@ -43,7 +43,7 @@ export function FilterAction({ action }: FilterActionProps) {
     if (action.filterType === 'select') {
         return (
             <Select key={action.key} value={currentValue} onValueChange={handleValueChange}>
-                <SelectTrigger className={`bg-brand-main-800 border-brand-main-600 text-white ${action.className || ''}`}>
+                <SelectTrigger className={`bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50 ${action.className || ''}`}>
                     <SelectValue placeholder={action.label} />
                 </SelectTrigger>
                 <SelectContent className="bg-brand-main-800 border-brand-main-600">
@@ -51,7 +51,7 @@ export function FilterAction({ action }: FilterActionProps) {
                         <SelectItem
                             key={option.value}
                             value={option.value}
-                            className="text-white hover:bg-brand-main-700 focus:bg-brand-main-700"
+                            className="text-white light:text-brand-main-50 hover:bg-brand-main-700 focus:bg-brand-main-700"
                         >
                             {option.label}
                         </SelectItem>
@@ -63,7 +63,7 @@ export function FilterAction({ action }: FilterActionProps) {
 
     // For other filter types (date-range, multi-select), we can extend this component
     return (
-        <div className="text-white/70 text-sm">
+        <div className="text-white/70 light:text-black/70 text-sm">
             {action.filterType} filter not implemented yet
         </div>
     )

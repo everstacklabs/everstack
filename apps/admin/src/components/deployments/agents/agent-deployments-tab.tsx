@@ -29,8 +29,8 @@ export function AgentDeploymentsTab({ agentId, agentName }: AgentDeploymentsTabP
                             <Iconify.Icon icon="heroicons:rocket-launch" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white mb-2">No API deployments</h3>
-                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4">
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No API deployments</h3>
+                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed mb-4">
                         Deploy this agent as an API endpoint to allow external clients to invoke it with their own auth and rate limits.
                     </p>
                     <Button onClick={() => setShowDeploySheet(true)}>
@@ -91,9 +91,9 @@ export function AgentDeploymentsTab({ agentId, agentName }: AgentDeploymentsTabP
 
 function StatusBadge({ status }: { status: string }) {
     const styles: Record<string, string> = {
-        active: 'bg-green-500/20 text-green-300',
-        paused: 'bg-amber-500/20 text-amber-300',
-        retired: 'bg-gray-500/20 text-gray-400',
+        active: 'bg-green-500/20 text-green-300 light:text-green-600',
+        paused: 'bg-amber-500/20 text-amber-300 light:text-amber-700',
+        retired: 'bg-gray-500/20 text-gray-400 light:text-gray-600',
     }
     return (
         <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${styles[status] ?? styles.retired}`}>

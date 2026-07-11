@@ -9,7 +9,7 @@ import type {
 import { KpiChartCard } from './kpi-chart-card'
 import { TopNCard } from './top-n-card'
 import {
-  BOARD_COLORS,
+  boardColors,
   formatCompactNumber,
   formatLatency,
   formatPercentRatio,
@@ -18,7 +18,7 @@ import {
   windowMsFromGranularity,
 } from './format'
 
-const { TooltipProvider } = ui
+const { TooltipProvider, useChartMode } = ui
 
 // One-line explanation per panel, shown via an info tooltip on the title.
 const BOARD_INFO: Record<BoardGraphKey, string> = {
@@ -95,6 +95,8 @@ export function MetricsBoard({
   visibleGraphs: Record<BoardGraphKey, boolean>
 }) {
   const navigate = useNavigate()
+  const mode = useChartMode()
+  const colors = boardColors(mode)
   const dashboard = dashboardResp?.dashboard
   const deltas = dashboardResp?.deltas
   const timeFmt = filters.interval === 'day' ? 'MMM D' : 'MMM D HH:mm'
@@ -157,7 +159,7 @@ export function MetricsBoard({
           delta={compare ? deltas?.requests : undefined}
           data={requestData}
           previousData={previousRequestData}
-          color={BOARD_COLORS.requests}
+          color={colors.requests}
           large
           height={252}
           timeFmt={timeFmt}
@@ -177,7 +179,7 @@ export function MetricsBoard({
             delta={compare ? deltas?.errors : undefined}
             data={errorData}
             previousData={previousErrorData}
-            color={BOARD_COLORS.errors}
+            color={colors.errors}
             timeFmt={timeFmt}
             currentStart={filters.startTime}
             previousStart={previousStart}
@@ -194,7 +196,7 @@ export function MetricsBoard({
             delta={compare ? deltas?.errorRate : undefined}
             data={errorRateData}
             previousData={previousErrorRateData}
-            color={BOARD_COLORS.errorRate}
+            color={colors.errorRate}
             timeFmt={timeFmt}
             currentStart={filters.startTime}
             previousStart={previousStart}
@@ -211,7 +213,7 @@ export function MetricsBoard({
             delta={compare ? deltas?.cost : undefined}
             data={costData}
             previousData={previousCostData}
-            color={BOARD_COLORS.cost}
+            color={colors.cost}
             timeFmt={timeFmt}
             currentStart={filters.startTime}
             previousStart={previousStart}
@@ -284,7 +286,7 @@ export function MetricsBoard({
             delta={compare ? deltas?.ttftP50 : undefined}
             data={ttftP50Data}
             previousData={previousTtftP50Data}
-            color={BOARD_COLORS.ttftP50}
+            color={colors.ttftP50}
             timeFmt={timeFmt}
             currentStart={filters.startTime}
             previousStart={previousStart}
@@ -300,7 +302,7 @@ export function MetricsBoard({
             delta={compare ? deltas?.ttftP95 : undefined}
             data={ttftP95Data}
             previousData={previousTtftP95Data}
-            color={BOARD_COLORS.ttftP95}
+            color={colors.ttftP95}
             timeFmt={timeFmt}
             currentStart={filters.startTime}
             previousStart={previousStart}

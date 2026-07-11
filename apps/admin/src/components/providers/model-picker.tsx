@@ -90,8 +90,8 @@ export function ModelPicker({
         className={cn(
           'flex items-center gap-1.5 font-medium transition-colors',
           isCompact
-            ? 'h-7 rounded px-2 text-[11px] border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 hover:text-white/90 hover:border-brand-main-600'
-            : 'rounded px-3 py-1.5 text-xs border border-brand-main-600 bg-brand-main-900/50 text-white/70 hover:text-white hover:bg-brand-main-800',
+            ? 'h-7 rounded px-2 text-[11px] border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600'
+            : 'rounded px-3 py-1.5 text-xs border border-brand-main-600 bg-brand-main-900/50 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-800',
           className,
         )}
       >
@@ -104,26 +104,26 @@ export function ModelPicker({
         <div className="absolute bottom-full right-0 mb-1 w-auto max-h-80 rounded border border-brand-main-600 bg-brand-main-800 shadow-xl z-50 flex flex-col">
           {/* Search */}
           <div className="flex items-center gap-2 px-2.5 py-2 border-b border-brand-main-700">
-            <Search className="size-3.5 text-white/30 shrink-0" />
+            <Search className="size-3.5 text-white/30 light:text-black/30 shrink-0" />
             <input
               ref={searchRef}
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search models..."
-              className="flex-1 bg-transparent text-xs text-white placeholder:text-white/25 focus:outline-none"
+              className="flex-1 bg-transparent text-xs text-white light:text-brand-main-50 placeholder:text-white/25 light:placeholder:text-black/25 focus:outline-none"
             />
           </div>
 
           {/* Model list */}
           <div className="flex-1 overflow-y-auto overflow-x-hidden [&::-webkit-scrollbar]:w-[3px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-white/15 [&::-webkit-scrollbar-track]:bg-transparent">
             {isLoading && (
-              <p className="px-3 py-4 text-center text-xs text-white/30">Loading models...</p>
+              <p className="px-3 py-4 text-center text-xs text-white/30 light:text-black/30">Loading models...</p>
             )}
 
             {!isLoading && filteredProviders.length === 0 && (
               <div className="px-3 py-4 text-center space-y-1">
-                <p className="text-xs text-white/30">
+                <p className="text-xs text-white/30 light:text-black/30">
                   {providers?.length === 0 ? 'No providers configured' : 'No models match'}
                 </p>
                 {providers?.length === 0 && (
@@ -136,7 +136,7 @@ export function ModelPicker({
 
             {filteredProviders.map((group) => (
               <div key={group.provider}>
-                <div className="flex items-center gap-2 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-white/30 sticky top-0 bg-brand-main-800">
+                <div className="flex items-center gap-2 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-white/30 light:text-black/30 sticky top-0 bg-brand-main-800">
                   <ProviderLogo provider={group.provider} className="size-3.5 opacity-60" />
                   {formatProviderName(group.provider)}
                 </div>

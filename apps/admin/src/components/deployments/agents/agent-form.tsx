@@ -1844,13 +1844,13 @@ export function AgentFormDialog({
               >
                 <TabsList className="w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1 shrink-0">
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
                     value="basics"
                   >
                     Basics
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
                     value="tools"
                   >
                     Tools
@@ -1861,7 +1861,7 @@ export function AgentFormDialog({
                     )}
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
                     value="mcp"
                   >
                     MCP
@@ -1872,25 +1872,25 @@ export function AgentFormDialog({
                     )}
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
                     value="behavior"
                   >
                     Behavior
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
                     value="sandbox"
                   >
                     Sandbox
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
                     value="memory"
                   >
                     Memory
                   </TabsTrigger>
                   <TabsTrigger
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
                     value="skills"
                   >
                     Skills
@@ -1902,7 +1902,7 @@ export function AgentFormDialog({
                   </TabsTrigger>
                   {lifecycleMode === AgentLifecycleMode.PERSISTENT && (
                     <TabsTrigger
-                      className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                      className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
                       value="identity"
                     >
                       Identity
@@ -1910,7 +1910,7 @@ export function AgentFormDialog({
                   )}
                   {isEditing && (
                     <TabsTrigger
-                      className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                      className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3 light:hover:text-brand-main-50"
                       value="peers"
                     >
                       Peers
@@ -1962,7 +1962,7 @@ export function AgentFormDialog({
                           <SelectValue
                             placeholder={
                               modelsLoading
-                                ? 'Loading models...'
+                                ?'Loading models...'
                                 : 'Select a model'
                             }
                           />
@@ -1983,7 +1983,7 @@ export function AgentFormDialog({
                     ) : (
                       <div className="space-y-2">
                         <div className="rounded-lg border border-dashed border-brand-main-500 bg-brand-main-900/40 p-3 space-y-2.5">
-                          <p className="text-xs text-white/50">
+                          <p className="text-xs text-white/50 light:text-black/50">
                             No LLM providers configured. Connect a provider to
                             select models.
                           </p>
@@ -2081,7 +2081,7 @@ export function AgentFormDialog({
                                   setConnectProviderName(p.name)
                                   setConnectProviderOpen(true)
                                 }}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/80 px-2.5 py-1.5 text-xs text-zinc-300 transition-colors hover:border-brand-secondary-500 hover:text-white"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/80 px-2.5 py-1.5 text-xs text-zinc-300 transition-colors hover:border-brand-secondary-500 hover:text-white light:hover:text-brand-main-50"
                               >
                                 <Iconify.Icon
                                   icon={p.icon}
@@ -2164,7 +2164,7 @@ export function AgentFormDialog({
                         </SelectItem>
                       </SelectContent>
                     </Select>
-                    <p className="text-[11px] text-white/40">
+                    <p className="text-[11px] text-white/40 light:text-black/40">
                       {lifecycleMode === AgentLifecycleMode.PERSISTENT
                         ? 'Agent runs 24/7 with persistent sandbox, identity, and channel bindings.'
                         : 'Agent runs only during active sessions. Sandbox is destroyed after each session.'}
@@ -2308,10 +2308,10 @@ export function AgentFormDialog({
 
                   <div className="flex items-center justify-between rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2">
                     <div className="space-y-0.5">
-                      <Label className="text-xs text-white/75">
+                      <Label className="text-xs text-white/75 light:text-black/75">
                         Hidden in default lists
                       </Label>
-                      <p className="text-[11px] text-white/40">
+                      <p className="text-[11px] text-white/40 light:text-black/40">
                         Hide from primary agent selectors unless include-hidden
                         is enabled.
                       </p>
@@ -2402,7 +2402,7 @@ export function AgentFormDialog({
                       Model Fallback
                     </div>
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs text-white/60">
+                      <Label className="text-xs text-white/60 light:text-black/60">
                         Enable fallback
                       </Label>
                       <Switch
@@ -2464,32 +2464,32 @@ export function AgentFormDialog({
                                 key={fm}
                                 className="flex items-center gap-2 bg-brand-main-800/50 rounded px-2.5 py-1.5"
                               >
-                                <span className="text-xs text-white/40 w-4 text-center">
+                                <span className="text-xs text-white/40 w-4 text-center light:text-black/40">
                                   {i + 1}
                                 </span>
-                                <span className="text-xs text-white/80 flex-1 truncate">
+                                <span className="text-xs text-white/80 flex-1 truncate light:text-black/80">
                                   {fm}
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() => moveFallbackModel(i, 'up')}
+                                  onClick={() => moveFallbackModel(i,'up')}
                                   disabled={i === 0}
-                                  className="p-0.5 text-white/30 hover:text-white/60 disabled:opacity-30 disabled:cursor-not-allowed"
+                                  className="p-0.5 text-white/30 hover:text-white/60 disabled:opacity-30 disabled:cursor-not-allowed light:text-black/30 light:hover:text-black/60"
                                 >
                                   <ChevronUp className="w-3 h-3" />
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => moveFallbackModel(i, 'down')}
+                                  onClick={() => moveFallbackModel(i,'down')}
                                   disabled={i === fallbackModels.length - 1}
-                                  className="p-0.5 text-white/30 hover:text-white/60 disabled:opacity-30 disabled:cursor-not-allowed"
+                                  className="p-0.5 text-white/30 hover:text-white/60 disabled:opacity-30 disabled:cursor-not-allowed light:text-black/30 light:hover:text-black/60"
                                 >
                                   <ChevronDown className="w-3 h-3" />
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => removeFallbackModel(fm)}
-                                  className="p-0.5 text-white/30 hover:text-red-400"
+                                  className="p-0.5 text-white/30 hover:text-red-400 light:text-black/30"
                                 >
                                   <X className="w-3 h-3" />
                                 </button>
@@ -2506,7 +2506,7 @@ export function AgentFormDialog({
                       Sub-Agent Spawning
                     </div>
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs text-white/60">
+                      <Label className="text-xs text-white/60 light:text-black/60">
                         Enable spawning
                       </Label>
                       <Switch
@@ -2518,7 +2518,7 @@ export function AgentFormDialog({
                       <>
                         <div className="grid grid-cols-2 gap-3">
                           <div className="space-y-1 col-span-2">
-                            <Label className="text-xs text-white/60">
+                            <Label className="text-xs text-white/60 light:text-black/60">
                               Planning Mode
                             </Label>
                             <Select
@@ -2537,14 +2537,14 @@ export function AgentFormDialog({
                                 </SelectItem>
                               </SelectContent>
                             </Select>
-                            <p className="text-[10px] text-white/40">
+                            <p className="text-[10px] text-white/40 light:text-black/40">
                               When on, an LLM analyzes each task and dynamically
                               decomposes it into sub-agents before execution.
                             </p>
                           </div>
-                          {spawnPlanningMode === 'on' && (
+                          {spawnPlanningMode ==='on' && (
                             <div className="space-y-1 col-span-2">
-                              <Label className="text-xs text-white/60">
+                              <Label className="text-xs text-white/60 light:text-black/60">
                                 Planner Model
                               </Label>
                               <Input
@@ -2555,7 +2555,7 @@ export function AgentFormDialog({
                                 placeholder="gpt-4o-mini"
                                 className={brandInputClass}
                               />
-                              <p className="text-[10px] text-white/40">
+                              <p className="text-[10px] text-white/40 light:text-black/40">
                                 A fast, cheap model for task decomposition. The
                                 planner only runs once per session.
                               </p>
@@ -2564,7 +2564,7 @@ export function AgentFormDialog({
                           <div className="space-y-1">
                             <Label
                               htmlFor="spawnMaxDepth"
-                              className="text-xs text-white/60"
+                              className="text-xs text-white/60 light:text-black/60"
                             >
                               Max Depth
                             </Label>
@@ -2583,7 +2583,7 @@ export function AgentFormDialog({
                           <div className="space-y-1">
                             <Label
                               htmlFor="spawnMaxTotal"
-                              className="text-xs text-white/60"
+                              className="text-xs text-white/60 light:text-black/60"
                             >
                               Max Total Spawns
                             </Label>
@@ -2602,7 +2602,7 @@ export function AgentFormDialog({
                           <div className="space-y-1">
                             <Label
                               htmlFor="spawnTimeout"
-                              className="text-xs text-white/60"
+                              className="text-xs text-white/60 light:text-black/60"
                             >
                               Child Timeout (sec)
                             </Label>
@@ -2621,7 +2621,7 @@ export function AgentFormDialog({
                           <div className="space-y-1">
                             <Label
                               htmlFor="spawnTokenBudget"
-                              className="text-xs text-white/60"
+                              className="text-xs text-white/60 light:text-black/60"
                             >
                               Token Budget
                             </Label>
@@ -2639,12 +2639,12 @@ export function AgentFormDialog({
                             />
                           </div>
                         </div>
-                        <div className="flex items-center justify-between pt-2 border-t border-white/5">
+                        <div className="flex items-center justify-between pt-2 border-t border-white/5 light:border-black/5">
                           <div>
-                            <Label className="text-xs text-white/60">
+                            <Label className="text-xs text-white/60 light:text-black/60">
                               Async Mode
                             </Label>
-                            <p className="text-[10px] text-white/40">
+                            <p className="text-[10px] text-white/40 light:text-black/40">
                               Spawns return immediately and run in the
                               background. Use check_task to poll results.
                             </p>
@@ -2663,7 +2663,7 @@ export function AgentFormDialog({
                       Context Forking
                     </div>
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs text-white/60">
+                      <Label className="text-xs text-white/60 light:text-black/60">
                         Enable forking
                       </Label>
                       <Switch
@@ -2676,7 +2676,7 @@ export function AgentFormDialog({
                         <div className="space-y-1">
                           <Label
                             htmlFor="forkMaxConcurrent"
-                            className="text-xs text-white/60"
+                            className="text-xs text-white/60 light:text-black/60"
                           >
                             Max Concurrent
                           </Label>
@@ -2695,7 +2695,7 @@ export function AgentFormDialog({
                         <div className="space-y-1">
                           <Label
                             htmlFor="forkTimeout"
-                            className="text-xs text-white/60"
+                            className="text-xs text-white/60 light:text-black/60"
                           >
                             Timeout (sec)
                           </Label>
@@ -2720,7 +2720,7 @@ export function AgentFormDialog({
                       Context Monitor
                     </div>
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs text-white/60">
+                      <Label className="text-xs text-white/60 light:text-black/60">
                         Enable context compaction
                       </Label>
                       <Switch
@@ -2733,7 +2733,7 @@ export function AgentFormDialog({
                         <div className="space-y-1">
                           <Label
                             htmlFor="monitorMaxTokens"
-                            className="text-xs text-white/60"
+                            className="text-xs text-white/60 light:text-black/60"
                           >
                             Max Context Tokens
                           </Label>
@@ -2753,7 +2753,7 @@ export function AgentFormDialog({
                         <div className="space-y-1">
                           <Label
                             htmlFor="monitorModel"
-                            className="text-xs text-white/60"
+                            className="text-xs text-white/60 light:text-black/60"
                           >
                             Summarization Model
                           </Label>
@@ -2776,7 +2776,7 @@ export function AgentFormDialog({
                       Knowledge Digest
                     </div>
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs text-white/60">
+                      <Label className="text-xs text-white/60 light:text-black/60">
                         Enable digest bulletin
                       </Label>
                       <Switch
@@ -2789,7 +2789,7 @@ export function AgentFormDialog({
                         <div className="space-y-1">
                           <Label
                             htmlFor="digestInterval"
-                            className="text-xs text-white/60"
+                            className="text-xs text-white/60 light:text-black/60"
                           >
                             Refresh Interval (sec)
                           </Label>
@@ -2809,7 +2809,7 @@ export function AgentFormDialog({
                         <div className="space-y-1">
                           <Label
                             htmlFor="digestModel"
-                            className="text-xs text-white/60"
+                            className="text-xs text-white/60 light:text-black/60"
                           >
                             Digest Model
                           </Label>
@@ -2824,7 +2824,7 @@ export function AgentFormDialog({
                         <div className="space-y-1 col-span-2">
                           <Label
                             htmlFor="digestMaxSize"
-                            className="text-xs text-white/60"
+                            className="text-xs text-white/60 light:text-black/60"
                           >
                             Max Bulletin Size (tokens)
                           </Label>
@@ -2852,13 +2852,13 @@ export function AgentFormDialog({
                   className="space-y-4 mt-0 flex-1 min-h-0 overflow-y-auto scrollbar-macos data-[state=inactive]:hidden"
                 >
                   {lifecycleMode === AgentLifecycleMode.PERSISTENT ? (
-                    <p className="text-[11px] text-white/40">
+                    <p className="text-[11px] text-white/40 light:text-black/40">
                       Persistent agents always run with a sandbox. Choose which
                       sandbox to use below.
                     </p>
                   ) : (
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs text-white/60">
+                      <Label className="text-xs text-white/60 light:text-black/60">
                         Enable sandbox
                       </Label>
                       <Switch
@@ -2872,7 +2872,7 @@ export function AgentFormDialog({
                     <div className="space-y-4">
                       {/* Sandbox mode: New vs Existing */}
                       <div className="space-y-1.5">
-                        <Label className="text-xs text-white/60">
+                        <Label className="text-xs text-white/60 light:text-black/60">
                           Sandbox source
                         </Label>
                         <div className="flex gap-1.5">
@@ -2907,7 +2907,7 @@ export function AgentFormDialog({
                       {/* Existing sandbox selector */}
                       {sandboxMode === 'existing' && (
                         <div className="space-y-1">
-                          <Label className="text-xs text-white/60">
+                          <Label className="text-xs text-white/60 light:text-black/60">
                             Running sandbox
                           </Label>
                           <Select
@@ -2937,7 +2937,7 @@ export function AgentFormDialog({
                               )}
                             </SelectContent>
                           </Select>
-                          <p className="text-[10px] text-white/40 mt-1">
+                          <p className="text-[10px] text-white/40 mt-1 light:text-black/40">
                             The agent will share this sandbox instead of
                             creating a new one.
                           </p>
@@ -2945,12 +2945,12 @@ export function AgentFormDialog({
                       )}
 
                       {/* Template selector (only for new sandbox, hidden for persistent agents) */}
-                      {sandboxMode === 'new' &&
+                      {sandboxMode ==='new' &&
                         lifecycleMode !== AgentLifecycleMode.PERSISTENT && (
                           <>
                             {/* Template selector */}
                             <div className="space-y-1.5">
-                              <Label className="text-xs text-white/60">
+                              <Label className="text-xs text-white/60 light:text-black/60">
                                 Template
                               </Label>
                               <div className="flex flex-wrap gap-1.5">
@@ -3008,7 +3008,7 @@ export function AgentFormDialog({
                               <div className="space-y-1">
                                 <Label
                                   htmlFor="sandboxImage"
-                                  className="text-xs text-white/60"
+                                  className="text-xs text-white/60 light:text-black/60"
                                 >
                                   Image
                                 </Label>
@@ -3026,7 +3026,7 @@ export function AgentFormDialog({
 
                             {/* Machine profile selector */}
                             <div className="space-y-1">
-                              <Label className="text-xs text-white/60">
+                              <Label className="text-xs text-white/60 light:text-black/60">
                                 Machine
                               </Label>
                               <Select
@@ -3065,7 +3065,7 @@ export function AgentFormDialog({
                               <div className="space-y-1">
                                 <Label
                                   htmlFor="sandboxCpu"
-                                  className="text-xs text-white/60"
+                                  className="text-xs text-white/60 light:text-black/60"
                                 >
                                   CPU Limit
                                 </Label>
@@ -3093,7 +3093,7 @@ export function AgentFormDialog({
                               <div className="space-y-1">
                                 <Label
                                   htmlFor="sandboxMemory"
-                                  className="text-xs text-white/60"
+                                  className="text-xs text-white/60 light:text-black/60"
                                 >
                                   Memory (MB)
                                 </Label>
@@ -3121,7 +3121,7 @@ export function AgentFormDialog({
                               <div className="space-y-1">
                                 <Label
                                   htmlFor="sandboxDisk"
-                                  className="text-xs text-white/60"
+                                  className="text-xs text-white/60 light:text-black/60"
                                 >
                                   Disk (MB)
                                 </Label>
@@ -3149,7 +3149,7 @@ export function AgentFormDialog({
                               <div className="space-y-1">
                                 <Label
                                   htmlFor="sandboxTimeout"
-                                  className="text-xs text-white/60"
+                                  className="text-xs text-white/60 light:text-black/60"
                                 >
                                   Timeout (sec)
                                 </Label>
@@ -3171,7 +3171,7 @@ export function AgentFormDialog({
 
                             {/* Compute cost estimate */}
                             {sandboxPricing.enabled && (
-                              <p className="text-[11px] text-white/40">
+                              <p className="text-[11px] text-white/40 light:text-black/40">
                                 Est. compute: {formatCost(computeCost.perHour)}
                                 /hr · {formatCost(computeCost.perDay)}/day ·{' '}
                                 {formatCost(computeCost.perMonth)}/mo
@@ -3181,7 +3181,7 @@ export function AgentFormDialog({
                             <div className="space-y-1">
                               <Label
                                 htmlFor="sandboxNetwork"
-                                className="text-xs text-white/60"
+                                className="text-xs text-white/60 light:text-black/60"
                               >
                                 Network Mode
                               </Label>
@@ -3209,10 +3209,10 @@ export function AgentFormDialog({
 
                             {sandboxNetworkMode === 'whitelist' && (
                               <div className="space-y-2">
-                                <Label className="text-xs text-white/60">
+                                <Label className="text-xs text-white/60 light:text-black/60">
                                   Allowed Hosts
                                 </Label>
-                                <p className="text-[11px] text-white/35">
+                                <p className="text-[11px] text-white/35 light:text-black/35">
                                   Domains the sandbox can reach. Package
                                   registries (npm, PyPI, cargo, Go) are always
                                   included by default.
@@ -3272,7 +3272,7 @@ export function AgentFormDialog({
                                     {sandboxAllowedHosts.map((host) => (
                                       <span
                                         key={host}
-                                        className="inline-flex items-center gap-1 rounded bg-brand-main-800 px-2 py-0.5 text-xs text-white/70"
+                                        className="inline-flex items-center gap-1 rounded bg-brand-main-800 px-2 py-0.5 text-xs text-white/70 light:text-black/70"
                                       >
                                         {host}
                                         <button
@@ -3282,7 +3282,7 @@ export function AgentFormDialog({
                                               prev.filter((h) => h !== host),
                                             )
                                           }
-                                          className="text-white/30 hover:text-red-400"
+                                          className="text-white/30 hover:text-red-400 light:text-black/30"
                                         >
                                           <X className="w-3 h-3" />
                                         </button>
@@ -3294,14 +3294,14 @@ export function AgentFormDialog({
                             )}
 
                             <div className="space-y-3 rounded-md border border-brand-main-700/80 bg-brand-main-900/25 p-3">
-                              <div className="text-[11px] font-medium uppercase tracking-wider text-white/50">
+                              <div className="text-[11px] font-medium uppercase tracking-wider text-white/50 light:text-black/50">
                                 GitHub Source (optional)
                               </div>
 
                               <div className="space-y-1">
                                 <Label
                                   htmlFor="sandboxGitInstallation"
-                                  className="text-xs text-white/60"
+                                  className="text-xs text-white/60 light:text-black/60"
                                 >
                                   GitHub Installation
                                 </Label>
@@ -3354,7 +3354,7 @@ export function AgentFormDialog({
                                 </Select>
                                 {gitHubInstallations.length === 0 &&
                                   !gitHubInstallationsLoading && (
-                                    <p className="text-[11px] text-white/35">
+                                    <p className="text-[11px] text-white/35 light:text-black/35">
                                       No linked GitHub installations found.
                                       Connect GitHub in Settings Integrations.
                                     </p>
@@ -3364,7 +3364,7 @@ export function AgentFormDialog({
                               {selectedGitInstallationId > 0 && (
                                 <>
                                   {/* <div className="space-y-1">
-                                                        <Label htmlFor="sandboxGitRepoSearch" className="text-xs text-white/60">Repository Search</Label>
+                                                        <Label htmlFor="sandboxGitRepoSearch" className="text-xs text-white/60 light:text-black/60">Repository Search</Label>
                                                         <Input
                                                             id="sandboxGitRepoSearch"
                                                             className={brandInputClass}
@@ -3375,7 +3375,7 @@ export function AgentFormDialog({
                                                     </div> */}
 
                                   <div className="space-y-1">
-                                    <Label className="text-xs text-white/60">
+                                    <Label className="text-xs text-white/60 light:text-black/60">
                                       Repository (dropdown)
                                     </Label>
                                     <Select
@@ -3430,7 +3430,7 @@ export function AgentFormDialog({
                               )}
 
                               {/* <div className="space-y-1">
-                                                <Label htmlFor="sandboxGitRepo" className="text-xs text-white/60">Repository (manual)</Label>
+                                                <Label htmlFor="sandboxGitRepo" className="text-xs text-white/60 light:text-black/60">Repository (manual)</Label>
                                                 <Input
                                                     id="sandboxGitRepo"
                                                     className={brandInputClass}
@@ -3443,7 +3443,7 @@ export function AgentFormDialog({
                               {selectedGitInstallationId > 0 &&
                                 parsedSandboxRepo && (
                                   <div className="space-y-1">
-                                    <Label className="text-xs text-white/60">
+                                    <Label className="text-xs text-white/60 light:text-black/60">
                                       Branch (dropdown)
                                     </Label>
                                     <Select
@@ -3485,7 +3485,7 @@ export function AgentFormDialog({
                                 )}
 
                               {/* <div className="space-y-1">
-                                                <Label htmlFor="sandboxGitBranch" className="text-xs text-white/60">Branch (manual optional)</Label>
+                                                <Label htmlFor="sandboxGitBranch" className="text-xs text-white/60 light:text-black/60">Branch (manual optional)</Label>
                                                 <Input
                                                     id="sandboxGitBranch"
                                                     className={brandInputClass}
@@ -3518,7 +3518,7 @@ export function AgentFormDialog({
 
                         {browserEnabled && (
                           <div className="flex items-center justify-between">
-                            <Label className="text-xs text-white/60">
+                            <Label className="text-xs text-white/60 light:text-black/60">
                               Headless mode
                             </Label>
                             <Switch

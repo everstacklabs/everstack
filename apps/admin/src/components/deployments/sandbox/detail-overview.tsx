@@ -24,7 +24,7 @@ export function DetailOverview() {
 
     if (!inst) {
         return (
-            <div className="flex items-center justify-center h-full text-sm text-white/50">
+            <div className="flex items-center justify-center h-full text-sm text-white/50 light:text-black/50">
                 Sandbox not found.
             </div>
         )
@@ -40,52 +40,52 @@ export function DetailOverview() {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 max-w-5xl">
                 {/* Facts */}
                 <section className="rounded-lg border border-brand-main-700 bg-brand-main-900/50 p-4">
-                    <h3 className="text-sm font-medium text-white/80 mb-3">Details</h3>
+                    <h3 className="text-sm font-medium text-white/80 light:text-black/80 mb-3">Details</h3>
                     <dl className="grid grid-cols-[130px_1fr] gap-y-2 text-sm">
-                        <dt className="text-white/45">State</dt>
-                        <dd className="text-white/85">{sandboxStatusLabel(inst)}</dd>
+                        <dt className="text-white/45 light:text-black/45">State</dt>
+                        <dd className="text-white/85 light:text-black/85">{sandboxStatusLabel(inst)}</dd>
                         {inst.errorReason && (
                             <>
-                                <dt className="text-white/45">Error</dt>
+                                <dt className="text-white/45 light:text-black/45">Error</dt>
                                 <dd className="text-brand-secondary-200 font-mono text-xs">{inst.errorReason}</dd>
                             </>
                         )}
-                        <dt className="text-white/45">Image</dt>
-                        <dd className="text-white/85 font-mono text-xs break-all">{inst.image}</dd>
-                        <dt className="text-white/45">Backend</dt>
-                        <dd className="text-white/85">{inst.backend}</dd>
+                        <dt className="text-white/45 light:text-black/45">Image</dt>
+                        <dd className="text-white/85 light:text-black/85 font-mono text-xs break-all">{inst.image}</dd>
+                        <dt className="text-white/45 light:text-black/45">Backend</dt>
+                        <dd className="text-white/85 light:text-black/85">{inst.backend}</dd>
                         {(cpu || memoryMb || diskMb) ? (
                             <>
-                                <dt className="text-white/45">Resources</dt>
-                                <dd className="text-white/85">
+                                <dt className="text-white/45 light:text-black/45">Resources</dt>
+                                <dd className="text-white/85 light:text-black/85">
                                     {[cpu ? `${cpu} vCPU` : null, memoryMb ? `${memoryMb} MB` : null, diskMb ? `${Number(diskMb) / 1024} GB disk` : null]
                                         .filter(Boolean)
                                         .join(' · ')}
                                 </dd>
                             </>
                         ) : null}
-                        <dt className="text-white/45">Created</dt>
-                        <dd className="text-white/85">{inst.createdAt ? new Date(inst.createdAt).toLocaleString() : ''}</dd>
+                        <dt className="text-white/45 light:text-black/45">Created</dt>
+                        <dd className="text-white/85 light:text-black/85">{inst.createdAt ? new Date(inst.createdAt).toLocaleString() : ''}</dd>
                         {inst.lastUsedAt && (
                             <>
-                                <dt className="text-white/45">Last activity</dt>
-                                <dd className="text-white/85">{new Date(inst.lastUsedAt).toLocaleString()}</dd>
+                                <dt className="text-white/45 light:text-black/45">Last activity</dt>
+                                <dd className="text-white/85 light:text-black/85">{new Date(inst.lastUsedAt).toLocaleString()}</dd>
                             </>
                         )}
-                        <dt className="text-white/45">Auto-stop</dt>
-                        <dd className="text-white/85">{formatMinutes(inst.autoStopInterval)}</dd>
-                        <dt className="text-white/45">Auto-archive</dt>
-                        <dd className="text-white/85">{formatMinutes(inst.autoArchiveInterval)}</dd>
-                        <dt className="text-white/45">Auto-delete</dt>
-                        <dd className="text-white/85">{formatMinutes(inst.autoDeleteInterval)}</dd>
+                        <dt className="text-white/45 light:text-black/45">Auto-stop</dt>
+                        <dd className="text-white/85 light:text-black/85">{formatMinutes(inst.autoStopInterval)}</dd>
+                        <dt className="text-white/45 light:text-black/45">Auto-archive</dt>
+                        <dd className="text-white/85 light:text-black/85">{formatMinutes(inst.autoArchiveInterval)}</dd>
+                        <dt className="text-white/45 light:text-black/45">Auto-delete</dt>
+                        <dd className="text-white/85 light:text-black/85">{formatMinutes(inst.autoDeleteInterval)}</dd>
                         {Object.keys(inst.labels ?? {}).length > 0 && (
                             <>
-                                <dt className="text-white/45">Labels</dt>
+                                <dt className="text-white/45 light:text-black/45">Labels</dt>
                                 <dd className="flex flex-wrap gap-1">
                                     {Object.entries(inst.labels ?? {}).map(([k, v]) => (
                                         <span
                                             key={k}
-                                            className="px-1.5 py-0.5 rounded bg-brand-main-700/60 text-white/70 text-[11px] font-mono"
+                                            className="px-1.5 py-0.5 rounded bg-brand-main-700/60 text-white/70 light:text-black/70 text-[11px] font-mono"
                                         >
                                             {k}={v}
                                         </span>
@@ -98,9 +98,9 @@ export function DetailOverview() {
 
                 {/* Recent events */}
                 <section className="rounded-lg border border-brand-main-700 bg-brand-main-900/50 p-4">
-                    <h3 className="text-sm font-medium text-white/80 mb-3">Recent events</h3>
+                    <h3 className="text-sm font-medium text-white/80 light:text-black/80 mb-3">Recent events</h3>
                     {!eventsData?.events?.length ? (
-                        <p className="text-xs text-white/40">No events recorded yet.</p>
+                        <p className="text-xs text-white/40 light:text-black/40">No events recorded yet.</p>
                     ) : (
                         <ul className="space-y-2">
                             {eventsData.events.map((evt) => (
@@ -110,11 +110,11 @@ export function DetailOverview() {
                                         className="size-3.5 text-brand-secondary-400/70 mt-0.5 shrink-0"
                                     />
                                     <div className="min-w-0">
-                                        <span className="text-white/80">{evt.eventType ?? evt.message}</span>
+                                        <span className="text-white/80 light:text-black/80">{evt.eventType ?? evt.message}</span>
                                         {evt.message && evt.eventType && (
-                                            <span className="text-white/45"> · {evt.message}</span>
+                                            <span className="text-white/45 light:text-black/45"> · {evt.message}</span>
                                         )}
-                                        <div className="text-white/30">
+                                        <div className="text-white/30 light:text-black/30">
                                             {evt.createdAt ? new Date(evt.createdAt).toLocaleString() : ''}
                                         </div>
                                     </div>

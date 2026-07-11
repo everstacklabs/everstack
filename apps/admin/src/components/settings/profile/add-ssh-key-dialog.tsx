@@ -45,7 +45,7 @@ export function AddSSHKeyDialog({ open, onOpenChange }: AddSSHKeyDialogProps) {
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className='w-[600px]'>
                 <DialogTitle>Add SSH Key</DialogTitle>
-                <DialogDescription className='text-white/70'>
+                <DialogDescription className='text-white/70 light:text-black/70'>
                     Add a public key to enable SSH access to sandboxes.
                 </DialogDescription>
 
@@ -60,7 +60,7 @@ export function AddSSHKeyDialog({ open, onOpenChange }: AddSSHKeyDialogProps) {
                             required
                             className='bg-brand-main-900 border-brand-main-600'
                         />
-                        <p className='text-xs text-white/50'>A descriptive name for this SSH key</p>
+                        <p className='text-xs text-white/50 light:text-black/50'>A descriptive name for this SSH key</p>
                     </div>
 
                     <div className='space-y-2'>
@@ -72,7 +72,7 @@ export function AddSSHKeyDialog({ open, onOpenChange }: AddSSHKeyDialogProps) {
                             placeholder='ssh-ed25519 AAAA... or ssh-rsa AAAA...'
                             rows={3}
                             required
-                            className='w-full px-3 py-2 bg-brand-main-900 border border-brand-main-600 rounded-md text-sm text-white font-mono placeholder:text-white/30 focus:outline-none focus:border-brand-secondary-500 resize-none'
+                            className='w-full px-3 py-2 bg-brand-main-900 border border-brand-main-600 rounded-md text-sm text-white light:text-brand-main-50 font-mono placeholder:text-white/30 light:placeholder:text-black/30 focus:outline-none focus:border-brand-secondary-500 resize-none'
                         />
                     </div>
 

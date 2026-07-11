@@ -80,7 +80,7 @@ function UsersPage() {
             width: 100,
             minWidth: 80,
             render: (u: any) => (
-                <span className={`text-xs ${u.errorRate > 0.05 ? 'text-red-400' : 'text-brand-main-100'}`}>
+                <span className={`text-xs ${u.errorRate > 0.05 ? 'text-red-400 light:text-red-600' : 'text-brand-main-100'}`}>
                     {(u.errorRate * 100).toFixed(1)}%
                 </span>
             ),
@@ -101,7 +101,7 @@ function UsersPage() {
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
             {isLoading ? (
-                <div className="flex-1 flex items-center justify-center text-white/70">
+                <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                     <Loader loaderText="Loading users..." />
                 </div>
             ) : users.length === 0 ? (
@@ -112,8 +112,8 @@ function UsersPage() {
                             <Iconify.Icon icon="lucide:user-plus" className="size-8 text-brand-secondary-400" />
                         </div>
                     </div>
-                    <h3 className="text-base font-medium text-white mb-2">No users found</h3>
-                    <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No users found</h3>
+                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                         Users are created automatically when traces include a user_id. Start sending traces with user IDs to track per-user usage.
                     </p>
                 </div>

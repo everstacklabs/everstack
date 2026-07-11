@@ -163,7 +163,7 @@ function TargetMultiSelect({
             <PopoverTrigger asChild>
                 <button
                     type="button"
-                    className="w-full flex items-center justify-between bg-brand-main-900/60 border border-brand-main-600 rounded-md px-3 h-8 text-sm text-zinc-200 hover:border-brand-main-400 transition-colors"
+                    className="w-full flex items-center justify-between bg-brand-main-900/60 border border-brand-main-600 rounded-md px-3 h-8 text-sm text-zinc-200 light:text-zinc-800 hover:border-brand-main-400 transition-colors"
                 >
                     <span className="truncate">
                         {selectedNames.length === 0
@@ -172,7 +172,7 @@ function TargetMultiSelect({
                               ? selectedNames.join(', ')
                               : `${selectedNames.length} targets selected`}
                     </span>
-                    <Iconify.Icon icon="lucide:chevrons-up-down" className="h-3.5 w-3.5 shrink-0 text-white/40 ml-2" />
+                    <Iconify.Icon icon="lucide:chevrons-up-down" className="h-3.5 w-3.5 shrink-0 text-white/40 light:text-black/40 ml-2" />
                 </button>
             </PopoverTrigger>
             <PopoverContent
@@ -182,7 +182,7 @@ function TargetMultiSelect({
                 {targets.map(t => (
                     <label
                         key={t.id}
-                        className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-brand-main-800 cursor-pointer text-sm text-zinc-200"
+                        className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-brand-main-800 cursor-pointer text-sm text-zinc-200 light:text-zinc-800"
                     >
                         <input
                             type="checkbox"
@@ -191,7 +191,7 @@ function TargetMultiSelect({
                             className="accent-brand-secondary-500 h-3.5 w-3.5"
                         />
                         <span className="truncate flex-1">{t.name}</span>
-                        <span className="text-[10px] text-white/30 shrink-0">
+                        <span className="text-[10px] text-white/30 light:text-black/30 shrink-0">
                             {targetTypeLabel(t.targetType)}
                         </span>
                     </label>
@@ -201,10 +201,10 @@ function TargetMultiSelect({
     )
 }
 
-const TAB_TRIGGER = 'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3'
-const SELECT_TRIGGER = 'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 h-8 text-sm'
-const SELECT_CONTENT = 'bg-brand-main-900 border-brand-main-600 text-zinc-200'
-const INPUT_CLASS = 'w-full bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm'
+const TAB_TRIGGER = 'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3'
+const SELECT_TRIGGER = 'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800 h-8 text-sm'
+const SELECT_CONTENT = 'bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800'
+const INPUT_CLASS = 'w-full bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm'
 
 // ─── Alert Rule Sheet (Create / Edit) ────────────────────────────────
 
@@ -330,7 +330,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                 </SheetHeader>
 
                 {mutation.error && (
-                    <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 mx-4">
+                    <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600 mx-4">
                         {(mutation.error as Error).message}
                     </div>
                 )}
@@ -348,7 +348,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                             <TabsContent value="condition" className="space-y-6 mt-0">
                                 <div className="space-y-4 pt-4">
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Metric</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Metric</Label>
                                         <Select value={metric} onValueChange={setMetric}>
                                             <SelectTrigger className={SELECT_TRIGGER}>
                                                 <SelectValue />
@@ -356,11 +356,11 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                             <SelectContent className={SELECT_CONTENT}>
                                                 {METRIC_GROUPS.map(group => (
                                                     <SelectGroup key={group.label}>
-                                                        <SelectLabel className="text-white/40 text-[10px] uppercase tracking-wider">{group.label}</SelectLabel>
+                                                        <SelectLabel className="text-white/40 light:text-black/40 text-[10px] uppercase tracking-wider">{group.label}</SelectLabel>
                                                         {group.metrics.map(m => (
                                                             <SelectItem key={m.value} value={m.value}>
                                                                 {m.label}
-                                                                <span className="ml-1.5 text-white/30 text-[10px]">({m.unit})</span>
+                                                                <span className="ml-1.5 text-white/30 light:text-black/30 text-[10px]">({m.unit})</span>
                                                             </SelectItem>
                                                         ))}
                                                     </SelectGroup>
@@ -371,7 +371,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
 
                                     <div className="grid grid-cols-2 gap-4">
                                         <div className="space-y-2">
-                                            <Label className="text-white font-medium">Operator</Label>
+                                            <Label className="text-white light:text-brand-main-50 font-medium">Operator</Label>
                                             <Select value={String(operator)} onValueChange={v => setOperator(Number(v))}>
                                                 <SelectTrigger className={SELECT_TRIGGER}>
                                                     <SelectValue />
@@ -384,10 +384,10 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                             </Select>
                                         </div>
                                         <div className="space-y-2">
-                                            <Label className="text-white font-medium">
+                                            <Label className="text-white light:text-brand-main-50 font-medium">
                                                 Threshold
                                                 {selectedMetric?.unit && (
-                                                    <span className="ml-1 text-white/30 font-normal text-xs">({selectedMetric.unit})</span>
+                                                    <span className="ml-1 text-white/30 light:text-black/30 font-normal text-xs">({selectedMetric.unit})</span>
                                                 )}
                                             </Label>
                                             <Input
@@ -402,7 +402,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                     </div>
 
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Evaluation Window</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Evaluation Window</Label>
                                         <Select value={String(durationSeconds)} onValueChange={v => setDurationSeconds(Number(v))}>
                                             <SelectTrigger className={SELECT_TRIGGER}>
                                                 <SelectValue />
@@ -417,13 +417,13 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
 
                                     {/* Condition preview */}
                                     <div className="rounded-lg border border-brand-main-600/30 bg-brand-main-800/20 px-3 py-2.5">
-                                        <p className="text-xs text-white/40 mb-1">Preview</p>
-                                        <p className="text-sm text-white font-mono">
+                                        <p className="text-xs text-white/40 light:text-black/40 mb-1">Preview</p>
+                                        <p className="text-sm text-white light:text-brand-main-50 font-mono">
                                             Alert when{' '}
                                             <span className="text-brand-secondary-300">{selectedMetric?.label ?? metric}</span>
                                             {' '}{OPERATORS.find(o => o.value === operator)?.label ?? '>'}{' '}
                                             <span className="text-brand-secondary-300">{threshold || '...'}</span>
-                                            {selectedMetric?.unit && <span className="text-white/40"> {selectedMetric.unit}</span>}
+                                            {selectedMetric?.unit && <span className="text-white/40 light:text-black/40"> {selectedMetric.unit}</span>}
                                             {' '}over{' '}
                                             <span className="text-brand-secondary-300">{DURATIONS.find(d => d.value === durationSeconds)?.label ?? '...'}</span>
                                         </p>
@@ -432,12 +432,12 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                     {/* Dimension filters */}
                                     <div className="space-y-3">
                                         <div className="flex items-center gap-2">
-                                            <Label className="text-white font-medium">Scope</Label>
-                                            <span className="text-[10px] text-white/30 uppercase tracking-wider">optional</span>
+                                            <Label className="text-white light:text-brand-main-50 font-medium">Scope</Label>
+                                            <span className="text-[10px] text-white/30 light:text-black/30 uppercase tracking-wider">optional</span>
                                         </div>
-                                        <p className="text-xs text-white/40 -mt-1">Narrow this alert to specific models, providers, or environments.</p>
+                                        <p className="text-xs text-white/40 light:text-black/40 -mt-1">Narrow this alert to specific models, providers, or environments.</p>
                                         <div className="space-y-2">
-                                            <Label className="text-white/60 text-xs">Model</Label>
+                                            <Label className="text-white/60 light:text-black/60 text-xs">Model</Label>
                                             <Input
                                                 value={filterModel}
                                                 onChange={e => setFilterModel(e.target.value)}
@@ -446,7 +446,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                             />
                                         </div>
                                         <div className="space-y-2">
-                                            <Label className="text-white/60 text-xs">Provider</Label>
+                                            <Label className="text-white/60 light:text-black/60 text-xs">Provider</Label>
                                             <Input
                                                 value={filterProvider}
                                                 onChange={e => setFilterProvider(e.target.value)}
@@ -455,7 +455,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                             />
                                         </div>
                                         <div className="space-y-2">
-                                            <Label className="text-white/60 text-xs">Environment</Label>
+                                            <Label className="text-white/60 light:text-black/60 text-xs">Environment</Label>
                                             <Input
                                                 value={filterEnvironment}
                                                 onChange={e => setFilterEnvironment(e.target.value)}
@@ -471,7 +471,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                             <TabsContent value="settings" className="space-y-6 mt-0">
                                 <div className="space-y-4 pt-4">
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Name</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Name</Label>
                                         <Input
                                             value={name}
                                             onChange={e => setName(e.target.value)}
@@ -481,17 +481,17 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                         />
                                     </div>
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Description</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Description</Label>
                                         <Textarea
                                             value={description}
                                             onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value)}
                                             placeholder="Fires when the error rate exceeds the threshold over the evaluation window"
                                             rows={3}
-                                            className="w-full bg-brand-main-700 border-brand-main-500 text-white text-sm"
+                                            className="w-full bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 text-sm"
                                         />
                                     </div>
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Severity</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Severity</Label>
                                         <Select value={String(severity)} onValueChange={v => setSeverity(Number(v))}>
                                             <SelectTrigger className={SELECT_TRIGGER}>
                                                 <SelectValue />
@@ -505,7 +505,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                     </div>
                                     <div className="flex items-center gap-2 pt-2">
                                         <Switch checked={enabled} onCheckedChange={setEnabled} />
-                                        <Label className="text-white font-medium">Enabled</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Enabled</Label>
                                     </div>
                                 </div>
                             </TabsContent>
@@ -515,8 +515,8 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                 <div className="space-y-4 pt-4">
                                     {targets && targets.length > 0 ? (
                                         <div className="space-y-3">
-                                            <Label className="text-white font-medium">Notification Targets</Label>
-                                            <p className="text-xs text-white/40">Select which targets should receive notifications when this alert fires.</p>
+                                            <Label className="text-white light:text-brand-main-50 font-medium">Notification Targets</Label>
+                                            <p className="text-xs text-white/40 light:text-black/40">Select which targets should receive notifications when this alert fires.</p>
                                             <TargetMultiSelect
                                                 targets={targets}
                                                 selected={selectedTargets}
@@ -525,8 +525,8 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                         </div>
                                     ) : (
                                         <div className="rounded-lg border border-brand-main-700 bg-brand-main-900/40 p-6 text-center">
-                                            <p className="text-sm text-white/50">No notification targets configured yet.</p>
-                                            <p className="text-xs text-white/30 mt-1">Create a target in the Targets tab to receive alert notifications.</p>
+                                            <p className="text-sm text-white/50 light:text-black/50">No notification targets configured yet.</p>
+                                            <p className="text-xs text-white/30 light:text-black/30 mt-1">Create a target in the Targets tab to receive alert notifications.</p>
                                         </div>
                                     )}
                                 </div>
@@ -540,7 +540,7 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                 type="button"
                                 variant="outline"
                                 onClick={handleClose}
-                                className="text-white w-1/2 hover:bg-brand-main-800"
+                                className="text-white light:text-brand-main-50 w-1/2 hover:bg-brand-main-800"
                             >
                                 Cancel
                             </Button>
@@ -659,7 +659,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                 </SheetHeader>
 
                 {mutation.error && (
-                    <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 mx-4">
+                    <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600 mx-4">
                         {(mutation.error as Error).message}
                     </div>
                 )}
@@ -668,7 +668,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                     <div className="flex-1 overflow-y-auto scrollbar-macos pb-10 px-4">
                         <div className="space-y-4 pt-4">
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Name</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Name</Label>
                                 <Input
                                     value={name}
                                     onChange={e => setName(e.target.value)}
@@ -678,7 +678,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                                 />
                             </div>
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Type</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Type</Label>
                                 <Select value={String(targetType)} onValueChange={v => setTargetType(Number(v))}>
                                     <SelectTrigger className={SELECT_TRIGGER}>
                                         <SelectValue />
@@ -694,7 +694,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                             {targetType === NotificationTargetType.CHANNEL && (
                                 <>
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Channel Config</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Channel Config</Label>
                                         <Select value={channelConfigId} onValueChange={handleChannelConfigChange}>
                                             <SelectTrigger className={SELECT_TRIGGER}>
                                                 <SelectValue placeholder="Select a channel..." />
@@ -715,7 +715,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                                         </Select>
                                     </div>
                                     <div className="space-y-2">
-                                        <Label className="text-white font-medium">Platform Channel/Room</Label>
+                                        <Label className="text-white light:text-brand-main-50 font-medium">Platform Channel/Room</Label>
                                         {platformChannels && platformChannels.length > 0 ? (
                                             <Select value={platformChannelRef} onValueChange={setPlatformChannelRef}>
                                                 <SelectTrigger className={SELECT_TRIGGER}>
@@ -726,7 +726,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                                                         <SelectItem key={ch.id} value={ch.id}>
                                                             <span className="inline-flex items-center gap-1.5">
                                                                 {ch.name}
-                                                                <span className="text-white/30 text-[10px]">({ch.type})</span>
+                                                                <span className="text-white/30 light:text-black/30 text-[10px]">({ch.type})</span>
                                                             </span>
                                                         </SelectItem>
                                                     ))}
@@ -748,7 +748,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                                                 required
                                             />
                                         )}
-                                        <p className="text-xs text-white/30">
+                                        <p className="text-xs text-white/30 light:text-black/30">
                                             {platformChannels && platformChannels.length > 0
                                                 ? 'Select the channel to send alert notifications to.'
                                                 : 'The Slack channel name, Discord channel ID, or Telegram chat ID to send alerts to.'}
@@ -759,7 +759,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
 
                             {targetType === NotificationTargetType.WEBHOOK && (
                                 <div className="space-y-2">
-                                    <Label className="text-white font-medium">Webhook URL</Label>
+                                    <Label className="text-white light:text-brand-main-50 font-medium">Webhook URL</Label>
                                     <Input
                                         type="url"
                                         value={webhookUrl}
@@ -772,7 +772,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                             )}
 
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Minimum Severity</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Minimum Severity</Label>
                                 <Select value={String(minSeverity)} onValueChange={v => setMinSeverity(Number(v))}>
                                     <SelectTrigger className={SELECT_TRIGGER}>
                                         <SelectValue />
@@ -783,12 +783,12 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                                         <SelectItem value={String(AlertSeverity.INFO)}>All (info and above)</SelectItem>
                                     </SelectContent>
                                 </Select>
-                                <p className="text-xs text-white/30">Only alerts at or above this severity will be sent to this target.</p>
+                                <p className="text-xs text-white/30 light:text-black/30">Only alerts at or above this severity will be sent to this target.</p>
                             </div>
 
                             <div className="flex items-center gap-2 pt-2">
                                 <Switch checked={enabled} onCheckedChange={setEnabled} />
-                                <Label className="text-white font-medium">Enabled</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Enabled</Label>
                             </div>
                         </div>
                     </div>
@@ -799,7 +799,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                                 type="button"
                                 variant="outline"
                                 onClick={handleClose}
-                                className="text-white w-1/2 hover:bg-brand-main-800"
+                                className="text-white light:text-brand-main-50 w-1/2 hover:bg-brand-main-800"
                             >
                                 Cancel
                             </Button>
@@ -809,7 +809,7 @@ export function NotificationTargetSheet({ open, onOpenChange, mode, target }: No
                                 disabled={isPending || !name}
                             >
                                 {isPending
-                                    ? (mode === 'edit' ? 'Saving...' : 'Creating...')
+                                    ? (mode ==='edit' ? 'Saving...' : 'Creating...')
                                     : (mode === 'edit' ? 'Save Changes' : 'Create Target')}
                             </Button>
                         </div>

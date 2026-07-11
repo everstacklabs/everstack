@@ -193,3 +193,94 @@ export function getMetric(span: Span, key: string): number {
     const val = span.spanAttributes?.[key]
     return val ? Number(val) : 0
 }
+
+// Span-level input/output keys across semantic conventions, mirroring the
+// backend spanInputAttrs/spanOutputAttrs in semconv.go. A generation span reads
+// its own messages first (llm.request.messages / gen_ai / OpenInference).
+const SPAN_LOCAL_INPUT_KEYS = [
+    'llm.request.messages',
+    'gen_ai.input.messages',
+    'gen_ai.prompt',
+    'input.value',
+    'input',
+] as const
+
+const SPAN_TRACE_INPUT_KEYS = ['trace.input'] as const
+
+const SPAN_LOCAL_OUTPUT_KEYS = [
+    'llm.response.choices',
+    'gen_ai.output.messages',
+    'gen_ai.completion',
+    'output.value',
+    'embedding.output',
+    'output',
+] as const
+
+const SPAN_TRACE_OUTPUT_KEYS = ['trace.output'] as const
+
+export type SpanIOPayloadScope = 'span' | 'trace'
+
+export interface SpanIOPayload {
+    value: string
+    key: string
+    scope: SpanIOPayloadScope
+}
+
+function normalizeIOValue(value: unknown): string {
+    if (value === null || value === undefined) return ''
+    if (typeof value === 'string') return value
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+        return String(value)
+    }
+    try {
+        return JSON.stringify(value)
+    } catch {
+        return String(value)
+    }
+}
+
+function getFirstPayload(
+    span: Span,
+    keys: readonly string[],
+    scope: SpanIOPayloadScope,
+): SpanIOPayload | undefined {
+    for (const key of keys) {
+        const value = normalizeIOValue(span.spanAttributes?.[key])
+        if (value) return { value, key, scope }
+    }
+    return undefined
+}
+
+export function getSpanInputPayload(
+    span: Span,
+    options: { includeTraceFallback?: boolean } = {},
+): SpanIOPayload | undefined {
+    return (
+        getFirstPayload(span, SPAN_LOCAL_INPUT_KEYS, 'span') ||
+        (options.includeTraceFallback
+            ? getFirstPayload(span, SPAN_TRACE_INPUT_KEYS, 'trace')
+            : undefined)
+    )
+}
+
+export function getSpanOutputPayload(
+    span: Span,
+    options: { includeTraceFallback?: boolean } = {},
+): SpanIOPayload | undefined {
+    return (
+        getFirstPayload(span, SPAN_LOCAL_OUTPUT_KEYS, 'span') ||
+        (options.includeTraceFallback
+            ? getFirstPayload(span, SPAN_TRACE_OUTPUT_KEYS, 'trace')
+            : undefined)
+    )
+}
+
+/** First non-empty input payload for a span, across all supported semconvs. */
+export function getSpanInput(span: Span): string {
+    return getSpanInputPayload(span, { includeTraceFallback: true })?.value || ''
+}
+
+/** First non-empty output payload for a span, across all supported semconvs. */
+export function getSpanOutput(span: Span): string {
+    return getSpanOutputPayload(span, { includeTraceFallback: true })?.value || ''
+}

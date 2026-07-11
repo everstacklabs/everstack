@@ -109,7 +109,7 @@ function EvaluationsPlaygroundPage() {
     return (
         <div className="flex flex-col h-full w-full overflow-hidden p-4 gap-3">
             {search.fromTrace && (
-                <div className="rounded border border-brand-secondary-500/30 bg-brand-secondary-500/5 px-3 py-2 text-xs text-white/80 flex items-center justify-between shrink-0">
+                <div className="rounded border border-brand-secondary-500/30 bg-brand-secondary-500/5 px-3 py-2 text-xs text-white/80 light:text-black/80 flex items-center justify-between shrink-0">
                     <span>
                         Re-running from trace{' '}
                         <span className="font-mono text-brand-secondary-300">
@@ -134,8 +134,8 @@ function EvaluationsPlaygroundPage() {
                 {/* Conversation composer */}
                 <Card className="border-brand-main-500 bg-brand-main-900/40 w-[380px] shrink-0 overflow-hidden flex flex-col">
                     <div className="flex items-center justify-between px-3 py-2 border-b border-brand-main-700">
-                        <span className="text-sm font-medium text-white">Conversation</span>
-                        <span className="text-[10px] text-white/30 inline-flex items-center gap-1">
+                        <span className="text-sm font-medium text-white light:text-brand-main-50">Conversation</span>
+                        <span className="text-[10px] text-white/30 light:text-black/30 inline-flex items-center gap-1">
                             <Kbd>⌘</Kbd>
                             <Kbd>↵</Kbd>
                             <span className="ml-0.5">to run</span>
@@ -187,7 +187,7 @@ function EvaluationsPlaygroundPage() {
                         <button
                             type="button"
                             onClick={addVariant}
-                            className="shrink-0 w-10 rounded-lg border border-dashed border-brand-main-500 text-white/30 hover:text-white/70 hover:border-brand-secondary-500/50 transition-colors flex items-center justify-center"
+                            className="shrink-0 w-10 rounded-lg border border-dashed border-brand-main-500 text-white/30 light:text-black/30 hover:text-white/70 light:hover:text-black/70 hover:border-brand-secondary-500/50 transition-colors flex items-center justify-center"
                             title="Add a model variant to compare side by side"
                         >
                             <Plus className="h-4 w-4" />
@@ -198,7 +198,7 @@ function EvaluationsPlaygroundPage() {
 
             {/* Cross-variant compare strip */}
             {variantTraceIds.length >= 2 && (
-                <div className="shrink-0 rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs text-white/60 flex items-center gap-3">
+                <div className="shrink-0 rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs text-white/60 light:text-black/60 flex items-center gap-3">
                     <GitCompare className="h-3.5 w-3.5 text-brand-secondary-300" />
                     <span>Both runs are traced. Inspect them side by side:</span>
                     <Link

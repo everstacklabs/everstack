@@ -44,16 +44,16 @@ function DatasetBreadcrumb() {
 
     return (
         <div className="flex items-center gap-1.5">
-            <Link to="/evaluations/datasets" className="text-sm font-normal text-brand-main-300 hover:text-white/80 transition-colors">
+            <Link to="/evaluations/datasets" className="text-sm font-normal text-brand-main-300 hover:text-white/80 light:hover:text-black/80 transition-colors">
                 Datasets
             </Link>
             {datasetId && (
                 <>
                     <span className="text-brand-main-400 text-sm">/</span>
                     {isLoading ? (
-                        <span className="inline-block h-4 w-24 rounded bg-white/10 animate-pulse" />
+                        <span className="inline-block h-4 w-24 rounded bg-white/10 light:bg-black/10 animate-pulse" />
                     ) : (
-                        <span className="text-sm text-white font-normal">
+                        <span className="text-sm text-white light:text-brand-main-50 font-normal">
                             {dataset?.name ?? datasetId}
                         </span>
                     )}
@@ -158,15 +158,15 @@ function AddItemButton() {
             <Sheet open={open} onOpenChange={(v) => !v && resetAndClose()}>
                 <SheetContent side="right" className="min-w-[28rem]">
                     <SheetHeader>
-                        <SheetTitle className="text-white">Add Dataset Items</SheetTitle>
-                        <SheetDescription className="text-white/60 mt-1 text-xs">
+                        <SheetTitle className="text-white light:text-brand-main-50">Add Dataset Items</SheetTitle>
+                        <SheetDescription className="text-white/60 light:text-black/60 mt-1 text-xs">
                             Add items manually or drag & drop a JSON file
                         </SheetDescription>
                     </SheetHeader>
 
                     <SheetBody>
                     {(error || fileError) && (
-                        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+                        <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600">
                             {fileError ?? (error as Error)?.message}
                         </div>
                     )}
@@ -193,15 +193,15 @@ function AddItemButton() {
                         />
                         {fileItems.length > 0 ? (
                             <div className="space-y-1">
-                                <Icon icon="lucide:check-circle" className="h-8 w-8 mx-auto text-emerald-400" />
-                                <p className="text-sm text-emerald-400 font-medium">{fileItems.length} items parsed</p>
-                                <p className="text-xs text-white/30">Click or drop another file to replace</p>
+                                <Icon icon="lucide:check-circle" className="h-8 w-8 mx-auto text-emerald-400 light:text-emerald-600" />
+                                <p className="text-sm text-emerald-400 light:text-emerald-600 font-medium">{fileItems.length} items parsed</p>
+                                <p className="text-xs text-white/30 light:text-black/30">Click or drop another file to replace</p>
                             </div>
                         ) : (
                             <div className="space-y-1">
-                                <Icon icon="lucide:upload" className="h-8 w-8 mx-auto text-white/30" />
-                                <p className="text-sm text-white/60">Drop a JSON file here or click to browse</p>
-                                <p className="text-xs text-white/30">Array of objects with "input" and optional "expectedOutput"</p>
+                                <Icon icon="lucide:upload" className="h-8 w-8 mx-auto text-white/30 light:text-black/30" />
+                                <p className="text-sm text-white/60 light:text-black/60">Drop a JSON file here or click to browse</p>
+                                <p className="text-xs text-white/30 light:text-black/30">Array of objects with "input" and optional "expectedOutput"</p>
                             </div>
                         )}
                     </div>
@@ -217,13 +217,13 @@ function AddItemButton() {
                         <>
                             <div className="flex items-center gap-3">
                                 <div className="h-px flex-1 bg-brand-main-600" />
-                                <span className="text-xs text-white/30 uppercase tracking-wide">or add manually</span>
+                                <span className="text-xs text-white/30 light:text-black/30 uppercase tracking-wide">or add manually</span>
                                 <div className="h-px flex-1 bg-brand-main-600" />
                             </div>
 
                             <form onSubmit={handleSubmitManual} className="space-y-4">
                                 <div className="space-y-2">
-                                    <Label className="text-white/60 text-xs">Input (JSON)</Label>
+                                    <Label className="text-white/60 light:text-black/60 text-xs">Input (JSON)</Label>
                                     <Textarea
                                         value={inputJson}
                                         onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setInputJson(e.target.value)}
@@ -233,7 +233,7 @@ function AddItemButton() {
                                     />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label className="text-white/60 text-xs">Expected Output (JSON, optional)</Label>
+                                    <Label className="text-white/60 light:text-black/60 text-xs">Expected Output (JSON, optional)</Label>
                                     <Textarea
                                         value={expectedOutputJson}
                                         onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setExpectedOutputJson(e.target.value)}
@@ -450,6 +450,244 @@ function ImportFromTracesButton() {
         return safeBigIntToNumber(t.tokenBreakdown.totalTokens)
     }
 
+    return (
+        <>
+            <Button variant="outline" onClick={() => setOpen(true)}>
+                <Icon icon="lucide:arrow-down-to-line" className="h-4 w-4" />
+                Import from Traces
+            </Button>
+            <Sheet open={open} onOpenChange={(v) => !v && resetAndClose()}>
+                <SheetContent side="right" className="w-full sm:max-w-2xl p-0 flex flex-col border-brand-main-600">
+                    <SheetHeader className="px-4 pt-4 pb-3 border-b border-brand-main-600 flex-shrink-0">
+                        <SheetTitle className="text-white light:text-brand-main-50 text-base">Import from Traces</SheetTitle>
+                        <p className="text-xs text-white/40 light:text-black/40">Select traces to import as dataset items</p>
+                    </SheetHeader>
+
+                    {batchMutation.error && (
+                        <div className="mx-4 mt-3 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400 light:text-red-600">
+                            {(batchMutation.error as Error).message}
+                        </div>
+                    )}
+
+                    {/* Search controls */}
+                    <div className="flex items-center gap-2 px-4 py-3 border-b border-brand-main-700 flex-shrink-0">
+                        <div className="flex items-center gap-2 flex-1">
+                            <Label className="text-white/40 light:text-black/40 text-xs whitespace-nowrap">Limit</Label>
+                            <Input
+                                type="number"
+                                value={limit}
+                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLimit(e.target.value)}
+                                className="w-20 h-7 text-xs"
+                            />
+                        </div>
+                        <Button variant="default" size="sm" onClick={handleSearch} disabled={loading}>
+                            {loading ? (
+                                <>
+                                    <Icon icon="lucide:loader-2" className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                    Fetching...
+                                </>
+                            ) : 'Fetch Traces'}
+                        </Button>
+                    </div>
+
+                    {/* Traces list */}
+                    <div className="flex-1 min-h-0 overflow-y-auto">
+                        {!searchLoaded ? (
+                            <div className="flex flex-col items-center justify-center h-full gap-3 text-white/20 light:text-black/20">
+                                <Icon icon="lucide:search" className="h-10 w-10" />
+                                <p className="text-sm">Fetch traces to get started</p>
+                            </div>
+                        ) : traces.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center h-full gap-3 text-white/20 light:text-black/20">
+                                <Icon icon="lucide:inbox" className="h-10 w-10" />
+                                <p className="text-sm">No traces found</p>
+                            </div>
+                        ) : (
+                            <div className="divide-y divide-brand-main-700">
+                                {/* Select all header */}
+                                <div className="flex items-center gap-3 px-4 py-2 bg-brand-main-800/50 sticky top-0 z-10">
+                                    <Checkbox
+                                        checked={selectedTraceIds.size === traces.length && traces.length > 0}
+                                        onCheckedChange={toggleAll}
+                                    />
+                                    <span className="text-xs text-white/50 light:text-black/50">
+                                        {selectedTraceIds.size > 0
+                                            ? `${selectedTraceIds.size} of ${traces.length} selected`
+                                            : `${traces.length} traces`}
+                                    </span>
+                                </div>
+
+                                {traces.map((trace) => (
+                                    <div
+                                        key={trace.traceId}
+                                        className={`flex items-start gap-3 px-4 py-3 cursor-pointer transition-colors ${selectedTraceIds.has(trace.traceId)
+                                            ? 'bg-brand-secondary-600/10'
+                                            : 'hover:bg-brand-main-800/30'
+                                            }`}
+                                        onClick={() => toggleTrace(trace.traceId)}
+                                    >
+                                        <div className="pt-0.5">
+                                            <Checkbox
+                                                checked={selectedTraceIds.has(trace.traceId)}
+                                                onCheckedChange={() => toggleTrace(trace.traceId)}
+                                            />
+                                        </div>
+                                        <div className="flex-1 min-w-0 space-y-1.5">
+                                            {/* Row 1: ID + badges */}
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="font-mono text-xs text-white light:text-brand-main-50">
+                                                    {trace.traceId.substring(0, 12)}...
+                                                </span>
+                                                <Badge variant="secondary" className={`text-[10px] px-1.5 py-0 ${trace.status === 'success'
+                                                    ? 'bg-emerald-500/20 text-emerald-400 light:text-emerald-600'
+                                                    : trace.status === 'error'
+                                                        ? 'bg-red-500/20 text-red-400 light:text-red-600'
+                                                        : 'bg-yellow-500/20 text-yellow-400 light:text-yellow-700'
+                                                    }`}>
+                                                    {trace.status || 'unknown'}
+                                                </Badge>
+                                                {(trace.llmModel || trace.requestedModel) && (
+                                                    <Badge variant="secondary" className="bg-brand-main-600 text-white/60 light:text-black/60 text-[10px] px-1.5 py-0">
+                                                        {trace.llmModel || trace.requestedModel}
+                                                    </Badge>
+                                                )}
+                                                {trace.provider && (
+                                                    <span className="text-[10px] text-white/30 light:text-black/30">
+                                                        <ProviderDisplay providerName={trace.provider} isActive={false} useImage={false} size="sm" />
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            {/* Row 2: Input preview */}
+                                            <p className="text-xs text-white/50 light:text-black/50 leading-relaxed line-clamp-2">
+                                                {getInputPreview(trace.traceInput)}
+                                            </p>
+
+                                            {/* Row 3: Stats */}
+                                            <div className="flex items-center gap-3 text-[10px] text-white/30 light:text-black/30">
+                                                <span>{formatDuration(trace.totalDuration)}</span>
+                                                <span className="text-white/10 light:text-black/10">|</span>
+                                                <span>{formatCost(trace.totalCost)}</span>
+                                                <span className="text-white/10 light:text-black/10">|</span>
+                                                <span>{formatTokensCompact(totalTokens(trace) > 0 ? totalTokens(trace) : null)} tokens</span>
+                                                <span className="text-white/10 light:text-black/10">|</span>
+                                                <span>{trace.spanCount} spans</span>
+                                            </div>
+                                        </div>
+
+                                        {/* Preview button */}
+                                        <button
+                                            onClick={(e) => { e.stopPropagation(); setPreviewTrace(trace) }}
+                                            className="text-white/20 light:text-black/20 hover:text-white/60 light:hover:text-black/60 transition-colors p-1 mt-0.5"
+                                            title="Preview trace"
+                                        >
+                                            <Icon icon="lucide:eye" className="h-3.5 w-3.5" />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Footer */}
+                    <div className="flex items-center justify-between px-4 py-3 border-t border-brand-main-600 bg-brand-main-900/50 flex-shrink-0">
+                        <Button variant="outline" size="sm" onClick={resetAndClose}>Cancel</Button>
+                        <Button
+                            variant="default"
+                            size="sm"
+                            onClick={handleImport}
+                            disabled={selectedTraceIds.size === 0 || batchMutation.isPending}
+                        >
+                            {batchMutation.isPending ? 'Importing...' : `Import ${selectedTraceIds.size} Trace${selectedTraceIds.size !== 1 ? 's' : ''}`}
+                        </Button>
+                    </div>
+                </SheetContent>
+            </Sheet>
+
+            {/* Trace preview sheet */}
+            {previewTrace && (
+                <Sheet open={!!previewTrace} onOpenChange={() => setPreviewTrace(null)}>
+                    <SheetContent side="right" className="min-w-[40rem]">
+                        <SheetHeader>
+                            <SheetTitle className="text-white light:text-brand-main-50 text-sm font-mono">
+                                Trace {previewTrace.traceId.substring(0, 16)}...
+                            </SheetTitle>
+                            <SheetDescription className="text-white/60 light:text-black/60 mt-1 text-xs">
+                                Preview of trace data that will be imported
+                            </SheetDescription>
+                        </SheetHeader>
+
+                        <SheetBody>
+                        <div className="space-y-4">
+                            {/* Trace metadata */}
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-1">
+                                    <span className="text-[10px] text-white/30 light:text-black/30 uppercase tracking-wide">Model</span>
+                                    <p className="text-xs text-white light:text-brand-main-50">{previewTrace.llmModel || previewTrace.requestedModel || '-'}</p>
+                                </div>
+                                <div className="space-y-1">
+                                    <span className="text-[10px] text-white/30 light:text-black/30 uppercase tracking-wide">Provider</span>
+                                    <p className="text-xs text-white light:text-brand-main-50">{previewTrace.provider || '-'}</p>
+                                </div>
+                                <div className="space-y-1">
+                                    <span className="text-[10px] text-white/30 light:text-black/30 uppercase tracking-wide">Duration</span>
+                                    <p className="text-xs text-white light:text-brand-main-50">{formatDuration(previewTrace.totalDuration)}</p>
+                                </div>
+                                <div className="space-y-1">
+                                    <span className="text-[10px] text-white/30 light:text-black/30 uppercase tracking-wide">Cost</span>
+                                    <p className="text-xs text-white light:text-brand-main-50">{formatCost(previewTrace.totalCost)}</p>
+                                </div>
+                                <div className="space-y-1">
+                                    <span className="text-[10px] text-white/30 light:text-black/30 uppercase tracking-wide">Tokens</span>
+                                    <p className="text-xs text-white light:text-brand-main-50">
+                                        {previewTrace.tokenBreakdown
+                                            ? `${safeBigIntToNumber(previewTrace.tokenBreakdown.inputTokens).toLocaleString()} in / ${safeBigIntToNumber(previewTrace.tokenBreakdown.outputTokens).toLocaleString()} out`
+                                            : '-'}
+                                    </p>
+                                </div>
+                                <div className="space-y-1">
+                                    <span className="text-[10px] text-white/30 light:text-black/30 uppercase tracking-wide">Status</span>
+                                    <Badge variant="secondary" className={`text-[10px] ${previewTrace.status === 'success'
+                                        ? 'bg-emerald-500/20 text-emerald-400 light:text-emerald-600'
+                                        : previewTrace.status === 'error'
+                                            ? 'bg-red-500/20 text-red-400 light:text-red-600'
+                                            : 'bg-yellow-500/20 text-yellow-400 light:text-yellow-700'
+                                        }`}>
+                                        {previewTrace.status || 'unknown'}
+                                    </Badge>
+                                </div>
+                            </div>
+
+                            {/* Input */}
+                            <div className="space-y-1.5">
+                                <span className="text-[10px] text-white/30 light:text-black/30 uppercase tracking-wide">Input (will be used as dataset input)</span>
+                                <pre className="text-xs text-white/70 light:text-black/70 bg-brand-main-800/50 border border-brand-main-600 rounded-md p-3 overflow-x-auto max-h-48 whitespace-pre-wrap">
+                                    {previewTrace.traceInput
+                                        ? (() => { try { return JSON.stringify(JSON.parse(previewTrace.traceInput), null, 2) } catch { return previewTrace.traceInput } })()
+                                        : 'No input'}
+                                </pre>
+                            </div>
+
+                            {/* Output */}
+                            <div className="space-y-1.5">
+                                <span className="text-[10px] text-white/30 light:text-black/30 uppercase tracking-wide">Output (will be used as expected output)</span>
+                                <pre className="text-xs text-white/70 light:text-black/70 bg-brand-main-800/50 border border-brand-main-600 rounded-md p-3 overflow-x-auto max-h-48 whitespace-pre-wrap">
+                                    {previewTrace.traceOutput
+                                        ? (() => { try { return JSON.stringify(JSON.parse(previewTrace.traceOutput), null, 2) } catch { return previewTrace.traceOutput } })()
+                                        : 'No output'}
+                                </pre>
+                            </div>
+                        </div>
+
+                        <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">
+                            <Button variant="outline" onClick={() => setPreviewTrace(null)}>Close</Button>
+                        </div>
+                        </SheetBody>
+                    </SheetContent>
+                </Sheet>
+            )}
+        </>
+    )
 }
 
 export const EvaluationsDatasetsDetailActions: ActionGroup[] = [

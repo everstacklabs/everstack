@@ -152,7 +152,7 @@ export function ProviderImage({
         className={cn(
           sizeClasses[size],
           'fallback-icon absolute inset-0 hidden',
-          isActive ? 'text-brand-secondary-500' : 'text-white/70',
+          isActive ? 'text-brand-secondary-500' : 'text-white/70 light:text-black/70',
         )}
       />
     </div>

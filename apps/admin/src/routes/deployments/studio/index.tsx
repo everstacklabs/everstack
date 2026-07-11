@@ -16,11 +16,11 @@ function StudioListPage() {
         <div className='flex flex-col h-full w-full'>
             <div className='min-h-0 h-full justify-center items-center overflow-hidden flex flex-col'>
                 {isLoading ? (
-                    <div className='flex-1 flex items-center justify-center text-white/70'>
+                    <div className='flex-1 flex items-center justify-center text-white/70 light:text-black/70'>
                         <Loader loaderText='Loading workflows...' />
                     </div>
                 ) : error ? (
-                    <div className='flex-1 flex items-center justify-center text-red-400'>
+                    <div className='flex-1 flex items-center justify-center text-red-400 light:text-red-600'>
                         Error loading workflows: {error.message}
                     </div>
                 ) : workflows.length === 0 ? (
@@ -31,8 +31,8 @@ function StudioListPage() {
                                 <Iconify.Icon icon="heroicons:rectangle-group" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No workflows yet</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No workflows yet</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed mb-4">
                             Create visual workflows to orchestrate your AI gateway pipeline with drag-and-drop nodes.
                         </p>
                         <Button variant='default' onClick={() => navigate({ to: '/deployments/studio/new' })}>

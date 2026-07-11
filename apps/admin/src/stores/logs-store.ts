@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-export type TimeRangePreset = '15m' | '1h' | '24h' | '3d' | '7d' | '14d' | '30d' | '90d' | 'custom'
+export type TimeRangePreset = '15m' | '1h' | '6h' | '12h' | '24h' | '3d' | '7d' | '14d' | '30d' | '90d' | 'custom'
 
 export interface CustomTimeRange {
     start: Date

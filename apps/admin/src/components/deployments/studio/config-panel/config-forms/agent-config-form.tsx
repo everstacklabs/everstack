@@ -54,7 +54,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                     <div className="space-y-1.5 w-full">
                         <Label className="text-sm text-brand-main-200">Agent</Label>
                         <Select value={config.agentId} onValueChange={handleAgentSelect}>
-                            <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                            <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                                 <SelectValue placeholder={agentsLoading ? 'Loading...' : 'Select an agent'} />
                             </SelectTrigger>
                             <SelectContent>
@@ -90,7 +90,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                         <Input
                             value={config.inlineAgent.name}
                             onChange={(e) => onChange({ ...config, inlineAgent: { ...config.inlineAgent, name: e.target.value } })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                             placeholder="Agent name"
                         />
                     </div>
@@ -100,7 +100,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                             value={config.inlineAgent.model}
                             onValueChange={(v) => onChange({ ...config, inlineAgent: { ...config.inlineAgent, model: v } })}
                         >
-                            <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                            <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                                 <SelectValue placeholder={modelsLoading ? 'Loading models...' : 'Select a model'} />
                             </SelectTrigger>
                             <SelectContent>
@@ -129,7 +129,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                         <Textarea
                             value={config.inlineAgent.systemPrompt}
                             onChange={(e) => onChange({ ...config, inlineAgent: { ...config.inlineAgent, systemPrompt: e.target.value } })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                             placeholder="Enter system prompt..."
                             rows={4}
                         />
@@ -143,7 +143,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                             max={2}
                             value={config.inlineAgent.temperature}
                             onChange={(e) => onChange({ ...config, inlineAgent: { ...config.inlineAgent, temperature: Number(e.target.value) } })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                         />
                     </div>
                     <div className="space-y-1.5">
@@ -152,7 +152,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                             type="number"
                             value={config.inlineAgent.maxTokens}
                             onChange={(e) => onChange({ ...config, inlineAgent: { ...config.inlineAgent, maxTokens: Number(e.target.value) } })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                         />
                     </div>
                     <div className="space-y-1.5">
@@ -191,7 +191,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                     type="number"
                     value={config.maxIterations}
                     onChange={(e) => onChange({ ...config, maxIterations: Number(e.target.value) })}
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
             </div>
             <div className="space-y-1.5">
@@ -200,7 +200,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                     type="number"
                     value={config.maxToolCallsPerTurn}
                     onChange={(e) => onChange({ ...config, maxToolCallsPerTurn: Number(e.target.value) })}
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
             </div>
             <div className="space-y-1.5">
@@ -208,7 +208,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                 <Input
                     value={config.turnTimeout}
                     onChange={(e) => onChange({ ...config, turnTimeout: e.target.value })}
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     placeholder="e.g. 5m"
                 />
             </div>
@@ -218,7 +218,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                     value={config.contextMode}
                     onValueChange={(v) => onChange({ ...config, contextMode: v as 'inherit' | 'isolated' | 'custom' })}
                 >
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                         <SelectValue placeholder="Select context mode" />
                     </SelectTrigger>
                     <SelectContent>
@@ -246,7 +246,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                         <Input
                             value={config.memoryCollection ?? 'default'}
                             onChange={(e) => onChange({ ...config, memoryCollection: e.target.value })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                             placeholder="default"
                         />
                     </div>
@@ -256,7 +256,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                             type="number"
                             value={config.memoryTopK ?? 5}
                             onChange={(e) => onChange({ ...config, memoryTopK: Number(e.target.value) })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                             min={1}
                             max={100}
                         />
@@ -268,7 +268,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                             step={0.05}
                             value={config.memoryMinScore ?? 0}
                             onChange={(e) => onChange({ ...config, memoryMinScore: Number(e.target.value) })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                             min={0}
                             max={1}
                         />

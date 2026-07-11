@@ -36,7 +36,7 @@ export function CatalogSyncSettings() {
             <SheetTrigger asChild>
                 <Button
                     variant="ghost"
-                    className="focus:ring-0 border-brand-main-500 hover:bg-brand-main-600 text-white"
+                    className="focus:ring-0 border-brand-main-500 hover:bg-brand-main-600 text-white light:text-brand-main-50"
                 >
                     <Iconify.Icon icon="material-symbols:settings" className="size-5" />
                     {/* {status?.hasUpdates && (
@@ -48,7 +48,7 @@ export function CatalogSyncSettings() {
             </SheetTrigger>
             <SheetContent className="bg-brand-main-800 border-brand-main-500 sm:max-w-lg">
                 <SheetHeader>
-                    <SheetTitle className="text-white text-sm flex items-center gap-2">
+                    <SheetTitle className="text-white light:text-brand-main-50 text-sm flex items-center gap-2">
                         <Iconify.Icon icon="ri:refresh-line" className="size-4" />
                         Catalog Sync Settings
                     </SheetTitle>
@@ -56,8 +56,8 @@ export function CatalogSyncSettings() {
 
                 {isLoading ? (
                     <div className="flex items-center text-xs justify-center py-8">
-                        <Iconify.Icon icon="eos-icons:loading" className="size-6 animate-spin text-white" />
-                        <span className="ml-2 text-white">Loading catalog settings...</span>
+                        <Iconify.Icon icon="eos-icons:loading" className="size-6 animate-spin text-white light:text-brand-main-50" />
+                        <span className="ml-2 text-white light:text-brand-main-50">Loading catalog settings...</span>
                     </div>
                 ) : (
                     <div className="space-y-6 mt-6 px-3">
@@ -65,8 +65,8 @@ export function CatalogSyncSettings() {
                         <div className="space-y-4">
                             <div className="flex items-center justify-between p-4 rounded-lg bg-brand-main-700">
                                 <div className="space-y-1">
-                                    <p className="text-xs font-medium text-white">Automatic Sync</p>
-                                    <p className="text-xs text-white/60">
+                                    <p className="text-xs font-medium text-white light:text-brand-main-50">Automatic Sync</p>
+                                    <p className="text-xs text-white/60 light:text-black/60">
                                         Automatically check for catalog updates daily
                                     </p>
                                 </div>
@@ -81,29 +81,29 @@ export function CatalogSyncSettings() {
                             {/* Current Status */}
                             <div className="grid grid-cols-2 gap-4 p-4 rounded-lg bg-brand-main-700">
                                 <div className="space-y-1">
-                                    <p className="text-xs text-white/60">Current Version</p>
-                                    <p className="text-sm font-mono text-white">
+                                    <p className="text-xs text-white/60 light:text-black/60">Current Version</p>
+                                    <p className="text-sm font-mono text-white light:text-brand-main-50">
                                         {status?.currentVersion || 'N/A'}
                                     </p>
                                 </div>
                                 <div className="space-y-1">
-                                    <p className="text-xs text-white/60">Remote Version</p>
-                                    <p className="text-sm font-mono text-white">
+                                    <p className="text-xs text-white/60 light:text-black/60">Remote Version</p>
+                                    <p className="text-sm font-mono text-white light:text-brand-main-50">
                                         {status?.remoteVersion || 'N/A'}
                                     </p>
                                 </div>
                                 {lastSyncTime && (
                                     <div className="space-y-1">
-                                        <p className="text-xs text-white/60">Last Sync</p>
-                                        <p className="text-sm text-white">
+                                        <p className="text-xs text-white/60 light:text-black/60">Last Sync</p>
+                                        <p className="text-sm text-white light:text-brand-main-50">
                                             {dayjs(lastSyncTime).fromNow()}
                                         </p>
                                     </div>
                                 )}
                                 {lastCheckTime && (
                                     <div className="space-y-1">
-                                        <p className="text-xs text-white/60">Last Check</p>
-                                        <p className="text-sm text-white">
+                                        <p className="text-xs text-white/60 light:text-black/60">Last Check</p>
+                                        <p className="text-sm text-white light:text-brand-main-50">
                                             {dayjs(lastCheckTime).fromNow()}
                                         </p>
                                     </div>
@@ -112,10 +112,10 @@ export function CatalogSyncSettings() {
 
                             {/* Sync URL */}
                             <div className="space-y-2">
-                                <p className="text-sm font-medium text-white">Sync Source</p>
+                                <p className="text-sm font-medium text-white light:text-brand-main-50">Sync Source</p>
                                 <div className="flex items-center gap-2 p-3 rounded-lg bg-brand-main-700">
-                                    <Iconify.Icon icon="material-symbols:link" className="size-4 text-white/60" />
-                                    <code className="text-xs text-white/80 break-all">
+                                    <Iconify.Icon icon="material-symbols:link" className="size-4 text-white/60 light:text-black/60" />
+                                    <code className="text-xs text-white/80 light:text-black/80 break-all">
                                         {status?.syncUrl || 'Not configured'}
                                     </code>
                                 </div>
@@ -142,7 +142,7 @@ export function CatalogSyncSettings() {
                             </Button>
 
                             {status?.hasUpdates && (
-                                <p className="text-sm text-white/60">
+                                <p className="text-sm text-white/60 light:text-black/60">
                                     {status.newModelsCount + status.newProvidersCount} new items available
                                 </p>
                             )}

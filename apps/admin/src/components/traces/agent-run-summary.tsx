@@ -58,10 +58,10 @@ export function AgentRunSummary({ spans }: { spans: Span[] }) {
     <div className="rounded-lg border border-brand-main-500 bg-brand-main-600/10 p-3 space-y-2">
       <div className="flex items-center gap-2">
         <Bot className="h-4 w-4 text-brand-secondary-300" />
-        <span className="text-sm font-medium text-white/85">{name || 'Agent run'}</span>
-        {model && <span className="text-[11px] font-mono text-white/35">{model}</span>}
+        <span className="text-sm font-medium text-brand-main-50 light:text-black">{name || 'Agent run'}</span>
+        {model && <span className="text-[11px] text-brand-main-50 light:text-black">{model}</span>}
         {executionMode && (
-          <span className="ml-auto text-[10px] uppercase tracking-wide text-white/30">{executionMode}</span>
+          <span className="ml-auto text-[10px] uppercase tracking-wide text-brand-main-50 light:text-black">{executionMode}</span>
         )}
       </div>
 
@@ -71,11 +71,11 @@ export function AgentRunSummary({ spans }: { spans: Span[] }) {
             const Icon = s.icon
             return (
               <div key={s.label} className="rounded bg-brand-main-700/30 px-2.5 py-1.5">
-                <div className="flex items-center gap-1 text-[10px] text-white/35">
+                <div className="flex items-center gap-1 text-[10px] text-brand-main-50 light:text-black">
                   <Icon className="h-3 w-3" />
                   {s.label}
                 </div>
-                <div className="text-sm font-mono text-white/85 mt-0.5 truncate" title={s.value}>
+                <div className="text-sm text-brand-main-50 mt-0.5 truncate light:text-black" title={s.value}>
                   {s.value}
                 </div>
               </div>

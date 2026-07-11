@@ -86,16 +86,16 @@ function IssuesPage() {
               <IssueLevelDot status={row.status} />
             </span>
             <div className="min-w-0 leading-tight">
-              <div className="truncate text-sm font-semibold text-white/90" title={row.title}>
+              <div className="truncate text-sm font-semibold text-white/90 light:text-black/90" title={row.title}>
                 {row.title || row.signature || '(no message)'}
               </div>
-              <div className="mt-1 h-3.5 truncate font-mono text-[11px] text-white/35" title={row.signature}>
+              <div className="mt-1 h-3.5 truncate font-mono text-[11px] text-white/35 light:text-black/35" title={row.signature}>
                 {row.signature}
               </div>
               <div className="mt-1.5 flex items-center gap-2">
                 <IssueCategoryBadge category={row.category} />
                 {row.provider && (
-                  <span className="flex min-w-0 items-center gap-1 text-[11px] text-white/40">
+                  <span className="flex min-w-0 items-center gap-1 text-[11px] text-white/40 light:text-black/40">
                     <span className="inline-flex shrink-0 items-center [&_img]:!size-3 [&_svg]:!size-3">
                       <ProviderDisplay providerName={row.provider} isActive size="sm" />
                     </span>
@@ -114,7 +114,7 @@ function IssuesPage() {
         maxWidth: 110,
         render: (row) => {
           const last = tsToDate(row.lastSeen)
-          return <span className="text-xs text-white/55">{last ? dayjs(last).fromNow() : '--'}</span>
+          return <span className="text-xs text-white/55 light:text-black/55">{last ? dayjs(last).fromNow() : '--'}</span>
         },
       },
       {
@@ -124,7 +124,7 @@ function IssuesPage() {
         maxWidth: 90,
         render: (row) => {
           const first = tsToDate(row.firstSeen)
-          return <span className="text-xs text-white/45">{first ? dayjs(first).fromNow(true) : '--'}</span>
+          return <span className="text-xs text-white/45 light:text-black/45">{first ? dayjs(first).fromNow(true) : '--'}</span>
         },
       },
       {
@@ -139,9 +139,9 @@ function IssuesPage() {
           return (
             <div className="relative w-[168px]">
               {peak > 0 && (
-                <span className="absolute -top-1 right-0 font-mono text-[10px] text-white/30">{peak}</span>
+                <span className="absolute -top-1 right-0 font-mono text-[10px] text-white/30 light:text-black/30">{peak}</span>
               )}
-              <IssueSparkline data={spark} from={from} to={to} width={168} height={38} className="text-white/30" />
+              <IssueSparkline data={spark} from={from} to={to} width={168} height={38} className="text-white/30 light:text-black/30" />
               <span className={`block text-[10px] leading-tight ${feed.text}`}>{feed.label}</span>
             </div>
           )
@@ -154,7 +154,7 @@ function IssuesPage() {
         maxWidth: 80,
         className: 'text-right',
         render: (row) => (
-          <div className="text-right font-mono text-sm font-semibold text-white/85">{row.count.toString()}</div>
+          <div className="text-right font-mono text-sm font-semibold text-white/85 light:text-black/85">{row.count.toString()}</div>
         ),
       },
     ],
@@ -184,10 +184,10 @@ function IssuesPage() {
     return (
       <div className="flex h-full flex-col items-center justify-center px-6">
         <div className="mb-5 rounded-xl border border-brand-main-700 bg-brand-main-800/60 p-4">
-          <Iconify.Icon icon="lucide:bug" className="size-7 text-white/40" />
+          <Iconify.Icon icon="lucide:bug" className="size-7 text-white/40 light:text-black/40" />
         </div>
-        <h3 className="mb-2 text-base font-medium text-white/90">No issues in this window</h3>
-        <p className="mb-5 max-w-md text-center text-sm leading-relaxed text-white/45">
+        <h3 className="mb-2 text-base font-medium text-white/90 light:text-black/90">No issues in this window</h3>
+        <p className="mb-5 max-w-md text-center text-sm leading-relaxed text-white/45 light:text-black/45">
           Issues group recurring failures by signature, so one incident becomes a single line you can
           track instead of thousands of identical errors. They appear automatically as your gateway and
           agents emit errors. Nothing matched the selected status and time range.

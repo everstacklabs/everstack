@@ -27,6 +27,18 @@ const {
 
 export const SEMANTIC_MAPPINGS_QUERY_KEY = ['trace-semantic-mappings'] as const
 
+const DIALOG_CONTENT_CLASS = 'max-w-2xl gap-0 overflow-hidden p-0'
+const DIALOG_HEADER_CLASS = 'border-b border-brand-main-600 px-5 py-4 pr-10 light:border-border'
+const DIALOG_BODY_CLASS = 'flex max-h-[min(640px,calc(100vh-10rem))] flex-col overflow-hidden'
+const LIST_CLASS = 'flex max-h-72 flex-col gap-3 overflow-auto px-5 py-4 scrollbar-macos'
+const FORM_CLASS = 'border-t border-brand-main-600 bg-brand-main-950/45 px-5 py-4 light:border-border light:bg-black/[0.02]'
+const FIELD_CLASS = 'space-y-1.5'
+const INPUT_CLASS = 'h-9 w-full rounded border-brand-main-600 bg-brand-main-950/60 text-xs text-brand-main-50 placeholder:text-brand-main-50 light:bg-white light:text-black light:placeholder:text-black'
+const SELECT_TRIGGER_CLASS = 'h-9 w-full rounded border-brand-main-600 bg-brand-main-950/60 text-xs text-zinc-200 light:bg-white light:text-black'
+const SELECT_CONTENT_CLASS = 'bg-brand-main-900 border-brand-main-600 text-zinc-200 light:bg-popover light:text-popover-foreground'
+const LABEL_CLASS = 'text-[11px] font-medium uppercase tracking-wide text-brand-main-50 light:text-black'
+const HELP_CLASS = 'min-h-4 text-[11px] leading-snug text-brand-main-50 light:text-black'
+
 const EMPTY_MAPPINGS: SemanticMapping[] = []
 
 // Typed fields a tenant attribute can be aliased into. Keep in sync with the
@@ -107,93 +119,98 @@ export function SemanticMappingsManager() {
             >
                 <Shuffle className="size-3.5" />
                 Mappings
-                {mappings.length > 0 && <span className="text-white/50">({mappings.length})</span>}
+                {mappings.length > 0 && <span className="text-brand-main-50 light:text-black">({mappings.length})</span>}
             </Button>
 
             <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent className="max-w-lg">
-                    <DialogTitle>Attribute mappings</DialogTitle>
-                    <DialogDescription>
-                        Map your own span-attribute names into the built-in fields, so traces from
-                        a non-standard SDK populate the standard columns.
-                    </DialogDescription>
-
-                    <div className="flex flex-col gap-2 mt-2 max-h-72 overflow-auto">
-                        {mappings.length === 0 ? (
-                            <p className="text-xs text-white/40 py-2">No mappings yet. Add one below.</p>
-                        ) : (
-                            FIELDS.filter((f) => byField.has(f.value)).map((f) => (
-                                <div key={f.value} className="flex flex-col gap-1">
-                                    <span className="text-[11px] uppercase tracking-wide text-white/40">
-                                        {f.label}
-                                    </span>
-                                    {(byField.get(f.value) ?? []).map((k) => (
-                                        <div
-                                            key={k}
-                                            className="flex items-center justify-between gap-2 rounded-md border border-brand-main-600 bg-brand-main-800/60 px-3 py-1.5"
-                                        >
-                                            <span className="text-xs text-white/90 font-mono truncate">{k}</span>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                className="size-7 shrink-0"
-                                                disabled={remove.isPending}
-                                                onClick={() => remove.mutate({ field: f.value, attrKey: k })}
-                                            >
-                                                <Trash2 className="size-3.5 text-white/50" />
-                                            </Button>
-                                        </div>
-                                    ))}
-                                </div>
-                            ))
-                        )}
+                <DialogContent className={DIALOG_CONTENT_CLASS}>
+                    <div className={DIALOG_HEADER_CLASS}>
+                        <DialogTitle>Attribute mappings</DialogTitle>
+                        <DialogDescription className="mt-1 max-w-xl">
+                            Map your own span-attribute names into built-in fields, so traces
+                            from non-standard SDKs populate the standard columns.
+                        </DialogDescription>
                     </div>
 
-                    <div className="mt-4 flex flex-col gap-3 border-t border-brand-main-600 pt-4">
-                        <div className="grid grid-cols-2 gap-3">
-                            <div className="flex flex-col gap-1">
-                                <Label className="text-xs">Field</Label>
-                                <Select value={field} onValueChange={setField}>
-                                    <SelectTrigger className="h-8 text-xs bg-brand-main-900/60 border-brand-main-600 text-zinc-200">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
-                                        {FIELDS.map((f) => (
-                                            <SelectItem key={f.value} value={f.value} className="text-xs">
-                                                {f.label}
-                                            </SelectItem>
+                    <div className={DIALOG_BODY_CLASS}>
+                        <div className={LIST_CLASS}>
+                            {mappings.length === 0 ? (
+                                <div className="rounded border border-dashed border-brand-main-600 bg-brand-main-900/35 px-4 py-5 text-center text-xs text-brand-main-50 light:border-border light:bg-black/[0.02] light:text-black">
+                                    No mappings yet. Add one below.
+                                </div>
+                            ) : (
+                                FIELDS.filter((f) => byField.has(f.value)).map((f) => (
+                                    <div key={f.value} className="space-y-1.5">
+                                        <span className="text-[11px] font-medium uppercase tracking-wide text-brand-main-50 light:text-black">
+                                            {f.label}
+                                        </span>
+                                        {(byField.get(f.value) ?? []).map((k) => (
+                                            <div
+                                                key={k}
+                                                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded border border-brand-main-600 bg-brand-main-800/60 px-3 py-2 light:border-border light:bg-black/[0.02]"
+                                            >
+                                                <span className="min-w-0 truncate text-xs text-brand-main-50 light:text-black">{k}</span>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="size-7 shrink-0"
+                                                    disabled={remove.isPending}
+                                                    onClick={() => remove.mutate({ field: f.value, attrKey: k })}
+                                                >
+                                                    <Trash2 className="size-3.5 text-brand-main-50 light:text-black" />
+                                                </Button>
+                                            </div>
                                         ))}
-                                    </SelectContent>
-                                </Select>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+
+                        <div className={FORM_CLASS}>
+                            <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
+                                <div className={FIELD_CLASS}>
+                                    <Label className={LABEL_CLASS}>Field</Label>
+                                    <Select value={field} onValueChange={setField}>
+                                        <SelectTrigger className={SELECT_TRIGGER_CLASS}>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent className={SELECT_CONTENT_CLASS} align="start">
+                                            {FIELDS.map((f) => (
+                                                <SelectItem key={f.value} value={f.value} className="text-xs">
+                                                    {f.label}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                    <p className={HELP_CLASS}>Maps to {fieldLabel(field)}.</p>
+                                </div>
+                                <div className={FIELD_CLASS}>
+                                    <Label className={LABEL_CLASS}>Attribute key</Label>
+                                    <Input
+                                        value={attrKey}
+                                        onChange={(e) => setAttrKey(e.target.value)}
+                                        placeholder="my_app.model_id"
+                                        className={INPUT_CLASS}
+                                    />
+                                    <p className={attrKey !== '' && !keyValid ? 'min-h-4 text-[11px] leading-snug text-red-400' : HELP_CLASS}>
+                                        {attrKey !== '' && !keyValid
+                                            ? 'Letters, numbers, and . _ : / - only.'
+                                            : 'Built-in keys keep priority; your key is used as a fallback.'}
+                                    </p>
+                                </div>
                             </div>
-                            <div className="flex flex-col gap-1">
-                                <Label className="text-xs">Attribute key</Label>
-                                <Input
-                                    value={attrKey}
-                                    onChange={(e) => setAttrKey(e.target.value)}
-                                    placeholder="my_app.model_id"
-                                    className="h-8 text-xs"
-                                />
-                                {attrKey !== '' && !keyValid && (
-                                    <span className="text-[11px] text-red-400">
-                                        Letters, numbers, and . _ : / - only.
-                                    </span>
-                                )}
+                            <div className="mt-4 flex justify-end">
+                                <Button
+                                    size="sm"
+                                    className="h-8 gap-1.5 text-xs"
+                                    disabled={!canAdd || add.isPending}
+                                    onClick={() => canAdd && add.mutate()}
+                                >
+                                    <Plus className="size-3.5" />
+                                    Add mapping
+                                </Button>
                             </div>
                         </div>
-                        <Button
-                            size="sm"
-                            className="h-8 gap-1.5 self-start text-xs"
-                            disabled={!canAdd || add.isPending}
-                            onClick={() => canAdd && add.mutate()}
-                        >
-                            <Plus className="size-3.5" />
-                            Add mapping
-                        </Button>
-                        <p className="text-[11px] text-white/30 leading-snug">
-                            Maps to <span className="text-white/50">{fieldLabel(field)}</span>. Our
-                            built-in keys keep priority; your key is used when none is present.
-                        </p>
                     </div>
                 </DialogContent>
             </Dialog>

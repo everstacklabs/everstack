@@ -25,7 +25,7 @@ export function ComingSoonPanel({ title, intent, alreadyLive }: ComingSoonPanelP
           height={20}
         />
         <div className="flex flex-col gap-1.5">
-          <h3 className="text-white text-sm font-medium">
+          <h3 className="text-white light:text-brand-main-50 text-sm font-medium">
             {title} — coming soon
           </h3>
           <p className="text-xs text-brand-main-200 leading-relaxed">

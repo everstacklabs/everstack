@@ -77,15 +77,15 @@ export function LoadPromptDialog({ open, onOpenChange }: DialogProps) {
             <SheetContent side="right" className="min-w-[400px]">
                 <SheetHeader>
                     <SheetTitle>Load Prompt</SheetTitle>
-                    <SheetDescription className="text-white/60 mt-1 text-xs">
+                    <SheetDescription className="text-white/60 mt-1 text-xs light:text-black/60">
                         Replace the composer with the latest version of a saved prompt.
                     </SheetDescription>
                 </SheetHeader>
                 <SheetBody>
                     {isLoading ? (
-                        <p className="text-xs text-white/40">Loading prompts…</p>
+                        <p className="text-xs text-white/40 light:text-black/40">Loading prompts…</p>
                     ) : list.length === 0 ? (
-                        <p className="text-xs text-white/50">
+                        <p className="text-xs text-white/50 light:text-black/50">
                             No prompts with content yet. Save the current conversation to
                             create one.
                         </p>
@@ -103,7 +103,7 @@ export function LoadPromptDialog({ open, onOpenChange }: DialogProps) {
                                         <span className="text-xs font-medium text-brand-secondary-100">
                                             {p.name}
                                         </span>
-                                        <span className="text-[10px] font-mono text-white/40">
+                                        <span className="text-[10px] font-mono text-white/40 light:text-black/40">
                                             v{p.latestVersion}
                                         </span>
                                         {Object.keys(p.labels ?? {}).map((label) => (
@@ -117,7 +117,7 @@ export function LoadPromptDialog({ open, onOpenChange }: DialogProps) {
                                         ))}
                                     </div>
                                     {p.description && (
-                                        <div className="text-[11px] text-white/40 truncate mt-0.5">
+                                        <div className="text-[11px] text-white/40 truncate mt-0.5 light:text-black/40">
                                             {p.description}
                                         </div>
                                     )}
@@ -203,7 +203,7 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
             <SheetContent side="right" className="min-w-[400px]">
                 <SheetHeader>
                     <SheetTitle>Save to Prompt Library</SheetTitle>
-                    <SheetDescription className="text-white/60 mt-1 text-xs">
+                    <SheetDescription className="text-white/60 mt-1 text-xs light:text-black/60">
                         Snapshot the conversation{configVariant?.model ? ` and ${configVariant.model}` : ''}{' '}
                         as a versioned prompt.
                     </SheetDescription>
@@ -211,17 +211,17 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
                 <SheetBody>
                     <form onSubmit={submit} className="space-y-4">
                         <div className="space-y-2">
-                            <Label className="text-white font-medium">Save as</Label>
+                            <Label className="text-white font-medium light:text-brand-main-50">Save as</Label>
                             <Select value={target} onValueChange={setTarget}>
                                 <SelectTrigger className="h-8 bg-brand-main-900 border-brand-main-600 text-sm">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent className="bg-brand-main-900 border-brand-main-500">
-                                    <SelectItem value={NEW_PROMPT} className="text-xs text-white/80">
+                                    <SelectItem value={NEW_PROMPT} className="text-xs text-white/80 light:text-black/80">
                                         New prompt…
                                     </SelectItem>
                                     {(prompts ?? []).map((p) => (
-                                        <SelectItem key={p.id} value={p.id} className="text-xs text-white/80">
+                                        <SelectItem key={p.id} value={p.id} className="text-xs text-white/80 light:text-black/80">
                                             {p.name} (new version v{p.latestVersion + 1})
                                         </SelectItem>
                                     ))}
@@ -230,7 +230,7 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
                         </div>
                         {target === NEW_PROMPT && (
                             <div className="space-y-2">
-                                <Label htmlFor="save-prompt-name" className="text-white font-medium">
+                                <Label htmlFor="save-prompt-name" className="text-white font-medium light:text-brand-main-50">
                                     Name
                                 </Label>
                                 <Input
@@ -238,12 +238,12 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
                                     placeholder="support-triage"
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
-                                    className="bg-brand-main-900 border-brand-main-600 text-white h-8 text-sm"
+                                    className="bg-brand-main-900 border-brand-main-600 text-white h-8 text-sm light:text-brand-main-50"
                                 />
                             </div>
                         )}
                         <div className="space-y-2">
-                            <Label htmlFor="save-commit-message" className="text-white font-medium">
+                            <Label htmlFor="save-commit-message" className="text-white font-medium light:text-brand-main-50">
                                 Commit message
                             </Label>
                             <Input
@@ -251,7 +251,7 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
                                 placeholder="What changed?"
                                 value={commitMessage}
                                 onChange={(e) => setCommitMessage(e.target.value)}
-                                className="bg-brand-main-900 border-brand-main-600 text-white h-8 text-sm"
+                                className="bg-brand-main-900 border-brand-main-600 text-white h-8 text-sm light:text-brand-main-50"
                             />
                         </div>
                         <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">
@@ -259,7 +259,7 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
                                 Cancel
                             </Button>
                             <Button type="submit" disabled={pending}>
-                                {pending ? 'Saving...' : 'Save'}
+                                {pending ?'Saving...' : 'Save'}
                             </Button>
                         </div>
                     </form>

@@ -3,6 +3,7 @@ import { ui } from '@everstack/ui'
 import { MessageSquarePlus, Plus, Loader2, User } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { listTraceAnnotations, createTraceAnnotation } from '@/server/traces'
+import { JsonViewer } from '@/ui/json-viewer'
 
 const { Badge, Button } = ui
 
@@ -10,6 +11,7 @@ interface AnnotationsPanelProps {
   traceId: string
   /** Optional: scope new annotations to a specific span/observation. */
   observationId?: string
+  viewMode?: 'formatted' | 'json'
 }
 
 function formatWhen(ts: unknown): string {
@@ -34,7 +36,11 @@ function formatWhen(ts: unknown): string {
  * CreateTraceAnnotation / ListTraceAnnotations RPCs (the overlay recorder),
  * which had no UI until now. Mirrors ScoresPanel's shape.
  */
-export function AnnotationsPanel({ traceId, observationId }: AnnotationsPanelProps) {
+export function AnnotationsPanel({
+  traceId,
+  observationId,
+  viewMode = 'formatted',
+}: AnnotationsPanelProps) {
   const queryClient = useQueryClient()
   const [showAddForm, setShowAddForm] = useState(false)
   const [body, setBody] = useState('')
@@ -46,21 +52,38 @@ export function AnnotationsPanel({ traceId, observationId }: AnnotationsPanelPro
   })
 
   const createMutation = useMutation({
-    mutationFn: (text: string) => createTraceAnnotation({ traceId, observationId, body: text }),
+    mutationFn: (text: string) =>
+      createTraceAnnotation({ traceId, observationId, body: text }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['trace-annotations', traceId] })
+      queryClient.invalidateQueries({
+        queryKey: ['trace-annotations', traceId],
+      })
       setShowAddForm(false)
       setBody('')
     },
   })
 
   const inputCls =
-    'w-full bg-brand-main-700/50 text-xs text-white/90 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none transition-colors placeholder:text-white/20'
+    'w-full bg-brand-main-700/50 text-xs text-brand-main-50 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none transition-colors placeholder:text-brand-main-50 light:text-black light:placeholder:text-black'
 
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-24">
-        <Loader2 className="size-4 animate-spin text-white/30" />
+        <Loader2 className="size-4 animate-spin text-brand-main-50 light:text-black" />
+      </div>
+    )
+  }
+
+  if (viewMode === 'json') {
+    return (
+      <div className="rounded border border-brand-main-500 bg-brand-main-900/35 p-3 light:bg-white/70">
+        <JsonViewer
+          data={{
+            traceId,
+            observationId: observationId || null,
+            annotations,
+          }}
+        />
       </div>
     )
   }
@@ -70,16 +93,18 @@ export function AnnotationsPanel({ traceId, observationId }: AnnotationsPanelPro
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
           <MessageSquarePlus className="h-3.5 w-3.5 text-brand-main-200" />
-          <span className="text-xs font-medium text-white/70">Annotations</span>
+          <span className="text-xs font-medium text-brand-main-50 light:text-black">
+            Annotations
+          </span>
           <Badge
             variant="outline"
-            className="text-[9px] py-0 px-1 bg-brand-main-600/20 text-white/40 border-brand-main-500"
+            className="text-[9px] py-0 px-1 bg-brand-main-600/20 text-brand-main-50 border-brand-main-500 light:text-black"
           >
             {annotations.length}
           </Badge>
         </div>
         <button
-          className="flex items-center gap-1 text-[10px] text-white/40 hover:text-white/70 transition-colors"
+          className="flex items-center gap-1 text-[10px] text-brand-main-50 hover:text-brand-main-50 transition-colors light:text-black light:hover:text-black"
           onClick={() => setShowAddForm(!showAddForm)}
         >
           <Plus className="h-3 w-3" />
@@ -106,7 +131,7 @@ export function AnnotationsPanel({ traceId, observationId }: AnnotationsPanelPro
           <div className="flex justify-end gap-1.5">
             <button
               type="button"
-              className="px-2 py-1 text-[11px] text-white/40 hover:text-white/70 rounded transition-colors"
+              className="px-2 py-1 text-[11px] text-brand-main-50 hover:text-brand-main-50 rounded transition-colors light:text-black light:hover:text-black"
               onClick={() => {
                 setShowAddForm(false)
                 setBody('')
@@ -114,15 +139,24 @@ export function AnnotationsPanel({ traceId, observationId }: AnnotationsPanelPro
             >
               Cancel
             </button>
-            <Button type="submit" size="sm" className="h-6 text-[11px] px-2.5" disabled={!body.trim() || createMutation.isPending}>
-              {createMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Save'}
+            <Button
+              type="submit"
+              size="sm"
+              className="h-6 text-[11px] px-2.5"
+              disabled={!body.trim() || createMutation.isPending}
+            >
+              {createMutation.isPending ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                'Save'
+              )}
             </Button>
           </div>
         </form>
       )}
 
       {annotations.length === 0 && !showAddForm ? (
-        <div className="flex flex-col items-center justify-center h-20 text-white/20 gap-1.5">
+        <div className="flex flex-col items-center justify-center h-20 text-brand-main-50 gap-1.5 light:text-black">
           <MessageSquarePlus className="size-5" />
           <span className="text-[10px]">No annotations yet</span>
         </div>
@@ -131,9 +165,14 @@ export function AnnotationsPanel({ traceId, observationId }: AnnotationsPanelPro
           {annotations.map((a) => {
             const when = formatWhen((a as any).createdAt)
             return (
-              <div key={a.id} className="rounded-md border border-brand-main-500 bg-brand-main-600/10 px-2.5 py-2">
-                <div className="text-xs text-white/85 whitespace-pre-wrap break-words">{a.body}</div>
-                <div className="mt-1 flex items-center gap-2 text-[10px] text-white/30">
+              <div
+                key={a.id}
+                className="rounded-md border border-brand-main-500 bg-brand-main-600/10 px-2.5 py-2"
+              >
+                <div className="text-xs text-brand-main-50 whitespace-pre-wrap break-words light:text-black">
+                  {a.body}
+                </div>
+                <div className="mt-1 flex items-center gap-2 text-[10px] text-brand-main-50 light:text-black">
                   {a.authorUserId && (
                     <span className="flex items-center gap-1">
                       <User className="h-2.5 w-2.5" />

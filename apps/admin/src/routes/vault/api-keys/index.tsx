@@ -18,11 +18,11 @@ function Vault() {
             {/* Table */}
             <div className='min-h-0 h-full justify-center items-center overflow-hidden flex flex-col'>
                 {isLoading ? (
-                    <div className='flex-1 flex items-center justify-center text-white/70'>
+                    <div className='flex-1 flex items-center justify-center text-white/70 light:text-black/70'>
                         <Loader loaderText='Loading API keys...' />
                     </div>
                 ) : error ? (
-                    <div className='flex-1 flex items-center justify-center text-red-400'>
+                    <div className='flex-1 flex items-center justify-center text-red-400 light:text-red-600'>
                         Error loading API keys: {error.message}
                     </div>
                 ) : apiKeys.length === 0 ? (
@@ -33,8 +33,8 @@ function Vault() {
                                 <Iconify.Icon icon="heroicons:key" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No API keys yet</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No API keys yet</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed mb-4">
                             Create API keys to authenticate requests to your agents and services.
                         </p>
                         <Button variant='default' onClick={() => setCreateApiKeyDialogOpen(true)}>
