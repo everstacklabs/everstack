@@ -94,7 +94,12 @@ func (m *SandboxManager) runSnapshotGCSweep(ctx context.Context) {
 	const q = `
 		SELECT DISTINCT si.id, si.tenant_id
 		FROM sandbox_instances si
-		LEFT JOIN agent_definitions ad ON ad.id = si.agent_id
+		-- agent_definitions.id is UUID but sandbox_instances.agent_id is
+		-- VARCHAR(255) (nullable, not a real FK), so a bare ad.id = si.agent_id
+		-- raises "operator does not exist: uuid = character varying" and the
+		-- whole GC sweep fails. Cast the uuid to text (NOT agent_id::uuid, which
+		-- would throw on any empty/non-uuid agent_id value).
+		LEFT JOIN agent_definitions ad ON ad.id::text = si.agent_id
 		WHERE
 			(
 				COALESCE(si.lifecycle_state, '') IN ('terminated', 'failed')
