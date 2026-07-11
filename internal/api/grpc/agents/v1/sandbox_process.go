@@ -114,7 +114,8 @@ func (s *Server) handleProcessSessionList(w http.ResponseWriter, r *http.Request
 		return
 	}
 	res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), sandboxID, sandbox.ExecRequest{
-		Command: []string{"sh", "-c", "ls -1 " + processSessionRoot + " 2>/dev/null || true"},
+		Command:   []string{"sh", "-c", "ls -1 " + processSessionRoot + " 2>/dev/null || true"},
+		SilentLog: true, // process-session bookkeeping; not user activity
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
@@ -207,8 +208,9 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 
 	if body.RunAsync {
 		res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), sandboxID, sandbox.ExecRequest{
-			Command: []string{"sh", "-c", "nohup sh " + scriptPath + " >/dev/null 2>&1 & echo $!"},
-			Timeout: 10 * time.Second,
+			Command:   []string{"sh", "-c", "nohup sh " + scriptPath + " >/dev/null 2>&1 & echo $!"},
+			Timeout:   10 * time.Second,
+			SilentLog: true, // launcher plumbing; the user's command output is captured separately
 		})
 		if err != nil {
 			writeJSONError(w, http.StatusBadGateway, err.Error())
@@ -225,8 +227,9 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 	}
 
 	res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), sandboxID, sandbox.ExecRequest{
-		Command: []string{"sh", scriptPath},
-		Timeout: timeout,
+		Command:   []string{"sh", scriptPath},
+		Timeout:   timeout,
+		SilentLog: true, // runner plumbing; the user's command output is captured separately
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())

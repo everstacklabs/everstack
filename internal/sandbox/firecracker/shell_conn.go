@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -163,13 +164,15 @@ func (c *firecrackerShellConn) readLoop() {
 			}
 			// Tee the guest's PTY output into the per-sandbox log buffer
 			// so the Logs tab reflects shell activity in (near) real time.
-			// We don't try to split lines — the buffer's consumer handles
-			// presentation; we just want the bytes to be there.
-			if len(f.Payload) > 0 {
+			// Strip terminal control sequences first, then skip the entry if
+			// nothing printable remains: a frame that is purely cursor-move
+			// or redraw escapes has len(payload) > 0 but strips to "" (or
+			// whitespace), which would otherwise emit a blank log line.
+			if line := stripControl(f.Payload); strings.TrimSpace(line) != "" {
 				c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
 					Timestamp: time.Now(),
 					Stream:    "shell",
-					Line:      stripControl(f.Payload),
+					Line:      line,
 				})
 			}
 		case shellframe.TypeScrollback:

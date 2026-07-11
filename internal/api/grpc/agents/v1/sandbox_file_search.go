@@ -52,8 +52,9 @@ func (s *Server) ContentSearch(
 	execCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	result, err := s.sandboxMgr.Exec(execCtx, sessionID, sandbox.ExecRequest{
-		Command: []string{"/bin/sh", "-c", rgCmd},
-		Timeout: 25,
+		Command:   []string{"/bin/sh", "-c", rgCmd},
+		Timeout:   25,
+		SilentLog: true, // code-search plumbing; not user activity
 	})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("search failed: %w", err))
@@ -145,8 +146,9 @@ func (s *Server) GlobalReplace(
 	execCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	result, err := s.sandboxMgr.Exec(execCtx, sessionID, sandbox.ExecRequest{
-		Command: []string{"/bin/sh", "-c", cmd},
-		Timeout: 55,
+		Command:   []string{"/bin/sh", "-c", cmd},
+		Timeout:   55,
+		SilentLog: true, // search-and-replace plumbing; not user activity
 	})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("replace failed: %w", err))

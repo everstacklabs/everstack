@@ -520,19 +520,23 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 	inspectCtx, inspectCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer inspectCancel()
 
-	// Capture exec output into the application log buffer
-	sl := b.getOrCreateLogs(id)
-	now := time.Now()
-	cmdStr := strings.Join(req.Command, " ")
-	sl.Append(logbuffer.Entry{Timestamp: now, Stream: "system", Line: fmt.Sprintf("$ %s", cmdStr)})
-	if s := stdout.String(); s != "" {
-		for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-			sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stdout", Line: line})
+	// Capture exec output into the application log buffer, unless this is an
+	// internal introspection exec (SilentLog) whose plumbing would just be
+	// noise in the user-facing Logs tab.
+	if !req.SilentLog {
+		sl := b.getOrCreateLogs(id)
+		now := time.Now()
+		cmdStr := strings.Join(req.Command, " ")
+		sl.Append(logbuffer.Entry{Timestamp: now, Stream: "system", Line: fmt.Sprintf("$ %s", cmdStr)})
+		if s := stdout.String(); s != "" {
+			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stdout", Line: line})
+			}
 		}
-	}
-	if s := stderr.String(); s != "" {
-		for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-			sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stderr", Line: line})
+		if s := stderr.String(); s != "" {
+			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stderr", Line: line})
+			}
 		}
 	}
 

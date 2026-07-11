@@ -208,6 +208,12 @@ type ExecRequest struct {
 	WorkDir string            `json:"work_dir,omitempty"`
 	Timeout time.Duration     `json:"timeout"`
 	Env     map[string]string `json:"env,omitempty"`
+	// SilentLog suppresses teeing this exec's command and stdout/stderr
+	// into the per-sandbox log buffer. Set it on internal introspection
+	// and plumbing execs (process-session management, file browser, code
+	// search, LSP) so the Logs tab reflects only real user/agent activity
+	// rather than gateway bookkeeping. Defaults false: normal execs log.
+	SilentLog bool `json:"-"`
 }
 
 // ExecResult contains the output of a sandbox command execution.

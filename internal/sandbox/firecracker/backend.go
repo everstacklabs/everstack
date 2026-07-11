@@ -327,11 +327,13 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 
 	sl := b.getOrCreateLogs(id)
 	now := time.Now()
-	sl.Append(logbuffer.Entry{
-		Timestamp: now,
-		Stream:    "system",
-		Line:      fmt.Sprintf("$ %s", strings.Join(cmd, " ")),
-	})
+	if !req.SilentLog {
+		sl.Append(logbuffer.Entry{
+			Timestamp: now,
+			Stream:    "system",
+			Line:      fmt.Sprintf("$ %s", strings.Join(cmd, " ")),
+		})
+	}
 
 	result, err := vm.ToolboxExec(ctx, ExecCommand{
 		ID:        fmt.Sprintf("exec_%d", time.Now().UnixNano()),
@@ -341,15 +343,17 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 		TimeoutMS: int(timeout.Milliseconds()),
 	})
 	if err != nil {
-		sl.Append(logbuffer.Entry{
-			Timestamp: time.Now(),
-			Stream:    "stderr",
-			Line:      "exec failed: " + err.Error(),
-		})
+		if !req.SilentLog {
+			sl.Append(logbuffer.Entry{
+				Timestamp: time.Now(),
+				Stream:    "stderr",
+				Line:      "exec failed: " + err.Error(),
+			})
+		}
 		return nil, err
 	}
 
-	if out := strings.TrimRight(result.Stdout, "\n"); out != "" {
+	if out := strings.TrimRight(result.Stdout, "\n"); out != "" && !req.SilentLog {
 		for _, line := range strings.Split(out, "\n") {
 			sl.Append(logbuffer.Entry{
 				Timestamp: time.Now(),
@@ -358,7 +362,7 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 			})
 		}
 	}
-	if out := strings.TrimRight(result.Stderr, "\n"); out != "" {
+	if out := strings.TrimRight(result.Stderr, "\n"); out != "" && !req.SilentLog {
 		for _, line := range strings.Split(out, "\n") {
 			sl.Append(logbuffer.Entry{
 				Timestamp: time.Now(),
