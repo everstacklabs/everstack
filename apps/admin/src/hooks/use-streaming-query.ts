@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect, useCallback } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 
 export interface UseStreamingQueryOptions<T> {
     /**
@@ -104,8 +104,16 @@ export function useStreamingQuery<T>({
     const query = useQuery<T[]>({
         queryKey,
         queryFn: async ({ signal }) => {
-            const acc: T[] = []
-            const seen = new Set<string>()
+            // Seed the accumulator from whatever is already cached for THIS key.
+            // On a refetch (same key — e.g. live tail re-run, window focus,
+            // reconnect) this prevents the list from momentarily collapsing to a
+            // single row: the first streamed item would otherwise overwrite the
+            // full list with a fresh [item] via setQueryData. On a new key the
+            // cache is empty (placeholder data is not stored), so this is [].
+            const acc: T[] = [...(qc.getQueryData<T[]>(queryKey) ?? [])]
+            const seen = new Set<string>(
+                acc.map(getItemId).filter(Boolean) as string[],
+            )
             const toTime = new Date(to).getTime()
 
             // Determine limit based on infinite scroll setting
@@ -165,9 +173,13 @@ export function useStreamingQuery<T>({
         staleTime: queryOptions.staleTime ?? Infinity,
         // Use global gcTime (30 minutes) to persist data across route switches
         gcTime: queryOptions.gcTime ?? 30 * 60 * 1000,
-        // Don't keep previous data - show loading state when query key changes
-        // This ensures we see fresh data for the new time range
-        placeholderData: undefined,
+        // Keep the previous key's rows on screen while the new time range loads.
+        // Previously this was `undefined`, which blanked the list on every range
+        // change until the (streaming, sometimes slow) new query painted its
+        // first row — read by users as "the data flashed then disappeared". The
+        // client-side time-window filter re-scopes the carried-over rows to the
+        // new range, and they are replaced as soon as fresh data streams in.
+        placeholderData: keepPreviousData,
     })
 
     // Reset isFetchingMore when main query is loading (prevents stuck state)
