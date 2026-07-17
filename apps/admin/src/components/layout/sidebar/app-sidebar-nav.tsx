@@ -70,7 +70,8 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
     description: 'Deployments',
     learnMoreHref: 'https://everstack.ai/docs/Deployments',
     href: '/deployments/studio',
-    active: pathname.startsWith('/deployments'),
+    active:
+      pathname.startsWith('/deployments') || pathname.startsWith('/sites'),
   },
   {
     name: 'Vault',
@@ -284,6 +285,11 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         name: 'Functions',
         href: '/deployments/functions' as const,
         icon: 'hugeicons:function-square',
+      },
+      {
+        name: 'Sites',
+        href: '/sites' as const,
+        icon: 'lucide:globe',
       },
       {
         name: 'Memory',
@@ -515,6 +521,7 @@ export const AppSidebarNav = ({
     if (pathname.startsWith('/observability')) return 'observability'
     if (pathname.startsWith('/evaluations')) return 'evaluations'
     if (pathname.startsWith('/deployments')) return 'deployments'
+    if (pathname.startsWith('/sites')) return 'deployments'
     if (pathname.startsWith('/storage')) return 'storage'
     if (pathname.startsWith('/account')) return 'account'
     if (pathname.startsWith('/settings')) return 'settings'

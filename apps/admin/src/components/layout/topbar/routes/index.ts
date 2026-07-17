@@ -66,6 +66,7 @@ import {
   DeploymentsTroopersDetailActions,
 } from './deployments'
 import { ChatActions } from './chat'
+import { SitesActions } from './sites'
 export const routeActions: RouteActions = {
   '/chat': {
     '': ChatActions,
@@ -128,6 +129,9 @@ export const routeActions: RouteActions = {
   },
   '/storage': {
     '/overview': StorageActions,
+  },
+  '/sites': {
+    '': SitesActions,
   },
   '/deployments': {
     '/functions': DeploymentsFunctionsActions,
