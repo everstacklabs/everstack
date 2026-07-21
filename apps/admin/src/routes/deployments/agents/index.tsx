@@ -6,6 +6,7 @@ import {
   AgentFormDialog,
   SessionsList,
   HitlReviewQueue,
+  MultiSessionDashboard,
 } from '@/components/deployments/agents'
 import { Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -28,7 +29,10 @@ const CREATE_TABS = [
 ] as const
 
 const agentsSearchSchema = z.object({
-  tab: z.enum(['agents', 'sessions', 'approvals']).optional().default('agents'),
+  tab: z
+    .enum(['agents', 'runtime', 'sessions', 'approvals'])
+    .optional()
+    .default('agents'),
   mode: z.enum(['all', 'ephemeral', 'persistent']).optional().default('all'),
   createTab: z.enum(CREATE_TABS).optional(),
 })
@@ -68,7 +72,10 @@ function AgentsPage() {
         value={tab}
         onValueChange={(value) =>
           navigate({
-            search: { tab: value as 'agents' | 'sessions' | 'approvals', mode },
+            search: {
+              tab: value as 'agents' | 'runtime' | 'sessions' | 'approvals',
+              mode,
+            },
           })
         }
         className="flex-1 flex flex-col overflow-hidden "
@@ -80,6 +87,12 @@ function AgentsPage() {
               value="agents"
             >
               Agents
+            </TabsTrigger>
+            <TabsTrigger
+              className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
+              value="runtime"
+            >
+              Runtime
             </TabsTrigger>
             <TabsTrigger
               className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1"
@@ -102,6 +115,12 @@ function AgentsPage() {
             className="h-full overflow-hidden flex flex-col"
           >
             <AgentsTab onEdit={handleEdit} lifecycleMode={lifecycleMode} />
+          </TabsContent>
+          <TabsContent
+            value="runtime"
+            className="h-full overflow-hidden flex flex-col"
+          >
+            <MultiSessionDashboard />
           </TabsContent>
           <TabsContent
             value="sessions"
