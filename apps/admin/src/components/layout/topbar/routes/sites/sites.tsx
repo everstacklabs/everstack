@@ -1,25 +1,10 @@
 import { Link, useParams } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
 import { Button, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { SiteStatusBadge } from '@/components/sites/site-status-badge'
 import { useSite } from '@/hooks/sites/use-sites'
-
-function RefreshSitesButton() {
-  const queryClient = useQueryClient()
-
-  return (
-    <Button
-      variant="outline"
-      onClick={() => queryClient.invalidateQueries({ queryKey: ['sites'] })}
-    >
-      <Iconify.Icon icon="lucide:refresh-cw" className="size-4" />
-      Refresh
-    </Button>
-  )
-}
 
 function useDetailSlug(): string {
   const params = useParams({ strict: false }) as { slug?: string }
@@ -84,24 +69,14 @@ export const SitesActions: ActionGroup[] = [
     title: 'Sites',
     actions: [],
   },
-  {
-    actions: [
-      {
-        type: 'custom',
-        key: 'refresh-sites',
-        label: 'Refresh',
-        component: RefreshSitesButton,
-      },
-    ],
-  },
 ]
 
 export const SitesOperationsActions: ActionGroup[] = [
-  { title: 'Site operations', actions: [] },
+  { title: 'Everstack / Hosting operations', actions: [] },
 ]
 
 export const SitesReportsActions: ActionGroup[] = [
-  { title: 'Abuse reports', actions: [] },
+  { title: 'Everstack / Hosting abuse reports', actions: [] },
 ]
 
 export const SitesDetailTopbarActions: ActionGroup[] = [

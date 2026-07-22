@@ -37,7 +37,7 @@ vi.mock('@everstack/proto/everstack/hosting/v1/hosting_pb', () => ({
   },
 }))
 
-import { listSites } from './sites'
+import { listAllSites, listSites } from './sites'
 
 describe('sites authenticated client', () => {
   beforeEach(() => {
@@ -89,5 +89,54 @@ describe('sites authenticated client', () => {
     })
     expect(rpc.listSites).toHaveBeenCalledWith({ pageSize: 25, pageToken: '' })
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('loads every customer site page for the project dashboard', async () => {
+    rpc.listSites
+      .mockResolvedValueOnce({
+        sites: [
+          {
+            id: 'site-1',
+            slug: 'docs',
+            status: 1,
+            access: 1,
+            currentVersion: 1,
+            totalBytes: 1024n,
+            fileCount: 4,
+            url: 'https://docs.evs.run',
+            claimed: true,
+          },
+        ],
+        nextPageToken: '200',
+      })
+      .mockResolvedValueOnce({
+        sites: [
+          {
+            id: 'site-2',
+            slug: 'status',
+            status: 1,
+            access: 1,
+            currentVersion: 2,
+            totalBytes: 2048n,
+            fileCount: 8,
+            url: 'https://status.evs.run',
+            claimed: true,
+          },
+        ],
+        nextPageToken: '',
+      })
+
+    await expect(listAllSites()).resolves.toMatchObject([
+      { slug: 'docs' },
+      { slug: 'status' },
+    ])
+    expect(rpc.listSites).toHaveBeenNthCalledWith(1, {
+      pageSize: 200,
+      pageToken: '',
+    })
+    expect(rpc.listSites).toHaveBeenNthCalledWith(2, {
+      pageSize: 200,
+      pageToken: '200',
+    })
   })
 })

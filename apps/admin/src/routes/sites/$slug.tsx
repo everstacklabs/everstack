@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/index'
 import { useDeleteSite, useSite, useUpdateSite } from '@/hooks/sites/use-sites'
 import type { SiteAccess } from '@/server/sites'
@@ -29,7 +30,7 @@ export const Route = createFileRoute('/sites/$slug')({
 
 function StatCard({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="rounded border border-brand-main-600 bg-brand-main-900/50 px-4 py-3">
+    <div className="rounded-lg border border-brand-main-700/70 bg-brand-main-900/45 px-4 py-3.5 shadow-sm">
       <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
         {label}
       </div>
@@ -55,7 +56,7 @@ function Section({
 }) {
   return (
     <section
-      className={`rounded border bg-brand-main-900/50 p-4 ${
+      className={`rounded-lg border bg-brand-main-900/45 p-4 shadow-sm ${
         tone === 'danger' ? 'border-red-500/25' : 'border-brand-main-600'
       }`}
     >
@@ -152,9 +153,67 @@ function SiteDetailPage() {
     }
   }
 
+  const publishCommand = `evs sites publish ./dist --slug ${site.slug}${
+    site.spaFallback ? ' --spa' : ''
+  }${site.access === 'noindex' ? ' --noindex' : ''}`
+
+  const copyPublishCommand = async () => {
+    try {
+      await copyToClipboard(publishCommand)
+      toast.success('Publish command copied')
+    } catch {
+      toast.error('Could not copy the command')
+    }
+  }
+
   return (
     <div className="h-full w-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-5xl space-y-4 p-4">
+      <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+        <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-brand-main-600 bg-brand-main-950/70 text-brand-secondary-300 shadow-inner">
+              <Iconify.Icon icon="lucide:globe-2" className="size-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-2">
+                <h1 className="truncate text-xl font-semibold tracking-tight text-white light:text-brand-main-50">
+                  {site.slug}
+                </h1>
+                <SiteStatusBadge status={site.status} />
+              </div>
+              <a
+                href={site.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-1 inline-flex max-w-full items-center gap-1 font-mono text-xs text-white/45 transition-colors hover:text-white/80 light:text-black/50 light:hover:text-black/80"
+              >
+                <span className="truncate">
+                  {site.url.replace(/^https?:\/\//, '')}
+                </span>
+                <Iconify.Icon
+                  icon="lucide:external-link"
+                  className="size-3 shrink-0"
+                />
+              </a>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="rounded-full border border-brand-main-700 bg-brand-main-900/70 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-white/45 light:text-black/50">
+              Production
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                window.open(site.url, '_blank', 'noopener,noreferrer')
+              }
+            >
+              <Iconify.Icon icon="lucide:external-link" className="size-3.5" />
+              Visit site
+            </Button>
+          </div>
+        </header>
+
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard label="Status">
             <SiteStatusBadge status={site.status} />
@@ -171,11 +230,30 @@ function SiteDetailPage() {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(280px,1fr)]">
           <div className="space-y-4">
             <Section
-              title="Deployment"
-              description="The active static artifact and its public endpoint."
-              icon="lucide:globe-2"
+              title="Production deployment"
+              description="The immutable version currently receiving traffic."
+              icon="lucide:rocket"
             >
               <div className="divide-y divide-brand-main-700/60 rounded border border-brand-main-700 bg-brand-main-950/40">
+                <div className="grid gap-1 px-3 py-3 sm:grid-cols-[120px_minmax(0,1fr)] sm:items-center">
+                  <span className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
+                    Deployment
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`size-1.5 rounded-full ${
+                        site.status === 'active'
+                          ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.45)]'
+                          : site.status === 'disabled'
+                            ? 'bg-red-400'
+                            : 'bg-amber-400'
+                      }`}
+                    />
+                    <span className="font-mono text-xs text-brand-main-100">
+                      version {site.currentVersion}
+                    </span>
+                  </div>
+                </div>
                 <div className="grid gap-1 px-3 py-3 sm:grid-cols-[120px_minmax(0,1fr)] sm:items-center">
                   <span className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
                     Domain
@@ -261,6 +339,31 @@ function SiteDetailPage() {
           </div>
 
           <div className="space-y-4">
+            <Section
+              title="Publish a new version"
+              description="Deploy this site again without changing its production domain."
+              icon="lucide:upload-cloud"
+            >
+              <div className="flex items-center gap-2 rounded-md border border-brand-main-700 bg-brand-main-950/70 p-1.5 pl-3">
+                <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-brand-secondary-200 light:text-brand-secondary-700">
+                  {publishCommand}
+                </code>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 shrink-0 px-2"
+                  onClick={copyPublishCommand}
+                >
+                  <Iconify.Icon icon="lucide:copy" className="size-3.5" />
+                  Copy
+                </Button>
+              </div>
+              <p className="mt-2 text-[10px] leading-relaxed text-white/35 light:text-black/45">
+                Publishing activates the new version atomically after every file
+                has been verified.
+              </p>
+            </Section>
+
             <Section
               title="Lifecycle"
               description="Ownership and retention for this deployment."

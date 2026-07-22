@@ -8,7 +8,7 @@ import {
 import {
     deleteSite,
     getSite,
-    listSites,
+    listAllSites,
     updateSite,
     type Site,
     type UpdateSiteParams,
@@ -23,10 +23,7 @@ const SITES_QUERY_KEY = ['sites']
 export function useSites(): UseQueryResult<Site[], Error> {
     return useQuery({
         queryKey: SITES_QUERY_KEY,
-        queryFn: async () => {
-            const response = await listSites()
-            return response.sites
-        },
+        queryFn: listAllSites,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })

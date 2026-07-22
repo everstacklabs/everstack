@@ -140,6 +140,23 @@ export async function listSites(
   }
 }
 
+export async function listAllSites(): Promise<Site[]> {
+  const sites: Site[] = []
+  let pageToken = ''
+
+  do {
+    const response = await listSites({
+      pageSize: 200,
+      pageToken: pageToken || undefined,
+    })
+    sites.push(...response.sites)
+    if (response.nextPageToken === pageToken) break
+    pageToken = response.nextPageToken
+  } while (pageToken)
+
+  return sites
+}
+
 export async function getSite(slug: string): Promise<Site> {
   const response = await sitesClient.getSite(
     create(GetSiteRequestSchema, { slug }),
