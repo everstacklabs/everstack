@@ -15,7 +15,7 @@ interface CodeEditorProps {
     placeholder?: string
 }
 
-const materialOceanTheme: editor.IStandaloneThemeData = {
+export const materialOceanTheme: editor.IStandaloneThemeData = {
     base: 'vs-dark',
     inherit: true,
     rules: [
