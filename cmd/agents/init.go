@@ -49,7 +49,8 @@ and an example skill. Deploy it with:
 			fmt.Fprintf(out, "  %s/agent.yaml        agent config (model, tools, triggers)\n", name)
 			fmt.Fprintf(out, "  %s/instructions.md   system prompt\n", name)
 			fmt.Fprintf(out, "  %s/tools/            sandboxed custom tools (.ts, .js, .py)\n", name)
-			fmt.Fprintf(out, "  %s/skills/           markdown playbooks, loaded on demand\n\n", name)
+			fmt.Fprintf(out, "  %s/skills/           markdown playbooks, loaded on demand\n", name)
+			fmt.Fprintf(out, "  %s/subagents/        optional nested agent projects\n\n", name)
 			fmt.Fprintf(out, "Next: cd %s && evs deploy\n", name)
 			return nil
 		},
@@ -85,6 +86,12 @@ tools:
 # Markdown playbooks loaded lazily via use_skill.
 skills:
   - ./skills/style
+
+# Nested agent projects. Each directory is a full project of its own
+# (agent.yaml + instructions.md, and optionally tools/ and skills/) and
+# deploys as a subagent linked to this one. Subagents may not nest further.
+# subagents:
+#   - ./subagents/risk-reviewer
 
 # Uncomment to run on a schedule or expose a webhook.
 # triggers:

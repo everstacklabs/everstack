@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"connectrpc.com/connect"
@@ -19,13 +20,17 @@ import (
 // deployed project state, enabling drift detection on the next deploy.
 const projectMetaKey = "agentproject"
 
+// agentLinkTargetAgent is the AgentLink target_type used when both ends of
+// the link are agent definitions.
+const agentLinkTargetAgent = "agent"
+
 func newDeployCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "deploy [dir]",
 		Short: "Deploy an agent project directory to the platform",
 		Long: `Deploy a directory-based agent project (agent.yaml, instructions.md,
-tools/, skills/) to the platform.
+tools/, skills/, subagents/) to the platform.
 
 Deploy is an idempotent upsert keyed by the agent name: tools/* files become
 sandboxed platform functions, skills become inline skills, triggers are
@@ -58,11 +63,56 @@ func runDeploy(cmd *cobra.Command, dir string, force bool) error {
 		return err
 	}
 
+	agent, err := deployProject(ctx, f, out, p, agentsv1.AgentMode_AGENT_MODE_PRIMARY, force)
+	if err != nil {
+		return err
+	}
+
+	// Triggers declared in agent.yaml (create or update by name; triggers
+	// that exist only on the platform are reported, never deleted).
+	if err := syncTriggers(ctx, f, cmd, agent.GetId(), p); err != nil {
+		return err
+	}
+
+	// Subagents deploy as their own definitions in subagent mode and are
+	// linked back to the parent as subordinates.
+	for _, sub := range p.Subagents {
+		subAgent, err := deployProject(ctx, f, out, sub, agentsv1.AgentMode_AGENT_MODE_SUBAGENT, force)
+		if err != nil {
+			return fmt.Errorf("subagent %s: %w", sub.Config.Name, err)
+		}
+		if err := syncTriggers(ctx, f, cmd, subAgent.GetId(), sub); err != nil {
+			return fmt.Errorf("subagent %s: %w", sub.Config.Name, err)
+		}
+		if err := linkSubagent(ctx, f, out, agent.GetId(), subAgent); err != nil {
+			return fmt.Errorf("subagent %s: %w", sub.Config.Name, err)
+		}
+	}
+
+	if len(p.Config.Channels) > 0 {
+		fmt.Fprintln(out, "  channels: not synced by the CLI beta yet; bind channels in the dashboard (Deployments > Channels)")
+	}
+
+	fmt.Fprintf(out, "\nDeployed %s. Try it:\n  evs agents run %s \"hello\"\n", p.Config.Name, p.Config.Name)
+	return nil
+}
+
+// deployProject upserts one project as a single agent definition together
+// with its tool functions. Subagents reuse it, so a nested project gets the
+// same drift protection and deploy stamp as a root one.
+func deployProject(
+	ctx context.Context,
+	f *client.Factory,
+	out io.Writer,
+	p *agentproject.Project,
+	mode agentsv1.AgentMode,
+	force bool,
+) (*agentsv1.AgentDefinition, error) {
 	// 1. Upsert each local tool file as an isolated platform function.
 	toolNames := append([]string(nil), p.BuiltinTools...)
 	for _, tf := range p.ToolFiles {
 		if err := upsertFunction(ctx, f, &tf); err != nil {
-			return fmt.Errorf("tool %s: %w", tf.Name, err)
+			return nil, fmt.Errorf("tool %s: %w", tf.Name, err)
 		}
 		toolNames = append(toolNames, tf.Name)
 		fmt.Fprintf(out, "  tool %-24s -> functions runtime (%s)\n", tf.Name, tf.Runtime)
@@ -71,11 +121,11 @@ func runDeploy(cmd *cobra.Command, dir string, force bool) error {
 	// 2. Resolve the target agent and check for dashboard drift.
 	existing, err := findAgentByName(ctx, f, p.Config.Name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if existing != nil && !force {
 		if err := checkDrift(existing, p.Config.Name); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -103,10 +153,14 @@ func runDeploy(cmd *cobra.Command, dir string, force bool) error {
 	}
 	cfgStruct, err := structpb.NewStruct(cfgMap)
 	if err != nil {
-		return fmt.Errorf("agent config is not JSON-compatible: %w", err)
+		return nil, fmt.Errorf("agent config is not JSON-compatible: %w", err)
 	}
 
 	// 4. Create or update the agent definition.
+	label := "agent"
+	if mode == agentsv1.AgentMode_AGENT_MODE_SUBAGENT {
+		label = "subagent"
+	}
 	var agent *agentsv1.AgentDefinition
 	if existing == nil {
 		req := &agentsv1.CreateAgentRequest{
@@ -115,6 +169,7 @@ func runDeploy(cmd *cobra.Command, dir string, force bool) error {
 			SystemPrompt:       &p.Instructions,
 			Tools:              toolNames,
 			Config:             cfgStruct,
+			Mode:               mode,
 			TaskPermissionMode: taskModeToProto(p.Config.Permissions.TaskMode),
 		}
 		if p.Config.Description != "" {
@@ -123,10 +178,10 @@ func runDeploy(cmd *cobra.Command, dir string, force bool) error {
 		applyLimitsCreate(req, p.Config.Limits)
 		resp, err := f.Agents().CreateAgent(ctx, connect.NewRequest(req))
 		if err != nil {
-			return client.MapError(err)
+			return nil, client.MapError(err)
 		}
 		agent = resp.Msg.GetAgent()
-		fmt.Fprintf(out, "  agent %-23s -> created (%s)\n", p.Config.Name, agent.GetId())
+		fmt.Fprintf(out, "  %s %-*s -> created (%s)\n", label, 29-len(label), p.Config.Name, agent.GetId())
 	} else {
 		req := &agentsv1.UpdateAgentRequest{
 			Id:           existing.GetId(),
@@ -134,33 +189,59 @@ func runDeploy(cmd *cobra.Command, dir string, force bool) error {
 			SystemPrompt: &p.Instructions,
 			Tools:        toolNames,
 			Config:       cfgStruct,
+			Mode:         &mode,
 		}
 		if p.Config.Description != "" {
 			req.Description = &p.Config.Description
 		}
-		if mode := taskModeToProto(p.Config.Permissions.TaskMode); mode != agentsv1.TaskPermissionMode_TASK_PERMISSION_MODE_UNSPECIFIED {
-			req.TaskPermissionMode = &mode
+		if tm := taskModeToProto(p.Config.Permissions.TaskMode); tm != agentsv1.TaskPermissionMode_TASK_PERMISSION_MODE_UNSPECIFIED {
+			req.TaskPermissionMode = &tm
 		}
 		applyLimitsUpdate(req, p.Config.Limits)
 		resp, err := f.Agents().UpdateAgent(ctx, connect.NewRequest(req))
 		if err != nil {
-			return client.MapError(err)
+			return nil, client.MapError(err)
 		}
 		agent = resp.Msg.GetAgent()
-		fmt.Fprintf(out, "  agent %-23s -> updated (%s)\n", p.Config.Name, agent.GetId())
+		fmt.Fprintf(out, "  %s %-*s -> updated (%s)\n", label, 29-len(label), p.Config.Name, agent.GetId())
 	}
 
-	// 5. Sync triggers declared in agent.yaml (create or update by name;
-	// triggers that exist only on the platform are reported, never deleted).
-	if err := syncTriggers(ctx, f, cmd, agent.GetId(), p); err != nil {
-		return err
+	return agent, nil
+}
+
+// linkSubagent attaches a deployed subagent to its parent as a subordinate.
+// Links are matched on target id, so re-deploying an unchanged project does
+// not accumulate duplicates.
+func linkSubagent(
+	ctx context.Context,
+	f *client.Factory,
+	out io.Writer,
+	parentID string,
+	sub *agentsv1.AgentDefinition,
+) error {
+	resp, err := f.Agents().ListAgentLinks(ctx, connect.NewRequest(&agentsv1.ListAgentLinksRequest{AgentId: parentID}))
+	if err != nil {
+		return client.MapError(err)
+	}
+	for _, link := range resp.Msg.GetLinks() {
+		if link.GetTargetId() == sub.GetId() &&
+			link.GetLinkType() == agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE {
+			return nil
+		}
 	}
 
-	if len(p.Config.Channels) > 0 {
-		fmt.Fprintln(out, "  channels: not synced by the CLI beta yet; bind channels in the dashboard (Deployments > Channels)")
+	name := sub.GetName()
+	if _, err := f.Agents().CreateAgentLink(ctx, connect.NewRequest(&agentsv1.CreateAgentLinkRequest{
+		SourceAgentId: parentID,
+		TargetType:    agentLinkTargetAgent,
+		TargetId:      sub.GetId(),
+		TargetName:    &name,
+		LinkType:      agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE,
+		Protocol:      agentsv1.AgentLinkProtocol_AGENT_LINK_PROTOCOL_INTERNAL,
+	})); err != nil {
+		return client.MapError(err)
 	}
-
-	fmt.Fprintf(out, "\nDeployed %s. Try it:\n  evs agents run %s \"hello\"\n", p.Config.Name, p.Config.Name)
+	fmt.Fprintf(out, "  link %-24s -> subordinate of parent\n", name)
 	return nil
 }
 

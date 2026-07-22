@@ -22,9 +22,9 @@ func newPullCmd() *cobra.Command {
 		Use:   "pull <name>",
 		Short: "Export a platform agent into the directory project format",
 		Long: `Export a deployed agent back into the directory format: agent.yaml,
-instructions.md, skills/ (from inline skills) and tools/ (source of
-function-backed tools). Use it to reconcile dashboard edits into a project
-before the next ` + "`evs deploy`" + `.`,
+instructions.md, skills/ (from inline skills), tools/ (source of
+function-backed tools) and subagents/ (subordinate-linked agents). Use it to
+reconcile dashboard edits into a project before the next ` + "`evs deploy`" + `.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
@@ -37,6 +37,13 @@ before the next ` + "`evs deploy`" + `.`,
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "d", "", "target directory (default: the agent name)")
 	return cmd
+}
+
+// pullSummary counts what a pull wrote, for the closing report.
+type pullSummary struct {
+	skills    int
+	tools     int
+	subagents int
 }
 
 func runPull(cmd *cobra.Command, name, dir string) error {
@@ -54,13 +61,39 @@ func runPull(cmd *cobra.Command, name, dir string) error {
 		return fmt.Errorf("no agent named %q", name)
 	}
 
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	sum, err := pullAgentInto(ctx, f, dir, agent, true)
+	if err != nil {
 		return err
+	}
+
+	fmt.Fprintf(cmd.OutOrStdout(),
+		"Pulled agent %s into %s/ (agent.yaml, instructions.md, %d skills, %d tool entries, %d subagents)\n",
+		name, dir, sum.skills, sum.tools, sum.subagents)
+	fmt.Fprintln(cmd.OutOrStdout(), "Review the diff, then `evs deploy` to converge.")
+	return nil
+}
+
+// pullAgentInto writes one agent into dir in the project format. When
+// withSubagents is set, subordinate-linked agents are written under
+// subagents/<name>/ and referenced from agent.yaml. Nested projects are
+// pulled without their own subagents, matching the one-level limit the
+// loader enforces.
+func pullAgentInto(
+	ctx context.Context,
+	f *client.Factory,
+	dir string,
+	agent *agentsv1.AgentDefinition,
+	withSubagents bool,
+) (pullSummary, error) {
+	var sum pullSummary
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return sum, err
 	}
 
 	// instructions.md
 	if err := os.WriteFile(filepath.Join(dir, "instructions.md"), []byte(agent.GetSystemPrompt()+"\n"), 0o644); err != nil {
-		return err
+		return sum, err
 	}
 
 	cfg := agent.GetConfig().AsMap()
@@ -80,14 +113,15 @@ func runPull(cmd *cobra.Command, name, dir string) error {
 			}
 			sDir := filepath.Join(dir, "skills", sName)
 			if err := os.MkdirAll(sDir, 0o755); err != nil {
-				return err
+				return sum, err
 			}
 			if err := os.WriteFile(filepath.Join(sDir, "SKILL.md"), []byte(content), 0o644); err != nil {
-				return err
+				return sum, err
 			}
 			skillPaths = append(skillPaths, "./skills/"+sName)
 		}
 	}
+	sum.skills = len(skillPaths)
 
 	// tools/: function-backed tools get their source pulled; the rest are
 	// builtin names and stay plain entries.
@@ -95,7 +129,7 @@ func runPull(cmd *cobra.Command, name, dir string) error {
 	for _, tool := range agent.GetTools() {
 		path, pulled, err := pullToolSource(ctx, f, dir, tool)
 		if err != nil {
-			return err
+			return sum, err
 		}
 		if pulled {
 			toolEntries = append(toolEntries, path)
@@ -103,6 +137,7 @@ func runPull(cmd *cobra.Command, name, dir string) error {
 			toolEntries = append(toolEntries, tool)
 		}
 	}
+	sum.tools = len(toolEntries)
 
 	delete(cfg, "skills")
 	delete(cfg, projectMetaKey)
@@ -131,6 +166,18 @@ func runPull(cmd *cobra.Command, name, dir string) error {
 		y["skills"] = skillPaths
 	}
 
+	// subagents/ from subordinate links.
+	if withSubagents {
+		subPaths, err := pullSubagents(ctx, f, dir, agent)
+		if err != nil {
+			return sum, err
+		}
+		if len(subPaths) > 0 {
+			y["subagents"] = subPaths
+		}
+		sum.subagents = len(subPaths)
+	}
+
 	// Triggers.
 	trigResp, err := f.Agents().ListAgentTriggers(ctx, connect.NewRequest(&agentsv1.ListAgentTriggersRequest{AgentId: agent.GetId()}))
 	if err == nil && len(trigResp.Msg.GetTriggers()) > 0 {
@@ -156,16 +203,57 @@ func runPull(cmd *cobra.Command, name, dir string) error {
 
 	data, err := yaml.Marshal(y)
 	if err != nil {
-		return err
+		return sum, err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), data, 0o644); err != nil {
-		return err
+		return sum, err
+	}
+	return sum, nil
+}
+
+// pullSubagents writes every subordinate-linked agent under subagents/ and
+// returns the agent.yaml entries pointing at them. Links whose target no
+// longer exists are skipped rather than failing the whole pull.
+func pullSubagents(
+	ctx context.Context,
+	f *client.Factory,
+	dir string,
+	agent *agentsv1.AgentDefinition,
+) ([]string, error) {
+	resp, err := f.Agents().ListAgentLinks(ctx, connect.NewRequest(&agentsv1.ListAgentLinksRequest{AgentId: agent.GetId()}))
+	if err != nil {
+		return nil, client.MapError(err)
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "Pulled agent %s into %s/ (agent.yaml, instructions.md, %d skills, %d tool entries)\n",
-		name, dir, len(skillPaths), len(toolEntries))
-	fmt.Fprintln(cmd.OutOrStdout(), "Review the diff, then `evs deploy` to converge.")
-	return nil
+	paths := []string{}
+	for _, link := range resp.Msg.GetLinks() {
+		if link.GetLinkType() != agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE {
+			continue
+		}
+		if link.GetTargetType() != agentLinkTargetAgent {
+			continue
+		}
+
+		subResp, err := f.Agents().GetAgent(ctx, connect.NewRequest(&agentsv1.GetAgentRequest{Id: link.GetTargetId()}))
+		if err != nil {
+			var cerr *connect.Error
+			if errors.As(err, &cerr) && cerr.Code() == connect.CodeNotFound {
+				continue // the link outlived the agent it pointed at
+			}
+			return nil, client.MapError(err)
+		}
+		sub := subResp.Msg.GetAgent()
+		if sub == nil || strings.TrimSpace(sub.GetName()) == "" {
+			continue
+		}
+
+		subDir := filepath.Join(dir, "subagents", sub.GetName())
+		if _, err := pullAgentInto(ctx, f, subDir, sub, false); err != nil {
+			return nil, fmt.Errorf("subagent %s: %w", sub.GetName(), err)
+		}
+		paths = append(paths, "./subagents/"+sub.GetName())
+	}
+	return paths, nil
 }
 
 // pullToolSource writes the source of a function-backed tool under tools/

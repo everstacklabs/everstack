@@ -151,6 +151,106 @@ func TestLoadRejectsInvalid(t *testing.T) {
 	}
 }
 
+const parentWithSubagentYAML = `name: support-bot
+model: claude-sonnet-5
+tools:
+  - web_search
+subagents:
+  - ./subagents/risk-reviewer
+`
+
+const riskReviewerYAML = `name: risk-reviewer
+model: claude-haiku-4-5
+tools:
+  - ./tools/score.py
+`
+
+func projectWithSubagent(t *testing.T) string {
+	return scaffold(t, map[string]string{
+		"agent.yaml":                              parentWithSubagentYAML,
+		"instructions.md":                         "Parent role.",
+		"subagents/risk-reviewer/agent.yaml":      riskReviewerYAML,
+		"subagents/risk-reviewer/instructions.md": "Assess risk.",
+		"subagents/risk-reviewer/tools/score.py":  "def handler(args):\n    return args\n",
+	})
+}
+
+func TestLoadSubagents(t *testing.T) {
+	p, err := Load(projectWithSubagent(t))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(p.Subagents) != 1 {
+		t.Fatalf("subagents = %d", len(p.Subagents))
+	}
+	sub := p.Subagents[0]
+	if sub.Config.Name != "risk-reviewer" || sub.Config.Model != "claude-haiku-4-5" {
+		t.Errorf("subagent config: %+v", sub.Config)
+	}
+	if sub.Instructions != "Assess risk." {
+		t.Errorf("subagent instructions = %q", sub.Instructions)
+	}
+	// Paths inside a subagent resolve against the subagent directory.
+	if len(sub.ToolFiles) != 1 || sub.ToolFiles[0].Name != "score" || sub.ToolFiles[0].Runtime != "python3" {
+		t.Errorf("subagent tools = %+v", sub.ToolFiles)
+	}
+}
+
+func TestSubagentChangeDriftsParentHash(t *testing.T) {
+	dir := projectWithSubagent(t)
+	p1, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "subagents", "risk-reviewer", "instructions.md")
+	if err := os.WriteFile(path, []byte("Assess risk carefully."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p2, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1.Hash() == p2.Hash() {
+		t.Error("parent hash unchanged after a subagent changed")
+	}
+}
+
+func TestLoadRejectsBadSubagents(t *testing.T) {
+	cases := map[string]map[string]string{
+		"nested subagents exceed one level": {
+			"agent.yaml":                                               parentWithSubagentYAML,
+			"instructions.md":                                          "Parent role.",
+			"subagents/risk-reviewer/agent.yaml":                       "name: risk-reviewer\nmodel: m\nsubagents:\n  - ./subagents/deeper\n",
+			"subagents/risk-reviewer/instructions.md":                  "x",
+			"subagents/risk-reviewer/subagents/deeper/agent.yaml":      "name: deeper\nmodel: m\n",
+			"subagents/risk-reviewer/subagents/deeper/instructions.md": "x",
+		},
+		"subagent name collides with parent": {
+			"agent.yaml":                     "name: support-bot\nmodel: m\nsubagents:\n  - ./subagents/dupe\n",
+			"instructions.md":                "x",
+			"subagents/dupe/agent.yaml":      "name: support-bot\nmodel: m\n",
+			"subagents/dupe/instructions.md": "x",
+		},
+		"duplicate subagent names": {
+			"agent.yaml":                  "name: parent\nmodel: m\nsubagents:\n  - ./subagents/a\n  - ./subagents/b\n",
+			"instructions.md":             "x",
+			"subagents/a/agent.yaml":      "name: same\nmodel: m\n",
+			"subagents/a/instructions.md": "x",
+			"subagents/b/agent.yaml":      "name: same\nmodel: m\n",
+			"subagents/b/instructions.md": "x",
+		},
+		"missing subagent directory": {
+			"agent.yaml":      "name: parent\nmodel: m\nsubagents:\n  - ./subagents/nope\n",
+			"instructions.md": "x",
+		},
+	}
+	for label, files := range cases {
+		if _, err := Load(scaffold(t, files)); err == nil {
+			t.Errorf("%s: expected error", label)
+		}
+	}
+}
+
 func TestLoadMissingProject(t *testing.T) {
 	_, err := Load(t.TempDir())
 	if err == nil || !contains(err.Error(), "evs init") {

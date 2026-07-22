@@ -2,13 +2,16 @@
 // (the `evs init` / `evs deploy` format). A project compiles onto existing
 // platform primitives: agent.yaml + instructions.md become an agent
 // definition, tools/* become isolated platform functions, skills/*/SKILL.md
-// become inline skills, triggers become agent triggers.
+// become inline skills, triggers become agent triggers, and subagents/* become
+// their own subagent-mode definitions linked back to the parent.
 //
 //	my-agent/
 //	  agent.yaml
 //	  instructions.md
 //	  tools/lookup_invoice.ts
 //	  skills/refunds/SKILL.md
+//	  subagents/risk-reviewer/agent.yaml
+//	  subagents/risk-reviewer/instructions.md
 package agentproject
 
 import (
@@ -32,9 +35,10 @@ type Config struct {
 	Instructions string         `yaml:"instructions"` // path to markdown file, default ./instructions.md
 	Limits       Limits         `yaml:"limits"`
 	Permissions  Permissions    `yaml:"permissions"`
-	Config       map[string]any `yaml:"config"` // merged into AgentDefinition.config
-	Tools        []string       `yaml:"tools"`  // builtin names or ./tools/*.ts|js|py paths
-	Skills       []string       `yaml:"skills"` // ./skills/<name> directories
+	Config       map[string]any `yaml:"config"`    // merged into AgentDefinition.config
+	Tools        []string       `yaml:"tools"`     // builtin names or ./tools/*.ts|js|py paths
+	Skills       []string       `yaml:"skills"`    // ./skills/<name> directories
+	Subagents    []string       `yaml:"subagents"` // ./subagents/<name> directories
 	Triggers     []Trigger      `yaml:"triggers"`
 	Channels     []yaml.Node    `yaml:"channels"` // parsed but not synced in the beta
 }
@@ -83,12 +87,26 @@ type Project struct {
 	BuiltinTools []string
 	ToolFiles    []ToolFile
 	Skills       []Skill
+	// Subagents are nested projects declared via `subagents:`. Each deploys
+	// as its own agent definition in subagent mode, linked to this one as a
+	// subordinate. A subagent may not declare subagents of its own.
+	Subagents []*Project
 }
+
+// maxSubagentDepth allows exactly one level of nesting: a root project may
+// declare subagents, but those may not nest further. The platform links
+// parent to child as a flat subordinate relation, so deeper trees would
+// have no faithful representation on deploy or pull.
+const maxSubagentDepth = 1
 
 var toolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 
 // Load reads and validates the agent project rooted at dir.
 func Load(dir string) (*Project, error) {
+	return load(dir, 0)
+}
+
+func load(dir string, depth int) (*Project, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -166,6 +184,30 @@ func Load(dir string) (*Project, error) {
 			return nil, err
 		}
 		p.Skills = append(p.Skills, *skill)
+	}
+
+	// Subagent directories: each is a full project in its own right.
+	if len(cfg.Subagents) > 0 && depth >= maxSubagentDepth {
+		return nil, fmt.Errorf("subagent %q may not declare subagents of its own", cfg.Name)
+	}
+	seenSub := map[string]struct{}{}
+	for _, entry := range cfg.Subagents {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		sub, err := load(p.resolve(entry), depth+1)
+		if err != nil {
+			return nil, fmt.Errorf("subagent %s: %w", entry, err)
+		}
+		if sub.Config.Name == cfg.Name {
+			return nil, fmt.Errorf("subagent %s: name %q collides with its parent", entry, sub.Config.Name)
+		}
+		if _, dup := seenSub[sub.Config.Name]; dup {
+			return nil, fmt.Errorf("duplicate subagent name %q", sub.Config.Name)
+		}
+		seenSub[sub.Config.Name] = struct{}{}
+		p.Subagents = append(p.Subagents, sub)
 	}
 
 	// Triggers.
@@ -283,6 +325,11 @@ func (p *Project) Hash() string {
 	}
 	for _, t := range p.Config.Triggers {
 		write(t.Type, t.Name, t.Schedule, t.Timezone, t.Input, t.Event)
+	}
+	// Fold each subagent's own digest in so a change inside a nested project
+	// drifts the parent too.
+	for _, s := range p.Subagents {
+		write(s.Config.Name, s.Hash())
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
