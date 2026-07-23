@@ -8,6 +8,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	clicfg "github.com/everstacklabs/everstack/internal/cli/config"
 	"github.com/everstacklabs/everstack/internal/cli/credentials"
+	"github.com/everstacklabs/everstack/internal/cli/oauthflow"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/spf13/cobra"
 )
@@ -27,15 +28,22 @@ func newLogoutCmd() *cobra.Command {
 				return err
 			}
 
-			// Best-effort server-side sign-out (don't fail if the server is unreachable).
+			// OAuth refresh credentials must be revoked before their local copy
+			// is removed. Legacy device/API-key sign-out remains best-effort.
 			if !tok.IsEmpty() {
 				resolved := clicfg.Resolve(cfg, "", "", "", "", "")
-				f := client.New(client.Options{
-					APIURL:      resolved.APIURL,
-					AccessToken: tok.AccessToken,
-					APIKey:      tok.APIKey,
-				})
-				_, _ = f.Auth().SignOut(cmd.Context(), connect.NewRequest(&authv1.SignOutRequest{}))
+				if tok.RefreshToken != "" {
+					if err := oauthflow.Revoke(cmd.Context(), resolved.APIURL, tok.RefreshToken, nil); err != nil {
+						return fmt.Errorf("revoke OAuth credentials: %w", err)
+					}
+				} else {
+					f := client.New(client.Options{
+						APIURL:      resolved.APIURL,
+						AccessToken: tok.AccessToken,
+						APIKey:      tok.APIKey,
+					})
+					_, _ = f.Auth().SignOut(cmd.Context(), connect.NewRequest(&authv1.SignOutRequest{}))
+				}
 			}
 
 			if err := credentials.Delete(cfg.ActiveContext); err != nil {

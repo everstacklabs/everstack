@@ -89,3 +89,10 @@ func TestSaveLoginContextPersistsEndpointAndOrganization(t *testing.T) {
 		t.Fatalf("saved config: %v", err)
 	}
 }
+
+func TestBrowserAuthAvailableCanBeDisabledForHeadlessLogin(t *testing.T) {
+	t.Setenv("EVS_NO_BROWSER", "true")
+	if browserAuthAvailable() {
+		t.Fatal("browserAuthAvailable() = true with EVS_NO_BROWSER=true")
+	}
+}

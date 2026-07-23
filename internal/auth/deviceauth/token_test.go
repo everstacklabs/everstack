@@ -20,6 +20,7 @@ func TestTokenManagerRoundTrip(t *testing.T) {
 		Email:            "owner@example.com",
 		OrganizationID:   "org-1",
 		OrganizationSlug: "example-org",
+		InstanceID:       "instance-a",
 		ClientID:         "evs-cli",
 	}
 	token, err := manager.Issue(want)
@@ -129,5 +130,38 @@ func TestTokenManagerRejectsWrongIssuer(t *testing.T) {
 	}
 	if _, err := manager.Verify(token); err == nil {
 		t.Fatal("Verify() accepted a token with the wrong issuer")
+	}
+}
+
+func TestTokenManagerIssueWithTTLKeepsLegacyDefault(t *testing.T) {
+	t.Parallel()
+
+	issuedAt := time.Date(2026, time.July, 23, 22, 0, 0, 0, time.UTC)
+	manager, err := NewTokenManager([]byte(strings.Repeat("a", 32)), 90*24*time.Hour)
+	if err != nil {
+		t.Fatalf("NewTokenManager() error = %v", err)
+	}
+	manager.now = func() time.Time { return issuedAt }
+	identity := Identity{
+		UserID:         "user-1",
+		OrganizationID: "org-1",
+		ClientID:       "evs-cli",
+	}
+
+	shortToken, err := manager.IssueWithTTL(identity, 15*time.Minute)
+	if err != nil {
+		t.Fatalf("IssueWithTTL() error = %v", err)
+	}
+	legacyToken, err := manager.Issue(identity)
+	if err != nil {
+		t.Fatalf("Issue() error = %v", err)
+	}
+
+	manager.now = func() time.Time { return issuedAt.Add(16 * time.Minute) }
+	if _, err := manager.Verify(shortToken); err == nil {
+		t.Fatal("Verify(short token) succeeded after the requested TTL")
+	}
+	if _, err := manager.Verify(legacyToken); err != nil {
+		t.Fatalf("Verify(legacy token) error after 16m = %v", err)
 	}
 }

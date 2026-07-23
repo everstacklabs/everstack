@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/oauthserver"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/transport"
@@ -118,6 +119,7 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 			ExternalURL:   cfg.ExternalURL,
 		},
 	)
+	selfHostedHandler.ConfigureOAuth(oauthserver.NewPostgresStore(db), deviceTokens)
 	orgHandler := transport.NewOrgHandler(internalCfg, selfHostedSvc.AuthService, orgSvc)
 
 	logger.Info("auth: server created in SELF-HOSTED mode")

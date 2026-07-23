@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	clicfg "github.com/everstacklabs/everstack/internal/cli/config"
 	"github.com/everstacklabs/everstack/internal/cli/credentials"
+	"github.com/everstacklabs/everstack/internal/cli/oauthflow"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/spf13/cobra"
 )
@@ -26,16 +28,16 @@ const (
 func newLoginCmd() *cobra.Command {
 	var apiKey string
 	var apiURL string
+	var forceDevice bool
 
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Authenticate with Everstack",
 		Long: `Authenticate with Everstack.
 
-Without flags, initiates a browser-based device authorization flow (RFC 8628):
-  1. A user code is displayed
-  2. Your browser opens the Everstack login page
-  3. After you approve, the CLI stores your access token
+Without flags, opens a browser and uses OAuth Authorization Code + PKCE.
+On a headless machine, or with --device, it uses the Device Authorization
+Grant and displays a short code instead.
 
 For CI/automation, pass --api-key to skip the browser flow.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -51,9 +53,22 @@ For CI/automation, pass --api-key to skip the browser flow.`,
 				resolved := clicfg.Resolve(cfg, "", "", "", "", "")
 				apiURL = resolved.APIURL
 			}
+			if apiKey == "" {
+				apiKey = os.Getenv("EVS_API_KEY")
+			}
 
 			if apiKey != "" {
 				return loginWithAPIKey(cmd.Context(), cfg, apiURL, apiKey)
+			}
+			if !forceDevice && browserAuthAvailable() {
+				err := loginWithBrowserPKCE(cmd.Context(), cfg, apiURL)
+				if err == nil {
+					return nil
+				}
+				if !errors.Is(err, oauthflow.ErrUnavailable) {
+					return err
+				}
+				fmt.Fprintln(os.Stderr, "Browser login is unavailable on this server; using device authorization.")
 			}
 			return loginWithDeviceAuth(cmd.Context(), cfg, apiURL)
 		},
@@ -61,6 +76,7 @@ For CI/automation, pass --api-key to skip the browser flow.`,
 
 	cmd.Flags().StringVar(&apiKey, "api-key", "", "authenticate with an API key instead of browser (env: EVS_API_KEY)")
 	cmd.Flags().StringVar(&apiURL, "api-url", "", "Everstack API URL (env: EVS_API_URL)")
+	cmd.Flags().BoolVar(&forceDevice, "device", false, "use the device authorization flow (for headless environments)")
 	return cmd
 }
 
@@ -86,6 +102,42 @@ func loginWithAPIKey(ctx context.Context, cfg *clicfg.Config, apiURL, apiKey str
 	}
 
 	fmt.Fprintf(os.Stdout, "Logged in as %s (%s)\n", who.Email, who.OrgSlug)
+	return nil
+}
+
+func loginWithBrowserPKCE(ctx context.Context, cfg *clicfg.Config, apiURL string) error {
+	tokens, err := oauthflow.Login(ctx, oauthflow.Options{
+		APIURL: apiURL,
+		OpenBrowser: func(target string) error {
+			fmt.Fprintln(os.Stdout, "Opening Everstack in your browser...")
+			return openBrowser(target)
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("browser login: %w", err)
+	}
+	identity, err := client.New(client.Options{
+		APIURL:      apiURL,
+		AccessToken: tokens.AccessToken,
+	}).Whoami(ctx)
+	if err != nil {
+		return fmt.Errorf("validate browser authorization: %w", err)
+	}
+	if err := credentials.Save(cfg.ActiveContext, credentials.Token{
+		AccessToken:  tokens.AccessToken,
+		RefreshToken: tokens.RefreshToken,
+		ExpiresAt:    tokens.ExpiresAt,
+		OrgID:        identity.OrgID,
+		OrgSlug:      identity.OrgSlug,
+		UserID:       identity.UserID,
+		Email:        identity.Email,
+	}); err != nil {
+		return fmt.Errorf("save credentials: %w", err)
+	}
+	if err := saveLoginContext(cfg, apiURL, identity.OrgSlug); err != nil {
+		return fmt.Errorf("save login context: %w", err)
+	}
+	fmt.Fprintf(os.Stdout, "Logged in as %s (%s)\n", identity.Email, identity.OrgSlug)
 	return nil
 }
 
@@ -262,7 +314,20 @@ func nextDevicePollInterval(current time.Duration, status string) time.Duration 
 	return current
 }
 
-func openBrowser(url string) {
+func browserAuthAvailable() bool {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("EVS_NO_BROWSER")), "1") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("EVS_NO_BROWSER")), "true") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("CI")), "true") {
+		return false
+	}
+	if runtime.GOOS == "linux" && os.Getenv("SSH_CONNECTION") != "" &&
+		os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return false
+	}
+	return true
+}
+
+func openBrowser(url string) error {
 	var cmd string
 	var args []string
 	switch runtime.GOOS {
@@ -276,9 +341,9 @@ func openBrowser(url string) {
 		cmd = "cmd"
 		args = []string{"/c", "start", url}
 	default:
-		return
+		return fmt.Errorf("unsupported platform %q", runtime.GOOS)
 	}
-	_ = exec.Command(cmd, args...).Start()
+	return exec.Command(cmd, args...).Start()
 }
 
 func isAuthPending(err error) bool {

@@ -22,6 +22,9 @@ type Options struct {
 	APIURL string
 	// AccessToken is a Bearer JWT from device-auth.
 	AccessToken string
+	// AccessTokenSource returns a current bearer token before each request.
+	// It is used by OAuth logins to refresh and persist short-lived tokens.
+	AccessTokenSource AccessTokenSource
 	// APIKey is a raw API key for x-mf-api-key auth.
 	// One of AccessToken or APIKey must be set (unless used for unauthenticated calls like device-auth).
 	APIKey string
@@ -33,6 +36,11 @@ type Options struct {
 	Timeout time.Duration
 	// Debug enables verbose request logging to stderr.
 	Debug bool
+}
+
+// AccessTokenSource provides a current bearer token for an API request.
+type AccessTokenSource interface {
+	AccessToken(context.Context) (string, error)
 }
 
 // WhoamiResult is a simple identity summary returned by Whoami.
@@ -86,8 +94,16 @@ func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			h := req.Header()
-			if f.opts.AccessToken != "" {
-				h.Set("Authorization", "Bearer "+f.opts.AccessToken)
+			accessToken := f.opts.AccessToken
+			if f.opts.AccessTokenSource != nil {
+				var err error
+				accessToken, err = f.opts.AccessTokenSource.AccessToken(ctx)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if accessToken != "" {
+				h.Set("Authorization", "Bearer "+accessToken)
 			} else if f.opts.APIKey != "" {
 				h.Set("x-mf-api-key", f.opts.APIKey)
 			}

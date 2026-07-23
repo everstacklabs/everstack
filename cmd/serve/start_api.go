@@ -3113,8 +3113,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Auth Service proxy for managed (cloud) instances.
-	// Proxies /api/auth/* and /everstack.auth.v1.AuthService/ to the auth service
-	// so OAuth callbacks set cookies on the instance's domain.
+	// Proxies browser auth, OAuth PKCE, and AuthService RPCs to the auth service.
+	// OAuth callbacks therefore set cookies on the instance's domain.
 	if authServiceURL := os.Getenv("EVS_AUTH_SERVICE_URL"); authServiceURL != "" {
 		authTarget, err := url.Parse(authServiceURL)
 		if err != nil {
@@ -3156,6 +3156,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				authProxy.ServeHTTP(w, r)
 			})
 			router.PathPrefix("/api/auth/").Handler(authHTTPHandler)
+			router.PathPrefix("/oauth/").Handler(authHTTPHandler)
+			router.Handle("/.well-known/oauth-authorization-server", authHTTPHandler)
 
 			// Proxy AuthService ConnectRPC endpoints
 			apis.RegisterHandlerPrefixes(authHTTPHandler, "/everstack.auth.v1.AuthService/")
@@ -3192,6 +3194,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			return false
 		}
 		if strings.HasPrefix(p, "/api/auth/") {
+			return false
+		}
+		if strings.HasPrefix(p, "/oauth/") || p == "/.well-known/oauth-authorization-server" {
 			return false
 		}
 		return true

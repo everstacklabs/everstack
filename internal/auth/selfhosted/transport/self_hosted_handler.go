@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/oauthserver"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -29,6 +30,7 @@ type SelfHostedAuthHandler struct {
 	organizations   *service.OrganizationService
 	deviceTokens    *deviceauth.TokenManager
 	externalAuthURL string
+	oauthHandler    http.Handler
 }
 
 type DeviceAuthorizationDependencies struct {
@@ -52,6 +54,58 @@ func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHoste
 		handler.externalAuthURL = deviceDeps[0].ExternalURL
 	}
 	return handler
+}
+
+// ConfigureOAuth mounts the first-party CLI authorization server on the same
+// instance origin as the dashboard session. The browser session proves the
+// user identity; the selected organization is bound into the one-time code.
+func (h *SelfHostedAuthHandler) ConfigureOAuth(store oauthserver.Store, tokens *deviceauth.TokenManager) {
+	if h == nil || store == nil || tokens == nil {
+		return
+	}
+	h.oauthHandler = oauthserver.NewHandler(oauthserver.Config{
+		Store: store,
+		ResolveIdentity: func(r *http.Request) (*oauthserver.Identity, error) {
+			user := h.resolveSessionUser(r.Context(), r.Header)
+			if user == nil {
+				return nil, oauthserver.ErrUnauthenticated
+			}
+			if len(user.Organizations) == 0 {
+				return nil, oauthserver.ErrAccessDenied
+			}
+			org := user.Organizations[0]
+			return &oauthserver.Identity{
+				UserID:           user.User.ID.String(),
+				Email:            user.User.Email,
+				OrganizationID:   org.ID.String(),
+				OrganizationSlug: org.Slug,
+			}, nil
+		},
+		AuthorizeRefresh: func(ctx context.Context, identity oauthserver.Identity) error {
+			userID, err := uuid.Parse(identity.UserID)
+			if err != nil {
+				return oauthserver.ErrAccessDenied
+			}
+			orgID, err := uuid.Parse(identity.OrganizationID)
+			if err != nil {
+				return oauthserver.ErrAccessDenied
+			}
+			user, err := h.selfHostedSvc.GetUserWithOrganizations(ctx, userID)
+			if err != nil {
+				return err
+			}
+			if user == nil {
+				return oauthserver.ErrAccessDenied
+			}
+			for _, org := range user.Organizations {
+				if org.ID == orgID {
+					return nil
+				}
+			}
+			return oauthserver.ErrAccessDenied
+		},
+		IssueAccessToken: oauthserver.NewDeviceTokenIssuer(tokens, oauthserver.AccessTokenTTL),
+	})
 }
 
 // GetSession returns the current user session if authenticated (overrides base handler for self-hosted)
@@ -544,6 +598,12 @@ func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHo
 // RegisterHTTPRoutes registers the HTTP endpoints for login/register on the given router
 // This is used to integrate with the main gateway router
 func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
+	if h.oauthHandler != nil {
+		router.Handle("/oauth/authorize", h.oauthHandler).Methods(http.MethodGet)
+		router.Handle("/oauth/token", h.oauthHandler).Methods(http.MethodPost)
+		router.Handle("/oauth/revoke", h.oauthHandler).Methods(http.MethodPost)
+		router.Handle("/.well-known/oauth-authorization-server", h.oauthHandler).Methods(http.MethodGet)
+	}
 	router.HandleFunc("/api/auth/signin", h.handleCloudSignIn).Methods("GET")
 	router.HandleFunc("/api/auth/exchange", h.handleTokenExchange).Methods("GET")
 	// Cloud relay → tenant landing. Cloud mints a single-use launch code

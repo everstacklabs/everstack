@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
 
 func TestResolveJWTContextRejectsTokenSignedByDifferentKey(t *testing.T) {
@@ -32,6 +33,52 @@ func TestResolveJWTContextRejectsTokenSignedByDifferentKey(t *testing.T) {
 	server := NewCLIServer(nil, trusted)
 	if _, err := server.resolveJWTContext(context.Background(), token); err == nil {
 		t.Fatal("resolveJWTContext() accepted a token signed by an untrusted key")
+	}
+}
+
+func TestResolveJWTContextRejectsPKCETokenForDifferentInstance(t *testing.T) {
+	t.Parallel()
+
+	manager, err := deviceauth.NewTokenManager([]byte(strings.Repeat("a", 32)), time.Hour)
+	if err != nil {
+		t.Fatalf("NewTokenManager() error = %v", err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID:         "user-1",
+		OrganizationID: "org-1",
+		InstanceID:     "instance-a",
+		ClientID:       "evs-cli",
+	})
+	if err != nil {
+		t.Fatalf("Issue() error = %v", err)
+	}
+
+	ctx := contextkeys.WithTenantID(context.Background(), "instance-b")
+	if _, err := NewCLIServer(nil, manager).resolveJWTContext(ctx, token); err == nil {
+		t.Fatal("resolveJWTContext() accepted an instance-a token on instance-b")
+	}
+}
+
+func TestResolveJWTContextAcceptsPKCETokenForCurrentInstance(t *testing.T) {
+	t.Parallel()
+
+	manager, err := deviceauth.NewTokenManager([]byte(strings.Repeat("a", 32)), time.Hour)
+	if err != nil {
+		t.Fatalf("NewTokenManager() error = %v", err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID:         "user-1",
+		OrganizationID: "org-1",
+		InstanceID:     "instance-a",
+		ClientID:       "evs-cli",
+	})
+	if err != nil {
+		t.Fatalf("Issue() error = %v", err)
+	}
+
+	ctx := contextkeys.WithTenantID(context.Background(), "instance-a")
+	if _, err := NewCLIServer(nil, manager).resolveJWTContext(ctx, token); err != nil {
+		t.Fatalf("resolveJWTContext() error = %v", err)
 	}
 }
 

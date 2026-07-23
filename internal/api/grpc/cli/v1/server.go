@@ -129,13 +129,19 @@ func (s *CLIServer) MethodPrefix() string {
 }
 
 // resolveJWTContext verifies a CLI device-flow token and extracts its identity.
-func (s *CLIServer) resolveJWTContext(_ context.Context, tokenStr string) (*apiKeyContext, error) {
+func (s *CLIServer) resolveJWTContext(ctx context.Context, tokenStr string) (*apiKeyContext, error) {
 	if s.deviceTokens == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("device token validation is not configured"))
 	}
 	identity, err := s.deviceTokens.Verify(tokenStr)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
+	}
+	if identity.InstanceID != "" {
+		currentInstanceID := contextkeys.GetTenantID(ctx)
+		if currentInstanceID == "" || currentInstanceID != identity.InstanceID {
+			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token is not valid for this instance"))
+		}
 	}
 	return &apiKeyContext{UserID: identity.UserID, OrgID: identity.OrganizationID}, nil
 }
