@@ -16,7 +16,7 @@ import (
 
 const (
 	deviceCodeTTL          = 15 * time.Minute
-	deviceCodePollInterval = 5
+	deviceCodePollInterval = int32(deviceauth.DefaultPollInterval / time.Second)
 	defaultCLIClientID     = "evs-cli"
 	defaultCLIScope        = "cli:full"
 )
@@ -57,59 +57,82 @@ func (h *SelfHostedAuthHandler) ExchangeDeviceCode(ctx context.Context, req *con
 	if strings.TrimSpace(req.Msg.GetDeviceCode()) == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("device_code is required"))
 	}
-	session, err := h.deviceAuth.GetByDeviceCode(ctx, req.Msg.GetDeviceCode())
+	clientID := strings.TrimSpace(req.Msg.GetClientId())
+	if clientID == "" {
+		clientID = defaultCLIClientID
+	}
+
+	var response *connect.Response[authv1.ExchangeDeviceCodeResponse]
+	err := h.deviceAuth.Redeem(ctx, req.Msg.GetDeviceCode(), clientID, func(session *deviceauth.Session) error {
+		var issueErr error
+		response, issueErr = h.issueDeviceAuthorizationToken(ctx, session)
+		return issueErr
+	})
 	if errors.Is(err, deviceauth.ErrSessionNotFound) {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("invalid device code"))
 	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if clientID := strings.TrimSpace(req.Msg.GetClientId()); clientID != "" && clientID != session.ClientID {
+	if errors.Is(err, deviceauth.ErrClientMismatch) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("device code was issued to a different client"))
 	}
-
-	switch session.Status {
-	case deviceauth.StatusPending:
-		return connect.NewResponse(&authv1.ExchangeDeviceCodeResponse{Status: "authorization_pending"}), nil
-	case deviceauth.StatusDenied:
-		return connect.NewResponse(&authv1.ExchangeDeviceCodeResponse{Status: "denied"}), nil
-	case deviceauth.StatusAuthorized:
-		if session.UserID == nil || session.OrgID == nil {
-			return nil, connect.NewError(connect.CodeInternal, errors.New("authorized session missing user or organization"))
-		}
-		user, err := h.selfHostedSvc.GetUserWithOrganizations(ctx, *session.UserID)
-		if err != nil || user == nil {
-			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to resolve device authorization user"))
-		}
-		org, role, err := h.organizations.GetOrganizationWithRole(ctx, *session.OrgID, *session.UserID)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("resolve device authorization organization: %w", err))
-		}
-		if org == nil || role == "" {
-			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("user is no longer a member of the organization"))
-		}
-		token, err := h.deviceTokens.Issue(deviceauth.Identity{
-			UserID:           user.User.ID.String(),
-			Email:            user.User.Email,
-			OrganizationID:   org.ID.String(),
-			OrganizationSlug: org.Slug,
-			ClientID:         session.ClientID,
-		})
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("issue device token: %w", err))
+	if result, ok := deviceauth.ResultForError(err); ok {
+		status := result.Status
+		// Preserve the self-hosted RPC's original pending value for clients
+		// released before oauth_error was added.
+		if status == "pending" {
+			status = "authorization_pending"
 		}
 		return connect.NewResponse(&authv1.ExchangeDeviceCodeResponse{
-			Status:      "authorized",
-			AccessToken: token,
-			TokenType:   "Bearer",
-			OrgId:       org.ID.String(),
-			OrgSlug:     org.Slug,
-			UserEmail:   user.User.Email,
-			UserId:      user.User.ID.String(),
+			Status:     status,
+			OauthError: result.OAuthError,
 		}), nil
-	default:
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("unknown device authorization status %q", session.Status))
 	}
+	if err != nil {
+		var connectErr *connect.Error
+		if errors.As(err, &connectErr) {
+			return nil, connectErr
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if response == nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("device authorization completed without a token response"))
+	}
+	return response, nil
+}
+
+func (h *SelfHostedAuthHandler) issueDeviceAuthorizationToken(ctx context.Context, session *deviceauth.Session) (*connect.Response[authv1.ExchangeDeviceCodeResponse], error) {
+	if session.UserID == nil || session.OrgID == nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("authorized session missing user or organization"))
+	}
+	user, err := h.selfHostedSvc.GetUserWithOrganizations(ctx, *session.UserID)
+	if err != nil || user == nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to resolve device authorization user"))
+	}
+	org, role, err := h.organizations.GetOrganizationWithRole(ctx, *session.OrgID, *session.UserID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("resolve device authorization organization: %w", err))
+	}
+	if org == nil || role == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("user is no longer a member of the organization"))
+	}
+	token, err := h.deviceTokens.Issue(deviceauth.Identity{
+		UserID:           user.User.ID.String(),
+		Email:            user.User.Email,
+		OrganizationID:   org.ID.String(),
+		OrganizationSlug: org.Slug,
+		ClientID:         session.ClientID,
+	})
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("issue device token: %w", err))
+	}
+	return connect.NewResponse(&authv1.ExchangeDeviceCodeResponse{
+		Status:      "authorized",
+		AccessToken: token,
+		TokenType:   "Bearer",
+		OrgId:       org.ID.String(),
+		OrgSlug:     org.Slug,
+		UserEmail:   user.User.Email,
+		UserId:      user.User.ID.String(),
+	}), nil
 }
 
 func (h *SelfHostedAuthHandler) ApproveDeviceAuthorization(ctx context.Context, req *connect.Request[authv1.ApproveDeviceAuthorizationRequest]) (*connect.Response[authv1.ApproveDeviceAuthorizationResponse], error) {
@@ -153,12 +176,13 @@ func (h *SelfHostedAuthHandler) GetDeviceAuthorizationStatus(ctx context.Context
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	status, valid, expired := deviceauth.BrowserStatus(session, time.Now())
 	return connect.NewResponse(&authv1.GetDeviceAuthorizationStatusResponse{
-		Valid:    !expired,
+		Valid:    valid,
 		Expired:  expired,
 		ClientId: session.ClientID,
 		Scope:    session.Scope,
-		Status:   string(session.Status),
+		Status:   status,
 	}), nil
 }
 

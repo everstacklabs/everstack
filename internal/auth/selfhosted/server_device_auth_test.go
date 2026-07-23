@@ -24,7 +24,8 @@ func TestCreateServerSupportsDeviceAuthorization(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO device_authorization_sessions")).
-		WillReturnRows(sqlmock.NewRows([]string{"created_at"}).AddRow(time.Now().UTC()))
+		WillReturnRows(sqlmock.NewRows([]string{"created_at", "last_polled_at"}).
+			AddRow(time.Now().UTC(), time.Now().UTC()))
 
 	deviceTokens, err := deviceauth.NewTokenManager(
 		[]byte(strings.Repeat("m", 32)),

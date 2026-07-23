@@ -162,7 +162,7 @@ message CompleteInstanceConnectResponse {
 
 // CreateDeviceAuthorizationRequest initiates a device flow.
 message CreateDeviceAuthorizationRequest {
-  string client_id = 1;  // "ewt-cli" or "ewt-desktop"
+  string client_id = 1;  // "evs-cli" or another public client identifier
   string scope = 2;      // e.g., "cli:full"
 }
 
@@ -181,7 +181,8 @@ message ExchangeDeviceCodeRequest {
 }
 
 message ExchangeDeviceCodeResponse {
-  // "pending", "authorized", "expired", "denied"
+  // Backward-compatible state: "pending" (or legacy "authorization_pending"
+  // in self-hosted mode), "authorized", "expired", or "denied".
   string status = 1;
   // Only populated when status == "authorized":
   string access_token = 2;   // M2M signed JWT (long-lived)
@@ -190,6 +191,9 @@ message ExchangeDeviceCodeResponse {
   string org_slug = 5;
   string user_email = 6;
   string user_id = 7;
+  // RFC 8628 token error when status is not authorized: "authorization_pending",
+  // "slow_down", "expired_token", or "access_denied".
+  string oauth_error = 8;
 }
 
 // ApproveDeviceAuthorizationRequest is called by the browser to approve.
@@ -212,7 +216,8 @@ message GetDeviceAuthorizationStatusResponse {
   bool expired = 2;
   string client_id = 3;
   string scope = 4;
-  string status = 5;  // "pending", "authorized", "expired", "denied"
+  // Browser-facing status: "pending", "authorized", "expired", or "denied".
+  string status = 5;
 }
 
 // ============================================
@@ -386,4 +391,3 @@ message RevokeInvitationRequest {
 message RevokeInvitationResponse {
   bool success = 1;
 }
-

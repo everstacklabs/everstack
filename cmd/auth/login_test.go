@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	clicfg "github.com/everstacklabs/everstack/internal/cli/config"
 )
@@ -16,6 +17,17 @@ func TestBuildDeviceVerificationURLAddsUserCode(t *testing.T) {
 	const want = "https://everstack.example/device?code=ABCD-EFGH&source=cli"
 	if got != want {
 		t.Fatalf("buildDeviceVerificationURL() = %q, want %q", got, want)
+	}
+}
+
+func TestDeviceAuthSlowDownIncreasesPollInterval(t *testing.T) {
+	t.Parallel()
+
+	if got := nextDevicePollInterval(5*time.Second, "slow_down"); got != 10*time.Second {
+		t.Fatalf("nextDevicePollInterval(slow_down) = %s, want 10s", got)
+	}
+	if got := nextDevicePollInterval(10*time.Second, "authorization_pending"); got != 10*time.Second {
+		t.Fatalf("nextDevicePollInterval(pending) = %s, want unchanged", got)
 	}
 }
 

@@ -126,7 +126,8 @@ func loginWithDeviceAuth(ctx context.Context, cfg *clicfg.Config, apiURL string)
 	openBrowser(verificationURL)
 
 	// Poll until approved, expired, or context cancelled.
-	ticker := time.NewTicker(time.Duration(interval) * time.Second)
+	pollInterval := time.Duration(interval) * time.Second
+	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
 	for {
@@ -147,17 +148,26 @@ func loginWithDeviceAuth(ctx context.Context, cfg *clicfg.Config, apiURL string)
 			}
 
 			result := pollResp.Msg
-			if isDeviceAuthPendingStatus(result.GetStatus()) {
+			outcome := result.GetOauthError()
+			if outcome == "" {
+				outcome = result.GetStatus()
+			}
+			nextInterval := nextDevicePollInterval(pollInterval, outcome)
+			if nextInterval != pollInterval {
+				pollInterval = nextInterval
+				ticker.Reset(pollInterval)
+			}
+			if isDeviceAuthPendingStatus(outcome) {
 				continue
 			}
-			switch result.GetStatus() {
+			switch outcome {
 			case "denied", "access_denied":
 				return fmt.Errorf("device authorization was denied")
 			case "expired", "expired_token":
 				return fmt.Errorf("device authorization expired; run evs login again")
 			}
 			if result.GetAccessToken() == "" {
-				return fmt.Errorf("login failed: no access token returned (status: %s)", result.GetStatus())
+				return fmt.Errorf("login failed: no access token returned (status: %s)", outcome)
 			}
 			identity, err := client.New(client.Options{
 				APIURL:      apiURL,
@@ -243,6 +253,13 @@ func isDeviceAuthPendingStatus(status string) bool {
 	default:
 		return false
 	}
+}
+
+func nextDevicePollInterval(current time.Duration, status string) time.Duration {
+	if status == "slow_down" {
+		return current + 5*time.Second
+	}
+	return current
 }
 
 func openBrowser(url string) {
