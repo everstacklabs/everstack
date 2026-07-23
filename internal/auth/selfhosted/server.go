@@ -6,6 +6,7 @@ import (
 
 	"connectrpc.com/connect"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/transport"
@@ -27,6 +28,8 @@ type Config struct {
 	SessionSecure     bool
 	SessionHTTPOnly   bool
 	SessionSameSite   string
+	ExternalURL       string
+	DeviceTokens      *deviceauth.TokenManager
 }
 
 // Server implements grpcserver.ConnectServer for self-hosted auth.
@@ -87,16 +90,34 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 	invitationRepo := repository.NewInvitationRepository(db)
 	magicLinkRepo := repository.NewMagicLinkRepository(db)
 	authConfigRepo := repository.NewAuthConfigRepository(db)
+	deviceAuthRepo := deviceauth.NewRepository(db)
 
 	// Create self-hosted service
 	selfHostedSvc := service.NewSelfHostedAuthService(
 		internalCfg, userRepo, sessionRepo, credentialsRepo, invitationRepo, magicLinkRepo, orgRepo, authConfigRepo,
 	)
 
-	selfHostedHandler := transport.NewSelfHostedAuthHandler(internalCfg, selfHostedSvc, seatLimit)
-
 	// Create organization service
 	orgSvc := service.NewOrganizationService(orgRepo, authConfigRepo)
+	deviceTokens := cfg.DeviceTokens
+	if deviceTokens == nil {
+		var tokenErr error
+		deviceTokens, tokenErr = deviceauth.NewTokenManager([]byte(cfg.SessionSecret), 90*24*time.Hour)
+		if tokenErr != nil {
+			logger.WithError(tokenErr).Warn("auth: device authorization disabled because token signing is not configured securely")
+		}
+	}
+	selfHostedHandler := transport.NewSelfHostedAuthHandler(
+		internalCfg,
+		selfHostedSvc,
+		seatLimit,
+		transport.DeviceAuthorizationDependencies{
+			Store:         deviceAuthRepo,
+			Organizations: orgSvc,
+			Tokens:        deviceTokens,
+			ExternalURL:   cfg.ExternalURL,
+		},
+	)
 	orgHandler := transport.NewOrgHandler(internalCfg, selfHostedSvc.AuthService, orgSvc)
 
 	logger.Info("auth: server created in SELF-HOSTED mode")

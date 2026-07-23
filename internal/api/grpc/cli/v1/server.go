@@ -11,10 +11,10 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -27,13 +27,18 @@ import (
 
 // CLIServer implements the CLIService ConnectRPC interface.
 type CLIServer struct {
-	db         *sqlx.DB
-	sandboxMgr *sandbox.SandboxManager
+	db           *sqlx.DB
+	sandboxMgr   *sandbox.SandboxManager
+	deviceTokens *deviceauth.TokenManager
 }
 
 // NewCLIServer creates a new CLI service handler.
-func NewCLIServer(db *sqlx.DB) *CLIServer {
-	return &CLIServer{db: db}
+func NewCLIServer(db *sqlx.DB, deviceTokens ...*deviceauth.TokenManager) *CLIServer {
+	server := &CLIServer{db: db}
+	if len(deviceTokens) > 0 {
+		server.deviceTokens = deviceTokens[0]
+	}
+	return server
 }
 
 // SetSandboxManager injects the sandbox manager after initialization.
@@ -123,36 +128,16 @@ func (s *CLIServer) MethodPrefix() string {
 	return cliconnect.CLIServiceName
 }
 
-// resolveJWTContext parses a CLI device flow JWT and extracts user/org claims.
-// The JWT was issued by issueCLIToken in the auth handler with audience "everstack-cli-token".
-func (s *CLIServer) resolveJWTContext(ctx context.Context, tokenStr string) (*apiKeyContext, error) {
-	token, _, err := parser.ParseUnverified(tokenStr, jwt.MapClaims{})
+// resolveJWTContext verifies a CLI device-flow token and extracts its identity.
+func (s *CLIServer) resolveJWTContext(_ context.Context, tokenStr string) (*apiKeyContext, error) {
+	if s.deviceTokens == nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("device token validation is not configured"))
+	}
+	identity, err := s.deviceTokens.Verify(tokenStr)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("invalid token: %w", err))
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
 	}
-
-	if !ok {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid token claims"))
-	}
-
-	sub, _ := claims["sub"].(string)
-	orgID, _ := claims["organization_id"].(string)
-
-	if sub == "" {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("token missing sub claim"))
-	}
-	if orgID == "" {
-		// Try to find org from user
-		_ = s.db.QueryRowContext(ctx,
-			`SELECT organization_id FROM organization_members WHERE user_id = $1 LIMIT 1`,
-			sub,
-		).Scan(&orgID)
-	}
-	if orgID == "" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("no organization found"))
-	}
-
-	return &apiKeyContext{UserID: sub, OrgID: orgID}, nil
+	return &apiKeyContext{UserID: identity.UserID, OrgID: identity.OrganizationID}, nil
 }
 
 // ============================================

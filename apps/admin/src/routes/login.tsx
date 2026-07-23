@@ -2,13 +2,22 @@ import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { LoginForm } from '@/components/auth'
 import { AuthLayout } from '@/components/layout/auth-layout'
 import { useAuthMode } from '@/hooks/auth'
+import {
+    POST_AUTH_RETURN_URL_KEY,
+    safeLocalReturnURL,
+} from '@/lib/local-return-url'
 
 export const Route = createFileRoute('/login')({
     component: LoginPage,
+    validateSearch: (search: Record<string, unknown>) => ({
+        returnUrl: typeof search.returnUrl === 'string' ? search.returnUrl : undefined,
+    }),
 })
 
 function LoginPage() {
     const { data: authMode, isLoading: authModeLoading } = useAuthMode()
+    const { returnUrl } = Route.useSearch()
+    const postLoginURL = safeLocalReturnURL(returnUrl)
 
     if (authModeLoading) {
         return (
@@ -48,6 +57,10 @@ function LoginPage() {
                     <button
                         type="button"
                         onClick={() => {
+                            window.sessionStorage.setItem(
+                                POST_AUTH_RETURN_URL_KEY,
+                                postLoginURL,
+                            )
                             window.location.href = '/api/auth/signin'
                         }}
                         className="inline-flex items-center justify-center px-4 py-2 rounded-md text-sm font-medium bg-brand-secondary-500 hover:bg-brand-secondary-400 text-white transition-colors"
@@ -61,7 +74,7 @@ function LoginPage() {
 
     return (
         <AuthLayout>
-            <LoginForm />
+            <LoginForm onSuccess={() => { window.location.href = postLoginURL }} />
         </AuthLayout>
     )
 }

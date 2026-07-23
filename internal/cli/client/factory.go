@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
+	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -65,6 +66,11 @@ func (f *Factory) Auth() authconnect.AuthServiceClient {
 	return authconnect.NewAuthServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
+// CLI returns a Connect client for the CLIService.
+func (f *Factory) CLI() cliconnect.CLIServiceClient {
+	return cliconnect.NewCLIServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
 // connectOptions returns the standard set of Connect client options for this factory.
 func (f *Factory) connectOptions() []connect.ClientOption {
 	return []connect.ClientOption{
@@ -96,26 +102,23 @@ func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
 	}
 }
 
-// Whoami calls GetSession and returns a summary of the authenticated identity.
+// Whoami calls the CLI identity endpoint, which supports both API keys and
+// device-auth Bearer tokens.
 func (f *Factory) Whoami(ctx context.Context) (*WhoamiResult, error) {
-	resp, err := f.Auth().GetSession(ctx, connect.NewRequest(&authv1.GetSessionRequest{}))
+	resp, err := f.CLI().Whoami(ctx, connect.NewRequest(&cliv1.WhoamiRequest{}))
 	if err != nil {
 		return nil, MapError(err)
 	}
-	user := resp.Msg.GetUser()
-	if user == nil {
+	identity := resp.Msg
+	if identity.GetUserId() == "" {
 		return nil, fmt.Errorf("server returned an empty session")
 	}
-	result := &WhoamiResult{
-		UserID: user.GetUser().GetId(),
-		Email:  user.GetUser().GetEmail(),
-	}
-	if orgs := user.GetOrganizations(); len(orgs) > 0 {
-		result.OrgID = orgs[0].GetId()
-		result.OrgSlug = orgs[0].GetSlug()
-		result.OrgName = orgs[0].GetName()
-	}
-	return result, nil
+	return &WhoamiResult{
+		UserID:  identity.GetUserId(),
+		Email:   identity.GetEmail(),
+		OrgID:   identity.GetOrgId(),
+		OrgSlug: identity.GetOrgSlug(),
+	}, nil
 }
 
 // MapError converts a Connect/gRPC error into a human-readable CLI error.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -21,12 +22,36 @@ import (
 // SelfHostedAuthHandler implements the self-hosted auth endpoints
 type SelfHostedAuthHandler struct {
 	*AuthHandler
-	selfHostedSvc *service.SelfHostedAuthService
-	cfg           *domain.InternalConfig
-	seatLimit     int // From license, 0 = unlimited
+	selfHostedSvc   *service.SelfHostedAuthService
+	cfg             *domain.InternalConfig
+	seatLimit       int // From license, 0 = unlimited
+	deviceAuth      deviceauth.Store
+	organizations   *service.OrganizationService
+	deviceTokens    *deviceauth.TokenManager
+	externalAuthURL string
 }
 
-func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int) *SelfHostedAuthHandler {
+type DeviceAuthorizationDependencies struct {
+	Store         deviceauth.Store
+	Organizations *service.OrganizationService
+	Tokens        *deviceauth.TokenManager
+	ExternalURL   string
+}
+
+func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int, deviceDeps ...DeviceAuthorizationDependencies) *SelfHostedAuthHandler {
+	handler := &SelfHostedAuthHandler{
+		AuthHandler:   &AuthHandler{svc: svc.AuthService, cfg: cfg},
+		selfHostedSvc: svc,
+		cfg:           cfg,
+		seatLimit:     seatLimit,
+	}
+	if len(deviceDeps) > 0 {
+		handler.deviceAuth = deviceDeps[0].Store
+		handler.organizations = deviceDeps[0].Organizations
+		handler.deviceTokens = deviceDeps[0].Tokens
+		handler.externalAuthURL = deviceDeps[0].ExternalURL
+	}
+	return handler
 }
 
 // GetSession returns the current user session if authenticated (overrides base handler for self-hosted)
@@ -47,8 +72,27 @@ func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHoste
 // empty session.user and useOrganizationId returns "" → sandbox queries are
 // disabled → the overview tile reads "Sandbox runtime is not available".
 func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Request[authv1.GetSessionRequest]) (*connect.Response[authv1.GetSessionResponse], error) {
+	user := h.resolveSessionUser(ctx, req.Header())
+	if user == nil {
+		return connect.NewResponse(&authv1.GetSessionResponse{
+			Authenticated: false,
+		}), nil
+	}
+
+	protoUser := userToProto(&user.User, user.Organizations)
+
+	return connect.NewResponse(&authv1.GetSessionResponse{
+		Authenticated: true,
+		User:          protoUser,
+	}), nil
+}
+
+// resolveSessionUser is shared by the dashboard and device approval. It
+// accepts an instance-local session (including one minted by the OIDC auth
+// overhaul) and retains the verified cloud-relay fallback during migration.
+func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header http.Header) *domain.UserWithOrganizations {
 	// 1. Local cookie path
-	token := h.getSessionToken(req.Header())
+	token := h.getSessionToken(header)
 
 	var user *domain.UserWithOrganizations
 
@@ -96,9 +140,7 @@ func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Req
 	}
 
 	if user == nil {
-		return connect.NewResponse(&authv1.GetSessionResponse{
-			Authenticated: false,
-		}), nil
+		return nil
 	}
 
 	// 4. Final safety net for users whose local row exists but predates the
@@ -115,12 +157,7 @@ func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Req
 		}
 	}
 
-	protoUser := userToProto(&user.User, user.Organizations)
-
-	return connect.NewResponse(&authv1.GetSessionResponse{
-		Authenticated: true,
-		User:          protoUser,
-	}), nil
+	return user
 }
 
 // GetAuthMode returns the authentication mode (cloud vs self-hosted)

@@ -61,6 +61,7 @@ import (
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	otlphttp "github.com/everstacklabs/everstack/internal/api/http/otlp"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
@@ -1596,10 +1597,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
-	// Register CLI gRPC service (ewt push/sandbox/whoami)
+	cliDeviceTokens := newCLIDeviceTokenManager(
+		config,
+		embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil,
+	)
+
+	// Register CLI gRPC service (evs push/sandbox/whoami)
 	var cliServer *clisvc.CLIServer
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-		cliServer = clisvc.NewCLIServer(initRes.Primary.RW)
+		cliServer = clisvc.NewCLIServer(initRes.Primary.RW, cliDeviceTokens)
 		if err := apis.RegisterService(ctx, cliServer); err != nil {
 			return nil, err
 		}
@@ -2824,6 +2830,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				SessionSecure:     sessionSecure,
 				SessionHTTPOnly:   true,
 				SessionSameSite:   sessionSameSite,
+				ExternalURL:       authExternalURL(config.Server),
+				DeviceTokens:      cliDeviceTokens,
 			}
 			seatLimit := builtinCfg.SeatLimit
 			authServer, err := selfhostedauth.CreateServer(initRes.Primary.RW, authConfig, seatLimit)
@@ -3281,6 +3289,58 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 	}
 	logger.New().Info("server shutdown gracefully")
 	return nil
+}
+
+func newCLIDeviceTokenManager(config *validator.Config, cloudAuthProvider bool) *deviceauth.TokenManager {
+	var masterKey []byte
+
+	// Hosted gateways already receive this key from everstack-secrets. Use it
+	// first so device tokens do not depend on the chart's cookie/session value.
+	if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
+		encodedKey := strings.TrimSpace(svcCfg.Security.M2M.Simple.SigningKey)
+		if encodedKey != "" {
+			decoded, decodeErr := base64.StdEncoding.DecodeString(encodedKey)
+			if decodeErr != nil {
+				logger.WithError(decodeErr).Warn("cli: could not decode the M2M signing key")
+			} else {
+				masterKey = decoded
+			}
+		}
+	}
+
+	if len(masterKey) == 0 && !cloudAuthProvider && config != nil && config.Auth != nil && config.Auth.Mode == "builtin" {
+		masterKey = []byte(config.Auth.Builtin.SessionSecret)
+	}
+	if len(masterKey) == 0 {
+		return nil
+	}
+
+	manager, err := deviceauth.NewTokenManager(masterKey, 90*24*time.Hour)
+	if err != nil {
+		logger.WithError(err).Warn("cli: device token signing and validation are not configured")
+		return nil
+	}
+	return manager
+}
+
+func authExternalURL(server *validator.ServerConfig) string {
+	if server == nil {
+		return ""
+	}
+	domain := strings.TrimSpace(server.Config.ExternalDomain)
+	if domain == "" {
+		return ""
+	}
+	scheme := "http"
+	if server.Config.ExternalSecure || server.TLS.Enabled {
+		scheme = "https"
+	}
+	parsed := &url.URL{Scheme: scheme, Host: domain}
+	port := server.Config.ExternalPort
+	if port > 0 && parsed.Port() == "" && !((scheme == "https" && port == 443) || (scheme == "http" && port == 80)) {
+		parsed.Host = net.JoinHostPort(parsed.Hostname(), strconv.Itoa(port))
+	}
+	return strings.TrimRight(parsed.String(), "/")
 }
 
 // getEnvOrDefault returns the environment variable value or the default.

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -15,6 +16,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/cli/credentials"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/spf13/cobra"
+)
+
+const (
+	deviceAuthClientID = "evs-cli"
+	deviceAuthScope    = "cli:full"
 )
 
 func newLoginCmd() *cobra.Command {
@@ -75,6 +81,9 @@ func loginWithAPIKey(ctx context.Context, cfg *clicfg.Config, apiURL, apiKey str
 	if err := credentials.Save(cfg.ActiveContext, tok); err != nil {
 		return fmt.Errorf("save credentials: %w", err)
 	}
+	if err := saveLoginContext(cfg, apiURL, who.OrgSlug); err != nil {
+		return fmt.Errorf("save login context: %w", err)
+	}
 
 	fmt.Fprintf(os.Stdout, "Logged in as %s (%s)\n", who.Email, who.OrgSlug)
 	return nil
@@ -85,7 +94,10 @@ func loginWithDeviceAuth(ctx context.Context, cfg *clicfg.Config, apiURL string)
 	f := client.New(client.Options{APIURL: apiURL})
 	authClient := f.Auth()
 
-	initResp, err := authClient.CreateDeviceAuthorization(ctx, connect.NewRequest(&authv1.CreateDeviceAuthorizationRequest{}))
+	initResp, err := authClient.CreateDeviceAuthorization(ctx, connect.NewRequest(&authv1.CreateDeviceAuthorizationRequest{
+		ClientId: deviceAuthClientID,
+		Scope:    deviceAuthScope,
+	}))
 	if err != nil {
 		return fmt.Errorf("start device auth: %w", err)
 	}
@@ -94,13 +106,24 @@ func loginWithDeviceAuth(ctx context.Context, cfg *clicfg.Config, apiURL string)
 	verificationURI := msg.GetVerificationUri()
 	userCode := msg.GetUserCode()
 	deviceCode := msg.GetDeviceCode()
+	if verificationURI == "" || userCode == "" || deviceCode == "" {
+		return fmt.Errorf("start device auth: server returned an incomplete authorization response")
+	}
+	verificationURI, err = resolveDeviceVerificationURI(apiURL, verificationURI)
+	if err != nil {
+		return fmt.Errorf("start device auth: invalid verification URL: %w", err)
+	}
+	verificationURL, err := buildDeviceVerificationURL(verificationURI, userCode)
+	if err != nil {
+		return fmt.Errorf("start device auth: invalid verification URL: %w", err)
+	}
 	interval := int(msg.GetInterval())
 	if interval <= 0 {
 		interval = 5
 	}
 
-	fmt.Fprintf(os.Stdout, "\nOpen this URL in your browser:\n\n  %s\n\nEnter code: %s\n\nWaiting for authorization...\n", verificationURI, userCode)
-	openBrowser(verificationURI)
+	fmt.Fprintf(os.Stdout, "\nOpen this URL in your browser:\n\n  %s\n\nAuthorization code: %s\n\nWaiting for authorization...\n", verificationURL, userCode)
+	openBrowser(verificationURL)
 
 	// Poll until approved, expired, or context cancelled.
 	ticker := time.NewTicker(time.Duration(interval) * time.Second)
@@ -113,6 +136,7 @@ func loginWithDeviceAuth(ctx context.Context, cfg *clicfg.Config, apiURL string)
 		case <-ticker.C:
 			pollResp, err := authClient.ExchangeDeviceCode(ctx, connect.NewRequest(&authv1.ExchangeDeviceCodeRequest{
 				DeviceCode: deviceCode,
+				ClientId:   deviceAuthClientID,
 			}))
 			if err != nil {
 				// authorization_pending is expected while user hasn't approved yet.
@@ -123,37 +147,101 @@ func loginWithDeviceAuth(ctx context.Context, cfg *clicfg.Config, apiURL string)
 			}
 
 			result := pollResp.Msg
-			if result.GetStatus() == "authorization_pending" || result.GetStatus() == "slow_down" {
+			if isDeviceAuthPendingStatus(result.GetStatus()) {
 				continue
+			}
+			switch result.GetStatus() {
+			case "denied", "access_denied":
+				return fmt.Errorf("device authorization was denied")
+			case "expired", "expired_token":
+				return fmt.Errorf("device authorization expired; run evs login again")
 			}
 			if result.GetAccessToken() == "" {
 				return fmt.Errorf("login failed: no access token returned (status: %s)", result.GetStatus())
 			}
+			identity, err := client.New(client.Options{
+				APIURL:      apiURL,
+				AccessToken: result.GetAccessToken(),
+			}).Whoami(ctx)
+			if err != nil {
+				return fmt.Errorf("validate device authorization: %w", err)
+			}
 
 			tok := credentials.Token{
 				AccessToken: result.GetAccessToken(),
-				OrgID:       result.GetOrgId(),
-				OrgSlug:     result.GetOrgSlug(),
-				UserID:      result.GetUserId(),
-				Email:       result.GetUserEmail(),
+				OrgID:       identity.OrgID,
+				OrgSlug:     identity.OrgSlug,
+				UserID:      identity.UserID,
+				Email:       identity.Email,
 			}
 			if err := credentials.Save(cfg.ActiveContext, tok); err != nil {
 				return fmt.Errorf("save credentials: %w", err)
 			}
 
-			// Cache org slug into the active context config if not already set.
-			if result.GetOrgSlug() != "" {
-				active := cfg.ActiveCtx()
-				if active.OrgSlug == "" {
-					active.OrgSlug = result.GetOrgSlug()
-					cfg.SetContext(cfg.ActiveContext, active)
-					_ = clicfg.Save(cfg)
-				}
+			if err := saveLoginContext(cfg, apiURL, identity.OrgSlug); err != nil {
+				return fmt.Errorf("save login context: %w", err)
 			}
 
-			fmt.Fprintf(os.Stdout, "Logged in as %s (%s)\n", result.GetUserEmail(), result.GetOrgSlug())
+			fmt.Fprintf(os.Stdout, "Logged in as %s (%s)\n", identity.Email, identity.OrgSlug)
 			return nil
 		}
+	}
+}
+
+func saveLoginContext(cfg *clicfg.Config, apiURL, orgSlug string) error {
+	active := cfg.ActiveCtx()
+	active.APIURL = strings.TrimRight(apiURL, "/")
+	if orgSlug != "" {
+		active.OrgSlug = orgSlug
+	}
+	cfg.SetContext(cfg.ActiveContext, active)
+	return clicfg.Save(cfg)
+}
+
+func resolveDeviceVerificationURI(apiURL, verificationURI string) (string, error) {
+	reference, err := url.Parse(verificationURI)
+	if err != nil {
+		return "", err
+	}
+	if reference.IsAbs() {
+		return reference.String(), nil
+	}
+	base, err := url.Parse(apiURL)
+	if err != nil {
+		return "", err
+	}
+	if base.Scheme != "http" && base.Scheme != "https" {
+		return "", fmt.Errorf("unsupported API URL scheme %q", base.Scheme)
+	}
+	if base.Host == "" {
+		return "", fmt.Errorf("API URL has no host")
+	}
+	return base.ResolveReference(reference).String(), nil
+}
+
+func buildDeviceVerificationURL(verificationURI, userCode string) (string, error) {
+	parsed, err := url.Parse(verificationURI)
+	if err != nil {
+		return "", err
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", fmt.Errorf("unsupported verification URL scheme %q", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return "", fmt.Errorf("verification URL has no host")
+	}
+	query := parsed.Query()
+	query.Set("code", userCode)
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
+}
+
+func isDeviceAuthPendingStatus(status string) bool {
+	switch status {
+	case "authorization_pending", "pending", "slow_down":
+		return true
+	default:
+		return false
 	}
 }
 

@@ -27,7 +27,7 @@ function RegisterPage() {
 
   // If users already exist, redirect to login
   if (authMode?.hasUsers) {
-    return <Navigate to="/login" />
+    return <Navigate to="/login" search={{ returnUrl: undefined }} />
   }
 
   // If cloud mode, registration is not available

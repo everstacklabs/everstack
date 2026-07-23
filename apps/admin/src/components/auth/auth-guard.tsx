@@ -31,7 +31,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
     useGlobalLogoutWatcher()
 
     // Public routes that don't require authentication
-    const publicRoutes = ['/login', '/register', '/invite']
+    const publicRoutes = ['/login', '/register', '/invite', '/device']
 
     const unauthed = !!sessionError || !session?.authenticated
 
