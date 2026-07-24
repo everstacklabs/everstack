@@ -69,7 +69,7 @@ type SandboxConfig struct {
 	// composer's "Working Directory" field. Plumbed all the way down
 	// to InstanceConfig.WorkDir, which the firecracker shell uses as
 	// the initial cwd and which sandbox_file_tools uses for path
-	// validation. Empty → backend falls back to /trooper.
+	// validation. Empty → backend falls back to /workspace.
 	WorkDir string `json:"work_dir,omitempty"`
 
 	// Git import fields
@@ -251,7 +251,7 @@ func ParsePeerConfig(config map[string]interface{}) PeerConfig {
 // different path. Used as the single fallback for every provisioning
 // path so adding a new backend / template can't accidentally invent
 // a divergent default.
-const DefaultWorkDir = "/trooper"
+const DefaultWorkDir = "/workspace"
 
 // resolveWorkDir returns the workdir to use on an InstanceConfig:
 // the configured path if set, the canonical default otherwise. Kept
@@ -305,8 +305,9 @@ const MaxSandboxDiskMB = 1048576
 func DefaultSandboxConfig() SandboxConfig {
 	return SandboxConfig{
 		Enabled:        false,
-		CPULimit:       1.0,
+		CPULimit:       0.5,
 		MemoryMB:       512,
+		DiskMB:         20480, // Nano: the smallest fixed managed size; self-hosted callers may override it.
 		TimeoutSeconds: 300,
 		NetworkMode:    "allow",
 	}
@@ -501,7 +502,7 @@ type SandboxPricingConfig struct {
 	TierMultipliers       map[string]float64 `json:"tier_multipliers"`
 
 	// Storage allowance + overage tiering. The first IncludedDiskGiB of a
-	// sandbox's root disk is free (dedicated, not billed). Disk above the
+	// sandbox's root disk is included in its fixed machine rate. Disk above the
 	// allowance and up to DiskTier2ThresholdGiB is billed at DiskGBPerHourUSD;
 	// disk beyond DiskTier2ThresholdGiB is billed at the rate times
 	// DiskTier2Multiplier (marginal tiering — only the portion in each band
@@ -548,9 +549,9 @@ func DefaultGlobalSandboxConfig() GlobalSandboxConfig {
 			MemoryGBPerHourUSD:    0.0162,
 			DiskGBPerHourUSD:      0.000166644,
 			PlatformFeePerHourUSD: 0.0,
-			// Each sandbox gets 20 GiB of dedicated storage free. Storage
-			// from 20-50 GiB is billed at the base rate; beyond 50 GiB the
-			// marginal rate rises 25%.
+			// Each fixed machine rate includes 20 GiB of dedicated root
+			// storage. Storage from 20-50 GiB is billed at the base rate;
+			// beyond 50 GiB the marginal rate rises 25%.
 			IncludedDiskGiB:       20.0,
 			DiskTier2ThresholdGiB: 50.0,
 			DiskTier2Multiplier:   1.25,

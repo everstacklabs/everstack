@@ -698,6 +698,9 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		MemoryEmbedder: s.memoryEmbedder,
 		MemoryModel:    s.memoryModel,
 		MemoryDim:      s.memoryDim,
+		SandboxManager: s.sandboxManager,
+		BrowserPool:    s.browserPool,
+		StorageServer:  s.storageServer,
 	})
 	if s.memoryStore != nil && s.memoryEmbedder != nil {
 		eng.RegisterExecutor(&executors.MemoryExecutor{

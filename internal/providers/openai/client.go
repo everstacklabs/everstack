@@ -57,6 +57,47 @@ func (p *Provider) SupportsModel(model string) bool {
 	return false
 }
 
+// sanitizeMetadata coerces per-call metadata into OpenAI's contract: string
+// keys → string values (max 16 pairs, keys ≤64 chars, values ≤512). Non-string
+// values are stringified (JSON for objects/arrays) so a caller can never break
+// the request with a nested value — the exact shape OpenAI rejects
+// ("expected a string, but got an object"). Returns nil for empty input.
+func sanitizeMetadata(m map[string]interface{}) map[string]interface{} {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]interface{}, len(m))
+	for k, v := range m {
+		if len(out) >= 16 {
+			break
+		}
+		if v == nil {
+			continue
+		}
+		if len(k) > 64 {
+			k = k[:64]
+		}
+		var s string
+		switch t := v.(type) {
+		case string:
+			s = t
+		case float64, float32, bool, int, int32, int64:
+			s = fmt.Sprintf("%v", t)
+		default:
+			b, _ := json.Marshal(t)
+			s = string(b)
+		}
+		if len(s) > 512 {
+			s = s[:512]
+		}
+		out[k] = s
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // OpenAI Chat API payloads
 type oaChatMessage struct {
 	Role       string          `json:"role"`
@@ -441,7 +482,7 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 		Stop:                req.Sampling.Stop,
 		Stream:              req.Stream,
 		Store:               store,
-		Metadata:            req.Metadata,
+		Metadata:            sanitizeMetadata(req.Metadata),
 	}
 
 	// Convert tools
@@ -530,7 +571,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 		Instructions: instructions,
 		Temperature:  req.Sampling.Temperature,
 		TopP:         req.Sampling.TopP,
-		Metadata:     req.Metadata,
+		Metadata:     sanitizeMetadata(req.Metadata),
 	}
 	// Determine max output tokens
 	if req.Sampling.MaxCompletionTokens > 0 {
@@ -841,7 +882,7 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 		Temperature:  req.Sampling.Temperature,
 		TopP:         req.Sampling.TopP,
 		Stream:       true,
-		Metadata:     req.Metadata,
+		Metadata:     sanitizeMetadata(req.Metadata),
 	}
 	if req.Sampling.MaxCompletionTokens > 0 {
 		payload.MaxOutputTokens = req.Sampling.MaxCompletionTokens

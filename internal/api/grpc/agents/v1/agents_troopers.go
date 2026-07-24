@@ -70,9 +70,9 @@ func (s *Server) CreateTrooper(ctx context.Context, req *connect.Request[agentsp
 	var memoryMB int64 = 512
 	var diskMB int64 = 2048
 	networkMode := "allow"
-	sqlitePath := "/trooper/data/trooper.db"
-	lancedbPath := "/trooper/data/lancedb"
-	redbPath := "/trooper/data/trooper.redb"
+	sqlitePath := "/workspace/data/trooper.db"
+	lancedbPath := "/workspace/data/lancedb"
+	redbPath := "/workspace/data/trooper.redb"
 	var maxConcurrentWorkers int32 = 3
 	var maxToolCallsPerTurn int32 = 10
 

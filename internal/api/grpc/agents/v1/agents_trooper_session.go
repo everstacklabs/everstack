@@ -18,21 +18,21 @@ import (
 
 	"connectrpc.com/connect"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
+	agentpolicy "github.com/everstacklabs/everstack/internal/agents/policy"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
-	agentpolicy "github.com/everstacklabs/everstack/internal/agents/policy"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
-	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	wsquery "github.com/everstacklabs/everstack/internal/query/handlers/troopers"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/telemetry"
+	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -50,8 +50,8 @@ func (s *Server) handleCreateTrooperSessionStream(w http.ResponseWriter, r *http
 	}
 
 	var body struct {
-		TenantID       string `json:"tenant_id"`
-		UserInput      string `json:"user_input"`
+		TenantID        string `json:"tenant_id"`
+		UserInput       string `json:"user_input"`
 		EnableStreaming bool   `json:"enable_streaming"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -658,7 +658,7 @@ func (s *Server) buildTrooperLoopInput(
 	loopInput := &agentrt.LoopInput{
 		TenantID:           tenantID,
 		AgentID:            "",
-		TrooperID:        ws.ID,
+		TrooperID:          ws.ID,
 		SessionID:          sessionID,
 		Model:              ws.Model,
 		SystemPrompt:       systemPrompt,
@@ -714,11 +714,13 @@ func (s *Server) buildTrooperLoopInput(
 	loopInput.GitRepoConfigured = strings.TrimSpace(sandboxConfig.GitRepoURL) != ""
 	loopInput.SystemPrompt = augmentSandboxSystemPrompt(loopInput.SystemPrompt, sandboxConfig)
 
-	// Web search
-	braveAPIKey := os.Getenv("EVS_BRAVE_SEARCH_API_KEY")
-	enableWebSearch := braveAPIKey != ""
+	// web_fetch is default-on for every agent (needs no SearXNG); web_search is
+	// default-on only when a self-hosted SearXNG instance is configured.
+	searxngURL := os.Getenv("EVS_SEARXNG_URL")
+	enableWebSearch := searxngURL != ""
+	loopInput.Tools = appendUnique(loopInput.Tools, "web_fetch")
 	if enableWebSearch {
-		loopInput.Tools = appendUnique(loopInput.Tools, "web_search", "web_fetch")
+		loopInput.Tools = appendUnique(loopInput.Tools, "web_search")
 	}
 
 	hasMemory := s.memoryStore != nil && s.memoryEmbedder != nil
@@ -764,17 +766,17 @@ func (s *Server) buildTrooperLoopInput(
 		}
 		clampedConfig.BrowserSidecar = browserCfg.ToSidecarConfig()
 		sandboxCtx = &agenttools.SandboxSessionContext{
-			Manager:                 s.sandboxMgr,
-			SessionID:               "trp-" + ws.ID, // reuse provisioned sandbox
-			TenantID:                tenantID,
-			Config:                  clampedConfig,
-			SessionStartedAt:        time.Now(),
-			ExecutionMode:           "sandbox",
-			PersistenceMode:         "persistent",
-			PortExposureBaseDomain:  s.portExposureBaseDomain,
-			PortExposureTLSEnabled:  s.portExposureTLSEnabled,
-			PortExposureListenPort:  s.portExposureListenPort,
-			AgentID:                 ws.ID,
+			Manager:                s.sandboxMgr,
+			SessionID:              "trp-" + ws.ID, // reuse provisioned sandbox
+			TenantID:               tenantID,
+			Config:                 clampedConfig,
+			SessionStartedAt:       time.Now(),
+			ExecutionMode:          "sandbox",
+			PersistenceMode:        "persistent",
+			PortExposureBaseDomain: s.portExposureBaseDomain,
+			PortExposureTLSEnabled: s.portExposureTLSEnabled,
+			PortExposureListenPort: s.portExposureListenPort,
+			AgentID:                ws.ID,
 		}
 		handlers := agenttools.NewSandboxHandlers(sandboxCtx)
 		for _, h := range handlers {
@@ -795,6 +797,7 @@ func (s *Server) buildTrooperLoopInput(
 			browserCtx := &agenttools.BrowserSessionContext{
 				SandboxCtx: sandboxCtx,
 				Config:     browserCfg,
+				Pool:       s.browserPool,
 			}
 			for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
 				interceptor.RegisterHandler(h)
@@ -803,13 +806,12 @@ func (s *Server) buildTrooperLoopInput(
 		}
 	}
 
-	// Web search/fetch handlers
+	// Web search/fetch handlers. web_fetch is default-on; its nil HTTPClient
+	// uses the SSRF-guarded client. web_search needs a configured SearXNG.
+	interceptor.RegisterHandler(&agenttools.WebFetchHandler{})
 	if enableWebSearch {
 		interceptor.RegisterHandler(&agenttools.WebSearchHandler{
-			APIKey:     braveAPIKey,
-			HTTPClient: http.DefaultClient,
-		})
-		interceptor.RegisterHandler(&agenttools.WebFetchHandler{
+			SearXNGURL: searxngURL,
 			HTTPClient: http.DefaultClient,
 		})
 	}

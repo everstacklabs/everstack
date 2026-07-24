@@ -252,9 +252,9 @@ function Traces() {
     to: stableTo,
     isLiveMode,
     enableInfiniteScroll: true,
-    pageSize: 500,
+    pageSize: 100,
     queryKeyExtra: filterParams,
-    streamFn: async function* (signal, offset = 0, limit = 500) {
+    streamFn: async function* (signal, offset = 0, limit = 100) {
       // Always respect the specified time range
       // Don't pass correlationId to backend - we'll filter client-side to show all traces in range
       // For direct trace links, the TracesTable component uses getTrace() fallback
@@ -284,15 +284,15 @@ function Traces() {
         environment: search.environment || '',
         tags: search.tags
           ? search.tags
-              .split(',')
-              .map((t) => t.trim())
-              .filter(Boolean)
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
           : [],
         metadata: search.metadata
           ? search.metadata
-              .split(',')
-              .map((m) => m.trim())
-              .filter(Boolean)
+            .split(',')
+            .map((m) => m.trim())
+            .filter(Boolean)
           : [],
         minCost: search.minCost ? parseFloat(search.minCost) : undefined,
         maxCost: search.maxCost ? parseFloat(search.maxCost) : undefined,
@@ -464,8 +464,8 @@ function Traces() {
 
   return (
     <TooltipProvider>
-      <div className="flex flex-col h-full w-full">
-        <div className="flex items-center justify-between">
+      <div data-density="compact" className="flex flex-col h-full w-full ">
+        <div className="flex items-center justify-between bg-brand-main-950 border-b border-brand-main-600">
           <TracesControls
             isLoading={showLoading}
             onRefresh={() => {

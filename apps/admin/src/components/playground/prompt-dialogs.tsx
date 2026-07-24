@@ -9,9 +9,12 @@ import {
 import { getPromptVersion, versionConfig, type PromptMessageInput } from '@/server/prompts'
 import {
     usePlaygroundStore,
+    type ComposerMessage,
     type PlaygroundRole,
     type PlaygroundVariant,
 } from '@/stores/playground-store'
+
+const EMPTY_SAVE_MESSAGES: ComposerMessage[] = []
 
 const {
     Badge,
@@ -139,7 +142,13 @@ type SavePromptDialogProps = DialogProps & {
 /** Save the composer as a new prompt, or as a new version of an existing one. */
 export function SavePromptDialog({ open, onOpenChange, configVariant }: SavePromptDialogProps) {
     const { data: prompts } = usePrompts()
-    const messages = usePlaygroundStore((s) => s.messages)
+    // Save the target task's prompt (its own messages); fall back to the base task.
+    const messages = usePlaygroundStore(
+        (s) =>
+            (configVariant
+                ? s.variants.find((v) => v.id === configVariant.id)?.messages
+                : s.variants[0]?.messages) ?? EMPTY_SAVE_MESSAGES,
+    )
     const createPromptMutation = useCreatePrompt()
     const createVersionMutation = useCreatePromptVersion()
 

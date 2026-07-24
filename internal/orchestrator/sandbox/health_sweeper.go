@@ -46,6 +46,15 @@ type HealthSweeper struct {
 	suspects map[string]time.Time
 }
 
+// missingComputeCloser is optionally implemented by the production executor.
+// A confirmed-missing VM has stopped consuming compute even though its DB row
+// still says running, so the open billing window must be closed before the row
+// moves to error. Keeping this optional avoids coupling pure lifecycle tests to
+// billing internals.
+type missingComputeCloser interface {
+	CloseMissingCompute(ctx context.Context, id, reason string, endedAt time.Time) error
+}
+
 // NewHealthSweeper returns a sweeper with production defaults.
 //
 // Cadence: a confirmed-dead row needs two consecutive authoritative
@@ -147,6 +156,11 @@ func (h *HealthSweeper) tick(ctx context.Context) {
 		}
 
 		delete(h.suspects, row.ID)
+		if closer, ok := h.executor.(missingComputeCloser); ok {
+			if err := closer.CloseMissingCompute(ctx, row.ID, "vm_not_found", now); err != nil {
+				continue
+			}
+		}
 		if err := h.repo.MarkError(ctx, row.ID, "vm_not_found"); err != nil {
 			logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
 				Warn("sandbox_health_sweeper: MarkError failed")

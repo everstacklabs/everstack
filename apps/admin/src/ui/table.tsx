@@ -495,9 +495,8 @@ export function ResponsiveTable<T = any>({
     estimatedRowHeight = 40,
     onScrollNearEnd,
     isLoadingMore = false,
-    // loadingState,
+    loadingState,
 }: ResponsiveTableProps<T>) {
-    // Reference isLoading to satisfy linters even when consumers handle emptyMessage UX during loading
     const [internalSortColumn, setInternalSortColumn] = useState<string>();
     const [internalSortDirection, setInternalSortDirection] = useState<SortDirection>(null);
     const effectiveSortColumn = sortColumn ?? internalSortColumn;
@@ -863,6 +862,7 @@ export function ResponsiveTable<T = any>({
         gridTemplateColumns: gridTemplate,
         width: shouldStretchToFill ? '100%' : `${calculatedTableWidth}px`,
     };
+    const stateMessage = data.length === 0 ? (isLoading ? loadingState : emptyMessage) : null;
 
 }
 

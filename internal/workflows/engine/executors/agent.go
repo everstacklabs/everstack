@@ -8,6 +8,7 @@ import (
 	"time"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -16,6 +17,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
@@ -45,6 +48,13 @@ type AgentExecutor struct {
 	MemoryEmbedder memory.EmbedderInterface
 	MemoryModel    string
 	MemoryDim      int
+
+	// Agent synthetic-tool dependencies. BrowserPool is the preferred hosted
+	// runtime; SandboxManager remains available for sandbox tools and the local
+	// browser-sidecar fallback.
+	SandboxManager *sandbox.SandboxManager
+	BrowserPool    *browserpool.Pool
+	StorageServer  *storagesvc.Server
 }
 
 func (e *AgentExecutor) NodeType() string { return "agent" }
@@ -303,12 +313,29 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 
 	if ec.OnEvent != nil {
 		adapter := &AgentEventSinkAdapter{
-			nodeID:    node.ID,
-			nodeType:  node.Type,
-			nodeLabel: node.Label,
-			onEvent:   ec.OnEvent,
+			ctx:         ctx,
+			tenantID:    tenantID,
+			executionID: ec.ExecutionID,
+			nodeID:      node.ID,
+			nodeType:    node.Type,
+			nodeLabel:   node.Label,
+			onEvent:     ec.OnEvent,
+			artifacts:   e.StorageServer,
 		}
 		emitter.AddSink(adapter)
+	}
+
+	// Workflow agent nodes use the same synthetic browser/sandbox tools as
+	// normal agent sessions. Previously the allowlist was passed to LoopInput
+	// without an interceptor, so browser_* calls could be proposed by the model
+	// but never executed.
+	browserCtx := e.attachSyntheticTools(ctx, agentDef, loopInput, sessionID, tenantID, emitter, startTime)
+	if browserCtx != nil {
+		defer func() {
+			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			browserCtx.Close(closeCtx)
+		}()
 	}
 
 	// ---------------------------------------------------------------
@@ -520,6 +547,7 @@ type agentConfig struct {
 	MaxTokens           int
 	MaxTurns            int32
 	MaxToolCallsPerTurn int32
+	RuntimeConfig       map[string]interface{}
 }
 
 // resolveAgentConfig loads the agent configuration from either a persisted
@@ -560,8 +588,9 @@ func (e *AgentExecutor) parseInlineAgent(raw interface{}) (*agentConfig, error) 
 	}
 
 	cfg := &agentConfig{
-		ID:   fmt.Sprintf("inline_%s", uuid.New().String()[:8]),
-		Name: "inline-agent",
+		ID:            fmt.Sprintf("inline_%s", uuid.New().String()[:8]),
+		Name:          "inline-agent",
+		RuntimeConfig: inlineMap,
 	}
 
 	if name, ok := inlineMap["name"].(string); ok && name != "" {
@@ -651,6 +680,7 @@ func (e *AgentExecutor) loadAgentFromDB(ctx context.Context, agentID string) (*a
 	if len(agentDef.Config) > 0 {
 		var configMap map[string]interface{}
 		if err := json.Unmarshal(agentDef.Config, &configMap); err == nil {
+			cfg.RuntimeConfig = configMap
 			if temp, ok := configMap["temperature"].(float64); ok {
 				cfg.Temperature = temp
 			}

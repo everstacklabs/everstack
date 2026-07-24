@@ -73,8 +73,31 @@ class Evaluations:
     schedules: _Schedules
 
     def __init__(self, transport: Transport) -> None:
+        self._t = transport
         self.runs = _Runs(transport)
         self.schedules = _Schedules(transport)
+
+    def score(
+        self,
+        *,
+        input: Any = None,
+        output: Any = None,
+        expected_output: Any = None,
+        metadata: Any = None,
+        scorer_config_ids: Any = None,
+    ) -> Dict[str, Any]:
+        """Synchronously score an output against one or more score configs
+        (POST /v1/score-output). Powers the pytest-native ``everstack.evals``
+        harness."""
+        body = {
+            "input": input,
+            "output": output,
+            "expectedOutput": expected_output,
+            "metadata": metadata,
+            "scorerConfigIds": scorer_config_ids or [],
+        }
+        body = {k: v for k, v in body.items() if v is not None}
+        return self._t.request("POST", "/v1/score-output", json_body=body)
 
 
 class AsyncEvaluations:

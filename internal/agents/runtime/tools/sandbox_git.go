@@ -26,7 +26,7 @@ func (h *sandboxGitCloneHandler) Definition() gw.ToolDefinition {
 		Type: "function",
 		Function: gw.ToolFunctionDef{
 			Name:        "sandbox_git_clone",
-			Description: "Clone a GitHub repository into the sandbox. If the sandbox is not yet created, configures the repo to be mounted at /repo on creation. If the sandbox already exists, clones the repo into /trooper via git.",
+			Description: "Clone a GitHub repository into the sandbox. If the sandbox is not yet created, configures the repo to be mounted at /repo on creation. If the sandbox already exists, clones the repo into /workspace via git.",
 			Parameters: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -40,7 +40,7 @@ func (h *sandboxGitCloneHandler) Definition() gw.ToolDefinition {
 					},
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Directory to clone into (default: /trooper/<repo-name>). Only used when sandbox already exists.",
+						"description": "Directory to clone into (default: /workspace/<repo-name>). Only used when sandbox already exists.",
 					},
 				},
 				"required": []string{"repo"},
@@ -112,7 +112,7 @@ func (h *sandboxGitCloneHandler) cloneIntoExistingSandbox(ctx context.Context, s
 	// Determine target directory
 	if clonePath == "" {
 		parts := strings.SplitN(repo, "/", 2)
-		clonePath = fmt.Sprintf("/trooper/%s", parts[1])
+		clonePath = fmt.Sprintf("/workspace/%s", parts[1])
 	}
 
 	// Build git clone command
@@ -126,7 +126,7 @@ func (h *sandboxGitCloneHandler) cloneIntoExistingSandbox(ctx context.Context, s
 
 	result, err := h.ctx.Manager.Exec(execCtx, h.ctx.SessionID, sandbox.ExecRequest{
 		Command: []string{"sh", "-c", cmd},
-		WorkDir: "/trooper",
+		WorkDir: "/workspace",
 		Timeout: 3 * time.Minute,
 	})
 	if err != nil {

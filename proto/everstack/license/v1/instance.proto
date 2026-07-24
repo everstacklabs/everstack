@@ -52,6 +52,9 @@ message LicenseState {
   int32 refresh_interval_secs = 7;
   int32 grace_period_secs = 8;
   LicenseStatus status = 9;
+  // True only when this tenant has an active billing arrangement for
+  // sandbox compute. Free is a $0 platform plan, not free compute.
+  bool sandbox_billing_enabled = 10;
 }
 
 // Activation request from gateway with single-use token from portal
@@ -175,6 +178,23 @@ message UsageReport {
   // across the instance's sandboxes from the usage ledger.
   int64 cumulative_network_rx_bytes = 31;
   int64 cumulative_network_tx_bytes = 32;
+
+  // Lifetime-monotonic sandbox compute meters. The billing service keeps a
+  // per-instance watermark and charges only the positive delta, so retries
+  // and out-of-order reports cannot double bill. The first observation is a
+  // non-billable rollout baseline.
+  int64 cumulative_sandbox_compute_seconds = 33;
+  int64 cumulative_sandbox_compute_cost_micros = 34;
+
+  // Sandboxes that currently reserve compute capacity for this instance.
+  // Pending creates and in-flight stops count; sleeping/archived rows do not.
+  int64 concurrent_sandboxes_count = 35;
+
+  // Lifetime-monotonic hosted-browser lease meters. Idle pool pods are not
+  // included. Central billing applies only positive deltas against the same
+  // durable per-instance watermark contract used for sandbox compute.
+  int64 cumulative_browser_runtime_seconds = 36;
+  int64 cumulative_browser_runtime_cost_micros = 37;
 }
 
 // ReportUsageRequest sends usage metrics from gateway to license service

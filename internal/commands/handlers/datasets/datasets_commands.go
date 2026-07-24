@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/google/uuid"
 )
 
 // --- Dataset Commands ---
@@ -36,7 +36,7 @@ func NewCreateDatasetCommand(tenantID, name, description, userID, traceID string
 }
 
 func (c CreateDatasetCommand) AggregateID() string { return c.ID }
-func (c CreateDatasetCommand) CommandType() string  { return "CreateDataset" }
+func (c CreateDatasetCommand) CommandType() string { return "CreateDataset" }
 func (c CreateDatasetCommand) Validate() error {
 	if c.Name == "" {
 		return fmt.Errorf("name cannot be empty")
@@ -68,7 +68,7 @@ func NewUpdateDatasetCommand(datasetID, tenantID, userID, traceID string) *Updat
 }
 
 func (c UpdateDatasetCommand) AggregateID() string { return c.DatasetID }
-func (c UpdateDatasetCommand) CommandType() string  { return "UpdateDataset" }
+func (c UpdateDatasetCommand) CommandType() string { return "UpdateDataset" }
 func (c UpdateDatasetCommand) Validate() error {
 	if c.DatasetID == "" {
 		return fmt.Errorf("dataset_id cannot be empty")
@@ -97,7 +97,7 @@ func NewDeleteDatasetCommand(datasetID, tenantID, userID, traceID string) *Delet
 }
 
 func (c DeleteDatasetCommand) AggregateID() string { return c.DatasetID }
-func (c DeleteDatasetCommand) CommandType() string  { return "DeleteDataset" }
+func (c DeleteDatasetCommand) CommandType() string { return "DeleteDataset" }
 func (c DeleteDatasetCommand) Validate() error {
 	if c.DatasetID == "" {
 		return fmt.Errorf("dataset_id cannot be empty")
@@ -142,7 +142,7 @@ func NewCreateDatasetItemCommand(
 }
 
 func (c CreateDatasetItemCommand) AggregateID() string { return c.ID }
-func (c CreateDatasetItemCommand) CommandType() string  { return "CreateDatasetItem" }
+func (c CreateDatasetItemCommand) CommandType() string { return "CreateDatasetItem" }
 func (c CreateDatasetItemCommand) Validate() error {
 	if c.DatasetID == "" {
 		return fmt.Errorf("dataset_id cannot be empty")
@@ -156,9 +156,9 @@ func (c CreateDatasetItemCommand) Validate() error {
 // CreateDatasetItemBatchCommand creates multiple dataset items at once.
 type CreateDatasetItemBatchCommand struct {
 	commands.BaseCommand
-	TenantID  string                      `json:"tenant_id"`
-	DatasetID string                      `json:"dataset_id"`
-	Items     []CreateDatasetItemCommand  `json:"items"`
+	TenantID  string                     `json:"tenant_id"`
+	DatasetID string                     `json:"dataset_id"`
+	Items     []CreateDatasetItemCommand `json:"items"`
 }
 
 func NewCreateDatasetItemBatchCommand(tenantID, datasetID, userID, traceID string, items []CreateDatasetItemCommand) *CreateDatasetItemBatchCommand {
@@ -176,7 +176,7 @@ func NewCreateDatasetItemBatchCommand(tenantID, datasetID, userID, traceID strin
 }
 
 func (c CreateDatasetItemBatchCommand) AggregateID() string { return c.ID }
-func (c CreateDatasetItemBatchCommand) CommandType() string  { return "CreateDatasetItemBatch" }
+func (c CreateDatasetItemBatchCommand) CommandType() string { return "CreateDatasetItemBatch" }
 func (c CreateDatasetItemBatchCommand) Validate() error {
 	if c.DatasetID == "" {
 		return fmt.Errorf("dataset_id cannot be empty")
@@ -212,7 +212,7 @@ func NewUpdateDatasetItemCommand(itemID, tenantID, userID, traceID string) *Upda
 }
 
 func (c UpdateDatasetItemCommand) AggregateID() string { return c.ItemID }
-func (c UpdateDatasetItemCommand) CommandType() string  { return "UpdateDatasetItem" }
+func (c UpdateDatasetItemCommand) CommandType() string { return "UpdateDatasetItem" }
 func (c UpdateDatasetItemCommand) Validate() error {
 	if c.ItemID == "" {
 		return fmt.Errorf("item_id cannot be empty")
@@ -241,7 +241,7 @@ func NewDeleteDatasetItemCommand(itemID, tenantID, userID, traceID string) *Dele
 }
 
 func (c DeleteDatasetItemCommand) AggregateID() string { return c.ItemID }
-func (c DeleteDatasetItemCommand) CommandType() string  { return "DeleteDatasetItem" }
+func (c DeleteDatasetItemCommand) CommandType() string { return "DeleteDatasetItem" }
 func (c DeleteDatasetItemCommand) Validate() error {
 	if c.ItemID == "" {
 		return fmt.Errorf("item_id cannot be empty")
@@ -251,21 +251,48 @@ func (c DeleteDatasetItemCommand) Validate() error {
 
 // --- ScoreConfig Commands ---
 
+type ScoreConfigMessagePayload struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type ScoreConfigModelParamsPayload struct {
+	Temperature *float64 `json:"temperature,omitempty"`
+	TopP        *float64 `json:"top_p,omitempty"`
+	MaxTokens   *int32   `json:"max_tokens,omitempty"`
+	Stop        []string `json:"stop,omitempty"`
+	ToolChoice  *string  `json:"tool_choice,omitempty"`
+}
+
+type ScoreConfigChoiceScorePayload struct {
+	Choice string  `json:"choice"`
+	Score  float64 `json:"score"`
+}
+
 // CreateScoreConfigCommand creates a new score config.
 type CreateScoreConfigCommand struct {
 	commands.BaseCommand
-	TenantID    string                 `json:"tenant_id"`
-	Name        string                 `json:"name"`
-	DataType    string                 `json:"data_type"`
-	Description string                 `json:"description"`
-	MinValue    *float64               `json:"min_value,omitempty"`
-	MaxValue    *float64               `json:"max_value,omitempty"`
-	Categories  map[string]interface{} `json:"categories,omitempty"`
-	EvalPrompt     string                 `json:"eval_prompt"`
-	EvalModel      string                 `json:"eval_model"`
-	ScorerCode     string                 `json:"scorer_code"`
-	ScorerLanguage string                 `json:"scorer_language"`
-	UseSandbox     bool                   `json:"use_sandbox"`
+	TenantID       string                          `json:"tenant_id"`
+	Name           string                          `json:"name"`
+	DataType       string                          `json:"data_type"`
+	Description    string                          `json:"description"`
+	MinValue       *float64                        `json:"min_value,omitempty"`
+	MaxValue       *float64                        `json:"max_value,omitempty"`
+	Categories     map[string]interface{}          `json:"categories,omitempty"`
+	EvalPrompt     string                          `json:"eval_prompt"`
+	EvalModel      string                          `json:"eval_model"`
+	ScorerCode     string                          `json:"scorer_code"`
+	ScorerLanguage string                          `json:"scorer_language"`
+	UseSandbox     bool                            `json:"use_sandbox"`
+	Slug           string                          `json:"slug"`
+	ScorerType     string                          `json:"scorer_type"`
+	OutputType     string                          `json:"output_type"`
+	Messages       []ScoreConfigMessagePayload     `json:"messages,omitempty"`
+	ModelParams    *ScoreConfigModelParamsPayload  `json:"model_params,omitempty"`
+	ChoiceScores   []ScoreConfigChoiceScorePayload `json:"choice_scores,omitempty"`
+	UseCot         bool                            `json:"use_cot"`
+	PassThreshold  *float64                        `json:"pass_threshold,omitempty"`
+	DagDefinition  []byte                          `json:"dag_definition,omitempty"`
 }
 
 func NewCreateScoreConfigCommand(
@@ -275,6 +302,13 @@ func NewCreateScoreConfigCommand(
 	evalPrompt, evalModel string,
 	scorerCode, scorerLanguage string,
 	useSandbox bool,
+	slug, scorerType, outputType string,
+	messages []ScoreConfigMessagePayload,
+	modelParams *ScoreConfigModelParamsPayload,
+	choiceScores []ScoreConfigChoiceScorePayload,
+	useCot bool,
+	passThreshold *float64,
+	dagDefinition []byte,
 ) *CreateScoreConfigCommand {
 	return &CreateScoreConfigCommand{
 		BaseCommand: commands.BaseCommand{
@@ -285,7 +319,7 @@ func NewCreateScoreConfigCommand(
 		},
 		TenantID:       tenantID,
 		Name:           name,
-		DataType:        dataType,
+		DataType:       dataType,
 		Description:    description,
 		MinValue:       minValue,
 		MaxValue:       maxValue,
@@ -295,11 +329,20 @@ func NewCreateScoreConfigCommand(
 		ScorerCode:     scorerCode,
 		ScorerLanguage: scorerLanguage,
 		UseSandbox:     useSandbox,
+		Slug:           slug,
+		ScorerType:     scorerType,
+		OutputType:     outputType,
+		Messages:       messages,
+		ModelParams:    modelParams,
+		ChoiceScores:   choiceScores,
+		UseCot:         useCot,
+		PassThreshold:  passThreshold,
+		DagDefinition:  dagDefinition,
 	}
 }
 
 func (c CreateScoreConfigCommand) AggregateID() string { return c.ID }
-func (c CreateScoreConfigCommand) CommandType() string  { return "CreateScoreConfig" }
+func (c CreateScoreConfigCommand) CommandType() string { return "CreateScoreConfig" }
 func (c CreateScoreConfigCommand) Validate() error {
 	if c.Name == "" {
 		return fmt.Errorf("name cannot be empty")
@@ -317,19 +360,29 @@ func (c CreateScoreConfigCommand) Validate() error {
 // UpdateScoreConfigCommand updates an existing score config.
 type UpdateScoreConfigCommand struct {
 	commands.BaseCommand
-	ScoreConfigID string                 `json:"score_config_id"`
-	TenantID      string                 `json:"tenant_id"`
-	Name          *string                `json:"name,omitempty"`
-	Description   *string                `json:"description,omitempty"`
-	MinValue      *float64               `json:"min_value,omitempty"`
-	MaxValue      *float64               `json:"max_value,omitempty"`
-	Categories    map[string]interface{} `json:"categories,omitempty"`
-	EvalPrompt     *string                `json:"eval_prompt,omitempty"`
-	EvalModel      *string                `json:"eval_model,omitempty"`
-	IsArchived     *bool                  `json:"is_archived,omitempty"`
-	ScorerCode     *string                `json:"scorer_code,omitempty"`
-	ScorerLanguage *string                `json:"scorer_language,omitempty"`
-	UseSandbox     *bool                  `json:"use_sandbox,omitempty"`
+	ScoreConfigID  string                          `json:"score_config_id"`
+	TenantID       string                          `json:"tenant_id"`
+	Name           *string                         `json:"name,omitempty"`
+	Description    *string                         `json:"description,omitempty"`
+	MinValue       *float64                        `json:"min_value,omitempty"`
+	MaxValue       *float64                        `json:"max_value,omitempty"`
+	Categories     map[string]interface{}          `json:"categories,omitempty"`
+	EvalPrompt     *string                         `json:"eval_prompt,omitempty"`
+	EvalModel      *string                         `json:"eval_model,omitempty"`
+	IsArchived     *bool                           `json:"is_archived,omitempty"`
+	ScorerCode     *string                         `json:"scorer_code,omitempty"`
+	ScorerLanguage *string                         `json:"scorer_language,omitempty"`
+	UseSandbox     *bool                           `json:"use_sandbox,omitempty"`
+	DataType       *string                         `json:"data_type,omitempty"`
+	Slug           *string                         `json:"slug,omitempty"`
+	ScorerType     *string                         `json:"scorer_type,omitempty"`
+	OutputType     *string                         `json:"output_type,omitempty"`
+	Messages       []ScoreConfigMessagePayload     `json:"messages,omitempty"`
+	ModelParams    *ScoreConfigModelParamsPayload  `json:"model_params,omitempty"`
+	ChoiceScores   []ScoreConfigChoiceScorePayload `json:"choice_scores,omitempty"`
+	UseCot         *bool                           `json:"use_cot,omitempty"`
+	PassThreshold  *float64                        `json:"pass_threshold,omitempty"`
+	DagDefinition  []byte                          `json:"dag_definition,omitempty"`
 }
 
 func NewUpdateScoreConfigCommand(scoreConfigID, tenantID, userID, traceID string) *UpdateScoreConfigCommand {
@@ -346,7 +399,7 @@ func NewUpdateScoreConfigCommand(scoreConfigID, tenantID, userID, traceID string
 }
 
 func (c UpdateScoreConfigCommand) AggregateID() string { return c.ScoreConfigID }
-func (c UpdateScoreConfigCommand) CommandType() string  { return "UpdateScoreConfig" }
+func (c UpdateScoreConfigCommand) CommandType() string { return "UpdateScoreConfig" }
 func (c UpdateScoreConfigCommand) Validate() error {
 	if c.ScoreConfigID == "" {
 		return fmt.Errorf("score_config_id cannot be empty")
@@ -375,7 +428,7 @@ func NewDeleteScoreConfigCommand(scoreConfigID, tenantID, userID, traceID string
 }
 
 func (c DeleteScoreConfigCommand) AggregateID() string { return c.ScoreConfigID }
-func (c DeleteScoreConfigCommand) CommandType() string  { return "DeleteScoreConfig" }
+func (c DeleteScoreConfigCommand) CommandType() string { return "DeleteScoreConfig" }
 func (c DeleteScoreConfigCommand) Validate() error {
 	if c.ScoreConfigID == "" {
 		return fmt.Errorf("score_config_id cannot be empty")
@@ -388,20 +441,22 @@ func (c DeleteScoreConfigCommand) Validate() error {
 // CreateEvalRunCommand creates a new eval run.
 type CreateEvalRunCommand struct {
 	commands.BaseCommand
-	TenantID       string                 `json:"tenant_id"`
-	DatasetID      string                 `json:"dataset_id"`
-	Name           string                 `json:"name"`
-	Description    string                 `json:"description"`
-	EvalTargetType string                 `json:"eval_target_type"`
-	EvalTargetID   string                 `json:"eval_target_id"`
-	EvalConfig     map[string]interface{} `json:"eval_config,omitempty"`
-	ScorerConfigIDs []string              `json:"scorer_config_ids,omitempty"`
+	TenantID         string                 `json:"tenant_id"`
+	DatasetID        string                 `json:"dataset_id"`
+	Name             string                 `json:"name"`
+	Description      string                 `json:"description"`
+	EvalTargetType   string                 `json:"eval_target_type"`
+	EvalTargetID     string                 `json:"eval_target_id"`
+	EvalConfig       map[string]interface{} `json:"eval_config,omitempty"`
+	ScorerConfigIDs  []string               `json:"scorer_config_ids,omitempty"`
+	DatasetVersionID string                 `json:"dataset_version_id,omitempty"`
 }
 
 func NewCreateEvalRunCommand(
 	tenantID, datasetID, name, description, evalTargetType, evalTargetID, userID, traceID string,
 	evalConfig map[string]interface{},
 	scorerConfigIDs []string,
+	datasetVersionID string,
 ) *CreateEvalRunCommand {
 	return &CreateEvalRunCommand{
 		BaseCommand: commands.BaseCommand{
@@ -410,19 +465,20 @@ func NewCreateEvalRunCommand(
 			UserID:    userID,
 			TraceID:   traceID,
 		},
-		TenantID:        tenantID,
-		DatasetID:       datasetID,
-		Name:            name,
-		Description:     description,
-		EvalTargetType:  evalTargetType,
-		EvalTargetID:    evalTargetID,
-		EvalConfig:      evalConfig,
-		ScorerConfigIDs: scorerConfigIDs,
+		TenantID:         tenantID,
+		DatasetID:        datasetID,
+		Name:             name,
+		Description:      description,
+		EvalTargetType:   evalTargetType,
+		EvalTargetID:     evalTargetID,
+		EvalConfig:       evalConfig,
+		ScorerConfigIDs:  scorerConfigIDs,
+		DatasetVersionID: datasetVersionID,
 	}
 }
 
 func (c CreateEvalRunCommand) AggregateID() string { return c.ID }
-func (c CreateEvalRunCommand) CommandType() string  { return "CreateEvalRun" }
+func (c CreateEvalRunCommand) CommandType() string { return "CreateEvalRun" }
 func (c CreateEvalRunCommand) Validate() error {
 	if c.DatasetID == "" {
 		return fmt.Errorf("dataset_id cannot be empty")
@@ -454,7 +510,7 @@ func NewCancelEvalRunCommand(evalRunID, tenantID, userID, traceID string) *Cance
 }
 
 func (c CancelEvalRunCommand) AggregateID() string { return c.EvalRunID }
-func (c CancelEvalRunCommand) CommandType() string  { return "CancelEvalRun" }
+func (c CancelEvalRunCommand) CommandType() string { return "CancelEvalRun" }
 func (c CancelEvalRunCommand) Validate() error {
 	if c.EvalRunID == "" {
 		return fmt.Errorf("eval_run_id cannot be empty")
@@ -483,7 +539,7 @@ func NewDeleteEvalRunCommand(evalRunID, tenantID, userID, traceID string) *Delet
 }
 
 func (c DeleteEvalRunCommand) AggregateID() string { return c.EvalRunID }
-func (c DeleteEvalRunCommand) CommandType() string  { return "DeleteEvalRun" }
+func (c DeleteEvalRunCommand) CommandType() string { return "DeleteEvalRun" }
 func (c DeleteEvalRunCommand) Validate() error {
 	if c.EvalRunID == "" {
 		return fmt.Errorf("eval_run_id cannot be empty")

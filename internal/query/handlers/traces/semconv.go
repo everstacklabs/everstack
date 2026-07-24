@@ -37,6 +37,9 @@ var (
 		"provider",
 		"model.provider", // gateway model-resolution span carries the resolved provider here
 	}
+	// providerKeyAttrs are the span-attribute keys that carry the upstream
+	// provider API key id (read-side coalesce).
+	providerKeyAttrs = []string{"provider.api_key_id"}
 	inputTokensAttrs = []string{
 		"llm.tokens.input",
 		"gen_ai.usage.input_tokens",

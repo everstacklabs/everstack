@@ -14,6 +14,7 @@ import {
   useEnvironmentOptions,
   type MetricsFilterOptions,
 } from '@/hooks/observability/use-metrics'
+import { useProviderKeyNames } from '@/hooks/observability/use-provider-key-names'
 import {
   MetricsBoard,
   BOARD_GRAPHS,
@@ -54,7 +55,18 @@ const metricsSearchSchema = z.object({
     .optional()
     .default('overview'),
   range: z
-    .enum(['15m', '1h', '24h', '3d', '7d', '14d', '30d', '90d', 'custom'])
+    .enum([
+      '15m',
+      '6h',
+      '12h',
+      '24h',
+      '3d',
+      '7d',
+      '14d',
+      '30d',
+      '90d',
+      'custom',
+    ])
     .optional()
     .default('24h'),
   from: z.string().optional(),
@@ -314,7 +326,8 @@ function MetricsDashboardPageContent() {
   const filters = useMemo(() => {
     const msMap: Record<string, number> = {
       '15m': 15 * 60 * 1000,
-      '1h': 60 * 60 * 1000,
+      '6h': 6 * 60 * 60 * 1000,
+      '12h': 12 * 60 * 60 * 1000,
       '24h': 24 * 60 * 60 * 1000,
       '3d': 3 * 24 * 60 * 60 * 1000,
       '7d': 7 * 24 * 60 * 60 * 1000,
@@ -409,6 +422,13 @@ function MetricsDashboardPageContent() {
     'user',
     5,
   )
+  const { data: topProviderKeysByCost } = useMetricsBreakdown(
+    filters,
+    'cost',
+    'provider_api_key_id',
+    5,
+  )
+  const providerKeyNames = useProviderKeyNames()
 
   const { data: modelOptionsResp } = useMetricsDimensionOptions(
     { ...filters, model: undefined },
@@ -610,6 +630,8 @@ function MetricsDashboardPageContent() {
             topTracesByRequests={topTracesByRequests}
             topSessionsByCost={topSessionsByCost}
             topUsersByCost={topUsersByCost}
+            topProviderKeysByCost={topProviderKeysByCost}
+            providerKeyNames={providerKeyNames}
             filters={filters}
             compare={compare}
             visibleGraphs={visibleGraphs}
@@ -970,7 +992,9 @@ function MetricCard({
           {isLoading ? (
             <div className="h-4 w-10 bg-brand-main-800/60 rounded animate-pulse" />
           ) : (
-            <div className="text-sm font-semibold text-white light:text-brand-main-50">{value}</div>
+            <div className="text-sm font-semibold text-white light:text-brand-main-50">
+              {value}
+            </div>
           )}
         </div>
       </CardContent>

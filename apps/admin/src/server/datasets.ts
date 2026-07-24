@@ -57,6 +57,15 @@ import {
 
 export type JsonObject = { [k: string]: JsonValue }
 export type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
+export type ScoreConfigMessageInput = { role: string; content: string }
+export type ScoreConfigModelParamsInput = {
+    temperature?: number
+    topP?: number
+    maxTokens?: number
+    stop?: string[]
+    toolChoice?: string
+}
+export type ScoreConfigChoiceScoreInput = { choice: string; score: number }
 
 const env = (
     (typeof import.meta !== 'undefined'
@@ -238,6 +247,16 @@ export type CreateScoreConfigParams = {
     scorerCode?: string
     scorerLanguage?: string
     useSandbox?: boolean
+    slug?: string
+    scorerType?: string
+    outputType?: string
+    messages?: ScoreConfigMessageInput[]
+    modelParams?: ScoreConfigModelParamsInput
+    choiceScores?: ScoreConfigChoiceScoreInput[]
+    useCot?: boolean
+    passThreshold?: number
+    /** JSON DAG scorer definition (see eval_runner/dag_scorer.go), UTF-8 encoded. */
+    dagDefinition?: Uint8Array
 }
 
 export async function createScoreConfig(params: CreateScoreConfigParams): Promise<CreateScoreConfigResponse> {
@@ -258,6 +277,15 @@ export async function createScoreConfig(params: CreateScoreConfigParams): Promis
         scorerCode: params.scorerCode,
         scorerLanguage: params.scorerLanguage,
         useSandbox: params.useSandbox,
+        slug: params.slug,
+        scorerType: params.scorerType,
+        outputType: params.outputType,
+        messages: params.messages,
+        modelParams: params.modelParams,
+        choiceScores: params.choiceScores,
+        useCot: params.useCot,
+        passThreshold: params.passThreshold,
+        dagDefinition: params.dagDefinition,
     })
     return datasetClient.createScoreConfig(req)
 }
@@ -289,6 +317,17 @@ export type UpdateScoreConfigParams = {
     scorerCode?: string
     scorerLanguage?: string
     useSandbox?: boolean
+    dataType?: string
+    slug?: string
+    scorerType?: string
+    outputType?: string
+    messages?: ScoreConfigMessageInput[]
+    modelParams?: ScoreConfigModelParamsInput
+    choiceScores?: ScoreConfigChoiceScoreInput[]
+    useCot?: boolean
+    passThreshold?: number
+    /** JSON DAG scorer definition (see eval_runner/dag_scorer.go), UTF-8 encoded. */
+    dagDefinition?: Uint8Array
 }
 
 export async function updateScoreConfig(params: UpdateScoreConfigParams): Promise<UpdateScoreConfigResponse> {
@@ -307,6 +346,16 @@ export async function updateScoreConfig(params: UpdateScoreConfigParams): Promis
         scorerCode: params.scorerCode,
         scorerLanguage: params.scorerLanguage,
         useSandbox: params.useSandbox,
+        dataType: params.dataType,
+        slug: params.slug,
+        scorerType: params.scorerType,
+        outputType: params.outputType,
+        messages: params.messages,
+        modelParams: params.modelParams,
+        choiceScores: params.choiceScores,
+        useCot: params.useCot,
+        passThreshold: params.passThreshold,
+        dagDefinition: params.dagDefinition,
     })
     return datasetClient.updateScoreConfig(req)
 }

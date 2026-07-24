@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libasound2 \
     libxshmfence1 \
     libx11-xcb1 \
+    socat \
     wget \
     && rm -rf /var/lib/apt/lists/*
 

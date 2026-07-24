@@ -696,6 +696,20 @@ message SandboxInstance {
   int32 auto_stop_interval = 93;
   int32 auto_archive_interval = 94;
   int32 auto_delete_interval = 95;
+
+  // Start of the current allocated-compute billing window. This is
+  // intentionally separate from created_at because the same sandbox identity
+  // can sleep and revive many times. It remains present briefly while a closed
+  // window is being committed to the immutable usage ledger.
+  google.protobuf.Timestamp billing_started_at = 96;
+  // Server-calculated age and cost of this billing window at response
+  // assembly time. A pinned billing_ended_at freezes both values while the
+  // immutable ledger close is retried.
+  int64 current_compute_seconds = 97;
+  double current_compute_cost_usd = 98;
+  // First backend-confirmed end of this window. When present, compute has
+  // stopped accruing even if the ledger close is still being finalized.
+  google.protobuf.Timestamp billing_ended_at = 99;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -733,12 +747,14 @@ message SandboxStats {
 message SandboxOverview {
   int32 total_instances = 1;
   int32 running_instances = 2;
+  // Customer plan concurrency for this Everstack instance. -1 means a custom
+  // enterprise limit. This is not the runtime host's safety ceiling.
   int32 max_sandboxes = 3;
   string backend = 4;
   double max_cpu = 5;
   int64 max_memory_mb = 6;
   bool healthy = 7;
-  // Aggregate resource usage across all running instances.
+  // Aggregate resource usage across this tenant's running instances.
   double aggregate_cpu_percent = 8;
   int64 aggregate_memory_usage = 9;
   int64 aggregate_memory_limit = 10;
@@ -757,6 +773,10 @@ message SandboxOverview {
   // from the (filtered, paginated) in-memory instance list.
   double lifetime_cost_usd = 19;
   int64 lifetime_compute_seconds = 20;
+  // Currently-open allocated-compute windows only. These are server-side
+  // snapshots and never derive from sandbox created_at in the client.
+  int64 active_compute_seconds = 21;
+  double active_cost_usd = 22;
 }
 
 message CreateSandboxRequest {

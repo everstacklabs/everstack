@@ -7,9 +7,9 @@ import (
 	"connectrpc.com/connect"
 	eval_runner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"github.com/jmoiron/sqlx"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -213,6 +213,33 @@ func (g *DatasetGrpcServer) DeleteDataset(ctx context.Context, req *datasetspb.D
 	return resp.Msg, nil
 }
 
+func (g *DatasetGrpcServer) CreateDatasetVersion(ctx context.Context, req *datasetspb.CreateDatasetVersionRequest) (*datasetspb.CreateDatasetVersionResponse, error) {
+	cReq := &connect.Request[datasetspb.CreateDatasetVersionRequest]{Msg: req}
+	resp, err := g.base.CreateDatasetVersion(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) ListDatasetVersions(ctx context.Context, req *datasetspb.ListDatasetVersionsRequest) (*datasetspb.ListDatasetVersionsResponse, error) {
+	cReq := &connect.Request[datasetspb.ListDatasetVersionsRequest]{Msg: req}
+	resp, err := g.base.ListDatasetVersions(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) GetDatasetVersion(ctx context.Context, req *datasetspb.GetDatasetVersionRequest) (*datasetspb.GetDatasetVersionResponse, error) {
+	cReq := &connect.Request[datasetspb.GetDatasetVersionRequest]{Msg: req}
+	resp, err := g.base.GetDatasetVersion(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 func (g *DatasetGrpcServer) CreateDatasetItem(ctx context.Context, req *datasetspb.CreateDatasetItemRequest) (*datasetspb.CreateDatasetItemResponse, error) {
 	cReq := &connect.Request[datasetspb.CreateDatasetItemRequest]{Msg: req}
 	resp, err := g.base.CreateDatasetItem(ctx, cReq)
@@ -225,6 +252,24 @@ func (g *DatasetGrpcServer) CreateDatasetItem(ctx context.Context, req *datasets
 func (g *DatasetGrpcServer) CreateDatasetItemBatch(ctx context.Context, req *datasetspb.CreateDatasetItemBatchRequest) (*datasetspb.CreateDatasetItemBatchResponse, error) {
 	cReq := &connect.Request[datasetspb.CreateDatasetItemBatchRequest]{Msg: req}
 	resp, err := g.base.CreateDatasetItemBatch(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) GenerateDatasetItems(ctx context.Context, req *datasetspb.GenerateDatasetItemsRequest) (*datasetspb.GenerateDatasetItemsResponse, error) {
+	cReq := &connect.Request[datasetspb.GenerateDatasetItemsRequest]{Msg: req}
+	resp, err := g.base.GenerateDatasetItems(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *DatasetGrpcServer) GenerateRedTeamDataset(ctx context.Context, req *datasetspb.GenerateRedTeamDatasetRequest) (*datasetspb.GenerateRedTeamDatasetResponse, error) {
+	cReq := &connect.Request[datasetspb.GenerateRedTeamDatasetRequest]{Msg: req}
+	resp, err := g.base.GenerateRedTeamDataset(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}
@@ -404,6 +449,15 @@ func (g *EvalGrpcServer) CompareEvalRuns(ctx context.Context, req *datasetspb.Co
 	return resp.Msg, nil
 }
 
+func (g *EvalGrpcServer) ListComparisonRows(ctx context.Context, req *datasetspb.ListComparisonRowsRequest) (*datasetspb.ListComparisonRowsResponse, error) {
+	cReq := &connect.Request[datasetspb.ListComparisonRowsRequest]{Msg: req}
+	resp, err := g.base.ListComparisonRows(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 func (g *EvalGrpcServer) SetBaseline(ctx context.Context, req *datasetspb.SetBaselineRequest) (*datasetspb.SetBaselineResponse, error) {
 	cReq := &connect.Request[datasetspb.SetBaselineRequest]{Msg: req}
 	resp, err := g.base.SetBaseline(ctx, cReq)
@@ -452,6 +506,137 @@ func (g *EvalGrpcServer) UpdateEvalSchedule(ctx context.Context, req *datasetspb
 func (g *EvalGrpcServer) DeleteEvalSchedule(ctx context.Context, req *datasetspb.DeleteEvalScheduleRequest) (*datasetspb.DeleteEvalScheduleResponse, error) {
 	cReq := &connect.Request[datasetspb.DeleteEvalScheduleRequest]{Msg: req}
 	resp, err := g.base.DeleteEvalSchedule(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) ScoreOutput(ctx context.Context, req *datasetspb.ScoreOutputRequest) (*datasetspb.ScoreOutputResponse, error) {
+	cReq := &connect.Request[datasetspb.ScoreOutputRequest]{Msg: req}
+	resp, err := g.base.ScoreOutput(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+// === PlaygroundServer ===
+
+var _ datasetspb.PlaygroundServiceServer = (*PlaygroundGrpcServer)(nil)
+
+var _ interface {
+	RegisterConnectServer(...connect.Interceptor) (string, http.Handler)
+	FileDescriptor() protoreflect.FileDescriptor
+} = (*PlaygroundServer)(nil)
+
+// PlaygroundServer handles Playground document CRUD RPCs (Connect), backed by
+// direct SQL against s.db.
+type PlaygroundServer struct {
+	ctx                 context.Context
+	db                  *sqlx.DB
+	serviceInterceptors []connect.Interceptor
+}
+
+func (s *PlaygroundServer) SetDB(db *sqlx.DB) { s.db = db }
+
+// PlaygroundGrpcServer wraps PlaygroundServer for classic gRPC
+type PlaygroundGrpcServer struct {
+	datasetspb.UnimplementedPlaygroundServiceServer
+	base *PlaygroundServer
+}
+
+// --- Constructors ---
+
+func CreatePlaygroundServer() *PlaygroundServer {
+	return &PlaygroundServer{}
+}
+
+func CreatePlaygroundServerWithContext(ctx context.Context) *PlaygroundServer {
+	return &PlaygroundServer{ctx: ctx}
+}
+
+func CreateClassicPlaygroundServer() datasetspb.PlaygroundServiceServer {
+	return &PlaygroundGrpcServer{base: CreatePlaygroundServer()}
+}
+
+func CreateClassicPlaygroundServerWithContext(ctx context.Context) datasetspb.PlaygroundServiceServer {
+	return &PlaygroundGrpcServer{base: CreatePlaygroundServerWithContext(ctx)}
+}
+
+// WithInterceptors adds service-specific interceptors that run before the
+// global interceptor chain (e.g. feature gate).
+func (s *PlaygroundServer) WithInterceptors(interceptors ...connect.Interceptor) *PlaygroundServer {
+	s.serviceInterceptors = append(s.serviceInterceptors, interceptors...)
+	return s
+}
+
+// --- PlaygroundServer Connect plumbing ---
+
+func (s *PlaygroundServer) RegisterConnectServer(interceptors ...connect.Interceptor) (string, http.Handler) {
+	all := make([]connect.Interceptor, 0, len(s.serviceInterceptors)+len(interceptors))
+	all = append(all, s.serviceInterceptors...)
+	all = append(all, interceptors...)
+	return datasetsconnect.NewPlaygroundServiceHandler(s, connect.WithInterceptors(all...))
+}
+
+func (s *PlaygroundServer) FileDescriptor() protoreflect.FileDescriptor {
+	return datasetspb.File_everstack_datasets_v1_datasets_service_proto
+}
+
+func (s *PlaygroundServer) AppName() string {
+	return datasetsconnect.PlaygroundServiceName
+}
+
+func (s *PlaygroundServer) MethodPrefix() string {
+	return datasetsconnect.PlaygroundServiceName
+}
+
+func (s *PlaygroundServer) RegisterGateway(ctx context.Context, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) error {
+	return datasetspb.RegisterPlaygroundServiceHandlerFromEndpoint(ctx, mux, endpoint, opts)
+}
+
+// --- PlaygroundGrpcServer wrapper methods ---
+
+func (g *PlaygroundGrpcServer) CreatePlayground(ctx context.Context, req *datasetspb.CreatePlaygroundRequest) (*datasetspb.CreatePlaygroundResponse, error) {
+	cReq := &connect.Request[datasetspb.CreatePlaygroundRequest]{Msg: req}
+	resp, err := g.base.CreatePlayground(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *PlaygroundGrpcServer) GetPlayground(ctx context.Context, req *datasetspb.GetPlaygroundRequest) (*datasetspb.GetPlaygroundResponse, error) {
+	cReq := &connect.Request[datasetspb.GetPlaygroundRequest]{Msg: req}
+	resp, err := g.base.GetPlayground(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *PlaygroundGrpcServer) ListPlaygrounds(ctx context.Context, req *datasetspb.ListPlaygroundsRequest) (*datasetspb.ListPlaygroundsResponse, error) {
+	cReq := &connect.Request[datasetspb.ListPlaygroundsRequest]{Msg: req}
+	resp, err := g.base.ListPlaygrounds(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *PlaygroundGrpcServer) UpdatePlayground(ctx context.Context, req *datasetspb.UpdatePlaygroundRequest) (*datasetspb.UpdatePlaygroundResponse, error) {
+	cReq := &connect.Request[datasetspb.UpdatePlaygroundRequest]{Msg: req}
+	resp, err := g.base.UpdatePlayground(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *PlaygroundGrpcServer) DeletePlayground(ctx context.Context, req *datasetspb.DeletePlaygroundRequest) (*datasetspb.DeletePlaygroundResponse, error) {
+	cReq := &connect.Request[datasetspb.DeletePlaygroundRequest]{Msg: req}
+	resp, err := g.base.DeletePlayground(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}

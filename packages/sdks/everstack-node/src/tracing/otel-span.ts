@@ -81,8 +81,13 @@ const hexId = (bytes: number) => randomBytes(bytes).toString("hex");
 const hexToBase64 = (hex: string) => Buffer.from(hex, "hex").toString("base64");
 const nowNanos = () => BigInt(Date.now()) * 1_000_000n;
 
-const serialize = (value: unknown): string =>
-  typeof value === "string" ? value : JSON.stringify(value);
+const serialize = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  const serialized = JSON.stringify(value, (_key, nested) =>
+    typeof nested === "bigint" ? nested.toString() : nested,
+  );
+  return serialized ?? String(value);
+};
 
 /** Minimal OTLP JSON shapes (protojson field names, camelCase). */
 export interface OtlpSpan {
@@ -275,7 +280,9 @@ export class OtelSpan {
       resourceSpans: [
         {
           resource: {
-            attributes: [{ key: "service.name", value: strVal(this.serviceName) }],
+            attributes: [
+              { key: "service.name", value: strVal(this.serviceName) },
+            ],
           },
           scopeSpans: [
             {

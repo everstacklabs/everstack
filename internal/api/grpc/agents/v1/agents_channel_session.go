@@ -325,16 +325,20 @@ func (s *Server) buildChannelSessionLoop(
 	loopInput.TemplateConfigured = templateConfigured
 
 	hasMemory := s.memoryStore != nil && s.memoryEmbedder != nil
-	braveAPIKey := os.Getenv("EVS_BRAVE_SEARCH_API_KEY")
-	enableWebSearch := requestWebSearch && braveAPIKey != ""
+	searxngURL := os.Getenv("EVS_SEARXNG_URL")
+	// Web tools default-on: enabled whenever a self-hosted SearXNG instance is
+	// configured (EVS_SEARXNG_URL), independent of the per-request toggle
+	// (requestWebSearch is retained in the signature but no longer gates).
+	enableWebSearch := searxngURL != ""
 	if sandboxConfig.Enabled {
 		loopInput.SystemPrompt = augmentSandboxSystemPrompt(loopInput.SystemPrompt, sandboxConfig)
 	}
 
-	// When web search is available, inject tool names into the allowlist
+	// web_fetch is default-on for every agent (needs no SearXNG); web_search is
+	// added only when a SearXNG instance is configured.
+	loopInput.Tools = appendUnique(loopInput.Tools, "web_fetch")
 	if enableWebSearch {
-		webTools := []string{"web_search", "web_fetch"}
-		loopInput.Tools = appendUnique(loopInput.Tools, webTools...)
+		loopInput.Tools = appendUnique(loopInput.Tools, "web_search")
 	}
 
 	// Check if ask_user is in tools list
@@ -346,9 +350,9 @@ func (s *Server) buildChannelSessionLoop(
 		}
 	}
 
-	// Build interceptor
+	// Build interceptor — always, since web_fetch is default-on for every agent.
 	var interceptor *agenttools.ToolInterceptor
-	if spawnConfig.Enabled || (sandboxConfig.Enabled && s.sandboxMgr != nil) || hasMemory || hasAskUser || enableWebSearch {
+	{
 		interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
 
 		if spawnConfig.Enabled {
@@ -418,6 +422,7 @@ func (s *Server) buildChannelSessionLoop(
 				browserCtx := &agenttools.BrowserSessionContext{
 					SandboxCtx: sandboxCtx,
 					Config:     browserCfg,
+					Pool:       s.browserPool,
 				}
 				for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
 					interceptor.RegisterHandler(h)
@@ -426,13 +431,13 @@ func (s *Server) buildChannelSessionLoop(
 			}
 		}
 
-		// Register web search/fetch handlers (standalone — not sandbox-gated)
+		// Register web search/fetch handlers (standalone — not sandbox-gated).
+		// web_fetch is default-on; its nil HTTPClient uses the SSRF-guarded
+		// client. web_search needs a configured SearXNG.
+		interceptor.RegisterHandler(&agenttools.WebFetchHandler{})
 		if enableWebSearch {
 			interceptor.RegisterHandler(&agenttools.WebSearchHandler{
-				APIKey:     braveAPIKey,
-				HTTPClient: http.DefaultClient,
-			})
-			interceptor.RegisterHandler(&agenttools.WebFetchHandler{
+				SearXNGURL: searxngURL,
 				HTTPClient: http.DefaultClient,
 			})
 		}

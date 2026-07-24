@@ -9,6 +9,12 @@
  * (0/1) scores are handled the same way (a boolean mean is a proportion).
  *
  * Deterministic: a seeded PRNG so the same comparison always renders the same CI.
+ *
+ * NON-AUTHORITATIVE: the live comparison engine is the Go port behind
+ * CompareEvalRuns (typed scorer_results/overall on the response); the run
+ * comparison page reads that, not this module. Keep this only for
+ * server-less scratch surfaces (e.g. playground live scoring) and as the
+ * reference fixture for Go-parity tests.
  */
 
 export type Verdict =

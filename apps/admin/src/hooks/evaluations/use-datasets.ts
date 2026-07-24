@@ -132,6 +132,7 @@ export function useDeleteDatasetItem(): UseMutationResult<unknown, Error, string
         mutationFn: (id: string) => deleteDatasetItem(id, orgId),
         onSuccess: async () => {
             await queryClient.invalidateQueries({ queryKey: DATASET_ITEMS_KEY })
+            await queryClient.invalidateQueries({ queryKey: DATASETS_KEY })
         },
     })
 }

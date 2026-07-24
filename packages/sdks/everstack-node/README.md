@@ -223,6 +223,31 @@ plain-markdown payload use `setInput`/`setOutput` with a string; for a chat
 conversation use `setMessages`/`setChoices` (reasoning renders when a choice's
 `message` carries `reasoning_content`).
 
+### Webhooks That Emit Traces
+
+The `examples/webhooks-traces.ts` script starts a local webhook receiver and
+emits a full trace tree for each inbound webhook. It can also create and
+test-fire an Everstack agent webhook trigger.
+
+```bash
+# trace an inbound sample webhook
+EVERSTACK_GATEWAY_URL=http://localhost:8089 \
+EVERSTACK_API_KEY=sk-local-placeholder \
+pnpm --dir packages/sdks/everstack-node run example:webhooks-traces
+
+# keep the local webhook receiver running
+WEBHOOK_SECRET=dev-secret \
+pnpm --dir packages/sdks/everstack-node run example:webhooks-traces -- --listen
+
+# also create and test-fire an agent webhook trigger
+EVERSTACK_API_KEY=pk_... RUN_AGENT_TRIGGER=1 \
+pnpm --dir packages/sdks/everstack-node run example:webhooks-traces
+```
+
+Useful options: `--setup-trigger`, `--run-llm`, `--keep-agent`, `--no-sample`.
+For cloud or multi-tenant setups set `EVERSTACK_ORG_ID` and optionally
+`EVERSTACK_USER_ID`.
+
 ### SDK Method Groups
 
 - `client.agents.definitions.*` - agent CRUD + import/export

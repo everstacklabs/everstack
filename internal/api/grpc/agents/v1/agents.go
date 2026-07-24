@@ -2477,21 +2477,26 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 
 	hasMemory := s.memoryStore != nil && s.memoryEmbedder != nil
-	braveAPIKey := os.Getenv("EVS_BRAVE_SEARCH_API_KEY")
+	searxngURL := os.Getenv("EVS_SEARXNG_URL")
 	jinaAPIKey := os.Getenv("EVS_JINA_API_KEY")
-	enableWebSearch := req.Msg.GetEnableWebSearch() && braveAPIKey != ""
+	// Web tools are on by default for every agent (no per-request toggle):
+	// web_search + web_fetch are enabled whenever a self-hosted SearXNG instance
+	// is configured via EVS_SEARXNG_URL.
+	enableWebSearch := searxngURL != ""
 	if sandboxConfig.Enabled {
 		loopInput.SystemPrompt = augmentSandboxSystemPrompt(loopInput.SystemPrompt, sandboxConfig)
 	}
 
-	// When the user toggles web search on, inject web tool names into the
-	// tools allowlist so they pass the interceptor filter.
+	// Inject web tool names into the allowlist so they pass the interceptor
+	// filter. web_fetch is default-on for every agent (needs no SearXNG);
+	// web_search is added only when a SearXNG instance is configured.
+	webTools := []string{"web_fetch"}
 	if enableWebSearch {
-		webTools := []string{"web_search", "web_fetch"}
-		for _, toolName := range webTools {
-			if isRuntimeToolEnabled(toolName) {
-				loopInput.Tools = appendUnique(loopInput.Tools, toolName)
-			}
+		webTools = append(webTools, "web_search")
+	}
+	for _, toolName := range webTools {
+		if isRuntimeToolEnabled(toolName) {
+			loopInput.Tools = appendUnique(loopInput.Tools, toolName)
 		}
 	}
 
@@ -2509,7 +2514,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		"monitor_enabled", monitorConfig.Enabled,
 		"digest_enabled", digestConfig.Enabled,
 		"has_memory", hasMemory,
-		"has_web_search", braveAPIKey != "",
+		"has_web_search", searxngURL != "",
 		"enable_web_search_toggle", enableWebSearch,
 	).Debug("agents: synthetic tool config")
 
@@ -2649,6 +2654,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				browserCtx := &agenttools.BrowserSessionContext{
 					SandboxCtx: sandboxCtx,
 					Config:     browserCfg,
+					Pool:       s.browserPool,
 				}
 				for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
 					if !isRuntimeToolEnabled(h.Name()) {
@@ -2660,15 +2666,16 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			}
 		}
 
-		// Register web search/fetch handlers (standalone — not sandbox-gated)
+		// Register web search/fetch handlers (standalone — not sandbox-gated).
+		// web_fetch is default-on for every agent; its nil HTTPClient makes it
+		// use the SSRF-guarded client. web_search needs a configured SearXNG.
+		interceptor.RegisterHandler(&agenttools.WebFetchHandler{
+			JinaAPIKey: jinaAPIKey,
+		})
 		if enableWebSearch {
 			interceptor.RegisterHandler(&agenttools.WebSearchHandler{
-				APIKey:     braveAPIKey,
+				SearXNGURL: searxngURL,
 				HTTPClient: http.DefaultClient,
-			})
-			interceptor.RegisterHandler(&agenttools.WebFetchHandler{
-				HTTPClient: http.DefaultClient,
-				JinaAPIKey: jinaAPIKey,
 			})
 		}
 
@@ -3700,11 +3707,11 @@ IMPORTANT — Task completion policy:
 - When building an app, the turn should end with the app running and accessible, not just with files written or dependencies installed.`
 
 	envGuidance := `Sandbox environment details:
-- The root filesystem is READ-ONLY. Only /trooper (your working directory) and /tmp are writable.
+- The root filesystem is READ-ONLY. Only /workspace (your working directory) and /tmp are writable.
 - Pre-installed runtimes: Node.js 24 (npm, tsx, typescript), Python 3.12 (pip), Ruby, Go 1.22, Rust.
-- npm/pip/cargo are configured to install into /trooper/.npm-global, /trooper/.pip-packages, /trooper/.cargo respectively. The PATH already includes these directories.
-- Always create projects and write files under /trooper. Never try to write to /usr, /etc, or other system paths.
-- Global npm installs (npm install -g) work because NPM_CONFIG_PREFIX is set to /trooper/.npm-global.`
+- npm/pip/cargo are configured to install into /workspace/.npm-global, /workspace/.pip-packages, /workspace/.cargo respectively. The PATH already includes these directories.
+- Always create projects and write files under /workspace. Never try to write to /usr, /etc, or other system paths.
+- Global npm installs (npm install -g) work because NPM_CONFIG_PREFIX is set to /workspace/.npm-global.`
 
 	workflowMarker := "When using sandbox tools, follow this workflow:"
 	repoMarker := "Git repository context for this session:"
@@ -4180,11 +4187,13 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
-	// Tenant ID is optional for overview — it's a global health check.
-	// We still try to resolve it but don't fail if missing. The resolved
-	// id is used below to scope the execution-stats subquery; without it
-	// that subquery is skipped (we'd otherwise scan the entire table).
-	tenantID, _ := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	// The overview is a customer/instance surface. Treating it as a global
+	// health check leaked other tenants' sandboxes and the process-wide host
+	// ceiling into the Capacity card.
+	tenantID, err := s.resolveTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
 
 	if s.sandboxMgr == nil {
 		return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
@@ -4194,7 +4203,7 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		}), nil
 	}
 
-	instances := s.sandboxMgr.ListInstances()
+	instances := s.sandboxMgr.ListInstancesForTenant(tenantID)
 	config := s.sandboxMgr.GlobalConfig()
 
 	running := 0
@@ -4216,7 +4225,7 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 	overview := &agentspb.SandboxOverview{
 		TotalInstances:   int32(len(instances)),
 		RunningInstances: int32(running),
-		MaxSandboxes:     int32(config.MaxSandboxes),
+		MaxSandboxes:     int32(s.sandboxMgr.ConcurrentSandboxLimit(tenantID)),
 		Backend:          publicBackendLabel(s.sandboxMgr.BackendName()),
 		MaxCpu:           config.MaxCPU,
 		MaxMemoryMb:      config.MaxMemoryMB,
@@ -4225,7 +4234,7 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 
 	// Aggregate resource stats across all running instances.
 	if running > 0 {
-		agg := s.sandboxMgr.AggregateStats(ctx)
+		agg := s.sandboxMgr.AggregateStatsForTenant(ctx, tenantID)
 		overview.AggregateCpuPercent = agg.CPUPercent
 		overview.AggregateMemoryUsage = agg.MemoryUsage
 		overview.AggregateMemoryLimit = agg.MemoryLimit
@@ -4268,6 +4277,8 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		billingCancel()
 
 		liveCost, liveSecs := s.sandboxMgr.LiveAccruedCost(ctx, tenantID)
+		overview.ActiveCostUsd = liveCost
+		overview.ActiveComputeSeconds = liveSecs
 	}
 
 	return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
@@ -4314,7 +4325,11 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 			if inst.Config.TenantID != "" && inst.Config.TenantID != tenantID {
 				continue
 			}
-			protoInstances = append(protoInstances, sandboxInstanceToProto(inst))
+			pb := sandboxInstanceToProto(inst)
+			periodEnd := time.Now()
+			if !inst.BillingEndedAt.IsZero() {
+			}
+			protoInstances = append(protoInstances, pb)
 		}
 	} else {
 		logger.Debug("sandbox: sandboxMgr is nil")
@@ -4402,7 +4417,17 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 							}(rm.ID)
 						}
 					}
-					protoInstances = append(protoInstances, sandboxInstanceReadModelToProto(rm))
+					pb := sandboxInstanceReadModelToProto(rm)
+					if rm.BillingStartedAt.Valid {
+						var cfg sandbox.InstanceConfig
+						if err := json.Unmarshal(rm.Config, &cfg); err == nil {
+							periodEnd := time.Now()
+							if rm.BillingEndedAt.Valid {
+								periodEnd = rm.BillingEndedAt.Time
+							}
+						}
+					}
+					protoInstances = append(protoInstances, pb)
 				}
 			}
 		}
@@ -4431,8 +4456,20 @@ func (s *Server) listSandboxInstancesViaRepo(
 	}
 
 	protoInstances := make([]*agentspb.SandboxInstance, 0, len(rows))
+	now := time.Now()
 	for i := range rows {
-		protoInstances = append(protoInstances, lifecycleRowToProto(&rows[i]))
+		row := &rows[i]
+		pb := lifecycleRowToProto(row)
+		if row.BillingStartedAt.Valid {
+			var cfg sandbox.InstanceConfig
+			if err := json.Unmarshal(row.Config, &cfg); err == nil {
+				periodEnd := now
+				if row.BillingEndedAt.Valid {
+					periodEnd = row.BillingEndedAt.Time
+				}
+			}
+		}
+		protoInstances = append(protoInstances, pb)
 	}
 	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{
 		Instances: protoInstances,
@@ -4478,6 +4515,20 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	pb.AutoDeleteAfterDays = int32(row.AutoDeleteAfterDays)
 	if row.ArchivedAt.Valid {
 		pb.ArchivedAt = timestamppb.New(row.ArchivedAt.Time)
+	}
+	if row.BillingStartedAt.Valid {
+		pb.BillingStartedAt = timestamppb.New(row.BillingStartedAt.Time)
+	}
+	if row.BillingEndedAt.Valid {
+		pb.BillingEndedAt = timestamppb.New(row.BillingEndedAt.Time)
+	}
+	if len(row.Config) > 0 {
+		var configMap map[string]interface{}
+		if err := json.Unmarshal(row.Config, &configMap); err == nil {
+			if cfg, err := structpb.NewStruct(configMap); err == nil {
+				pb.Config = cfg
+			}
+		}
 	}
 
 	// Daytona-style public surface: clients branch on `state` (label
@@ -4861,7 +4912,7 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 
 	workDir := req.Msg.GetWorkDir()
 	if workDir == "" {
-		workDir = "/trooper"
+		workDir = "/workspace"
 	}
 	timeoutSecs := req.Msg.GetTimeoutSeconds()
 	if timeoutSecs <= 0 {
@@ -5114,7 +5165,7 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 
 	workDir := req.Msg.GetWorkDir()
 	if workDir == "" {
-		workDir = "/trooper"
+		workDir = "/workspace"
 	}
 	timeoutSecs := req.Msg.GetTimeoutSeconds()
 	if timeoutSecs <= 0 {
@@ -5472,6 +5523,22 @@ func publicBackendLabel(name string) string {
 	}
 }
 
+func (s *Server) populateSandboxBillingSnapshot(
+	ctx context.Context,
+	pb *agentspb.SandboxInstance,
+	cfg sandbox.InstanceConfig,
+	tenantID string,
+	startedAt, now time.Time,
+) {
+	if pb == nil || s.sandboxMgr == nil || startedAt.IsZero() {
+		return
+	}
+	pb.BillingStartedAt = timestamppb.New(startedAt)
+	cost, seconds := s.sandboxMgr.AccruedCostForWindow(ctx, tenantID, cfg, startedAt, now)
+	pb.CurrentComputeSeconds = seconds
+	pb.CurrentComputeCostUsd = cost
+}
+
 func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 	pi := &agentspb.SandboxInstance{
 		Id:                inst.ID,
@@ -5507,6 +5574,12 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 	}
 	if !inst.StoppedAt.IsZero() {
 		pi.StoppedAt = utils.ParseTimestamp(inst.StoppedAt.Format(time.RFC3339))
+	}
+	if !inst.BillingStartedAt.IsZero() {
+		pi.BillingStartedAt = utils.ParseTimestamp(inst.BillingStartedAt.Format(time.RFC3339Nano))
+	}
+	if !inst.BillingEndedAt.IsZero() {
+		pi.BillingEndedAt = utils.ParseTimestamp(inst.BillingEndedAt.Format(time.RFC3339Nano))
 	}
 	// Public Daytona-style label derived from lifecycle (or status when
 	// the in-memory instance predates lifecycle tracking).
@@ -5558,6 +5631,12 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 	}
 	if rm.LastUsedAt.Valid {
 		pi.LastUsedAt = utils.ParseTimestamp(rm.LastUsedAt.String)
+	}
+	if rm.BillingStartedAt.Valid {
+		pi.BillingStartedAt = timestamppb.New(rm.BillingStartedAt.Time)
+	}
+	if rm.BillingEndedAt.Valid {
+		pi.BillingEndedAt = timestamppb.New(rm.BillingEndedAt.Time)
 	}
 	if rm.IdleRetentionSecs.Valid {
 		pi.IdleRetentionSecs = int32(rm.IdleRetentionSecs.Int64)

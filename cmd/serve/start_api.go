@@ -103,6 +103,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/query"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
@@ -1729,6 +1730,71 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxCfg = &config.Features.Sandbox
 	}
 	sandboxMgr := initSandboxManager(sandboxCfg, sharedMode)
+	var browserPool *browserpool.Pool
+	var browserUsageMeter *browserpool.PostgresUsageMeter
+	browserPoolEnabled := os.Getenv("EVS_BROWSER_POOL_ENABLED")
+	if browserPoolEnabled == "1" || strings.EqualFold(browserPoolEnabled, "true") {
+		// Pod caps default low because browser pods share the sandboxes
+		// namespace ResourceQuota with sandbox pods. Raise these only after
+		// raising that quota, or browser pods will starve sandbox creation.
+		poolCfg := browserpool.Config{
+			Namespace: getEnvOrDefault("EVS_BROWSER_POOL_NAMESPACE", ""),
+			Image:     getEnvOrDefault("EVS_BROWSER_POOL_IMAGE", ""),
+		}
+		if v, err := strconv.Atoi(os.Getenv("EVS_BROWSER_POOL_MAX_PODS")); err == nil && v > 0 {
+			poolCfg.MaxPodsTotal = v
+		}
+		if v, err := strconv.Atoi(os.Getenv("EVS_BROWSER_POOL_MAX_IDLE_PER_TENANT")); err == nil && v >= 0 {
+			poolCfg.MaxIdlePerTenant = v
+		}
+		pool, err := browserpool.New(poolCfg)
+		if err != nil {
+			logger.WithFields("error", err.Error()).Warn("browser pool: failed to initialize; using sandbox sidecar")
+		} else {
+			browserPool = pool
+			logger.Info("browser pool: standalone Chromium pool enabled")
+		}
+	}
+	if browserPool != nil && agentsDB != nil {
+		pricing, err := loadBrowserUsagePricing(sandboxPlansConfigPath())
+		if err != nil {
+			logger.WithFields("error", err.Error()).
+				Warn("browser billing: failed to load pricing; managed allocations will fail closed")
+		} else {
+			meter, meterErr := browserpool.NewPostgresUsageMeter(agentsDB, pricing)
+			if meterErr != nil {
+				logger.WithFields("error", meterErr.Error()).
+					Warn("browser billing: failed to initialize usage meter; managed allocations will fail closed")
+			} else {
+				recoveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				recoveryErr := meter.RecoverStale(recoveryCtx, time.Now(), browserPool.LeaseTTL())
+				cancel()
+				if recoveryErr != nil {
+					logger.WithFields("error", recoveryErr.Error()).
+						Warn("browser billing: failed to recover stale lease windows")
+				}
+				browserUsageMeter = meter
+				logger.Info("browser billing: durable lease meter initialized")
+			}
+		}
+	}
+	if browserPool != nil {
+		if sharedMode {
+			// The shared wrapper below also verifies the tenant's active
+			// usage-billing subscription. Until that wrapper is installed,
+			// fail closed so a startup/configuration error cannot create
+			// unmetered hosted-browser time.
+			browserPool.SetUsageRecorder(nil, true)
+			browserPool.SetLimitsResolver(nil, true)
+		} else {
+			// Self-hosted installations can use the browser runtime without
+			// Everstack-operated billing. When a DB is present we still retain
+			// accurate usage for license telemetry and local visibility.
+			browserPool.SetUsageRecorder(browserUsageMeter, false)
+		}
+	}
+	agentsServer.SetBrowserPool(browserPool)
+	workflowsServer.SetBrowserPool(browserPool)
 	if sandboxMgr != nil {
 		if agentsDB != nil {
 			sandboxMgr.SetDB(agentsDB)
@@ -1770,8 +1836,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				var tier string
 				return tier
 			})
+
+			if sharedMode {
+				if embeddedDefaults != nil {
+				}
+				if browserPool != nil {
+				}
+
+			}
 		}
 		agentsServer.SetSandboxManager(sandboxMgr)
+		workflowsServer.SetSandboxManager(sandboxMgr)
 		if cliServer != nil {
 			cliServer.SetSandboxManager(sandboxMgr)
 		}
@@ -1867,7 +1942,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if reconcilerEnabled() && agentsDB != nil {
 			repo := sandboxlc.NewRepository(agentsDB)
 			// The reconciler drives the MANAGER's executor methods, not
-			// the raw backend: stop snapshots /trooper before destroy,
+			// the raw backend: stop snapshots /workspace before destroy,
 			// revive restores it, archive moves it to object storage.
 			// Wiring the raw backend here (the original phase-1 shape)
 			// silently lost workspace data on every reconciler-driven
@@ -2474,6 +2549,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if sandboxMgr != nil {
 			evalOpts.SandboxMgr = sandboxMgr
 		}
+		// Code scorers run user code: sandbox-only. When no sandbox manager
+		// exists, code scorers fail closed by design (no in-process fallback).
+		evalOpts.AllowUnsandboxedScorers = false
 		evalRunner = evalrunner.Start(ctx, evalOpts)
 		logger.Info("Eval runner started")
 
@@ -2626,6 +2704,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if sandboxMgr != nil {
 				_ = sandboxMgr.DestroyAll(shutdownCtx)
 			}
+			if browserPool != nil {
+				if closeErr := browserPool.Close(); closeErr != nil {
+					logger.WithFields("error", closeErr.Error()).Warn("browser pool: failed to close")
+				}
+			}
 			return err
 		}
 	}
@@ -2733,17 +2816,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			agentsServer.SetInteropStore(interopStore)
 
 			mcpToolProvider := mcpserverprovider.New(mcpserverprovider.Deps{
-				MemStore:        memStore,
-				MemEmbedder:     memEmbedder,
-				MemModel:        memDefaultModel,
-				MemDim:          memDefaultDim,
-				HTTPClient:      http.DefaultClient,
-				WebSearchAPIKey: os.Getenv("EVS_BRAVE_SEARCH_API_KEY"),
-				JinaAPIKey:      os.Getenv("EVS_JINA_API_KEY"),
-				AgentsDB:        agentsDB,
-				Runner:          agentRunner,
-				ADK:             adkRuntime,
-				ToolSettings:    interopStore,
+				MemStore:     memStore,
+				MemEmbedder:  memEmbedder,
+				MemModel:     memDefaultModel,
+				MemDim:       memDefaultDim,
+				HTTPClient:   http.DefaultClient,
+				WebSearchURL: os.Getenv("EVS_SEARXNG_URL"),
+				JinaAPIKey:   os.Getenv("EVS_JINA_API_KEY"),
+				AgentsDB:     agentsDB,
+				Runner:       agentRunner,
+				ADK:          adkRuntime,
+				ToolSettings: interopStore,
 				// ADKEnabled deliberately unset: ADK is ungated (universal), so the
 				// provider exposes run_adk_agent whenever the runtime exists.
 			})
@@ -2964,6 +3047,22 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		evalServer.SetSamplingRunner(evalRunner)
 	}
 	if err := apis.RegisterService(ctx, evalServer); err != nil {
+		return nil, err
+	}
+
+	// Register Playground gRPC service (Connect) - persists playground documents
+	// via direct SQL, gated by the evaluations feature.
+	playgroundServer := datasets.CreatePlaygroundServerWithContext(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		playgroundServer.SetDB(initRes.Primary.RW)
+	}
+	playgroundServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"evaluations",
+		"Evaluations",
+		enterprise.Edition(),
+	))
+	if err := apis.RegisterService(ctx, playgroundServer); err != nil {
 		return nil, err
 	}
 
@@ -3911,7 +4010,15 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 		if cfg.MaxConcurrentCreates > 0 {
 			globalCfg.MaxConcurrentCreates = cfg.MaxConcurrentCreates
 		}
-		applySandboxPricingOverrides(&globalCfg.Pricing, cfg.Pricing)
+		if !sharedMode {
+			applySandboxPricingOverrides(&globalCfg.Pricing, cfg.Pricing)
+		}
+	}
+	if sharedMode {
+		// Hosted sandboxes are never a free resource, including for tenants on
+		// the Free platform plan. Deployment-level pricing overrides are ignored;
+		// rates come only from the centrally shipped plans contract.
+		globalCfg.Pricing.Enabled = true
 	}
 
 	mgr := sandbox.NewManager(backend, globalCfg)
@@ -3954,6 +4061,9 @@ func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath s
 	if pricing == nil {
 		return fmt.Errorf("sandbox_compute_pricing missing from %s", plansPath)
 	}
+	if pricing.CPUPerVCPUHour <= 0 || pricing.MemoryPerGiBHour <= 0 {
+		return fmt.Errorf("sandbox_compute_pricing in %s must define positive CPU and memory rates", plansPath)
+	}
 
 	dst.Enabled = true
 	if currency := strings.TrimSpace(pricing.Currency); currency != "" {
@@ -3966,7 +4076,8 @@ func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath s
 	// Storage allowance + tiering. Guarded with >0 so a plans.json that
 	// omits these can't silently zero the included allowance (which would
 	// bill the full root disk from the first GiB); the DefaultGlobalSandboxConfig
-	// seed (20 GiB free, 50 GiB tier-2 threshold, 1.25x) stays in effect.
+	// seed (20 GiB included in the machine rate, 50 GiB tier-2 threshold,
+	// 1.25x) stays in effect.
 	if pricing.IncludedDiskGiB > 0 {
 		dst.IncludedDiskGiB = pricing.IncludedDiskGiB
 	}
@@ -3977,6 +4088,73 @@ func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath s
 		dst.DiskTier2Multiplier = pricing.DiskTier2Multiplier
 	}
 	return nil
+}
+
+func loadBrowserUsagePricing(plansPath string) (browserpool.UsagePricing, error) {
+	plans, err := internalcfg.LoadPlansConfig(plansPath)
+	if err != nil {
+		return browserpool.UsagePricing{}, err
+	}
+	pricing := plans.BrowserRuntimePricing
+	if pricing == nil {
+		return browserpool.UsagePricing{}, fmt.Errorf("browser_runtime_pricing missing from %s", plansPath)
+	}
+	if pricing.IdlePoolBilling {
+		return browserpool.UsagePricing{}, fmt.Errorf("browser_runtime_pricing in %s must not bill idle pool capacity", plansPath)
+	}
+	if currency := strings.TrimSpace(pricing.Currency); !strings.EqualFold(currency, "USD") {
+		return browserpool.UsagePricing{}, fmt.Errorf("browser_runtime_pricing in %s must use USD", plansPath)
+	}
+	return browserpool.NewUsagePricing(
+		pricing.BrowserHour,
+		pricing.BillingIncrementSeconds,
+		pricing.MinimumSessionSeconds,
+	)
+}
+
+func loadBrowserTenantLimits(plansPath string) (map[string]browserpool.TenantLimits, error) {
+	plans, err := internalcfg.LoadPlansConfig(plansPath)
+	if err != nil {
+		return nil, err
+	}
+	limitsByTier := make(map[string]browserpool.TenantLimits, len(plans.Plans))
+	for tier, plan := range plans.Plans {
+		var (
+			concurrent    int64
+			sessionSecs   int64
+			hasConcurrent bool
+			hasSession    bool
+		)
+		for _, limit := range plan.UsageLimits {
+			switch strings.ToUpper(strings.TrimSpace(limit.Type)) {
+			case "CONCURRENT_BROWSERS":
+				concurrent = limit.Value
+				hasConcurrent = true
+			case "BROWSER_SESSION_MAX_SECONDS":
+				sessionSecs = limit.Value
+				hasSession = true
+			}
+		}
+		if !hasConcurrent || !hasSession {
+			return nil, fmt.Errorf("browser limits missing for plan %q in %s", tier, plansPath)
+		}
+		if sessionSecs < -1 {
+			return nil, fmt.Errorf("browser session limit for plan %q must be -1 or non-negative", tier)
+		}
+		maxSession := time.Duration(-1)
+		if sessionSecs >= 0 {
+			maxSession = time.Duration(sessionSecs) * time.Second
+		}
+		limits := browserpool.TenantLimits{
+			MaxConcurrent: int(concurrent),
+			MaxSession:    maxSession,
+		}
+		if err := limits.Validate(); err != nil {
+			return nil, fmt.Errorf("invalid browser limits for plan %q: %w", tier, err)
+		}
+		limitsByTier[strings.ToLower(strings.TrimSpace(tier))] = limits
+	}
+	return limitsByTier, nil
 }
 
 func applySandboxPricingOverrides(dst *sandbox.SandboxPricingConfig, src validator.SandboxPricingConfig) {

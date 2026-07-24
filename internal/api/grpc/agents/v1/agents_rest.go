@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -16,7 +17,6 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/agents/skills"
 	"github.com/everstacklabs/everstack/internal/cqrs"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
@@ -390,7 +390,11 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	if sessionID == "" {
 		sessionID = "manual_" + uuid.New().String()
 	}
-	tenantID := body.TenantID
+	tenantID, err := s.resolveTenantID(r.Context(), body.TenantID)
+	if err != nil || tenantID == "" {
+		http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
+		return
+	}
 
 	// Start from template config if provided, otherwise use defaults
 	var cfg sandbox.SandboxConfig
@@ -442,7 +446,8 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("handleCreateSandbox: failed to create sandbox")
 		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		http.Error(w, string(errResp), http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		http.Error(w, string(errResp), status)
 		return
 	}
 
@@ -495,7 +500,13 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	if sessionID == "" {
 		sessionID = "manual_" + uuid.New().String()
 	}
-	tenantID := body.TenantID
+	tenantID, err := s.resolveTenantID(r.Context(), body.TenantID)
+	if err != nil || tenantID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		json.NewEncoder(w).Encode(map[string]string{"code": "unauthenticated", "message": "authentication required"})
+		return
+	}
 
 	// Start from template config if provided, otherwise use defaults
 	var cfg sandbox.SandboxConfig
@@ -549,8 +560,9 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("handleCreateSandboxConnect: failed to create sandbox")
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"code": "internal", "message": err.Error()})
+		status, code := http.StatusInternalServerError, "internal"
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]string{"code": code, "message": err.Error()})
 		return
 	}
 
@@ -613,13 +625,21 @@ func (s *Server) handleRecreateSandboxConnect(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Resolve tenant ID
-	tenantID := body.TenantID
-	if tenantID == "" {
-		tenantID = contextkeys.GetTenantID(r.Context())
+	// The authenticated context is the only trusted billing identity. Never
+	// accept a tenant ID from the body: that would let an unpaid tenant charge
+	// compute to another organization's Stripe subscription.
+	tenantID, err := s.resolveTenantID(r.Context(), body.TenantID)
+	if err != nil || tenantID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		json.NewEncoder(w).Encode(map[string]string{"code": "unauthenticated", "message": "authentication required"})
+		return
 	}
-	if tenantID == "" {
-		tenantID = contextkeys.ExtractTenantID(r.Context())
+	if !s.sandboxOwnedByTenant(r.Context(), body.SandboxID, tenantID) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"code": "not_found", "message": "sandbox not found"})
+		return
 	}
 
 	// Load the expired instance's config from DB
@@ -655,8 +675,9 @@ func (s *Server) handleRecreateSandboxConnect(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("handleRecreateSandbox: failed to recreate sandbox")
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"code": "internal", "message": err.Error()})
+		status, code := http.StatusInternalServerError, "internal"
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]string{"code": code, "message": err.Error()})
 		return
 	}
 
@@ -997,8 +1018,8 @@ func (s *Server) handleListSandboxFiles(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// Enforce root allowlist: only /repo, /trooper, or subpaths thereof
-	allowedRoots := []string{"/repo", "/trooper"}
+	// Enforce root allowlist: only /repo, /workspace, or subpaths thereof
+	allowedRoots := []string{"/repo", "/workspace"}
 	allowed := false
 	for _, root := range allowedRoots {
 		if path == root || strings.HasPrefix(path, root+"/") {
@@ -1010,7 +1031,7 @@ func (s *Server) handleListSandboxFiles(w http.ResponseWriter, r *http.Request, 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": map[string]string{"code": "invalid_argument", "message": "path must be under /repo or /trooper"},
+			"error": map[string]string{"code": "invalid_argument", "message": "path must be under /repo or /workspace"},
 		})
 		return
 	}
@@ -1218,7 +1239,7 @@ func (s *Server) handleStopSessionTurn(w http.ResponseWriter, r *http.Request, p
 // handleAgentCapabilities returns feature availability flags for the agent UI.
 // GET /v1/agents/capabilities
 func (s *Server) handleAgentCapabilities(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-	webSearchAvailable := os.Getenv("EVS_BRAVE_SEARCH_API_KEY") != ""
+	webSearchAvailable := os.Getenv("EVS_SEARXNG_URL") != ""
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"web_search_available": webSearchAvailable,

@@ -43,7 +43,7 @@ func (b *KubernetesBackend) Exec(ctx context.Context, id string, req sandbox.Exe
 
 	// WorkDir handling: wrap in sh -c 'cd <dir> && ...' if non-default
 	workDir := req.WorkDir
-	if workDir != "" && workDir != "/trooper" {
+	if workDir != "" && workDir != "/workspace" {
 		shellCmd := fmt.Sprintf("cd '%s' && %s", workDir, strings.Join(cmd, " "))
 		cmd = []string{"sh", "-c", shellCmd}
 	}

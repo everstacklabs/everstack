@@ -60,7 +60,7 @@ const NAV_GROUPS_TOP: SidebarNavGroups<SidebarNavData> = ({ pathname }) => [
     icon: 'lucide:flask-conical',
     description: 'Evaluations',
     learnMoreHref: 'https://everstack.ai/docs/evaluations-and-experiments',
-    href: '/evaluations/datasets',
+    href: '/evaluations',
     active: pathname.startsWith('/evaluations'),
   },
   {
@@ -171,6 +171,22 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
         name: 'Evaluations',
         items: [
           {
+            name: 'Overview',
+            href: '/evaluations',
+            // Exact-match (trailing-slash tolerant) so the Overview entry
+            // doesn't light up for every /evaluations/* child route.
+            isActive: (pathname: string) =>
+              pathname === '/evaluations' || pathname === '/evaluations/',
+            icon: 'lucide:layout-dashboard',
+            badge: evaluationsBadge,
+          },
+          {
+            name: 'Playgrounds',
+            href: '/evaluations/playgrounds',
+            icon: 'fluent:play-28-regular',
+            badge: evaluationsBadge,
+          },
+          {
             name: 'Datasets',
             href: '/evaluations/datasets',
             icon: 'lucide:database',
@@ -194,6 +210,12 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
             icon: 'mynaui:hash-hexagon',
             badge: evaluationsBadge,
           },
+          {
+            name: 'Online Evals',
+            href: '/evaluations/online-evals',
+            icon: 'lucide:activity',
+            badge: evaluationsBadge,
+          },
         ],
       },
       ...(featureSet?.has(FeatureKey.PROMPT_PLAYGROUND)
@@ -206,11 +228,8 @@ const NAV_AREAS: SidebarNavAreas<SidebarNavData> = {
                   href: '/evaluations/prompts-library' as const,
                   icon: 'solar:library-line-duotone',
                 },
-                {
-                  name: 'Playground',
-                  href: '/evaluations/playground' as const,
-                  icon: 'fluent:play-28-regular',
-                },
+                // Playgrounds now lives in the (ungated) Evaluations group above
+                // so it always shows; it is core, not a gated preview.
                 // Prompt Partials stays out of the nav until the feature
                 // ships — a permanent "coming soon" entry reads as unfinished.
               ],

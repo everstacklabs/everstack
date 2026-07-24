@@ -606,7 +606,7 @@ func (b *FirecrackerBackend) Stats(ctx context.Context, id string) (*sandbox.Con
 	result, err := vm.ToolboxExec(ctx, ExecCommand{
 		ID:        fmt.Sprintf("stats_%d", time.Now().UnixNano()),
 		Command:   statsCmd,
-		WorkDir:   "/trooper",
+		WorkDir:   "/workspace",
 		TimeoutMS: 5000,
 	})
 	if err != nil {
@@ -720,13 +720,13 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 	// Initial working directory comes from the sandbox config — agents
 	// and templates set this per their own convention (e.g. /repo for a
 	// git-imported sandbox, /workspace for some templates). Falling back
-	// to /trooper only when nothing is configured matches the behavior
+	// to /workspace only when nothing is configured matches the behavior
 	// the user lands in for a manual sandbox. The work_dir is only
 	// honored when the guest creates a new tmux session; reattach
 	// ignores it because the existing session already has a cwd.
 	workDir := vm.Config.WorkDir
 	if workDir == "" {
-		workDir = "/trooper"
+		workDir = "/workspace"
 	}
 	shellParams := ShellOpenParams{
 		SessionID: shellSessionID,

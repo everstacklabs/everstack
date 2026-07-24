@@ -3,23 +3,33 @@ package annotations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 const selfHostedTenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
 
-// AnnotationsCommandHandler handles annotation queue create/update/delete commands.
-type AnnotationsCommandHandler struct{}
+var ErrAnnotationItemPermissionDenied = errors.New("annotation item access denied")
 
-func NewAnnotationsCommandHandler() *AnnotationsCommandHandler {
-	return &AnnotationsCommandHandler{}
+// AnnotationsCommandHandler handles annotation queue create/update/delete commands.
+type AnnotationsCommandHandler struct {
+	db *sqlx.DB
+}
+
+func NewAnnotationsCommandHandler(db ...*sqlx.DB) *AnnotationsCommandHandler {
+	var handlerDB *sqlx.DB
+	if len(db) > 0 {
+		handlerDB = db[0]
+	}
+	return &AnnotationsCommandHandler{db: handlerDB}
 }
 
 func (h *AnnotationsCommandHandler) CommandType() string {
@@ -71,20 +81,20 @@ func (h *AnnotationsCommandHandler) handleCreateQueue(ctx context.Context, cmd *
 	).Debug("processing annotation queue create command")
 
 	payload := map[string]interface{}{
-		"id":                    uuid.New().String(),
-		"tenant_id":             tenantID,
-		"name":                  cmd.Name,
-		"description":           cmd.Description,
-		"status":                cmd.Status,
-		"score_config_ids":      cmd.ScoreConfigIDs,
-		"assignment_mode":       cmd.AssignmentMode,
-		"annotators":            cmd.Annotators,
-		"auto_populate_config":  cmd.AutoPopulateConfig,
-		"items_pending":         0,
-		"items_completed":       0,
-		"created_at":            now.Format(time.RFC3339),
-		"updated_at":            now.Format(time.RFC3339),
-		"correlation_id":        correlationID,
+		"id":                   uuid.New().String(),
+		"tenant_id":            tenantID,
+		"name":                 cmd.Name,
+		"description":          cmd.Description,
+		"status":               cmd.Status,
+		"score_config_ids":     cmd.ScoreConfigIDs,
+		"assignment_mode":      cmd.AssignmentMode,
+		"annotators":           cmd.Annotators,
+		"auto_populate_config": cmd.AutoPopulateConfig,
+		"items_pending":        0,
+		"items_completed":      0,
+		"created_at":           now.Format(time.RFC3339),
+		"updated_at":           now.Format(time.RFC3339),
+		"correlation_id":       correlationID,
 	}
 
 	data, _ := json.Marshal(payload)
@@ -283,6 +293,42 @@ func (h *AnnotationsCommandHandler) handleSubmitAnnotation(ctx context.Context, 
 		"correlation_id", correlationID,
 	).Debug("processing submit annotation command")
 
+	if h.db != nil {
+		result, err := h.db.ExecContext(ctx, `
+			UPDATE annotation_queue_items
+			SET
+				status = 'completed',
+				completed_by = $2,
+				completed_at = $3::timestamptz,
+				updated_at = $4::timestamptz,
+				assigned_to = CASE WHEN assigned_to = '' AND $5 <> '' THEN $5 ELSE assigned_to END,
+				assigned_at = CASE WHEN assigned_to = '' AND $5 <> '' THEN $3::timestamptz ELSE assigned_at END
+			WHERE id = $1
+				AND tenant_id = $6
+				AND (assigned_to = $5 OR assigned_to = '')
+				AND EXISTS (
+					SELECT 1
+					FROM annotation_queues
+					WHERE annotation_queues.id = annotation_queue_items.queue_id
+						AND annotation_queues.tenant_id = $6
+						AND (
+							COALESCE(cardinality(annotation_queues.annotators), 0) = 0
+							OR ($5 <> '' AND $5 = ANY(annotation_queues.annotators))
+						)
+				)
+		`, cmd.ItemID, cmd.CompletedBy, now, now, cmd.UserID, tenantID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to update annotation queue item: %w", err)
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return nil, fmt.Errorf("failed to verify annotation queue item update: %w", err)
+		}
+		if rowsAffected == 0 {
+			return nil, ErrAnnotationItemPermissionDenied
+		}
+	}
+
 	// Build score entries for the event
 	scoreEntries := make([]map[string]interface{}, 0, len(cmd.Scores))
 	for _, score := range cmd.Scores {
@@ -303,6 +349,7 @@ func (h *AnnotationsCommandHandler) handleSubmitAnnotation(ctx context.Context, 
 		"completed_at":   now.Format(time.RFC3339),
 		"status":         "completed",
 		"scores":         scoreEntries,
+		"user_id":        cmd.UserID,
 		"updated_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
 	}
@@ -332,12 +379,48 @@ func (h *AnnotationsCommandHandler) handleSkipItem(ctx context.Context, cmd *Ski
 		"correlation_id", correlationID,
 	).Debug("processing skip annotation item command")
 
+	if h.db != nil {
+		result, err := h.db.ExecContext(ctx, `
+			UPDATE annotation_queue_items
+			SET
+				status = 'skipped',
+				completed_at = $2::timestamptz,
+				updated_at = $3::timestamptz,
+				assigned_to = CASE WHEN assigned_to = '' AND $4 <> '' THEN $4 ELSE assigned_to END,
+				assigned_at = CASE WHEN assigned_to = '' AND $4 <> '' THEN $2::timestamptz ELSE assigned_at END
+			WHERE id = $1
+				AND tenant_id = $5
+				AND (assigned_to = $4 OR assigned_to = '')
+				AND EXISTS (
+					SELECT 1
+					FROM annotation_queues
+					WHERE annotation_queues.id = annotation_queue_items.queue_id
+						AND annotation_queues.tenant_id = $5
+						AND (
+							COALESCE(cardinality(annotation_queues.annotators), 0) = 0
+							OR ($4 <> '' AND $4 = ANY(annotation_queues.annotators))
+						)
+				)
+		`, cmd.ItemID, now, now, cmd.UserID, tenantID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to update annotation queue item: %w", err)
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return nil, fmt.Errorf("failed to verify annotation queue item update: %w", err)
+		}
+		if rowsAffected == 0 {
+			return nil, ErrAnnotationItemPermissionDenied
+		}
+	}
+
 	payload := map[string]interface{}{
 		"item_id":        cmd.ItemID,
 		"tenant_id":      tenantID,
 		"skipped_by":     cmd.SkippedBy,
 		"status":         "skipped",
 		"completed_at":   now.Format(time.RFC3339),
+		"user_id":        cmd.UserID,
 		"updated_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
 	}

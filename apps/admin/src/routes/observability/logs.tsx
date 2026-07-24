@@ -188,7 +188,7 @@ function Logs() {
             <LogsControls isLoading={showLoading} onRefresh={() => {
                 refetch({ cancelRefetch: false })
             }} />
-            <div className="flex items-center justify-end gap-2 px-2 py-1 border-b border-brand-main-700/60">
+            <div className="flex items-center justify-end gap-2 px-2 py-1.5 -mt-0.5 border-y border-brand-main-500 bg-brand-main-950">
                 <LogColumnManager />
                 <SavedViews
                     path="/observability/logs"

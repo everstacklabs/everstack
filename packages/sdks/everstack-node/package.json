@@ -50,7 +50,8 @@
     "example:test-sdk": "tsx examples/test-sdk.ts",
     "example:test-all": "tsx examples/test-all.ts",
     "example:agents": "tsx examples/agents-basic.ts",
-    "example:datasets": "tsx examples/datasets-evaluations.ts"
+    "example:datasets": "tsx examples/datasets-evaluations.ts",
+    "example:webhooks-traces": "tsx examples/webhooks-traces.ts"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.2.2",

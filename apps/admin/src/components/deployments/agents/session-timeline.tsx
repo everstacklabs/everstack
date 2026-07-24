@@ -285,7 +285,7 @@ function ComposerToolsPopover({
           </button>
           {!webSearchAvailable && (
             <p className="px-2.5 pb-1 text-[10px] text-white/20 light:text-black/20">
-              Set EVS_BRAVE_SEARCH_API_KEY to enable
+              Set EVS_SEARXNG_URL to enable
             </p>
           )}
         </div>
@@ -1225,7 +1225,7 @@ export function SessionTimeline({
     includeHidden: true,
     mode: AgentMode.SUBAGENT,
   })
-  const [contextPath, setContextPath] = useState('/trooper')
+  const [contextPath, setContextPath] = useState('/workspace')
   const [permissionProfile, setPermissionProfile] = useState('default')
   const [composerContext, setComposerContext] = useState('auto')
   const [composerModel, setComposerModel] = useState(() => {
@@ -1383,11 +1383,11 @@ export function SessionTimeline({
     return {
       repo: repo ? normalizeRepoReference(repo) : null,
       branch,
-      mountPath: repo ? '/repo' : (explicitWorkDir ?? '/trooper'),
+      mountPath: repo ? '/repo' : (explicitWorkDir ?? '/workspace'),
     }
   }, [session.metadata, agent?.config])
   const contextPathOptions = useMemo(
-    () => (sessionRepoContext.repo ? ['/repo', '/trooper'] : ['/trooper']),
+    () => (sessionRepoContext.repo ? ['/repo', '/workspace'] : ['/workspace']),
     [sessionRepoContext.repo],
   )
 
@@ -1559,7 +1559,7 @@ export function SessionTimeline({
   useEffect(() => {
     if (!contextPathOptions.includes(contextPath)) {
       contextInitRef.current = true
-      setContextPath(contextPathOptions[0] ?? '/trooper')
+      setContextPath(contextPathOptions[0] ?? '/workspace')
       setContextSaveStatus('idle')
       const t = setTimeout(() => {
         contextInitRef.current = false
@@ -1975,7 +1975,7 @@ export function SessionTimeline({
     const timer = setTimeout(() => {
       const normalizedRepo = repoInput.trim()
       const normalizedBranch = branchInput.trim()
-      const selectedPath = contextPath.trim() || '/trooper'
+      const selectedPath = contextPath.trim() || '/workspace'
       const permissionLabel =
         permissionProfile === 'read_only'
           ? 'read-only'

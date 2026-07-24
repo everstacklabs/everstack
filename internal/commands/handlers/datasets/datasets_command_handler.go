@@ -398,6 +398,14 @@ func (h *DatasetsCommandHandler) handleCreateScoreConfig(ctx context.Context, cm
 		"scorer_code":     cmd.ScorerCode,
 		"scorer_language": cmd.ScorerLanguage,
 		"use_sandbox":     cmd.UseSandbox,
+		"dag_definition":  string(cmd.DagDefinition),
+		"slug":            cmd.Slug,
+		"scorer_type":     cmd.ScorerType,
+		"output_type":     cmd.OutputType,
+		"messages":        cmd.Messages,
+		"model_params":    cmd.ModelParams,
+		"choice_scores":   cmd.ChoiceScores,
+		"use_cot":         cmd.UseCot,
 		"is_archived":     false,
 		"created_at":      now.Format(time.RFC3339),
 		"updated_at":      now.Format(time.RFC3339),
@@ -411,6 +419,9 @@ func (h *DatasetsCommandHandler) handleCreateScoreConfig(ctx context.Context, cm
 	}
 	if cmd.Categories != nil {
 		payload["categories"] = cmd.Categories
+	}
+	if cmd.PassThreshold != nil {
+		payload["pass_threshold"] = *cmd.PassThreshold
 	}
 
 	data, _ := json.Marshal(payload)
@@ -462,6 +473,9 @@ func (h *DatasetsCommandHandler) handleUpdateScoreConfig(ctx context.Context, cm
 	if cmd.Categories != nil {
 		payload["categories"] = cmd.Categories
 	}
+	if cmd.DataType != nil {
+		payload["data_type"] = strings.ToUpper(*cmd.DataType)
+	}
 	if cmd.EvalPrompt != nil {
 		payload["eval_prompt"] = *cmd.EvalPrompt
 	}
@@ -479,6 +493,33 @@ func (h *DatasetsCommandHandler) handleUpdateScoreConfig(ctx context.Context, cm
 	}
 	if cmd.UseSandbox != nil {
 		payload["use_sandbox"] = *cmd.UseSandbox
+	}
+	if cmd.DagDefinition != nil {
+		payload["dag_definition"] = string(cmd.DagDefinition)
+	}
+	if cmd.Slug != nil {
+		payload["slug"] = *cmd.Slug
+	}
+	if cmd.ScorerType != nil {
+		payload["scorer_type"] = *cmd.ScorerType
+	}
+	if cmd.OutputType != nil {
+		payload["output_type"] = *cmd.OutputType
+	}
+	if cmd.Messages != nil {
+		payload["messages"] = cmd.Messages
+	}
+	if cmd.ModelParams != nil {
+		payload["model_params"] = cmd.ModelParams
+	}
+	if cmd.ChoiceScores != nil {
+		payload["choice_scores"] = cmd.ChoiceScores
+	}
+	if cmd.UseCot != nil {
+		payload["use_cot"] = *cmd.UseCot
+	}
+	if cmd.PassThreshold != nil {
+		payload["pass_threshold"] = *cmd.PassThreshold
 	}
 
 	data, _ := json.Marshal(payload)
@@ -568,23 +609,24 @@ func (h *EvalCommandHandler) handleCreateEvalRun(ctx context.Context, cmd *Creat
 	).Debug("processing eval run create command")
 
 	payload := map[string]interface{}{
-		"id":                cmd.ID,
-		"tenant_id":         tenantID,
-		"dataset_id":        cmd.DatasetID,
-		"name":              cmd.Name,
-		"description":       cmd.Description,
-		"status":            "pending",
-		"eval_target_type":  cmd.EvalTargetType,
-		"eval_target_id":    cmd.EvalTargetID,
-		"eval_config":       cmd.EvalConfig,
-		"scorer_config_ids": cmd.ScorerConfigIDs,
-		"total_items":       0,
-		"completed_items":   0,
-		"failed_items":      0,
-		"score_summary":     map[string]interface{}{},
-		"created_at":        now.Format(time.RFC3339),
-		"updated_at":        now.Format(time.RFC3339),
-		"correlation_id":    correlationID,
+		"id":                 cmd.ID,
+		"tenant_id":          tenantID,
+		"dataset_id":         cmd.DatasetID,
+		"name":               cmd.Name,
+		"description":        cmd.Description,
+		"status":             "pending",
+		"eval_target_type":   cmd.EvalTargetType,
+		"eval_target_id":     cmd.EvalTargetID,
+		"eval_config":        cmd.EvalConfig,
+		"scorer_config_ids":  cmd.ScorerConfigIDs,
+		"dataset_version_id": cmd.DatasetVersionID,
+		"total_items":        0,
+		"completed_items":    0,
+		"failed_items":       0,
+		"score_summary":      map[string]interface{}{},
+		"created_at":         now.Format(time.RFC3339),
+		"updated_at":         now.Format(time.RFC3339),
+		"correlation_id":     correlationID,
 	}
 
 	data, _ := json.Marshal(payload)

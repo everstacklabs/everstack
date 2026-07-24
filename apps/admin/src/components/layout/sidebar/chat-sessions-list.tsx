@@ -73,11 +73,12 @@ export function ChatSessionsList() {
               }
             })
           }}
-          variant="ghost"
+          variant="outline"
+          size="icon"
           title="New chat"
-          className="h-6 w-6"
+          className="h-4"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-2.5 w-2.5" />
         </Button>
       </div>
 

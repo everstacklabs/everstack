@@ -122,9 +122,16 @@ func (h *MetricsTimeSeriesHandler) queryWindow(ctx context.Context, tsQuery *Met
 	case "provider":
 		labelExpr = "provider"
 		hasLabel = true
+	case "provider_api_key_id":
+		labelExpr = "provider_api_key_id"
+		hasLabel = true
 	default:
 		hasLabel = false
 	}
+
+	// provider_api_key_id lives only in the dedicated per-key rollup; every
+	// other timeseries dimension comes from trace_metrics_hourly.
+	source := breakdownAggregateSource(tsQuery.GroupBy)
 
 	// Build WHERE conditions — tenant_id is mandatory (early-return above)
 	conditions := []string{"period >= toStartOfHour(?)", "period <= ?", "tenant_id = ?"}
@@ -166,21 +173,21 @@ func (h *MetricsTimeSeriesHandler) queryWindow(ctx context.Context, tsQuery *Met
 				%s as ts,
 				%s as value,
 				%s as label
-			FROM trace_metrics_hourly
+			FROM %s
 			WHERE %s AND %s
 			GROUP BY ts, label
 			ORDER BY ts ASC, label ASC
-		`, timeBucket, valueExpr, labelExpr, where, labelFilter)
+		`, timeBucket, valueExpr, labelExpr, source, where, labelFilter)
 	} else {
 		sqlQuery = fmt.Sprintf(`
 			SELECT
 				%s as ts,
 				%s as value
-			FROM trace_metrics_hourly
+			FROM %s
 			WHERE %s
 			GROUP BY ts
 			ORDER BY ts ASC
-		`, timeBucket, valueExpr, where)
+		`, timeBucket, valueExpr, source, where)
 	}
 
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)

@@ -6,7 +6,7 @@
 // Catalog (each entry appears only when its backend dependency is wired):
 //   - builtins:  everstack_whoami, everstack_echo (zero-dep, prove the loop)
 //   - memory:    memory_query, memory_store     (vector memory backend)
-//   - web:       web_search, web_fetch          (Brave / Jina / local)
+//   - web:       web_search, web_fetch          (SearXNG / Jina / local)
 //   - agents:    list_agents, get_agent, run_agent
 //
 // run_agent is the headline: it lets any MCP client invoke a *deployed*
@@ -49,10 +49,10 @@ type Deps struct {
 	MemModel    string
 	MemDim      int
 
-	// Web (web_fetch needs only HTTPClient; web_search also needs the key)
-	HTTPClient      *http.Client
-	WebSearchAPIKey string
-	JinaAPIKey      string
+	// Web (web_fetch needs only HTTPClient; web_search also needs a SearXNG URL)
+	HTTPClient   *http.Client
+	WebSearchURL string // SearXNG base URL; empty disables web_search
+	JinaAPIKey   string
 
 	// Agents
 	AgentsDB *sqlx.DB         // for list_agents / get_agent (tenant-scoped queries)
@@ -131,10 +131,12 @@ func (p *Provider) buildHandlers(tenantID string) []tools.SyntheticToolHandler {
 	}
 
 	if p.d.HTTPClient != nil {
-		if p.d.WebSearchAPIKey != "" {
-			hs = append(hs, &tools.WebSearchHandler{APIKey: p.d.WebSearchAPIKey, HTTPClient: p.d.HTTPClient})
+		if p.d.WebSearchURL != "" {
+			hs = append(hs, &tools.WebSearchHandler{SearXNGURL: p.d.WebSearchURL, HTTPClient: p.d.HTTPClient})
 		}
-		hs = append(hs, &tools.WebFetchHandler{HTTPClient: p.d.HTTPClient, JinaAPIKey: p.d.JinaAPIKey})
+		// web_fetch omits HTTPClient so it uses the SSRF-guarded client — it
+		// fetches arbitrary agent-supplied URLs and must not reach internal hosts.
+		hs = append(hs, &tools.WebFetchHandler{JinaAPIKey: p.d.JinaAPIKey})
 	}
 
 	if p.d.AgentsDB != nil {

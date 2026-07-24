@@ -42,6 +42,8 @@ export type PlaygroundRunParams = {
     maxTokens?: number
     topP?: number
     metadata?: Record<string, string>
+    /** e.g. { type: 'json_object' } to request JSON output. */
+    responseFormat?: Record<string, unknown>
 }
 
 function roleEnum(r: PlaygroundMessage['role']): Role {
@@ -85,18 +87,13 @@ export async function* streamChatCompletion(
                       topP: params.topP ?? 0,
                   }
                 : undefined,
+        responseFormat: params.responseFormat as never,
         // Tag the completion so we can recognise playground re-runs in the
-        // traces list and link back to the originating span.
-        metadata: params.metadata
-            ? {
-                  fields: Object.fromEntries(
-                      Object.entries(params.metadata).map(([k, v]) => [
-                          k,
-                          { kind: { case: 'stringValue' as const, value: v } },
-                      ]),
-                  ),
-              }
-            : undefined,
+        // traces list and link back to the originating span. The proto field is
+        // a google.protobuf.Struct, which protobuf-es represents as a plain
+        // object here — pass the flat map directly (wrapping it in the
+        // low-level {fields:{kind:…}} shape would create a literal "fields" key).
+        metadata: (params.metadata ?? undefined) as never,
     })
 
     const stream = gatewayClient.chatCompletion(req, { signal: opts?.signal })

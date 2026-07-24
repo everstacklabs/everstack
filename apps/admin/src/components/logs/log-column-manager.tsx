@@ -82,8 +82,7 @@ export function LogColumnManager() {
         <>
             <Button
                 variant='outline'
-                size='sm'
-                className='h-7 gap-1.5 text-xs'
+                className='h-8 gap-1.5 text-xs'
                 onClick={() => setOpen(true)}
             >
                 <Settings2 className='size-3.5' />

@@ -117,7 +117,7 @@ func (s *Server) HandleSandboxFSList(w http.ResponseWriter, r *http.Request) {
 	}
 	p := r.URL.Query().Get("path")
 	if p == "" {
-		p = "/trooper"
+		p = "/workspace"
 	}
 	cleaned, err := cleanSandboxPath(p)
 	if err != nil {

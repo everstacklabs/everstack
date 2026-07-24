@@ -485,7 +485,8 @@ function OutcomeDashboardPage() {
   const baseFilters = useMemo(() => {
     const msMap: Record<string, number> = {
       '15m': 15 * 60 * 1000,
-      '1h': 60 * 60 * 1000,
+      '6h': 6 * 60 * 60 * 1000,
+      '12h': 12 * 60 * 60 * 1000,
       '24h': 24 * 60 * 60 * 1000,
       '3d': 3 * 24 * 60 * 60 * 1000,
       '7d': 7 * 24 * 60 * 60 * 1000,
@@ -1357,7 +1358,7 @@ function ScoreTrendChart({
   }, [previousSeries])
 
   const timeFmt =
-    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
+    timeRange === '15m' || timeRange === '6h' || timeRange === '12h' || timeRange === '24h'
       ? 'HH:mm'
       : 'MMM D'
 

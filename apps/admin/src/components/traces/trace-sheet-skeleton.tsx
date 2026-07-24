@@ -29,7 +29,7 @@ function SkeletonBlock({
 
 function TraceTreeSkeleton() {
     const rows = [
-        { width: '72%', depth: 0, active: true },
+        { width: '72%', depth: 0 },
         { width: '58%', depth: 1 },
         { width: '64%', depth: 1 },
         { width: '52%', depth: 2 },
@@ -50,12 +50,7 @@ function TraceTreeSkeleton() {
                 {rows.map((row, index) => (
                     <div
                         key={index}
-                        className={cn(
-                            'flex h-8 items-center gap-2 rounded border px-2',
-                            row.active
-                                ? 'border-brand-secondary-500/30 bg-brand-secondary-500/10'
-                                : 'border-transparent',
-                        )}
+                        className="flex h-8 items-center gap-2 rounded border border-transparent px-2"
                         style={{ paddingLeft: `${8 + row.depth * 20}px` }}
                     >
                         <SkeletonBlock className="size-5 shrink-0 rounded" />

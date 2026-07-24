@@ -123,7 +123,7 @@ export function ObservabilityControls({
     <Popover open={open} onOpenChange={setOpen}>
       <div
         className={cn(
-          'flex items-center gap-2 bg-brand-main-950 border-b border-brand-main-600 px-2 py-1.5 h-12 w-full',
+          'flex items-center gap-2 bg-brand-main-950 px-2 py-1 h-12 w-full',
           className,
         )}
       >
@@ -156,7 +156,7 @@ export function ObservabilityControls({
                 }
               })
             }
-            className="inline-flex h-8 items-center justify-center gap-2 whitespace-nowrap rounded border border-brand-main-500 bg-brand-main-950/10 px-3 py-[5px] text-sm font-medium text-brand-main-50 shadow-xs transition-all hover:border-brand-main-600 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 [&_svg]:pointer-events-none [&_svg]:shrink-0"
+            className="inline-flex h-8 items-center justify-center gap-2 whitespace-nowrap rounded border border-brand-main-500 bg-brand-main-950/10 px-3 py-[6px] text-sm font-medium text-brand-main-50 shadow-xs transition-all hover:border-brand-main-600 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 [&_svg]:pointer-events-none [&_svg]:shrink-0"
           >
             {isLiveMode ? (
               <>

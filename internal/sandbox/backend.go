@@ -139,16 +139,26 @@ type BrowserSidecarConfig struct {
 
 // Instance represents a running sandbox environment.
 type Instance struct {
-	ID                string         `json:"id"`
-	ContainerID       string         `json:"container_id"`
-	Status            Status         `json:"status"`
-	Config            InstanceConfig `json:"config"`
-	CreatedAt         time.Time      `json:"created_at"`
-	ExpiresAt         time.Time      `json:"expires_at"`
-	LastUsedAt        time.Time      `json:"last_used_at"`
-	IdleRetentionSecs int            `json:"idle_retention_secs"`
-	Backend           string         `json:"backend"`
-	InstanceID        string         `json:"instance_id,omitempty"`
+	ID          string         `json:"id"`
+	ContainerID string         `json:"container_id"`
+	Status      Status         `json:"status"`
+	Config      InstanceConfig `json:"config"`
+	CreatedAt   time.Time      `json:"created_at"`
+	// BillingStartedAt is the start of the currently-open compute billing
+	// window. CreatedAt is the durable sandbox identity timestamp and must not
+	// be reused for metering because a sandbox can sleep and later revive with
+	// the same ID. Zero means no compute window is open.
+	BillingStartedAt time.Time `json:"billing_started_at,omitempty"`
+	// BillingEndedAt pins the observed time compute disappeared while the
+	// immutable ledger close is pending. It prevents retry latency from being
+	// charged to the customer. It is cleared with BillingStartedAt after the
+	// ledger transaction commits.
+	BillingEndedAt    time.Time `json:"billing_ended_at,omitempty"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	LastUsedAt        time.Time `json:"last_used_at"`
+	IdleRetentionSecs int       `json:"idle_retention_secs"`
+	Backend           string    `json:"backend"`
+	InstanceID        string    `json:"instance_id,omitempty"`
 	// AgentTarget is the host:port of the specific firecracker-agent
 	// pod that owns this sandbox. Populated by the fcagent backend's
 	// Create after the load balancer picks a target; left empty by
@@ -360,7 +370,7 @@ type PortExposer interface {
 
 // Snapshotter is an optional interface that backends can implement to support
 // snapshotting a sandbox's working directory to a tar.gz file on the host.
-// Used by StopSandbox to persist /trooper before destroying the container.
+// Used by StopSandbox to persist /workspace before destroying the container.
 // When not implemented, the manager falls back to `docker cp`.
 type Snapshotter interface {
 	// Snapshot archives srcPath inside the sandbox to a local destPath (tar.gz).
@@ -371,7 +381,7 @@ type Snapshotter interface {
 
 // VMSnapshotter is an optional interface implemented by backends that can
 // produce a full-VM snapshot (memory + state + rootfs) to an object-storage
-// snapshot.Store. Distinct from Snapshotter, which is only the /trooper
+// snapshot.Store. Distinct from Snapshotter, which is only the /workspace
 // workspace tarball. Firecracker implements this; docker / k8s / fcagent-
 // gateway-side do not (the latter would proxy through to its remote agent).
 //

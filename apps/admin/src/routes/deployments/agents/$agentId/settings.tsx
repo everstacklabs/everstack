@@ -421,7 +421,7 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
               <Input
                 value={workingDirectory}
                 onChange={(event) => setWorkingDirectory(event.target.value)}
-                placeholder="/trooper"
+                placeholder="/workspace"
                 className={inputClass}
               />
             </div>

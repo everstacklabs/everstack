@@ -1307,7 +1307,7 @@ const SANDBOX_PRESETS: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'whitelist',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
   {
     id: 'sb_perf',
@@ -1322,7 +1322,7 @@ const SANDBOX_PRESETS: SandboxTemplate[] = [
     diskMb: 2048,
     timeoutSeconds: 600,
     networkMode: 'whitelist',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
   {
     id: 'sb_ubuntu',
@@ -1337,7 +1337,7 @@ const SANDBOX_PRESETS: SandboxTemplate[] = [
     diskMb: 2048,
     timeoutSeconds: 300,
     networkMode: 'whitelist',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
 ]
 

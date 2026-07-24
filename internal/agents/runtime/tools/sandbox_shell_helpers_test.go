@@ -139,7 +139,7 @@ func TestIsManualGitCloneBlocked(t *testing.T) {
 			name:     "blocked when repo preconfigured and git clone in shell command",
 			cfg:      cfgWithRepo,
 			language: "bash",
-			command:  "cd /trooper && git clone https://github.com/foo/bar.git",
+			command:  "cd /workspace && git clone https://github.com/foo/bar.git",
 			want:     true,
 		},
 		{
@@ -193,7 +193,7 @@ func TestPathRequiresRepo(t *testing.T) {
 	}{
 		{path: "/repo", want: true},
 		{path: "/repo/src/main.go", want: true},
-		{path: "/trooper/repo", want: false},
+		{path: "/workspace/repo", want: false},
 		{path: "/tmp/repo", want: false},
 	}
 
@@ -217,25 +217,25 @@ func TestShouldEnsureRepoForShellCommand(t *testing.T) {
 		{
 			name:    "repo path in command",
 			command: "cd /repo && ls -la",
-			workDir: "/trooper",
+			workDir: "/workspace",
 			want:    true,
 		},
 		{
 			name:    "git command",
 			command: "git status",
-			workDir: "/trooper",
+			workDir: "/workspace",
 			want:    true,
 		},
 		{
 			name:    "git version command does not require repo",
 			command: "git --version",
-			workDir: "/trooper",
+			workDir: "/workspace",
 			want:    false,
 		},
 		{
 			name:    "git global config does not require repo",
 			command: "git config --global user.name \"Agent\"",
-			workDir: "/trooper",
+			workDir: "/workspace",
 			want:    false,
 		},
 		{
@@ -247,13 +247,13 @@ func TestShouldEnsureRepoForShellCommand(t *testing.T) {
 		{
 			name:    "git help does not require repo",
 			command: "git help commit",
-			workDir: "/trooper",
+			workDir: "/workspace",
 			want:    false,
 		},
 		{
 			name:    "non repo command",
-			command: "ls -la /trooper",
-			workDir: "/trooper",
+			command: "ls -la /workspace",
+			workDir: "/workspace",
 			want:    false,
 		},
 	}

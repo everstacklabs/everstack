@@ -15,7 +15,7 @@ import {
 
 // FilesTab is a Daytona-style file browser over the sandbox fs API:
 // breadcrumb navigation, upload into the current directory, download
-// and delete per entry, new-folder. Defaults to /trooper (the
+// and delete per entry, new-folder. Defaults to /workspace (the
 // workspace) since that is where user data lives.
 
 const filesQueryKey = (sandboxId: string, path: string) =>
@@ -38,7 +38,7 @@ export function FilesTab() {
     const inst = instances.find((i) => i.id === activeSandboxId)
     const running = inst ? isSandboxRunning(inst) : false
 
-    const [path, setPath] = useState('/trooper')
+    const [path, setPath] = useState('/workspace')
     const queryClient = useQueryClient()
     const fileInputRef = useRef<HTMLInputElement>(null)
     const [busy, setBusy] = useState(false)

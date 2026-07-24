@@ -218,9 +218,11 @@ const (
 	GuardrailViolations = "violations"     // detail of what was flagged
 
 	// Provider-specific metadata (enhanced observability)
-	ProviderAPIVersion = "provider.api_version" // Provider API version
-	ProviderRegion     = "provider.region"      // Provider region/datacenter
-	ProviderEndpoint   = "provider.endpoint"    // Provider endpoint URL
+	ProviderAPIVersion = "provider.api_version"  // Provider API version
+	ProviderRegion     = "provider.region"       // Provider region/datacenter
+	ProviderEndpoint   = "provider.endpoint"     // Provider endpoint URL
+	ProviderAPIKeyID   = "provider.api_key_id"   // Upstream provider API key ID (uuid) that served the call
+	ProviderAPIKeyName = "provider.api_key_name" // Human label of the upstream provider API key
 
 	// Timing breakdowns (enhanced observability)
 	TimingNormalization   = "timing.normalization_ms"    // Time spent normalizing request

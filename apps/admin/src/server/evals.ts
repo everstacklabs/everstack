@@ -21,6 +21,8 @@ import type {
     GetEvalRunSummaryResponse,
     CompareEvalRunsRequest,
     CompareEvalRunsResponse,
+    ListComparisonRowsRequest,
+    ListComparisonRowsResponse,
     SetBaselineRequest,
     SetBaselineResponse,
     CreateEvalScheduleRequest,
@@ -33,9 +35,20 @@ import type {
     UpdateEvalScheduleResponse,
     DeleteEvalScheduleRequest,
     DeleteEvalScheduleResponse,
+    CreateSamplingEvalRuleRequest,
+    CreateSamplingEvalRuleResponse,
+    ListSamplingEvalRulesRequest,
+    ListSamplingEvalRulesResponse,
+    UpdateSamplingEvalRuleRequest,
+    UpdateSamplingEvalRuleResponse,
+    DeleteSamplingEvalRuleRequest,
+    DeleteSamplingEvalRuleResponse,
+    RunSamplingEvalRuleNowRequest,
+    RunSamplingEvalRuleNowResponse,
     EvalRun,
     EvalRunItem,
     EvalSchedule,
+    SamplingEvalRule,
 } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 import {
     CreateEvalRunRequestSchema,
@@ -47,12 +60,18 @@ import {
     GetEvalRunItemsRequestSchema,
     GetEvalRunSummaryRequestSchema,
     CompareEvalRunsRequestSchema,
+    ListComparisonRowsRequestSchema,
     SetBaselineRequestSchema,
     CreateEvalScheduleRequestSchema,
     GetEvalScheduleRequestSchema,
     ListEvalSchedulesRequestSchema,
     UpdateEvalScheduleRequestSchema,
     DeleteEvalScheduleRequestSchema,
+    CreateSamplingEvalRuleRequestSchema,
+    ListSamplingEvalRulesRequestSchema,
+    UpdateSamplingEvalRuleRequestSchema,
+    DeleteSamplingEvalRuleRequestSchema,
+    RunSamplingEvalRuleNowRequestSchema,
 } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 
 type JsonObject = { [k: string]: JsonValue }
@@ -166,14 +185,39 @@ export async function getEvalRunSummary(runId: string, tenantId: string): Promis
 export type CompareEvalRunsParams = {
     tenantId?: string
     runIds: string[]
+    /**
+     * When true, the engine materializes the comparison (both runs must be
+     * terminal) and the response carries `comparisonId` for ListComparisonRows.
+     */
+    persist?: boolean
 }
 
 export async function compareEvalRuns(params: CompareEvalRunsParams): Promise<CompareEvalRunsResponse> {
     const req: CompareEvalRunsRequest = create(CompareEvalRunsRequestSchema, {
         tenantId: params.tenantId ?? '',
         evalRunIds: params.runIds,
+        persist: params.persist ?? false,
     })
     return evalClient.compareEvalRuns(req)
+}
+
+export type ListComparisonRowsParams = {
+    tenantId: string
+    comparisonId: string
+    limit?: number
+    offset?: number
+    onlyRegressions?: boolean
+}
+
+export async function listComparisonRows(params: ListComparisonRowsParams): Promise<ListComparisonRowsResponse> {
+    const req: ListComparisonRowsRequest = create(ListComparisonRowsRequestSchema, {
+        tenantId: params.tenantId,
+        comparisonId: params.comparisonId,
+        limit: params.limit ?? 50,
+        offset: params.offset ?? 0,
+        onlyRegressions: params.onlyRegressions ?? false,
+    })
+    return evalClient.listComparisonRows(req)
 }
 
 // ─── Baseline ────────────────────────────────────────────────────────
@@ -266,4 +310,101 @@ export async function deleteEvalSchedule(id: string, tenantId: string): Promise<
     return evalClient.deleteEvalSchedule(req)
 }
 
-export type { EvalRun, EvalRunItem, EvalSchedule }
+// ─── Sampling / Online Eval Rules ────────────────────────────────────
+
+export type CreateSamplingEvalRuleParams = {
+    tenantId: string
+    name: string
+    description?: string
+    filterPredicate?: JsonObject
+    sampleRate?: number
+    scorerConfigIds: string[]
+    lookbackSeconds?: number
+    intervalSeconds?: number
+    enabled?: boolean
+}
+
+export async function createSamplingEvalRule(
+    params: CreateSamplingEvalRuleParams,
+): Promise<CreateSamplingEvalRuleResponse> {
+    const req: CreateSamplingEvalRuleRequest = create(CreateSamplingEvalRuleRequestSchema, {
+        tenantId: params.tenantId,
+        name: params.name,
+        description: params.description,
+        filterPredicate: params.filterPredicate,
+        sampleRate: params.sampleRate,
+        scorerConfigIds: params.scorerConfigIds,
+        lookbackSeconds: params.lookbackSeconds,
+        intervalSeconds: params.intervalSeconds,
+        enabled: params.enabled,
+    })
+    return evalClient.createSamplingEvalRule(req)
+}
+
+export type ListSamplingEvalRulesParams = {
+    tenantId?: string
+    enabledOnly?: boolean
+    limit?: number
+    offset?: number
+}
+
+export async function listSamplingEvalRules(
+    params: ListSamplingEvalRulesParams = {},
+): Promise<ListSamplingEvalRulesResponse> {
+    const req: ListSamplingEvalRulesRequest = create(ListSamplingEvalRulesRequestSchema, {
+        tenantId: params.tenantId ?? '',
+        enabledOnly: params.enabledOnly,
+        limit: params.limit,
+        offset: params.offset,
+    })
+    return evalClient.listSamplingEvalRules(req)
+}
+
+export type UpdateSamplingEvalRuleParams = {
+    id: string
+    tenantId: string
+    name?: string
+    description?: string
+    filterPredicate?: JsonObject
+    sampleRate?: number
+    scorerConfigIds?: string[]
+    lookbackSeconds?: number
+    intervalSeconds?: number
+    enabled?: boolean
+}
+
+export async function updateSamplingEvalRule(
+    params: UpdateSamplingEvalRuleParams,
+): Promise<UpdateSamplingEvalRuleResponse> {
+    const req: UpdateSamplingEvalRuleRequest = create(UpdateSamplingEvalRuleRequestSchema, {
+        tenantId: params.tenantId,
+        id: params.id,
+        name: params.name,
+        description: params.description,
+        filterPredicate: params.filterPredicate,
+        sampleRate: params.sampleRate,
+        scorerConfigIds: params.scorerConfigIds ?? [],
+        lookbackSeconds: params.lookbackSeconds,
+        intervalSeconds: params.intervalSeconds,
+        enabled: params.enabled,
+    })
+    return evalClient.updateSamplingEvalRule(req)
+}
+
+export async function deleteSamplingEvalRule(
+    id: string,
+    tenantId: string,
+): Promise<DeleteSamplingEvalRuleResponse> {
+    const req: DeleteSamplingEvalRuleRequest = create(DeleteSamplingEvalRuleRequestSchema, { tenantId, id })
+    return evalClient.deleteSamplingEvalRule(req)
+}
+
+export async function runSamplingEvalRuleNow(
+    id: string,
+    tenantId: string,
+): Promise<RunSamplingEvalRuleNowResponse> {
+    const req: RunSamplingEvalRuleNowRequest = create(RunSamplingEvalRuleNowRequestSchema, { tenantId, id })
+    return evalClient.runSamplingEvalRuleNow(req)
+}
+
+export type { EvalRun, EvalRunItem, EvalSchedule, SamplingEvalRule }

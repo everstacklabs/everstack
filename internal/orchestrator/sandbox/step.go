@@ -17,7 +17,7 @@ import (
 // step() tests can mock without importing the manager.
 //
 // History: step() used to call the raw backend directly, which meant a
-// reconciler-driven stop destroyed the VM WITHOUT snapshotting /trooper
+// reconciler-driven stop destroyed the VM WITHOUT snapshotting /workspace
 // and a revive recreated a blank workspace. Data loss, fixed by moving
 // all side effects behind this interface.
 type Executor interface {
@@ -217,6 +217,9 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		next.Status = StateRunning
 		if inst != nil {
 			next.ContainerID = nullable(inst.ContainerID)
+			if !inst.BillingStartedAt.IsZero() {
+				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}
+			}
 			// fcagent's Create populates AgentTarget with the picked
 			// host:port; other backends leave it empty (no per-instance
 			// agent address) so we just skip the column write.
@@ -253,7 +256,7 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		}
 
 	case StateStopping:
-		// ExecuteStop snapshots /trooper BEFORE destroying the VM and
+		// ExecuteStop snapshots /workspace BEFORE destroying the VM and
 		// returns the tarball ref to persist; a reconciler-driven stop
 		// is data-preserving exactly like the user-facing one.
 		snapshotRef, err := ex.ExecuteStop(ctx, row.ID)
@@ -337,7 +340,7 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		}
 
 	case StateReviving:
-		// ExecuteRevive recreates the VM AND restores /trooper from the
+		// ExecuteRevive recreates the VM AND restores /workspace from the
 		// local tarball, or from object storage when the row was
 		// archived. Config parsing lives in the executor (it loads the
 		// saved config from the DB row itself).
@@ -350,6 +353,9 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		next.Status = StateRunning
 		if inst != nil {
 			next.ContainerID = nullable(inst.ContainerID)
+			if !inst.BillingStartedAt.IsZero() {
+				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}
+			}
 			if inst.AgentTarget != "" {
 				next.AgentTarget = nullable(inst.AgentTarget)
 			}

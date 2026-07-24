@@ -107,6 +107,10 @@ export interface AgentConfig {
     tools: string[]
     temperature: number
     maxTokens: number
+    browser: {
+      enabled: boolean
+      headless: boolean
+    }
   }
   maxIterations: number
   maxToolCallsPerTurn: number
@@ -184,9 +188,9 @@ export interface TTSConfig {
   instructions: string // Natural language style instructions (Qwen instruct models)
   temperature: number
   topP: number
-  stability: number  // Voice stability (0-1)
+  stability: number // Voice stability (0-1)
   similarity: number // Voice similarity boost (0-1)
-  style: number      // Style exaggeration (0-1)
+  style: number // Style exaggeration (0-1)
   enhancement: boolean // Audio enhancement (normalize + noise gate)
   speakerBoost: number // Speaker volume boost (0-1)
 }
@@ -260,7 +264,13 @@ export interface HandleDef {
 }
 
 // Node category for the palette
-export type NodeCategory = 'input' | 'middleware' | 'ai' | 'processing' | 'logic' | 'output'
+export type NodeCategory =
+  | 'input'
+  | 'middleware'
+  | 'ai'
+  | 'processing'
+  | 'logic'
+  | 'output'
 
 // Node type metadata for the palette/registry
 export interface NodeTypeMeta {

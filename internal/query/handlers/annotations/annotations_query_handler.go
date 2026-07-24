@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // ---------------------------------------------------------------------------
@@ -411,10 +411,13 @@ func (h *GetNextItemHandler) Handle(ctx context.Context, q query.Query) (interfa
 	var out QueueItemReadModel
 	err := h.db.GetContext(ctx, &out, `
 		SELECT * FROM annotation_queue_items
-		WHERE queue_id = $1 AND tenant_id = $2 AND status = 'pending'
+		WHERE queue_id = $1
+			AND tenant_id = $2
+			AND status = 'pending'
+			AND (assigned_to = $3 OR assigned_to = '')
 		ORDER BY priority DESC, created_at ASC
 		LIMIT 1
-	`, qry.QueueID, qry.TenantID)
+	`, qry.QueueID, qry.TenantID, qry.AnnotatorID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -430,11 +433,24 @@ func (h *GetNextItemHandler) Handle(ctx context.Context, q query.Query) (interfa
 	// If an annotator is specified, update the assignment (side-effect for convenience)
 	if qry.AnnotatorID != "" {
 		now := time.Now()
-		_, _ = h.db.ExecContext(ctx, `
+		result, err := h.db.ExecContext(ctx, `
 			UPDATE annotation_queue_items
 			SET assigned_to = $1, assigned_at = $2, status = 'in_progress', updated_at = $3
-			WHERE id = $4 AND tenant_id = $5 AND status = 'pending'
+			WHERE id = $4
+				AND tenant_id = $5
+				AND status = 'pending'
+				AND (assigned_to = $1 OR assigned_to = '')
 		`, qry.AnnotatorID, now, now, out.ID, qry.TenantID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to assign next annotation item: %w", err)
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return nil, fmt.Errorf("failed to verify next annotation item assignment: %w", err)
+		}
+		if rowsAffected == 0 {
+			return nil, nil
+		}
 		out.AssignedTo = sql.NullString{String: qry.AnnotatorID, Valid: true}
 		out.AssignedAt = sql.NullTime{Time: now, Valid: true}
 		out.Status = "in_progress"

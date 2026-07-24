@@ -15,7 +15,7 @@ export function TopbarNav() {
 
     return (
         <header className={cn(
-            'w-full border-b backdrop-blur-2xl border-brand-main-600 min-h-10 flex items-center justify-between',
+            'w-full border-b backdrop-blur-2xl border-brand-main-600 bg-brand-main-700/50 min-h-10 flex items-center justify-between',
             'sticky top-0 z-10 py-0.5',
         )}>
             <div className={cn("mx-auto pl-2 pr-2 py-1.5 w-full")}>

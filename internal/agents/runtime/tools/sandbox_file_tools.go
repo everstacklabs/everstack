@@ -32,13 +32,13 @@ func isPathWithinBase(path, base string) bool {
 
 func defaultWorkingDirectory(allowedWorkingDirectory string) string {
 	if strings.TrimSpace(allowedWorkingDirectory) == "" {
-		return "/trooper"
+		return "/workspace"
 	}
 	clean := filepath.Clean(strings.TrimSpace(allowedWorkingDirectory))
-	if strings.HasPrefix(clean, "/trooper") || strings.HasPrefix(clean, "/tmp") || strings.HasPrefix(clean, "/repo") {
+	if strings.HasPrefix(clean, "/workspace") || strings.HasPrefix(clean, "/tmp") || strings.HasPrefix(clean, "/repo") {
 		return clean
 	}
-	return "/trooper"
+	return "/workspace"
 }
 
 func validatePathWithinConstraint(path, allowedWorkingDirectory string) string {
@@ -58,8 +58,8 @@ func validateReadablePath(path string) string {
 		return "path is required"
 	}
 	cleanPath := filepath.Clean(path)
-	if !strings.HasPrefix(cleanPath, "/trooper") && !strings.HasPrefix(cleanPath, "/tmp") && !strings.HasPrefix(cleanPath, "/repo") {
-		return "path must be under /trooper, /tmp, or /repo"
+	if !strings.HasPrefix(cleanPath, "/workspace") && !strings.HasPrefix(cleanPath, "/tmp") && !strings.HasPrefix(cleanPath, "/repo") {
+		return "path must be under /workspace, /tmp, or /repo"
 	}
 	return ""
 }
@@ -81,8 +81,8 @@ func validateWritablePath(path string) string {
 	if strings.HasPrefix(cleanPath, "/repo") {
 		return "/repo is a read-only mount and cannot be written to"
 	}
-	if !strings.HasPrefix(cleanPath, "/trooper") && !strings.HasPrefix(cleanPath, "/tmp") {
-		return "path must be under /trooper or /tmp"
+	if !strings.HasPrefix(cleanPath, "/workspace") && !strings.HasPrefix(cleanPath, "/tmp") {
+		return "path must be under /workspace or /tmp"
 	}
 	return ""
 }
@@ -188,7 +188,7 @@ func (h *sandboxEditHandler) Definition() gw.ToolDefinition {
 				"properties": map[string]interface{}{
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Absolute path to the file (e.g., /trooper/app.py).",
+						"description": "Absolute path to the file (e.g., /workspace/app.py).",
 					},
 					"old_string": map[string]interface{}{
 						"type":        "string",
@@ -301,7 +301,7 @@ func (h *sandboxGrepHandler) Definition() gw.ToolDefinition {
 					},
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Directory or file to search in (default: /trooper).",
+						"description": "Directory or file to search in (default: /workspace).",
 					},
 					"include": map[string]interface{}{
 						"type":        "string",
@@ -449,7 +449,7 @@ func (h *sandboxGlobHandler) Definition() gw.ToolDefinition {
 					},
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Root directory to search from (default: /trooper).",
+						"description": "Root directory to search from (default: /workspace).",
 					},
 					"max_results": map[string]interface{}{
 						"type":        "integer",
@@ -579,7 +579,7 @@ func (h *sandboxPatchHandler) Definition() gw.ToolDefinition {
 					},
 					"working_directory": map[string]interface{}{
 						"type":        "string",
-						"description": "Base directory for applying the patch (default: /trooper).",
+						"description": "Base directory for applying the patch (default: /workspace).",
 					},
 					"strip": map[string]interface{}{
 						"type":        "integer",

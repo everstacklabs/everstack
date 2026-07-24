@@ -55,6 +55,10 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	if err := s.sandboxMgr.RequireSandboxBilling(tenantID); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+	}
 
 	// Start from template config if provided, otherwise use defaults
 	var cfg sandbox.SandboxConfig
@@ -252,6 +256,16 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.ComputerUse = true
 	}
 
+	// The async lifecycle path writes directly to the reconciler repository
+	// instead of passing through SandboxManager.GetOrCreate. Apply the same
+	// tenant caps and managed fixed-size policy before a pending allocation is
+	// accepted so API clients cannot bypass the priced machine catalog.
+	cfg = s.sandboxMgr.ClampToGlobalLimitsForTenant(cfg, tenantID)
+	if err := s.sandboxMgr.ValidateSandboxMachineProfile(cfg, tenantID); err != nil {
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
 	s.injectPortExposureDomain(&cfg)
 
 	// Async reconciler path: when the lifecycle repo is wired, write a
@@ -288,6 +302,12 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("CreateSandbox: failed to create sandbox")
 		telemetry.RecordError(span, err)
+		if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
+			return nil, connect.NewError(connect.CodeResourceExhausted, err)
+		}
+		if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	span.SetAttributes(
@@ -372,7 +392,7 @@ func (s *Server) createSandboxAsync(
 		NetworkMode:       sandbox.NetworkMode(cfg.NetworkMode),
 		AllowedHosts:      cfg.AllowedHosts,
 		EnvVars:           envVars,
-		WorkDir:           "/trooper",
+		WorkDir:           "/workspace",
 		TenantID:          tenantID,
 		SessionID:         sessionID,
 		Name:              cfg.Name,
@@ -473,19 +493,30 @@ func (s *Server) createSandboxAsync(
 
 	insCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	inserted, err := s.lifecycleRepo.InsertPending(insCtx, row)
+	if err := s.sandboxMgr.RequireConcurrentSandboxSlot(insCtx, tenantID, row.ID); err != nil {
+		telemetry.RecordError(span, err)
+		if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
+			return nil, connect.NewError(connect.CodeResourceExhausted, err)
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	concurrentLimit := s.sandboxMgr.ConcurrentSandboxLimit(tenantID)
+	inserted, err := s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit)
 	if errors.Is(err, sandboxlc.ErrTerminalRow) {
 		// A previous sandbox with this id terminated; can't resurrect.
 		// Append a uniqueness suffix and try once more — most callers
 		// use a fresh sessionID per Create so this is rare, but we
 		// avoid hard-failing on the user's click.
 		row.ID = row.ID + "_" + uuid.New().String()[:6]
-		inserted, err = s.lifecycleRepo.InsertPending(insCtx, row)
+		inserted, err = s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit)
 	}
 	if err != nil {
 		logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
 			Error("createSandboxAsync: InsertPending failed")
 		telemetry.RecordError(span, err)
+		if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
+			return nil, connect.NewError(connect.CodeResourceExhausted, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 

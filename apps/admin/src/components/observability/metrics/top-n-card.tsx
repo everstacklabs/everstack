@@ -20,6 +20,7 @@ export function TopNCard({
   rows,
   totalGroups,
   valueFormatter,
+  labelFormatter,
   compare = false,
   onRowClick,
 }: {
@@ -28,6 +29,9 @@ export function TopNCard({
   rows: TopNRow[]
   totalGroups?: bigint | number
   valueFormatter: (value: number) => string
+  // Maps a row key to its display label (e.g. provider-key id -> human name).
+  // Defaults to showing the raw key.
+  labelFormatter?: (key: string) => string
   compare?: boolean
   onRowClick?: (key: string) => void
 }) {
@@ -37,7 +41,9 @@ export function TopNCard({
       <CardContent className="px-3">
         <div className="mb-2 flex items-center justify-between gap-3">
           <div className="flex items-center gap-1">
-            <span className="text-[11px] uppercase text-white/45 light:text-black/45">{title}</span>
+            <span className="text-[11px] uppercase text-white/45 light:text-black/45">
+              {title}
+            </span>
             {info && (
               <Tooltip
                 content={
@@ -98,7 +104,7 @@ export function TopNCard({
                         </span>
                       )}
                       <span className="truncate font-mono text-xs text-white/85 light:text-black/85">
-                        {row.key}
+                        {labelFormatter ? labelFormatter(row.key) : row.key}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">

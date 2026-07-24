@@ -83,7 +83,7 @@ func (h *browserNavigateHandler) Execute(ctx context.Context, args map[string]in
 				Debug("browser_navigate: WaitLoad failed (continuing)")
 		}
 	default: // "domcontentloaded" or empty — fast default
-		if err := page.Timeout(5 * time.Second).WaitDOMStable(500*time.Millisecond, 0.1); err != nil {
+		if err := page.Timeout(5*time.Second).WaitDOMStable(500*time.Millisecond, 0.1); err != nil {
 			logger.WithFields("url", url, "error", err.Error()).
 				Debug("browser_navigate: WaitDOMStable failed (continuing)")
 		}
@@ -127,7 +127,7 @@ func (h *browserNavigateHandler) Execute(ctx context.Context, args map[string]in
 
 	// Auto-screenshot: emit a screenshot so the frontend browser panel has a
 	// fallback to display even when the WebSocket stream isn't delivering frames.
-	go emitAutoScreenshot(h.bctx, page)
+	captureAutoScreenshot(h.bctx, page)
 
 	logger.WithFields("url", url, "total_ms", time.Since(start).Milliseconds(), "result_len", len(observed)).
 		Info("browser_navigate: completed")
@@ -172,7 +172,7 @@ func (h *browserObserveHandler) Execute(ctx context.Context, _ map[string]interf
 
 	logger.WithFields("total_ms", time.Since(start).Milliseconds(), "result_len", len(observed)).
 		Info("browser_observe: completed")
-	emitBrowserAction(h.bctx, "observe", "")
+	emitBrowserActionWithSnapshot(h.bctx, page, "observe", "")
 	return observed, nil
 }
 
@@ -247,10 +247,8 @@ func (h *browserClickHandler) Execute(ctx context.Context, args map[string]inter
 		return fmt.Sprintf("Failed to click element: %s", err.Error()), nil
 	}
 
-	emitBrowserAction(h.bctx, "click", ref)
-
 	// Wait for page to settle after click — pages often load new content
-	if err := page.Timeout(5 * time.Second).WaitDOMStable(800*time.Millisecond, 0.1); err != nil {
+	if err := page.Timeout(5*time.Second).WaitDOMStable(800*time.Millisecond, 0.1); err != nil {
 		logger.WithFields("ref", ref, "error", err.Error()).
 			Debug("browser_click: WaitDOMStable timed out (continuing)")
 	}
@@ -260,8 +258,8 @@ func (h *browserClickHandler) Execute(ctx context.Context, args map[string]inter
 	// and causes the conversation to hit rate limits.
 	h.bctx.observePage(page)
 
-	// Auto-screenshot so the frontend browser panel updates after the click
-	go emitAutoScreenshot(h.bctx, page)
+	// Record the successful action and its post-action visual state.
+	emitBrowserActionWithSnapshot(h.bctx, page, "click", ref)
 
 	logger.WithFields("ref", ref, "text", text, "total_ms", time.Since(start).Milliseconds()).
 		Info("browser_click: completed")
@@ -368,8 +366,6 @@ func (h *browserTypeHandler) Execute(ctx context.Context, args map[string]interf
 		return fmt.Sprintf("Failed to type text: %s", err.Error()), nil
 	}
 
-	emitBrowserAction(h.bctx, "type", ref)
-
 	result := fmt.Sprintf("Typed %d characters into %s", len(text), ref)
 
 	if submit {
@@ -384,10 +380,12 @@ func (h *browserTypeHandler) Execute(ctx context.Context, args map[string]interf
 			}
 			// Silently refresh element indices (compact — don't dump full observe)
 			h.bctx.observePage(page)
-			go emitAutoScreenshot(h.bctx, page)
 			result += ". Call browser_observe to see the updated page."
 		}
 	}
+	// Never include typed text in the event; retain only the target and the
+	// post-action page image so secrets cannot leak into structured logs.
+	emitBrowserActionWithSnapshot(h.bctx, page, "type", ref)
 
 	logger.WithFields("ref", ref, "text_len", len(text), "submit", submit, "total_ms", time.Since(start).Milliseconds()).
 		Info("browser_type: completed")
@@ -484,13 +482,17 @@ func (h *browserScreenshotHandler) Execute(ctx context.Context, args map[string]
 	}
 
 	savePath := "/tmp/screenshot.jpg"
-	writeErr := h.bctx.SandboxCtx.Manager.WriteFile(ctx, h.bctx.SandboxCtx.SessionID, savePath, data)
+	var writeErr error
+	canWriteSandbox := h.bctx.SandboxCtx != nil && h.bctx.SandboxCtx.Manager != nil
+	if canWriteSandbox {
+		writeErr = h.bctx.SandboxCtx.Manager.WriteFile(ctx, h.bctx.SandboxCtx.SessionID, savePath, data)
+	}
 
 	if returnBase64 {
 		const maxBase64Bytes = 100_000
 		b64 := base64.StdEncoding.EncodeToString(data)
 		if len(b64) > maxBase64Bytes {
-			if writeErr == nil {
+			if canWriteSandbox && writeErr == nil {
 				return fmt.Sprintf("Screenshot saved to %s (%d bytes). Base64 omitted — too large.", savePath, len(data)), nil
 			}
 			return fmt.Sprintf("Screenshot taken (%d bytes) but too large to return as base64.", len(data)), nil
@@ -498,8 +500,11 @@ func (h *browserScreenshotHandler) Execute(ctx context.Context, args map[string]
 		return fmt.Sprintf("Screenshot taken (%d bytes).\nBase64:\n%s", len(data), b64), nil
 	}
 
-	if writeErr != nil {
+	if canWriteSandbox && writeErr != nil {
 		return fmt.Sprintf("Screenshot taken (%d bytes) but could not save: %s", len(data), writeErr.Error()), nil
+	}
+	if !canWriteSandbox {
+		return fmt.Sprintf("Screenshot captured (%d bytes)", len(data)), nil
 	}
 
 	return fmt.Sprintf("Screenshot saved to %s (%d bytes)", savePath, len(data)), nil
@@ -562,7 +567,7 @@ func (h *browserEvaluateHandler) Execute(ctx context.Context, args map[string]in
 		val = val[:browserMaxTextLen] + "...(truncated)"
 	}
 
-	emitBrowserAction(h.bctx, "evaluate", "")
+	emitBrowserActionWithSnapshot(h.bctx, page, "evaluate", "")
 	return fmt.Sprintf("Result: %s", val), nil
 }
 
@@ -638,11 +643,13 @@ func (h *browserWaitHandler) Execute(ctx context.Context, args map[string]interf
 		if err := el.WaitInvisible(); err != nil {
 			return fmt.Sprintf("Timeout waiting for '%s' to become hidden: %s", selector, err.Error()), nil
 		}
+		emitBrowserActionWithSnapshot(h.bctx, page, "wait_hidden", selector)
 		return fmt.Sprintf("Element '%s' is now hidden", selector), nil
 	case "attached":
 		if _, err := timedPage.Element(selector); err != nil {
 			return fmt.Sprintf("Timeout waiting for '%s' to be attached: %s", selector, err.Error()), nil
 		}
+		emitBrowserActionWithSnapshot(h.bctx, page, "wait_attached", selector)
 		return fmt.Sprintf("Element '%s' is attached to DOM", selector), nil
 	default: // "visible"
 		el, elErr := timedPage.Element(selector)
@@ -652,6 +659,7 @@ func (h *browserWaitHandler) Execute(ctx context.Context, args map[string]interf
 		if err := el.WaitVisible(); err != nil {
 			return fmt.Sprintf("Element '%s' found but not visible within timeout: %s", selector, err.Error()), nil
 		}
+		emitBrowserActionWithSnapshot(h.bctx, page, "wait_visible", selector)
 		return fmt.Sprintf("Element '%s' is visible", selector), nil
 	}
 }
@@ -725,7 +733,7 @@ func (h *browserScrollHandler) Execute(ctx context.Context, args map[string]inte
 		if index > 0 {
 			ref = fmt.Sprintf("[%d]", int(index))
 		}
-		emitBrowserAction(h.bctx, "scroll_into_view", ref)
+		emitBrowserActionWithSnapshot(h.bctx, page, "scroll_into_view", ref)
 		return fmt.Sprintf("Scrolled element %s into view", ref), nil
 	}
 
@@ -755,7 +763,7 @@ func (h *browserScrollHandler) Execute(ctx context.Context, args map[string]inte
 		return fmt.Sprintf("Scrolled %s by %dpx", direction, amount), nil
 	}
 
-	emitBrowserAction(h.bctx, "scroll", direction)
+	emitBrowserActionWithSnapshot(h.bctx, page, "scroll", direction)
 	return fmt.Sprintf("Scrolled %s by %dpx. Position: %s", direction, amount, pos.Value.Str()), nil
 }
 
@@ -836,7 +844,7 @@ func (h *browserSelectHandler) Execute(ctx context.Context, args map[string]inte
 	if index > 0 {
 		ref = fmt.Sprintf("[%d]", int(index))
 	}
-	emitBrowserAction(h.bctx, "select", ref)
+	emitBrowserActionWithSnapshot(h.bctx, page, "select", ref)
 	return fmt.Sprintf("Selected %v in %s", values, ref), nil
 }
 
@@ -893,6 +901,9 @@ func (h *browserTabsHandler) Execute(ctx context.Context, args map[string]interf
 		if err != nil {
 			return fmt.Sprintf("Failed to list tabs: %s", err.Error()), nil
 		}
+		h.bctx.mu.Lock()
+		activePage := h.bctx.page
+		h.bctx.mu.Unlock()
 		var lines []string
 		for _, p := range pages {
 			info, _ := p.Info()
@@ -903,10 +914,14 @@ func (h *browserTabsHandler) Execute(ctx context.Context, args map[string]interf
 				url = info.URL
 			}
 			active := ""
-			if h.bctx.page != nil && p.TargetID == h.bctx.page.TargetID {
+			if activePage != nil && p.TargetID == activePage.TargetID {
 				active = " (active)"
 			}
 			lines = append(lines, fmt.Sprintf("- %s: %s — %s%s", p.TargetID, title, url, active))
+		}
+		emitBrowserAction(h.bctx, "tabs_list", "")
+		if activePage != nil {
+			captureAutoScreenshot(h.bctx, activePage)
 		}
 		return fmt.Sprintf("Open tabs (%d):\n%s", len(pages), strings.Join(lines, "\n")), nil
 
@@ -923,6 +938,7 @@ func (h *browserTabsHandler) Execute(ctx context.Context, args map[string]interf
 		h.bctx.page = page
 		h.bctx.pages[string(page.TargetID)] = page
 		h.bctx.mu.Unlock()
+		emitBrowserActionWithSnapshot(h.bctx, page, "tabs_new", string(page.TargetID))
 		return fmt.Sprintf("Opened new tab %s at %s", page.TargetID, url), nil
 
 	case "switch":
@@ -957,6 +973,7 @@ func (h *browserTabsHandler) Execute(ctx context.Context, args map[string]interf
 		h.bctx.mu.Lock()
 		h.bctx.page = targetPage
 		h.bctx.mu.Unlock()
+		emitBrowserActionWithSnapshot(h.bctx, targetPage, "tabs_switch", tabID)
 		return fmt.Sprintf("Switched to tab %s", tabID), nil
 
 	case "close":
@@ -975,6 +992,13 @@ func (h *browserTabsHandler) Execute(ctx context.Context, args map[string]interf
 		h.bctx.mu.Unlock()
 		if targetPage != nil {
 			_ = targetPage.Close()
+		}
+		emitBrowserAction(h.bctx, "tabs_close", tabID)
+		h.bctx.mu.Lock()
+		activePage := h.bctx.page
+		h.bctx.mu.Unlock()
+		if activePage != nil {
+			captureAutoScreenshot(h.bctx, activePage)
 		}
 		return fmt.Sprintf("Closed tab %s", tabID), nil
 
@@ -1067,9 +1091,16 @@ func dismissCookieBanners(page *rod.Page) {
 
 func intPtr(v int) *int { return &v }
 
-// emitAutoScreenshot captures a screenshot and emits it as a browser.screenshot
-// event so the frontend browser panel has a fallback to display. Runs in a
-// goroutine — does not block the tool response.
+// captureAutoScreenshot captures synchronously for durable workflow runs and
+// asynchronously for interactive chat sessions.
+func captureAutoScreenshot(bctx *BrowserSessionContext, page *rod.Page) {
+	if bctx != nil && bctx.PersistSnapshots {
+		emitAutoScreenshot(bctx, page)
+		return
+	}
+	go emitAutoScreenshot(bctx, page)
+}
+
 func emitAutoScreenshot(bctx *BrowserSessionContext, page *rod.Page) {
 	if bctx.Emitter == nil || page == nil {
 		return
@@ -1112,4 +1143,9 @@ func emitBrowserAction(bctx *BrowserSessionContext, action, selector string) {
 			},
 		})
 	}
+}
+
+func emitBrowserActionWithSnapshot(bctx *BrowserSessionContext, page *rod.Page, action, selector string) {
+	emitBrowserAction(bctx, action, selector)
+	captureAutoScreenshot(bctx, page)
 }

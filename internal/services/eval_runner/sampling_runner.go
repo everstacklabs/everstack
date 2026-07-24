@@ -131,12 +131,12 @@ func (r *Runner) ExecuteSamplingRule(ctx context.Context, tenantID, ruleID strin
 			switch {
 			case IsBuiltinScorer(cfg.DataType):
 				var matched bool
-				result, matched, scorerErr = runBuiltinScorer(ctx, cfg, tr.Input, tr.Output, nil, tr.Context)
+				result, matched, scorerErr = runBuiltinScorer(ctx, cfg, tr.Input, tr.Output, nil, nil, tr.Context)
 				if !matched {
 					continue
 				}
-			case cfg.EvalPrompt != "":
-				result, scorerErr = r.runScorer(ctx, tenantID, cfg, tr.Input, tr.Output, nil, tr.Context)
+			case cfg.EvalPrompt != "" || len(cfg.Messages) > 0:
+				result, scorerErr = r.runScorer(ctx, tenantID, cfg, tr.Input, tr.Output, nil, nil, tr.Context)
 			default:
 				continue
 			}
@@ -372,8 +372,11 @@ func scoreFromResult(traceID string, cfg ScoreConfig, result *ScoreResult, ruleI
 		return nil
 	}
 
-	switch dt {
-	case "numeric":
+	// Non-builtin scorers (LLM judge / code): pick the value field by the
+	// scorer's OUTPUT type, not data_type. A choice scorer maps its chosen
+	// label to a numeric 0..1 score, so it records as numeric.
+	switch effectiveOutputType(cfg) {
+	case "numeric", "choice":
 		var v float64
 		switch t := result.Value.(type) {
 		case float64:

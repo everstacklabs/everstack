@@ -65,6 +65,7 @@ func TestNormalizeVolumeMountPath(t *testing.T) {
 		want string
 	}{
 		{name: "mnt", in: " /mnt/data/ ", want: "/mnt/data"},
+		{name: "trooper mounts", in: "/workspace/mounts/cache", want: "/workspace/mounts/cache"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := NormalizeVolumeMountPath(tc.in)
@@ -77,6 +78,11 @@ func TestNormalizeVolumeMountPath(t *testing.T) {
 		})
 	}
 
+	for _, in := range []string{"", "relative", "/", "/etc/secrets", "/mnt/../etc", "/workspace"} {
+		if _, err := NormalizeVolumeMountPath(in); !errors.Is(err, ErrVolumeMountPath) {
+			t.Fatalf("NormalizeVolumeMountPath(%q) error = %v, want ErrVolumeMountPath", in, err)
+		}
+	}
 }
 
 func TestNormalizeVolumeSubPath(t *testing.T) {

@@ -95,9 +95,10 @@ var DefaultTrooperLimitMap = DefaultPersistentAgentLimitMap
 // DefaultTrooperResourceMap maps plan tiers to trooper resource limits:
 // [0] = CPU cores, [1] = Memory MB, [2] = Disk MB.
 var DefaultTrooperResourceMap = map[string][3]float64{
-	"free":  {0.5, 256, 512},
-	"basic": {1, 1024, 2048},
-	"pro":   {2, 2048, 10240},
+	"free":       {0.5, 512, 20480},
+	"basic":      {1, 1024, 20480},
+	"pro":        {4, 4096, 20480},
+	"enterprise": {8, 8192, 20480},
 }
 
 // ResolveTrooperIdleTimeout returns the idle-to-sleep timeout for persistent

@@ -44,7 +44,7 @@ const (
 	// KindRootfs is the disk image / overlay tarball. Largest stream
 	// (GB-range typically).
 	KindRootfs Kind = "rootfs.img"
-	// KindWorkspace is the gzipped /trooper workspace tarball uploaded
+	// KindWorkspace is the gzipped /workspace workspace tarball uploaded
 	// when a sleeping sandbox is ARCHIVED: the local tar is moved to
 	// object storage and deleted from host disk. Restore-from-archived
 	// downloads this stream back before the normal revive restore.

@@ -94,7 +94,17 @@ export function formatSeatsLabel(seatLimit: number): string {
 // something readable rather than `persistent_troopers`.
 export function getFeatureDescription(feature: PlanFeature): string {
   const descriptions: Record<string, string> = {
+    core_api: "AI Gateway & platform API",
+    persistent_troopers: "Always-on agent instances",
+    persistent_agents: "Always-on agents",
+    channel_bindings: "Slack, Discord & Telegram connections",
+    agent_spawning: "Multi-agent delegation",
+    evaluations: "Evaluations & experiments",
     alerts: "Alerts & notifications",
+    sandbox_firecracker: "Firecracker-isolated sandboxes",
+    sandbox_kubernetes: "Kubernetes sandboxes",
+    browser_headed: "Live browser viewport",
+    memory_external: "External vector memory",
     advanced_analytics: "Advanced analytics",
     custom_integrations: "Custom integrations",
     sso: "SSO & SAML",
@@ -139,28 +149,49 @@ const LIMIT_LABELS: Record<string, { label: string; tooltip: string }> = {
   },
   AGENTS: { label: "Agents", tooltip: "Total agent definitions" },
   PERSISTENT_AGENTS: {
+    label: "Always-on agents",
+    tooltip: "Agents with a persistent runtime and sandbox",
   },
   PERSISTENT_TROOPERS: {
     label: "Persistent instances",
     tooltip: "Long-running instance processes",
   },
   CONCURRENT_RUNNING: {
+    label: "Concurrent agent runs",
     tooltip: "Maximum agents running simultaneously",
+  },
+  CONCURRENT_SANDBOXES: {
+    label: "Concurrent sandboxes",
+    tooltip:
+      "Maximum sandboxes with compute allocated at the same time per instance",
+  },
+  CONCURRENT_BROWSERS: {
+    label: "Concurrent browser sessions",
+    tooltip:
+      "Maximum tenant-isolated Chromium sessions running at the same time",
+  },
+  BROWSER_SESSION_MAX_SECONDS: {
+    label: "Maximum browser session",
+    tooltip: "Maximum duration of one hosted browser session",
   },
   SANDBOX_MEMORY_MB: {
     label: "Sandbox memory",
     tooltip: "Maximum memory per sandbox instance (MB)",
   },
   MESSAGES_MONTHLY: {
+    label: "Channel messages/month",
     tooltip: "Channel messages per billing period",
   },
   CHANNEL_BINDINGS: {
+    label: "Agent channel connections",
     tooltip: "Active channel integrations (Slack, Discord, etc.)",
   },
   SPAWN_DEPTH: {
+    label: "Delegation depth",
     tooltip: "Maximum agent delegation depth",
   },
   SESSION_RETENTION_DAYS: {
+    label: "Days of session history",
     tooltip: "Days sessions are retained before expiry",
   },
 };
@@ -186,6 +217,14 @@ export function formatUsageLimit(limit: PlanUsageLimit): string {
   const label = getLimitLabel(limit.type);
   if (limit.value === -1) {
     return `Unlimited ${label.toLowerCase()}`;
+  }
+  if (limit.type === "BROWSER_SESSION_MAX_SECONDS") {
+    const hours = limit.value / 3600;
+    const duration =
+      Number.isInteger(hours) && hours >= 1
+        ? `${hours} ${hours === 1 ? "hour" : "hours"}`
+        : `${limit.value / 60} minutes`;
+    return `${duration} ${label.toLowerCase()}`;
   }
   return `${formatPlanLimitValue(limit.value)} ${label.toLowerCase()}`;
 }

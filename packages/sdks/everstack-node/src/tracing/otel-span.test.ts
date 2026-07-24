@@ -8,7 +8,9 @@ const noopSink = async () => {};
 
 /** Returns an asserting getter for a span's attributes, keyed by attribute name. */
 function attrs(span: OtelSpanType) {
-  const map = new Map(span.toOtlpSpan().attributes.map((a) => [a.key, a.value]));
+  const map = new Map(
+    span.toOtlpSpan().attributes.map((a) => [a.key, a.value]),
+  );
   return (key: string): { stringValue?: string; intValue?: string } => {
     const v = map.get(key);
     assert.ok(v, `attribute "${key}" is present`);
@@ -25,11 +27,18 @@ test("trace/span ids are hex internally and base64 (correct byte length) on the 
   // protojson decodes bytes from base64; must round-trip to 16 / 8 bytes.
   assert.equal(Buffer.from(wire.traceId, "base64").length, 16);
   assert.equal(Buffer.from(wire.spanId, "base64").length, 8);
-  assert.equal(Buffer.from(wire.traceId, "base64").toString("hex"), span.traceId);
+  assert.equal(
+    Buffer.from(wire.traceId, "base64").toString("hex"),
+    span.traceId,
+  );
 });
 
 test("setters map onto the exact attribute keys the trace sheet reads", () => {
-  const span = new OtelSpan({ name: "chat", type: "GENERATION", model: "gpt-4o" }, noopSink, "svc");
+  const span = new OtelSpan(
+    { name: "chat", type: "GENERATION", model: "gpt-4o" },
+    noopSink,
+    "svc",
+  );
   span
     .setInput("# input md")
     .setOutput("# output md")
@@ -60,7 +69,14 @@ test("setters map onto the exact attribute keys the trace sheet reads", () => {
 test("reasoning survives nested in choices", () => {
   const span = new OtelSpan({ name: "r", type: "GENERATION" }, noopSink, "svc");
   span.setChoices([
-    { index: 0, message: { role: "assistant", content: "answer", reasoning_content: "## thinking" } },
+    {
+      index: 0,
+      message: {
+        role: "assistant",
+        content: "answer",
+        reasoning_content: "## thinking",
+      },
+    },
   ]);
   const parsed = JSON.parse(attrs(span)("llm.response.choices").stringValue!);
   assert.equal(parsed[0].message.reasoning_content, "## thinking");
@@ -75,8 +91,19 @@ test("string input is passed through verbatim; objects are JSON-encoded", () => 
   assert.equal(a("output.value").stringValue, '{"a":1}');
 });
 
+test("object payloads with bigint values are JSON-encoded safely", () => {
+  const span = new OtelSpan({ name: "s" }, noopSink, "svc");
+  span.setOutput({ id: "trigger", durationNanos: 123n });
+  const parsed = JSON.parse(attrs(span)("output.value").stringValue!);
+  assert.deepEqual(parsed, { id: "trigger", durationNanos: "123" });
+});
+
 test("child span shares trace id and links to parent span id", () => {
-  const parent = new OtelSpan({ name: "root", kind: "SERVER" }, noopSink, "svc");
+  const parent = new OtelSpan(
+    { name: "root", kind: "SERVER" },
+    noopSink,
+    "svc",
+  );
   const child = parent.startChild({ name: "gen", type: "GENERATION" });
 
   assert.equal(child.traceId, parent.traceId, "child inherits trace id");
@@ -110,10 +137,14 @@ test("timestamps: end >= start and duration is non-negative", async () => {
 test("end() flushes exactly once (idempotent) and can set output", async () => {
   let calls = 0;
   let flushed: OtelSpanType | undefined;
-  const span = new OtelSpan({ name: "s" }, async (s) => {
-    calls++;
-    flushed = s;
-  }, "svc");
+  const span = new OtelSpan(
+    { name: "s" },
+    async (s) => {
+      calls++;
+      flushed = s;
+    },
+    "svc",
+  );
   await span.end("# final");
   await span.end("# ignored");
   assert.equal(calls, 1, "sink called once");
@@ -149,7 +180,10 @@ test("export request wraps the span with a service.name resource", () => {
 test("Traces.startSpan requires an emit config", () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const withoutConfig = new Traces({} as any);
-  assert.throws(() => withoutConfig.startSpan({ name: "s" }), /requires a configured client/);
+  assert.throws(
+    () => withoutConfig.startSpan({ name: "s" }),
+    /requires a configured client/,
+  );
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const withConfig = new Traces({} as any, {
@@ -165,7 +199,12 @@ test("emit POSTs OTLP JSON to {baseUrl}/v1/traces with bearer auth", async () =>
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     calls.push({ url, init });
-    return { ok: true, status: 200, statusText: "OK", text: async () => "" } as Response;
+    return {
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      text: async () => "",
+    } as Response;
   }) as typeof fetch;
 
   try {
@@ -180,7 +219,11 @@ test("emit POSTs OTLP JSON to {baseUrl}/v1/traces with bearer auth", async () =>
 
     assert.equal(calls.length, 1);
     const call = calls[0]!;
-    assert.equal(call.url, "http://localhost:8089/v1/traces", "trailing slash normalized");
+    assert.equal(
+      call.url,
+      "http://localhost:8089/v1/traces",
+      "trailing slash normalized",
+    );
     const headers = call.init.headers as Record<string, string>;
     assert.equal(headers["Authorization"], "Bearer sk-test");
     assert.equal(headers["x-everstack-api-key"], "sk-test");

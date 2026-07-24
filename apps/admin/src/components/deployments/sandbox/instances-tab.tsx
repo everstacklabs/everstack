@@ -116,7 +116,10 @@ function SSHAccessPanel({
     return (
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2.5">
         <div className="flex items-center gap-2 text-sm text-white/55 light:text-black/55">
-          <Iconify.Icon icon="heroicons:key" className="size-4 text-white/30 light:text-black/30" />
+          <Iconify.Icon
+            icon="heroicons:key"
+            className="size-4 text-white/30 light:text-black/30"
+          />
           <span>SSH unlocks when the sandbox is running.</span>
         </div>
       </section>
@@ -184,7 +187,9 @@ function SSHAccessPanel({
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
-            <Label className="text-sm text-white light:text-brand-main-50">Key-based SSH</Label>
+            <Label className="text-sm text-white light:text-brand-main-50">
+              Key-based SSH
+            </Label>
             <p className="mt-1 text-xs text-white/45 light:text-black/45">
               Uses your registered SSH keys for this sandbox.
             </p>
@@ -228,7 +233,9 @@ function SSHAccessPanel({
 
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
         <div className="mb-3">
-          <Label className="text-sm text-white light:text-brand-main-50">Temporary token</Label>
+          <Label className="text-sm text-white light:text-brand-main-50">
+            Temporary token
+          </Label>
           <p className="mt-1 text-xs text-white/45 light:text-black/45">
             Generate a one-time command for short-lived debugging access. No
             registered SSH key required.
@@ -324,7 +331,9 @@ function SSHAccessPanel({
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
-            <Label className="text-sm text-white light:text-brand-main-50">Active tokens</Label>
+            <Label className="text-sm text-white light:text-brand-main-50">
+              Active tokens
+            </Label>
             <p className="mt-1 text-xs text-white/45 light:text-black/45">
               Revoke tokens when a handoff is complete.
             </p>
@@ -469,8 +478,10 @@ const STATUS_STYLES: Record<string, string> = {
     'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
   running:
     'bg-brand-secondary-400/20 text-brand-secondary-200 border-brand-secondary-400/40',
-  stopped: 'bg-brand-main-600/40 text-white/55 light:text-black/55 border-brand-main-500/40',
-  failed: 'bg-brand-main-600/40 text-white/70 light:text-black/70 border-brand-main-500/50',
+  stopped:
+    'bg-brand-main-600/40 text-white/55 light:text-black/55 border-brand-main-500/40',
+  failed:
+    'bg-brand-main-600/40 text-white/70 light:text-black/70 border-brand-main-500/50',
 }
 
 const LIFECYCLE_STYLES: Record<string, string> = {
@@ -484,22 +495,31 @@ const LIFECYCLE_STYLES: Record<string, string> = {
     'bg-brand-secondary-400/20 text-brand-secondary-200 border-brand-secondary-400/40',
   stopping:
     'bg-brand-secondary-400/10 text-brand-secondary-300 border-brand-secondary-400/25',
-  stopped: 'bg-brand-main-600/40 text-white/55 light:text-black/55 border-brand-main-500/40',
+  stopped:
+    'bg-brand-main-600/40 text-white/55 light:text-black/55 border-brand-main-500/40',
   restoring:
     'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
-  archiving: 'bg-brand-main-700/50 text-white/40 light:text-black/40 border-brand-main-600/40',
-  archived: 'bg-brand-main-700/60 text-white/35 light:text-black/35 border-brand-main-600/35',
-  deleting: 'bg-brand-main-600/50 text-white/65 light:text-black/65 border-brand-main-500/50',
-  deleted: 'bg-brand-main-600/40 text-white/45 light:text-black/45 border-brand-main-500/40',
-  failed: 'bg-brand-main-600/40 text-white/70 light:text-black/70 border-brand-main-500/50',
+  archiving:
+    'bg-brand-main-700/50 text-white/40 light:text-black/40 border-brand-main-600/40',
+  archived:
+    'bg-brand-main-700/60 text-white/35 light:text-black/35 border-brand-main-600/35',
+  deleting:
+    'bg-brand-main-600/50 text-white/65 light:text-black/65 border-brand-main-500/50',
+  deleted:
+    'bg-brand-main-600/40 text-white/45 light:text-black/45 border-brand-main-500/40',
+  failed:
+    'bg-brand-main-600/40 text-white/70 light:text-black/70 border-brand-main-500/50',
   // Reconciler vocabulary (sleeping = stopped; reviving/terminating
   // mirror restoring/deleting) plus the recoverable error state, which
   // pops harder than terminal states while staying in the palette.
-  sleeping: 'bg-brand-main-600/40 text-white/55 light:text-black/55 border-brand-main-500/40',
+  sleeping:
+    'bg-brand-main-600/40 text-white/55 light:text-black/55 border-brand-main-500/40',
   reviving:
     'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
-  terminating: 'bg-brand-main-600/50 text-white/65 light:text-black/65 border-brand-main-500/50',
-  terminated: 'bg-brand-main-600/40 text-white/45 light:text-black/45 border-brand-main-500/40',
+  terminating:
+    'bg-brand-main-600/50 text-white/65 light:text-black/65 border-brand-main-500/50',
+  terminated:
+    'bg-brand-main-600/40 text-white/45 light:text-black/45 border-brand-main-500/40',
   error:
     'bg-brand-secondary-500/15 text-brand-secondary-100 border-brand-secondary-500/50',
 }
@@ -618,7 +638,9 @@ function ResourceSegments({ parts }: { parts: string[] }) {
     >
       {parts.map((part, index) => (
         <span key={part} className="flex min-w-0 items-center">
-          {index > 0 && <span className="mx-2 h-4 w-px shrink-0 bg-white/10 light:bg-black/10" />}
+          {index > 0 && (
+            <span className="mx-2 h-4 w-px shrink-0 bg-white/10 light:bg-black/10" />
+          )}
           <span className="truncate">{part}</span>
         </span>
       ))}
@@ -658,6 +680,19 @@ function formatDurationSeconds(value?: number): string {
   if (value < 3600) return `${Math.round(value / 60)}m`
   if (value < 86400) return `${Math.round(value / 3600)}h`
   return `${Math.round(value / 86400)}d`
+}
+
+function formatComputeSeconds(value = 0): string {
+  if (value < 60) return `${Math.max(0, value)}s`
+  const hours = Math.floor(value / 3600)
+  const minutes = Math.floor((value % 3600) / 60)
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`
+}
+
+function formatComputeCost(value = 0): string {
+  if (value <= 0) return '$0.00'
+  if (value < 0.01) return '<$0.01'
+  return value < 1 ? `$${value.toFixed(3)}` : `$${value.toFixed(2)}`
 }
 
 function formatDays(value?: number): string {
@@ -795,275 +830,6 @@ function SandboxDetailsSheet({
     configString(instance?.config, ['region', 'regionSlug', 'region_slug']) ??
     '--'
 
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="w-full sm:max-w-[620px] h-[100vh] flex flex-col overflow-hidden"
-      >
-        {instance && (
-          <>
-            <SheetHeader className="min-w-0 flex-1 items-center justify-between gap-3 pr-2">
-              <div className="min-w-0 flex-1 py-2">
-                <SheetTitle className="truncate text-base leading-5">
-                  {title}
-                </SheetTitle>
-                <SheetDescription className="mt-1 truncate text-xs text-white/45 light:text-black/45">
-                  {instance.shortCode ? `${instance.shortCode} · ` : ''}
-                  {instance.image}
-                </SheetDescription>
-              </div>
-              <div className="shrink-0">
-                <SandboxStatusBadge instance={instance} />
-              </div>
-            </SheetHeader>
-
-            <SheetBody className="py-4 flex-1 min-h-0 overflow-hidden flex flex-col">
-              <Tabs
-                value={activeTab}
-                onValueChange={setActiveTab}
-                className="flex flex-col flex-1 min-h-0 space-y-4"
-              >
-                <TabsList className="h-auto w-fit shrink-0 gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
-                  <TabsTrigger
-                    className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
-                    value="overview"
-                  >
-                    Overview
-                  </TabsTrigger>
-                  <TabsTrigger
-                    className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
-                    value="access"
-                  >
-                    SSH
-                  </TabsTrigger>
-                </TabsList>
-
-                <TabsContent
-                  value="overview"
-                  className="mt-0 flex-1 min-h-0 space-y-4 overflow-y-auto pb-4 scrollbar-macos data-[state=inactive]:hidden"
-                >
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-3">
-                    <InfoLine
-                      label="Name / UUID"
-                      value={instance.id}
-                      mono
-                      copyValue={instance.id}
-                    />
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 text-sm text-brand-main-100">
-                        <span
-                          className={`size-2 rounded-full ${isRunning ? 'bg-brand-secondary-300' : 'bg-white/35 light:bg-black/35'}`}
-                        />
-                        <span className="capitalize">{stateLabel}</span>
-                      </div>
-                      <div className="flex overflow-hidden rounded-md border border-brand-main-600">
-                        <button
-                          type="button"
-                          disabled={!isRunning}
-                          onClick={() => onOpenShell(instance)}
-                          className="inline-flex h-8 items-center gap-1.5 border-r border-brand-main-600 px-2.5 text-xs text-brand-main-100 hover:bg-brand-main-800 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <Iconify.Icon
-                            icon="heroicons:command-line"
-                            className="size-3.5"
-                          />
-                          Shell
-                        </button>
-                        <button
-                          type="button"
-                          disabled={
-                            !(isRunning || isStopped || isFailed || isDeleted)
-                          }
-                          onClick={() => onViewLogs(instance)}
-                          className="inline-flex h-8 items-center justify-center border-r border-brand-main-600 px-2.5 text-brand-main-100 hover:bg-brand-main-800 disabled:cursor-not-allowed disabled:opacity-40"
-                          title="View logs"
-                        >
-                          <Iconify.Icon
-                            icon="heroicons:document-text"
-                            className="size-3.5"
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isDeleted}
-                          onClick={() => onEditConfig(instance)}
-                          className="inline-flex h-8 items-center justify-center px-2.5 text-brand-main-100 hover:bg-brand-main-800 disabled:cursor-not-allowed disabled:opacity-40"
-                          title="Edit config"
-                        >
-                          <Iconify.Icon
-                            icon="heroicons:cog-6-tooth"
-                            className="size-3.5"
-                          />
-                        </button>
-                      </div>
-                    </div>
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-1">
-                    <InfoLine
-                      label="Region"
-                      value={region}
-                      copyValue={region !== '--' ? region : undefined}
-                    />
-                    <InfoLine label="Class" value="Container" />
-                    <InfoLine
-                      label="Snapshot"
-                      value={instance.snapshotId || '--'}
-                      mono
-                    />
-                    <InfoLine label="Preview access" value="Private" />
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-3">
-                    <SectionTitle>Resources</SectionTitle>
-                    <ResourcePills parts={resourceParts} />
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-2">
-                    <SectionTitle>Lifecycle</SectionTitle>
-                    <InfoLine
-                      label="Auto-stop"
-                      value={formatDurationSeconds(instance.idleRetentionSecs)}
-                    />
-                    <InfoLine
-                      label="Auto-archive"
-                      value={formatDays(instance.autoArchiveAfterDays)}
-                    />
-                    <InfoLine
-                      label="Auto-delete"
-                      value={formatDays(instance.autoDeleteAfterDays)}
-                    />
-                    {isStopped && instance.revivableUntil && (
-                      <InfoLine
-                        label="Revivable"
-                        value={formatTimeUntil(instance.revivableUntil)}
-                      />
-                    )}
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 flex items-center justify-between gap-3">
-                    <SectionTitle>SSH Access</SectionTitle>
-                    <div className="flex overflow-hidden rounded-md border border-brand-main-600">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('access')}
-                        className="inline-flex h-8 items-center gap-1.5 border-r border-brand-main-600 px-2.5 text-xs font-medium text-brand-main-100 hover:bg-brand-main-800"
-                      >
-                        <Iconify.Icon
-                          icon="heroicons:key"
-                          className="size-3.5"
-                        />
-                        Create
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('access')}
-                        className="inline-flex h-8 items-center gap-1.5 px-2.5 text-xs font-medium text-brand-main-100 hover:bg-brand-main-800"
-                      >
-                        <Iconify.Icon
-                          icon="heroicons:user-minus"
-                          className="size-3.5"
-                        />
-                        Revoke
-                      </button>
-                    </div>
-                  </section>
-
-                  {labelEntries.length > 0 && (
-                    <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-3">
-                      <SectionTitle>Labels</SectionTitle>
-                      <div className="flex flex-wrap gap-1.5">
-                        {labelEntries.map(([key, value]) => (
-                          <span
-                            key={key}
-                            className="max-w-full overflow-hidden rounded border border-brand-main-600 bg-brand-main-800/70 font-mono text-xs text-white/70 light:text-black/70"
-                            title={`${key}=${value}`}
-                          >
-                            <span className="inline-block border-r border-brand-main-600 px-2 py-1 text-white/40 light:text-black/40">
-                              {key}
-                            </span>
-                            <span className="inline-block px-2 py-1 text-white/85 light:text-black/85">
-                              {value}
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 flex items-center justify-between gap-3">
-                    <SectionTitle>Recordings</SectionTitle>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-main-100 transition-colors hover:text-white light:hover:text-brand-main-50"
-                    >
-                      View
-                      <Iconify.Icon
-                        icon="heroicons:arrow-up-right"
-                        className="size-3.5"
-                      />
-                    </button>
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-2">
-                    <SectionTitle>Activity</SectionTitle>
-                    <InfoLine
-                      label="Created"
-                      value={formatRelativeTime(instance.createdAt)}
-                    />
-                    <InfoLine
-                      label="Last event"
-                      value={formatRelativeTime(instance.lastUsedAt)}
-                    />
-                  </section>
-
-                  <details className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
-                    <summary className="cursor-pointer text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
-                      Technical details
-                    </summary>
-                    <div className="mt-3">
-                      <DetailRow label="Sandbox" value={instance.id} />
-                      <DetailRow label="Session" value={instance.sessionId} />
-                      <DetailRow label="Tenant" value={instance.tenantId} />
-                      <DetailRow
-                        label="Container"
-                        value={instance.containerId}
-                      />
-                      <DetailRow label="Agent" value={instance.agentId} />
-                      <DetailRow
-                        label="Expires"
-                        value={formatDateTime(instance.expiresAt)}
-                      />
-                    </div>
-                  </details>
-                </TabsContent>
-
-                <TabsContent
-                  value="access"
-                  className="mt-0 flex-1 min-h-0 space-y-4 overflow-y-auto pb-4 scrollbar-macos data-[state=inactive]:hidden"
-                >
-                  <SSHAccessPanel sandboxId={instance.id} enabled={isRunning} />
-                  {configEntries.length > 0 && (
-                    <details className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
-                      <summary className="cursor-pointer text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
-                        Sandbox config
-                      </summary>
-                      <div className="mt-3 max-h-52 overflow-auto rounded border border-brand-main-700 bg-black/25 p-3 scrollbar-macos">
-                        <pre className="text-xs leading-relaxed text-white/55 light:text-black/55">
-                          {JSON.stringify(instance.config, null, 2)}
-                        </pre>
-                      </div>
-                    </details>
-                  )}
-                </TabsContent>
-              </Tabs>
-            </SheetBody>
-          </>
-        )}
-      </SheetContent>
-    </Sheet>
-  )
 }
 
 export function InstancesTab() {
@@ -1178,7 +944,11 @@ export function InstancesTab() {
       minWidth: 110,
       render: (inst) => {
         if (!isSandboxRunning(inst))
-          return <span className="text-xs text-white/20 light:text-black/20">--</span>
+          return (
+            <span className="text-xs text-white/20 light:text-black/20">
+              --
+            </span>
+          )
         return (
           <span
             className="inline-flex max-w-full items-center gap-1.5 rounded border border-brand-secondary-400/20 bg-brand-secondary-400/10 px-2 py-1 font-mono text-xs text-brand-secondary-200"
@@ -1189,6 +959,12 @@ export function InstancesTab() {
           </span>
         )
       },
+    },
+    {
+      id: 'compute',
+      header: 'Compute now',
+      width: 145,
+      minWidth: 125,
     },
     {
       id: 'createdAt',
@@ -1409,7 +1185,10 @@ export function InstancesTab() {
                     }
                     className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                   >
-                    <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
+                    <Iconify.Icon
+                      icon="heroicons:arrow-path"
+                      className="size-4"
+                    />
                     Recover
                   </DropdownMenuItem>
                 )}
@@ -1596,8 +1375,10 @@ export function InstancesTab() {
                   </span>{' '}
                   and releases its compute resources back to the host. The
                   record stays in this list with status{' '}
-                  <span className="text-white/75 light:text-black/75">deleted</span>, so you can
-                  recreate or purge it later.
+                  <span className="text-white/75 light:text-black/75">
+                    deleted
+                  </span>
+                  , so you can recreate or purge it later.
                 </AlertDialogDescription>
               </div>
             </div>
@@ -1609,7 +1390,9 @@ export function InstancesTab() {
                 />
                 <p className="text-xs text-white/65 light:text-black/65 leading-relaxed">
                   Bound to a persistent agent. The agent will also be marked as{' '}
-                  <span className="text-white/85 light:text-black/85 font-medium">terminated</span>{' '}
+                  <span className="text-white/85 light:text-black/85 font-medium">
+                    terminated
+                  </span>{' '}
                   and stop running. The agent definition itself stays in place.
                 </p>
               </div>
@@ -1702,7 +1485,10 @@ export function InstancesTab() {
               <p className="text-xs text-white/65 light:text-black/65 leading-relaxed">
                 Workspace data, snapshots, logs, and event history will be
                 erased.
-                <span className="text-white/85 light:text-black/85"> This cannot be undone.</span>
+                <span className="text-white/85 light:text-black/85">
+                  {' '}
+                  This cannot be undone.
+                </span>
               </p>
             </div>
           </AlertDialogHeader>

@@ -152,7 +152,7 @@ Use sandbox tools to write, execute, and iterate on code. Follow these instructi
 - Write to files for non-trivial scripts (easier to debug and iterate)
 - Check exit codes and stderr for errors
 - For data analysis, save charts/visualizations as files and inform the user
-- Use absolute paths under /trooper for all files
+- Use absolute paths under /workspace for all files
 - For long-running processes, set appropriate timeouts
 
 ## Error Handling

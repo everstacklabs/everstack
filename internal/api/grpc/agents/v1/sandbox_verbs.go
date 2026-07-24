@@ -45,6 +45,27 @@ func (s *Server) requireSandboxOwnershipHTTP(w http.ResponseWriter, r *http.Requ
 	return true
 }
 
+// requireSandboxBillingHTTP checks the authenticated tenant before accepting
+// a desired-state transition that can allocate compute. The executor checks
+// again immediately before backend.Create; this preflight keeps an unpaid
+// request from being accepted and left retrying in the reconciler.
+func (s *Server) requireSandboxBillingHTTP(w http.ResponseWriter, r *http.Request) bool {
+	if s.sandboxMgr == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "sandbox feature is not enabled")
+		return false
+	}
+	tenantID, err := s.resolveTenantID(r.Context(), "")
+	if err != nil || tenantID == "" {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return false
+	}
+	if err := s.sandboxMgr.RequireSandboxBilling(tenantID); err != nil {
+		writeJSONError(w, http.StatusPaymentRequired, err.Error())
+		return false
+	}
+	return true
+}
+
 // writeSandboxStateResponse emits the row's current public state after
 // a verb was accepted.
 func (s *Server) writeSandboxStateResponse(w http.ResponseWriter, r *http.Request, sandboxID, message string) {
@@ -72,6 +93,9 @@ func (s *Server) handleSandboxVerb(w http.ResponseWriter, r *http.Request, desir
 		return
 	}
 	if !s.requireSandboxOwnershipHTTP(w, r, sandboxID) {
+		return
+	}
+	if desired == sandboxlc.DesireRunning && !s.requireSandboxBillingHTTP(w, r) {
 		return
 	}
 

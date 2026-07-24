@@ -194,8 +194,14 @@ export function getSpanDisplayName(spanName: string): string {
     return `Integration: ${capitalize(spanName.slice('integration.'.length))}`
   }
 
-  // Fallback: humanize (splits on dots/underscores/dashes, uppercases acronyms)
-  return humanizeSpanName(spanName)
+  // Fallback: render the raw span name VERBATIM. Everything above this line is an
+  // Everstack-origin name (our gateway / agent / semantic-taxonomy namespaces),
+  // which we deliberately prettify. Anything reaching here is an unrecognized name
+  // — overwhelmingly a user-authored SDK span (`startSpan("Fetch user profile")`,
+  // `handleWebhook`, …). The name the user chose is authoritative, so we show it
+  // as-is instead of re-casing it. (v2 will gate the generic-prefix branches above
+  // on instrumentation scope so user spans like `cache.get` also render verbatim.)
+  return spanName
 }
 
 // Check if a span name matches Docker container patterns

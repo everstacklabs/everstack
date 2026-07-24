@@ -1350,7 +1350,8 @@ freshProvision:
 			Info("agents: destroying old sandbox before reprovision")
 		if err := s.sandboxMgr.BackendDestroy(ctx, oldID); err != nil {
 			logger.WithFields("agent_id", agentID, "old_sandbox_id", oldID, "error", err.Error()).
-				Debug("agents: old sandbox destroy result (may already be gone)")
+				Warn("agents: old sandbox cleanup failed; reprovision deferred")
+			return
 		}
 	}
 
@@ -1530,15 +1531,15 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 	if rm.SandboxGitBranch.Valid {
 		gitBranch = rm.SandboxGitBranch.String
 	}
-	sqlitePath := "/trooper/data/trooper.db"
+	sqlitePath := "/workspace/data/trooper.db"
 	if rm.DBSqlitePath.Valid && rm.DBSqlitePath.String != "" {
 		sqlitePath = rm.DBSqlitePath.String
 	}
-	lancedbPath := "/trooper/data/lancedb"
+	lancedbPath := "/workspace/data/lancedb"
 	if rm.DBLanceDBPath.Valid && rm.DBLanceDBPath.String != "" {
 		lancedbPath = rm.DBLanceDBPath.String
 	}
-	redbPath := "/trooper/data/trooper.redb"
+	redbPath := "/workspace/data/trooper.redb"
 	if rm.DBRedbPath.Valid && rm.DBRedbPath.String != "" {
 		redbPath = rm.DBRedbPath.String
 	}
@@ -1566,7 +1567,7 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 
 	// Composer's "Working Directory" field lives on agents.working_directory.
 	// Empty / unset → trooper.Provision lets the sandbox manager fall back
-	// to the canonical default (/trooper); a non-empty value flows all the
+	// to the canonical default (/workspace); a non-empty value flows all the
 	// way through to InstanceConfig.WorkDir and becomes the shell's landing
 	// dir + the agent file tools' validation root.
 	workDir := ""

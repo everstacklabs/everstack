@@ -60,7 +60,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'allow',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
   {
     id: 'tpl_deno',
@@ -75,7 +75,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'allow',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
   {
     id: 'tpl_python',
@@ -90,7 +90,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'allow',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
   {
     id: 'tpl_rust',
@@ -105,7 +105,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 2048,
     timeoutSeconds: 600,
     networkMode: 'allow',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
   {
     id: 'tpl_go',
@@ -120,7 +120,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 2048,
     timeoutSeconds: 600,
     networkMode: 'allow',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
   {
     id: 'tpl_ubuntu',
@@ -135,7 +135,7 @@ const FALLBACK_TEMPLATES: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'allow',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
 ]
 
@@ -150,14 +150,7 @@ const CUSTOM_OPTION = {
   image: '',
 } as const
 
-interface MachineProfile {
-  id: string
-  label: string
-  cpu: number
-  memoryMb: number
-  diskMb: number
-}
-
+const DEFAULT_MACHINE_PROFILE = SANDBOX_MACHINE_PROFILES[0]!
 
 function formatCurrency(amount: number, currency: string): string {
   const decimals = Math.abs(amount) >= 1 ? 2 : 4
@@ -256,6 +249,14 @@ export function CreateSandboxPage({
     const v = sourceConfig[key]
     return typeof v === 'boolean' ? v : undefined
   }
+  const managedCloud = useMemo(() => isCloudManaged(), [])
+  const availableMachineProfiles = useMemo(
+    () =>
+      managedCloud
+        ? sandboxMachineProfilesForTier(tier)
+        : SANDBOX_MACHINE_PROFILES,
+    [managedCloud, tier],
+  )
 
   // Use API templates when available, fall back to hardcoded list
   const templates =
@@ -266,15 +267,17 @@ export function CreateSandboxPage({
   const [customImage, setCustomImage] = useState('')
 
   const [sandboxName, setSandboxName] = useState('')
-  const [cpuLimit, setCpuLimit] = useState(1)
-  const [memoryMb, setMemoryMb] = useState(512)
-  const [diskMb, setDiskMb] = useState(20480) // 20 GiB dedicated storage, included free
+  const [cpuLimit, setCpuLimit] = useState(DEFAULT_MACHINE_PROFILE.cpu)
+  const [memoryMb, setMemoryMb] = useState(DEFAULT_MACHINE_PROFILE.memoryMb)
+  const [diskMb, setDiskMb] = useState(DEFAULT_MACHINE_PROFILE.diskMb)
   const [timeoutSeconds, setTimeoutSeconds] = useState(300)
   const [networkMode, setNetworkMode] = useState('allow')
   const [allowedHosts, setAllowedHosts] = useState<string[]>([])
   const [hostInput, setHostInput] = useState('')
   const [sshEnabled, setSshEnabled] = useState(false)
-  const [labels, setLabels] = useState<Array<{ key: string; value: string }>>([])
+  const [labels, setLabels] = useState<Array<{ key: string; value: string }>>(
+    [],
+  )
   const [labelKeyInput, setLabelKeyInput] = useState('')
   const [labelValueInput, setLabelValueInput] = useState('')
 
@@ -314,13 +317,17 @@ export function CreateSandboxPage({
   // Pre-fill resource fields when a template is selected
   useEffect(() => {
     if (selectedTemplate) {
-      setCpuLimit(selectedTemplate.cpuLimit || 1)
-      setMemoryMb(selectedTemplate.memoryMb || 512)
-      setDiskMb(selectedTemplate.diskMb || 1024)
+      // Managed compute has a separate fixed-size selector. Templates choose
+      // the software image and defaults, never an unpriced resource tuple.
+      if (!managedCloud) {
+        setCpuLimit(selectedTemplate.cpuLimit || 1)
+        setMemoryMb(selectedTemplate.memoryMb || 512)
+        setDiskMb(selectedTemplate.diskMb || 1024)
+      }
       setTimeoutSeconds(selectedTemplate.timeoutSeconds || 300)
       setNetworkMode(selectedTemplate.networkMode || 'deny')
     }
-  }, [selectedTemplate])
+  }, [managedCloud, selectedTemplate])
 
   // Pre-fill from a source sandbox when recreating. Runs once the source
   // record arrives. The image-on-config can land under "image" (the column
@@ -353,7 +360,8 @@ export function CreateSandboxPage({
     const hosts =
       sourceStrArray('allowed_hosts') ?? sourceStrArray('allowedHosts')
     if (hosts && hosts.length > 0) setAllowedHosts(hosts)
-    if (sourceSandbox.sshEnabled != null) setSshEnabled(!!sourceSandbox.sshEnabled)
+    if (sourceSandbox.sshEnabled != null)
+      setSshEnabled(!!sourceSandbox.sshEnabled)
 
     const blockAll =
       sourceBool('network_block_all') ?? sourceBool('networkBlockAll')
@@ -376,7 +384,7 @@ export function CreateSandboxPage({
   }, [isRecreate, sourceSandbox])
 
   const selectedMachineProfile = useMemo(() => {
-    const found = MACHINE_PROFILES.find(
+    const found = SANDBOX_MACHINE_PROFILES.find(
       (profile) =>
         profile.cpu === cpuLimit &&
         profile.memoryMb === memoryMb &&
@@ -449,6 +457,10 @@ export function CreateSandboxPage({
   const selectedName = isCustom ? 'Custom' : selectedTemplate?.name
 
   const handleCreate = () => {
+    if (managedCloud && selectedMachineProfile === 'custom') {
+      toast.error('Choose one of the supported fixed sandbox sizes')
+      return
+    }
     const ttlOption = ttlOptions.find((o) => o.value === selectedTtl)
     // When API templates are available, send templateId so the server resolves config.
     // When using fallback templates, send the image directly.
@@ -468,9 +480,14 @@ export function CreateSandboxPage({
       idleRetentionSeconds: ttlOption?.seconds,
       name: sandboxName.trim() || undefined,
       sshEnabled: sshEnabled || undefined,
-      labels: labels.length > 0
-        ? Object.fromEntries(labels.filter(l => l.key.trim()).map(l => [l.key.trim(), l.value]))
-        : undefined,
+      labels:
+        labels.length > 0
+          ? Object.fromEntries(
+              labels
+                .filter((l) => l.key.trim())
+                .map((l) => [l.key.trim(), l.value]),
+            )
+          : undefined,
       networkBlockAll: networkBlockAll || undefined,
       networkAllowCidrs:
         networkBlockAll && allowCidrs.length > 0 ? allowCidrs : undefined,
@@ -498,7 +515,10 @@ export function CreateSandboxPage({
         toast.success('Sandbox created successfully')
         navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
       },
-      onError: () => toast.error('Failed to create sandbox'),
+      onError: (error) =>
+        toast.error(
+          error instanceof Error ? error.message : 'Failed to create sandbox',
+        ),
     })
   }
 

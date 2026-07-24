@@ -23,8 +23,10 @@ var globalTokenEstimator = tokens.NewEstimator()
 
 // TracingMiddleware wraps a provider with distributed tracing
 type TracingMiddleware struct {
-	provider       gw.Provider
-	costCalculator *cost.Calculator
+	provider        gw.Provider
+	costCalculator  *cost.Calculator
+	selectedKeyID   string
+	selectedKeyName string
 }
 
 // SetCostCalculator sets the cost calculator for the middleware
@@ -45,6 +47,17 @@ func NewMiddlewareWithCatalog(provider gw.Provider, catalogCache *catalog.Cache)
 		provider:       provider,
 		costCalculator: cost.NewCalculator(catalogCache),
 	}
+}
+
+// NewMiddlewareWithKey creates tracing middleware that also stamps the
+// upstream provider API key that served the call. catalogCache may be nil
+// (no cost calculation). keyID/keyName may be empty (legacy single-key path).
+func NewMiddlewareWithKey(provider gw.Provider, catalogCache *catalog.Cache, keyID, keyName string) gw.Provider {
+	m := &TracingMiddleware{provider: provider, selectedKeyID: keyID, selectedKeyName: keyName}
+	if catalogCache != nil {
+		m.costCalculator = cost.NewCalculator(catalogCache)
+	}
+	return m
 }
 
 // Name returns the wrapped provider's name
@@ -78,6 +91,12 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	// Propagate tenant.id to provider span for metrics aggregation
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
 		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
+	}
+	if m.selectedKeyID != "" && !contextkeys.IsInternalCall(ctx) {
+		span.SetAttributes(
+			attribute.String(attrs.ProviderAPIKeyID, m.selectedKeyID),
+			attribute.String(attrs.ProviderAPIKeyName, m.selectedKeyName),
+		)
 	}
 
 	// Add step number from trace context
@@ -245,6 +264,12 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	// Propagate tenant.id to provider span for metrics aggregation
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
 		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
+	}
+	if m.selectedKeyID != "" && !contextkeys.IsInternalCall(ctx) {
+		span.SetAttributes(
+			attribute.String(attrs.ProviderAPIKeyID, m.selectedKeyID),
+			attribute.String(attrs.ProviderAPIKeyName, m.selectedKeyName),
+		)
 	}
 
 	// Add step number and node name
@@ -459,6 +484,16 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	// Start child span for provider embedding call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+
+	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
+		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
+	}
+	if m.selectedKeyID != "" {
+		span.SetAttributes(
+			attribute.String(attrs.ProviderAPIKeyID, m.selectedKeyID),
+			attribute.String(attrs.ProviderAPIKeyName, m.selectedKeyName),
+		)
+	}
 
 	// Add step number and node name
 	traceCtx := telemetry.GetTraceContext(ctx)

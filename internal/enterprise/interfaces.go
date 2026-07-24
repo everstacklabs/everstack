@@ -185,13 +185,14 @@ type LimitsUpdateCallback func(limits, cumulative any, exceeded bool)
 // LicenseState is the superset of fields used by both the enforcer and the
 // monitor.  Adapters populate the subset relevant to their source.
 type LicenseState struct {
-	Active       bool
-	Status       string // "active", "inactive", "expired", "suspended", "cancelled", "disabled"
-	Tier         string // "free", "basic", "pro", "enterprise"
-	IsPaid       bool
-	ExpiresAt    *time.Time
-	TrialExpires *time.Time
-	FetchedAt    time.Time
+	Active                bool
+	Status                string // "active", "inactive", "expired", "suspended", "cancelled", "disabled"
+	Tier                  string // "free", "basic", "pro", "enterprise"
+	IsPaid                bool
+	ExpiresAt             *time.Time
+	TrialExpires          *time.Time
+	FetchedAt             time.Time
+	SandboxBillingEnabled bool
 
 	// Set by the enforcer adapter.
 	TenantId   string
@@ -229,24 +230,25 @@ type FeatureState struct {
 type UsageType string
 
 const (
-	UsageTypeRPM                UsageType = "RPM"
-	UsageTypeRequests           UsageType = "REQUESTS"
-	UsageTypeRPS                UsageType = "RPS"
-	UsageTypeRPH                UsageType = "RPH"
-	UsageTypeTokens             UsageType = "TOKENS"
-	UsageTypeStorageBytes       UsageType = "STORAGE_BYTES"
-	UsageTypeDatasetItems       UsageType = "DATASET_ITEMS"
-	UsageTypeEvalRunsMonthly    UsageType = "EVAL_RUNS_MONTHLY"
-	UsageTypeAnnotationQueues   UsageType = "ANNOTATION_QUEUES"
-	UsageTypePersistentTroopers UsageType = "PERSISTENT_TROOPERS"
-	UsageTypeAgents             UsageType = "AGENTS"
-	UsageTypePersistentAgents   UsageType = "PERSISTENT_AGENTS"
-	UsageTypeConcurrentRunning  UsageType = "CONCURRENT_RUNNING"
-	UsageTypeSandboxMemoryMB    UsageType = "SANDBOX_MEMORY_MB"
-	UsageTypeMessagesMonthly    UsageType = "MESSAGES_MONTHLY"
-	UsageTypeChannelBindings    UsageType = "CHANNEL_BINDINGS"
-	UsageTypeSpawnDepth         UsageType = "SPAWN_DEPTH"
-	UsageTypeSessionRetention   UsageType = "SESSION_RETENTION_DAYS"
+	UsageTypeRPM                 UsageType = "RPM"
+	UsageTypeRequests            UsageType = "REQUESTS"
+	UsageTypeRPS                 UsageType = "RPS"
+	UsageTypeRPH                 UsageType = "RPH"
+	UsageTypeTokens              UsageType = "TOKENS"
+	UsageTypeStorageBytes        UsageType = "STORAGE_BYTES"
+	UsageTypeDatasetItems        UsageType = "DATASET_ITEMS"
+	UsageTypeEvalRunsMonthly     UsageType = "EVAL_RUNS_MONTHLY"
+	UsageTypeAnnotationQueues    UsageType = "ANNOTATION_QUEUES"
+	UsageTypePersistentTroopers  UsageType = "PERSISTENT_TROOPERS"
+	UsageTypeAgents              UsageType = "AGENTS"
+	UsageTypePersistentAgents    UsageType = "PERSISTENT_AGENTS"
+	UsageTypeConcurrentRunning   UsageType = "CONCURRENT_RUNNING"
+	UsageTypeConcurrentSandboxes UsageType = "CONCURRENT_SANDBOXES"
+	UsageTypeSandboxMemoryMB     UsageType = "SANDBOX_MEMORY_MB"
+	UsageTypeMessagesMonthly     UsageType = "MESSAGES_MONTHLY"
+	UsageTypeChannelBindings     UsageType = "CHANNEL_BINDINGS"
+	UsageTypeSpawnDepth          UsageType = "SPAWN_DEPTH"
+	UsageTypeSessionRetention    UsageType = "SESSION_RETENTION_DAYS"
 )
 
 // UsageLimit represents a single usage limit configuration.

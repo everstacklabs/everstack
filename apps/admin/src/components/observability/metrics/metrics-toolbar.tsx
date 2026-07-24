@@ -199,7 +199,8 @@ export function MetricsToolbar({
             )}
             <SelectContent className="border-brand-main-600 bg-brand-main-900">
               <SelectItem value="15m">15m</SelectItem>
-              <SelectItem value="1h">1h</SelectItem>
+              <SelectItem value="6h">6h</SelectItem>
+              <SelectItem value="12h">12h</SelectItem>
               <SelectItem value="24h">24h</SelectItem>
               <SelectItem value="3d">3d</SelectItem>
               <SelectItem value="7d">7d</SelectItem>

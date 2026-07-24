@@ -197,7 +197,7 @@ func TestShellWS_Dial_SuccessfulHandshake(t *testing.T) {
 		return ShellOpenResult{SessionID: "test-session-1", Reattached: true}, ""
 	})
 
-	conn, result, err := dialFakeShell(t, addr, ShellOpenParams{User: "sandbox", WorkDir: "/trooper"})
+	conn, result, err := dialFakeShell(t, addr, ShellOpenParams{User: "sandbox", WorkDir: "/workspace"})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}

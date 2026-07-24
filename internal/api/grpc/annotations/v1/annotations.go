@@ -41,6 +41,13 @@ func getTenantID(ctx context.Context, _ string) string {
 	return contextkeys.GetTenantID(ctx)
 }
 
+func annotationCommandError(err error) error {
+	if errors.Is(err, annotationscmd.ErrAnnotationItemPermissionDenied) {
+		return connect.NewError(connect.CodePermissionDenied, errors.New("annotation item access denied"))
+	}
+	return connect.NewError(connect.CodeInternal, err)
+}
+
 // ---------------------------------------------------------------------------
 // Queue CRUD
 // ---------------------------------------------------------------------------
@@ -90,6 +97,11 @@ func (s *Server) GetQueue(ctx context.Context, req *connect.Request[annotationsp
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	userID := contextkeys.GetUserID(ctx)
+
+	if err := s.assertQueueAnnotator(ctx, req.Msg.GetId(), tenantID, userID); err != nil {
+		return nil, err
+	}
 
 	q := annotationsquery.NewGetQueueByIDQuery(req.Msg.GetId(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
@@ -290,8 +302,13 @@ func (s *Server) GetNextItem(ctx context.Context, req *connect.Request[annotatio
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	userID := contextkeys.GetUserID(ctx)
 
-	q := annotationsquery.NewGetNextItemQuery(tenantID, req.Msg.GetQueueId(), req.Msg.GetAnnotatorId())
+	if err := s.assertQueueAnnotator(ctx, req.Msg.GetQueueId(), tenantID, userID); err != nil {
+		return nil, err
+	}
+
+	q := annotationsquery.NewGetNextItemQuery(tenantID, req.Msg.GetQueueId(), userID)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -322,6 +339,10 @@ func (s *Server) SubmitAnnotation(ctx context.Context, req *connect.Request[anno
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
 	userID := contextkeys.GetUserID(ctx)
 
+	if err := s.assertItemQueueAnnotator(ctx, req.Msg.GetItemId(), tenantID, userID); err != nil {
+		return nil, err
+	}
+
 	scores := make([]annotationscmd.ScoreEntry, 0, len(req.Msg.GetScores()))
 	for _, s := range req.Msg.GetScores() {
 		scores = append(scores, annotationscmd.ScoreEntry{
@@ -338,7 +359,7 @@ func (s *Server) SubmitAnnotation(ctx context.Context, req *connect.Request[anno
 	cmd := annotationscmd.NewSubmitAnnotationCommand(tenantID, req.Msg.GetItemId(), completedBy, scores, userID, "")
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.SubmitAnnotationResponse{
@@ -359,6 +380,10 @@ func (s *Server) SkipItem(ctx context.Context, req *connect.Request[annotationsp
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
 	userID := contextkeys.GetUserID(ctx)
 
+	if err := s.assertItemQueueAnnotator(ctx, req.Msg.GetItemId(), tenantID, userID); err != nil {
+		return nil, err
+	}
+
 	skippedBy := req.Msg.GetSkippedBy()
 	if skippedBy == "" {
 		skippedBy = userID
@@ -367,7 +392,7 @@ func (s *Server) SkipItem(ctx context.Context, req *connect.Request[annotationsp
 	cmd := annotationscmd.NewSkipItemCommand(tenantID, req.Msg.GetItemId(), skippedBy, userID, "")
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.SkipItemResponse{
@@ -385,6 +410,11 @@ func (s *Server) ListQueueItems(ctx context.Context, req *connect.Request[annota
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	userID := contextkeys.GetUserID(ctx)
+
+	if err := s.assertQueueAnnotator(ctx, req.Msg.GetQueueId(), tenantID, userID); err != nil {
+		return nil, err
+	}
 
 	var status *string
 	if req.Msg.GetStatus() != annotationspb.QueueItemStatus_QUEUE_ITEM_STATUS_UNSPECIFIED {

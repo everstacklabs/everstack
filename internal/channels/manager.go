@@ -381,8 +381,12 @@ func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) 
 		msg.WebSearchRequested = true
 	}
 
+	// Web tools are default-on in the loop builder (see buildChannelSessionLoop),
+	// so this channel-level policy no longer gates tool availability; it is kept
+	// for connector-level intent/auto-retry signaling. The backend is a
+	// self-hosted SearXNG instance (EVS_SEARXNG_URL), not the retired Brave key.
 	enableWebSearch, autoRetryWebSearch := resolveWebSearchPolicy(ac.config, msg)
-	if !enableWebSearch && autoRetryWebSearch && msg.WebSearchRequested && os.Getenv("EVS_BRAVE_SEARCH_API_KEY") != "" {
+	if !enableWebSearch && autoRetryWebSearch && msg.WebSearchRequested && os.Getenv("EVS_SEARXNG_URL") != "" {
 		enableWebSearch = true
 	}
 
@@ -559,7 +563,7 @@ func resolveWebSearchPolicy(cfg ConnectorConfig, msg InboundMessage) (bool, bool
 		autoRetry = true
 	}
 
-	if os.Getenv("EVS_BRAVE_SEARCH_API_KEY") == "" {
+	if os.Getenv("EVS_SEARXNG_URL") == "" {
 		return false, autoRetry
 	}
 

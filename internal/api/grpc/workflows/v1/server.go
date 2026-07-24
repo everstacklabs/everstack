@@ -10,6 +10,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/memory"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	workflowspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1/workflowsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -44,6 +46,11 @@ type Server struct {
 
 	// Storage server for audio persistence (optional, set via SetStorageServer)
 	storageServer *storagesvc.Server
+
+	// Agent workflow runtime dependencies. These are injected after sandbox
+	// startup because the workflow server is constructed earlier in start_api.
+	sandboxManager *sandbox.SandboxManager
+	browserPool    *browserpool.Pool
 }
 
 type GrpcServer struct {
@@ -79,6 +86,16 @@ func (s *Server) SetVoiceCloneRepo(repo voice_clone.Repository) {
 // SetStorageServer configures the storage server for audio persistence in TTS/VoiceClone workflow nodes.
 func (s *Server) SetStorageServer(ss *storagesvc.Server) {
 	s.storageServer = ss
+}
+
+// SetSandboxManager enables sandbox-backed synthetic tools for agent nodes.
+func (s *Server) SetSandboxManager(manager *sandbox.SandboxManager) {
+	s.sandboxManager = manager
+}
+
+// SetBrowserPool enables tenant-isolated hosted browsers for agent nodes.
+func (s *Server) SetBrowserPool(pool *browserpool.Pool) {
+	s.browserPool = pool
 }
 
 func CreateClassicServer() workflowspb.WorkflowsServiceServer {

@@ -148,7 +148,7 @@ func isDeadGuestToolError(err error) bool {
 
 // recoverSandbox attempts to recover a sandbox that has died.
 // For persistent troopers, it revives the sandbox from its snapshot to
-// preserve /trooper state. For ephemeral sandboxes, it creates a fresh
+// preserve /workspace state. For ephemeral sandboxes, it creates a fresh
 // container via ensureSandbox.
 func recoverSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.Instance, error) {
 	logger.WithFields(
@@ -167,7 +167,7 @@ func recoverSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.
 	}
 
 	// For persistent troopers, use GetOrCreateTrooper which will attempt
-	// revive from snapshot first, preserving /trooper workspace state.
+	// revive from snapshot first, preserving /workspace workspace state.
 	// We never do a bare "recreate from scratch" for persistent agents.
 	inst, err := ensureSandbox(ctx, sctx)
 	if err != nil {
@@ -578,7 +578,7 @@ func (h *sandboxExecuteHandler) Execute(ctx context.Context, args map[string]int
 		return fmt.Sprintf("Unsupported language: %s", language), nil
 	}
 
-	filePath := "/trooper/.sandbox_exec" + ext
+	filePath := "/workspace/.sandbox_exec" + ext
 	if err := h.ctx.Manager.WriteFile(ctx, h.ctx.SessionID, filePath, []byte(code)); err != nil {
 		// Sandbox died — recover and retry the write
 		if errors.Is(err, sandbox.ErrSandboxNotRunning) {
@@ -697,7 +697,7 @@ func (h *sandboxShellHandler) Definition() gw.ToolDefinition {
 					},
 					"working_directory": map[string]interface{}{
 						"type":        "string",
-						"description": "Working directory for the command (default: /trooper).",
+						"description": "Working directory for the command (default: /workspace).",
 					},
 					"timeout_seconds": map[string]interface{}{
 						"type":        "integer",
@@ -737,19 +737,19 @@ func (h *sandboxShellHandler) Execute(ctx context.Context, args map[string]inter
 		timeout = int(t)
 	}
 
-	// When the working directory is a subdirectory of /trooper, inline mkdir -p
+	// When the working directory is a subdirectory of /workspace, inline mkdir -p
 	// and cd into the shell command. Docker exec's WorkingDir requires the directory
 	// to already exist, but the trooper tmpfs starts empty so nested paths like
-	// /trooper/myapp/src won't exist yet.
+	// /workspace/myapp/src won't exist yet.
 	// Check auto-detach on the original command BEFORE prepending mkdir/cd,
 	// otherwise directory names like "test-vite-app" trigger false positives.
 	autoDetached := false
 	logPath := ""
 	shouldDetach := shouldAutoDetachDevServer(command)
 
-	if workDir != "/trooper" && strings.HasPrefix(workDir, "/trooper/") {
+	if workDir != "/workspace" && strings.HasPrefix(workDir, "/workspace/") {
 		command = fmt.Sprintf("mkdir -p '%s' && cd '%s' && %s", workDir, workDir, command)
-		workDir = "/trooper"
+		workDir = "/workspace"
 	}
 
 	if shouldDetach {
@@ -880,7 +880,7 @@ func (h *sandboxWriteFileHandler) Definition() gw.ToolDefinition {
 				"properties": map[string]interface{}{
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Absolute path to write to (e.g., /trooper/script.py).",
+						"description": "Absolute path to write to (e.g., /workspace/script.py).",
 					},
 					"content": map[string]interface{}{
 						"type":        "string",
@@ -966,7 +966,7 @@ func (h *sandboxReadFileHandler) Definition() gw.ToolDefinition {
 				"properties": map[string]interface{}{
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Absolute path to read from (e.g., /trooper/output.txt).",
+						"description": "Absolute path to read from (e.g., /workspace/output.txt).",
 					},
 					"encoding": map[string]interface{}{
 						"type":        "string",
@@ -1045,7 +1045,7 @@ func (h *sandboxListFilesHandler) Definition() gw.ToolDefinition {
 				"properties": map[string]interface{}{
 					"path": map[string]interface{}{
 						"type":        "string",
-						"description": "Directory path to list (default: /trooper).",
+						"description": "Directory path to list (default: /workspace).",
 					},
 					"recursive": map[string]interface{}{
 						"type":        "boolean",
@@ -1109,8 +1109,8 @@ func (h *sandboxListFilesHandler) Execute(ctx context.Context, args map[string]i
 		if f.IsDir {
 			typeStr = "dir"
 		}
-		// Strip /trooper prefix from displayed paths since it's the default sandbox directory.
-		displayPath := strings.TrimPrefix(f.Path, "/trooper")
+		// Strip /workspace prefix from displayed paths since it's the default sandbox directory.
+		displayPath := strings.TrimPrefix(f.Path, "/workspace")
 		if displayPath == "" {
 			displayPath = "/"
 		}
@@ -1127,19 +1127,19 @@ func (h *sandboxListFilesHandler) Execute(ctx context.Context, args map[string]i
 func languageCommand(language string) (string, []string) {
 	switch strings.ToLower(language) {
 	case "python":
-		return ".py", []string{"python3", "/trooper/.sandbox_exec.py"}
+		return ".py", []string{"python3", "/workspace/.sandbox_exec.py"}
 	case "javascript", "node":
-		return ".js", []string{"node", "/trooper/.sandbox_exec.js"}
+		return ".js", []string{"node", "/workspace/.sandbox_exec.js"}
 	case "typescript":
-		return ".ts", []string{"npx", "tsx", "/trooper/.sandbox_exec.ts"}
+		return ".ts", []string{"npx", "tsx", "/workspace/.sandbox_exec.ts"}
 	case "ruby":
-		return ".rb", []string{"ruby", "/trooper/.sandbox_exec.rb"}
+		return ".rb", []string{"ruby", "/workspace/.sandbox_exec.rb"}
 	case "go":
-		return ".go", []string{"go", "run", "/trooper/.sandbox_exec.go"}
+		return ".go", []string{"go", "run", "/workspace/.sandbox_exec.go"}
 	case "bash", "sh":
-		return ".sh", []string{"bash", "/trooper/.sandbox_exec.sh"}
+		return ".sh", []string{"bash", "/workspace/.sandbox_exec.sh"}
 	case "rust":
-		return ".rs", []string{"sh", "-c", "rustc /trooper/.sandbox_exec.rs -o /tmp/sandbox_exec && /tmp/sandbox_exec"}
+		return ".rs", []string{"sh", "-c", "rustc /workspace/.sandbox_exec.rs -o /tmp/sandbox_exec && /tmp/sandbox_exec"}
 	default:
 		return "", nil
 	}
@@ -1218,7 +1218,7 @@ func shellRemediationHints(command string, result *sandbox.ExecResult) []string 
 	if has("err_module_not_found") && has("cannot find package") {
 		re := regexp.MustCompile(`Cannot find package '([^']+)'`)
 		if m := re.FindStringSubmatch(result.Stderr); len(m) == 2 {
-			add(fmt.Sprintf("Missing dependency `%s`. Install it in the app directory (example: `cd /repo/<app> && npm i %s` or `cd /trooper/<app> && npm i %s`).", m[1], m[1], m[1]))
+			add(fmt.Sprintf("Missing dependency `%s`. Install it in the app directory (example: `cd /repo/<app> && npm i %s` or `cd /workspace/<app> && npm i %s`).", m[1], m[1], m[1]))
 		} else {
 			add("A dependency is missing. Install the missing package in the app directory with `npm i <package>`.")
 		}

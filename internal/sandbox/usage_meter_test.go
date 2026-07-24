@@ -1,9 +1,13 @@
 package sandbox
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jmoiron/sqlx"
 )
 
 func TestComputeSandboxCost(t *testing.T) {
@@ -56,6 +60,180 @@ func TestComputeSandboxCost(t *testing.T) {
 	}
 }
 
+// A durable sandbox can sleep for hours and revive under the same ID. Live
+// accrual must use only the explicit current allocation window, never the
+// sandbox's identity creation time. This is the regression that previously
+// charged the sleeping gap after a revive (and behaved differently after a
+// gateway restart).
+func TestLiveAccruedCostUsesCurrentBillingWindow(t *testing.T) {
+	now := time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
+	m := &SandboxManager{
+		globalConfig: GlobalSandboxConfig{Pricing: SandboxPricingConfig{
+			Enabled:       true,
+			Currency:      "USD",
+			CPUPerHourUSD: 1,
+		}},
+		instances: map[string]*Instance{
+			"revived": {
+				ID:               "sbx-revived",
+				Status:           StatusRunning,
+				CreatedAt:        now.Add(-24 * time.Hour),
+				BillingStartedAt: now.Add(-5 * time.Minute),
+				Config: InstanceConfig{
+					TenantID: "tenant-a",
+					CPULimit: 1,
+				},
+			},
+			"sleeping": {
+				ID:               "sbx-sleeping",
+				Status:           StatusStopped,
+				CreatedAt:        now.Add(-48 * time.Hour),
+				BillingStartedAt: now.Add(-2 * time.Hour), // stale field must not accrue
+				Config: InstanceConfig{
+					TenantID: "tenant-a",
+					CPULimit: 4,
+				},
+			},
+			"legacy-without-window": {
+				ID:        "sbx-no-window",
+				Status:    StatusRunning,
+				CreatedAt: now.Add(-72 * time.Hour),
+				Config: InstanceConfig{
+					TenantID: "tenant-a",
+					CPULimit: 8,
+				},
+			},
+		},
+	}
+
+	cost, seconds := m.liveAccruedCostAt(context.Background(), "tenant-a", now)
+	if seconds != 5*60 {
+		t.Fatalf("compute seconds = %d, want 300 (sleep gap and closed states excluded)", seconds)
+	}
+	wantCost := 5.0 / 60.0
+	if math.Abs(cost-wantCost) > 1e-9 {
+		t.Fatalf("cost = %.9f, want %.9f", cost, wantCost)
+	}
+}
+
+func TestLiveAccruedCostPinsPendingCloseAtObservedEnd(t *testing.T) {
+	now := time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
+	startedAt := now.Add(-time.Hour)
+	endedAt := startedAt.Add(5 * time.Minute)
+	m := &SandboxManager{
+		globalConfig: GlobalSandboxConfig{Pricing: SandboxPricingConfig{
+			Enabled:       true,
+			Currency:      "USD",
+			CPUPerHourUSD: 1,
+		}},
+		instances: map[string]*Instance{
+			"closing": {
+				ID:               "sbx-closing",
+				Status:           StatusRunning,
+				LifecycleState:   LifecycleStopping,
+				BillingStartedAt: startedAt,
+				BillingEndedAt:   endedAt,
+				Config: InstanceConfig{
+					TenantID: "tenant-a",
+					CPULimit: 1,
+				},
+			},
+		},
+	}
+
+	cost, seconds := m.liveAccruedCostAt(context.Background(), "tenant-a", now)
+	if seconds != 5*60 {
+		t.Fatalf("compute seconds = %d, want 300 after pinned close", seconds)
+	}
+	if want := 5.0 / 60.0; math.Abs(cost-want) > 1e-9 {
+		t.Fatalf("cost = %.9f, want %.9f", cost, want)
+	}
+}
+
+func TestPinBillingWindowEndKeepsFirstObservedEnd(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	defer db.Close()
+
+	start := time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
+	firstEnd := start.Add(5 * time.Minute)
+	retryEnd := start.Add(20 * time.Minute)
+	m := &SandboxManager{
+		db:                 sqlx.NewDb(db, "sqlmock"),
+		instancesBySandbox: map[string]*Instance{"sbx-a": {ID: "sbx-a", BillingStartedAt: start}},
+	}
+
+	mock.ExpectQuery(`(?s)UPDATE sandbox_instances.*SET billing_ended_at = COALESCE\(billing_ended_at, \$3\).*RETURNING billing_ended_at`).
+		WithArgs("sbx-a", start, retryEnd).
+		WillReturnRows(sqlmock.NewRows([]string{"billing_ended_at"}).AddRow(firstEnd))
+
+	got, err := m.pinBillingWindowEnd(context.Background(), "sbx-a", start, retryEnd)
+	if err != nil {
+		t.Fatalf("pinBillingWindowEnd: %v", err)
+	}
+	if !got.Equal(firstEnd) {
+		t.Fatalf("pinned end = %s, want first observed end %s", got, firstEnd)
+	}
+	if cached := m.instancesBySandbox["sbx-a"].BillingEndedAt; !cached.Equal(firstEnd) {
+		t.Fatalf("cached end = %s, want %s", cached, firstEnd)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet SQL expectations: %v", err)
+	}
+}
+
+func TestPinBillingWindowEndDoesNotReenterRoutingLock(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	defer db.Close()
+
+	start := time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
+	end := start.Add(5 * time.Minute)
+	m := &SandboxManager{
+		db:                 sqlx.NewDb(db, "sqlmock"),
+		instancesBySandbox: map[string]*Instance{"sbx-a": {ID: "sbx-a", BillingStartedAt: start}},
+	}
+	mock.ExpectQuery(`(?s)UPDATE sandbox_instances.*SET billing_ended_at = COALESCE\(billing_ended_at, \$3\).*RETURNING billing_ended_at`).
+		WithArgs("sbx-a", start, end).
+		WillReturnRows(sqlmock.NewRows([]string{"billing_ended_at"}).AddRow(end))
+
+	// Reconfiguration holds this lock while it tears down the old backend.
+	// Pinning must still complete because Postgres, not this cache, owns the
+	// retry-safe end boundary.
+	m.mu.Lock()
+	type result struct {
+		end time.Time
+		err error
+	}
+	resultCh := make(chan result, 1)
+	go func() {
+		got, pinErr := m.pinBillingWindowEnd(context.Background(), "sbx-a", start, end)
+		resultCh <- result{end: got, err: pinErr}
+	}()
+
+	select {
+	case got := <-resultCh:
+		m.mu.Unlock()
+		if got.err != nil {
+			t.Fatalf("pinBillingWindowEnd: %v", got.err)
+		}
+		if !got.end.Equal(end) {
+			t.Fatalf("pinned end = %s, want %s", got.end, end)
+		}
+	case <-time.After(time.Second):
+		m.mu.Unlock()
+		t.Fatal("pinBillingWindowEnd blocked on the routing mutex")
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet SQL expectations: %v", err)
+	}
+}
+
 // TestTieredDiskCostUSD exercises the included-allowance + marginal tier
 // pricing: 20 GiB free, base rate to 50 GiB, +25% beyond, plus the
 // defensive fallbacks for partial/legacy configs.
@@ -76,8 +254,8 @@ func TestTieredDiskCostUSD(t *testing.T) {
 	}{
 		{"below allowance", 10 * gib, 0},
 		{"exactly allowance", 20 * gib, 0},
-		{"tier1 only", 30 * gib, 10 * rate},            // (30-20) at base
-		{"tier1 boundary", 50 * gib, 30 * rate},        // full 20-50 band
+		{"tier1 only", 30 * gib, 10 * rate},             // (30-20) at base
+		{"tier1 boundary", 50 * gib, 30 * rate},         // full 20-50 band
 		{"into tier2", 70 * gib, (30 + 20*1.25) * rate}, // 30 base + 20 at 1.25x
 	}
 	for _, tc := range cases {

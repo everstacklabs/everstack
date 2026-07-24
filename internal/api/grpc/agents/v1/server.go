@@ -26,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	"github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
 	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
@@ -70,6 +71,7 @@ type Server struct {
 	db                       *sqlx.DB                 // Database for direct queries (approvals, etc.)
 	providerRefresher        tenantProviderRefresher  // Shared gateway provider refresher (optional)
 	sandboxMgr               *sandbox.SandboxManager  // Sandbox environment manager (may be nil)
+	browserPool              *browserpool.Pool        // Standalone browser pool (may be nil)
 	sandboxOwnershipEnforce  bool                     // When true, the sandbox-ownership interceptor rejects cross-tenant access; when false it audit-logs only.
 	memoryStore              memory.VectorStore       // Vector memory store (may be nil)
 	memoryEmbedder           memory.EmbedderInterface // Embedding generator for memory (may be nil)
@@ -263,6 +265,11 @@ func (s *Server) SetSandboxManager(mgr *sandbox.SandboxManager) {
 		s.commandTracker = sandbox.NewCommandTracker()
 		s.codeContextMgr = sandbox.NewCodeContextManager(mgr)
 	}
+}
+
+// SetBrowserPool sets the standalone browser pool on the server.
+func (s *Server) SetBrowserPool(pool *browserpool.Pool) {
+	s.browserPool = pool
 }
 
 // SetLifecycleRepo wires the async sandbox lifecycle repository.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -32,6 +33,7 @@ type BuiltinScorerInput struct {
 	Input          interface{}
 	Output         interface{}
 	ExpectedOutput interface{}
+	Metadata       interface{}
 	Context        string
 	// Params decoded from cfg.EvalPrompt. Always present (may be empty).
 	Params map[string]interface{}
@@ -42,18 +44,20 @@ type BuiltinScorerInput struct {
 type builtinScorerFn func(in BuiltinScorerInput) (value interface{}, reason string, err error)
 
 var builtinScorers = map[string]builtinScorerFn{
-	"builtin_exact_match":      scoreExactMatch,
-	"builtin_contains":         scoreContains,
-	"builtin_regex_match":      scoreRegexMatch,
-	"builtin_json_validity":    scoreJSONValidity,
-	"builtin_schema_conformance": scoreSchemaConformance,
-	"builtin_levenshtein":      scoreLevenshtein,
-	"builtin_length_budget":    scoreLengthBudget,
-	"builtin_no_refusal":       scoreNoRefusal,
-	"builtin_format_adherence": scoreFormatAdherence,
-	"builtin_pii_leak_regex":   scorePIILeakRegex,
-	"builtin_citation_presence": scoreCitationPresence,
-	"builtin_language_match":   scoreLanguageMatch,
+	"builtin_exact_match":              scoreExactMatch,
+	"builtin_contains":                 scoreContains,
+	"builtin_regex_match":              scoreRegexMatch,
+	"builtin_json_validity":            scoreJSONValidity,
+	"builtin_schema_conformance":       scoreSchemaConformance,
+	"builtin_levenshtein":              scoreLevenshtein,
+	"builtin_length_budget":            scoreLengthBudget,
+	"builtin_no_refusal":               scoreNoRefusal,
+	"builtin_format_adherence":         scoreFormatAdherence,
+	"builtin_pii_leak_regex":           scorePIILeakRegex,
+	"builtin_citation_presence":        scoreCitationPresence,
+	"builtin_language_match":           scoreLanguageMatch,
+	"builtin_tool_correctness":         scoreToolCorrectness,
+	"builtin_tool_correctness_ordered": scoreToolCorrectnessOrdered,
 }
 
 // BuiltinScorerNames returns the registered scorer names. Stable order.
@@ -77,7 +81,7 @@ func BuiltinScorerNames() []string {
 // runBuiltinScorer dispatches a score config to its built-in implementation.
 // Returns (nil, false, nil) if the config doesn't match any registered
 // scorer — caller falls through to the next dispatch arm.
-func runBuiltinScorer(_ context.Context, cfg ScoreConfig, input, output, expectedOutput interface{}, retrievedContext string) (*ScoreResult, bool, error) {
+func runBuiltinScorer(_ context.Context, cfg ScoreConfig, input, output, expectedOutput, metadata interface{}, retrievedContext string) (*ScoreResult, bool, error) {
 	kind := strings.ToLower(cfg.DataType)
 	fn, ok := builtinScorers[kind]
 	if !ok {
@@ -99,6 +103,7 @@ func runBuiltinScorer(_ context.Context, cfg ScoreConfig, input, output, expecte
 		Input:          input,
 		Output:         output,
 		ExpectedOutput: expectedOutput,
+		Metadata:       metadata,
 		Context:        retrievedContext,
 		Params:         params,
 	})
@@ -344,7 +349,378 @@ func scoreLanguageMatch(in BuiltinScorerInput) (interface{}, string, error) {
 	return re.MatchString(toStringForScore(in.Output)), "language-match heuristic", nil
 }
 
+func scoreToolCorrectness(in BuiltinScorerInput) (interface{}, string, error) {
+	ordered, _ := paramBool(in.Params, "ordered")
+	if !ordered {
+		ordered, _ = paramBool(in.Params, "require_ordered")
+	}
+	return scoreToolCorrectnessInternal(in, ordered)
+}
+
+func scoreToolCorrectnessOrdered(in BuiltinScorerInput) (interface{}, string, error) {
+	return scoreToolCorrectnessInternal(in, true)
+}
+
+func scoreToolCorrectnessInternal(in BuiltinScorerInput, ordered bool) (interface{}, string, error) {
+	expected, expectedSource := parseExpectedToolNames(in.ExpectedOutput)
+	actual, actualSource := parseActualToolNames(in.Output)
+	if actualSource == "" {
+		actual, actualSource = parseActualToolNames(in.Metadata)
+		if actualSource != "" {
+			actualSource = "metadata." + actualSource
+		}
+	}
+	if actualSource == "" {
+		if metadata, ok := inputMetadata(in.Input); ok {
+			actual, actualSource = parseActualToolNames(metadata)
+			if actualSource != "" {
+				actualSource = "input.metadata." + actualSource
+			}
+		}
+	}
+	if expectedSource == "" {
+		expectedSource = "none"
+	}
+	if actualSource == "" {
+		actualSource = "none"
+	}
+
+	if len(expected) == 0 {
+		score := 0.0
+		if len(actual) == 0 {
+			score = 1.0
+		}
+		return score, fmt.Sprintf(
+			"expected tools empty; actual=%d extra_tools=[%s] expected_source=%s actual_source=%s ordered=%t",
+			len(actual), formatToolList(sortedUniqueStrings(actual)), expectedSource, actualSource, ordered,
+		), nil
+	}
+
+	if ordered {
+		matched := lcsToolNames(actual, expected)
+		missing := missingExpectedSequence(expected, matched)
+		extra := extraToolNames(actual, expected)
+		score := float64(len(matched)) / float64(len(expected))
+		return score, fmt.Sprintf(
+			"matched=%d/%d score=%.2f matched_tools=[%s] missing_tools=[%s] extra_tools=[%s] expected_source=%s actual_source=%s ordered=true",
+			len(matched), len(expected), score, formatToolList(matched), formatToolList(missing), formatToolList(extra), expectedSource, actualSource,
+		), nil
+	}
+
+	expectedSet := stringSet(expected)
+	actualSet := stringSet(actual)
+	matched := make([]string, 0, len(expectedSet))
+	missing := make([]string, 0)
+	for tool := range expectedSet {
+		if _, ok := actualSet[tool]; ok {
+			matched = append(matched, tool)
+		} else {
+			missing = append(missing, tool)
+		}
+	}
+	extra := make([]string, 0)
+	for tool := range actualSet {
+		if _, ok := expectedSet[tool]; !ok {
+			extra = append(extra, tool)
+		}
+	}
+	sort.Strings(matched)
+	sort.Strings(missing)
+	sort.Strings(extra)
+	score := float64(len(matched)) / float64(len(expectedSet))
+	return score, fmt.Sprintf(
+		"matched=%d/%d score=%.2f matched_tools=[%s] missing_tools=[%s] extra_tools=[%s] expected_source=%s actual_source=%s ordered=false",
+		len(matched), len(expectedSet), score, formatToolList(matched), formatToolList(missing), formatToolList(extra), expectedSource, actualSource,
+	), nil
+}
+
 // ─── helpers ───────────────────────────────────────────────────────────────
+
+func parseExpectedToolNames(v interface{}) ([]string, string) {
+	normalized, ok := normalizeJSONLike(v)
+	if !ok {
+		return nil, ""
+	}
+	switch t := normalized.(type) {
+	case map[string]interface{}:
+		if raw, exists := t["expected_tools"]; exists {
+			if names, ok := toolNamesFromValue(raw); ok {
+				return names, "expected_tools"
+			}
+		}
+	case map[string]string:
+		if raw, exists := t["expected_tools"]; exists {
+			if names, ok := toolNamesFromValue(raw); ok {
+				return names, "expected_tools"
+			}
+		}
+	default:
+		if names, ok := toolNamesFromValue(normalized); ok {
+			return names, "array"
+		}
+	}
+	return nil, ""
+}
+
+func parseActualToolNames(v interface{}) ([]string, string) {
+	normalized, ok := normalizeJSONLike(v)
+	if !ok {
+		return nil, ""
+	}
+	switch t := normalized.(type) {
+	case map[string]interface{}:
+		for _, key := range []string{"tools_called", "tools"} {
+			if raw, exists := t[key]; exists {
+				if names, ok := toolNamesFromValue(raw); ok {
+					return names, key
+				}
+			}
+		}
+	case map[string]string:
+		for _, key := range []string{"tools_called", "tools"} {
+			if raw, exists := t[key]; exists {
+				if names, ok := toolNamesFromValue(raw); ok {
+					return names, key
+				}
+			}
+		}
+	}
+	if names, ok := toolNamesFromValue(normalized); ok {
+		return names, "array"
+	}
+	return nil, ""
+}
+
+func normalizeJSONLike(v interface{}) (interface{}, bool) {
+	if v == nil {
+		return nil, false
+	}
+	switch t := v.(type) {
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return nil, false
+		}
+		var decoded interface{}
+		if err := json.Unmarshal([]byte(s), &decoded); err == nil {
+			return decoded, true
+		}
+		return s, true
+	case []byte:
+		s := strings.TrimSpace(string(t))
+		if s == "" {
+			return nil, false
+		}
+		var decoded interface{}
+		if err := json.Unmarshal([]byte(s), &decoded); err == nil {
+			return decoded, true
+		}
+		return s, true
+	default:
+		return v, true
+	}
+}
+
+func toolNamesFromValue(v interface{}) ([]string, bool) {
+	normalized, ok := normalizeJSONLike(v)
+	if !ok {
+		return nil, false
+	}
+	switch t := normalized.(type) {
+	case []interface{}:
+		names := make([]string, 0, len(t))
+		for _, item := range t {
+			if name, ok := toolNameFromValue(item); ok {
+				names = append(names, name)
+			}
+		}
+		return names, true
+	case []string:
+		names := make([]string, 0, len(t))
+		for _, item := range t {
+			if name := strings.TrimSpace(item); name != "" {
+				names = append(names, name)
+			}
+		}
+		return names, true
+	case []map[string]interface{}:
+		names := make([]string, 0, len(t))
+		for _, item := range t {
+			if name, ok := toolNameFromObject(item); ok {
+				names = append(names, name)
+			}
+		}
+		return names, true
+	case []map[string]string:
+		names := make([]string, 0, len(t))
+		for _, item := range t {
+			if name, ok := toolNameFromStringObject(item); ok {
+				names = append(names, name)
+			}
+		}
+		return names, true
+	case map[string]interface{}:
+		if name, ok := toolNameFromObject(t); ok {
+			return []string{name}, true
+		}
+	case map[string]string:
+		if name, ok := toolNameFromStringObject(t); ok {
+			return []string{name}, true
+		}
+	}
+	return nil, false
+}
+
+func toolNameFromValue(v interface{}) (string, bool) {
+	switch t := v.(type) {
+	case string:
+		name := strings.TrimSpace(t)
+		return name, name != ""
+	case map[string]interface{}:
+		return toolNameFromObject(t)
+	case map[string]string:
+		return toolNameFromStringObject(t)
+	default:
+		normalized, ok := normalizeJSONLike(t)
+		if !ok {
+			return "", false
+		}
+		switch normalized.(type) {
+		case string, map[string]interface{}, map[string]string:
+			return toolNameFromValue(normalized)
+		default:
+			return "", false
+		}
+	}
+}
+
+func toolNameFromObject(m map[string]interface{}) (string, bool) {
+	name, _ := m["name"].(string)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", false
+	}
+	return name, true
+}
+
+func toolNameFromStringObject(m map[string]string) (string, bool) {
+	name := strings.TrimSpace(m["name"])
+	if name == "" {
+		return "", false
+	}
+	return name, true
+}
+
+func inputMetadata(input interface{}) (interface{}, bool) {
+	normalized, ok := normalizeJSONLike(input)
+	if !ok {
+		return nil, false
+	}
+	switch t := normalized.(type) {
+	case map[string]interface{}:
+		metadata, ok := t["metadata"]
+		return metadata, ok
+	case map[string]string:
+		metadata, ok := t["metadata"]
+		return metadata, ok
+	}
+	return nil, false
+}
+
+func stringSet(values []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		set[value] = struct{}{}
+	}
+	return set
+}
+
+func sortedUniqueStrings(values []string) []string {
+	set := stringSet(values)
+	result := make([]string, 0, len(set))
+	for value := range set {
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func extraToolNames(actual, expected []string) []string {
+	expectedSet := stringSet(expected)
+	extraSet := map[string]struct{}{}
+	for _, tool := range actual {
+		if _, ok := expectedSet[tool]; !ok {
+			extraSet[tool] = struct{}{}
+		}
+	}
+	extra := make([]string, 0, len(extraSet))
+	for tool := range extraSet {
+		extra = append(extra, tool)
+	}
+	sort.Strings(extra)
+	return extra
+}
+
+func missingExpectedSequence(expected, matched []string) []string {
+	missing := make([]string, 0)
+	matchedIdx := 0
+	for _, tool := range expected {
+		if matchedIdx < len(matched) && tool == matched[matchedIdx] {
+			matchedIdx++
+			continue
+		}
+		missing = append(missing, tool)
+	}
+	return missing
+}
+
+func lcsToolNames(actual, expected []string) []string {
+	if len(actual) == 0 || len(expected) == 0 {
+		return nil
+	}
+	dp := make([][]int, len(actual)+1)
+	for i := range dp {
+		dp[i] = make([]int, len(expected)+1)
+	}
+	for i := len(actual) - 1; i >= 0; i-- {
+		for j := len(expected) - 1; j >= 0; j-- {
+			if actual[i] == expected[j] {
+				dp[i][j] = dp[i+1][j+1] + 1
+				continue
+			}
+			if dp[i+1][j] >= dp[i][j+1] {
+				dp[i][j] = dp[i+1][j]
+			} else {
+				dp[i][j] = dp[i][j+1]
+			}
+		}
+	}
+	matched := make([]string, 0, dp[0][0])
+	i, j := 0, 0
+	for i < len(actual) && j < len(expected) {
+		switch {
+		case actual[i] == expected[j]:
+			matched = append(matched, expected[j])
+			i++
+			j++
+		case dp[i+1][j] >= dp[i][j+1]:
+			i++
+		default:
+			j++
+		}
+	}
+	return matched
+}
+
+func formatToolList(values []string) string {
+	if len(values) == 0 {
+		return "none"
+	}
+	return strings.Join(values, ", ")
+}
 
 func toStringForScore(v interface{}) string {
 	if v == nil {
@@ -382,6 +758,27 @@ func paramFloat(params map[string]interface{}, key string) (float64, bool) {
 	return 0, false
 }
 
+func paramBool(params map[string]interface{}, key string) (bool, bool) {
+	v, ok := params[key]
+	if !ok {
+		return false, false
+	}
+	switch t := v.(type) {
+	case bool:
+		return t, true
+	case string:
+		b, err := strconv.ParseBool(t)
+		return b, err == nil
+	case float64:
+		return t != 0, true
+	case int:
+		return t != 0, true
+	case int64:
+		return t != 0, true
+	}
+	return false, false
+}
+
 // levenshtein returns the edit distance between a and b. O(n*m).
 func levenshtein(a, b string) int {
 	ar := []rune(a)
@@ -405,9 +802,9 @@ func levenshtein(a, b string) int {
 				cost = 0
 			}
 			curr[j] = minInt(
-				curr[j-1]+1,         // insertion
-				prev[j]+1,           // deletion
-				prev[j-1]+cost,      // substitution
+				curr[j-1]+1,    // insertion
+				prev[j]+1,      // deletion
+				prev[j-1]+cost, // substitution
 			)
 		}
 		prev, curr = curr, prev

@@ -35,6 +35,8 @@ export interface SandboxOverview {
   // doesn't subtract from these.
   lifetimeCostUsd: number
   lifetimeComputeSeconds: number
+  activeCostUsd: number
+  activeComputeSeconds: number
 }
 
 export interface SandboxInstance {
@@ -47,6 +49,13 @@ export interface SandboxInstance {
   status: string
   config?: Record<string, unknown>
   createdAt: string
+  /** Start of the current allocated-compute window. */
+  billingStartedAt?: string
+  /** Pinned backend-confirmed end while the immutable ledger close finalizes. */
+  billingEndedAt?: string
+  /** Server-calculated current window usage at response time. */
+  currentComputeSeconds?: number
+  currentComputeCostUsd?: number
   expiresAt: string
   lastUsedAt?: string
   idleRetentionSecs?: number
@@ -280,6 +289,8 @@ function withOverviewDefaults(
     avgExecutionDurationMs: o?.avgExecutionDurationMs ?? 0,
     lifetimeCostUsd: o?.lifetimeCostUsd ?? 0,
     lifetimeComputeSeconds: o?.lifetimeComputeSeconds ?? 0,
+    activeCostUsd: o?.activeCostUsd ?? 0,
+    activeComputeSeconds: o?.activeComputeSeconds ?? 0,
   }
 }
 
@@ -983,10 +994,20 @@ export async function archiveSandbox(sandboxId: string): Promise<void> {
 export async function updateSandboxAutoIntervals(
   tenantId: string,
   sandboxId: string,
-  intervals: { autoStopInterval?: number; autoArchiveInterval?: number; autoDeleteInterval?: number },
+  intervals: {
+    autoStopInterval?: number
+    autoArchiveInterval?: number
+    autoDeleteInterval?: number
+  },
 ): Promise<SandboxInstance> {
   const resp = await connectRPC<
-    { tenantId: string; sandboxId: string; autoStopInterval?: number; autoArchiveInterval?: number; autoDeleteInterval?: number },
+    {
+      tenantId: string
+      sandboxId: string
+      autoStopInterval?: number
+      autoArchiveInterval?: number
+      autoDeleteInterval?: number
+    },
     { instance: SandboxInstance }
   >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals })
   return resp.instance
@@ -1005,9 +1026,15 @@ export interface SandboxFsEntry {
   modTime?: string
 }
 
-async function sandboxFsFetch(path: string, init?: RequestInit): Promise<Response> {
+async function sandboxFsFetch(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
   const baseUrl = getApiBaseUrl()
-  const res = await fetch(`${baseUrl}${path}`, { credentials: 'include', ...init })
+  const res = await fetch(`${baseUrl}${path}`, {
+    credentials: 'include',
+    ...init,
+  })
   if (!res.ok) {
     let detail = ''
     try {
@@ -1038,23 +1065,36 @@ export async function uploadSandboxFile(
 ): Promise<void> {
   await sandboxFsFetch(
     `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/upload?path=${encodeURIComponent(destPath)}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    },
   )
 }
 
-export async function downloadSandboxFile(sandboxId: string, path: string): Promise<Blob> {
+export async function downloadSandboxFile(
+  sandboxId: string,
+  path: string,
+): Promise<Blob> {
   const res = await sandboxFsFetch(
     `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/download?path=${encodeURIComponent(path)}`,
   )
   return res.blob()
 }
 
-export async function mkdirSandboxFs(sandboxId: string, path: string): Promise<void> {
-  await sandboxFsFetch(`/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/mkdir`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path }),
-  })
+export async function mkdirSandboxFs(
+  sandboxId: string,
+  path: string,
+): Promise<void> {
+  await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/mkdir`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    },
+  )
 }
 
 export async function deleteSandboxFs(
@@ -1062,11 +1102,14 @@ export async function deleteSandboxFs(
   path: string,
   recursive: boolean,
 ): Promise<void> {
-  await sandboxFsFetch(`/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/delete`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path, recursive }),
-  })
+  await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/delete`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, recursive }),
+    },
+  )
 }
 
 // ─── Exec Sessions (process API) ─────────────────────────────────────
@@ -1088,7 +1131,10 @@ export async function listExecSessions(sandboxId: string): Promise<string[]> {
   return body.sessions ?? []
 }
 
-export async function createExecSession(sandboxId: string, sessionId?: string): Promise<string> {
+export async function createExecSession(
+  sandboxId: string,
+  sessionId?: string,
+): Promise<string> {
   const res = await sandboxFsFetch(
     `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions`,
     {
@@ -1101,7 +1147,10 @@ export async function createExecSession(sandboxId: string, sessionId?: string): 
   return body.session_id
 }
 
-export async function deleteExecSession(sandboxId: string, sessionId: string): Promise<void> {
+export async function deleteExecSession(
+  sandboxId: string,
+  sessionId: string,
+): Promise<void> {
   await sandboxFsFetch(
     `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/process/sessions/${encodeURIComponent(sessionId)}`,
     { method: 'DELETE' },
@@ -1176,15 +1225,25 @@ export interface LCWebhookDelivery {
   createdAt: string
 }
 
-const _base = (() => typeof window !== 'undefined' ? window.location.origin : '')()
+const _base = (() =>
+  typeof window !== 'undefined' ? window.location.origin : '')()
 
-export async function listLCWebhooks(): Promise<{ endpoints: LCWebhookEndpoint[]; total: number }> {
-  const res = await fetch(`${_base}/v1/sandbox-webhooks`, { credentials: 'include' })
+export async function listLCWebhooks(): Promise<{
+  endpoints: LCWebhookEndpoint[]
+  total: number
+}> {
+  const res = await fetch(`${_base}/v1/sandbox-webhooks`, {
+    credentials: 'include',
+  })
   if (!res.ok) throw new Error(`Failed to list webhooks: ${res.status}`)
   return res.json()
 }
 
-export async function createLCWebhook(params: { url: string; events: string[]; secret?: string }): Promise<LCWebhookEndpoint> {
+export async function createLCWebhook(params: {
+  url: string
+  events: string[]
+  secret?: string
+}): Promise<LCWebhookEndpoint> {
   const res = await fetch(`${_base}/v1/sandbox-webhooks`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1196,12 +1255,19 @@ export async function createLCWebhook(params: { url: string; events: string[]; s
 }
 
 export async function deleteLCWebhook(id: string): Promise<void> {
-  const res = await fetch(`${_base}/v1/sandbox-webhooks/${id}`, { method: 'DELETE', credentials: 'include' })
+  const res = await fetch(`${_base}/v1/sandbox-webhooks/${id}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  })
   if (!res.ok && res.status !== 204) throw new Error(await res.text())
 }
 
-export async function listLCWebhookDeliveries(id: string): Promise<{ deliveries: LCWebhookDelivery[]; total: number }> {
-  const res = await fetch(`${_base}/v1/sandbox-webhooks/${id}/deliveries`, { credentials: 'include' })
+export async function listLCWebhookDeliveries(
+  id: string,
+): Promise<{ deliveries: LCWebhookDelivery[]; total: number }> {
+  const res = await fetch(`${_base}/v1/sandbox-webhooks/${id}/deliveries`, {
+    credentials: 'include',
+  })
   if (!res.ok) throw new Error(await res.text())
   return res.json()
 }
@@ -1235,13 +1301,18 @@ const BASE = (() => {
   return ''
 })()
 
-export async function listSnapshots(): Promise<{ snapshots: Snapshot[]; total: number }> {
+export async function listSnapshots(): Promise<{
+  snapshots: Snapshot[]
+  total: number
+}> {
   const res = await fetch(`${BASE}/v1/snapshots`, { credentials: 'include' })
   if (!res.ok) throw new Error(`Failed to list snapshots: ${res.status}`)
   return res.json()
 }
 
-export async function createSnapshot(params: CreateSnapshotParams): Promise<Snapshot> {
+export async function createSnapshot(
+  params: CreateSnapshotParams,
+): Promise<Snapshot> {
   const res = await fetch(`${BASE}/v1/snapshots`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1285,7 +1356,10 @@ export interface Volume {
   usageMeasuredAt?: string
 }
 
-export async function listVolumes(): Promise<{ volumes: Volume[]; total: number }> {
+export async function listVolumes(): Promise<{
+  volumes: Volume[]
+  total: number
+}> {
   const res = await connectRPC<
     Record<string, never>,
     { volumes?: Volume[]; total?: number }
@@ -1320,7 +1394,12 @@ export async function getSandboxPreviewUrl(
   expiresInSeconds = 3600,
 ): Promise<{ url: string; expiresAt: string }> {
   return connectRPC<
-    { tenantId: string; sandboxId: string; port: number; expiresInSeconds: number },
+    {
+      tenantId: string
+      sandboxId: string
+      port: number
+      expiresInSeconds: number
+    },
     { url: string; expiresAt: string }
   >('GetSandboxPreviewUrl', { tenantId, sandboxId, port, expiresInSeconds })
 }

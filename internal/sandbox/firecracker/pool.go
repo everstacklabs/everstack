@@ -252,7 +252,7 @@ func (p *VMPool) warmup(ctx context.Context) {
 		id := fmt.Sprintf("warm_%d", i)
 		vm, err := CreateVM(p.config, id, sandbox.InstanceConfig{
 			Image:       p.config.RootfsDir + "/base.ext4",
-			WorkDir:     "/trooper",
+			WorkDir:     "/workspace",
 			NetworkMode: sandbox.NetworkAllow,
 		})
 		if err != nil {
@@ -320,7 +320,7 @@ func (p *VMPool) replenish(ctx context.Context) {
 				id := fmt.Sprintf("warm_%d_%d", time.Now().UnixNano(), i)
 				vm, err := CreateVM(p.config, id, sandbox.InstanceConfig{
 					Image:       p.config.RootfsDir + "/base.ext4",
-					WorkDir:     "/trooper",
+					WorkDir:     "/workspace",
 					NetworkMode: sandbox.NetworkAllow,
 				})
 				if err != nil {

@@ -59,7 +59,7 @@ export function SandboxCronDetailSheet({
   const [name, setName] = useState(cron.name)
   const [schedule, setSchedule] = useState(cron.schedule)
   const [command, setCommand] = useState(cron.command)
-  const [workDir, setWorkDir] = useState(cron.workDir || '/trooper')
+  const [workDir, setWorkDir] = useState(cron.workDir || '/workspace')
   const [timeoutSeconds, setTimeoutSeconds] = useState(
     String(cron.timeoutSeconds),
   )
@@ -76,7 +76,7 @@ export function SandboxCronDetailSheet({
     setName(cron.name)
     setSchedule(cron.schedule)
     setCommand(cron.command)
-    setWorkDir(cron.workDir || '/trooper')
+    setWorkDir(cron.workDir || '/workspace')
     setTimeoutSeconds(String(cron.timeoutSeconds))
     setAutoRecreate(cron.autoRecreate)
     setIsEditing(false)
@@ -220,7 +220,7 @@ export function SandboxCronDetailSheet({
                         setName(cron.name)
                         setSchedule(cron.schedule)
                         setCommand(cron.command)
-                        setWorkDir(cron.workDir || '/trooper')
+                        setWorkDir(cron.workDir || '/workspace')
                         setTimeoutSeconds(String(cron.timeoutSeconds))
                         setAutoRecreate(cron.autoRecreate)
                         setIsEditing(false)
@@ -316,7 +316,7 @@ export function SandboxCronDetailSheet({
                     />
                     <ConfigField
                       label="Work Dir"
-                      value={cron.workDir || '/trooper'}
+                      value={cron.workDir || '/workspace'}
                       mono
                     />
                   </div>
