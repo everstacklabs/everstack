@@ -28,6 +28,15 @@ Tokens are time-limited (default 60 minutes) and can be revoked before expiry.
 | `expiresInMinutes` | integer | Token lifetime. Range: 1–1440 (max 24h). Default: 60. |
 
 **Response:**
+```json
+{
+  "id": "ssht_abc123",
+  "token": "<SSH_TOKEN>",
+  "expiresAt": "2026-06-01T13:00:00Z",
+  "expiresInMinutes": 60,
+  "connectionString": "ssh <SSH_TOKEN>@ssh.everstack.ai"
+}
+```
 
 ## List Active Tokens
 
