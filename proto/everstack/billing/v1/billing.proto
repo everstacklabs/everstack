@@ -183,6 +183,11 @@ message GetUsageResponse {
   // by the browser serving plane before this cumulative meter is reported.
   int64 browser_runtime_seconds = 14;
   int64 browser_runtime_cost_micros = 15;
+  int64 sandbox_starter_credit_micros = 16;
+  int64 sandbox_starter_credit_used_micros = 17;
+  int64 sandbox_starter_credit_remaining_micros = 18;
+  bool sandbox_compute_allowed = 19;
+  bool sandbox_billing_active = 20;
 }
 
 // GetUsageHistoryRequest - Get time-series usage data for charts

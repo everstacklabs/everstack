@@ -3013,6 +3013,43 @@ func (m *SandboxManager) ListInstancesForTenant(tenantID string) []*Instance {
 	return out
 }
 
+func (m *SandboxManager) StopTenantSandboxes(ctx context.Context, tenantID string) error {
+	if m == nil || strings.TrimSpace(tenantID) == "" {
+		return nil
+	}
+	sandboxIDs := make(map[string]struct{})
+	for _, inst := range m.ListInstancesForTenant(tenantID) {
+		if inst != nil &&
+			(inst.Status == StatusRunning || inst.LifecycleState == LifecycleRunning) {
+			sandboxIDs[inst.ID] = struct{}{}
+		}
+	}
+	if m.db != nil {
+		var persistedIDs []string
+		if err := m.db.SelectContext(ctx, &persistedIDs, `
+			SELECT id
+			FROM sandbox_instances
+			WHERE tenant_id = $1
+			  AND (
+				COALESCE(lifecycle_state, '') = 'running'
+				OR COALESCE(status, '') = 'running'
+			  )`, tenantID); err != nil {
+			return fmt.Errorf("list running tenant sandboxes: %w", err)
+		}
+		for _, sandboxID := range persistedIDs {
+			sandboxIDs[sandboxID] = struct{}{}
+		}
+	}
+
+	var stopErrors []error
+	for sandboxID := range sandboxIDs {
+		if err := m.StopSandbox(ctx, sandboxID); err != nil {
+			stopErrors = append(stopErrors, fmt.Errorf("stop sandbox %s: %w", sandboxID, err))
+		}
+	}
+	return errors.Join(stopErrors...)
+}
+
 // GetInstance returns the sandbox instance for a session, if any.
 func (m *SandboxManager) GetInstance(sessionID string) (*Instance, bool) {
 	m.mu.RLock()

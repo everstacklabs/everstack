@@ -106,6 +106,7 @@ type SiteDeliveryAllowance struct {
 // SandboxComputePricing contains the canonical sandbox compute and storage rates.
 type SandboxComputePricing struct {
 	Currency               string        `json:"currency"`
+	StarterCreditUSD       float64       `json:"starter_credit_usd"`
 	CPUPerVCPUHour         float64       `json:"cpu_per_vcpu_hour"`
 	MemoryPerGiBSecond     float64       `json:"memory_per_gib_second"`
 	MemoryPerGiBHour       float64       `json:"memory_per_gib_hour"`
