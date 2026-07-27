@@ -1,8 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSession } from '@/hooks/auth'
-import { listOrganizations, updateOrganization } from '@/server/organizations'
+import { useCurrentWorkspace, useSession } from '@/hooks/auth'
+import {
+  listOrganizations,
+  updateOrganization,
+  updateWorkspace,
+} from '@/server/organizations'
+import { isCloudManaged } from '@/lib/cloud-mode'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { Icon } from '@iconify/react'
@@ -118,6 +123,12 @@ function savePrefs(orgId: string, prefs: GeneralPrefs) {
   localStorage.setItem(getStorageKey(orgId), JSON.stringify(prefs))
 }
 
+function getDefaultInstanceName(workspaceName?: string) {
+  const name = workspaceName?.trim()
+  if (name) return name
+  return isCloudManaged() ? 'Managed Instance' : 'Localhost'
+}
+
 /* ── Section wrapper ── */
 function Section({
   icon,
@@ -224,10 +235,11 @@ function DangerActionRow({
 function GeneralSettingsPage() {
   const queryClient = useQueryClient()
   const { data: session } = useSession()
+  const { data: workspace } = useCurrentWorkspace()
   const currentOrg = session?.user?.organizations?.[0]
   const orgId = currentOrg?.id ?? ''
 
-  const [instanceName, setInstanceName] = useState(currentOrg?.name ?? '')
+  const [instanceName, setInstanceName] = useState('')
   const [supportEmail, setSupportEmail] = useState('')
   const [prefs, setPrefs] = useState<GeneralPrefs>(DEFAULT_PREFS)
 
@@ -244,34 +256,57 @@ function GeneralSettingsPage() {
     enabled: !!orgId,
   })
 
+  const organization = orgQuery.data?.organization
+
   useEffect(() => {
     setPrefs(loadPrefs(orgId))
   }, [orgId])
 
-  useEffect(() => {
-    setInstanceName(orgQuery.data?.organization?.name ?? currentOrg?.name ?? '')
-  }, [
-    currentOrg?.name,
-    orgQuery.data?.organization?.name,
-  ])
 
   const updateOrgMutation = useMutation({
     mutationFn: async () => {
       if (!orgId) throw new Error('Organization not found')
-      return updateOrganization({
-        organizationId: orgId,
-        name: instanceName || undefined,
-      })
+
+      const updates: Array<Promise<unknown>> = []
+      const nextInstanceName = instanceName.trim()
+      const currentInstanceName = getDefaultInstanceName(workspace?.name)
+      const nextSupportEmail = supportEmail.trim()
+
+      if (
+        workspace?.id &&
+        nextInstanceName &&
+        nextInstanceName !== currentInstanceName
+      ) {
+        updates.push(
+          updateWorkspace({
+            workspaceId: workspace.id,
+            name: nextInstanceName,
+          }),
+        )
+      }
+
+      if (nextSupportEmail !== currentSupportEmail) {
+        updates.push(
+          updateOrganization({
+            organizationId: orgId,
+          }),
+        )
+      }
+
+      await Promise.all(updates)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['auth', 'session'] })
       queryClient.invalidateQueries({
         queryKey: ['settings', 'general', 'organization', orgId],
       })
-      toast.success('Instance profile saved')
+      queryClient.invalidateQueries({
+        queryKey: ['workspace', 'current', orgId],
+      })
+      toast.success('General settings saved')
     },
     onError: (error) => {
-      toast.error((error as Error).message || 'Failed to save instance profile')
+      toast.error((error as Error).message || 'Failed to save general settings')
     },
   })
 
