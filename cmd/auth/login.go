@@ -56,6 +56,10 @@ For CI/automation, pass --api-key to skip the browser flow.`,
 			if apiKey == "" {
 				apiKey = os.Getenv("EVS_API_KEY")
 			}
+			apiURL = strings.TrimRight(strings.TrimSpace(apiURL), "/")
+			if apiURL == "" {
+				return fmt.Errorf("API URL is required for first login; pass --api-url or set EVS_API_URL")
+			}
 
 			if apiKey != "" {
 				return loginWithAPIKey(cmd.Context(), cfg, apiURL, apiKey)
@@ -94,11 +98,11 @@ func loginWithAPIKey(ctx context.Context, cfg *clicfg.Config, apiURL, apiKey str
 		UserID:  who.UserID,
 		Email:   who.Email,
 	}
-	if err := credentials.Save(cfg.ActiveContext, tok); err != nil {
-		return fmt.Errorf("save credentials: %w", err)
-	}
 	if err := saveLoginContext(cfg, apiURL, who.OrgSlug); err != nil {
 		return fmt.Errorf("save login context: %w", err)
+	}
+	if err := credentials.Save(cfg.ActiveContext, tok); err != nil {
+		return fmt.Errorf("save credentials: %w", err)
 	}
 
 	fmt.Fprintf(os.Stdout, "Logged in as %s (%s)\n", who.Email, who.OrgSlug)
@@ -123,7 +127,7 @@ func loginWithBrowserPKCE(ctx context.Context, cfg *clicfg.Config, apiURL string
 	if err != nil {
 		return fmt.Errorf("validate browser authorization: %w", err)
 	}
-	if err := credentials.Save(cfg.ActiveContext, credentials.Token{
+	token := credentials.Token{
 		AccessToken:  tokens.AccessToken,
 		RefreshToken: tokens.RefreshToken,
 		ExpiresAt:    tokens.ExpiresAt,
@@ -131,11 +135,12 @@ func loginWithBrowserPKCE(ctx context.Context, cfg *clicfg.Config, apiURL string
 		OrgSlug:      identity.OrgSlug,
 		UserID:       identity.UserID,
 		Email:        identity.Email,
-	}); err != nil {
-		return fmt.Errorf("save credentials: %w", err)
 	}
 	if err := saveLoginContext(cfg, apiURL, identity.OrgSlug); err != nil {
 		return fmt.Errorf("save login context: %w", err)
+	}
+	if err := credentials.Save(cfg.ActiveContext, token); err != nil {
+		return fmt.Errorf("save credentials: %w", err)
 	}
 	fmt.Fprintf(os.Stdout, "Logged in as %s (%s)\n", identity.Email, identity.OrgSlug)
 	return nil
@@ -236,12 +241,11 @@ func loginWithDeviceAuth(ctx context.Context, cfg *clicfg.Config, apiURL string)
 				UserID:      identity.UserID,
 				Email:       identity.Email,
 			}
-			if err := credentials.Save(cfg.ActiveContext, tok); err != nil {
-				return fmt.Errorf("save credentials: %w", err)
-			}
-
 			if err := saveLoginContext(cfg, apiURL, identity.OrgSlug); err != nil {
 				return fmt.Errorf("save login context: %w", err)
+			}
+			if err := credentials.Save(cfg.ActiveContext, tok); err != nil {
+				return fmt.Errorf("save credentials: %w", err)
 			}
 
 			fmt.Fprintf(os.Stdout, "Logged in as %s (%s)\n", identity.Email, identity.OrgSlug)

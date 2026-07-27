@@ -3,10 +3,11 @@ package memory
 import (
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"text/tabwriter"
 
+	cliclient "github.com/everstacklabs/everstack/internal/cli/client"
+	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	"github.com/spf13/cobra"
 )
 
@@ -17,7 +18,26 @@ var (
 )
 
 func newClient() *Client {
-	return NewClient(apiURL, apiKey)
+	resolved, err := cliruntime.Resolve(cliruntime.Overrides{
+		APIURL:   apiURL,
+		APIKey:   apiKey,
+		TenantID: tenantID,
+	})
+	client := NewClient(resolved.APIURL, resolved.APIKey)
+	client.initErr = err
+	client.tenantID = resolved.TenantID
+	if err == nil {
+		factory := cliclient.New(cliclient.Options{
+			APIURL:            resolved.APIURL,
+			AccessToken:       resolved.AccessToken,
+			AccessTokenSource: resolved.AccessTokenSource,
+			APIKey:            resolved.APIKey,
+			OrgID:             resolved.OrgID,
+			TenantID:          resolved.TenantID,
+		})
+		client.httpClient = factory.HTTPClient()
+	}
+	return client
 }
 
 // New creates the `memory` subcommand for managing memory stores.
@@ -28,9 +48,9 @@ func New() *cobra.Command {
 		Long:  "CLI for managing vector memory collections, adding documents, querying, and viewing analytics.",
 	}
 
-	cmd.PersistentFlags().StringVar(&apiURL, "api-url", envOrDefault("EVS_API_URL", "http://localhost:8080"), "API server base URL")
-	cmd.PersistentFlags().StringVar(&apiKey, "api-key", envOrDefault("EVS_API_KEY", ""), "API key for authentication")
-	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", envOrDefault("EVS_TENANT_ID", ""), "tenant ID")
+	cmd.PersistentFlags().StringVar(&apiURL, "api-url", "", "API server base URL (env: EVS_API_URL; default: active context)")
+	cmd.PersistentFlags().StringVar(&apiKey, "api-key", "", "API key override (env: EVS_API_KEY; default: active login)")
+	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", "", "tenant ID override (env: EVS_TENANT_ID)")
 
 	cmd.AddCommand(newCollectionsCmd())
 	cmd.AddCommand(newQueryCmd())

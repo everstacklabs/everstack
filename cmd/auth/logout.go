@@ -14,7 +14,8 @@ import (
 )
 
 func newLogoutCmd() *cobra.Command {
-	return &cobra.Command{
+	var localOnly bool
+	cmd := &cobra.Command{
 		Use:   "logout",
 		Short: "Log out and clear stored credentials",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -30,7 +31,7 @@ func newLogoutCmd() *cobra.Command {
 
 			// OAuth refresh credentials must be revoked before their local copy
 			// is removed. Legacy device/API-key sign-out remains best-effort.
-			if !tok.IsEmpty() {
+			if !tok.IsEmpty() && !localOnly {
 				resolved := clicfg.Resolve(cfg, "", "", "", "", "")
 				if tok.RefreshToken != "" {
 					if err := oauthflow.Revoke(cmd.Context(), resolved.APIURL, tok.RefreshToken, nil); err != nil {
@@ -54,4 +55,6 @@ func newLogoutCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&localOnly, "local", false, "remove the local credential without contacting the server")
+	return cmd
 }

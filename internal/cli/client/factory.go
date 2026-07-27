@@ -79,6 +79,49 @@ func (f *Factory) CLI() cliconnect.CLIServiceClient {
 	return cliconnect.NewCLIServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
+// HTTPClient returns an authenticated client for REST, streaming, and
+// WebSocket-adjacent endpoints that do not use generated Connect clients.
+func (f *Factory) HTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: f.httpClient.Timeout,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}
+}
+
+type authTransport struct {
+	base http.RoundTripper
+	opts Options
+}
+
+func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	cloned := req.Clone(req.Context())
+	cloned.Header = req.Header.Clone()
+
+	accessToken := t.opts.AccessToken
+	if t.opts.AccessTokenSource != nil {
+		var err error
+		accessToken, err = t.opts.AccessTokenSource.AccessToken(req.Context())
+		if err != nil {
+			return nil, err
+		}
+	}
+	if accessToken != "" {
+		cloned.Header.Set("Authorization", "Bearer "+accessToken)
+	} else if t.opts.APIKey != "" {
+		cloned.Header.Set("x-mf-api-key", t.opts.APIKey)
+	}
+	if t.opts.OrgID != "" {
+		cloned.Header.Set("x-mf-org-id", t.opts.OrgID)
+	}
+	if t.opts.TenantID != "" {
+		cloned.Header.Set("x-mf-tenant-id", t.opts.TenantID)
+	}
+	return t.base.RoundTrip(cloned)
+}
+
 // connectOptions returns the standard set of Connect client options for this factory.
 func (f *Factory) connectOptions() []connect.ClientOption {
 	return []connect.ClientOption{

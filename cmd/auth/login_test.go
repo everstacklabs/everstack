@@ -1,12 +1,20 @@
 package auth
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	clicfg "github.com/everstacklabs/everstack/internal/cli/config"
+	"github.com/everstacklabs/everstack/internal/cli/credentials"
+	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 )
 
 func TestBuildDeviceVerificationURLAddsUserCode(t *testing.T) {
@@ -94,5 +102,69 @@ func TestBrowserAuthAvailableCanBeDisabledForHeadlessLogin(t *testing.T) {
 	t.Setenv("EVS_NO_BROWSER", "true")
 	if browserAuthAvailable() {
 		t.Fatal("browserAuthAvailable() = true with EVS_NO_BROWSER=true")
+	}
+}
+
+type loginCLIHandler struct {
+	cliconnect.UnimplementedCLIServiceHandler
+	t      *testing.T
+	apiKey string
+}
+
+func (h loginCLIHandler) Whoami(
+	_ context.Context,
+	req *connect.Request[cliv1.WhoamiRequest],
+) (*connect.Response[cliv1.WhoamiResponse], error) {
+	h.t.Helper()
+	if got := req.Header().Get("x-mf-api-key"); got != h.apiKey {
+		h.t.Errorf("x-mf-api-key header = %q, want environment API key", got)
+	}
+	return connect.NewResponse(&cliv1.WhoamiResponse{
+		UserId:  "user-1",
+		Email:   "owner@example.com",
+		OrgId:   "org-1",
+		OrgSlug: "example-org",
+	}), nil
+}
+
+func TestLoginUsesEnvironmentAPIKey(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const apiKey = "environment-api-key"
+	t.Setenv("EVS_API_KEY", apiKey)
+
+	mux := http.NewServeMux()
+	path, handler := cliconnect.NewCLIServiceHandler(loginCLIHandler{t: t, apiKey: apiKey})
+	mux.Handle(path, handler)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	t.Setenv("EVS_API_URL", server.URL)
+
+	cmd := New()
+	cmd.SetArgs([]string{"login"})
+	cmd.SilenceUsage = true
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("login with EVS_API_KEY: %v", err)
+	}
+
+	token, err := credentials.Load("default")
+	if err != nil {
+		t.Fatalf("load credentials: %v", err)
+	}
+	if token.APIKey != apiKey {
+		t.Fatalf("saved API key = %q, want environment API key", token.APIKey)
+	}
+}
+
+func TestFirstLoginRequiresAResourceEndpoint(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("EVS_API_URL", "")
+	t.Setenv("EVS_API_KEY", "")
+
+	cmd := New()
+	cmd.SetArgs([]string{"login", "--api-key", "test-api-key"})
+	cmd.SilenceUsage = true
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--api-url") {
+		t.Fatalf("login error = %v, want first-login endpoint guidance", err)
 	}
 }

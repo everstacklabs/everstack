@@ -65,3 +65,45 @@ func TestWhoamiWithAPIKeyUsesCLIIdentityEndpoint(t *testing.T) {
 		t.Errorf("Whoami().OrgSlug = %q, want %q", got.OrgSlug, "example-org")
 	}
 }
+
+type fixedAccessTokenSource struct {
+	token string
+}
+
+func (s fixedAccessTokenSource) AccessToken(context.Context) (string, error) {
+	return s.token, nil
+}
+
+func TestHTTPClientInjectsRefreshingBearerAndTenantHeaders(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer refreshed-token" {
+			t.Errorf("Authorization = %q, want refreshed bearer token", got)
+		}
+		if got := r.Header.Get("x-mf-org-id"); got != "org-1" {
+			t.Errorf("x-mf-org-id = %q, want org-1", got)
+		}
+		if got := r.Header.Get("x-mf-tenant-id"); got != "tenant-1" {
+			t.Errorf("x-mf-tenant-id = %q, want tenant-1", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+
+	factory := New(Options{
+		AccessToken:       "stale-token",
+		AccessTokenSource: fixedAccessTokenSource{token: "refreshed-token"},
+		OrgID:             "org-1",
+		TenantID:          "tenant-1",
+	})
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp, err := factory.HTTPClient().Do(req)
+	if err != nil {
+		t.Fatalf("HTTPClient().Do() error = %v", err)
+	}
+	resp.Body.Close()
+}

@@ -19,6 +19,7 @@ type Client struct {
 	apiKey     string
 	tenantID   string
 	httpClient *http.Client
+	initErr    error
 }
 
 // APIError wraps non-2xx API responses.
@@ -56,6 +57,9 @@ func (c *Client) doJSON(method, path string, query url.Values, body interface{},
 }
 
 func (c *Client) doJSONWith(hc *http.Client, method, path string, query url.Values, body interface{}, out interface{}) ([]byte, error) {
+	if c.initErr != nil {
+		return nil, c.initErr
+	}
 	if query == nil {
 		query = url.Values{}
 	}
@@ -120,6 +124,9 @@ func (c *Client) doConnectRPC(method string, body interface{}, out interface{}) 
 }
 
 func (c *Client) doConnectRPCWith(hc *http.Client, method string, body interface{}, out interface{}) ([]byte, error) {
+	if c.initErr != nil {
+		return nil, c.initErr
+	}
 	fullURL := c.baseURL + "/" + method
 
 	var bodyReader io.Reader
@@ -170,6 +177,9 @@ func (c *Client) doConnectRPCWith(hc *http.Client, method string, body interface
 }
 
 func (c *Client) streamSSE(ctx context.Context, path string, query url.Values, onEvent func(eventType, data string) error) error {
+	if c.initErr != nil {
+		return c.initErr
+	}
 	if query == nil {
 		query = url.Values{}
 	}
@@ -469,12 +479,13 @@ func (c *Client) TerminateSandbox(sandboxID string) (map[string]interface{}, err
 
 func (c *Client) GetSandboxSSHInfo(sandboxID string) (map[string]interface{}, error) {
 	// Use a short timeout — SSH info is a lightweight in-memory lookup.
-	shortClient := &http.Client{Timeout: 10 * time.Second}
+	shortClient := *c.httpClient
+	shortClient.Timeout = 10 * time.Second
 
 	// Try the REST endpoint first (registered on gorilla mux, bypasses middleware).
 	var out map[string]interface{}
 	restPath := "/v1/sandbox/instances/" + url.PathEscape(sandboxID) + "/ssh-info"
-	if _, err := c.doJSONWith(shortClient, http.MethodGet, restPath, c.withTenant(nil), nil, &out); err == nil {
+	if _, err := c.doJSONWith(&shortClient, http.MethodGet, restPath, c.withTenant(nil), nil, &out); err == nil {
 		return out, nil
 	}
 
@@ -486,7 +497,7 @@ func (c *Client) GetSandboxSSHInfo(sandboxID string) (map[string]interface{}, er
 		rpcBody["tenantId"] = c.tenantID
 	}
 	out = nil
-	_, err := c.doConnectRPCWith(shortClient, "everstack.agents.v1.AgentsService/GetSandboxSSHInfo", rpcBody, &out)
+	_, err := c.doConnectRPCWith(&shortClient, "everstack.agents.v1.AgentsService/GetSandboxSSHInfo", rpcBody, &out)
 	return out, err
 }
 

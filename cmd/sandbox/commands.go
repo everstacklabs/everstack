@@ -804,6 +804,9 @@ Use --identity-file to specify a key explicitly.`,
 				// Resolve sandbox via ssh-info endpoint (bypasses API key middleware,
 				// works on all server versions, returns session_id for the shell route).
 				client := newClient()
+				if client.initErr != nil {
+					return client.initErr
+				}
 				info := &sandboxInfo{Name: args[0], Status: "connecting"}
 
 				if sshInfo, err := client.GetSandboxSSHInfo(args[0]); err == nil {
@@ -839,7 +842,7 @@ Use --identity-file to specify a key explicitly.`,
 
 				fmt.Fprintf(cmd.ErrOrStderr(), "  %sauth:%s  %s (%s)\n\n", ansiDim, ansiReset, auth.Fingerprint, auth.Algorithm)
 
-				return runWebSocketShell(cmd.Context(), apiURL, args[0], info, auth)
+				return runWebSocketShell(cmd.Context(), client.baseURL, args[0], info, auth)
 			}
 
 			// --direct-ssh: use SSH proxy (legacy path)
