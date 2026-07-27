@@ -11,6 +11,8 @@ import (
 // maximum profile. Self-hosted runtimes do not enable this policy.
 var ErrUnsupportedSandboxSize = errors.New("unsupported managed sandbox size")
 
+// MachineProfile is a priced managed-compute resource tuple. Keep this list in
+// lockstep with pkg/plans/plans.json sandbox_compute_pricing.
 type MachineProfile struct {
 	ID       string
 	CPU      float64

@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/edition"
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
@@ -599,12 +599,13 @@ func (m *SandboxManager) SetTrooperLimitResolver(r TrooperLimitResolver) {
 // IsTrooperFeatureEnabled returns true if the tenant has the persistent_troopers
 // feature flag enabled in their license. When no resolver is wired (dev mode),
 // defaults to true so developers can use troopers without a license service.
-// EVS_DEV_MODE=true bypasses the feature gate for internal Everstack developers.
+// Dev builds (-tags dev) bypass the feature gate; there is deliberately no env
+// override (licensing backdoor, see docs/design/editions-and-billing.md D8).
 func (m *SandboxManager) IsTrooperFeatureEnabled(tenantID string) bool {
 	if m.trooperLimitResolver == nil {
 		return true // dev mode: everything on
 	}
-	if os.Getenv("EVS_DEV_MODE") == "true" {
+	if edition.IsDev() {
 		return true
 	}
 	return m.trooperLimitResolver.IsTrooperFeatureEnabled(tenantID)
@@ -997,7 +998,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 // Replaces the former checkTrooperLimit — both persistent agents and legacy
 // troopers count against the same PERSISTENT_AGENTS quota.
 func (m *SandboxManager) checkPersistentAgentLimit(ctx context.Context, tenantID string) error {
-	if m.trooperLimitResolver == nil || os.Getenv("EVS_DEV_MODE") == "true" {
+	if m.trooperLimitResolver == nil || edition.IsDev() {
 		return nil // dev mode: no limits
 	}
 

@@ -102,6 +102,7 @@ Detailed guides under [`docs/telemetry/`](./docs/telemetry/).
 The platform ships its own identity and commerce layer — not a third-party integration:
 
 
+
 The **control plane** manages multiple gateway instances across tenants — provisioning, config push, lifecycle management, and schema-per-tenant PostgreSQL isolation for cloud deployments.
 
 ### 7. Configuration & Admin UI — One Binary, One Dashboard

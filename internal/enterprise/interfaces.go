@@ -17,6 +17,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/auth/m2m"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/everstacklabs/everstack/internal/edition"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 )
 
@@ -49,6 +50,9 @@ type LicenseEnforcer interface {
 	SetDeviceFingerprint(fingerprint string)
 	SetM2MProvider(provider m2m.TokenProvider)
 	SetDB(db *sqlx.DB)
+	// SetLicenseFile configures an offline license file (air-gapped installs);
+	// verified against the compiled-in vendor keyring only.
+	SetLicenseFile(path string)
 	SetEnabled(enabled bool)
 	SetDryRun(dry bool)
 	SetCacheTTL(ttl time.Duration)
@@ -149,6 +153,21 @@ type InstanceManager interface {
 // Edition
 // ---------------------------------------------------------------------------
 
+// Edition returns the current build edition ("ce", "ee", or "dev").
+//   - "ce"   — Community Edition (default, no build tags): CE limits + feature gates
+//   - "ee"   — Enterprise Edition (-tags=enterprise): cloud license enforcement
+//   - "dev"  — development (-tags=dev): everything unlocked, never shipped
+//
+// The edition state lives in the leaf package internal/edition so that
+// packages below enterprise in the import graph (e.g. internal/sandbox) can
+// consult it without a cycle.
+func Edition() string { return edition.Current() }
+
+// IsDev returns true only when the binary was built with -tags dev.
+// There is deliberately no runtime override: an env var that unlocks a shipped
+// binary is a licensing backdoor (see docs/design/editions-and-billing.md, D8).
+func IsDev() bool { return edition.IsDev() }
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -244,6 +263,8 @@ const (
 	UsageTypePersistentAgents    UsageType = "PERSISTENT_AGENTS"
 	UsageTypeConcurrentRunning   UsageType = "CONCURRENT_RUNNING"
 	UsageTypeConcurrentSandboxes UsageType = "CONCURRENT_SANDBOXES"
+	UsageTypeConcurrentBrowsers  UsageType = "CONCURRENT_BROWSERS"
+	UsageTypeBrowserSessionMax   UsageType = "BROWSER_SESSION_MAX_SECONDS"
 	UsageTypeSandboxMemoryMB     UsageType = "SANDBOX_MEMORY_MB"
 	UsageTypeMessagesMonthly     UsageType = "MESSAGES_MONTHLY"
 	UsageTypeChannelBindings     UsageType = "CHANNEL_BINDINGS"

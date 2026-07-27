@@ -1,4 +1,5 @@
 import { formatBytes } from "./utils";
+import plansConfig from "../../../../pkg/plans/plans.json";
 
 // Type definitions for billing and plans
 
@@ -60,6 +61,17 @@ export interface PlanFeatures {
   limits: FormattedPlanLimits;
 }
 
+const canonicalPlans = plansConfig.plans as Record<string, Plan>;
+
+// Fallback plan limits when the API is not available, derived from the
+// canonical build-time plans data so display values cannot drift.
+export const FALLBACK_PLAN_LIMITS: Record<string, PlanFeatures> =
+  Object.fromEntries(
+    Object.entries(canonicalPlans).map(([tier, plan]) => [
+      tier,
+      { name: plan.name, limits: getPlanLimits(plan) },
+    ]),
+  );
 
 // Plan tier ranking for upgrade/downgrade detection
 export const PLAN_RANK: Record<string, number> = {
@@ -259,6 +271,7 @@ export function getPlanLimits(plan: Plan | undefined): FormattedPlanLimits {
   return limits;
 }
 
+// Get plan features with fallback to canonical build-time values
 export function getPlanFeatures(
   tier: string,
   plansConfig: Record<string, Plan> | null,
@@ -274,6 +287,11 @@ export function getPlanFeatures(
     };
   }
 
+  // Fall back to the canonical build-time plan data.
+  return FALLBACK_PLAN_LIMITS[normalizedTier] || {
+    name: tier.charAt(0).toUpperCase() + tier.slice(1),
+    limits: { rpm: "N/A", tokens: "N/A", requests: "N/A" },
+  };
 }
 
 // Check if changing from current tier to target tier is a downgrade

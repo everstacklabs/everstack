@@ -16,6 +16,7 @@ import (
 	"connectrpc.com/connect"
 	trooperscmd "github.com/everstacklabs/everstack/internal/commands/handlers/troopers"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"

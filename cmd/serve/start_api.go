@@ -4042,11 +4042,16 @@ func sandboxPlansConfigPath() string {
 	if path := strings.TrimSpace(os.Getenv("EVS_PLANS_CONFIG_PATH")); path != "" {
 		return path
 	}
-	for _, path := range []string{} {
+	for _, path := range []string{
+		internalcfg.DefaultPlansPath,
+		filepath.Join("..", internalcfg.DefaultPlansPath),
+		filepath.Join("..", "..", internalcfg.DefaultPlansPath),
+	} {
 		if _, err := os.Stat(path); err == nil {
 			return path
 		}
 	}
+	return internalcfg.DefaultPlansPath
 }
 
 func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath string) error {

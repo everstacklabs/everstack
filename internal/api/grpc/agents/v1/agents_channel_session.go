@@ -17,6 +17,7 @@ import (
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -675,7 +676,9 @@ func (s *Server) prepareAndLaunchChannelSession(
 		}
 	}
 
-	// For persistent agents, mark lifecycle_status = 'running' on turn start
+	// For persistent agents, mark lifecycle_status = 'running' on turn start.
+	// CONCURRENT_RUNNING is enforced at this transition, excluding the agent
+	// itself so a new turn on an already-running agent is never blocked.
 	isPersistent := agent.LifecycleMode == "persistent"
 	if isPersistent && s.db != nil {
 		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, result.loopInput.TenantID)

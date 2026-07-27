@@ -490,6 +490,11 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
+	if err != nil {
+		return nil, connect.NewError(connect.CodeResourceExhausted, err)
+	}
+	defer slot.Release()
+
 	// Check for duplicate agent name within tenant
 	if s.db != nil {
 		var exists bool
@@ -612,6 +617,10 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 			}
 		}()
 	}
+
+	// Hold the quota slot until the read model reflects this agent so the
+	// next serialized creator counts it (bounded wait; see ResourceSlot).
+	slot.Confirm(ctx)
 
 	return connect.NewResponse(&agentspb.CreateAgentResponse{
 		Agent: &agentspb.AgentDefinition{
@@ -3162,7 +3171,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 	}))
 
-	// For persistent agents, mark lifecycle_status = 'running' on turn start
+	// For persistent agents, mark lifecycle_status = 'running' on turn start.
+	// CONCURRENT_RUNNING is enforced here (the transition to running), with
+	// the agent itself excluded from the count so another turn on an
+	// already-running agent is never blocked.
 	if isPersistent && s.db != nil {
 		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, tenantID)
 	}

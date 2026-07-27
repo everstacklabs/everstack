@@ -1,3 +1,4 @@
+import plansConfig from '../../../../pkg/plans/plans.json'
 
 export interface SandboxPricingConfig {
   enabled: boolean

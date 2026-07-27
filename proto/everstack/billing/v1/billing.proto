@@ -284,7 +284,7 @@ message ReportInstanceSnapshotResponse {
 
 // SyncPlansRequest - Sync plans from config to Stripe
 message SyncPlansRequest {
-  optional string path = 1;
+  optional string path = 1; // Plans config path, defaults to "pkg/plans/plans.json"
 }
 
 message SyncPlansResponse {

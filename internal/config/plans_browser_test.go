@@ -3,9 +3,12 @@ package config
 import (
 	"os"
 	"testing"
+
+	"github.com/everstacklabs/everstack/pkg/plans"
 )
 
 func TestBrowserRuntimeCommercialContract(t *testing.T) {
+	data, err := os.ReadFile("../../" + plans.DefaultPath)
 	if err != nil {
 		t.Fatalf("read plans config: %v", err)
 	}

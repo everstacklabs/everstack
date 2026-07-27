@@ -44,6 +44,7 @@ func (noopLicenseEnforcer) SetLicenseServiceURL(string)                         
 func (noopLicenseEnforcer) SetDeviceFingerprint(string)                          {}
 func (noopLicenseEnforcer) SetM2MProvider(m2m.TokenProvider)                     {}
 func (noopLicenseEnforcer) SetDB(*sqlx.DB)                                       {}
+func (noopLicenseEnforcer) SetLicenseFile(string)                                {}
 func (noopLicenseEnforcer) SetEnabled(bool)                                      {}
 func (noopLicenseEnforcer) SetDryRun(bool)                                       {}
 func (noopLicenseEnforcer) SetCacheTTL(time.Duration)                            {}

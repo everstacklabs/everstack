@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/edition"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -301,13 +302,19 @@ finalize:
 		inst.BillingStartedAt = time.Time{}
 		inst.BillingEndedAt = time.Time{}
 	}
+
+	// Zero time = no expiration, stored as NULL so the reaper skips it.
+	var revivableParam interface{}
+	if !revivableUntil.IsZero() {
+		revivableParam = revivableUntil
+	}
 	res, err := m.db.ExecContext(ctx, `
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'stopped', status = 'stopped', stopped_at = NOW(),
 		    workspace_snapshot_ref = $2, revivable_until = $3,
 		    billing_started_at = NULL, billing_ended_at = NULL
 		WHERE id = $1 AND lifecycle_state = 'stopping'`,
-		sandboxID, snapshotPath, revivableUntil)
+		sandboxID, snapshotPath, revivableParam)
 	if err != nil {
 		return fmt.Errorf("failed to finalize stop: %w", err)
 	}
@@ -1061,16 +1068,26 @@ func (m *SandboxManager) compensateRevive(ctx context.Context, sandboxID string,
 	m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 }
 
-// resolveRevivableUntil calculates when a stopped sandbox should be auto-terminated.
+// resolveRevivableUntil calculates when a stopped sandbox should be
+// auto-terminated. A zero time means no expiration (stored as NULL, which the
+// reaper never terminates) — used for plans whose SESSION_RETENTION_DAYS is
+// -1 and for dev builds.
 func (m *SandboxManager) resolveRevivableUntil(tenantID string) time.Time {
 	if resolver, ok := m.retentionResolver.(StopRetentionResolver); ok && resolver != nil {
-		if d := resolver.ResolveStopRetention(tenantID); d > 0 {
+		d := resolver.ResolveStopRetention(tenantID)
+		if d == 0 {
+			return time.Time{} // no expiration
+		}
+		if d > 0 {
 			return time.Now().Add(d)
 		}
 	}
-	// Fallback to basic-tier default for self-hosted deployments without a
-	// stop-retention resolver.
-	return time.Now().Add(ResolveStopRetention("basic"))
+	// No stop-retention resolver wired: dev builds keep sandboxes forever,
+	// everything else gets CE (free plan) retention.
+	if edition.IsDev() {
+		return time.Time{}
+	}
+	return time.Now().Add(ResolveStopRetention("free"))
 }
 
 // backendImplementsSnapshotter returns true if the manager's backend

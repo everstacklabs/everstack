@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 // FeatureGateInterceptor blocks requests when a feature is not available at the
@@ -34,7 +35,7 @@ func NewFeatureGateInterceptor(monitor enterprise.LicenseMonitor, featureKey, fe
 
 func (i *FeatureGateInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-		if err := i.checkFeatureAccess(req.Spec().Procedure); err != nil {
+		if err := i.checkFeatureAccess(ctx, req.Spec().Procedure); err != nil {
 			return nil, err
 		}
 		return next(ctx, req)
@@ -47,21 +48,34 @@ func (i *FeatureGateInterceptor) WrapStreamingClient(next connect.StreamingClien
 
 func (i *FeatureGateInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		if err := i.checkFeatureAccess(conn.Spec().Procedure); err != nil {
+		if err := i.checkFeatureAccess(ctx, conn.Spec().Procedure); err != nil {
 			return err
 		}
 		return next(ctx, conn)
 	}
 }
 
-func (i *FeatureGateInterceptor) checkFeatureAccess(procedure string) error {
-	// Dev build or EVS_DEV_MODE: everything unlocked
+func (i *FeatureGateInterceptor) checkFeatureAccess(ctx context.Context, procedure string) error {
+	// Dev build (-tags dev): everything unlocked
 	if i.edition == "dev" || enterprise.IsDev() {
 		return nil
 	}
 
-	// CE build: always block — feature requires cloud/EE
+	// Managed/cloud tenants are provisioned by the control plane; their plan
+	// feature gating is enforced by the cloud-side path, not the gateway-local
+	// license machinery.
+	if tenant.ConfigFromContext(ctx) != nil {
+		return nil
+	}
+
+	// CE build: block only what the free plan excludes. The free plan grants
+	// real limits for datasets/evals/annotations, so gating those off
+	// categorically would contradict plans.json (editions-and-billing.md).
 	if i.edition == "ce" {
+		if enterprise.CEFeatureEnabled(i.featureKey) {
+			return nil
+		}
+		logger.Debugf("feature_gate: blocking %s — %s is not available on the Community Edition", procedure, i.featureName)
 	}
 
 	// EE build: delegate to license monitor
@@ -70,6 +84,12 @@ func (i *FeatureGateInterceptor) checkFeatureAccess(procedure string) error {
 	}
 
 	if enabled, reason := i.monitor.IsFeatureEnabled(i.featureKey); !enabled {
+		// EE without an active license runs with CE entitlements: fall back
+		// to the free plan's feature set instead of blocking everything.
+		state := i.monitor.GetLicenseState()
+		if (state == nil || !state.Active) && enterprise.CEFeatureEnabled(i.featureKey) {
+			return nil
+		}
 		logger.Debugf("feature_gate: blocking %s — %s not enabled: %s", procedure, i.featureKey, reason)
 	}
 

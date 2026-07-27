@@ -1,3 +1,5 @@
+//go:build !dev && !enterprise
+
 package enterprise
 
 import (
@@ -7,6 +9,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 )
+
+// CE is the DEFAULT build variant: an untagged `go build` produces a
+// Community Edition binary with CE limits and feature gates enforced.
+// Unlocked dev behavior requires an explicit -tags dev; the permissive
+// variant must never be the accidental default (editions-and-billing.md, D3).
 
 // NewLicenseEnforcer returns a no-op enforcer in CE builds.
 func NewLicenseEnforcer(_ *cqrs.System, _ ...*apilic.Policy) LicenseEnforcer {
