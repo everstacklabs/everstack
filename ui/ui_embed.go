@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 )
@@ -71,6 +70,13 @@ func NewSPAHandler() http.Handler {
 			return
 		}
 
+		// API-shaped paths must not fall through to the SPA shell — see
+		// the matching note in ui.go (the non-embed build).
+		if isAPILikePath(r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
+
 		// 2) SPA fallback: serve index.html for client-side routes with runtime env injection
 		if exists("index.html") {
 			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -86,35 +92,7 @@ func NewSPAHandler() http.Handler {
 			defer file.Close()
 
 			b, _ := io.ReadAll(file)
-			scheme := "http"
-			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-				scheme = "https"
-			}
-			host := r.Header.Get("X-Forwarded-Host")
-			if host == "" {
-				host = r.Host
-			}
-			cloudURL := os.Getenv("EVS_CLOUD_URL")
-			posthogKey := os.Getenv("EVS_POSTHOG_KEY")
-			posthogHost := os.Getenv("EVS_POSTHOG_HOST")
-			envObj := fmt.Sprintf("{VITE_API_BASE_URL: '%s://%s'", scheme, host)
-			if cloudURL != "" {
-				envObj += fmt.Sprintf(", CLOUD_URL: '%s'", cloudURL)
-			}
-			if posthogKey != "" {
-				envObj += fmt.Sprintf(", POSTHOG_KEY: '%s'", posthogKey)
-			}
-			if posthogHost != "" {
-				envObj += fmt.Sprintf(", POSTHOG_HOST: '%s'", posthogHost)
-			}
-			envObj += "}"
-			inject := fmt.Sprintf("<script>window.__env=Object.assign(window.__env||{}, %s);</script>", envObj)
-			html := string(b)
-			if idx := strings.Index(strings.ToLower(html), "</head>"); idx != -1 {
-				html = html[:idx] + inject + html[idx:]
-			} else {
-				html = inject + html
-			}
+			html := injectRuntimeEnv(string(b), buildRuntimeEnvScript(r))
 			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(html)))
 			io.WriteString(w, html)
 			return

@@ -290,6 +290,16 @@ func NewSPAHandler() http.Handler {
 			return
 		}
 
+		// API-shaped paths must not fall through to the SPA shell. Returning
+		// the HTML for an unknown /everstack.* or /auth/* hides routing
+		// bugs (200 OK with HTML when the caller expected JSON) and was
+		// previously the path through which the runtime env block —
+		// including the PostHog key — leaked to arbitrary visitors.
+		if isAPILikePath(r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
+
 		// 4) SPA fallback: prefer index.html if present; else SSR (if configured); else synthesize from Vite manifest (TanStack)
 		if exists("index.html") {
 			setNoCache(w.Header())
@@ -297,39 +307,8 @@ func NewSPAHandler() http.Handler {
 			file, err := fsys.Open("index.html")
 			if err == nil {
 				defer file.Close()
-				// Read file content
 				b, _ := io.ReadAll(file)
-				// Inject runtime env: window.__env with API base derived from request
-				scheme := "http"
-				if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-					scheme = "https"
-				}
-				host := r.Header.Get("X-Forwarded-Host")
-			if host == "" {
-				host = r.Host
-			}
-				cloudURL := os.Getenv("EVS_CLOUD_URL")
-			posthogKey := os.Getenv("EVS_POSTHOG_KEY")
-			posthogHost := os.Getenv("EVS_POSTHOG_HOST")
-			envObj := fmt.Sprintf("{VITE_API_BASE_URL: '%s://%s'", scheme, host)
-			if cloudURL != "" {
-				envObj += fmt.Sprintf(", CLOUD_URL: '%s'", cloudURL)
-			}
-			if posthogKey != "" {
-				envObj += fmt.Sprintf(", POSTHOG_KEY: '%s'", posthogKey)
-			}
-			if posthogHost != "" {
-				envObj += fmt.Sprintf(", POSTHOG_HOST: '%s'", posthogHost)
-			}
-			envObj += "}"
-			inject := fmt.Sprintf("<script>window.__env=Object.assign(window.__env||{}, %s);</script>", envObj)
-				// Insert before closing head if present, else prepend
-				html := string(b)
-				if idx := strings.Index(strings.ToLower(html), "</head>"); idx != -1 {
-					html = html[:idx] + inject + html[idx:]
-				} else {
-					html = inject + html
-				}
+				html := injectRuntimeEnv(string(b), buildRuntimeEnvScript(r))
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Header().Set("Content-Length", fmt.Sprintf("%d", len(html)))
 				io.WriteString(w, html)
