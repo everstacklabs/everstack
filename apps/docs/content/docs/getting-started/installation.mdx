@@ -44,7 +44,15 @@ This is the key your application will use when calling your Everstack gateway.
 
 The CLI is useful for CI/CD pipelines, scripted operations, evaluation runs, and managing resources from your terminal. Everything the CLI does can also be done through the dashboard and SDKs.
 
-Install with a single command:
+### Homebrew (macOS and Linux)
+
+```bash
+brew install everstacklabs/tap/evs
+```
+
+Upgrade later with `brew upgrade evs`.
+
+### Install script
 
 ```bash
 curl -fsSL https://get.everstack.ai/install.sh | bash
@@ -58,6 +66,12 @@ evs --version
 
 `everstack` is also installed as a backward-compatible alias.
 
+<Callout type="warn">
+  The installer aborts if the download does not match the checksum published in
+  the release's `SHA256SUMS.txt`. Pass `--no-verify` only if you have a specific
+  reason to skip that check.
+</Callout>
+
 **Options:**
 
 | Flag | Description | Default |
@@ -68,11 +82,14 @@ evs --version
 
 ```bash
 # Install a specific version
-curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.2.1
+curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --version v0.1.22
 
 # Install to a custom directory (no sudo needed)
 curl -fsSL https://get.everstack.ai/install.sh | bash -s -- --bin-dir ~/.local/bin
 ```
+
+Available versions are listed at
+[github.com/everstacklabs/everstack](https://github.com/everstacklabs/everstack/releases).
 
 **Authenticate:**
 

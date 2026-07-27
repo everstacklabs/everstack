@@ -16,7 +16,10 @@ import (
 
 const (
 	checkInterval = 24 * time.Hour
-	githubTagsURL = "https://api.github.com/repos/everstack/releases/tags?per_page=30"
+	// The releases repo lives under the everstacklabs org. This previously
+	// pointed at "everstack", which 404s, so the check silently never fired.
+	githubTagsURL  = "https://api.github.com/repos/everstacklabs/everstack/tags?per_page=30"
+	upgradeHelpURL = "https://docs.everstack.ai/getting-started/installation"
 )
 
 type cacheFile struct {
@@ -27,9 +30,10 @@ type cacheFile struct {
 // CheckForUpdate starts a non-blocking check for a newer Everstack version and
 // prints a short message to stderr if one is available. It never fails the run.
 func CheckForUpdate(currentVersion string) {
-	// Allow opt-out
+	// Allow opt-out. Return silently: announcing the opt-out on every single
+	// invocation defeats the point of asking for quiet, and it polluted stderr
+	// for scripted and CI callers that set this precisely to avoid noise.
 	if strings.EqualFold(os.Getenv("EVS_NO_UPDATE_CHECK"), "1") || strings.EqualFold(os.Getenv("EVS_NO_UPDATE_CHECK"), "true") {
-		fmt.Fprintln(os.Stderr, "Automatic update checks disabled via EVS_NO_UPDATE_CHECK.")
 		return
 	}
 
@@ -165,6 +169,7 @@ func fetchLatestTag(ctx context.Context) string {
 func printHint(current, latest string) {
 	// Keep output minimal and unobtrusive
 	fmt.Fprintf(os.Stderr, "\nA new Everstack version is available: %s (you have %s)\n", latest, current)
-	fmt.Fprintln(os.Stderr, "Upgrade instructions: https://github.com/everstack/releases#installation")
+	fmt.Fprintf(os.Stderr, "Upgrade: curl -fsSL https://get.everstack.ai/install.sh | bash  (or: brew upgrade evs)\n")
+	fmt.Fprintf(os.Stderr, "Details: %s\n", upgradeHelpURL)
 	fmt.Fprintln(os.Stderr, "Disable checks with --no-update-check or EVS_NO_UPDATE_CHECK=1.")
 }
