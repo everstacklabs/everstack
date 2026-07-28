@@ -137,6 +137,13 @@ const (
 	UserID     = "user_id"      // User identifier (general use)
 	APIKeyHash = "api_key_hash" // Hashed API key for security
 
+	// Public model-metrics identity. Serving provider remains distinct from
+	// publisher/canonical identity so the same model can aggregate across
+	// direct, cloud-platform, and meta-provider routes.
+	TrafficKind      = "everstack.traffic.kind" // customer | internal
+	ModelPublisher   = "model.publisher"
+	CanonicalModelID = "model.canonical_id"
+
 	// Trace-level attributes (set on root span)
 	TraceInput     = "trace.input"      // JSON payload of input (full, not truncated)
 	TraceOutput    = "trace.output"     // JSON payload of output (full, not truncated)

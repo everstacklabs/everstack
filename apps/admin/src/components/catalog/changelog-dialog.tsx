@@ -18,7 +18,7 @@ export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
                         <Iconify.Icon icon="material-symbols:history" className="size-5" />
-                        Catalog Changelog
+                        Model catalog updates
                     </DialogTitle>
                 </DialogHeader>
 
@@ -37,7 +37,7 @@ export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
                                     <Badge variant="outline" className="font-mono">
                                         v{entry.version}
                                     </Badge>
-                                    <span className="text-sm text-muted-foreground">
+                                    <span className="text-sm text-white/70 light:text-black/70">
                                         {entry.date}
                                     </span>
                                 </div>
@@ -47,7 +47,7 @@ export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
                                 {entry.newModels && entry.newModels.length > 0 && (
                                     <div>
                                         <h4 className="text-sm font-medium mb-2 text-green-600 dark:text-green-400">
-                                            ✨ New Models
+                                            New models
                                         </h4>
                                         <ul className="text-sm space-y-1 ml-4">
                                             {entry.newModels.map((model, idx) => (
@@ -60,7 +60,7 @@ export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
                                 {entry.newProviders && entry.newProviders.length > 0 && (
                                     <div>
                                         <h4 className="text-sm font-medium mb-2 text-blue-600 dark:text-blue-400">
-                                            🆕 New Providers
+                                            New providers
                                         </h4>
                                         <ul className="text-sm space-y-1 ml-4">
                                             {entry.newProviders.map((provider, idx) => (
@@ -73,7 +73,7 @@ export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
                                 {entry.updatedModels && entry.updatedModels.length > 0 && (
                                     <div>
                                         <h4 className="text-sm font-medium mb-2 text-amber-600 dark:text-amber-400">
-                                            🔄 Updated Models
+                                            Updated models
                                         </h4>
                                         <ul className="text-sm space-y-1 ml-4">
                                             {entry.updatedModels.map((model, idx) => (
@@ -83,10 +83,23 @@ export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
                                     </div>
                                 )}
 
+                                {entry.deprecatedModels && entry.deprecatedModels.length > 0 && (
+                                    <div>
+                                        <h4 className="mb-2 text-sm font-medium text-red-500">
+                                            Deprecated models
+                                        </h4>
+                                        <ul className="ml-4 space-y-1 text-sm">
+                                            {entry.deprecatedModels.map((model, idx) => (
+                                                <li key={idx} className="list-disc">{model}</li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
+
                                 {entry.pricingChanges && entry.pricingChanges.length > 0 && (
                                     <div>
                                         <h4 className="text-sm font-medium mb-2 text-purple-600 dark:text-purple-400">
-                                            💰 Pricing Updates
+                                            Pricing updates
                                         </h4>
                                         <ul className="text-sm space-y-1 ml-4">
                                             {entry.pricingChanges.map((change, idx) => (
@@ -104,7 +117,7 @@ export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
                     </div>
                 ) : (
                     !isLoading && (
-                        <div className="text-center py-8 text-muted-foreground">
+                        <div className="text-center py-8 text-white/70 light:text-black/70">
                             No changelog entries available
                         </div>
                     )

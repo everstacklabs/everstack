@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/modelidentity"
 	"gopkg.in/yaml.v3"
 )
 
@@ -263,7 +264,7 @@ func (s *RemoteSyncService) aggregateCatalogFiles(providers []ManifestProvider, 
 					continue
 				}
 				// Convert to legacy format
-				legacyModel := convertModelToLegacy(modelData)
+				legacyModel := convertModelToLegacy(provider.Name, modelData)
 				modelsList = append(modelsList, legacyModel)
 			}
 		}
@@ -293,11 +294,25 @@ func (s *RemoteSyncService) aggregateCatalogFiles(providers []ManifestProvider, 
 }
 
 // convertModelToLegacy converts new model format to legacy format
-func convertModelToLegacy(model map[string]interface{}) map[string]interface{} {
+func convertModelToLegacy(provider string, model map[string]interface{}) map[string]interface{} {
+	modelName, _ := model["name"].(string)
+	publisher, _ := model["publisher"].(string)
+	canonicalModelID, _ := model["canonical_model_id"].(string)
+	identity := modelidentity.ResolveWithOverrides(
+		provider,
+		modelName,
+		publisher,
+		canonicalModelID,
+	)
 	legacy := map[string]interface{}{
-		"name":         model["name"],
-		"display_name": model["display_name"],
-		"status":       model["status"],
+		"name":               model["name"],
+		"display_name":       model["display_name"],
+		"status":             model["status"],
+		"publisher":          identity.Publisher,
+		"canonical_model_id": identity.CanonicalModelID,
+	}
+	if releaseDate, ok := model["release_date"]; ok {
+		legacy["release_date"] = releaseDate
 	}
 
 	// Handle cost

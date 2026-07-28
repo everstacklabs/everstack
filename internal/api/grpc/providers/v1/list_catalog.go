@@ -78,7 +78,16 @@ func convertModels(models []provider_catalog.ModelMetadata) []*providerspb.Model
 			InputCostPer_1K:  model.InputCostPer1K,
 			OutputCostPer_1K: model.OutputCostPer1K,
 			Status:           model.Status,
+			Freshness:        modelFreshness(model.AddedInVersion),
+			AddedInVersion:   model.AddedInVersion,
 		})
 	}
 	return result
+}
+
+func modelFreshness(addedInVersion string) string {
+	if addedInVersion != "" {
+		return "new"
+	}
+	return "stable"
 }

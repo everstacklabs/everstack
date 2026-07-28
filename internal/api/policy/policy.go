@@ -114,6 +114,9 @@ func (p *Policy) ShouldBypassProcedure(proc string) bool {
 	if p == nil || proc == "" {
 		return false
 	}
+	if isPublicModelMetricsPath(proc) {
+		return true
+	}
 	// Check explicit bypass prefixes first (e.g., "/everstack.gateway.v1.GatewayService/GetTrialStatus")
 	for _, pref := range p.BypassPrefixes {
 		if strings.HasPrefix(proc, pref) {
@@ -150,6 +153,9 @@ func (p *Policy) ShouldBypassPath(path string) bool {
 	if p == nil || path == "" {
 		return false
 	}
+	if isPublicModelMetricsPath(path) {
+		return true
+	}
 	// Check explicit bypass prefixes
 	for _, pref := range p.BypassPrefixes {
 		if strings.HasPrefix(path, pref) {
@@ -164,4 +170,16 @@ func (p *Policy) ShouldBypassPath(path string) bool {
 		}
 	}
 	return false
+}
+
+func isPublicModelMetricsPath(path string) bool {
+	switch path {
+	case "/api/model-metrics/v1/report",
+		"/api/model-metrics/v1/compare",
+		"/everstack.modelmetrics.v1.PublicModelMetricsService/GetReport",
+		"/everstack.modelmetrics.v1.PublicModelMetricsService/Compare":
+		return true
+	default:
+		return false
+	}
 }

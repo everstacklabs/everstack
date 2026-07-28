@@ -48,6 +48,7 @@ import (
 	mcpsvc "github.com/everstacklabs/everstack/internal/api/grpc/mcp/v1"
 	memorysvc "github.com/everstacklabs/everstack/internal/api/grpc/memory/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
+	modelmetricssvc "github.com/everstacklabs/everstack/internal/api/grpc/modelmetrics/v1"
 	observability "github.com/everstacklabs/everstack/internal/api/grpc/observability/v1"
 	onboardingsvc "github.com/everstacklabs/everstack/internal/api/grpc/onboarding/v1"
 	prompts "github.com/everstacklabs/everstack/internal/api/grpc/prompts/v1"
@@ -97,6 +98,7 @@ import (
 	mcpserverauth "github.com/everstacklabs/everstack/internal/mcp/serverauth"
 	mcpserverprovider "github.com/everstacklabs/everstack/internal/mcp/serverprovider"
 	"github.com/everstacklabs/everstack/internal/memory"
+	"github.com/everstacklabs/everstack/internal/modelmetrics"
 	internalnet "github.com/everstacklabs/everstack/internal/net"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
@@ -309,6 +311,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if sharedMode {
 		ctx = context.WithValue(ctx, contextkeys.SharedGatewayMode, true)
 	}
+	managedGateway := isManagedGateway(sharedMode)
 
 	// Load services config early so bypass policies are available in global viper
 	// This must happen before any policy.FromGlobal() calls
@@ -390,15 +393,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		otelCfg := telemetry.Config{
-			ServiceName:    config.Server.Telemetry.OTEL.ServiceName,
-			ServiceVersion: "1.0.0",
-			Mode:           config.Server.Telemetry.OTEL.Mode,
-			CollectorURL:   config.Server.Telemetry.OTEL.CollectorURL,
-			TenantID:       "", // Dynamically populated from license context
-			TenantType:     config.Server.Telemetry.OTEL.TenantType,
-			InstanceOwner:  config.Server.Telemetry.OTEL.InstanceOwner,
-			TracingConfig:  convertTracingConfig(config.Server.Telemetry.OTEL.Tracing),
-			DirectExport:   directExportCfg,
+			ServiceName:           config.Server.Telemetry.OTEL.ServiceName,
+			ServiceVersion:        "1.0.0",
+			Mode:                  config.Server.Telemetry.OTEL.Mode,
+			CollectorURL:          config.Server.Telemetry.OTEL.CollectorURL,
+			TenantID:              "", // Dynamically populated from license context
+			TenantType:            config.Server.Telemetry.OTEL.TenantType,
+			InstanceOwner:         config.Server.Telemetry.OTEL.InstanceOwner,
+			DeploymentEnvironment: getEnvOrDefault("EVS_ENV", "production"),
+			TracingConfig:         convertTracingConfig(config.Server.Telemetry.OTEL.Tracing),
+			DirectExport:          directExportCfg,
 		}
 
 		tel, shutdown, err := telemetry.InitOTEL(otelCfg)
@@ -3027,6 +3031,26 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
+	// Public model activity is a managed-cloud surface backed by the durable
+	// hourly ClickHouse aggregate. Never register it for self-hosted gateways:
+	// those deployments do not have the cross-tenant population required for
+	// privacy-safe public reporting.
+	if publicModelMetricsEnabled(managedGateway) && evalClickHouseConn != nil {
+		publicMetricsService := modelmetrics.NewService(
+			modelmetrics.NewClickHouseRepository(evalClickHouseConn),
+			modelmetrics.Config{
+				MinimumRequests: envUint64AtLeast(
+					"EVS_PUBLIC_MODEL_METRICS_MIN_REQUESTS",
+					modelmetrics.MinimumPublicRequests,
+				),
+			},
+		)
+		if err := apis.RegisterService(ctx, modelmetricssvc.NewServer(publicMetricsService)); err != nil {
+			return nil, err
+		}
+		logger.Info("public model metrics API enabled")
+	}
+
 	// Register Storage gRPC service (Connect) - object storage management
 	// (storageServer was created earlier for voice + workflows injection)
 	if err := apis.RegisterService(ctx, storageServer); err != nil {
@@ -3486,6 +3510,40 @@ func envBoolValue(key string) (bool, bool) {
 	default:
 		return false, false
 	}
+}
+
+func publicModelMetricsEnabled(managedGateway bool) bool {
+	if !managedGateway {
+		return false
+	}
+	enabled, configured := envBoolValue("EVS_PUBLIC_MODEL_METRICS_ENABLED")
+	return !configured || enabled
+}
+
+func positiveEnvUint64(key string, fallback uint64) uint64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || value == 0 {
+		logger.WithFields("key", key, "value", raw).Warn("invalid positive integer environment value; using fallback")
+		return fallback
+	}
+	return value
+}
+
+func envUint64AtLeast(key string, minimum uint64) uint64 {
+	value := positiveEnvUint64(key, minimum)
+	if value < minimum {
+		logger.WithFields(
+			"key", key,
+			"value", value,
+			"minimum", minimum,
+		).Warn("environment value is below the public privacy floor; using minimum")
+		return minimum
+	}
+	return value
 }
 
 // reconcilerEnabled reports whether the async sandbox lifecycle

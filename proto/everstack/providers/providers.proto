@@ -16,7 +16,8 @@ message ModelMetadata {
   double input_cost_per_1k = 5;
   double output_cost_per_1k = 6;
   string status = 7; // e.g., "stable", "beta", "deprecated"
-  string freshness = 8; // "new" (< 8 weeks), "stable" (>= 8 weeks)
+  string freshness = 8; // "new" when added in the latest catalog release
+  string added_in_version = 9;
 }
 
 // ModelFamily represents a family of models with common characteristics

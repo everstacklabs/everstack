@@ -95,10 +95,10 @@ func (r *DBReconciler) syncModels(ctx context.Context, result *MergeResult) erro
 	for providerName, providerConfig := range result.Models.Providers {
 		// providerConfig is a ProviderConfig struct with Models field
 		for _, model := range providerConfig.Models {
-			isNew := newModelSet[strings.ToLower(model.Name)]
-			freshness := "stable"
-			if isNew {
-				freshness = "new"
+			qualifiedName := providerName + "/" + model.Name
+			isNew := newModelSet[strings.ToLower(qualifiedName)]
+			freshness := catalogModelFreshness(model.AddedInVersion, isNew)
+			if freshness == "new" {
 				newModelsCount++
 			}
 
@@ -111,6 +111,7 @@ func (r *DBReconciler) syncModels(ctx context.Context, result *MergeResult) erro
 				"input_cost_per_1k":  model.InputCost,
 				"output_cost_per_1k": model.OutputCost,
 				"status":             model.Status,
+				"release_date":       model.ReleaseDate,
 			}
 
 			// Create and dispatch command
@@ -133,6 +134,13 @@ func (r *DBReconciler) syncModels(ctx context.Context, result *MergeResult) erro
 	}
 
 	return nil
+}
+
+func catalogModelFreshness(addedInVersion string, detectedNew bool) string {
+	if addedInVersion != "" || detectedNew {
+		return "new"
+	}
+	return "stable"
 }
 
 // extractProviderNames extracts provider names from the merged providers map

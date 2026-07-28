@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/modelidentity"
 	"gopkg.in/yaml.v3"
 )
 
@@ -79,8 +80,22 @@ func (f *Fetcher) FetchCatalog(ctx context.Context) (*CatalogFiles, error) {
 	}
 	files.Version = strings.TrimSpace(string(version))
 
+	// Fetch changelog before aggregating hierarchical files so models added in
+	// this release retain their durable "new" marker after a remote sync.
+	changelog, changelogErr := f.fetchFile(ctx, "changelog.yaml")
+	if changelogErr == nil {
+		files.Changelog = changelog
+	}
+	latestAdditions, err := catalogAdditionsForVersion(
+		files.Changelog,
+		files.Version,
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	// Try manifest-based fetch first (new hierarchical structure)
-	models, providers, err := f.fetchFromManifest(ctx)
+	models, providers, err := f.fetchFromManifest(ctx, latestAdditions)
 	if err == nil {
 		files.Models = models
 		files.Providers = providers
@@ -99,17 +114,14 @@ func (f *Fetcher) FetchCatalog(ctx context.Context) (*CatalogFiles, error) {
 		files.Providers = providers
 	}
 
-	// Fetch changelog.yaml (optional)
-	changelog, err := f.fetchFile(ctx, "changelog.yaml")
-	if err == nil {
-		files.Changelog = changelog
-	}
-
 	return files, nil
 }
 
 // fetchFromManifest fetches catalog using the manifest.yaml approach
-func (f *Fetcher) fetchFromManifest(ctx context.Context) (models, providers []byte, err error) {
+func (f *Fetcher) fetchFromManifest(
+	ctx context.Context,
+	latestAdditions map[string]string,
+) (models, providers []byte, err error) {
 	// Fetch manifest.yaml
 	manifestData, err := f.fetchFile(ctx, "manifest.yaml")
 	if err != nil {
@@ -169,11 +181,15 @@ func (f *Fetcher) fetchFromManifest(ctx context.Context) (models, providers []by
 	}
 
 	// Aggregate into legacy format for backward compatibility
-	return f.aggregateCatalogFiles(manifest.Providers, fileContents)
+	return f.aggregateCatalogFiles(manifest.Providers, fileContents, latestAdditions)
 }
 
 // aggregateCatalogFiles combines fetched files into legacy models/providers format
-func (f *Fetcher) aggregateCatalogFiles(providers []ManifestProvider, files map[string][]byte) (models, providersYAML []byte, err error) {
+func (f *Fetcher) aggregateCatalogFiles(
+	providers []ManifestProvider,
+	files map[string][]byte,
+	latestAdditions map[string]string,
+) (models, providersYAML []byte, err error) {
 	modelsConfig := map[string]interface{}{
 		"providers": make(map[string]interface{}),
 	}
@@ -208,7 +224,12 @@ func (f *Fetcher) aggregateCatalogFiles(providers []ManifestProvider, files map[
 					continue
 				}
 				// Convert to legacy format
-				legacyModel := convertModelToLegacy(modelData)
+				modelName, _ := modelData["name"].(string)
+				legacyModel := convertModelToLegacy(
+					provider.Name,
+					modelData,
+					latestAdditions[provider.Name+"/"+modelName],
+				)
 				modelsList = append(modelsList, legacyModel)
 			}
 		}
@@ -238,11 +259,32 @@ func (f *Fetcher) aggregateCatalogFiles(providers []ManifestProvider, files map[
 }
 
 // convertModelToLegacy converts new model format to legacy format
-func convertModelToLegacy(model map[string]interface{}) map[string]interface{} {
+func convertModelToLegacy(
+	provider string,
+	model map[string]interface{},
+	addedInVersion string,
+) map[string]interface{} {
+	modelName, _ := model["name"].(string)
+	publisher, _ := model["publisher"].(string)
+	canonicalModelID, _ := model["canonical_model_id"].(string)
+	identity := modelidentity.ResolveWithOverrides(
+		provider,
+		modelName,
+		publisher,
+		canonicalModelID,
+	)
 	legacy := map[string]interface{}{
-		"name":         model["name"],
-		"display_name": model["display_name"],
-		"status":       model["status"],
+		"name":               model["name"],
+		"display_name":       model["display_name"],
+		"publisher":          identity.Publisher,
+		"canonical_model_id": identity.CanonicalModelID,
+		"status":             model["status"],
+	}
+	if releaseDate, ok := model["release_date"]; ok {
+		legacy["release_date"] = releaseDate
+	}
+	if addedInVersion != "" {
+		legacy["added_in_version"] = addedInVersion
 	}
 
 	// Handle cost
@@ -268,6 +310,27 @@ func convertModelToLegacy(model map[string]interface{}) map[string]interface{} {
 	}
 
 	return legacy
+}
+
+func catalogAdditionsForVersion(
+	data []byte,
+	version string,
+) (map[string]string, error) {
+	additions := make(map[string]string)
+	changelog, err := ParseChangelog(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range changelog.Versions {
+		if entry.Version != version {
+			continue
+		}
+		for _, model := range entry.Changes.NewModels {
+			additions[model.Provider+"/"+model.Model] = version
+		}
+		break
+	}
+	return additions, nil
 }
 
 // FetchVersion fetches only the version file
