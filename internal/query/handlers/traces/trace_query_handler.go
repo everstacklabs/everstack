@@ -194,6 +194,16 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		args = append(args, listQuery.EndTime)
 	}
 
+	// Live tail: keep only traces touched since ActiveSince, but let each one
+	// aggregate over the whole range above. See ListTracesQuery.ActiveSince for
+	// why this is a TraceId subquery rather than a narrower StartTime.
+	if !listQuery.ActiveSince.IsZero() {
+		subTC, subTA := tenantBridgeFilter(tenantID)
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND Timestamp >= ?)", subTC))
+		args = append(args, subTA...)
+		args = append(args, listQuery.ActiveSince)
+	}
+
 	if listQuery.Model != "" {
 		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.requested'] = ? OR SpanAttributes['model.served'] = ? OR %s = ?)", modelFrag))
 		args = append(args, listQuery.Model, listQuery.Model, listQuery.Model)
@@ -362,7 +372,16 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
-			toInt64(maxIf(Duration, ParentSpanId = '')) as total_duration,
+			-- Root span's Duration is the canonical trace duration, but an
+			-- in-flight trace has no root yet (the root is emitted when the
+			-- work finishes), and maxIf over an empty set is 0. Falling back to
+			-- observed wall-clock keeps a live trace from rendering as 0s in
+			-- the list while its detail view shows the real elapsed time.
+			toInt64(if(
+				countIf(ParentSpanId = '') > 0,
+				maxIf(Duration, ParentSpanId = ''),
+				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
+			)) as total_duration,
 			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
@@ -571,7 +590,16 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
-			toInt64(maxIf(Duration, ParentSpanId = '')) as total_duration,
+			-- Root span's Duration is the canonical trace duration, but an
+			-- in-flight trace has no root yet (the root is emitted when the
+			-- work finishes), and maxIf over an empty set is 0. Falling back to
+			-- observed wall-clock keeps a live trace from rendering as 0s in
+			-- the list while its detail view shows the real elapsed time.
+			toInt64(if(
+				countIf(ParentSpanId = '') > 0,
+				maxIf(Duration, ParentSpanId = ''),
+				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
+			)) as total_duration,
 			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,

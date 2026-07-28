@@ -97,6 +97,20 @@ func (a *APIKeyAuthenticator) Authenticate(r *http.Request) (string, bool) {
 	return tenantID, true
 }
 
+// PresentsCredential reports whether the caller supplied an API key at all, in
+// any of the forms Authenticate reads. It says nothing about whether that key
+// is valid.
+//
+// Callers need the distinction because "no credential" and "a credential that
+// failed" must be handled differently: the first may legitimately fall through
+// to another tenant source on a standalone deployment, the second must always
+// be rejected. Resolving that from the raw headers at the call site would
+// duplicate extractKey and drift from it, so the answer lives here, next to the
+// function whose header list it has to match.
+func (a *APIKeyAuthenticator) PresentsCredential(r *http.Request) bool {
+	return extractKey(r) != ""
+}
+
 // extractKey pulls the API key from the standard MCP "Authorization: Bearer"
 // header, falling back to Everstack's own api-key header for clients that set
 // it directly.

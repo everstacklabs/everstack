@@ -286,6 +286,19 @@ func StartAPI(ctx context.Context, config *validator.Config, configPath string, 
 	return startAPI(ctx, config, configPath, embeddedDefaults, router)
 }
 
+// isManagedGateway reports whether this process is a managed/cloud gateway
+// serving other people's tenants, as opposed to a standalone self-hosted one.
+//
+// SharedDB is itself a managed-gateway signal, but it is not the only one: some
+// supported embedders inject that pool directly, and conversely a gateway can
+// be handed a platform DSN without a pre-opened shared pool — which is exactly
+// how the deployed cloud gateways run. Keying only off SharedDB there made them
+// look standalone, so LocalScopeResolver injected a single local tenant into
+// every request and OTLP ingest attributed all spans to it.
+func isManagedGateway(sharedMode bool) bool {
+	return sharedMode || strings.TrimSpace(os.Getenv("EVS_PLATFORM_DSN")) != ""
+}
+
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
@@ -570,6 +583,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
 		}
 		if router != nil {
+			// isManagedGateway, not sharedMode: a cloud gateway that was handed
+			// a platform DSN rather than a pre-opened SharedDB still serves
+			// other people's tenants, and must not have a single local tenant
+			// injected into every request.
+			router.Use(middleware.NewLocalTenantMiddleware(initRes.Primary.RW, isManagedGateway(sharedMode)).Wrap)
 		}
 
 	}

@@ -75,6 +75,17 @@ type ListTracesQuery struct {
 	// the trace_kinds derivation. Pattern is bound as a parameter; Kind is
 	// charset-validated and inlined as the array element value.
 	ClassificationRules []ClassificationRule `json:"classification_rules,omitempty"`
+
+	// ActiveSince restricts the result to traces that received at least one span
+	// since this instant, while still aggregating each of them over the FULL
+	// StartTime..EndTime range.
+	//
+	// This exists for the live tail. Narrowing StartTime instead would be wrong:
+	// the aggregate groups the spans inside the window, so a trace that began
+	// four minutes ago would re-aggregate over only its most recent spans and
+	// its span count, duration and token totals would visibly shrink on every
+	// tick. Zero value disables the filter.
+	ActiveSince time.Time `json:"active_since,omitempty"`
 }
 
 // ClassificationRule is one tenant trace-kind rule.

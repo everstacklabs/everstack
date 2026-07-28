@@ -3,9 +3,12 @@ package v1
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -146,7 +149,13 @@ func (s *Server) ListTraces(
 		offset = 0
 	}
 
-	sent := make(map[string]bool, 1024) // Track trace_id
+	// Track trace_id -> fingerprint of the mutable aggregate, not a bare "seen"
+	// flag. A trace is not immutable once observed: an in-flight one keeps
+	// accumulating spans, tokens, cost and duration for as long as the work
+	// runs. Sending it once and suppressing it forever froze every live row at
+	// whatever it looked like a second after it started, so the list only ever
+	// caught up on a full page reload. Re-send whenever the fingerprint moves.
+	sent := make(map[string]uint64, 1024)
 
 	// Load the tenant's custom-column definitions once; each streamed trace
 	// resolves its values from already-fetched data (no extra per-trace query).
@@ -268,7 +277,7 @@ func (s *Server) ListTraces(
 					logger.WithError(err).Error("failed to send trace to client")
 					return err
 				}
-				sent[trace.TraceID] = true
+				sent[trace.TraceID] = traceFingerprint(&trace)
 			}
 			logger.WithFields("sent_count", len(sent)).Debug("initial traces batch sent successfully")
 		}
@@ -312,12 +321,15 @@ func (s *Server) ListTraces(
 				}
 			}
 
-			// In tail loop, get latest traces
-			lookbackFrom := time.Now().Add(-60 * time.Second)
+			// Aggregate over the SAME range as the initial batch, restricted to
+			// traces touched in the last 60s. Passing the 60s mark as the range
+			// start instead would re-aggregate long-running traces over only
+			// their most recent spans, so a live row's span count and duration
+			// would shrink on every tick. See ListTracesQuery.ActiveSince.
 			correlationID := req.Msg.GetCorrelationId()
 			tailQuery := traceshandler.NewListTracesQuery(
 				contextkeys.GetTenantID(ctx),
-				lookbackFrom,
+				from,
 				time.Time{}, // no 'to' for live mode
 				req.Msg.GetModel(),
 				req.Msg.GetProvider(),
@@ -327,6 +339,7 @@ func (s *Server) ListTraces(
 				"",
 			)
 			tailQuery.Limit = 100
+			tailQuery.ActiveSince = time.Now().Add(-60 * time.Second)
 			tailQuery.CustomAttrColumns = ccAttrCols
 			tailQuery.SemanticMappings = semMappings
 			tailQuery.ClassificationRules = classRules
@@ -357,8 +370,11 @@ func (s *Server) ListTraces(
 					continue
 				}
 
-				// Skip if already sent
-				if sent[trace.TraceID] {
+				// Skip only if nothing about the trace has changed since we
+				// last sent it. The client upserts by trace id, so a re-send is
+				// an update of the existing row, not a duplicate.
+				fp := traceFingerprint(&trace)
+				if prev, ok := sent[trace.TraceID]; ok && prev == fp {
 					continue
 				}
 
@@ -370,7 +386,7 @@ func (s *Server) ListTraces(
 				if err := stream.Send(pbTrace); err != nil {
 					return err
 				}
-				sent[trace.TraceID] = true
+				sent[trace.TraceID] = fp
 			}
 		}
 	}
@@ -629,6 +645,35 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		CustomColumns: withDerivedColumns(trace),
 		IsOperational: isOperationalTrace(trace),
 	}
+}
+
+// traceFingerprint hashes the fields of a trace that change while it is still
+// running, so the live tail can tell "this trace grew" from "this trace is
+// exactly as I last sent it" without diffing whole messages.
+//
+// Only mutable aggregates go in. Identity (trace id) and immutable facts
+// (start time) are deliberately excluded: including them would not change any
+// comparison, since the fingerprint is only ever compared against the previous
+// value for the same trace id. Root-derived fields are included because they go
+// from empty to populated the moment the root span lands, which is a real
+// change the client needs to see.
+func traceFingerprint(t *query.TraceReadModel) uint64 {
+	h := fnv.New64a()
+	var scratch [8]byte
+	put := func(v uint64) {
+		binary.LittleEndian.PutUint64(scratch[:], v)
+		_, _ = h.Write(scratch[:])
+	}
+	put(t.SpanCount)
+	put(uint64(t.EndTime.UnixNano()))
+	put(uint64(t.TotalDuration))
+	put(t.ErrorCount)
+	put(uint64(t.TotalTokens))
+	put(math.Float64bits(t.TotalCost))
+	_, _ = h.Write([]byte(t.RootStatus))
+	_, _ = h.Write([]byte(t.ServedModel))
+	_, _ = h.Write([]byte(t.SessionID))
+	return h.Sum64()
 }
 
 // isOperationalTrace reports whether a trace is operational/noise: no model, no

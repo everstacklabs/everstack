@@ -32,7 +32,10 @@ exporters:
     logs_table_name: otel_logs
     traces_table_name: otel_traces
     timeout: 10s
-    ttl: 72h
+    # Must stay >= the retention in the otel_retention_ttl_20260728191232
+    # migration. See the comment in that migration: this exporter creates
+    # otel_traces/otel_logs and therefore sets their starting TTL.
+    ttl: 720h
     sending_queue:
       queue_size: 10000
     retry_on_failure:
