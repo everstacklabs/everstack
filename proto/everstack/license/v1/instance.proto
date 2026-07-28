@@ -205,6 +205,7 @@ message ReportUsageRequest {
   string refresh_token = 2;    // Required for activated instances
   UsageReport usage = 3;
   string fingerprint = 4;      // Required for free/trial (pre-activation), used to link historical usage on activation
+  string gateway_version = 5;  // Build version piggybacked on the existing usage report
 }
 
 // ReportUsageResponse confirms receipt of usage metrics

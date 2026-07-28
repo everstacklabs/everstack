@@ -5,6 +5,8 @@ var CEUsageLimits = map[UsageType]int64{
 	UsageTypeTokens:              1_000_000,
 	UsageTypeRequests:            10_000,
 	UsageTypeStorageBytes:        524_288_000,
+	UsageTypeHostedSites:         3,
+	UsageTypeHostingStorageBytes: 524_288_000,
 	UsageTypeDatasetItems:        1_000,
 	UsageTypeEvalRunsMonthly:     5,
 	UsageTypeAnnotationQueues:    1,

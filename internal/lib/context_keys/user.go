@@ -4,9 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"strings"
 
-	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	"google.golang.org/grpc/metadata"
 )
@@ -19,42 +17,30 @@ const (
 	APIKeyHashKey
 	// TenantIDKey stores the tenant/organization ID in context
 	TenantIDKey
+	// UserRoleKey stores the caller's org-level role (owner/admin/member/viewer)
+	// in the active tenant, resolved once at session-auth time. Consumed by the
+	// authorization layer to bridge session membership into per-resource checks.
+	UserRoleKey
 )
 
-// User ID header names (in order of priority)
-var userIDHeaders = []string{
-	common.XUserID,
-	common.EverstackUserID,
-}
-
-// Tenant ID header names (in order of priority)
-var tenantIDHeaders = []string{
-	common.XOrgID,
-	"x-org-id",
-	"x-everstack-org-id",
-}
-
-// ExtractUserID extracts user ID from context/headers with fallback generation.
-// Priority order:
-// 1. Check x-user-id, x-everstack-user-id headers
-// 2. Check JWT claims (sub, user_id) if present
-// 3. Generate deterministic ID from API key hash
+// ExtractUserID extracts the user ID from the verified request context.
+//
+// SECURITY (audit finding H6): identity must come only from authenticated
+// middleware, never from a client-controlled header. The previous
+// implementation fell back to x-user-id / x-mf-user-id gRPC metadata, which a
+// caller could set to impersonate any user (the REST gateway forwards x-user-id
+// for sticky-key selection, so it is fully client-controlled). That fallback is
+// removed. Resolution order is now:
+//  1. The user id installed in context by an authenticated interceptor.
+//  2. A deterministic id derived from the authenticated API key hash.
+//  3. "anonymous".
 func ExtractUserID(ctx context.Context, apiKeyHash string) string {
-	// 1. Try to get from context (if already extracted)
+	// 1. Verified context value.
 	if userID, ok := ctx.Value(UserIDKey).(string); ok && userID != "" {
 		return userID
 	}
 
-	// 2. Try to get from gRPC metadata headers
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		for _, header := range userIDHeaders {
-			if values := md.Get(header); len(values) > 0 && values[0] != "" {
-				return strings.TrimSpace(values[0])
-			}
-		}
-	}
-
-	// 3. Fallback: generate deterministic ID from API key hash
+	// 2. Deterministic id from the authenticated API key hash.
 	if apiKeyHash != "" {
 		// Use first 12 chars of hash for readability
 		prefix := apiKeyHash
@@ -64,28 +50,26 @@ func ExtractUserID(ctx context.Context, apiKeyHash string) string {
 		return "user_" + prefix
 	}
 
-	// 4. Ultimate fallback
+	// 3. Ultimate fallback.
 	return "anonymous"
 }
 
-// ExtractTenantID extracts tenant/organization ID from context/headers.
+// ExtractTenantID extracts the tenant/organization ID from the verified request
+// context only.
+//
+// SECURITY (audit finding H6): the tenant boundary must never be derived from a
+// client-controlled header. The previous implementation fell back to x-org-id /
+// x-everstack-org-id gRPC metadata, which is the documented tenant-isolation P0
+// pattern (a caller could read another tenant's data by setting the header when
+// no tenant was yet in context). That fallback is removed; callers that reach
+// here with no tenant in context get "" and must fail closed.
 func ExtractTenantID(ctx context.Context) string {
 	if tenantID := GetTenantID(ctx); tenantID != "" {
 		return tenantID
 	}
 
-	// 1. Try to get from context (if already extracted)
 	if tenantID, ok := ctx.Value(TenantIDKey).(string); ok && tenantID != "" {
 		return tenantID
-	}
-
-	// 2. Try to get from gRPC metadata headers
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		for _, header := range tenantIDHeaders {
-			if values := md.Get(header); len(values) > 0 && values[0] != "" {
-				return strings.TrimSpace(values[0])
-			}
-		}
 	}
 
 	return ""
@@ -133,6 +117,31 @@ func GetUserID(ctx context.Context) string {
 		return userID
 	}
 	return ""
+}
+
+// WithUserRole returns a new context with the caller's active-tenant role
+// (owner/admin/member/viewer) stored. Set once at session-auth time.
+func WithUserRole(ctx context.Context, role string) context.Context {
+	return context.WithValue(ctx, UserRoleKey, role)
+}
+
+// GetUserRole retrieves the caller's active-tenant role from context, or "".
+func GetUserRole(ctx context.Context) string {
+	if role, ok := ctx.Value(UserRoleKey).(string); ok {
+		return role
+	}
+	return ""
+}
+
+// GetAuthenticatedUserID returns the concrete user identity populated by
+// either API-key/JWT authentication or the Admin UI's cookie-session
+// middleware. It does not synthesize an anonymous fallback, which makes it
+// suitable for audit actors and explicit user allowlists.
+func GetAuthenticatedUserID(ctx context.Context) string {
+	if userID := GetUserID(ctx); userID != "" {
+		return userID
+	}
+	return CloudUserIDFromContext(ctx)
 }
 
 // GetAPIKeyHash retrieves the API key hash from context.

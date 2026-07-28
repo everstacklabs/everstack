@@ -127,6 +127,9 @@ func Load(path string) (*ServicesConfig, error) {
 	// Auth service config (for standalone auth service deployments)
 	_ = vp.BindEnv("services.auth.database.dsn", "EVS_SERVICES_AUTH_DATABASE_DSN")
 	_ = vp.BindEnv("services.auth.http.address", "EVS_SERVICES_AUTH_HTTP_ADDRESS")
+	_ = vp.BindEnv("services.auth.identity.enabled", "EVS_SERVICES_AUTH_IDENTITY_ENABLED")
+	_ = vp.BindEnv("services.auth.identity.base_url", "EVS_SERVICES_AUTH_IDENTITY_BASE_URL")
+	_ = vp.BindEnv("services.auth.identity.internal_token", "EVS_IDENTITY_INTERNAL_TOKEN")
 
 	// Merge into global Viper so policy.FromGlobal() can access bypass rules
 	globalViper := viper.GetViper()

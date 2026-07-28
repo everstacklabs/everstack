@@ -33,6 +33,10 @@ type LicenseEnforcer interface {
 	GetCached() *LicenseState
 	IsInTrialMode() bool
 	GetTrialManager() any // Returns *trial.Manager in EE builds; nil in CE.
+	// IsKeyPinned reports whether the license public key is pinned from config
+	// (EVS_LICENSE_PUBLIC_KEY). When true, callers must not trust any
+	// activation/DB-supplied public key (audit finding H2).
+	IsKeyPinned() bool
 
 	// Trial convenience — avoids consumers needing to import trial package.
 	RecordTrialTokens(ctx context.Context, tokens int64) error
@@ -255,6 +259,8 @@ const (
 	UsageTypeRPH                 UsageType = "RPH"
 	UsageTypeTokens              UsageType = "TOKENS"
 	UsageTypeStorageBytes        UsageType = "STORAGE_BYTES"
+	UsageTypeHostedSites         UsageType = "HOSTED_SITES"
+	UsageTypeHostingStorageBytes UsageType = "HOSTING_STORAGE_BYTES"
 	UsageTypeDatasetItems        UsageType = "DATASET_ITEMS"
 	UsageTypeEvalRunsMonthly     UsageType = "EVAL_RUNS_MONTHLY"
 	UsageTypeAnnotationQueues    UsageType = "ANNOTATION_QUEUES"
@@ -370,8 +376,9 @@ type MonitorConfig struct {
 
 // StorageConfig holds configuration for creating a PersistentMonitor.
 type StorageConfig struct {
-	InstanceID   string
-	SyncInterval time.Duration
+	InstanceID     string
+	GatewayVersion string
+	SyncInterval   time.Duration
 }
 
 // InstanceConfig holds configuration for the instance manager.

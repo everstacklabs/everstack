@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
@@ -29,6 +30,49 @@ func NewOrgHandler(cfg *domain.InternalConfig, authSvc *service.AuthService, org
 		authSvc: authSvc,
 		orgSvc:  orgSvc,
 		cfg:     cfg,
+	}
+}
+
+// mapOrgError converts a service-layer error into a Connect error with the
+// correct status code. The deployed org handler previously mapped every error
+// to CodeInternal, so authorization failures surfaced to clients as HTTP 500
+// and were invisible to observability (audit Phase 1 finding). The service
+// returns dynamic fmt.Errorf messages, so we classify by message; unrecognized
+// errors keep CodeInternal.
+func mapOrgError(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	// Target-user-not-member is a NOT FOUND about the subject of the operation;
+	// check it before the generic caller "not a member" permission case, which
+	// it would otherwise match as a substring.
+	case strings.Contains(msg, "target user is not a member"),
+		strings.Contains(msg, "user is not a member"),
+		strings.Contains(msg, "not found"):
+		return connect.NewError(connect.CodeNotFound, err)
+	case strings.Contains(msg, "insufficient permissions"),
+		strings.Contains(msg, "permissions to"),
+		strings.Contains(msg, "not a member"),
+		strings.Contains(msg, "cannot remove the instance owner"),
+		strings.Contains(msg, "only owners"):
+		return connect.NewError(connect.CodePermissionDenied, err)
+	case strings.Contains(msg, "already exists"),
+		strings.Contains(msg, "already been invited"),
+		strings.Contains(msg, "already has an owner"),
+		strings.Contains(msg, "already been used"):
+		return connect.NewError(connect.CodeAlreadyExists, err)
+	case strings.Contains(msg, "expired"),
+		strings.Contains(msg, "cannot remove yourself"),
+		strings.Contains(msg, "last owner"):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case strings.Contains(msg, "seat limit"):
+		return connect.NewError(connect.CodeResourceExhausted, err)
+	case strings.Contains(msg, "invalid"):
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	default:
+		return connect.NewError(connect.CodeInternal, err)
 	}
 }
 
@@ -94,6 +138,7 @@ func (h *OrgHandler) CreateOrganization(ctx context.Context, req *connect.Reques
 	org, err := h.orgSvc.CreateOrganization(ctx, userID, req.Msg.Name, slug, billingEmail)
 	if err != nil {
 		logger.WithError(err).Error("org: failed to create organization")
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.CreateOrganizationResponse{
@@ -119,14 +164,17 @@ func (h *OrgHandler) GetOrganization(ctx context.Context, req *connect.Request[o
 		}
 		org, role, err = h.orgSvc.GetOrganizationWithRole(ctx, orgID, userID)
 		if err != nil {
+			return nil, mapOrgError(err)
 		}
 	case *orgv1.GetOrganizationRequest_Slug:
 		orgBySlug, err := h.orgSvc.GetOrganization(ctx, nil, &id.Slug)
 		if err != nil {
+			return nil, mapOrgError(err)
 		}
 		if orgBySlug != nil {
 			org, role, err = h.orgSvc.GetOrganizationWithRole(ctx, orgBySlug.ID, userID)
 			if err != nil {
+				return nil, mapOrgError(err)
 			}
 		}
 	default:
@@ -152,6 +200,7 @@ func (h *OrgHandler) ListOrganizations(ctx context.Context, req *connect.Request
 
 	orgs, err := h.orgSvc.ListUserOrganizations(ctx, userID)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	protoOrgs := make([]*orgv1.OrganizationWithRole, 0, len(orgs))
@@ -165,6 +214,93 @@ func (h *OrgHandler) ListOrganizations(ctx context.Context, req *connect.Request
 	return connect.NewResponse(&orgv1.ListOrganizationsResponse{
 		Organizations: protoOrgs,
 	}), nil
+}
+
+// CheckOrganizationAccess preserves the shared cloud/self-hosted API contract.
+// Self-hosted deployments use their local session and membership model and do
+// not apply the cloud organization SSO policy.
+func (h *OrgHandler) CheckOrganizationAccess(
+	ctx context.Context,
+	req *connect.Request[orgv1.CheckOrganizationAccessRequest],
+) (*connect.Response[orgv1.CheckOrganizationAccessResponse], error) {
+	userID, err := h.getUserID(ctx, req.Header())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, err)
+	}
+
+	var organization *domain.Organization
+	switch identifier := req.Msg.Identifier.(type) {
+	case *orgv1.CheckOrganizationAccessRequest_OrganizationId:
+		organizationID, parseErr := uuid.Parse(identifier.OrganizationId)
+		if parseErr != nil {
+			return nil, connect.NewError(
+				connect.CodeInvalidArgument,
+				fmt.Errorf("invalid organization ID"),
+			)
+		}
+		organization, _, err = h.orgSvc.GetOrganizationWithRole(
+			ctx,
+			organizationID,
+			userID,
+		)
+	case *orgv1.CheckOrganizationAccessRequest_OrganizationSlug:
+		organization, err = h.orgSvc.GetOrganization(
+			ctx,
+			nil,
+			&identifier.OrganizationSlug,
+		)
+		if err == nil && organization != nil {
+			organization, _, err = h.orgSvc.GetOrganizationWithRole(
+				ctx,
+				organization.ID,
+				userID,
+			)
+		}
+	default:
+		return nil, connect.NewError(
+			connect.CodeInvalidArgument,
+			fmt.Errorf("organization identifier is required"),
+		)
+	}
+	if err != nil {
+		return nil, mapOrgError(err)
+	}
+	if organization == nil {
+		return nil, connect.NewError(
+			connect.CodeNotFound,
+			fmt.Errorf("organization not found"),
+		)
+	}
+
+	return connect.NewResponse(&orgv1.CheckOrganizationAccessResponse{
+		Decision:         orgv1.OrganizationAccessDecision_ORGANIZATION_ACCESS_DECISION_ALLOW,
+		OrganizationId:   organization.ID.String(),
+		OrganizationSlug: organization.Slug,
+	}), nil
+}
+
+// GetOrganizationIdentitySettings is cloud-only. Self-hosted authentication
+// settings remain deployment configuration, not an organization policy.
+func (h *OrgHandler) GetOrganizationIdentitySettings(
+	context.Context,
+	*connect.Request[orgv1.GetOrganizationIdentitySettingsRequest],
+) (*connect.Response[orgv1.GetOrganizationIdentitySettingsResponse], error) {
+	return nil, connect.NewError(
+		connect.CodeUnimplemented,
+		fmt.Errorf("organization identity policies are only available in Everstack Cloud"),
+	)
+}
+
+// UpdateOrganizationIdentityPolicy is cloud-only. See
+// GetOrganizationIdentitySettings for the self-hosted boundary.
+func (h *OrgHandler) UpdateOrganizationIdentityPolicy(
+	context.Context,
+	*connect.Request[orgv1.UpdateOrganizationIdentityPolicyRequest],
+) (*connect.Response[orgv1.UpdateOrganizationIdentityPolicyResponse], error) {
+	return nil, connect.NewError(
+		connect.CodeUnimplemented,
+		fmt.Errorf("organization identity policies are only available in Everstack Cloud"),
+	)
 }
 
 // UpdateOrganization updates an organization's settings
@@ -181,6 +317,7 @@ func (h *OrgHandler) UpdateOrganization(ctx context.Context, req *connect.Reques
 
 	org, err := h.orgSvc.UpdateOrganization(ctx, userID, orgID, req.Msg.Name, req.Msg.BillingEmail)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.UpdateOrganizationResponse{
@@ -201,6 +338,7 @@ func (h *OrgHandler) DeleteOrganization(ctx context.Context, req *connect.Reques
 	}
 
 	if err := h.orgSvc.DeleteOrganization(ctx, userID, orgID); err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.DeleteOrganizationResponse{
@@ -224,6 +362,7 @@ func (h *OrgHandler) ListMembers(ctx context.Context, req *connect.Request[orgv1
 
 	members, err := h.orgSvc.ListMembers(ctx, userID, orgID)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	protoMembers := make([]*orgv1.OrganizationMember, 0, len(members))
@@ -263,6 +402,7 @@ func (h *OrgHandler) UpdateMemberRole(ctx context.Context, req *connect.Request[
 
 	member, err := h.orgSvc.UpdateMemberRole(ctx, userID, orgID, targetUserID, newRole)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.UpdateMemberRoleResponse{
@@ -288,6 +428,7 @@ func (h *OrgHandler) RemoveMember(ctx context.Context, req *connect.Request[orgv
 	}
 
 	if err := h.orgSvc.RemoveMember(ctx, userID, orgID, targetUserID); err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.RemoveMemberResponse{
@@ -318,6 +459,7 @@ func (h *OrgHandler) CreateWorkspace(ctx context.Context, req *connect.Request[o
 
 	ws, err := h.orgSvc.CreateWorkspace(ctx, userID, orgID, req.Msg.Name, slug, env, req.Msg.GatewayUrl)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.CreateWorkspaceResponse{
@@ -347,10 +489,12 @@ func (h *OrgHandler) GetWorkspace(ctx context.Context, req *connect.Request[orgv
 		}
 		ws, err = h.orgSvc.GetWorkspace(ctx, userID, orgID, &wsID, nil)
 		if err != nil {
+			return nil, mapOrgError(err)
 		}
 	case *orgv1.GetWorkspaceRequest_WorkspaceSlug:
 		ws, err = h.orgSvc.GetWorkspace(ctx, userID, orgID, nil, &id.WorkspaceSlug)
 		if err != nil {
+			return nil, mapOrgError(err)
 		}
 	default:
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("either workspace_id or workspace_slug must be provided"))
@@ -379,6 +523,7 @@ func (h *OrgHandler) ListWorkspaces(ctx context.Context, req *connect.Request[or
 
 	workspaces, err := h.orgSvc.ListWorkspaces(ctx, userID, orgID)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	protoWorkspaces := make([]*orgv1.Workspace, 0, len(workspaces))
@@ -405,6 +550,7 @@ func (h *OrgHandler) UpdateWorkspace(ctx context.Context, req *connect.Request[o
 
 	ws, err := h.orgSvc.UpdateWorkspace(ctx, userID, wsID, req.Msg.Name, req.Msg.GatewayUrl)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.UpdateWorkspaceResponse{
@@ -425,6 +571,7 @@ func (h *OrgHandler) DeleteWorkspace(ctx context.Context, req *connect.Request[o
 	}
 
 	if err := h.orgSvc.DeleteWorkspace(ctx, userID, wsID); err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.DeleteWorkspaceResponse{
@@ -543,6 +690,7 @@ func (h *OrgHandler) ListWorkspaceMembers(ctx context.Context, req *connect.Requ
 
 	members, err := h.orgSvc.ListWorkspaceMembers(ctx, userID, wsID)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	protoMembers := make([]*orgv1.WorkspaceMember, 0, len(members))
@@ -575,6 +723,7 @@ func (h *OrgHandler) AddWorkspaceMember(ctx context.Context, req *connect.Reques
 
 	member, err := h.orgSvc.AddWorkspaceMember(ctx, userID, wsID, targetUserID, role)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.AddWorkspaceMemberResponse{
@@ -602,6 +751,7 @@ func (h *OrgHandler) UpdateWorkspaceMemberRole(ctx context.Context, req *connect
 
 	member, err := h.orgSvc.UpdateWorkspaceMemberRole(ctx, userID, wsID, targetUserID, newRole)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.UpdateWorkspaceMemberRoleResponse{
@@ -626,6 +776,7 @@ func (h *OrgHandler) RemoveWorkspaceMember(ctx context.Context, req *connect.Req
 	}
 
 	if err := h.orgSvc.RemoveWorkspaceMember(ctx, userID, wsID, targetUserID); err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	return connect.NewResponse(&orgv1.RemoveWorkspaceMemberResponse{
@@ -646,6 +797,7 @@ func (h *OrgHandler) ListAvailableWorkspaceMembers(ctx context.Context, req *con
 
 	members, err := h.orgSvc.ListAvailableWorkspaceMembers(ctx, userID, wsID)
 	if err != nil {
+		return nil, mapOrgError(err)
 	}
 
 	protoMembers := make([]*orgv1.OrganizationMember, 0, len(members))

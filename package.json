@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "turbo run build",
-    "dev": "turbo run dev",
+    "dev": "turbo run dev --concurrency=11",
     "lint": "turbo run lint",
     "check-types": "turbo run check-types",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
@@ -37,5 +37,8 @@
   },
   "dependencies": {
     "@lobehub/icons": "^5.8.0"
+  },
+  "optionalDependencies": {
+    "lightningcss-linux-x64-musl": "1.31.1"
   }
 }

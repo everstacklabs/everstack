@@ -2,6 +2,7 @@ package selfhosted
 
 import (
 	"net/http"
+	"os"
 	"time"
 
 	"connectrpc.com/connect"
@@ -11,7 +12,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/transport"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/pkg/authz"
+	"github.com/everstacklabs/everstack/pkg/authz/authzhttp"
 	authpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	orgpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1"
@@ -98,6 +102,23 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 		internalCfg, userRepo, sessionRepo, credentialsRepo, invitationRepo, magicLinkRepo, orgRepo, authConfigRepo,
 	)
 
+	// Build the frontend PDP against the same relation tuples used by the
+	// gateway PEP and resource recorder.
+	var batchCheck *authzhttp.Handler
+	if v := os.Getenv("EVS_AUTHZ_ENABLED"); v == "true" || v == "1" {
+		store := authz.NewPostgresStore(db, "relation_tuples")
+		engine := authz.NewEngine(
+			authz.NewBridgeStore(store),
+			authz.EverstackSchema().WithResourceTypes(authz.DefaultResourceTypes()...),
+		)
+		batchCheck = authzhttp.New(
+			engine,
+			contextkeys.GetUserID,
+			contextkeys.GetTenantID,
+			contextkeys.GetUserRole,
+		)
+	}
+
 	// Create organization service
 	orgSvc := service.NewOrganizationService(orgRepo, authConfigRepo)
 	deviceTokens := cfg.DeviceTokens
@@ -112,6 +133,7 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 		internalCfg,
 		selfHostedSvc,
 		seatLimit,
+		batchCheck,
 		transport.DeviceAuthorizationDependencies{
 			Store:         deviceAuthRepo,
 			Organizations: orgSvc,

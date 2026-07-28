@@ -11,7 +11,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/oauthserver"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/pkg/authz/authzhttp"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
@@ -26,6 +28,7 @@ type SelfHostedAuthHandler struct {
 	selfHostedSvc   *service.SelfHostedAuthService
 	cfg             *domain.InternalConfig
 	seatLimit       int // From license, 0 = unlimited
+	batchCheck      *authzhttp.Handler
 	deviceAuth      deviceauth.Store
 	organizations   *service.OrganizationService
 	deviceTokens    *deviceauth.TokenManager
@@ -40,12 +43,20 @@ type DeviceAuthorizationDependencies struct {
 	ExternalURL   string
 }
 
-func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int, deviceDeps ...DeviceAuthorizationDependencies) *SelfHostedAuthHandler {
+// NewSelfHostedAuthHandler creates a new self-hosted auth handler.
+func NewSelfHostedAuthHandler(
+	cfg *domain.InternalConfig,
+	svc *service.SelfHostedAuthService,
+	seatLimit int,
+	batchCheck *authzhttp.Handler,
+	deviceDeps ...DeviceAuthorizationDependencies,
+) *SelfHostedAuthHandler {
 	handler := &SelfHostedAuthHandler{
 		AuthHandler:   &AuthHandler{svc: svc.AuthService, cfg: cfg},
 		selfHostedSvc: svc,
 		cfg:           cfg,
 		seatLimit:     seatLimit,
+		batchCheck:    batchCheck,
 	}
 	if len(deviceDeps) > 0 {
 		handler.deviceAuth = deviceDeps[0].Store
@@ -212,6 +223,41 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 	}
 
 	return user
+}
+
+// handleAuthzBatchCheck resolves the same authenticated identity used by the
+// dashboard, installs its tenant and role in context, and delegates to the
+// authorization engine.
+func (h *SelfHostedAuthHandler) handleAuthzBatchCheck(w http.ResponseWriter, r *http.Request) {
+	if h.batchCheck == nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	ctx := r.Context()
+	user := h.resolveSessionUser(ctx, r.Header)
+	if user == nil {
+		http.Error(w, "unauthenticated", http.StatusUnauthorized)
+		return
+	}
+
+	tenant := contextkeys.GetTenantID(ctx)
+	role := ""
+	if len(user.Organizations) > 0 {
+		if tenant == "" {
+			tenant = user.Organizations[0].ID.String()
+		}
+		role = user.Organizations[0].Role
+	}
+
+	ctx = contextkeys.WithUserID(ctx, user.User.ID.String())
+	if tenant != "" {
+		ctx = contextkeys.WithTenantID(ctx, tenant)
+	}
+	if role != "" {
+		ctx = contextkeys.WithUserRole(ctx, role)
+	}
+	h.batchCheck.BatchCheck(w, r.WithContext(ctx))
 }
 
 // GetAuthMode returns the authentication mode (cloud vs self-hosted)
@@ -592,7 +638,7 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 
 // NewSelfHostedConnectHandler creates an http.Handler for the self-hosted auth service
 func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int) (string, http.Handler) {
-	h := NewSelfHostedAuthHandler(cfg, svc, seatLimit)
+	h := NewSelfHostedAuthHandler(cfg, svc, seatLimit, nil)
 }
 
 // RegisterHTTPRoutes registers the HTTP endpoints for login/register on the given router
@@ -611,6 +657,16 @@ func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 	// and mint our own builtin session. Replaces the older legacy
 	// "?token=<long-lived JWT>" flow which leaked a real token in the URL.
 	router.HandleFunc("/auth/cloud-callback", h.handleCloudCallback).Methods("GET")
+
+	// OIDC relying-party routes (standard authorization_code + PKCE against the
+	// cloud OpenID Provider). Flag-gated; dual-run with the launch-code flow.
+	h.registerOIDCRelyingParty(router)
+
+	// Frontend PDP: batch permission checks for per-resource UI gating.
+	if h.batchCheck != nil {
+		router.HandleFunc("/api/authz/batch-check", h.handleAuthzBatchCheck).Methods("POST")
+		logger.Info("authz: BatchCheck endpoint mounted (/api/authz/batch-check)")
+	}
 
 }
 

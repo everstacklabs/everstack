@@ -31,6 +31,7 @@ func (noopLicenseEnforcer) IsEnabled() bool          { return false }
 func (noopLicenseEnforcer) GetCached() *LicenseState { return nil }
 func (noopLicenseEnforcer) IsInTrialMode() bool      { return false }
 func (noopLicenseEnforcer) GetTrialManager() any     { return nil }
+func (noopLicenseEnforcer) IsKeyPinned() bool        { return false }
 
 func (noopLicenseEnforcer) RecordTrialTokens(context.Context, int64) error { return nil }
 
@@ -112,6 +113,9 @@ func (noopInstanceManager) Stop()                 {}
 func (noopInstanceManager) IsActivated(context.Context) (bool, error) { return false, nil }
 func (noopInstanceManager) GetActiveInstance(context.Context) (*InstanceInfo, error) {
 	return nil, nil
+}
+func (noopInstanceManager) GetInstanceId(context.Context) (string, bool, error) {
+	return "", false, nil
 }
 func (noopInstanceManager) GetLocalInstanceId(context.Context) (string, error) { return "", nil }
 func (noopInstanceManager) EnsureLocalInstanceId(context.Context) (string, error) {
