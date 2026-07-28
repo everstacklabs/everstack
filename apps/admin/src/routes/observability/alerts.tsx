@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { ui, Trash2 } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
@@ -257,9 +258,12 @@ function RulesTab() {
 
     if (error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
-                Error loading alert rules: {error.message}
-            </div>
+            <FeatureGatedError
+                error={error}
+                featureKey={FeatureKey.ALERTS}
+                featureName="Alerts"
+                description="Alert evaluation and routing for production monitoring."
+            />
         )
     }
 
@@ -511,9 +515,12 @@ function HistoryTab() {
 
     if (error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
-                Error loading alert events: {error.message}
-            </div>
+            <FeatureGatedError
+                error={error}
+                featureKey={FeatureKey.ALERTS}
+                featureName="Alerts"
+                description="Alert evaluation and routing for production monitoring."
+            />
         )
     }
 
@@ -704,9 +711,12 @@ function TargetsTab() {
 
     if (error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
-                Error loading notification targets: {error.message}
-            </div>
+            <FeatureGatedError
+                error={error}
+                featureKey={FeatureKey.ALERTS}
+                featureName="Alerts"
+                description="Alert evaluation and routing for production monitoring."
+            />
         )
     }
 

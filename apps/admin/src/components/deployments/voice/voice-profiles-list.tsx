@@ -4,6 +4,8 @@ import { useTextToSpeech } from '@/hooks/deployments/use-audio'
 import { useStorageConfigs } from '@/hooks/settings/use-storage'
 import { getPresignedDownloadURL } from '@/server/storage'
 import { useSession } from '@/hooks/auth'
+import { FeatureKey } from '@/config/features'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { VoiceProfileSheet } from './voice-profile-sheet'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Pencil, ui } from '@everstack/ui'
@@ -140,9 +142,12 @@ export function VoiceProfilesList() {
 
     if (error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
-                Error loading voice profiles: {error.message}
-            </div>
+            <FeatureGatedError
+                error={error}
+                featureKey={FeatureKey.VOICE}
+                featureName="Voice"
+                description="Voice cloning, text-to-speech, and speech-to-text capabilities for your agents and workflows."
+            />
         )
     }
 
