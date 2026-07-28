@@ -16,6 +16,16 @@ import (
 // Decision flow:
 //   - CE build (edition == "ce") → always blocked (feature is enterprise-only)
 //   - EE build → delegates to LicenseMonitor.IsFeatureEnabled(featureKey)
+//
+// Denials use connect.CodeFailedPrecondition, NOT CodePermissionDenied. A
+// plan/edition gate is a "your account state doesn't permit this yet" signal
+// (upgrade to proceed), not an authentication or identity-permission failure.
+// The admin FE's transport bounces the browser to the cloud /login on any
+// auth-shaped error (Unauthenticated=16 / PermissionDenied=7 — see
+// apps/admin/src/lib/auth-redirect.ts). Returning PermissionDenied here made
+// visiting a gated page (e.g. /observability/alerts, /deployments/voice) log
+// the user out instead of showing the upgrade banner. FailedPrecondition keeps
+// the denial in-app.
 type FeatureGateInterceptor struct {
 	monitor     enterprise.LicenseMonitor
 	featureKey  string
@@ -76,6 +86,7 @@ func (i *FeatureGateInterceptor) checkFeatureAccess(ctx context.Context, procedu
 			return nil
 		}
 		logger.Debugf("feature_gate: blocking %s — %s is not available on the Community Edition", procedure, i.featureName)
+		return featureDeniedError(fmt.Sprintf("%s is an Enterprise feature. Upgrade at https://everstack.ai/pricing to access it.", i.featureName))
 	}
 
 	// EE build: delegate to license monitor
@@ -91,7 +102,17 @@ func (i *FeatureGateInterceptor) checkFeatureAccess(ctx context.Context, procedu
 			return nil
 		}
 		logger.Debugf("feature_gate: blocking %s — %s not enabled: %s", procedure, i.featureKey, reason)
+		return featureDeniedError(fmt.Sprintf("%s requires a higher plan. %s", i.featureName, reason))
 	}
 
 	return nil
+}
+
+// featureDeniedError builds the error returned when a feature gate blocks a
+// request. It MUST use connect.CodeFailedPrecondition (not PermissionDenied /
+// Unauthenticated): a plan/edition gate is an "upgrade to proceed" signal, and
+// the admin FE transport logs the user out on any auth-shaped error
+// (apps/admin/src/lib/auth-redirect.ts). See the type doc for the full story.
+func featureDeniedError(msg string) error {
+	return connect.NewError(connect.CodeFailedPrecondition, errMsg(msg))
 }
