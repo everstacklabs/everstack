@@ -15,8 +15,8 @@ import (
 	"database/sql"
 
 	_ "github.com/ClickHouse/clickhouse-go/v2"
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/jmoiron/sqlx"
 )
 
 // Conventions
@@ -590,18 +590,86 @@ func execSQL(ctx context.Context, db *sqlx.DB, sqlStr string) error {
 }
 
 func splitStatements(sql string) []string {
-	// Split on ';' boundaries while respecting dollar-quoted blocks
-	// (e.g. DO $$ ... END $$;) so that PL/pgSQL bodies are not broken up.
+	// Split on ';' boundaries while respecting SQL strings, quoted
+	// identifiers, and dollar-quoted blocks (e.g. DO $$ ... END $$;).
+	// PostgreSQL COMMENT statements commonly contain semicolons in their
+	// quoted descriptions, so treating every non-dollar-quoted semicolon as a
+	// delimiter corrupts otherwise-valid migrations.
 	var out []string
 	var buf strings.Builder
 	inDollarQuote := false
-	tag := ""     // the dollar-quote tag (e.g. "$$" or "$fn$")
+	tag := "" // the dollar-quote tag (e.g. "$$" or "$fn$")
+	inSingleQuote := false
+	inDoubleQuote := false
+	escapeString := false
 	i := 0
 	runes := []rune(sql)
 	for i < len(runes) {
 		ch := runes[i]
 
-		if !inDollarQuote && ch == '$' {
+		if inDollarQuote {
+			if ch == '$' {
+				if t, end, ok := readDollarTag(runes, i); ok && t == tag {
+					buf.WriteString(tag)
+					i = end
+					inDollarQuote = false
+					tag = ""
+					continue
+				}
+			}
+			buf.WriteRune(ch)
+			i++
+			continue
+		}
+
+		if inSingleQuote {
+			buf.WriteRune(ch)
+			if escapeString && ch == '\\' && i+1 < len(runes) {
+				buf.WriteRune(runes[i+1])
+				i += 2
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(runes) && runes[i+1] == '\'' {
+					buf.WriteRune(runes[i+1])
+					i += 2
+					continue
+				}
+				inSingleQuote = false
+				escapeString = false
+			}
+			i++
+			continue
+		}
+
+		if inDoubleQuote {
+			buf.WriteRune(ch)
+			if ch == '"' {
+				if i+1 < len(runes) && runes[i+1] == '"' {
+					buf.WriteRune(runes[i+1])
+					i += 2
+					continue
+				}
+				inDoubleQuote = false
+			}
+			i++
+			continue
+		}
+
+		if ch == '\'' {
+			inSingleQuote = true
+			escapeString = hasEscapeStringPrefix(runes, i)
+			buf.WriteRune(ch)
+			i++
+			continue
+		}
+		if ch == '"' {
+			inDoubleQuote = true
+			buf.WriteRune(ch)
+			i++
+			continue
+		}
+		if ch == '$' {
 			// Try to read a dollar-quote tag: $<optional_tag>$
 			if t, end, ok := readDollarTag(runes, i); ok {
 				inDollarQuote = true
@@ -610,18 +678,9 @@ func splitStatements(sql string) []string {
 				i = end
 				continue
 			}
-		} else if inDollarQuote && ch == '$' {
-			// Check for closing dollar-quote tag
-			if t, end, ok := readDollarTag(runes, i); ok && t == tag {
-				buf.WriteString(tag)
-				i = end
-				inDollarQuote = false
-				tag = ""
-				continue
-			}
 		}
 
-		if !inDollarQuote && ch == ';' {
+		if ch == ';' {
 			if s := strings.TrimSpace(buf.String()); s != "" {
 				out = append(out, s)
 			}
@@ -637,6 +696,23 @@ func splitStatements(sql string) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+func hasEscapeStringPrefix(runes []rune, quotePos int) bool {
+	if quotePos == 0 || (runes[quotePos-1] != 'E' && runes[quotePos-1] != 'e') {
+		return false
+	}
+	if quotePos == 1 {
+		return true
+	}
+	return !isSQLIdentifierRune(runes[quotePos-2])
+}
+
+func isSQLIdentifierRune(r rune) bool {
+	return r == '_' || r == '$' ||
+		(r >= 'a' && r <= 'z') ||
+		(r >= 'A' && r <= 'Z') ||
+		(r >= '0' && r <= '9')
 }
 
 // readDollarTag tries to read a dollar-quote tag starting at position pos.
@@ -660,27 +736,24 @@ func readDollarTag(runes []rune, pos int) (string, int, bool) {
 }
 
 // stripSQLComments removes line (--) and block (/* */) comments while
-// preserving the contents of dollar-quoted strings (e.g. DO $$ ... END $$).
+// preserving comment markers inside strings, quoted identifiers, and
+// dollar-quoted strings (e.g. DO $$ ... END $$).
 func stripSQLComments(s string) string {
 	runes := []rune(s)
 	var buf strings.Builder
 	buf.Grow(len(s))
 	inDollarQuote := false
 	dollarTag := ""
+	inSingleQuote := false
+	inDoubleQuote := false
+	escapeString := false
 	i := 0
 
 	for i < len(runes) {
-		// --- dollar-quote tracking ---
-		if runes[i] == '$' {
-			if !inDollarQuote {
-				if t, end, ok := readDollarTag(runes, i); ok {
-					inDollarQuote = true
-					dollarTag = t
-					buf.WriteString(t)
-					i = end
-					continue
-				}
-			} else {
+		ch := runes[i]
+
+		if inDollarQuote {
+			if ch == '$' {
 				if t, end, ok := readDollarTag(runes, i); ok && t == dollarTag {
 					buf.WriteString(t)
 					i = end
@@ -689,17 +762,70 @@ func stripSQLComments(s string) string {
 					continue
 				}
 			}
-		}
-
-		// Inside dollar-quoted body → pass through unchanged
-		if inDollarQuote {
-			buf.WriteRune(runes[i])
+			buf.WriteRune(ch)
 			i++
 			continue
 		}
 
+		if inSingleQuote {
+			buf.WriteRune(ch)
+			if escapeString && ch == '\\' && i+1 < len(runes) {
+				buf.WriteRune(runes[i+1])
+				i += 2
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(runes) && runes[i+1] == '\'' {
+					buf.WriteRune(runes[i+1])
+					i += 2
+					continue
+				}
+				inSingleQuote = false
+				escapeString = false
+			}
+			i++
+			continue
+		}
+
+		if inDoubleQuote {
+			buf.WriteRune(ch)
+			if ch == '"' {
+				if i+1 < len(runes) && runes[i+1] == '"' {
+					buf.WriteRune(runes[i+1])
+					i += 2
+					continue
+				}
+				inDoubleQuote = false
+			}
+			i++
+			continue
+		}
+
+		if ch == '\'' {
+			inSingleQuote = true
+			escapeString = hasEscapeStringPrefix(runes, i)
+			buf.WriteRune(ch)
+			i++
+			continue
+		}
+		if ch == '"' {
+			inDoubleQuote = true
+			buf.WriteRune(ch)
+			i++
+			continue
+		}
+		if ch == '$' {
+			if t, end, ok := readDollarTag(runes, i); ok {
+				inDollarQuote = true
+				dollarTag = t
+				buf.WriteString(t)
+				i = end
+				continue
+			}
+		}
+
 		// --- line comment (--) ---
-		if runes[i] == '-' && i+1 < len(runes) && runes[i+1] == '-' {
+		if ch == '-' && i+1 < len(runes) && runes[i+1] == '-' {
 			// skip to end of line
 			for i < len(runes) && runes[i] != '\n' {
 				i++
@@ -708,19 +834,27 @@ func stripSQLComments(s string) string {
 		}
 
 		// --- block comment (/* ... */) ---
-		if runes[i] == '/' && i+1 < len(runes) && runes[i+1] == '*' {
+		if ch == '/' && i+1 < len(runes) && runes[i+1] == '*' {
 			i += 2
-			for i < len(runes) {
-				if runes[i] == '*' && i+1 < len(runes) && runes[i+1] == '/' {
+			depth := 1
+			for i < len(runes) && depth > 0 {
+				if runes[i] == '/' && i+1 < len(runes) && runes[i+1] == '*' {
+					depth++
 					i += 2
-					break
+					continue
+				}
+				if runes[i] == '*' && i+1 < len(runes) && runes[i+1] == '/' {
+					depth--
+					i += 2
+					continue
 				}
 				i++
 			}
+			buf.WriteRune(' ')
 			continue
 		}
 
-		buf.WriteRune(runes[i])
+		buf.WriteRune(ch)
 		i++
 	}
 
@@ -1112,8 +1246,8 @@ func LoadServiceDiskForCLI(service, dialect string) ([]Migration, error) {
 // migrations that operate on global objects (e.g. the "system" schema)
 // and must only run once in the default/everstack schema.
 var tenantExcludedPrefixes = []string{
-	"instances_",      // system.instances table (references system. schema)
-	"device_signing",  // device signing keys (global, not per-tenant)
+	"instances_",     // system.instances table (references system. schema)
+	"device_signing", // device signing keys (global, not per-tenant)
 }
 
 // isTenantExcludedMigration returns true if the named migration should be
