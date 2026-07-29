@@ -1327,7 +1327,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	serviceRegistry := registry.New(registry.AuthPolicy{
 		JWTServices: []string{""},
 	})
-	serviceRegistry.SetSharedMode(sharedMode)
+	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
+	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
+	// still serves other people's tenants. Keying it off sharedMode alone left
+	// the Connect path injecting a local tenant into every unauthenticated
+	// request, which is how internal spans ended up stamped with an id that
+	// exists in no database. The HTTP router's equivalent was fixed in #449;
+	// this is the second injector.
+	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
 	}

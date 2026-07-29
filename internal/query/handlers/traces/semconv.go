@@ -166,6 +166,27 @@ func coalesceString(mapName string, attrs []string) string {
 	return "coalesce(" + strings.Join(parts, ", ") + ")"
 }
 
+// rootPreferred returns an aggregate that reads a field from the root span when
+// there is one, and otherwise from any span in the trace that carries it.
+//
+// The root-derived columns were a plain maxIf scoped to the root span, which
+// evaluates to the empty string for a trace whose root has not been emitted
+// yet. Roots are emitted when the work finishes, so every in-flight trace showed
+// blank user, session, thread, model-parameter and metadata columns until it
+// completed. Those attributes are carried on child spans too, so falling back to
+// any non-empty value fills the row immediately while still preferring the
+// root's own value once it lands.
+//
+// expr is evaluated more than once, so it must not contain bound placeholders.
+// Every fragment in this file inlines its attribute names, which is what makes
+// that safe — do not pass a caller-supplied string with a `?` in it.
+func rootPreferred(expr string) string {
+	return fmt.Sprintf(
+		"coalesce(nullIf(maxIf(%s, ParentSpanId = ''), ''), nullIf(maxIf(%s, %s != ''), ''), '')",
+		expr, expr, expr,
+	)
+}
+
 // coalesceFloat returns a SQL fragment that evaluates to the first non-zero
 // numeric attribute among the given keys, falling back to 0.
 func coalesceFloat(mapName string, attrs []string) string {
