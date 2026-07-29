@@ -10,6 +10,12 @@
 -- Raw trace retention is currently 30 days. Bounding the scan to the same
 -- window keeps this migration predictable on established installations while
 -- giving the public monthly view all recoverable history.
+--
+-- Older spans predate the explicit customer/internal marker and canonical
+-- identity stamps. Treat an absent traffic marker as legacy customer traffic,
+-- but only infer identity for direct providers. Legacy hosted/platform routes
+-- are skipped unless they already carry a canonical stamp; guessing their
+-- publisher from the serving provider would permanently misclassify them.
 
 INSERT INTO model_metrics_hourly
 WITH
@@ -80,11 +86,24 @@ FROM otel_traces
 WHERE Timestamp >= now() - INTERVAL 30 DAY
   AND Timestamp < backfill_before
   AND SpanName LIKE 'provider.%'
-  AND SpanAttributes['everstack.traffic.kind'] = 'customer'
+  AND SpanAttributes['everstack.traffic.kind'] != 'internal'
   AND SpanAttributes['tenant.id'] != ''
   AND ResourceAttributes['tenant.type'] = 'cloud'
   AND ResourceAttributes['instance.owner'] = 'everstack'
   AND ResourceAttributes['deployment.environment'] = 'production'
+  AND (
+      stamped_canonical != ''
+      OR serving_provider NOT IN (
+          'azure-openai',
+          'aws-bedrock',
+          'vertex-ai',
+          'fireworks',
+          'openrouter',
+          'huggingface',
+          'together',
+          'nvidia-nim'
+      )
+  )
   AND serving_provider != ''
   AND served_model != ''
   AND canonical_id != '';
