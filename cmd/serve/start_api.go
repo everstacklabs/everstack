@@ -3055,6 +3055,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if err := apis.RegisterService(ctx, modelmetricssvc.NewServer(publicMetricsService)); err != nil {
 			return nil, err
 		}
+		apis.MountGRPCGatewayPrefixes("/api/model-metrics/v1")
 		logger.Info("public model metrics API enabled")
 	}
 
