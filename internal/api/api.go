@@ -28,9 +28,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
-	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -399,6 +399,16 @@ func (a *API) AddExternalServicePrefixes(prefixes ...string) {
 
 // GRPCGateway exposes the mounted grpc-gateway handler for wrapping.
 func (a *API) GRPCGateway() http.Handler { return a.grpcGateway }
+
+// MountGRPCGatewayPrefixes makes grpc-gateway routes outside the default /v1
+// namespace reachable through the main HTTP router. The registered gateway
+// keeps the full request path, matching google.api.http route annotations.
+func (a *API) MountGRPCGatewayPrefixes(prefixes ...string) {
+	if a.grpcGateway == nil {
+		return
+	}
+	a.RegisterHandlerPrefixes(a.grpcGateway, prefixes...)
+}
 
 // SetHealth sets the health checker used by /debug/ready and /debug/validate.
 func (a *API) SetHealth(h healthCheck) { a.health = h }
