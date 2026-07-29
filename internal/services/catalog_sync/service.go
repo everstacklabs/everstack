@@ -63,7 +63,7 @@ func NewService(config *Config, embeddedModels *validator.ModelsConfig, embedded
 	cache := NewCache(config.CacheDir)
 	merger := NewMerger(embeddedModels, embeddedProviders)
 
-	return &Service{
+	service := &Service{
 		config:            config,
 		fetcher:           fetcher,
 		cache:             cache,
@@ -71,6 +71,33 @@ func NewService(config *Config, embeddedModels *validator.ModelsConfig, embedded
 		embeddedModels:    embeddedModels,
 		embeddedProviders: embeddedProviders,
 		mergedProviders:   embeddedProviders, // Initialize with embedded
+	}
+	service.restoreCachedState()
+	return service
+}
+
+func (s *Service) restoreCachedState() {
+	if !s.cache.HasCache() {
+		return
+	}
+
+	files, err := s.cache.LoadCatalog()
+	if err != nil {
+		logger.Warnf("catalog_sync: failed to restore cached catalog: %v", err)
+		return
+	}
+	merged, err := s.merger.MergeCatalogs(files)
+	if err != nil {
+		logger.Warnf("catalog_sync: failed to restore merged catalog state: %v", err)
+		return
+	}
+
+	s.currentVersion = files.Version
+	s.mergedProviders = merged.Providers
+	if metadata, err := s.cache.GetMetadata(); err == nil {
+		s.lastSync = metadata.LastSync
+		s.newModelsCount = metadata.NewModels
+		s.newProvidersCount = metadata.NewProviders
 	}
 }
 
@@ -168,6 +195,19 @@ func (s *Service) GetCachedProviders() map[string]interface{} {
 	return s.mergedProviders
 }
 
+// GetChangelog returns the versioned changelog stored with the applied catalog.
+func (s *Service) GetChangelog() (*Changelog, error) {
+	if !s.cache.HasCache() {
+		return &Changelog{}, nil
+	}
+
+	data, err := s.cache.LoadChangelog()
+	if err != nil {
+		return nil, err
+	}
+	return ParseChangelog(data)
+}
+
 // GetNewModels returns the list of new models from last sync
 func (s *Service) GetNewModels() []string {
 	s.mu.RLock()
@@ -228,9 +268,16 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 
 	// Check if we need to sync
 	if !force && cachedVersion == remoteVersion {
+		metadata, _ := s.cache.GetMetadata()
 		s.mu.Lock()
+		s.currentVersion = cachedVersion
 		s.remoteVersion = remoteVersion
 		s.hasUpdates = false
+		if metadata != nil {
+			s.lastSync = metadata.LastSync
+			s.newModelsCount = metadata.NewModels
+			s.newProvidersCount = metadata.NewProviders
+		}
 		s.mu.Unlock()
 		return nil
 	}
@@ -241,8 +288,9 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 		return fmt.Errorf("failed to fetch catalog: %w", err)
 	}
 
-	// Merge with embedded catalog
-	mergeResult, err := s.merger.MergeCatalogs(files)
+	// Merge with the embedded fallback, while comparing changes against the
+	// catalog that was actually applied on the previous sync.
+	mergeResult, err := s.mergeCatalog(files)
 	if err != nil {
 		return fmt.Errorf("failed to merge catalogs: %w", err)
 	}
@@ -270,7 +318,9 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	s.currentVersion = files.Version // Update to the NEW version after sync
 	s.remoteVersion = remoteVersion
-	s.hasUpdates = len(mergeResult.NewModels) > 0 || len(mergeResult.NewProviders) > 0
+	// The fetched catalog is already cached, reconciled, and made active below.
+	// "has updates" therefore cannot remain true after a successful sync.
+	s.hasUpdates = false
 	s.newModelsCount = len(mergeResult.NewModels)
 	s.newProvidersCount = len(mergeResult.NewProviders)
 	s.newModelsList = mergeResult.NewModels         // Store list of new models
@@ -300,6 +350,45 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 	}
 
 	return nil
+}
+
+func (s *Service) mergeCatalog(files *CatalogFiles) (*MergeResult, error) {
+	result, err := s.merger.MergeCatalogs(files)
+	if err != nil {
+		return nil, err
+	}
+	if !s.cache.HasCache() {
+		return result, nil
+	}
+
+	cachedFiles, err := s.cache.LoadCatalog()
+	if err != nil {
+		logger.Warnf("catalog_sync: failed to load applied catalog for change detection: %v", err)
+		return result, nil
+	}
+	cachedModels, err := validator.ParseModelsDefaults(cachedFiles.Models)
+	if err != nil {
+		logger.Warnf("catalog_sync: failed to parse applied models for change detection: %v", err)
+		return result, nil
+	}
+	var cachedProviders map[string]interface{}
+	if len(cachedFiles.Providers) > 0 {
+		if err := validator.LoadYAMLIntoStruct(cachedFiles.Providers, &cachedProviders); err != nil {
+			logger.Warnf("catalog_sync: failed to parse applied providers for change detection: %v", err)
+			return result, nil
+		}
+	}
+
+	changes, err := NewMerger(cachedModels, cachedProviders).MergeCatalogs(files)
+	if err != nil {
+		logger.Warnf("catalog_sync: failed to compare catalog with applied version: %v", err)
+		return result, nil
+	}
+	result.NewModels = changes.NewModels
+	result.NewProviders = changes.NewProviders
+	result.UpdatedModels = changes.UpdatedModels
+	result.DeprecatedModels = changes.DeprecatedModels
+	return result, nil
 }
 
 // SetDBReconciler sets the database reconciler for this service

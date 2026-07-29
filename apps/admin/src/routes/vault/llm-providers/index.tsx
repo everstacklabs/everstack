@@ -9,6 +9,7 @@ import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { configureProvider, getProvider } from '@/server/providers'
 import { useQueryClient } from '@tanstack/react-query'
+import { isCloudManaged } from '@/lib/cloud-mode'
 
 const { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } = ui
 
@@ -18,8 +19,7 @@ export const Route = createFileRoute('/vault/llm-providers/')({
 
 function LLMProvidersPage() {
     const { data, isLoading, error } = useConfiguredProviders()
-    const { data: syncStatus } = useSyncStatus()
-    const reloadMutation = useReloadConfig()
+    const [cloudManaged] = useState(isCloudManaged)
     const providers = data?.providers || []
     const [configureDialogOpen, setConfigureDialogOpen] = useState(false)
     const [selectedProviderName, setSelectedProviderName] = useState<string | null>(null)
@@ -144,37 +144,7 @@ function LLMProvidersPage() {
                 <div className='space-y-6'>
                     <div className='space-y-2'>
                         <CatalogUpdateBanner />
-
-                        {/* YAML-to-database sync status */}
-                        {syncStatus && !syncStatus.inSync && (
-                            <div className='flex items-center justify-between gap-3 border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100 light:text-amber-900'>
-                                <div className='flex min-w-0 items-center gap-2.5'>
-                                    <span className='flex size-6 shrink-0 items-center justify-center rounded-sm bg-amber-500/10 text-amber-200 light:text-amber-700'>
-                                        <Iconify.Icon icon='mdi:file-refresh-outline' className='h-4 w-4' />
-                                    </span>
-                                    <div className='min-w-0'>
-                                        <p className='font-medium text-amber-100 light:text-amber-900'>Provider config file changed</p>
-                                        <p className='mt-0.5 truncate text-amber-100/65 light:text-amber-900/65'>
-                                            Reload to apply the latest YAML provider settings to the database.
-                                        </p>
-                                    </div>
-                                </div>
-                                <button
-                                    onClick={async () => {
-                                        try {
-                                            await reloadMutation.mutateAsync()
-                                            toast.success('Config reloaded successfully')
-                                        } catch (error) {
-                                            toast.error(`Reload failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
-                                        }
-                                    }}
-                                    disabled={reloadMutation.isPending}
-                                    className='shrink-0 rounded-xs border border-amber-400/25 px-2 py-1 text-amber-100 light:text-amber-900 hover:bg-amber-400/10 disabled:cursor-not-allowed disabled:opacity-50'
-                                >
-                                    {reloadMutation.isPending ? 'Reloading...' : 'Reload config'}
-                                </button>
-                            </div>
-                        )}
+                        {!cloudManaged && <SelfHostedConfigSyncNotice />}
                     </div>
 
                     {/* Configured Providers Section */}
@@ -289,6 +259,45 @@ function LLMProvidersPage() {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+        </div>
+    )
+}
+
+function SelfHostedConfigSyncNotice() {
+    const { data: syncStatus } = useSyncStatus()
+    const reloadMutation = useReloadConfig()
+
+    if (!syncStatus || syncStatus.inSync) {
+        return null
+    }
+
+    return (
+        <div className='flex items-center justify-between gap-3 border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100 light:text-amber-900'>
+            <div className='flex min-w-0 items-center gap-2.5'>
+                <span className='flex size-6 shrink-0 items-center justify-center rounded-sm bg-amber-500/10 text-amber-200 light:text-amber-700'>
+                    <Iconify.Icon icon='mdi:file-refresh-outline' className='h-4 w-4' />
+                </span>
+                <div className='min-w-0'>
+                    <p className='font-medium text-amber-100 light:text-amber-900'>Provider config file changed</p>
+                    <p className='mt-0.5 truncate text-amber-100/65 light:text-amber-900/65'>
+                        Reload to apply the latest YAML provider settings to the database.
+                    </p>
+                </div>
+            </div>
+            <button
+                onClick={async () => {
+                    try {
+                        await reloadMutation.mutateAsync()
+                        toast.success('Config reloaded successfully')
+                    } catch (error) {
+                        toast.error(`Reload failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
+                    }
+                }}
+                disabled={reloadMutation.isPending}
+                className='shrink-0 rounded-xs border border-amber-400/25 px-2 py-1 text-amber-100 light:text-amber-900 hover:bg-amber-400/10 disabled:cursor-not-allowed disabled:opacity-50'
+            >
+                {reloadMutation.isPending ? 'Reloading...' : 'Reload config'}
+            </button>
         </div>
     )
 }

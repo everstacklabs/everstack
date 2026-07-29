@@ -41,7 +41,19 @@ func (fakeStreamProvider) ChatStream(ctx context.Context, req gw.ChatCompletionR
 	// Final chunk carries the finish reason and usage, as most providers do.
 	return onChunk(gw.ChatResponseChunk{
 		Choices: []gw.ChoiceDelta{{Index: 0, FinishReason: "stop"}},
-		Usage:   &gw.Usage{PromptTokens: 5, CompletionTokens: 2, TotalTokens: 7},
+		Usage: &gw.Usage{
+			PromptTokens:     5,
+			CompletionTokens: 2,
+			TotalTokens:      7,
+			PromptDetails: &gw.TokenDetails{
+				CachedTokens:    2,
+				CacheReadTokens: 2,
+			},
+			CompletionDetails: &gw.TokenDetails{
+				ReasoningTokens: 1,
+				TextTokens:      1,
+			},
+		},
 	})
 }
 
@@ -95,9 +107,11 @@ func TestChatStreamCapturesIOPayload(t *testing.T) {
 	}
 	// Find the provider span and read its I/O payload attributes.
 	var reqMessages, respChoices string
+	attributes := map[string]any{}
 	var found bool
 	for _, s := range spans {
 		for _, a := range s.Attributes {
+			attributes[string(a.Key)] = a.Value.AsInterface()
 			switch string(a.Key) {
 			case "llm.request.messages":
 				reqMessages = a.Value.AsString()
@@ -119,5 +133,20 @@ func TestChatStreamCapturesIOPayload(t *testing.T) {
 	}
 	if !strings.Contains(respChoices, "stop") {
 		t.Errorf("llm.response.choices missing finish reason; got %q", respChoices)
+	}
+	if got := attributes["everstack.traffic.kind"]; got != "customer" {
+		t.Errorf("everstack.traffic.kind = %#v, want customer", got)
+	}
+	if got := attributes["model.publisher"]; got != "openai" {
+		t.Errorf("model.publisher = %#v, want openai", got)
+	}
+	if got := attributes["model.canonical_id"]; got != "openai/gpt-4o" {
+		t.Errorf("model.canonical_id = %#v, want openai/gpt-4o", got)
+	}
+	if got := attributes["llm.tokens.cache_read"]; got != int64(2) {
+		t.Errorf("llm.tokens.cache_read = %#v, want 2", got)
+	}
+	if got := attributes["llm.tokens.reasoning"]; got != int64(1) {
+		t.Errorf("llm.tokens.reasoning = %#v, want 1", got)
 	}
 }

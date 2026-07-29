@@ -19,15 +19,16 @@ import (
 
 // Config holds the configuration for OpenTelemetry initialization.
 type Config struct {
-	ServiceName    string
-	ServiceVersion string
-	Mode           string // "embedded" or "external" (default: external)
-	CollectorURL   string // OTLP collector endpoint (e.g., "localhost:4317")
-	TenantID       string // Gateway owner ID (dynamically fetched from license context)
-	TenantType     string // "self_hosted" or "cloud"
-	InstanceOwner  string // "user" or "everstack"
-	DirectExport   DirectExportConfig
-	TracingConfig  *TracingConfig // Optional tracing configuration
+	ServiceName           string
+	ServiceVersion        string
+	Mode                  string // "embedded" or "external" (default: external)
+	CollectorURL          string // OTLP collector endpoint (e.g., "localhost:4317")
+	TenantID              string // Gateway owner ID (dynamically fetched from license context)
+	TenantType            string // "self_hosted" or "cloud"
+	InstanceOwner         string // "user" or "everstack"
+	DeploymentEnvironment string // "production", "dev", "staging", etc.
+	DirectExport          DirectExportConfig
+	TracingConfig         *TracingConfig // Optional tracing configuration
 }
 
 // DirectExportConfig holds configuration for direct ClickHouse export via collector sidecar
@@ -282,6 +283,10 @@ func initEmbeddedOTEL(cfg Config) (*Telemetry, func(), error) {
 
 // createResource creates an OTEL resource with service and tenant attributes
 func createResource(cfg Config) (*resource.Resource, error) {
+	environment := strings.ToLower(strings.TrimSpace(cfg.DeploymentEnvironment))
+	if environment == "" || environment == "prod" {
+		environment = "production"
+	}
 	return resource.New(context.Background(),
 		resource.WithAttributes(
 			semconv.ServiceName(cfg.ServiceName),
@@ -290,6 +295,7 @@ func createResource(cfg Config) (*resource.Resource, error) {
 			attribute.String("tenant.id", cfg.TenantID),
 			attribute.String("tenant.type", cfg.TenantType),
 			attribute.String("instance.owner", cfg.InstanceOwner),
+			attribute.String("deployment.environment", environment),
 		),
 	)
 }

@@ -28,6 +28,7 @@ export function useChangelog(fromVersion?: string) {
     return useQuery<Changelog>({
         queryKey: ['catalog', 'changelog', fromVersion],
         queryFn: () => getChangelog(fromVersion),
+        refetchInterval: 60000,
     })
 }
 
@@ -38,6 +39,7 @@ export function useNewModels(provider?: string) {
     return useQuery<NewModels>({
         queryKey: ['catalog', 'newModels', provider],
         queryFn: () => getNewModels(provider),
+        refetchInterval: 60000,
     })
 }
 
