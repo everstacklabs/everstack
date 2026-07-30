@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -60,5 +61,39 @@ SELECT 1;
 
 	if parts := splitStatements(stripped); len(parts) != 3 {
 		t.Fatalf("stripped SQL split into %d statements, want 3:\n%q", len(parts), parts)
+	}
+}
+
+func TestLegacyModelMetricsBackfillKeepsManagedCloudBoundary(t *testing.T) {
+	t.Parallel()
+
+	sqlBytes, err := os.ReadFile(
+		"sql/clickhouse/model_metrics_legacy_environment_backfill_20260730110000/up.sql",
+	)
+	if err != nil {
+		t.Fatalf("read legacy model metrics backfill: %v", err)
+	}
+	sql := string(sqlBytes)
+
+	for _, required := range []string{
+		"ResourceAttributes['deployment.environment'] = ''",
+		"ResourceAttributes['tenant.type'] = 'cloud'",
+		"ResourceAttributes['instance.owner'] = 'everstack'",
+		"SpanAttributes['everstack.traffic.kind'] != 'internal'",
+		"SpanAttributes['tenant.id'] != ''",
+		"Timestamp >= now() - INTERVAL 30 DAY",
+		"stamped_canonical != ''",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("legacy backfill lost required boundary %q", required)
+		}
+	}
+
+	if strings.Contains(sql, "ResourceAttributes['deployment.environment'] != 'production'") {
+		t.Fatal("legacy backfill accepts explicit non-production environments")
+	}
+
+	if statements := splitStatements(stripSQLComments(sql)); len(statements) != 1 {
+		t.Fatalf("legacy backfill split into %d statements, want 1", len(statements))
 	}
 }
