@@ -25,6 +25,7 @@ import (
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -82,6 +83,7 @@ func (s *Server) handleCreateTrooperSessionStream(w http.ResponseWriter, r *http
 		http.Error(w, `{"error":{"code":"invalid_argument","message":"tenant_id is required"}}`, http.StatusBadRequest)
 		return
 	}
+	ctx = contextkeys.WithTenantID(ctx, tenantID)
 
 	// Load trooper (auto-wake if sleeping).
 	ws, err := s.ensureTrooperReadyForMessage(ctx, sys, trooperID, tenantID)
@@ -120,7 +122,7 @@ func (s *Server) handleCreateTrooperSessionStream(w http.ResponseWriter, r *http
 	}
 
 	// Build loop input from trooper config
-	result, err := s.buildTrooperLoopInput(sessionID, tenantID, body.UserInput, ws, swt)
+	result, err := s.buildTrooperLoopInput(ctx, sessionID, tenantID, body.UserInput, ws, swt)
 	if err != nil {
 		logger.WithFields("trooper_id", trooperID).WithError(err).Error("trooper session: failed to build loop input")
 		http.Error(w, `{"error":{"code":"internal","message":"failed to build session config"}}`, http.StatusInternalServerError)
@@ -253,6 +255,7 @@ func (s *Server) handleSteerTrooperSessionStream(w http.ResponseWriter, r *http.
 		http.Error(w, `{"error":{"code":"invalid_argument","message":"tenant_id is required"}}`, http.StatusBadRequest)
 		return
 	}
+	ctx = contextkeys.WithTenantID(ctx, tenantID)
 
 	// Load session
 	swt, err := s.loadSessionWithRetry(ctx, sys, sessionID, tenantID)
@@ -290,7 +293,7 @@ func (s *Server) handleSteerTrooperSessionStream(w http.ResponseWriter, r *http.
 	}
 
 	// Build loop input with new user message + previous turns
-	result, err := s.buildTrooperLoopInput(sessionID, tenantID, body.UserInput, ws, swt)
+	result, err := s.buildTrooperLoopInput(ctx, sessionID, tenantID, body.UserInput, ws, swt)
 	if err != nil {
 		logger.WithFields("trooper_id", trooperID).WithError(err).Error("trooper steer: failed to build loop input")
 		http.Error(w, `{"error":{"code":"internal","message":"failed to build session config"}}`, http.StatusInternalServerError)
@@ -435,7 +438,7 @@ func (s *Server) runTrooperTurnInternal(
 
 	// Build loop input from trooper config
 	logger.WithFields("session_id", swt.Session.ID).Info("runTrooperTurnInternal: building loop input")
-	result, err := s.buildTrooperLoopInput(swt.Session.ID, tenantID, userInput, ws, swt)
+	result, err := s.buildTrooperLoopInput(ctx, swt.Session.ID, tenantID, userInput, ws, swt)
 	if err != nil {
 		logger.WithFields("trooper_id", trooperID).WithError(err).
 			Error("runTrooperTurnInternal: failed to build loop input")
@@ -541,6 +544,11 @@ func (s *Server) runTrooperTurnInternal(
 
 // CreateTrooperChannelSession creates a new trooper session from a channel message.
 func (s *Server) CreateTrooperChannelSession(ctx context.Context, params channelpkg.CreateTrooperChannelSessionParams) (string, *agentrt.Emitter, error) {
+	var err error
+	ctx, err = channelTenantContext(ctx, params.TenantID)
+	if err != nil {
+		return "", nil, err
+	}
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
@@ -584,7 +592,7 @@ func (s *Server) CreateTrooperChannelSession(ctx context.Context, params channel
 	}
 
 	// Build loop
-	result, err := s.buildTrooperLoopInput(sessionID, params.TenantID, params.InitialMessage, ws, swt)
+	result, err := s.buildTrooperLoopInput(ctx, sessionID, params.TenantID, params.InitialMessage, ws, swt)
 	if err != nil {
 		return "", nil, err
 	}
@@ -614,10 +622,19 @@ func (s *Server) CreateTrooperChannelSession(ctx context.Context, params channel
 // ─── Core: Build LoopInput from Trooper ───────────────────────────
 
 func (s *Server) buildTrooperLoopInput(
+	ctx context.Context,
 	sessionID, tenantID, userInput string,
 	ws *wsquery.TrooperReadModel,
 	swt *agentsquery.SessionWithTurns,
 ) (*channelLoopResult, error) {
+	if s.engine == nil {
+		return nil, fmt.Errorf("agent runtime engine not initialized")
+	}
+	requestProviderRegistry, requestProviderRouter, err := s.engine.ProvidersForContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve trooper providers: %w", err)
+	}
+
 	var agentConfig map[string]interface{}
 	if len(ws.AgentConfig) > 0 {
 		_ = json.Unmarshal(ws.AgentConfig, &agentConfig)
@@ -732,8 +749,8 @@ func (s *Server) buildTrooperLoopInput(
 		spawnTracker := agenttools.NewSpawnTracker(sessionID, spawnConfig)
 		spawnHandler := &agenttools.SpawnAgentHandler{
 			ServerCtx:          s.ctx,
-			Registry:           s.engine.GetRegistry(),
-			Router:             s.engine.GetRouter(),
+			Registry:           requestProviderRegistry,
+			Router:             requestProviderRouter,
 			ToolLoop:           s.sessionMgr.GetToolLoop(),
 			Tracker:            spawnTracker,
 			ParentInput:        loopInput,
@@ -854,7 +871,7 @@ func (s *Server) buildTrooperLoopInput(
 		}
 		loopInput.MemoryProvider = agentmem.NewAgentMemoryProvider(
 			s.agentMemStore, s.memoryStore, s.memoryEmbedder,
-			s.engine.GetRouter(), extractionModel, *memoryConfig,
+			requestProviderRouter, extractionModel, *memoryConfig,
 		)
 	}
 

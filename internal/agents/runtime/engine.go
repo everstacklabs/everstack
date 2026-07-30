@@ -54,11 +54,19 @@ type TurnResult struct {
 	Error            string          `json:"error,omitempty"`
 }
 
+// ProviderSource resolves the provider bundle for a request. Implementations
+// must return tenant-scoped registry/router instances and fail closed when the
+// request has no valid tenant identity.
+type ProviderSource interface {
+	ProviderBundleForRequest(ctx context.Context) (*gw.Registry, *gw.Router, error)
+}
+
 // Engine executes agent turns by routing to LLM providers via the gateway.
 type Engine struct {
-	registry *gw.Registry
-	router   *gw.Router
-	toolLoop *toolloop.LoopManager
+	registry       *gw.Registry
+	router         *gw.Router
+	toolLoop       *toolloop.LoopManager
+	providerSource ProviderSource
 }
 
 // NewEngine creates a new agent runtime engine reusing gateway infrastructure.
@@ -68,6 +76,36 @@ func NewEngine(registry *gw.Registry, router *gw.Router, toolLoop *toolloop.Loop
 		router:   router,
 		toolLoop: toolLoop,
 	}
+}
+
+// SetProviderSource configures request-scoped provider resolution. It is
+// intended to be called once during server wiring, before requests are served.
+// When set, the engine never falls back to its startup provider pointers.
+func (e *Engine) SetProviderSource(source ProviderSource) {
+	e.providerSource = source
+}
+
+// ProvidersForContext returns the provider bundle for ctx. A configured
+// ProviderSource is authoritative: falling back to startup pointers after a
+// tenant lookup failure could route a request with another tenant's API keys.
+func (e *Engine) ProvidersForContext(ctx context.Context) (*gw.Registry, *gw.Router, error) {
+	if e == nil {
+		return nil, nil, fmt.Errorf("agent runtime engine is not initialized")
+	}
+	if e.providerSource != nil {
+		registry, router, err := e.providerSource.ProviderBundleForRequest(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("resolve providers for request: %w", err)
+		}
+		if registry == nil || router == nil {
+			return nil, nil, fmt.Errorf("provider bundle unavailable for request")
+		}
+		return registry, router, nil
+	}
+	if e.registry == nil || e.router == nil {
+		return nil, nil, fmt.Errorf("provider bundle is not initialized")
+	}
+	return e.registry, e.router, nil
 }
 
 // ExecuteTurn runs a single conversation turn against an LLM provider.
@@ -142,8 +180,16 @@ func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult
 		Sampling: sampling,
 	}
 
-	// Resolve provider via router
-	provider, _, err := e.router.ResolveWithContext(ctx, input.Model)
+	// Resolve provider via the request-scoped router.
+	_, router, err := e.ProvidersForContext(ctx)
+	if err != nil {
+		latency := time.Since(start).Milliseconds()
+		return &TurnResult{
+			LatencyMs: latency,
+			Error:     fmt.Sprintf("failed to resolve model %s: %v", input.Model, err),
+		}, nil
+	}
+	provider, _, err := router.ResolveWithContext(ctx, input.Model)
 	if err != nil {
 		latency := time.Since(start).Milliseconds()
 		return &TurnResult{
@@ -387,7 +433,11 @@ func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) 
 
 // ResolveProvider resolves a ChatProvider once, to be reused across loop iterations.
 func (e *Engine) ResolveProvider(ctx context.Context, model string) (gw.ChatProvider, string, error) {
-	provider, resolvedModel, err := e.router.ResolveWithContext(ctx, model)
+	_, router, err := e.ProvidersForContext(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to resolve model %s: %w", model, err)
+	}
+	provider, resolvedModel, err := router.ResolveWithContext(ctx, model)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to resolve model %s: %w", model, err)
 	}

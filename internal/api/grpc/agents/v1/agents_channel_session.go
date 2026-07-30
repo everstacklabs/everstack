@@ -18,6 +18,7 @@ import (
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -41,6 +42,11 @@ type channelLoopResult struct {
 
 // CreateChannelSession creates a new agent session from a channel message.
 func (s *Server) CreateChannelSession(ctx context.Context, params channelpkg.CreateChannelSessionParams) (string, *agentrt.Emitter, error) {
+	var err error
+	ctx, err = channelTenantContext(ctx, params.TenantID)
+	if err != nil {
+		return "", nil, err
+	}
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
@@ -81,7 +87,7 @@ func (s *Server) CreateChannelSession(ctx context.Context, params channelpkg.Cre
 	}
 
 	// 4. Build loop
-	result, err := s.buildChannelSessionLoop(sessionID, params.TenantID, params.InitialMessage, agent, swt, params.EnableWebSearch)
+	result, err := s.buildChannelSessionLoop(ctx, sessionID, params.TenantID, params.InitialMessage, agent, swt, params.EnableWebSearch)
 	if err != nil {
 		return "", nil, err
 	}
@@ -137,6 +143,11 @@ func (s *Server) CreateChannelSession(ctx context.Context, params channelpkg.Cre
 // If the session is idle (between turns), it re-launches the session and
 // returns a non-nil emitter so the caller can attach sinks.
 func (s *Server) SteerChannelSession(ctx context.Context, sessionID, tenantID, message, userName string, options channelpkg.SteerChannelSessionOptions) (*agentrt.Emitter, error) {
+	var err error
+	ctx, err = channelTenantContext(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
 	if s.sessionMgr == nil {
 		return nil, fmt.Errorf("agent session manager not initialized")
 	}
@@ -184,7 +195,7 @@ func (s *Server) SteerChannelSession(ctx context.Context, sessionID, tenantID, m
 	}
 
 	// Build loop with the new user message
-	result, err := s.buildChannelSessionLoop(sessionID, tenantID, message, agent, swt, options.EnableWebSearch)
+	result, err := s.buildChannelSessionLoop(ctx, sessionID, tenantID, message, agent, swt, options.EnableWebSearch)
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +213,24 @@ func (s *Server) SteerChannelSession(ctx context.Context, sessionID, tenantID, m
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────
+
+// channelTenantContext binds the trusted tenant carried by an internal
+// channel message to the background context used by the agent runner. This is
+// required for request-scoped provider resolution after the inbound HTTP
+// request has ended. A conflicting existing tenant fails closed.
+func channelTenantContext(ctx context.Context, tenantID string) (context.Context, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	if tenantID == "" {
+		return nil, fmt.Errorf("channel tenant ID is required")
+	}
+	if existing := contextkeys.GetTenantID(ctx); existing != "" {
+		if existing != tenantID {
+			return nil, fmt.Errorf("channel tenant context mismatch")
+		}
+		return ctx, nil
+	}
+	return contextkeys.WithTenantID(ctx, tenantID), nil
+}
 
 func (s *Server) loadSessionWithRetry(ctx context.Context, sys *cqrs.System, sessionID, tenantID string) (*agentsquery.SessionWithTurns, error) {
 	sessionQ := agentsquery.NewGetSessionByIDQuery(sessionID, tenantID)
@@ -244,11 +273,20 @@ func (s *Server) loadAgentWithRetry(ctx context.Context, sys *cqrs.System, agent
 }
 
 func (s *Server) buildChannelSessionLoop(
+	ctx context.Context,
 	sessionID, tenantID, userInput string,
 	agent *agentsquery.AgentDefinitionReadModel,
 	swt *agentsquery.SessionWithTurns,
 	requestWebSearch bool,
 ) (*channelLoopResult, error) {
+	if s.engine == nil {
+		return nil, fmt.Errorf("agent runtime engine not initialized")
+	}
+	requestProviderRegistry, requestProviderRouter, err := s.engine.ProvidersForContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve channel providers: %w", err)
+	}
+
 	var agentConfig map[string]interface{}
 	if len(agent.Config) > 0 {
 		_ = json.Unmarshal(agent.Config, &agentConfig)
@@ -360,8 +398,8 @@ func (s *Server) buildChannelSessionLoop(
 			spawnTracker := agenttools.NewSpawnTracker(sessionID, spawnConfig)
 			spawnHandler := &agenttools.SpawnAgentHandler{
 				ServerCtx:          s.ctx,
-				Registry:           s.engine.GetRegistry(),
-				Router:             s.engine.GetRouter(),
+				Registry:           requestProviderRegistry,
+				Router:             requestProviderRouter,
 				ToolLoop:           s.sessionMgr.GetToolLoop(),
 				Tracker:            spawnTracker,
 				ParentInput:        loopInput,
@@ -523,7 +561,7 @@ func (s *Server) buildChannelSessionLoop(
 		}
 		loopInput.MemoryProvider = agentmem.NewAgentMemoryProvider(
 			s.agentMemStore, s.memoryStore, s.memoryEmbedder,
-			s.engine.GetRouter(), extractionModel, *memoryConfig,
+			requestProviderRouter, extractionModel, *memoryConfig,
 		)
 	}
 
