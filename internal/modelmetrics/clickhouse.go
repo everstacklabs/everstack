@@ -84,8 +84,18 @@ func buildReportSQL(query Query) (string, []any, error) {
 		conditions = append(conditions, "period >= ?")
 		args = append(args, query.StartTime)
 	}
-	conditions = append(conditions, "period < ?", dimension+" = ?")
-	args = append(args, query.EndTime, query.Key)
+	conditions = append(conditions, "period < ?")
+	args = append(args, query.EndTime)
+	if query.Kind == KindModel {
+		conditions = append(
+			conditions,
+			"(canonical_model_id = ? OR (startsWith(canonical_model_id, ?) AND match(canonical_model_id, '-[0-9]{4}-[0-9]{2}-[0-9]{2}$')))",
+		)
+		args = append(args, query.Key, query.Key+"-")
+	} else {
+		conditions = append(conditions, dimension+" = ?")
+		args = append(args, query.Key)
+	}
 
 	sqlQuery := fmt.Sprintf(`
 		SELECT
