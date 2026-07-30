@@ -538,11 +538,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// the Bearer token (see isOTLPIngestPath bypass).
 					otlpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
 
-					{
-						tierDB := initRes.Primary.RW
-						go otlpMeter.Run(ctx)
-						logger.Info("OTLP processed-bytes meter started (1m flush)")
-					}
+					// Per-tenant processed-bytes meter: buffers decompressed
+					// OTLP ingest bytes and flushes them to billing_usage_records
+					// once a minute. It records raw bytes per request tenant_id
+					// only; the billing side resolves tenant_id -> organization_id
+					// and applies the rate card (the gateway DB cannot map a
+					// managed-instance tenant to its org).
+					otlpMeter := usage.NewProcessedBytesMeter(initRes.Primary.RW, time.Minute)
+					go otlpMeter.Run(ctx)
+					logger.Info("OTLP processed-bytes meter started (1m flush)")
 
 					otlpHandler := otlphttp.NewTracesHandler(chConn)
 					otlpHandler.SetByteRecorder(otlpMeter.AddIngestBytes)

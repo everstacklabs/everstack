@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +15,13 @@ type ProcessedBytesMeter struct {
 	now      func() time.Time
 
 	mu sync.Mutex
+}
+
+func NewProcessedBytesMeter(db *sqlx.DB, interval time.Duration) *ProcessedBytesMeter {
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	return &ProcessedBytesMeter{}
 }
 
 func (m *ProcessedBytesMeter) AddIngestBytes(tenantID string, n int) {
