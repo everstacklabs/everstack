@@ -64,6 +64,51 @@ func TestGetReportMapsPublicContract(t *testing.T) {
 	}
 }
 
+func TestGetReportMapsTimeBoundTestingThresholds(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.July, 29, 12, 0, 0, 0, time.UTC)
+	server := NewServer(modelmetrics.NewService(reportRepository{
+		raw: modelmetrics.RawReport{Buckets: []modelmetrics.Bucket{{
+			Period:      now.Add(-time.Hour),
+			TenantCount: 1,
+			Metrics: modelmetrics.Metrics{
+				Requests:    1,
+				InputTokens: 42,
+			},
+		}}},
+	}, modelmetrics.Config{
+		MinimumTenants:         1,
+		MinimumRequests:        1,
+		TestingThresholdsUntil: now.Add(time.Hour),
+		Now:                    func() time.Time { return now },
+	}))
+
+	response, err := server.GetReport(context.Background(), connect.NewRequest(
+		&modelmetricspb.GetPublicModelMetricsReportRequest{
+			Kind:     "model",
+			Key:      "openai/gpt-test",
+			Window:   "7d",
+			Interval: "hour",
+		},
+	))
+	if err != nil {
+		t.Fatalf("GetReport() error = %v", err)
+	}
+	if response.Msg.GetStatus() != "available" {
+		t.Fatalf("status = %q, want available", response.Msg.GetStatus())
+	}
+	if got := response.Msg.GetSummary().GetRequests(); got != 1 {
+		t.Fatalf("summary requests = %d, want 1", got)
+	}
+	if got := response.Msg.GetCoverage().GetMinimumTenants(); got != 1 {
+		t.Fatalf("coverage minimum tenants = %d, want 1", got)
+	}
+	if got := response.Msg.GetCoverage().GetMinimumRequests(); got != 1 {
+		t.Fatalf("coverage minimum requests = %d, want 1", got)
+	}
+}
+
 func TestGetReportRejectsInvalidFilters(t *testing.T) {
 	t.Parallel()
 

@@ -40,6 +40,132 @@ func TestServiceEnforcesImmutablePrivacyFloors(t *testing.T) {
 	}
 }
 
+func TestServiceAllowsThresholdsDuringExplicitTestingWindow(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.July, 29, 12, 0, 0, 0, time.UTC)
+	service := NewService(stubRepository{report: RawReport{
+		Buckets: []Bucket{{
+			Period:      now.Add(-time.Hour),
+			TenantCount: 1,
+			Metrics: Metrics{
+				Requests:    1,
+				InputTokens: 42,
+			},
+		}},
+	}}, Config{
+		MinimumTenants:         1,
+		MinimumRequests:        1,
+		TestingThresholdsUntil: now.Add(time.Hour),
+		Now:                    func() time.Time { return now },
+	})
+
+	report, err := service.Report(context.Background(), Query{
+		Kind:     KindModel,
+		Key:      "openai/gpt-test",
+		Window:   Window7Days,
+		Interval: IntervalHour,
+	})
+	if err != nil {
+		t.Fatalf("Report() error = %v", err)
+	}
+
+	if report.Status != StatusAvailable {
+		t.Fatalf("status = %q, want %q", report.Status, StatusAvailable)
+	}
+	if got := len(report.Points); got != 1 {
+		t.Fatalf("len(points) = %d, want 1", got)
+	}
+	if report.Summary.Requests != 1 || report.Summary.InputTokens != 42 {
+		t.Fatalf("summary = %#v, want one visible test request", report.Summary)
+	}
+	if report.Coverage.MinimumTenants != 1 ||
+		report.Coverage.MinimumRequests != 1 {
+		t.Fatalf("coverage = %#v, want explicit 1/1 testing thresholds", report.Coverage)
+	}
+}
+
+func TestServiceRestoresPrivacyFloorsAfterTestingWindow(t *testing.T) {
+	t.Parallel()
+
+	startedAt := time.Date(2026, time.July, 29, 12, 0, 0, 0, time.UTC)
+	now := startedAt
+	service := NewService(stubRepository{report: RawReport{
+		Buckets: []Bucket{{
+			Period:      startedAt.Add(-time.Hour),
+			TenantCount: 1,
+			Metrics:     Metrics{Requests: 1},
+		}},
+	}}, Config{
+		MinimumTenants:         1,
+		MinimumRequests:        1,
+		TestingThresholdsUntil: startedAt.Add(time.Hour),
+		Now:                    func() time.Time { return now },
+	})
+	now = startedAt.Add(2 * time.Hour)
+
+	report, err := service.Report(context.Background(), Query{
+		Kind:     KindModel,
+		Key:      "openai/gpt-test",
+		Window:   Window7Days,
+		Interval: IntervalHour,
+	})
+	if err != nil {
+		t.Fatalf("Report() error = %v", err)
+	}
+	if report.Status != StatusInsufficientData {
+		t.Fatalf("status = %q, want %q", report.Status, StatusInsufficientData)
+	}
+	if report.Coverage.MinimumTenants != MinimumPublicTenants ||
+		report.Coverage.MinimumRequests != MinimumPublicRequests {
+		t.Fatalf("coverage = %#v, want restored public floors", report.Coverage)
+	}
+}
+
+func TestServiceRejectsTestingWindowsLongerThanFortyEightHours(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.July, 29, 12, 0, 0, 0, time.UTC)
+	service := NewService(stubRepository{}, Config{
+		MinimumTenants:         1,
+		MinimumRequests:        1,
+		TestingThresholdsUntil: now.Add(MaximumTestingThresholdWindow + time.Second),
+		Now:                    func() time.Time { return now },
+	})
+
+	if !service.config.TestingThresholdsUntil.IsZero() {
+		t.Fatalf(
+			"testing threshold expiry = %v, want rejected window",
+			service.config.TestingThresholdsUntil,
+		)
+	}
+	if service.config.MinimumTenants != MinimumPublicTenants ||
+		service.config.MinimumRequests != MinimumPublicRequests {
+		t.Fatalf("thresholds = %#v, want public privacy floors", service.config)
+	}
+}
+
+func TestServiceRequiresExplicitThresholdsForTestingWindow(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.July, 29, 12, 0, 0, 0, time.UTC)
+	service := NewService(stubRepository{}, Config{
+		TestingThresholdsUntil: now.Add(time.Hour),
+		Now:                    func() time.Time { return now },
+	})
+
+	if service.config.MinimumTenants != MinimumPublicTenants ||
+		service.config.MinimumRequests != MinimumPublicRequests {
+		t.Fatalf(
+			"thresholds = %d/%d, want explicit public defaults %d/%d",
+			service.config.MinimumTenants,
+			service.config.MinimumRequests,
+			MinimumPublicTenants,
+			MinimumPublicRequests,
+		)
+	}
+}
+
 func TestServiceBuildsPrivacySafeCumulativeSeries(t *testing.T) {
 	t.Parallel()
 

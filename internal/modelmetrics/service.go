@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	SchemaVersion         = "1.0"
-	SemanticVersion       = "2026-07-28"
-	MinimumPublicTenants  = uint64(5)
-	MinimumPublicRequests = uint64(100)
+	SchemaVersion                 = "1.0"
+	SemanticVersion               = "2026-07-28"
+	MinimumPublicTenants          = uint64(5)
+	MinimumPublicRequests         = uint64(100)
+	MaximumTestingThresholdWindow = 48 * time.Hour
 )
 
 type Kind string
@@ -124,7 +125,11 @@ type Repository interface {
 type Config struct {
 	MinimumTenants  uint64
 	MinimumRequests uint64
-	Now             func() time.Time
+	// TestingThresholdsUntil permits lower thresholds only for a short,
+	// self-expiring managed-cloud validation window. NewService rejects
+	// windows longer than MaximumTestingThresholdWindow.
+	TestingThresholdsUntil time.Time
+	Now                    func() time.Time
 }
 
 type Service struct {
@@ -133,16 +138,43 @@ type Service struct {
 }
 
 func NewService(repository Repository, config Config) *Service {
-	if config.MinimumTenants < MinimumPublicTenants {
-		config.MinimumTenants = MinimumPublicTenants
-	}
-	if config.MinimumRequests < MinimumPublicRequests {
-		config.MinimumRequests = MinimumPublicRequests
-	}
 	if config.Now == nil {
 		config.Now = time.Now
 	}
+	now := config.Now().UTC()
+	testingUntil := config.TestingThresholdsUntil.UTC()
+	if !testingUntil.After(now) ||
+		testingUntil.Sub(now) > MaximumTestingThresholdWindow {
+		config.TestingThresholdsUntil = time.Time{}
+	} else {
+		config.TestingThresholdsUntil = testingUntil
+	}
+	config.MinimumTenants, config.MinimumRequests = effectiveThresholds(config, now)
 	return &Service{repository: repository, config: config}
+}
+
+func effectiveThresholds(config Config, now time.Time) (uint64, uint64) {
+	minimumTenants := config.MinimumTenants
+	if minimumTenants == 0 {
+		minimumTenants = MinimumPublicTenants
+	}
+	minimumRequests := config.MinimumRequests
+	if minimumRequests == 0 {
+		minimumRequests = MinimumPublicRequests
+	}
+
+	testingWindowActive := !config.TestingThresholdsUntil.IsZero() &&
+		now.Before(config.TestingThresholdsUntil)
+	if !testingWindowActive {
+		if minimumTenants < MinimumPublicTenants {
+			minimumTenants = MinimumPublicTenants
+		}
+		if minimumRequests < MinimumPublicRequests {
+			minimumRequests = MinimumPublicRequests
+		}
+	}
+
+	return minimumTenants, minimumRequests
 }
 
 type PublicMetrics struct {
@@ -228,6 +260,7 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	minimumTenants, minimumRequests := effectiveThresholds(s.config, now)
 
 	raw, err := s.repository.LoadReport(ctx, resolved)
 	if err != nil {
@@ -245,8 +278,8 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 		Interval:        resolved.Interval,
 		Points:          make([]Point, 0, len(raw.Buckets)),
 		Coverage: Coverage{
-			MinimumTenants:  s.config.MinimumTenants,
-			MinimumRequests: s.config.MinimumRequests,
+			MinimumTenants:  minimumTenants,
+			MinimumRequests: minimumRequests,
 		},
 	}
 
@@ -259,8 +292,8 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 	var cumulativeSuccesses uint64
 	var cumulativeNonReasoning uint64
 	for _, bucket := range buckets {
-		if bucket.TenantCount < s.config.MinimumTenants ||
-			bucket.Metrics.Requests < s.config.MinimumRequests {
+		if bucket.TenantCount < minimumTenants ||
+			bucket.Metrics.Requests < minimumRequests {
 			result.Coverage.SuppressedBuckets++
 			continue
 		}
