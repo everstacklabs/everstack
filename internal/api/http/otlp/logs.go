@@ -26,13 +26,19 @@ import (
 
 // LogsHandler ingests OTLP/HTTP log exports into ClickHouse.
 type LogsHandler struct {
-	conn clickhouse.Conn
+	conn        clickhouse.Conn
+	recordBytes func(tenantID string, byteCount int)
 }
 
 // NewLogsHandler builds a LogsHandler. The ClickHouse connection must be
 // non-nil; if no ClickHouse is configured the route should not be mounted.
 func NewLogsHandler(conn clickhouse.Conn) *LogsHandler {
 	return &LogsHandler{conn: conn}
+}
+
+// SetByteRecorder wires a per-tenant processed-bytes meter (optional).
+func (h *LogsHandler) SetByteRecorder(fn func(tenantID string, byteCount int)) {
+	h.recordBytes = fn
 }
 
 // ServeHTTP implements http.Handler.
@@ -55,6 +61,9 @@ func (h *LogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if h.recordBytes != nil {
+		h.recordBytes(tenantID, len(body))
 	}
 
 	req := &collogspb.ExportLogsServiceRequest{}

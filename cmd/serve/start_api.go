@@ -131,6 +131,7 @@ import (
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/everstacklabs/everstack/internal/traceviews"
 	"github.com/everstacklabs/everstack/internal/trooper"
+	"github.com/everstacklabs/everstack/internal/usage"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
 
@@ -537,7 +538,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// the Bearer token (see isOTLPIngestPath bypass).
 					otlpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
 
+					{
+						tierDB := initRes.Primary.RW
+						go otlpMeter.Run(ctx)
+						logger.Info("OTLP processed-bytes meter started (1m flush)")
+					}
+
 					otlpHandler := otlphttp.NewTracesHandler(chConn)
+					otlpHandler.SetByteRecorder(otlpMeter.AddIngestBytes)
 					router.Handle(
 						"/api/public/otel/v1/traces",
 						otlphttp.WithTenantAuth(otlpHandler, otlpAuth),
@@ -557,6 +565,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// API-key-authenticated, tenant-isolated endpoint family.
 					// Same tenant-stamping isolation as traces.
 					otlpLogsHandler := otlphttp.NewLogsHandler(chConn)
+					otlpLogsHandler.SetByteRecorder(otlpMeter.AddIngestBytes)
 					router.Handle(
 						"/api/public/otel/v1/logs",
 						otlphttp.WithTenantAuth(otlpLogsHandler, otlpAuth),
@@ -567,6 +576,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					).Methods(http.MethodPost, http.MethodOptions)
 
 					otlpMetricsHandler := otlphttp.NewMetricsHandler(chConn)
+					otlpMetricsHandler.SetByteRecorder(otlpMeter.AddIngestBytes)
 					router.Handle(
 						"/api/public/otel/v1/metrics",
 						otlphttp.WithTenantAuth(otlpMetricsHandler, otlpAuth),
