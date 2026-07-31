@@ -10,7 +10,7 @@ interface AuthGuardProps {
  * AuthGuard wraps protected routes and handles authentication redirects.
  *
  * Flow:
- * 1. If auth service is not available (error/disabled), allow access
+ * 1. Cloud-managed instances fail closed if authentication cannot be verified
  * 2. If loading, show loading state (prevents flash)
  * 3. If authenticated, render children
  * 4. If not authenticated:
@@ -34,20 +34,18 @@ export function AuthGuard({ children }: AuthGuardProps) {
     const publicRoutes = ['/login', '/register', '/invite', '/device']
 
     const unauthed = !!sessionError || !session?.authenticated
+    const cloudManaged = isCloudManaged()
+    const authModeUnknown =
+        !!authModeError || !authMode?.mode || authMode.mode === 'unspecified'
 
-    // For cloud-managed instances, unauthenticated state means "the cloud
-    // session is gone." Local /login on the instance can't re-auth the
-    // user (the instance has no login form of its own); only the cloud
-    // can. Send the user there directly via a full navigation so the
-    // browser carries any remaining cookies and the cloud's session check
-    // runs against the parent-domain cookie that is the source of truth.
+    // A cloud-managed instance must not expose protected content when either
+    // the session or the auth-mode check cannot be verified. Local /login
+    // cannot establish the cloud identity, so redirect to the cloud console.
     useEffect(() => {
         if (isPublicRoute) return
         if (authModeLoading || sessionLoading) return
-        if (authModeError) return
-        if (!authMode?.mode || authMode.mode === 'unspecified') return
-        if (!unauthed) return
-        if (!isCloudManaged()) return
+        if (!cloudManaged) return
+        if (!unauthed && !authModeUnknown) return
         if (typeof window !== 'undefined' && window.location.href !== target) {
             window.location.href = target
         }
@@ -55,18 +53,13 @@ export function AuthGuard({ children }: AuthGuardProps) {
         isPublicRoute,
         authModeLoading,
         sessionLoading,
-        authModeError,
-        authMode?.mode,
+        cloudManaged,
+        authModeUnknown,
         unauthed,
     ])
 
     // If on a public route, don't guard
     if (isPublicRoute) {
-        return <>{children}</>
-    }
-
-    // If auth mode check failed (endpoint doesn't exist = auth disabled), allow access
-    if (authModeError) {
         return <>{children}</>
     }
 
@@ -79,24 +72,22 @@ export function AuthGuard({ children }: AuthGuardProps) {
         )
     }
 
-    // If auth mode is undefined/unspecified, auth is disabled - allow access
-    if (!authMode?.mode || authMode.mode === 'unspecified') {
+    if (cloudManaged && (authModeUnknown || unauthed)) {
+        return (
+            <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
+                <div className="text-zinc-400 light:text-zinc-600">Redirecting to cloud sign-in…</div>
+            </div>
+        )
+    }
+
+    // Self-hosted/local deployments retain the historical behavior when auth
+    // is disabled or the auth endpoint is unavailable.
+    if (authModeUnknown) {
         return <>{children}</>
     }
 
-    // Unauthenticated.
+    // Unauthenticated self-hosted deployment.
     if (unauthed) {
-        // Cloud-managed: the useEffect above kicks off a window.location
-        // navigation to the cloud's /login. Render a brief placeholder
-        // until the browser navigates.
-        if (isCloudManaged()) {
-            return (
-                <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
-                    <div className="text-zinc-400 light:text-zinc-600">Redirecting to cloud sign-in…</div>
-                </div>
-            )
-        }
-        // Self-hosted: route locally (instance /login or /register).
         return (
             <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
                 <div className="text-zinc-400 light:text-zinc-600">Redirecting…</div>

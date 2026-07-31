@@ -1337,6 +1337,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
+		// Wire the central ReBAC enforcement point. No-op (nil) unless
+		// EVS_AUTHZ_ENABLED=true; defaults to shadow mode (log-only) so it can
+		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
+		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
 	}
 	apis.SetRegistry(serviceRegistry)
 

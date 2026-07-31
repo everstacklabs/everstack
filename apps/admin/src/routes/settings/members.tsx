@@ -7,6 +7,7 @@ import {
   getWsRoleName,
   getRoleName,
   useSession,
+  usePermissions,
   type WorkspaceMemberInfo,
 } from '@/hooks/auth'
 import { AddWorkspaceMemberDialog } from '@/components/settings/team/add-workspace-member-dialog'
@@ -53,6 +54,8 @@ function MembersSettingsPage() {
   const { data: members, isLoading: loadingMembers } = useWorkspaceMembers(workspaceId)
   const { data: session } = useSession()
   const removeMutation = useRemoveWorkspaceMember(workspaceId)
+  const { can } = usePermissions()
+  const canManage = can('workspace:manage')
   const [showAddDialog, setShowAddDialog] = useState(false)
 
   const currentUserId = session?.user?.user?.id
@@ -148,6 +151,7 @@ function MembersSettingsPage() {
                   currentUserId={currentUserId}
                   onRemove={handleRemove}
                   removePending={removeMutation.isPending}
+                  canManage={canManage}
                 />
               ))}
             </div>
@@ -160,7 +164,7 @@ function MembersSettingsPage() {
             <h3 className="text-[13px] font-medium text-white/60 light:text-black/60">
               Instance Members ({explicitMembers.length})
             </h3>
-            {workspaceId && (
+            {workspaceId && canManage && (
               <Button
                 variant="outline"
                 size="sm"
@@ -189,6 +193,7 @@ function MembersSettingsPage() {
                   currentUserId={currentUserId}
                   onRemove={handleRemove}
                   removePending={removeMutation.isPending}
+                  canManage={canManage}
                 />
               ))}
             </div>
@@ -212,15 +217,17 @@ function MemberRow({
   currentUserId,
   onRemove,
   removePending,
+  canManage,
 }: {
   member: WorkspaceMemberInfo
   currentUserId: string | undefined
   onRemove: (userId: string) => void
   removePending: boolean
+  canManage: boolean
 }) {
   const isImplicit = member.accessSource === 'implicit'
   const isSelf = member.userId === currentUserId
-  const canRemove = !isImplicit && !isSelf
+  const canRemove = canManage && !isImplicit && !isSelf
   const role = displayRole(member)
 
   return (

@@ -20,6 +20,7 @@ import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
 import { cn } from '@everstack/utils/functions/cn'
 import { useFeatureSet } from '@/hooks/use-features'
 import { FeatureKey } from '@/config/features'
+import { usePermissions } from '@/hooks/auth'
 
 export function TopbarActions() {
   const { pathname } = useLocation()
@@ -31,6 +32,7 @@ export function TopbarActions() {
   const hasCreateTab = isAgentsRoute && typeof search.createTab === 'string'
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
   const featureSet = useFeatureSet()
+  const { can } = usePermissions()
 
   const handleCreateDialogOpenChange = useCallback(
     (open: boolean) => {
@@ -103,6 +105,19 @@ export function TopbarActions() {
     return []
   }, [pathname])
 
+  const visibleGroups: ActionGroup[] = useMemo(
+    () =>
+      currentGroups.map((group) => ({
+        ...group,
+        actions:
+          group.actions?.filter(
+            (action) =>
+              !action.requiredPermission || can(action.requiredPermission),
+          ) ?? group.actions,
+      })),
+    [currentGroups, can],
+  )
+
   // Memoized render function for individual actions
   const renderAction = useCallback(
     (action: TopbarAction) => {
@@ -130,22 +145,22 @@ export function TopbarActions() {
 
   // Memoized render function for action groups
   const renderActionGroups = useMemo(() => {
-    if (currentGroups.length === 0) return null
+    if (visibleGroups.length === 0) return null
 
     return (
       <div className={cn('flex items-center gap-4 pr-2 w-full')}>
         {/* Title and Search/Filters section */}
         <div className="flex items-center justify-between gap-4 flex-1">
           {/* Page title */}
-          {currentGroups[0]?.title && (
+          {visibleGroups[0]?.title && (
             <div className="flex items-center ml-2 pt-0.5 text-lg font-semibold text-white light:text-brand-main-50">
-              {currentGroups[0].title}
+              {visibleGroups[0].title}
             </div>
           )}
 
           {/* Search and Filter actions */}
           <div className="flex items-center gap-3">
-            {currentGroups
+            {visibleGroups
               .flatMap(
                 (group) =>
                   group &&
@@ -161,7 +176,7 @@ export function TopbarActions() {
 
         {/* Button actions */}
         <div className="flex items-center gap-2">
-          {currentGroups
+          {visibleGroups
             .flatMap(
               (group) =>
                 group &&
@@ -175,7 +190,7 @@ export function TopbarActions() {
         </div>
       </div>
     )
-  }, [currentGroups, renderAction])
+  }, [visibleGroups, renderAction])
 
   return (
     <div className={cn('flex items-center justify-end w-full')}>

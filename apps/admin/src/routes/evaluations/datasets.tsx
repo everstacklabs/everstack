@@ -4,6 +4,7 @@ import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useDatasets, useCreateDataset } from '@/hooks/evaluations/use-datasets'
+import { usePermissions } from '@/hooks/auth'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
@@ -79,6 +80,8 @@ function DatasetsPageContent() {
   const navigate = useNavigate()
   const { data: datasets, isLoading } = useDatasets()
   const createMutation = useCreateDataset()
+  const { can } = usePermissions()
+  const canCreate = can('resource:create')
 
   const [dialogOpen, setDialogOpen] = useState(false)
   const [name, setName] = useState('')
@@ -250,10 +253,12 @@ function DatasetsPageContent() {
             Create a dataset to collect evaluation inputs, expected outputs, and
             trace examples.
           </p>
-          <Button variant="default" onClick={() => setDialogOpen(true)}>
-            <FilePlus2 className="h-4 w-4" />
-            Create Dataset
-          </Button>
+          {canCreate && (
+            <Button variant="default" onClick={() => setDialogOpen(true)}>
+              <FilePlus2 className="h-4 w-4" />
+              Create Dataset
+            </Button>
+          )}
         </div>
       ) : (
         <ResponsiveTable
@@ -273,7 +278,7 @@ function DatasetsPageContent() {
         />
       )}
 
-      <Sheet open={dialogOpen} onOpenChange={setDialogOpen}>
+      {canCreate && <Sheet open={dialogOpen} onOpenChange={setDialogOpen}>
         <SheetContent
           side="right"
           className={`${evaluationSheetContentClass} sm:max-w-[480px]`}
@@ -335,7 +340,7 @@ function DatasetsPageContent() {
             </SheetFooter>
           </form>
         </SheetContent>
-      </Sheet>
+      </Sheet>}
     </div>
   )
 }

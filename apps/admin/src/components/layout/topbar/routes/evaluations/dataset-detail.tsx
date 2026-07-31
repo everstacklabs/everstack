@@ -10,6 +10,8 @@ import {
 } from '@/hooks/evaluations/use-datasets'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { usePermissions } from '@/hooks/auth'
+import { usePermissionSet } from '@/hooks/authz/use-permission-set'
 import { Icon } from '@iconify/react'
 import { streamTraces, getTrace, getTraceByID } from '@/server/traces'
 import { create } from '@everstack/client'
@@ -79,12 +81,26 @@ function DatasetBreadcrumb() {
   )
 }
 
+function useCanEditDataset(datasetId: string): boolean {
+  const { can } = usePermissions()
+  const { permissions } = usePermissionSet(
+    datasetId
+      ? [{ permission: 'resource:edit', object: `dataset:${datasetId}` }]
+      : [],
+  )
+  return (
+    can('resource:edit') ||
+    permissions.has('resource:edit', `dataset:${datasetId}`)
+  )
+}
+
 // ─── Add Item Button ────────────────────────────────────────────────
 
 function AddItemButton() {
   const gate = useFeatureGate(FeatureKey.EVALUATIONS)
   const { pathname } = useLocation()
   const datasetId = pathname.split('/').filter(Boolean).pop() ?? ''
+  const canEdit = useCanEditDataset(datasetId)
   const createItemMutation = useCreateDatasetItem()
   const batchMutation = useCreateDatasetItemBatch()
   const [open, setOpen] = useState(false)
@@ -99,7 +115,7 @@ function AddItemButton() {
   const [fileError, setFileError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  if (gate.isBlocked) return null
+  if (gate.isBlocked || !canEdit) return null
 
   const handleSubmitManual = async () => {
     setFileError(null)
@@ -378,6 +394,7 @@ function ImportFromTracesButton() {
   const gate = useFeatureGate(FeatureKey.EVALUATIONS)
   const { pathname } = useLocation()
   const datasetId = pathname.split('/').filter(Boolean).pop() ?? ''
+  const canEdit = useCanEditDataset(datasetId)
   const batchMutation = useCreateDatasetItemBatch()
   const [open, setOpen] = useState(false)
   const [traces, setTraces] = useState<Trace[]>([])
@@ -388,7 +405,7 @@ function ImportFromTracesButton() {
   const [limit, setLimit] = useState('50')
   const [previewTrace, setPreviewTrace] = useState<Trace | null>(null)
 
-  if (gate.isBlocked) return null
+  if (gate.isBlocked || !canEdit) return null
 
   const handleSearch = async () => {
     setLoading(true)

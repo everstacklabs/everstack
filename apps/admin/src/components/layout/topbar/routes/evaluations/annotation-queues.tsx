@@ -27,6 +27,7 @@ export const EvaluationsAnnotationQueuesActions: ActionGroup[] = [
       {
         type: 'custom',
         key: 'new-queue',
+        requiredPermission: 'resource:create',
         label: 'New Queue',
         component: NewQueueButton,
       },

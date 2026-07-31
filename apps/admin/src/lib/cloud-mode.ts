@@ -1,13 +1,19 @@
 /**
  * Detects whether this admin UI is running in cloud-managed mode.
  *
- * Detection methods (any match = cloud-managed):
- * 1. window.__env.CLOUD_URL injected by the Go SPA handler (production)
- * 2. Subdomain structure like {slug}.{org}.{baseDomain} (dev proxy mode)
+ * Resolution order:
+ * 1. Explicit runtime/build deployment mode.
+ * 2. window.__env.CLOUD_URL injected by the Go SPA handler.
+ * 3. A last-resort hostname heuristic for local proxy development.
  */
 export function isCloudManaged(): boolean {
     if (typeof window === 'undefined') return false
     const env = (window as any).__env || {}
+
+    const mode = String(env.DEPLOYMENT_MODE || import.meta.env.VITE_DEPLOYMENT_MODE || '').toLowerCase()
+    if (mode === 'cloud' || mode === 'cloud_managed') return true
+    if (mode === 'self_hosted' || mode === 'selfhosted' || mode === 'standalone') return false
+
     if (env.CLOUD_URL) return true
     // In dev proxy mode, the Go SPA handler doesn't inject __env.
     // Detect by hostname: cloud instances use tenant subdomains like
@@ -15,7 +21,10 @@ export function isCloudManaged(): boolean {
     const host = window.location.hostname
     if (host.includes('sslip.io') || host.includes('nip.io') || host.endsWith('.everstack.ai')) {
         const parts = host.split('.')
-        return parts.length >= 4
+        if (parts.length >= 4) {
+            console.warn('[cloud-mode] inferring cloud-managed mode from hostname; configure DEPLOYMENT_MODE explicitly')
+            return true
+        }
     }
     return false
 }

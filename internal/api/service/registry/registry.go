@@ -31,6 +31,11 @@ type Registry struct {
 	// gateway can be managed without a pre-opened shared pool — see
 	// isManagedGateway in cmd/serve.
 	Managed bool
+
+	// Authz is the central ReBAC enforcement point. It is nil unless authz is
+	// enabled at startup, and runs after authentication has populated the
+	// caller's user and tenant context.
+	Authz connect.Interceptor
 }
 
 func New(policy AuthPolicy) *Registry {
@@ -99,13 +104,17 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 		base = append(base, middleware.M2MAuthInterceptor(m2mMatch))
 	}
 
-	// Placeholder: add JWT/RBAC when available
-	// if r.match(r.jwt, servicePrefix) {
-	// 	jwtMatch := func(proc string) bool { return r.match(r.jwt, proc) }
-	// 	base = append(base, middleware.JWTAuthInterceptor(jwtMatch))
-	// }
+	if r.Authz != nil {
+		base = append(base, r.Authz)
+	}
 
 	return base
+}
+
+// SetAuthzInterceptor wires the central authorization interceptor. Passing nil
+// leaves the existing per-handler authorization behavior unchanged.
+func (r *Registry) SetAuthzInterceptor(i connect.Interceptor) {
+	r.Authz = i
 }
 
 func dbFromConn(conn *database.Conn) *sqlx.DB {
