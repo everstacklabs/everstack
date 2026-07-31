@@ -12,6 +12,7 @@ export {
     type SessionResponse,
 } from './use-auth'
 export { useGlobalLogoutWatcher } from './use-global-logout-watcher'
+export { usePermissions, type OrgPermissions } from './use-permissions'
 export {
     useTeamMembers,
     useInviteTeamMember,

@@ -19,6 +19,7 @@ export const GatewayMcpGatewayActions: ActionGroup[] = [
             {
                 type: 'button',
                 key: 'register-mcp-server',
+                requiredPermission: 'resource:create',
                 label: 'Register Server',
                 variant: 'default',
                 onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),

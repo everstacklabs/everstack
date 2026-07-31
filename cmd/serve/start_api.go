@@ -1351,6 +1351,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
+		// Wire the central ReBAC enforcement point. No-op (nil) unless
+		// EVS_AUTHZ_ENABLED=true; defaults to shadow mode (log-only) so it can
+		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
+		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
 	}
 	apis.SetRegistry(serviceRegistry)
 
@@ -3057,14 +3061,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// those deployments do not have the cross-tenant population required for
 	// privacy-safe public reporting.
 	if publicModelMetricsEnabled(managedGateway) && evalClickHouseConn != nil {
+		publicMetricsConfig := publicModelMetricsConfig(time.Now().UTC())
+		if !publicMetricsConfig.TestingThresholdsUntil.IsZero() {
+			logger.WithFields(
+				"minimum_tenants", publicMetricsConfig.MinimumTenants,
+				"minimum_requests", publicMetricsConfig.MinimumRequests,
+				"testing_until", publicMetricsConfig.TestingThresholdsUntil.Format(time.RFC3339),
+			).Warn("time-bound public model metrics testing thresholds enabled")
+		}
 		publicMetricsService := modelmetrics.NewService(
 			modelmetrics.NewClickHouseRepository(evalClickHouseConn),
-			modelmetrics.Config{
-				MinimumRequests: envUint64AtLeast(
-					"EVS_PUBLIC_MODEL_METRICS_MIN_REQUESTS",
-					modelmetrics.MinimumPublicRequests,
-				),
-			},
+			publicMetricsConfig,
 		)
 		if err := apis.RegisterService(ctx, modelmetricssvc.NewServer(publicMetricsService)); err != nil {
 			return nil, err
@@ -3540,6 +3547,57 @@ func publicModelMetricsEnabled(managedGateway bool) bool {
 	}
 	enabled, configured := envBoolValue("EVS_PUBLIC_MODEL_METRICS_ENABLED")
 	return !configured || enabled
+}
+
+func publicModelMetricsConfig(now time.Time) modelmetrics.Config {
+	testingUntil := publicModelMetricsTestingUntil(now.UTC())
+	thresholdValue := envUint64AtLeast
+	if !testingUntil.IsZero() {
+		thresholdValue = positiveEnvUint64
+	}
+	return modelmetrics.Config{
+		MinimumTenants: thresholdValue(
+			"EVS_PUBLIC_MODEL_METRICS_MIN_TENANTS",
+			modelmetrics.MinimumPublicTenants,
+		),
+		MinimumRequests: thresholdValue(
+			"EVS_PUBLIC_MODEL_METRICS_MIN_REQUESTS",
+			modelmetrics.MinimumPublicRequests,
+		),
+		TestingThresholdsUntil: testingUntil,
+	}
+}
+
+func publicModelMetricsTestingUntil(now time.Time) time.Time {
+	raw := strings.TrimSpace(os.Getenv("EVS_PUBLIC_MODEL_METRICS_TESTING_UNTIL"))
+	if raw == "" {
+		return time.Time{}
+	}
+	testingUntil, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		logger.WithFields(
+			"key", "EVS_PUBLIC_MODEL_METRICS_TESTING_UNTIL",
+			"value", raw,
+		).Warn("invalid RFC3339 model metrics testing expiry; using public privacy floors")
+		return time.Time{}
+	}
+	testingUntil = testingUntil.UTC()
+	if !testingUntil.After(now) {
+		logger.WithFields(
+			"key", "EVS_PUBLIC_MODEL_METRICS_TESTING_UNTIL",
+			"value", raw,
+		).Warn("model metrics testing expiry is not in the future; using public privacy floors")
+		return time.Time{}
+	}
+	if testingUntil.Sub(now) > modelmetrics.MaximumTestingThresholdWindow {
+		logger.WithFields(
+			"key", "EVS_PUBLIC_MODEL_METRICS_TESTING_UNTIL",
+			"value", raw,
+			"maximum_window", modelmetrics.MaximumTestingThresholdWindow.String(),
+		).Warn("model metrics testing window is too long; using public privacy floors")
+		return time.Time{}
+	}
+	return testingUntil
 }
 
 func positiveEnvUint64(key string, fallback uint64) uint64 {

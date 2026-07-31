@@ -14,6 +14,8 @@ import {
   useCreateDatasetItemBatch,
   useDeleteDatasetItem,
 } from '@/hooks/evaluations/use-datasets'
+import { usePermissions } from '@/hooks/auth'
+import { usePermissionSet } from '@/hooks/authz/use-permission-set'
 import { Button, Loader, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
@@ -577,6 +579,13 @@ function DatasetDetailPageContent() {
   const { data: dataset, isLoading: datasetLoading } = useDataset(datasetId)
   const { data: items, isLoading: itemsLoading } = useDatasetItems(datasetId)
   const deleteItemMutation = useDeleteDatasetItem()
+  const { can } = usePermissions()
+  const { permissions } = usePermissionSet([
+    { permission: 'resource:edit', object: `dataset:${datasetId}` },
+  ])
+  const canEdit =
+    can('resource:edit') ||
+    permissions.has('resource:edit', `dataset:${datasetId}`)
   const [addItemOpen, setAddItemOpen] = useState(false)
   const navigate = useNavigate()
   const loadConversation = usePlaygroundStore((s) => s.loadConversation)
@@ -696,12 +705,16 @@ function DatasetDetailPageContent() {
       icon: <Play className="h-4 w-4" />,
       onClick: openInPlayground,
     },
-    {
-      label: 'Delete',
-      icon: <Trash2 className="h-4 w-4" />,
-      variant: 'destructive',
-      onClick: deleteItem,
-    },
+    ...(canEdit
+      ? [
+          {
+            label: 'Delete',
+            icon: <Trash2 className="h-4 w-4" />,
+            variant: 'destructive' as const,
+            onClick: deleteItem,
+          },
+        ]
+      : []),
   ]
 
   if (datasetLoading) {
@@ -721,11 +734,15 @@ function DatasetDetailPageContent() {
         <div className="flex flex-1 items-center justify-center">
           <Loader loaderText="Loading items..." />
         </div>
-      ) : itemList.length === 0 ? (
+      ) : itemList.length === 0 && canEdit ? (
         <EmptyDatasetDropzone
           datasetId={datasetId}
           onAddItem={() => setAddItemOpen(true)}
         />
+      ) : itemList.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center text-sm text-white/45 light:text-black/45">
+          No items yet.
+        </div>
       ) : (
         <ResponsiveTable
           tableId="evaluations-dataset-items"
@@ -752,11 +769,13 @@ function DatasetDetailPageContent() {
         />
       )}
 
-      <AddItemSheet
-        datasetId={datasetId}
-        open={addItemOpen}
-        onOpenChange={setAddItemOpen}
-      />
+      {canEdit && (
+        <AddItemSheet
+          datasetId={datasetId}
+          open={addItemOpen}
+          onOpenChange={setAddItemOpen}
+        />
+      )}
     </div>
   )
 }

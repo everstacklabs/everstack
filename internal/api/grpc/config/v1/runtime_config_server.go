@@ -99,12 +99,28 @@ func (s *RuntimeConfigServer) publishConfigReset(ctx context.Context, tenantID, 
 	}
 }
 
+// requireTenant returns the verified tenant id from context, failing closed with
+// Unauthenticated when none is present. Per audit finding H6 the tenant boundary
+// is never derived from a client header, so a missing tenant here means the
+// request was not tenant-authenticated and must be rejected rather than silently
+// reading or writing the empty-tenant ("") runtime-config row.
+func requireTenant(ctx context.Context) (string, error) {
+	tenantID := contextkeys.ExtractTenantID(ctx)
+	if tenantID == "" {
+		return "", connect.NewError(connect.CodeUnauthenticated, errors.New("no tenant in context"))
+	}
+	return tenantID, nil
+}
+
 // GetRuntimeConfig returns the full runtime configuration
 func (s *RuntimeConfigServer) GetRuntimeConfig(
 	ctx context.Context,
 	req *connect.Request[configpb.GetRuntimeConfigRequest],
 ) (*connect.Response[configpb.RuntimeConfig], error) {
-	tenantID := contextkeys.ExtractTenantID(ctx)
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
 	fullConfig, err := s.repo.GetFullConfig(ctx, tenantID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -177,7 +193,10 @@ func (s *RuntimeConfigServer) UpdateRuntimeConfig(
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("config is required"))
 	}
 
-	tenantID := contextkeys.ExtractTenantID(ctx)
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
 	readonly := readonlySections()
 
 	// Update each section. Sections in `readonly` are silently skipped
@@ -257,7 +276,10 @@ func (s *RuntimeConfigServer) GetRuntimeConfigSection(
 		return nil, connect.NewError(connect.CodeInvalidArgument, rtconfig.ErrInvalidSection)
 	}
 
-	tenantID := contextkeys.ExtractTenantID(ctx)
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
 	configSection, err := s.repo.Get(ctx, tenantID, section)
 	if err != nil {
 		if errors.Is(err, rtconfig.ErrSectionNotFound) {
@@ -343,7 +365,10 @@ func (s *RuntimeConfigServer) UpdateRuntimeConfigSection(
 	}
 
 	// Update the config
-	tenantID := contextkeys.ExtractTenantID(ctx)
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
 	updatedSection, err := s.repo.Update(ctx, tenantID, section, configData, nil)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -387,7 +412,10 @@ func (s *RuntimeConfigServer) ResetRuntimeConfigSection(
 	}
 
 	// Reset to defaults
-	tenantID := contextkeys.ExtractTenantID(ctx)
+	tenantID, err := requireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
 	updatedSection, err := s.repo.Reset(ctx, tenantID, section, nil)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)

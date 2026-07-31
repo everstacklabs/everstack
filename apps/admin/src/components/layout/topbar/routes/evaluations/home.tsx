@@ -29,6 +29,7 @@ export const EvaluationsHomeActions: ActionGroup[] = [
       {
         type: 'custom',
         key: 'new-eval-run',
+        requiredPermission: 'resource:create',
         label: 'New Eval Run',
         component: NewEvalRunButton,
       },

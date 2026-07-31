@@ -98,6 +98,7 @@ export const DeploymentsAgentsActions: ActionGroup[] = [
       {
         type: 'button',
         key: 'create-agent',
+        requiredPermission: 'resource:create',
         label: 'Create Agent',
         variant: 'default',
         onClick: (setDialogOpen: (open: boolean) => void) => () =>

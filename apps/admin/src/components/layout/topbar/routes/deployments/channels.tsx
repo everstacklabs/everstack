@@ -21,6 +21,7 @@ export const DeploymentsChannelsActions: ActionGroup[] = [
             {
                 type: 'custom',
                 key: 'create-channel',
+                requiredPermission: 'resource:create',
                 label: 'Add Channel',
                 component: CreateChannelButton,
             },

@@ -16,10 +16,13 @@ import (
 )
 
 const (
-	SchemaVersion         = "1.0"
-	SemanticVersion       = "2026-07-28"
-	MinimumPublicTenants  = uint64(5)
-	MinimumPublicRequests = uint64(100)
+	SchemaVersion                 = "1.0"
+	SemanticVersion               = "2026-07-30"
+	MinimumPublicTenants          = uint64(5)
+	MinimumPublicRequests         = uint64(100)
+	MaximumTestingThresholdWindow = 48 * time.Hour
+	DefaultBreakdownSeriesLimit   = uint32(10)
+	MaximumBreakdownSeriesLimit   = uint32(12)
 )
 
 type Kind string
@@ -87,6 +90,18 @@ type CompareQuery struct {
 	Interval Interval
 }
 
+type BreakdownQuery struct {
+	Provider string
+	Metric   Metric
+	Window   Window
+	Interval Interval
+	Limit    uint32
+
+	// StartTime and EndTime are resolved by Service after validation.
+	StartTime time.Time
+	EndTime   time.Time
+}
+
 // Metrics is the additive representation stored in the internal hourly fact
 // table. Ratios and averages are derived only after aggregation.
 type Metrics struct {
@@ -117,14 +132,31 @@ type RawReport struct {
 	Buckets   []Bucket
 }
 
+type BreakdownBucket struct {
+	Period      time.Time
+	Key         string
+	TenantCount uint64
+	Metrics     Metrics
+}
+
+type RawBreakdown struct {
+	DataSince time.Time
+	Buckets   []BreakdownBucket
+}
+
 type Repository interface {
 	LoadReport(ctx context.Context, query Query) (RawReport, error)
+	LoadBreakdown(ctx context.Context, query BreakdownQuery) (RawBreakdown, error)
 }
 
 type Config struct {
 	MinimumTenants  uint64
 	MinimumRequests uint64
-	Now             func() time.Time
+	// TestingThresholdsUntil permits lower thresholds only for a short,
+	// self-expiring managed-cloud validation window. NewService rejects
+	// windows longer than MaximumTestingThresholdWindow.
+	TestingThresholdsUntil time.Time
+	Now                    func() time.Time
 }
 
 type Service struct {
@@ -133,16 +165,43 @@ type Service struct {
 }
 
 func NewService(repository Repository, config Config) *Service {
-	if config.MinimumTenants < MinimumPublicTenants {
-		config.MinimumTenants = MinimumPublicTenants
-	}
-	if config.MinimumRequests < MinimumPublicRequests {
-		config.MinimumRequests = MinimumPublicRequests
-	}
 	if config.Now == nil {
 		config.Now = time.Now
 	}
+	now := config.Now().UTC()
+	testingUntil := config.TestingThresholdsUntil.UTC()
+	if !testingUntil.After(now) ||
+		testingUntil.Sub(now) > MaximumTestingThresholdWindow {
+		config.TestingThresholdsUntil = time.Time{}
+	} else {
+		config.TestingThresholdsUntil = testingUntil
+	}
+	config.MinimumTenants, config.MinimumRequests = effectiveThresholds(config, now)
 	return &Service{repository: repository, config: config}
+}
+
+func effectiveThresholds(config Config, now time.Time) (uint64, uint64) {
+	minimumTenants := config.MinimumTenants
+	if minimumTenants == 0 {
+		minimumTenants = MinimumPublicTenants
+	}
+	minimumRequests := config.MinimumRequests
+	if minimumRequests == 0 {
+		minimumRequests = MinimumPublicRequests
+	}
+
+	testingWindowActive := !config.TestingThresholdsUntil.IsZero() &&
+		now.Before(config.TestingThresholdsUntil)
+	if !testingWindowActive {
+		if minimumTenants < MinimumPublicTenants {
+			minimumTenants = MinimumPublicTenants
+		}
+		if minimumRequests < MinimumPublicRequests {
+			minimumRequests = MinimumPublicRequests
+		}
+	}
+
+	return minimumTenants, minimumRequests
 }
 
 type PublicMetrics struct {
@@ -219,6 +278,21 @@ type Comparison struct {
 	Series          []ComparisonSeries `json:"series"`
 }
 
+type Breakdown struct {
+	SchemaVersion   string             `json:"schema_version"`
+	SemanticVersion string             `json:"semantic_version"`
+	GeneratedAt     time.Time          `json:"generated_at"`
+	DataSince       time.Time          `json:"data_since,omitempty"`
+	DataThrough     time.Time          `json:"data_through,omitempty"`
+	Status          Status             `json:"status"`
+	Provider        string             `json:"provider"`
+	Metric          Metric             `json:"metric"`
+	Window          Window             `json:"window"`
+	Interval        Interval           `json:"interval"`
+	Series          []ComparisonSeries `json:"series"`
+	Coverage        Coverage           `json:"coverage"`
+}
+
 func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 	if s == nil || s.repository == nil {
 		return Report{}, errors.New("model metrics repository is required")
@@ -228,6 +302,7 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	minimumTenants, minimumRequests := effectiveThresholds(s.config, now)
 
 	raw, err := s.repository.LoadReport(ctx, resolved)
 	if err != nil {
@@ -245,8 +320,8 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 		Interval:        resolved.Interval,
 		Points:          make([]Point, 0, len(raw.Buckets)),
 		Coverage: Coverage{
-			MinimumTenants:  s.config.MinimumTenants,
-			MinimumRequests: s.config.MinimumRequests,
+			MinimumTenants:  minimumTenants,
+			MinimumRequests: minimumRequests,
 		},
 	}
 
@@ -259,8 +334,8 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 	var cumulativeSuccesses uint64
 	var cumulativeNonReasoning uint64
 	for _, bucket := range buckets {
-		if bucket.TenantCount < s.config.MinimumTenants ||
-			bucket.Metrics.Requests < s.config.MinimumRequests {
+		if bucket.TenantCount < minimumTenants ||
+			bucket.Metrics.Requests < minimumRequests {
 			result.Coverage.SuppressedBuckets++
 			continue
 		}
@@ -354,6 +429,225 @@ func (s *Service) Compare(ctx context.Context, query CompareQuery) (Comparison, 
 	return result, nil
 }
 
+func (s *Service) ProviderModelBreakdown(
+	ctx context.Context,
+	query BreakdownQuery,
+) (Breakdown, error) {
+	if s == nil || s.repository == nil {
+		return Breakdown{}, errors.New("model metrics repository is required")
+	}
+	resolved, err := resolveBreakdownQuery(query, s.config.Now().UTC())
+	if err != nil {
+		return Breakdown{}, err
+	}
+
+	now := s.config.Now().UTC()
+	minimumTenants, minimumRequests := effectiveThresholds(s.config, now)
+	raw, err := s.repository.LoadBreakdown(ctx, resolved)
+	if err != nil {
+		return Breakdown{}, fmt.Errorf("load provider model breakdown: %w", err)
+	}
+
+	result := Breakdown{
+		SchemaVersion:   SchemaVersion,
+		SemanticVersion: SemanticVersion,
+		GeneratedAt:     now,
+		Status:          StatusInsufficientData,
+		Provider:        resolved.Provider,
+		Metric:          resolved.Metric,
+		Window:          resolved.Window,
+		Interval:        resolved.Interval,
+		Series:          []ComparisonSeries{},
+		Coverage: Coverage{
+			MinimumTenants:  minimumTenants,
+			MinimumRequests: minimumRequests,
+		},
+	}
+
+	buckets := append([]BreakdownBucket(nil), raw.Buckets...)
+	sort.SliceStable(buckets, func(i, j int) bool {
+		if buckets[i].Period.Equal(buckets[j].Period) {
+			return buckets[i].Key < buckets[j].Key
+		}
+		return buckets[i].Period.Before(buckets[j].Period)
+	})
+
+	valuesByKey := make(map[string]map[time.Time]float64)
+	totalsByKey := make(map[string]float64)
+	dataThroughByKey := make(map[string]time.Time)
+	for _, bucket := range buckets {
+		if bucket.TenantCount < minimumTenants ||
+			bucket.Metrics.Requests < minimumRequests {
+			result.Coverage.SuppressedBuckets++
+			continue
+		}
+
+		period := bucket.Period.UTC()
+		if result.DataSince.IsZero() || period.Before(result.DataSince) {
+			result.DataSince = period
+		}
+		through := bucketEnd(period, resolved.Interval)
+		if through.After(result.DataThrough) {
+			result.DataThrough = through
+		}
+		if through.After(dataThroughByKey[bucket.Key]) {
+			dataThroughByKey[bucket.Key] = through
+		}
+		result.Coverage.EligibleBuckets++
+		result.Coverage.SampleRequests += bucket.Metrics.Requests
+		if bucket.TenantCount > result.Coverage.ContributingTenants {
+			result.Coverage.ContributingTenants = bucket.TenantCount
+		}
+
+		value := metricValue(derivePublicMetrics(bucket.Metrics), resolved.Metric)
+		if valuesByKey[bucket.Key] == nil {
+			valuesByKey[bucket.Key] = make(map[time.Time]float64)
+		}
+		valuesByKey[bucket.Key][period] += value
+		totalsByKey[bucket.Key] += value
+	}
+
+	if len(valuesByKey) == 0 {
+		return result, nil
+	}
+
+	keys := make([]string, 0, len(valuesByKey))
+	for key := range valuesByKey {
+		keys = append(keys, key)
+	}
+	sort.SliceStable(keys, func(i, j int) bool {
+		if totalsByKey[keys[i]] == totalsByKey[keys[j]] {
+			return keys[i] < keys[j]
+		}
+		return totalsByKey[keys[i]] > totalsByKey[keys[j]]
+	})
+
+	visibleKeys := keys
+	hiddenKeys := []string{}
+	if len(keys) > int(resolved.Limit) {
+		visibleCount := int(resolved.Limit) - 1
+		visibleKeys = keys[:visibleCount]
+		hiddenKeys = keys[visibleCount:]
+	}
+
+	for _, key := range visibleKeys {
+		result.Series = append(
+			result.Series,
+			comparisonSeriesFromValues(
+				key,
+				valuesByKey[key],
+				dataThroughByKey[key],
+				resolved.Interval,
+				now,
+			),
+		)
+	}
+	if len(hiddenKeys) > 0 {
+		others := make(map[time.Time]float64)
+		var othersThrough time.Time
+		for _, key := range hiddenKeys {
+			for period, value := range valuesByKey[key] {
+				others[period] += value
+			}
+			if dataThroughByKey[key].After(othersThrough) {
+				othersThrough = dataThroughByKey[key]
+			}
+		}
+		result.Series = append(
+			result.Series,
+			comparisonSeriesFromValues(
+				"others",
+				others,
+				othersThrough,
+				resolved.Interval,
+				now,
+			),
+		)
+	}
+	sort.SliceStable(result.Series, func(i, j int) bool {
+		if result.Series[i].Total == result.Series[j].Total {
+			return result.Series[i].Key < result.Series[j].Key
+		}
+		return result.Series[i].Total > result.Series[j].Total
+	})
+
+	result.Status = StatusAvailable
+	if now.Sub(result.DataThrough) > staleAfter(resolved.Interval) {
+		result.Status = StatusStale
+	}
+	return result, nil
+}
+
+func comparisonSeriesFromValues(
+	key string,
+	values map[time.Time]float64,
+	dataThrough time.Time,
+	interval Interval,
+	now time.Time,
+) ComparisonSeries {
+	periods := make([]time.Time, 0, len(values))
+	for period := range values {
+		periods = append(periods, period)
+	}
+	sort.Slice(periods, func(i, j int) bool {
+		return periods[i].Before(periods[j])
+	})
+
+	status := StatusAvailable
+	if now.Sub(dataThrough) > staleAfter(interval) {
+		status = StatusStale
+	}
+	series := ComparisonSeries{
+		Key:         key,
+		Status:      status,
+		Points:      make([]ComparisonPoint, 0, len(periods)),
+		DataThrough: dataThrough,
+	}
+	var cumulative float64
+	for _, period := range periods {
+		increment := finite(values[period])
+		cumulative += increment
+		series.Points = append(series.Points, ComparisonPoint{
+			Timestamp:  period,
+			Increment:  increment,
+			Cumulative: finite(cumulative),
+		})
+	}
+	series.Total = finite(cumulative)
+	return series
+}
+
+func resolveBreakdownQuery(query BreakdownQuery, now time.Time) (BreakdownQuery, error) {
+	query.Provider = strings.TrimSpace(query.Provider)
+	if err := validatePublicKey(query.Provider); err != nil {
+		return BreakdownQuery{}, fmt.Errorf("invalid provider: %w", err)
+	}
+	if query.Metric != MetricTokens && query.Metric != MetricRequests {
+		return BreakdownQuery{}, errors.New("provider model breakdown metric must be tokens or requests")
+	}
+	if query.Limit == 0 {
+		query.Limit = DefaultBreakdownSeriesLimit
+	}
+	if query.Limit < 2 || query.Limit > MaximumBreakdownSeriesLimit {
+		return BreakdownQuery{}, fmt.Errorf(
+			"provider model breakdown limit must be between 2 and %d",
+			MaximumBreakdownSeriesLimit,
+		)
+	}
+	resolved, err := resolveQuery(Query{
+		Kind:     KindProvider,
+		Key:      query.Provider,
+		Window:   query.Window,
+		Interval: query.Interval,
+	}, now)
+	if err != nil {
+		return BreakdownQuery{}, err
+	}
+	query.StartTime = resolved.StartTime
+	query.EndTime = resolved.EndTime
+	return query, nil
+}
+
 func ValidateCompareQuery(query CompareQuery) error {
 	if query.Kind != KindModel && query.Kind != KindProvider {
 		return fmt.Errorf("kind must be %q or %q", KindModel, KindProvider)
@@ -383,6 +677,11 @@ func ValidateCompareQuery(query CompareQuery) error {
 		Window:   query.Window,
 		Interval: query.Interval,
 	}, time.Now().UTC())
+	return err
+}
+
+func ValidateBreakdownQuery(query BreakdownQuery) error {
+	_, err := resolveBreakdownQuery(query, time.Now().UTC())
 	return err
 }
 

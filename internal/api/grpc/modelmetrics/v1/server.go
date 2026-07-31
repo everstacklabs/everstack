@@ -92,6 +92,27 @@ func (s *Server) Compare(
 	return connect.NewResponse(comparisonProto(comparison)), nil
 }
 
+func (s *Server) GetProviderModelBreakdown(
+	ctx context.Context,
+	req *connect.Request[modelmetricspb.GetPublicProviderModelBreakdownRequest],
+) (*connect.Response[modelmetricspb.GetPublicProviderModelBreakdownResponse], error) {
+	query := modelmetrics.BreakdownQuery{
+		Provider: req.Msg.GetProvider(),
+		Metric:   modelmetrics.Metric(req.Msg.GetMetric()),
+		Window:   modelmetrics.Window(req.Msg.GetWindow()),
+		Interval: modelmetrics.Interval(req.Msg.GetInterval()),
+		Limit:    req.Msg.GetLimit(),
+	}
+	if err := modelmetrics.ValidateBreakdownQuery(query); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	breakdown, err := s.service.ProviderModelBreakdown(ctx, query)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(breakdownProto(breakdown)), nil
+}
+
 func normalizeKeys(values []string) []string {
 	keys := make([]string, 0, len(values))
 	for _, value := range values {
@@ -165,6 +186,58 @@ func comparisonProto(comparison modelmetrics.Comparison) *modelmetricspb.Compare
 		Window:          string(comparison.Window),
 		Interval:        string(comparison.Interval),
 		Series:          series,
+	}
+}
+
+func breakdownProto(
+	breakdown modelmetrics.Breakdown,
+) *modelmetricspb.GetPublicProviderModelBreakdownResponse {
+	series := make(
+		[]*modelmetricspb.PublicMetricComparisonSeries,
+		0,
+		len(breakdown.Series),
+	)
+	for _, item := range breakdown.Series {
+		points := make(
+			[]*modelmetricspb.PublicMetricComparisonPoint,
+			0,
+			len(item.Points),
+		)
+		for _, point := range item.Points {
+			points = append(points, &modelmetricspb.PublicMetricComparisonPoint{
+				Timestamp:  timestamp(point.Timestamp),
+				Increment:  point.Increment,
+				Cumulative: point.Cumulative,
+			})
+		}
+		series = append(series, &modelmetricspb.PublicMetricComparisonSeries{
+			Key:         item.Key,
+			Status:      string(item.Status),
+			Total:       item.Total,
+			Points:      points,
+			DataThrough: timestamp(item.DataThrough),
+		})
+	}
+	return &modelmetricspb.GetPublicProviderModelBreakdownResponse{
+		SchemaVersion:   breakdown.SchemaVersion,
+		SemanticVersion: breakdown.SemanticVersion,
+		GeneratedAt:     timestamp(breakdown.GeneratedAt),
+		DataSince:       timestamp(breakdown.DataSince),
+		DataThrough:     timestamp(breakdown.DataThrough),
+		Status:          string(breakdown.Status),
+		Provider:        breakdown.Provider,
+		Metric:          string(breakdown.Metric),
+		Window:          string(breakdown.Window),
+		Interval:        string(breakdown.Interval),
+		Series:          series,
+		Coverage: &modelmetricspb.PublicMetricsCoverage{
+			EligibleBuckets:     breakdown.Coverage.EligibleBuckets,
+			SuppressedBuckets:   breakdown.Coverage.SuppressedBuckets,
+			ContributingTenants: breakdown.Coverage.ContributingTenants,
+			SampleRequests:      breakdown.Coverage.SampleRequests,
+			MinimumTenants:      breakdown.Coverage.MinimumTenants,
+			MinimumRequests:     breakdown.Coverage.MinimumRequests,
+		},
 	}
 }
 
