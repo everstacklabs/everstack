@@ -31,6 +31,23 @@ type PlansConfig struct {
 	SiteDeliveryPricing   *SiteDeliveryPricing   `json:"site_delivery_pricing,omitempty"`
 	BrowserRuntimePricing *BrowserRuntimePricing `json:"browser_runtime_pricing,omitempty"`
 	SandboxComputePricing *SandboxComputePricing `json:"sandbox_compute_pricing,omitempty"`
+	CreditPricing         *CreditPricing         `json:"credit_pricing,omitempty"`
+}
+
+// CreditPricing is the machine-readable rate card for the usage-credit wallet.
+// Every metered resource debits fungible credit at these rates. Rates that
+// differ on Free carry a *Free variant. Retention is billed only for bytes held
+// beyond the plan's retention window (its SESSION_RETENTION_DAYS usage limit).
+// These values are the source of truth for the plan card's display strings,
+// which used to be maintained by hand and drifted.
+type CreditPricing struct {
+	Currency                string  `json:"currency"`
+	InferenceMarkup         float64 `json:"inference_markup"`
+	ProcessedDataPerGiB     float64 `json:"processed_data_per_gib"`
+	ProcessedDataPerGiBFree float64 `json:"processed_data_per_gib_free"`
+	RetentionPerGiBMonth    float64 `json:"retention_per_gib_month"`
+	ScoresPer1k             float64 `json:"scores_per_1k"`
+	ScoresPer1kFree         float64 `json:"scores_per_1k_free"`
 }
 
 // Plan defines a license and billing tier.
@@ -45,6 +62,10 @@ type Plan struct {
 	InstanceLimit     int          `json:"instance_limit"`
 	Features          []Feature    `json:"features"`
 	UsageLimits       []UsageLimit `json:"usage_limits"`
+
+	CreditGrantUSD  float64 `json:"credit_grant_usd,omitempty"`
+	InferenceCapUSD float64 `json:"inference_cap_usd,omitempty"`
+	CreditRollover  bool    `json:"credit_rollover,omitempty"`
 }
 
 // Feature represents a feature flag for a plan.
@@ -225,6 +246,14 @@ func (pc *PlansConfig) GetPlanLimits(tier string) *PlanLimits {
 		limits.UsageLimits[limit.Type] = limit.Value
 	}
 	return limits
+}
+
+// GetCreditPricing returns the usage-credit rate card, or nil when unset.
+func (pc *PlansConfig) GetCreditPricing() *CreditPricing {
+	if pc == nil {
+		return nil
+	}
+	return pc.CreditPricing
 }
 
 // GetUsageLimit returns a named usage limit and whether the plan defined it.

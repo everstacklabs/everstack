@@ -43,7 +43,8 @@ const (
 
 // TracesHandler ingests OTLP/HTTP trace exports into ClickHouse.
 type TracesHandler struct {
-	conn clickhouse.Conn
+	conn        clickhouse.Conn
+	recordBytes func(tenantID string, byteCount int)
 }
 
 // NewTracesHandler builds a TracesHandler. The ClickHouse connection must be
@@ -51,6 +52,10 @@ type TracesHandler struct {
 // all (see start_api.go).
 func NewTracesHandler(conn clickhouse.Conn) *TracesHandler {
 	return &TracesHandler{conn: conn}
+}
+
+func (h *TracesHandler) SetByteRecorder(fn func(tenantID string, byteCount int)) {
+	h.recordBytes = fn
 }
 
 // ServeHTTP implements http.Handler.
@@ -77,6 +82,9 @@ func (h *TracesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if h.recordBytes != nil {
+		h.recordBytes(tenantID, len(body))
 	}
 
 	req := &coltracepb.ExportTraceServiceRequest{}
@@ -367,4 +375,3 @@ func statusCodeString(c tracepb.Status_StatusCode) string {
 	}
 	return "STATUS_CODE_UNSET"
 }
-
