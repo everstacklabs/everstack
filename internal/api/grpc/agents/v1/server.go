@@ -69,7 +69,6 @@ type Server struct {
 	engine                   *agentrt.Engine          // Agent runtime engine
 	sessionMgr               *agentrt.SessionManager  // Process-level session registry
 	db                       *sqlx.DB                 // Database for direct queries (approvals, etc.)
-	providerRefresher        tenantProviderRefresher  // Shared gateway provider refresher (optional)
 	sandboxMgr               *sandbox.SandboxManager  // Sandbox environment manager (may be nil)
 	browserPool              *browserpool.Pool        // Standalone browser pool (may be nil)
 	sandboxOwnershipEnforce  bool                     // When true, the sandbox-ownership interceptor rejects cross-tenant access; when false it audit-logs only.
@@ -191,10 +190,12 @@ type GrpcServer struct {
 	base *Server
 }
 
-// tenantProviderRefresher keeps provider registry/router in sync for the
-// active tenant schema in shared gateway mode.
-type tenantProviderRefresher interface {
-	EnsureProvidersForRequest(ctx context.Context) error
+// tenantProviderSource exposes the gateway's request-scoped provider
+// bundle. Refreshing alone is insufficient: the gateway replaces bundles on
+// configuration changes, so agents must resolve the refreshed pointers for
+// each tenant request instead of retaining the startup router.
+type tenantProviderSource interface {
+	agentrt.ProviderSource
 }
 
 func CreateServer() *Server {
@@ -251,10 +252,13 @@ func (s *Server) publishLifecycle(evt agentrt.LifecycleEvent) {
 	}
 }
 
-// SetProviderRefresher wires the shared gateway provider refresher so agent
-// turns run with tenant-scoped provider credentials in shared mode.
-func (s *Server) SetProviderRefresher(refresher tenantProviderRefresher) {
-	s.providerRefresher = refresher
+// SetProviderRefresher wires the gateway's request-scoped provider source so
+// agent turns see runtime configuration changes without sharing credentials
+// across tenants. The method name is retained for startup-call compatibility.
+func (s *Server) SetProviderRefresher(source tenantProviderSource) {
+	if s.engine != nil {
+		s.engine.SetProviderSource(source)
+	}
 }
 
 // SetSandboxManager sets the sandbox manager on the server.
@@ -1009,17 +1013,18 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 	return nil
 }
 
-// getProviderForModel returns the provider name for a given model using the router's mapping.
-func (s *Server) getProviderForModel(model string) string {
+// getProviderForModel returns the provider name for a given model using the
+// request's tenant-scoped router.
+func (s *Server) getProviderForModel(ctx context.Context, model string) string {
 	if s.engine == nil {
 		return "unknown"
 	}
-	router := s.engine.GetRouter()
-	if router == nil {
+	_, router, err := s.engine.ProvidersForContext(ctx)
+	if err != nil {
 		return "unknown"
 	}
 
-	_, route, err := router.Resolve(model)
+	_, route, err := router.ResolveWithContext(ctx, model)
 	if err != nil {
 		return "unknown"
 	}

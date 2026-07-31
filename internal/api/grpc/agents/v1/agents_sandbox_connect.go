@@ -714,7 +714,12 @@ func (s *Server) SetupMemory(ctx context.Context, _ *connect.Request[agentspb.Se
 		memStore := memory.NewTracedVectorStore(pgStore)
 
 		if s.engine != nil {
-			memEmbedder := memory.NewTracedEmbedder(memory.NewEmbedder(s.engine.GetRegistry(), s.engine.GetRouter()))
+			registry, router, providerErr := s.engine.ProvidersForContext(ctx)
+			if providerErr != nil {
+				telemetry.RecordError(span, providerErr)
+				return nil, connect.NewError(connect.CodeInternal, providerErr)
+			}
+			memEmbedder := memory.NewTracedEmbedder(memory.NewEmbedder(registry, router))
 			s.SetMemoryBackend(memStore, memEmbedder)
 		} else {
 			s.memoryStore = memStore

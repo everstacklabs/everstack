@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -112,6 +113,25 @@ func (s *Server) providersFor(ctx context.Context) *tenantBundle {
 		return nil
 	}
 	return s.tenantBundles.get(key, providerRefreshStaleness)
+}
+
+// ProviderBundleForRequest atomically returns the registry and router for one
+// request. Consumers outside the gateway (notably the agent runtime) must use
+// this instead of calling GetRegistry and GetRouter separately: a provider
+// refresh can replace the tenant bundle between two independent calls.
+func (s *Server) ProviderBundleForRequest(ctx context.Context) (*gw.Registry, *gw.Router, error) {
+	// Retry once for the narrow TTL-boundary race where Ensure observes a
+	// still-fresh bundle and providersFor observes it just after expiry.
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := s.EnsureProvidersForRequest(ctx); err != nil {
+			return nil, nil, err
+		}
+		bundle := s.providersFor(ctx)
+		if bundle != nil && bundle.reg != nil && bundle.router != nil {
+			return bundle.reg, bundle.router, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("provider bundle unavailable for request")
 }
 
 // isSharedMode reports whether the gateway is serving multiple tenants out

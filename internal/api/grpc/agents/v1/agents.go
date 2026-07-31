@@ -1644,15 +1644,13 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
+	ctx = contextkeys.WithTenantID(ctx, tenantID)
 	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 
-	// Refresh provider registry for the current tenant schema in shared mode.
-	if s.providerRefresher != nil {
-		if err := s.providerRefresher.EnsureProvidersForRequest(ctx); err != nil {
-			logger.WithFields("error", err.Error()).Error("agents: failed to refresh providers for tenant")
-			telemetry.RecordError(span, err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("provider refresh failed: %w", err))
-		}
+	if _, _, err := s.engine.ProvidersForContext(ctx); err != nil {
+		logger.WithFields("error", err.Error()).Error("agents: failed to resolve providers for tenant")
+		telemetry.RecordError(span, err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("provider resolution failed: %w", err))
 	}
 
 	// Look up session (retry briefly for CQRS eventual consistency)
@@ -1877,7 +1875,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	}
 
 	if result.TotalTokens > 0 {
-		provider := s.getProviderForModel(agent.Model)
+		provider := s.getProviderForModel(ctx, agent.Model)
 		costDetails := metrics.CalculateCost(provider, agent.Model, int(result.PromptTokens), int(result.CompletionTokens), 0)
 		if err := s.recordUsageMetrics(int64(result.PromptTokens), int64(result.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
 		}
@@ -2076,20 +2074,21 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		telemetry.RecordError(span, err)
 		return err
 	}
+	ctx = contextkeys.WithTenantID(ctx, tenantID)
 	span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 	logger.WithFields("session_id", req.Msg.GetSessionId(), "tenant_id", tenantID).
 		Info("agents: tenant resolved, refreshing providers")
 
-	// Refresh provider registry for the current tenant schema in shared mode.
-	// Without this, agent sessions use whatever providers were loaded at startup
-	// instead of the tenant's DB-configured providers.
-	if s.providerRefresher != nil {
-		if err := s.providerRefresher.EnsureProvidersForRequest(ctx); err != nil {
-			logger.WithFields("session_id", req.Msg.GetSessionId(), "error", err.Error()).
-				Error("agents: failed to refresh providers for tenant")
-			telemetry.RecordError(span, err)
-			return connect.NewError(connect.CodeInternal, fmt.Errorf("provider refresh failed: %w", err))
-		}
+	// Resolve the provider bundle for this request. The gateway replaces
+	// tenant bundles when provider configuration changes, so retaining the
+	// startup registry/router would make newly configured models invisible to
+	// agents (and could select the wrong tenant in shared mode).
+	requestProviderRegistry, requestProviderRouter, err := s.engine.ProvidersForContext(ctx)
+	if err != nil {
+		logger.WithFields("session_id", req.Msg.GetSessionId(), "error", err.Error()).
+			Error("agents: failed to resolve providers for tenant")
+		telemetry.RecordError(span, err)
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("provider resolution failed: %w", err))
 	}
 	logger.WithFields("session_id", req.Msg.GetSessionId()).Info("agents: providers refreshed, loading session")
 
@@ -2537,8 +2536,8 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			spawnTracker := agenttools.NewSpawnTracker(swt.Session.ID, spawnConfig)
 			spawnHandler := &agenttools.SpawnAgentHandler{
 				ServerCtx:          s.ctx,
-				Registry:           s.engine.GetRegistry(),
-				Router:             s.engine.GetRouter(),
+				Registry:           requestProviderRegistry,
+				Router:             requestProviderRouter,
 				ToolLoop:           s.sessionMgr.GetToolLoop(),
 				Tracker:            spawnTracker,
 				ParentInput:        loopInput,
@@ -2556,8 +2555,8 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			if isRuntimeToolEnabled("parallel_tasks") {
 				interceptor.RegisterHandler(&agenttools.ParallelTasksHandler{
 					ServerCtx:   s.ctx,
-					Registry:    s.engine.GetRegistry(),
-					Router:      s.engine.GetRouter(),
+					Registry:    requestProviderRegistry,
+					Router:      requestProviderRouter,
 					ToolLoop:    s.sessionMgr.GetToolLoop(),
 					Tracker:     spawnTracker,
 					Interceptor: interceptor,
@@ -2919,7 +2918,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			s.agentMemStore,
 			s.memoryStore,
 			s.memoryEmbedder,
-			s.engine.GetRouter(),
+			requestProviderRouter,
 			extractionModel,
 			*memoryConfig,
 		)
@@ -3284,7 +3283,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			// Stop streaming when session ends
 			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
 				if event.Usage != nil && event.Usage.TotalTokens > 0 {
-					provider := s.getProviderForModel(agent.Model)
+					provider := s.getProviderForModel(ctx, agent.Model)
 					costDetails := metrics.CalculateCost(provider, agent.Model, event.Usage.PromptTokens, event.Usage.CompletionTokens, 0)
 					if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
 					}
@@ -3323,7 +3322,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 					// Record usage on session end/error during drain
 					if (event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError) &&
 						event.Usage != nil && event.Usage.TotalTokens > 0 {
-						provider := s.getProviderForModel(agent.Model)
+						provider := s.getProviderForModel(ctx, agent.Model)
 						costDetails := metrics.CalculateCost(provider, agent.Model, event.Usage.PromptTokens, event.Usage.CompletionTokens, 0)
 						if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
 						}
