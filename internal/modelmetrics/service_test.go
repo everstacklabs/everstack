@@ -8,12 +8,20 @@ import (
 )
 
 type stubRepository struct {
-	report RawReport
-	err    error
+	report    RawReport
+	breakdown RawBreakdown
+	err       error
 }
 
 func (s stubRepository) LoadReport(context.Context, Query) (RawReport, error) {
 	return s.report, s.err
+}
+
+func (s stubRepository) LoadBreakdown(
+	context.Context,
+	BreakdownQuery,
+) (RawBreakdown, error) {
+	return s.breakdown, s.err
 }
 
 func TestServiceEnforcesImmutablePrivacyFloors(t *testing.T) {
@@ -315,6 +323,100 @@ func TestServiceReturnsInsufficientDataWithoutLeakingSuppressedTotals(t *testing
 	}
 	if report.Summary.Requests != 0 || report.Summary.InputTokens != 0 {
 		t.Fatalf("suppressed totals leaked in summary: %#v", report.Summary)
+	}
+}
+
+func TestProviderModelBreakdownRanksSeriesAndAggregatesOthersAfterPrivacyFiltering(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC)
+	dayStart := time.Date(2026, time.July, 30, 0, 0, 0, 0, time.UTC)
+	eligible := func(
+		period time.Time,
+		key string,
+		inputTokens uint64,
+	) BreakdownBucket {
+		return BreakdownBucket{
+			Period:      period,
+			Key:         key,
+			TenantCount: MinimumPublicTenants,
+			Metrics: Metrics{
+				Requests:    MinimumPublicRequests,
+				InputTokens: inputTokens,
+			},
+		}
+	}
+	service := NewService(stubRepository{breakdown: RawBreakdown{
+		Buckets: []BreakdownBucket{
+			eligible(dayStart.AddDate(0, 0, -2), "openai/gpt-a", 1_000),
+			eligible(dayStart.AddDate(0, 0, -1), "openai/gpt-a", 500),
+			eligible(dayStart.AddDate(0, 0, -2), "openai/gpt-b", 700),
+			eligible(dayStart.AddDate(0, 0, -1), "openai/gpt-b", 200),
+			eligible(dayStart.AddDate(0, 0, -1), "openai/gpt-c", 700),
+			eligible(dayStart.AddDate(0, 0, -1), "openai/gpt-d", 300),
+			{
+				Period:      dayStart.AddDate(0, 0, -1),
+				Key:         "openai/private-model",
+				TenantCount: MinimumPublicTenants - 1,
+				Metrics: Metrics{
+					Requests:    10_000,
+					InputTokens: 9_000_000,
+				},
+			},
+		},
+	}}, Config{Now: func() time.Time { return now }})
+
+	result, err := service.ProviderModelBreakdown(
+		context.Background(),
+		BreakdownQuery{
+			Provider: "openai",
+			Metric:   MetricTokens,
+			Window:   Window30Days,
+			Interval: IntervalDay,
+			Limit:    3,
+		},
+	)
+	if err != nil {
+		t.Fatalf("ProviderModelBreakdown() error = %v", err)
+	}
+
+	if result.Status != StatusAvailable {
+		t.Fatalf("status = %q, want %q", result.Status, StatusAvailable)
+	}
+	if got := len(result.Series); got != 3 {
+		t.Fatalf("len(series) = %d, want 3", got)
+	}
+	for index, want := range []struct {
+		key   string
+		total float64
+	}{
+		{key: "openai/gpt-a", total: 1_500},
+		{key: "others", total: 1_000},
+		{key: "openai/gpt-b", total: 900},
+	} {
+		if got := result.Series[index]; got.Key != want.key || got.Total != want.total {
+			t.Fatalf(
+				"series[%d] = %#v, want key %q total %v",
+				index,
+				got,
+				want.key,
+				want.total,
+			)
+		}
+	}
+	if got := result.Series[0].Points[1].Cumulative; got != 1_500 {
+		t.Fatalf("gpt-a cumulative tokens = %v, want 1500", got)
+	}
+	if result.Coverage.SuppressedBuckets != 1 {
+		t.Fatalf(
+			"suppressed buckets = %d, want 1",
+			result.Coverage.SuppressedBuckets,
+		)
+	}
+	for _, series := range result.Series {
+		if series.Key == "openai/private-model" || series.Total >= 9_000_000 {
+			t.Fatalf("privacy-suppressed series leaked: %#v", series)
+		}
 	}
 }
 
