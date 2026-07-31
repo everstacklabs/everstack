@@ -26,17 +26,19 @@ type Authenticator interface {
 
 // CurrentUser is the authenticated principal from the cloud session.
 type CurrentUser struct {
-	UserID        string
-	Email         string
-	Name          string
-	EmailVerified bool
+	UserID               string
+	Email                string
+	Name                 string
+	EmailVerified        bool
+	AuthenticationMethod string
+	IdentityConnectionID string
 }
 
-// AccessChecker decides whether userID may obtain a token for client (i.e. is a
-// member of the org that owns the client's instance) and returns the org/
-// instance identity to embed in the token. ok=false yields 403.
+// AccessChecker decides whether the authenticated session may obtain a token
+// for client. The full session principal is passed so an implementation can
+// enforce organization authentication assurance as well as membership.
 type AccessChecker interface {
-	Authorize(ctx context.Context, userID string, client oidc.Client) (id AccessIdentity, ok bool, err error)
+	Authorize(ctx context.Context, user CurrentUser, client oidc.Client) (AccessResult, error)
 }
 
 // AccessIdentity is the org/instance context bound into the issued tokens.
@@ -44,6 +46,26 @@ type AccessIdentity struct {
 	OrgID      string
 	OrgSlug    string
 	InstanceID string
+}
+
+type AccessDecision string
+
+const (
+	AccessAllowed                AccessDecision = "allow"
+	AccessDenied                 AccessDecision = "deny"
+	AccessAuthenticationRequired AccessDecision = "authentication_required"
+)
+
+type AccessResult struct {
+	Decision AccessDecision
+	Identity AccessIdentity
+}
+
+// StepUpAuthenticator is implemented by deployments that can route an
+// authenticated browser through stronger organization authentication and then
+// return to this same authorization request.
+type StepUpAuthenticator interface {
+	StepUpURL(r *http.Request, identity AccessIdentity) string
 }
 
 // Handler serves the OP endpoints.
@@ -112,15 +134,26 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Org-membership gate: may this user federate into this instance?
-	ident, allowed, err := h.access.Authorize(r.Context(), cu.UserID, client)
+	access, err := h.access.Authorize(r.Context(), cu, client)
 	if err != nil {
 		redirectError(w, r, redirectURI, q.Get("state"), "server_error", "authorization check failed")
 		return
 	}
-	if !allowed {
+	if access.Decision == AccessAuthenticationRequired {
+		if stepUp, ok := h.auth.(StepUpAuthenticator); ok {
+			if target := stepUp.StepUpURL(r, access.Identity); target != "" {
+				http.Redirect(w, r, target, http.StatusFound)
+				return
+			}
+		}
+		redirectError(w, r, redirectURI, q.Get("state"), "access_denied", "organization single sign-on is required")
+		return
+	}
+	if access.Decision != AccessAllowed {
 		redirectError(w, r, redirectURI, q.Get("state"), "access_denied", "not a member of the target organization")
 		return
 	}
+	ident := access.Identity
 
 	redirect, err := h.p.Authorize(r.Context(), oidc.AuthorizeRequest{
 		ClientID:            clientID,

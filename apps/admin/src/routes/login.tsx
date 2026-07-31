@@ -2,18 +2,27 @@ import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { LoginForm } from '@/components/auth'
 import { AuthLayout } from '@/components/layout/auth-layout'
 import { useAuthMode } from '@/hooks/auth'
+import {
+    POST_AUTH_RETURN_URL_KEY,
+    safeLocalReturnURL,
+} from '@/lib/local-return-url'
 
 export const Route = createFileRoute('/login')({
     component: LoginPage,
+    validateSearch: (search: Record<string, unknown>) => ({
+        returnUrl: typeof search.returnUrl === 'string' ? search.returnUrl : undefined,
+    }),
 })
 
 function LoginPage() {
     const { data: authMode, isLoading: authModeLoading } = useAuthMode()
+    const { returnUrl } = Route.useSearch()
+    const postLoginURL = safeLocalReturnURL(returnUrl)
 
     if (authModeLoading) {
         return (
             <AuthLayout>
-                <div className="text-zinc-400">Loading...</div>
+                <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
             </AuthLayout>
         )
     }
@@ -41,13 +50,17 @@ function LoginPage() {
         return (
             <AuthLayout>
                 <div className="text-center space-y-4">
-                    <h2 className="text-lg font-semibold text-white">Sign in</h2>
-                    <p className="text-sm text-zinc-400 max-w-sm mx-auto">
+                    <h2 className="text-lg font-semibold text-white light:text-brand-main-50">Sign in</h2>
+                    <p className="text-sm text-zinc-400 light:text-zinc-600 max-w-sm mx-auto">
                         You're signed out of this instance. Sign in again with your Everstack account.
                     </p>
                     <button
                         type="button"
                         onClick={() => {
+                            window.sessionStorage.setItem(
+                                POST_AUTH_RETURN_URL_KEY,
+                                postLoginURL,
+                            )
                             window.location.href = '/api/auth/signin'
                         }}
                         className="inline-flex items-center justify-center px-4 py-2 rounded-md text-sm font-medium bg-brand-secondary-500 hover:bg-brand-secondary-400 text-white transition-colors"
@@ -61,7 +74,7 @@ function LoginPage() {
 
     return (
         <AuthLayout>
-            <LoginForm />
+            <LoginForm onSuccess={() => { window.location.href = postLoginURL }} />
         </AuthLayout>
     )
 }

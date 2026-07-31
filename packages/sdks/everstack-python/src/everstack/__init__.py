@@ -59,12 +59,27 @@ from ._types import (
     DeleteResponseResult,
     ListResponsesResult,
 )
+from .evals import (
+    TestCase,
+    Metric,
+    MetricResult,
+    EvalResult,
+    evaluate,
+    assert_test,
+)
 
 __all__ = [
     "__version__",
     # Clients
     "Everstack",
     "AsyncEverstack",
+    # Pytest-native evals
+    "TestCase",
+    "Metric",
+    "MetricResult",
+    "EvalResult",
+    "evaluate",
+    "assert_test",
     # Errors
     "EverstackError",
     "APIError",

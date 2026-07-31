@@ -72,6 +72,15 @@ func (e *Evaluator) evaluateAll(ctx context.Context) {
 }
 
 func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) error {
+	// Event-driven rules are fired by an external producer (e.g. the eval
+	// runner's regression notifier), not by this ClickHouse-polling loop.
+	// They must stay enabled in the store so that producer can look them up
+	// by builtin key, but there is no metric for the evaluator to query —
+	// skip them here instead of failing with "unsupported metric".
+	if isEventDrivenMetric(rule.Metric) {
+		return nil
+	}
+
 	metricValue, err := e.queryMetric(ctx, rule)
 	if err != nil {
 		return fmt.Errorf("query metric %s: %w", rule.Metric, err)
@@ -127,6 +136,14 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 	}
 
 	return nil
+}
+
+// isEventDrivenMetric reports whether a rule's metric is fired by an external
+// producer rather than evaluated by the polling loop. The "eval." namespace is
+// owned by the eval runner (see internal/services/eval_runner/regression_notifier.go),
+// which pushes events directly; the evaluator has no ClickHouse query for it.
+func isEventDrivenMetric(metric string) bool {
+	return strings.HasPrefix(metric, "eval.")
 }
 
 func (e *Evaluator) queryMetric(ctx context.Context, rule *AlertRuleRecord) (float64, error) {

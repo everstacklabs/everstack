@@ -12,7 +12,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                     value={config.operation}
                     onValueChange={(v) => onChange({ ...config, operation: v as 'store' | 'query' })}
                 >
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                         <SelectValue placeholder="Select operation" />
                     </SelectTrigger>
                     <SelectContent>
@@ -27,7 +27,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                 <Input
                     value={config.collection}
                     onChange={(e) => onChange({ ...config, collection: e.target.value })}
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     placeholder="Collection name"
                 />
             </div>
@@ -38,7 +38,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                     value={config.contentSource}
                     onValueChange={(v) => onChange({ ...config, contentSource: v as MemoryConfig['contentSource'] })}
                 >
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                         <SelectValue placeholder="Select content source" />
                     </SelectTrigger>
                     <SelectContent>
@@ -56,7 +56,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                     <Input
                         value={config.variableName ?? ''}
                         onChange={(e) => onChange({ ...config, variableName: e.target.value })}
-                        className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                        className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                         placeholder="e.g. agent_output"
                     />
                 </div>
@@ -68,7 +68,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                     <Textarea
                         value={config.staticContent ?? ''}
                         onChange={(e) => onChange({ ...config, staticContent: e.target.value })}
-                        className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                        className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                         placeholder="Enter text or use {{node_label.field}} templates..."
                         rows={4}
                     />
@@ -82,7 +82,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                         <Input
                             value={config.source ?? ''}
                             onChange={(e) => onChange({ ...config, source: e.target.value })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                             placeholder="e.g. user-upload, api-response"
                         />
                     </div>
@@ -94,7 +94,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                             max={4000}
                             value={config.chunkSize}
                             onChange={(e) => onChange({ ...config, chunkSize: Number(e.target.value) })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                         />
                     </div>
                 </>
@@ -110,7 +110,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                             max={50}
                             value={config.topK}
                             onChange={(e) => onChange({ ...config, topK: Number(e.target.value) })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                         />
                     </div>
                     <div className="space-y-1.5">
@@ -122,7 +122,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                             max={1}
                             value={config.minScore}
                             onChange={(e) => onChange({ ...config, minScore: Number(e.target.value) })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                         />
                     </div>
                 </>
@@ -135,7 +135,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                 <Input
                     value={config.embeddingModel ?? ''}
                     onChange={(e) => onChange({ ...config, embeddingModel: e.target.value || undefined })}
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     placeholder="Leave blank for system default"
                 />
             </div>
@@ -144,7 +144,7 @@ export function MemoryConfigForm({ config, onChange }: Props) {
                 <Input
                     value={config.outputVariable}
                     onChange={(e) => onChange({ ...config, outputVariable: e.target.value })}
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     placeholder="memory_results"
                 />
             </div>

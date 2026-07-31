@@ -129,7 +129,7 @@ function NavigationMenuViewport({
         data-slot="navigation-menu-viewport"
         className={cn(
           "origin-[top_center] relative mt-4.5 h-[var(--radix-navigation-menu-viewport-height)] w-full max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl",
-          "border border-white/[0.08] bg-brand-main-950/92 backdrop-blur-lg shadow-[0_24px_60px_-24px_rgba(0,0,0,0.75)]",
+          "border border-white/[0.08] light:border-black/[0.08] bg-brand-main-950/92 backdrop-blur-lg shadow-[0_24px_60px_-24px_rgba(0,0,0,0.75)] light:shadow-[0_24px_60px_-24px_rgba(0,0,0,0.25)]",
           "data-[state=open]:animate-in data-[state=closed]:animate-out",
           "data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0",
           "data-[state=open]:zoom-in-[0.96] data-[state=closed]:zoom-out-[0.96]",
@@ -157,7 +157,7 @@ function NavigationMenuIndicator({
       )}
       {...props}
     >
-      <div className="relative top-[60%] size-2 rotate-45 rounded-tl-sm bg-white/10" />
+      <div className="relative top-[60%] size-2 rotate-45 rounded-tl-sm bg-white/10 light:bg-black/10" />
     </NavigationMenuPrimitive.Indicator>
   )
 }

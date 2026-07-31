@@ -65,7 +65,7 @@ export function SearchAction({ action }: SearchActionProps) {
             ref={ref}
             key={action.key}
             type="text"
-            icon={<Search className='text-white/50' />}
+            icon={<Search className='text-white/50 light:text-black/50' />}
             iconPosition="left"
             iconSize={16}
             placeholder={action.placeholder || `Search ${action.label.toLowerCase()}...`}

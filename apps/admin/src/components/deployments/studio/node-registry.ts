@@ -60,6 +60,10 @@ export const defaultAgentConfig = () => ({
     tools: [] as string[],
     temperature: 0.7,
     maxTokens: 4096,
+    browser: {
+      enabled: false,
+      headless: true,
+    },
   },
   maxIterations: 25,
   maxToolCallsPerTurn: 10,
@@ -172,9 +176,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     category: 'input',
     color: '#059669', // emerald-600
     icon: 'lucide:play',
-    handles: [
-      { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
-    ],
+    handles: [{ type: 'source', id: 'out', position: 'bottom', label: 'Out' }],
     defaultConfig: defaultStartConfig(),
     maxInstances: 1,
   },
@@ -356,9 +358,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     category: 'output',
     color: '#0d9488', // teal-600
     icon: 'lucide:send',
-    handles: [
-      { type: 'target', id: 'in', position: 'top' },
-    ],
+    handles: [{ type: 'target', id: 'in', position: 'top' }],
     defaultConfig: defaultResponseConfig(),
     maxInstances: 1,
   },
@@ -415,34 +415,36 @@ export const NODE_CATEGORIES: Array<{
   {
     category: 'input',
     label: 'Input',
-    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'input'),
+    nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'input'),
   },
   {
     category: 'middleware',
     label: 'Middleware',
-    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'middleware'),
+    nodes: Object.values(NODE_REGISTRY).filter(
+      (n) => n.category === 'middleware',
+    ),
   },
   {
     category: 'ai',
     label: 'AI',
-    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'ai'),
+    nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'ai'),
   },
   {
     category: 'processing',
     label: 'Processing',
     nodes: Object.values(NODE_REGISTRY).filter(
-      n => n.category === 'processing'
+      (n) => n.category === 'processing',
     ),
   },
   {
     category: 'logic',
     label: 'Logic',
-    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'logic'),
+    nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'logic'),
   },
   {
     category: 'output',
     label: 'Output',
-    nodes: Object.values(NODE_REGISTRY).filter(n => n.category === 'output'),
+    nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'output'),
   },
 ]
 

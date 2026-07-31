@@ -25,6 +25,7 @@ const {
   baseGrid,
   areaGradient,
   BRAND_PALETTE,
+  useChartMode,
 } = ui
 
 const detailSearchSchema = z.object({
@@ -74,9 +75,9 @@ function Section({
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center gap-2 border-b border-brand-main-800 px-3 py-2 text-left"
       >
-        {open ? <ChevronDown className="h-3.5 w-3.5 text-white/30" /> : <ChevronRight className="h-3.5 w-3.5 text-white/30" />}
-        <Iconify.Icon icon={icon} className="h-3.5 w-3.5 text-white/40" />
-        <span className="text-xs font-medium text-white/80">{title}</span>
+        {open ? <ChevronDown className="h-3.5 w-3.5 text-white/30 light:text-black/30" /> : <ChevronRight className="h-3.5 w-3.5 text-white/30 light:text-black/30" />}
+        <Iconify.Icon icon={icon} className="h-3.5 w-3.5 text-white/40 light:text-black/40" />
+        <span className="text-xs font-medium text-white/80 light:text-black/80">{title}</span>
         {right && <div className="ml-auto">{right}</div>}
       </button>
       {open && children}
@@ -87,8 +88,8 @@ function Section({
 function KV({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
     <div className="grid grid-cols-[128px_1fr] items-start gap-3 border-b border-brand-main-800/50 px-3 py-1.5 last:border-0">
-      <span className="truncate text-[11px] text-white/40">{label}</span>
-      <span className={`min-w-0 break-all text-[11px] text-white/80 ${mono ? 'font-mono' : ''}`}>{value}</span>
+      <span className="truncate text-[11px] text-white/40 light:text-black/40">{label}</span>
+      <span className={`min-w-0 break-all text-[11px] text-white/80 light:text-black/80 ${mono ? 'font-mono' : ''}`}>{value}</span>
     </div>
   )
 }
@@ -117,17 +118,17 @@ function HeaderBand({
     <div className="border-b border-brand-main-700 px-4 py-3">
       <div className="flex items-start justify-between gap-6">
         <div className="min-w-0">
-          <h1 className="truncate text-base font-semibold text-white" title={title}>
+          <h1 className="truncate text-base font-semibold text-white light:text-brand-main-50" title={title}>
             {title}
           </h1>
-          {culprit && <div className="mt-0.5 truncate font-mono text-[11px] text-white/45">{culprit}</div>}
+          {culprit && <div className="mt-0.5 truncate font-mono text-[11px] text-white/45 light:text-black/45">{culprit}</div>}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className={`inline-flex items-center gap-1.5 text-[11px] ${feed.text}`}>
               <span className={`h-1.5 w-1.5 rounded ${feed.dot}`} />
               {feed.label}
             </span>
             {provider && (
-              <span className="flex items-center gap-1 text-[11px] text-white/40">
+              <span className="flex items-center gap-1 text-[11px] text-white/40 light:text-black/40">
                 <span className="inline-flex shrink-0 items-center [&_img]:!size-3 [&_svg]:!size-3">
                   <ProviderDisplay providerName={provider} isActive size="sm" />
                 </span>
@@ -148,8 +149,8 @@ function HeaderBand({
 function Stat({ label, value, big }: { label: string; value: string; big?: boolean }) {
   return (
     <div className="text-right">
-      <div className="text-[10px] uppercase tracking-wide text-white/35">{label}</div>
-      <div className={`mt-0.5 font-semibold text-white ${big ? 'text-xl' : 'text-sm'}`} title={value}>
+      <div className="text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">{label}</div>
+      <div className={`mt-0.5 font-semibold text-white light:text-brand-main-50 ${big ? 'text-xl' : 'text-sm'}`} title={value}>
         {value}
       </div>
     </div>
@@ -159,7 +160,7 @@ function Stat({ label, value, big }: { label: string; value: string; big?: boole
 // ─── Tag summary (overview side panel) ───────────────────────────────
 
 function TagSummary({ tags }: { tags: TagDistribution[] }) {
-  if (!tags.length) return <div className="text-[11px] text-white/35">No tags.</div>
+  if (!tags.length) return <div className="text-[11px] text-white/35 light:text-black/35">No tags.</div>
   return (
     <div className="space-y-2">
       {tags.map((t) => {
@@ -167,14 +168,14 @@ function TagSummary({ tags }: { tags: TagDistribution[] }) {
         const pct = top && Number(t.total) > 0 ? (Number(top.count) / Number(t.total)) * 100 : 0
         return (
           <div key={t.key} className="grid grid-cols-[100px_1fr_auto] items-center gap-2">
-            <span className="truncate font-mono text-[10px] text-white/40" title={t.key}>{t.key}</span>
+            <span className="truncate font-mono text-[10px] text-white/40 light:text-black/40" title={t.key}>{t.key}</span>
             <div className="relative h-3.5 overflow-hidden rounded bg-brand-main-800/60">
-              <div className="absolute inset-y-0 left-0 rounded bg-white/15" style={{ width: `${pct}%` }} />
-              <span className="absolute inset-0 flex items-center truncate px-1.5 text-[10px] text-white/70" title={top?.value}>
+              <div className="absolute inset-y-0 left-0 rounded bg-white/15 light:bg-black/15" style={{ width: `${pct}%` }} />
+              <span className="absolute inset-0 flex items-center truncate px-1.5 text-[10px] text-white/70 light:text-black/70" title={top?.value}>
                 {top?.value}
               </span>
             </div>
-            <span className="w-9 text-right font-mono text-[10px] text-white/40">{pct.toFixed(0)}%</span>
+            <span className="w-9 text-right font-mono text-[10px] text-white/40 light:text-black/40">{pct.toFixed(0)}%</span>
           </div>
         )
       })}
@@ -185,7 +186,7 @@ function TagSummary({ tags }: { tags: TagDistribution[] }) {
 // ─── Breadcrumbs (rich) ──────────────────────────────────────────────
 
 function Breadcrumbs({ crumbs }: { crumbs: SpanCrumb[] }) {
-  if (!crumbs.length) return <div className="px-3 py-2 text-[11px] text-white/35">No breadcrumbs.</div>
+  if (!crumbs.length) return <div className="px-3 py-2 text-[11px] text-white/35 light:text-black/35">No breadcrumbs.</div>
   return (
     <div className="divide-y divide-brand-main-800/50">
       {crumbs.map((c, i) => {
@@ -196,18 +197,18 @@ function Breadcrumbs({ crumbs }: { crumbs: SpanCrumb[] }) {
           <div key={`${c.spanId}-${i}`} className="flex items-start gap-2.5 px-3 py-2">
             <Iconify.Icon
               icon={isErr ? 'lucide:circle-x' : ok ? 'lucide:circle-check' : 'lucide:circle-dot'}
-              className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${isErr ? 'text-rose-400/70' : ok ? 'text-emerald-400/50' : 'text-white/30'}`}
+              className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${isErr ? 'text-rose-400/70 light:text-rose-600/70' : ok ? 'text-emerald-400/50 light:text-emerald-600/50' : 'text-white/30 light:text-black/30'}`}
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <span className="truncate font-mono text-[11px] text-white/80">{c.name}</span>
-                {isErr && <span className="rounded bg-rose-500/10 px-1 text-[10px] uppercase text-rose-300/80">error</span>}
+                <span className="truncate font-mono text-[11px] text-white/80 light:text-black/80">{c.name}</span>
+                {isErr && <span className="rounded bg-rose-500/10 px-1 text-[10px] uppercase text-rose-300/80 light:text-rose-600/80">error</span>}
               </div>
-              {c.statusMessage && <div className="mt-0.5 truncate text-[11px] text-white/45" title={c.statusMessage}>{c.statusMessage}</div>}
+              {c.statusMessage && <div className="mt-0.5 truncate text-[11px] text-white/45 light:text-black/45" title={c.statusMessage}>{c.statusMessage}</div>}
             </div>
             <div className="shrink-0 text-right">
-              {c.durationMs > 0 && <div className="font-mono text-[10px] text-white/40">{c.durationMs.toFixed(1)}ms</div>}
-              <div className="text-[10px] text-white/25">{d ? dayjs(d).format('HH:mm:ss.SSS') : ''}</div>
+              {c.durationMs > 0 && <div className="font-mono text-[10px] text-white/40 light:text-black/40">{c.durationMs.toFixed(1)}ms</div>}
+              <div className="text-[10px] text-white/25 light:text-black/25">{d ? dayjs(d).format('HH:mm:ss.SSS') : ''}</div>
             </div>
           </div>
         )
@@ -233,15 +234,15 @@ function TracePreview({ crumbs, onOpen }: { crumbs: SpanCrumb[]; onOpen: () => v
     return spans.map((s) => ({ ...s, left: ((s.start - t0) / span) * 100, width: Math.max((s.dur / span) * 100, 1.5) }))
   }, [crumbs])
 
-  if (!rows.length) return <div className="px-3 py-2 text-[11px] text-white/35">No trace data.</div>
+  if (!rows.length) return <div className="px-3 py-2 text-[11px] text-white/35 light:text-black/35">No trace data.</div>
   return (
     <div className="space-y-1 px-3 py-2.5">
       {rows.map((r, i) => (
         <div key={i} className="grid grid-cols-[170px_1fr] items-center gap-2">
-          <span className="truncate font-mono text-[10px] text-white/55" title={r.name}>{r.name}</span>
+          <span className="truncate font-mono text-[10px] text-white/55 light:text-black/55" title={r.name}>{r.name}</span>
           <div className="relative h-3 rounded bg-brand-main-800/40">
             <div
-              className={`absolute inset-y-0 rounded ${r.err ? 'bg-rose-400/60' : 'bg-white/25'}`}
+              className={`absolute inset-y-0 rounded ${r.err ? 'bg-rose-400/60' : 'bg-white/25 light:bg-black/25'}`}
               style={{ left: `${r.left}%`, width: `${r.width}%` }}
             />
           </div>
@@ -295,21 +296,21 @@ function Activity({ activity }: { activity: IssueActivity[] }) {
         rows={2}
         disabled
         placeholder="Leave a comment (coming soon)"
-        className="w-full resize-none rounded border border-brand-main-700 bg-brand-main-800/40 px-2 py-1.5 text-[11px] text-white/70 placeholder:text-white/25 focus:outline-none"
+        className="w-full resize-none rounded border border-brand-main-700 bg-brand-main-800/40 px-2 py-1.5 text-[11px] text-white/70 light:text-black/70 placeholder:text-white/25 light:placeholder:text-black/25 focus:outline-none"
       />
       {activity.length === 0 ? (
-        <div className="text-[11px] text-white/35">No triage activity yet.</div>
+        <div className="text-[11px] text-white/35 light:text-black/35">No triage activity yet.</div>
       ) : (
         <div className="space-y-2.5">
           {activity.map((a, i) => {
             const d = tsToDate(a.createdAt)
             return (
               <div key={i} className="flex items-start gap-2 text-[11px]">
-                <Iconify.Icon icon={ACTIVITY_ICON[a.action] ?? 'lucide:dot'} className="mt-0.5 h-3 w-3 shrink-0 text-white/40" />
+                <Iconify.Icon icon={ACTIVITY_ICON[a.action] ?? 'lucide:dot'} className="mt-0.5 h-3 w-3 shrink-0 text-white/40 light:text-black/40" />
                 <div className="min-w-0">
-                  <span className="text-white/70">{a.actor || 'system'}</span> <span className="text-white/45">{a.action}</span>
-                  {a.note && <span className="text-white/45"> {a.note}</span>}
-                  <div className="text-[10px] text-white/25">{d ? dayjs(d).fromNow() : ''}</div>
+                  <span className="text-white/70 light:text-black/70">{a.actor || 'system'}</span> <span className="text-white/45 light:text-black/45">{a.action}</span>
+                  {a.note && <span className="text-white/45 light:text-black/45"> {a.note}</span>}
+                  <div className="text-[10px] text-white/25 light:text-black/25">{d ? dayjs(d).fromNow() : ''}</div>
                 </div>
               </div>
             )
@@ -348,6 +349,7 @@ function IssueDetailPage() {
   const update = useUpdateIssueStatus()
   const session = useSession()
   const me = (session.data as any)?.user?.user?.email as string | undefined
+  const mode = useChartMode()
 
   const { from, to } = useMemo(() => {
     const now = new Date()
@@ -392,7 +394,8 @@ function IssueDetailPage() {
         },
       ],
     }),
-    [chartData],
+    // `mode` rebuilds the option when the theme toggles (BRAND_PALETTE/axis getters are theme-aware)
+    [chartData, mode],
   )
 
   const openTrace = (traceId: string) =>
@@ -416,7 +419,7 @@ function IssueDetailPage() {
     )
   }
   if (!issue) {
-    return <div className="flex h-full flex-col items-center justify-center text-white/50">Issue not found in this window.</div>
+    return <div className="flex h-full flex-col items-center justify-center text-white/50 light:text-black/50">Issue not found in this window.</div>
   }
 
   const firstSeen = tsToDate(issue.firstSeen)
@@ -445,28 +448,28 @@ function IssueDetailPage() {
           {/* Overview: chart + tag summary */}
           <div className="grid gap-3 lg:grid-cols-[1fr_280px]">
             <div className="rounded border border-brand-main-700 bg-brand-main-900/40 p-3">
-              <div className="mb-2 text-[11px] font-medium text-white/60">Events over time</div>
+              <div className="mb-2 text-[11px] font-medium text-white/60 light:text-black/60">Events over time</div>
               {chartData.length > 0 ? (
                 <EChart option={trendOption} height={140} />
               ) : (
-                <div className="flex h-[140px] items-center justify-center text-xs text-white/40">No trend data</div>
+                <div className="flex h-[140px] items-center justify-center text-xs text-white/40 light:text-black/40">No trend data</div>
               )}
             </div>
             <div className="rounded border border-brand-main-700 bg-brand-main-900/40 p-3">
-              <div className="mb-2 text-[11px] font-medium text-white/60">Tag summary</div>
+              <div className="mb-2 text-[11px] font-medium text-white/60 light:text-black/60">Tag summary</div>
               <TagSummary tags={tags} />
             </div>
           </div>
 
           {/* Event strip */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-brand-main-700 bg-brand-main-900/40 px-3 py-2 text-[11px]">
-            <span className="font-medium text-white/70">Latest event</span>
-            {ev && <span className="font-mono text-white/45">{ev.spanId?.slice(0, 12)}</span>}
-            {ev && <span className="text-white/35">{dayjs(tsToDate(ev.timestamp) ?? undefined).fromNow()}</span>}
-            <div className="ml-auto flex items-center gap-3 text-white/35">
+            <span className="font-medium text-white/70 light:text-black/70">Latest event</span>
+            {ev && <span className="font-mono text-white/45 light:text-black/45">{ev.spanId?.slice(0, 12)}</span>}
+            {ev && <span className="text-white/35 light:text-black/35">{dayjs(tsToDate(ev.timestamp) ?? undefined).fromNow()}</span>}
+            <div className="ml-auto flex items-center gap-3 text-white/35 light:text-black/35">
               <span>Jump to:</span>
               {['Highlights', 'Breadcrumbs', 'Trace', 'Tags', 'Contexts'].map((a) => (
-                <a key={a} href={`#sec-${a.toLowerCase()}`} className="hover:text-white/70">{a}</a>
+                <a key={a} href={`#sec-${a.toLowerCase()}`} className="hover:text-white/70 light:hover:text-black/70">{a}</a>
               ))}
             </div>
           </div>
@@ -482,7 +485,7 @@ function IssueDetailPage() {
           )}
 
           <Section icon="lucide:message-square" title="Message">
-            <div className="px-3 py-2 font-mono text-[11px] break-all text-white/70">{issue.title || issue.signature}</div>
+            <div className="px-3 py-2 font-mono text-[11px] break-all text-white/70 light:text-black/70">{issue.title || issue.signature}</div>
           </Section>
 
           <Section id="sec-breadcrumbs" icon="lucide:footprints" title="Breadcrumbs">
@@ -497,24 +500,24 @@ function IssueDetailPage() {
             <div className="grid gap-x-6 gap-y-3 p-3 sm:grid-cols-2">
               {tags.map((t) => (
                 <div key={t.key}>
-                  <div className="mb-1 font-mono text-[10px] uppercase tracking-wide text-white/35">{t.key}</div>
+                  <div className="mb-1 font-mono text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">{t.key}</div>
                   <div className="space-y-1">
                     {t.values.map((v) => {
                       const pct = Number(t.total) > 0 ? (Number(v.count) / Number(t.total)) * 100 : 0
                       return (
                         <div key={v.value} className="flex items-center gap-2">
                           <div className="relative h-4 flex-1 overflow-hidden rounded bg-brand-main-800/60">
-                            <div className="absolute inset-y-0 left-0 rounded bg-white/15" style={{ width: `${pct}%` }} />
-                            <span className="absolute inset-0 flex items-center truncate px-1.5 text-[11px] text-white/70" title={v.value}>{v.value}</span>
+                            <div className="absolute inset-y-0 left-0 rounded bg-white/15 light:bg-black/15" style={{ width: `${pct}%` }} />
+                            <span className="absolute inset-0 flex items-center truncate px-1.5 text-[11px] text-white/70 light:text-black/70" title={v.value}>{v.value}</span>
                           </div>
-                          <span className="w-8 shrink-0 text-right font-mono text-[11px] text-white/45">{v.count.toString()}</span>
+                          <span className="w-8 shrink-0 text-right font-mono text-[11px] text-white/45 light:text-black/45">{v.count.toString()}</span>
                         </div>
                       )
                     })}
                   </div>
                 </div>
               ))}
-              {tags.length === 0 && <div className="text-[11px] text-white/35">No tags.</div>}
+              {tags.length === 0 && <div className="text-[11px] text-white/35 light:text-black/35">No tags.</div>}
             </div>
           </Section>
 
@@ -523,7 +526,7 @@ function IssueDetailPage() {
               <div className="grid gap-3 p-3 sm:grid-cols-2">
                 {contexts.map((g) => (
                   <div key={g.title} className="overflow-hidden rounded border border-brand-main-800">
-                    <div className="border-b border-brand-main-800 bg-brand-main-800/30 px-3 py-1.5 text-[11px] font-medium text-white/60">{g.title}</div>
+                    <div className="border-b border-brand-main-800 bg-brand-main-800/30 px-3 py-1.5 text-[11px] font-medium text-white/60 light:text-black/60">{g.title}</div>
                     <div>
                       {g.rows.map(([k, v]) => (
                         <KV key={k} label={k} value={v} mono />
@@ -542,13 +545,13 @@ function IssueDetailPage() {
                 return (
                   <button key={`${o.traceId}-${i}`} type="button" onClick={() => openTrace(o.traceId)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-brand-secondary-500/10">
                     <span className="font-mono text-[11px] text-brand-secondary-300">{o.traceId.slice(0, 8)}</span>
-                    <span className="truncate text-xs text-white/70">{o.spanName || o.message}</span>
-                    <span className="ml-auto shrink-0 text-[11px] text-white/35">{d ? dayjs(d).fromNow() : ''}</span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/30" />
+                    <span className="truncate text-xs text-white/70 light:text-black/70">{o.spanName || o.message}</span>
+                    <span className="ml-auto shrink-0 text-[11px] text-white/35 light:text-black/35">{d ? dayjs(d).fromNow() : ''}</span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/30 light:text-black/30" />
                   </button>
                 )
               })}
-              {occurrences.length === 0 && <div className="px-3 py-2 text-xs text-white/40">No occurrences in this window.</div>}
+              {occurrences.length === 0 && <div className="px-3 py-2 text-xs text-white/40 light:text-black/40">No occurrences in this window.</div>}
             </div>
           </Section>
         </div>
@@ -563,14 +566,14 @@ function IssueDetailPage() {
           </div>
 
           <div className="rounded border border-brand-main-700 bg-brand-main-900/40 p-3">
-            <div className="mb-2 flex items-center gap-2 text-[11px] font-medium text-white/70">
-              <Iconify.Icon icon="lucide:user" className="h-3.5 w-3.5 text-white/40" />
+            <div className="mb-2 flex items-center gap-2 text-[11px] font-medium text-white/70 light:text-black/70">
+              <Iconify.Icon icon="lucide:user" className="h-3.5 w-3.5 text-white/40 light:text-black/40" />
               Assignee
             </div>
             {assignee ? (
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-xs text-white/80" title={assignee}>{assignee}</span>
-                <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px] text-white/50" disabled={update.isPending} onClick={() => assign('')}>Unassign</Button>
+                <span className="truncate text-xs text-white/80 light:text-black/80" title={assignee}>{assignee}</span>
+                <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px] text-white/50 light:text-black/50" disabled={update.isPending} onClick={() => assign('')}>Unassign</Button>
               </div>
             ) : (
               <Button variant="outline" size="sm" className="h-7 w-full border-brand-main-600 bg-brand-main-800 text-xs text-brand-main-100 hover:bg-brand-main-700" disabled={update.isPending || !me} onClick={() => me && assign(me)}>Assign to me</Button>
@@ -578,16 +581,16 @@ function IssueDetailPage() {
           </div>
 
           <div className="rounded border border-brand-main-700 bg-brand-main-900/40 p-3">
-            <div className="mb-2 flex items-center gap-2 text-[11px] font-medium text-white/70">
-              <Iconify.Icon icon="lucide:history" className="h-3.5 w-3.5 text-white/40" />
+            <div className="mb-2 flex items-center gap-2 text-[11px] font-medium text-white/70 light:text-black/70">
+              <Iconify.Icon icon="lucide:history" className="h-3.5 w-3.5 text-white/40 light:text-black/40" />
               Activity
             </div>
             <Activity activity={activity} />
           </div>
 
           <div className="rounded border border-dashed border-brand-main-700/60 bg-brand-main-900/20 p-3">
-            <div className="text-[11px] font-medium text-white/45">Issue tracking</div>
-            <div className="mt-1 text-[10px] text-white/30">GitHub linking, similar &amp; merged issues coming soon.</div>
+            <div className="text-[11px] font-medium text-white/45 light:text-black/45">Issue tracking</div>
+            <div className="mt-1 text-[10px] text-white/30 light:text-black/30">GitHub linking, similar &amp; merged issues coming soon.</div>
           </div>
         </div>
       </div>
@@ -598,8 +601,8 @@ function IssueDetailPage() {
 function KVrow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between border-b border-brand-main-800/50 py-1.5 text-[11px] last:border-0">
-      <span className="text-white/40">{label}</span>
-      <span className="font-medium text-white/80">{value}</span>
+      <span className="text-white/40 light:text-black/40">{label}</span>
+      <span className="font-medium text-white/80 light:text-black/80">{value}</span>
     </div>
   )
 }

@@ -118,6 +118,12 @@ func (c *Cache) GetCachedVersion() (string, error) {
 	return string(version), nil
 }
 
+// LoadChangelog loads only the durable changelog. It intentionally does not
+// require the other cache files so notification reads remain independent.
+func (c *Cache) LoadChangelog() ([]byte, error) {
+	return c.loadFile("changelog.yaml")
+}
+
 // GetMetadata gets cache metadata
 func (c *Cache) GetMetadata() (*CacheMetadata, error) {
 	data, err := os.ReadFile(filepath.Join(c.cacheDir, "metadata.json"))

@@ -33,7 +33,7 @@ function SectionHeader({
       className="flex items-center justify-between w-full py-2.5 group"
     >
       <div className="text-left">
-        <h4 className="text-sm font-semibold text-white">{title}</h4>
+        <h4 className="text-sm font-semibold text-white light:text-brand-main-50">{title}</h4>
         <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
       </div>
       <Iconify.Icon
@@ -151,7 +151,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                       updateIsolatedFunctions({ imagePrefix: e.target.value })
                     }
                     placeholder="ghcr.io/everstacklabs/runtime"
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="Default Timeout" hint="Milliseconds">
@@ -163,7 +163,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                         defaultTimeoutMs: parseInteger(e.target.value, 30000),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="Default Memory" hint="Megabytes">
@@ -175,7 +175,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                         defaultMemoryMb: parseInteger(e.target.value, 512),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
               </div>
@@ -188,7 +188,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                       updateIsolatedFunctions({ dockerHost: e.target.value })
                     }
                     placeholder="unix:///var/run/docker.sock"
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <SwitchField
@@ -210,7 +210,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                     })
                   }
                   placeholder="tcp://host.docker.internal:2375, unix:///var/run/docker.sock"
-                  className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                  className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
             </div>
@@ -247,7 +247,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                         minPerRuntime: parseInteger(e.target.value, 1),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="Max / Runtime">
@@ -259,7 +259,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                         maxPerRuntime: parseInteger(e.target.value, 10),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
               </div>
@@ -273,7 +273,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                         idleTimeoutSeconds: parseInteger(e.target.value, 300),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="Max Uses">
@@ -285,7 +285,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                         maxUses: parseInteger(e.target.value, 100),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <SwitchField

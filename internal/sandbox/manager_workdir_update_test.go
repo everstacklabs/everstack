@@ -36,7 +36,7 @@ func TestUpdateInstanceWorkDir_InMemory(t *testing.T) {
 	stub := &fullBackendStub{}
 	inst := &Instance{
 		ID:     "sbx_test_1",
-		Config: InstanceConfig{WorkDir: "/trooper"},
+		Config: InstanceConfig{WorkDir: "/workspace"},
 	}
 	m := &SandboxManager{
 		backend:            stub,

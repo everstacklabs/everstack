@@ -31,12 +31,16 @@ func newWhoamiCmd() *cobra.Command {
 			}
 
 			resolved := clicfg.Resolve(cfg, "", "", "", "", "")
-			f := client.New(client.Options{
+			options := client.Options{
 				APIURL:      resolved.APIURL,
 				AccessToken: tok.AccessToken,
 				APIKey:      tok.APIKey,
 				OrgID:       tok.OrgID,
-			})
+			}
+			if tok.RefreshToken != "" {
+				options.AccessTokenSource = credentials.NewSource(cfg.ActiveContext, resolved.APIURL, nil)
+			}
+			f := client.New(options)
 
 			who, err := f.Whoami(cmd.Context())
 			if err != nil {

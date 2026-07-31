@@ -14,6 +14,16 @@ const { Dialog, DialogContent, DialogTitle, DialogDescription, Button, Input, La
 
 export const CLASSIFICATION_RULES_QUERY_KEY = ['trace-classification-rules'] as const
 
+const DIALOG_CONTENT_CLASS = 'max-w-2xl gap-0 overflow-hidden p-0'
+const DIALOG_HEADER_CLASS = 'border-b border-brand-main-600 px-5 py-4 pr-10 light:border-border'
+const DIALOG_BODY_CLASS = 'flex max-h-[min(640px,calc(100vh-10rem))] flex-col overflow-hidden'
+const LIST_CLASS = 'flex max-h-72 flex-col gap-2 overflow-auto px-5 py-4 scrollbar-macos'
+const FORM_CLASS = 'border-t border-brand-main-600 bg-brand-main-950/45 px-5 py-4 light:border-border light:bg-black/[0.02]'
+const FIELD_CLASS = 'space-y-1.5'
+const INPUT_CLASS = 'h-9 w-full rounded border-brand-main-600 bg-brand-main-950/60 text-xs text-brand-main-50 placeholder:text-brand-main-50 light:bg-white light:text-black light:placeholder:text-black'
+const LABEL_CLASS = 'text-[11px] font-medium uppercase tracking-wide text-brand-main-50 light:text-black'
+const HELP_CLASS = 'min-h-4 text-[11px] leading-snug text-brand-main-50 light:text-black'
+
 const EMPTY_RULES: ClassificationRule[] = []
 
 const PATTERN_PATTERN = /^[a-zA-Z0-9_.:/%-]{1,128}$/
@@ -70,90 +80,95 @@ export function ClassificationRulesManager() {
             >
                 <Tags className="size-3.5" />
                 Rules
-                {rules.length > 0 && <span className="text-white/50">({rules.length})</span>}
+                {rules.length > 0 && <span className="text-brand-main-50 light:text-black">({rules.length})</span>}
             </Button>
 
             <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent className="max-w-lg">
-                    <DialogTitle>Classification rules</DialogTitle>
-                    <DialogDescription>
-                        Tag traces by span name. Spans matching a pattern add the kind to the
-                        trace's Type, on top of the built-in agent/workflow/sandbox kinds.
-                    </DialogDescription>
+                <DialogContent className={DIALOG_CONTENT_CLASS}>
+                    <div className={DIALOG_HEADER_CLASS}>
+                        <DialogTitle>Classification rules</DialogTitle>
+                        <DialogDescription className="mt-1 max-w-xl">
+                            Tag traces by span name. Matching spans add a kind to the Type column
+                            alongside the built-in agent, workflow, and sandbox kinds.
+                        </DialogDescription>
+                    </div>
 
-                    <div className="flex flex-col gap-2 mt-2 max-h-72 overflow-auto">
-                        {rules.length === 0 ? (
-                            <p className="text-xs text-white/40 py-2">No rules yet. Add one below.</p>
-                        ) : (
-                            rules.map((r) => (
-                                <div
-                                    key={`${r.pattern}|${r.kind}`}
-                                    className="flex items-center justify-between gap-2 rounded-md border border-brand-main-600 bg-brand-main-800/60 px-3 py-1.5"
-                                >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                        <span className="text-xs text-white/70 font-mono truncate">{r.pattern}</span>
-                                        <span className="text-white/30">→</span>
+                    <div className={DIALOG_BODY_CLASS}>
+                        <div className={LIST_CLASS}>
+                            {rules.length === 0 ? (
+                                <div className="rounded border border-dashed border-brand-main-600 bg-brand-main-900/35 px-4 py-5 text-center text-xs text-brand-main-50 light:border-border light:bg-black/[0.02] light:text-black">
+                                    No rules yet. Add one below.
+                                </div>
+                            ) : (
+                                rules.map((r) => (
+                                    <div
+                                        key={`${r.pattern}|${r.kind}`}
+                                        className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 rounded border border-brand-main-600 bg-brand-main-800/60 px-3 py-2 light:border-border light:bg-black/[0.02]"
+                                    >
+                                        <span className="min-w-0 truncate text-xs text-brand-main-50 light:text-black">{r.pattern}</span>
                                         <Badge
                                             variant="outline"
-                                            className="text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/80 capitalize"
+                                            className="min-w-0 max-w-36 truncate border-brand-main-500 bg-brand-main-700/50 px-2 py-0.5 text-xs capitalize text-brand-main-50 light:text-black"
                                         >
                                             {r.kind}
                                         </Badge>
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="size-7 shrink-0"
+                                            disabled={remove.isPending}
+                                            onClick={() => remove.mutate({ pattern: r.pattern, kind: r.kind })}
+                                        >
+                                            <Trash2 className="size-3.5 text-brand-main-50 light:text-black" />
+                                        </Button>
                                     </div>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="size-7 shrink-0"
-                                        disabled={remove.isPending}
-                                        onClick={() => remove.mutate({ pattern: r.pattern, kind: r.kind })}
-                                    >
-                                        <Trash2 className="size-3.5 text-white/50" />
-                                    </Button>
-                                </div>
-                            ))
-                        )}
-                    </div>
+                                ))
+                            )}
+                        </div>
 
-                    <div className="mt-4 flex flex-col gap-3 border-t border-brand-main-600 pt-4">
-                        <div className="grid grid-cols-2 gap-3">
-                            <div className="flex flex-col gap-1">
-                                <Label className="text-xs">Span name pattern</Label>
-                                <Input
-                                    value={pattern}
-                                    onChange={(e) => setPattern(e.target.value)}
-                                    placeholder="retriever.%"
-                                    className="h-8 text-xs"
-                                />
-                                {pattern !== '' && !patternValid && (
-                                    <span className="text-[11px] text-red-400">
-                                        Use % as the wildcard; letters, numbers, . _ : / - only.
-                                    </span>
-                                )}
+                        <div className={FORM_CLASS}>
+                            <div className="grid gap-3 sm:grid-cols-[minmax(0,1.25fr)_minmax(160px,0.75fr)]">
+                                <div className={FIELD_CLASS}>
+                                    <Label className={LABEL_CLASS}>Span name pattern</Label>
+                                    <Input
+                                        value={pattern}
+                                        onChange={(e) => setPattern(e.target.value)}
+                                        placeholder="retriever.%"
+                                        className={INPUT_CLASS}
+                                    />
+                                    <p className={pattern !== '' && !patternValid ? 'min-h-4 text-[11px] leading-snug text-red-400' : HELP_CLASS}>
+                                        {pattern !== '' && !patternValid
+                                            ? 'Use % as the wildcard; letters, numbers, . _ : / - only.'
+                                            : 'Use % for wildcard matches.'}
+                                    </p>
+                                </div>
+                                <div className={FIELD_CLASS}>
+                                    <Label className={LABEL_CLASS}>Kind</Label>
+                                    <Input
+                                        value={kind}
+                                        onChange={(e) => setKind(e.target.value)}
+                                        placeholder="retrieval"
+                                        className={INPUT_CLASS}
+                                    />
+                                    <p className={kind !== '' && !kindValid ? 'min-h-4 text-[11px] leading-snug text-red-400' : HELP_CLASS}>
+                                        {kind !== '' && !kindValid
+                                            ? 'Letters, numbers, space, _ and - only.'
+                                            : 'Shown as a Type badge.'}
+                                    </p>
+                                </div>
                             </div>
-                            <div className="flex flex-col gap-1">
-                                <Label className="text-xs">Kind</Label>
-                                <Input
-                                    value={kind}
-                                    onChange={(e) => setKind(e.target.value)}
-                                    placeholder="retrieval"
-                                    className="h-8 text-xs"
-                                />
-                                {kind !== '' && !kindValid && (
-                                    <span className="text-[11px] text-red-400">
-                                        Letters, numbers, space, _ and - only.
-                                    </span>
-                                )}
+                            <div className="mt-4 flex justify-end">
+                                <Button
+                                    size="sm"
+                                    className="h-8 gap-1.5 text-xs"
+                                    disabled={!canAdd || add.isPending}
+                                    onClick={() => canAdd && add.mutate()}
+                                >
+                                    <Plus className="size-3.5" />
+                                    Add rule
+                                </Button>
                             </div>
                         </div>
-                        <Button
-                            size="sm"
-                            className="h-8 gap-1.5 self-start text-xs"
-                            disabled={!canAdd || add.isPending}
-                            onClick={() => canAdd && add.mutate()}
-                        >
-                            <Plus className="size-3.5" />
-                            Add rule
-                        </Button>
                     </div>
                 </DialogContent>
             </Dialog>

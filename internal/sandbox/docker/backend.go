@@ -178,7 +178,7 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	// Build environment variables
 	workDir := config.WorkDir
 	if workDir == "" {
-		workDir = "/trooper"
+		workDir = "/workspace"
 	}
 
 	// Set HOME to the writable trooper so the shell can write history/profile
@@ -195,13 +195,13 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	//   PATH               — prepend trooper bin dirs so globally installed tools are found
 	envSlice := []string{
 		"HOME=" + workDir,
-		"TMPDIR=/trooper/.tmp",
-		"NPM_CONFIG_PREFIX=/trooper/.npm-global",
-		"NPM_CONFIG_CACHE=/trooper/.npm-cache",
-		"PIP_TARGET=/trooper/.pip-packages",
-		"CARGO_HOME=/trooper/.cargo",
-		"GOPATH=/trooper/.go",
-		"PATH=/trooper/.npm-global/bin:/trooper/.pip-packages/bin:/trooper/.cargo/bin:/trooper/.go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"TMPDIR=/workspace/.tmp",
+		"NPM_CONFIG_PREFIX=/workspace/.npm-global",
+		"NPM_CONFIG_CACHE=/workspace/.npm-cache",
+		"PIP_TARGET=/workspace/.pip-packages",
+		"CARGO_HOME=/workspace/.cargo",
+		"GOPATH=/workspace/.go",
+		"PATH=/workspace/.npm-global/bin:/workspace/.pip-packages/bin:/workspace/.cargo/bin:/workspace/.go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 	}
 	for k, v := range config.EnvVars {
 		envSlice = append(envSlice, fmt.Sprintf("%s=%s", k, v))
@@ -213,7 +213,7 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	// Init command creates package-manager directories before sleeping.
 	// The trooper tmpfs starts empty, so npm/pip/cargo need their target
 	// directories created up-front to avoid failures on first use.
-	// If a repo is bind-mounted at /repo, create a symlink /trooper/repo → /repo for convenience.
+	// If a repo is bind-mounted at /repo, create a symlink /workspace/repo → /repo for convenience.
 	repoSymlink := ""
 	if config.RepoHostPath != "" {
 		repoSymlink = " && ln -sf /repo " + workDir + "/repo"
@@ -451,7 +451,7 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 
 	workDir := req.WorkDir
 	if workDir == "" {
-		workDir = "/trooper"
+		workDir = "/workspace"
 	}
 
 	var envSlice []string
@@ -520,19 +520,23 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 	inspectCtx, inspectCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer inspectCancel()
 
-	// Capture exec output into the application log buffer
-	sl := b.getOrCreateLogs(id)
-	now := time.Now()
-	cmdStr := strings.Join(req.Command, " ")
-	sl.Append(logbuffer.Entry{Timestamp: now, Stream: "system", Line: fmt.Sprintf("$ %s", cmdStr)})
-	if s := stdout.String(); s != "" {
-		for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-			sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stdout", Line: line})
+	// Capture exec output into the application log buffer, unless this is an
+	// internal introspection exec (SilentLog) whose plumbing would just be
+	// noise in the user-facing Logs tab.
+	if !req.SilentLog {
+		sl := b.getOrCreateLogs(id)
+		now := time.Now()
+		cmdStr := strings.Join(req.Command, " ")
+		sl.Append(logbuffer.Entry{Timestamp: now, Stream: "system", Line: fmt.Sprintf("$ %s", cmdStr)})
+		if s := stdout.String(); s != "" {
+			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stdout", Line: line})
+			}
 		}
-	}
-	if s := stderr.String(); s != "" {
-		for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-			sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stderr", Line: line})
+		if s := stderr.String(); s != "" {
+			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stderr", Line: line})
+			}
 		}
 	}
 
@@ -569,7 +573,7 @@ func (b *DockerBackend) WriteFile(ctx context.Context, id string, path string, c
 	encoded := base64.StdEncoding.EncodeToString(content)
 
 	// mkdir -p ensures parent directories exist — the writable tmpfs starts
-	// empty so any nested path like /trooper/a/b/file.txt would fail without it.
+	// empty so any nested path like /workspace/a/b/file.txt would fail without it.
 	dir := filepath.Dir(path)
 	execConfig := container.ExecOptions{
 		Cmd:          []string{"sh", "-c", fmt.Sprintf("mkdir -p '%s' && echo '%s' | base64 -d > '%s'", dir, encoded, path)},

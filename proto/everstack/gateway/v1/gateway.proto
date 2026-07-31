@@ -164,6 +164,8 @@ message LicenseInfo {
   repeated UsageLimit usage_limits = 8;
   string tenant_id = 9;      // Organization/tenant ID
   string instance_id = 10;   // Gateway instance ID
+  // Sandbox compute is always paid, including on the Free platform plan.
+  bool sandbox_billing_enabled = 11;
 }
 
 message UsageLimit {

@@ -10,12 +10,12 @@ interface NodeExecutionDetailsProps {
 }
 
 const VALUE_STYLE_MAP: Record<string, { color: string; bg: string }> = {
-    pass: { color: 'text-emerald-400', bg: 'bg-emerald-500/20' },
-    block: { color: 'text-red-400', bg: 'bg-red-500/20' },
-    hit: { color: 'text-emerald-400', bg: 'bg-emerald-500/20' },
-    miss: { color: 'text-amber-400', bg: 'bg-amber-500/20' },
-    true: { color: 'text-emerald-400', bg: 'bg-emerald-500/20' },
-    false: { color: 'text-red-400', bg: 'bg-red-500/20' },
+    pass: { color: 'text-emerald-400 light:text-emerald-600', bg: 'bg-emerald-500/20' },
+    block: { color: 'text-red-400 light:text-red-600', bg: 'bg-red-500/20' },
+    hit: { color: 'text-emerald-400 light:text-emerald-600', bg: 'bg-emerald-500/20' },
+    miss: { color: 'text-amber-400 light:text-amber-700', bg: 'bg-amber-500/20' },
+    true: { color: 'text-emerald-400 light:text-emerald-600', bg: 'bg-emerald-500/20' },
+    false: { color: 'text-red-400 light:text-red-600', bg: 'bg-red-500/20' },
 }
 
 function formatNumber(value: string): string {
@@ -51,7 +51,7 @@ function renderValue(key: string, value: string) {
     if (isBooleanField(value)) {
         const isTrue = value === 'true'
         return (
-            <span className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${isTrue ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'}`}>
+            <span className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${isTrue ? 'bg-emerald-500/20 text-emerald-400 light:text-emerald-600' : 'bg-red-500/20 text-red-400 light:text-red-600'}`}>
                 {value}
             </span>
         )
@@ -148,7 +148,7 @@ function AudioPlayback({ base64Audio, contentType }: { base64Audio: string; cont
                 onClick={toggle}
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-main-700 hover:bg-brand-main-600 transition-colors"
             >
-                <Icon icon={playing ? 'lucide:pause' : 'lucide:play'} className="h-3 w-3 text-white" />
+                <Icon icon={playing ? 'lucide:pause' : 'lucide:play'} className="h-3 w-3 text-white light:text-brand-main-50" />
             </button>
             <div className="flex-1 min-w-0 space-y-0.5">
                 <input
@@ -160,7 +160,7 @@ function AudioPlayback({ base64Audio, contentType }: { base64Audio: string; cont
                     onChange={handleSeek}
                     className="w-full h-1 rounded-full appearance-none cursor-pointer bg-brand-main-700 accent-emerald-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-2.5 [&::-webkit-slider-thumb]:w-2.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-500"
                 />
-                <span className="text-[9px] text-white/40">
+                <span className="text-[9px] text-white/40 light:text-black/40">
                     {fmt(currentTime)}{duration > 0 ? ` / ${fmt(duration)}` : ''}
                 </span>
             </div>
@@ -170,7 +170,7 @@ function AudioPlayback({ base64Audio, contentType }: { base64Audio: string; cont
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-brand-main-700 transition-colors"
                 title="Download"
             >
-                <Icon icon="lucide:download" className="h-3 w-3 text-white/50 hover:text-white" />
+                <Icon icon="lucide:download" className="h-3 w-3 text-white/50 light:text-black/50 hover:text-white light:hover:text-brand-main-50" />
             </button>
         </div>
     )
@@ -223,8 +223,8 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                         <Icon icon="lucide:layers" className="size-6 text-brand-secondary-400" />
                     </div>
                 </div>
-                <h3 className="text-sm font-medium text-white mb-1">No node execution data yet</h3>
-                <p className="text-xs text-white/40">Execute a workflow to see per-node details</p>
+                <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No node execution data yet</h3>
+                <p className="text-xs text-white/40 light:text-black/40">Execute a workflow to see per-node details</p>
             </div>
         )
     }
@@ -262,7 +262,7 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                                         className="h-3 w-3"
                                     />
                                 </div>
-                                <span className="text-xs font-medium text-white">
+                                <span className="text-xs font-medium text-white light:text-brand-main-50">
                                     {event.nodeLabel || event.nodeType}
                                 </span>
                             </div>
@@ -273,9 +273,9 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                                     </span>
                                 )}
                                 {isError ? (
-                                    <Icon icon="lucide:x-circle" className="h-3.5 w-3.5 text-red-400" />
+                                    <Icon icon="lucide:x-circle" className="h-3.5 w-3.5 text-red-400 light:text-red-600" />
                                 ) : (
-                                    <Icon icon="lucide:check-circle" className="h-3.5 w-3.5 text-emerald-400" />
+                                    <Icon icon="lucide:check-circle" className="h-3.5 w-3.5 text-emerald-400 light:text-emerald-600" />
                                 )}
                             </div>
                         </div>
@@ -283,7 +283,7 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                         {/* Error message */}
                         {isError && event.error && (
                             <div className="px-3 py-1.5 bg-red-500/10 border-b border-brand-main-700/50">
-                                <p className="text-[10px] text-red-400 break-all">{event.error}</p>
+                                <p className="text-[10px] text-red-400 light:text-red-600 break-all">{event.error}</p>
                             </div>
                         )}
 

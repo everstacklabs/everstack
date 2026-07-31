@@ -12,14 +12,14 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## Authentication
 
-All sandbox commands accept `--api-key` and `--api-url` flags. For interactive use, run `evs login` first and credentials are applied automatically.
+Run `evs login` once and sandbox commands automatically use the active context's saved endpoint and credential. Connection flags remain available as per-command overrides.
 
 ```bash
-# Explicit flags
-evs sandbox list --api-key <key> --api-url https://api.everstack.ai
-
 # After evs login, no flags needed
 evs sandbox list
+
+# Optional one-command override
+evs sandbox list --api-key <key> --api-url https://api.your-domain.com
 ```
 
 ## Commands
@@ -303,8 +303,8 @@ These flags are available on all `evs sandbox` subcommands:
 
 | Flag | Default | Description |
 |---|---|---|
-| `--api-key` | `EVS_API_KEY` env | API key for authentication |
-| `--api-url` | `http://localhost:8089` | API server URL |
+| `--api-key` | Active login | API key override (env: `EVS_API_KEY`) |
+| `--api-url` | Active context | API server URL override (env: `EVS_API_URL`) |
 | `--tenant-id` | | Tenant ID override |
 | `--timeout` | `30s` | Request timeout |
 | `--json` | | Output raw JSON |

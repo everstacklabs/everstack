@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -132,14 +133,15 @@ func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now 
 	if len(sched.EvalConfig) > 0 {
 		evalConfig = sched.EvalConfig
 	}
+	datasetVersionID := datasetVersionIDFromEvalConfig(evalConfig)
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO eval_runs (id, tenant_id, dataset_id, name, status,
-			eval_target_type, eval_target_id, eval_config, scorer_config_ids,
+			eval_target_type, eval_target_id, eval_config, scorer_config_ids, dataset_version_id,
 			created_at, updated_at)
-		VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, NOW(), NOW())
+		VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, NULLIF($9, ''), NOW(), NOW())
 	`, runID, sched.TenantID, sched.DatasetID, runName,
-		sched.EvalTargetType, sched.EvalTargetID, evalConfig, sched.ScorerConfigIDs)
+		sched.EvalTargetType, sched.EvalTargetID, evalConfig, sched.ScorerConfigIDs, datasetVersionID)
 	if err != nil {
 		return fmt.Errorf("create eval run: %w", err)
 	}
@@ -161,6 +163,17 @@ func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now 
 
 	logger.Info("scheduler: created eval run ", runID, " from schedule ", sched.ID)
 	return err
+}
+
+func datasetVersionIDFromEvalConfig(evalConfig []byte) string {
+	var cfg map[string]interface{}
+	if len(evalConfig) == 0 || json.Unmarshal(evalConfig, &cfg) != nil {
+		return ""
+	}
+	if value, ok := cfg["dataset_version_id"].(string); ok {
+		return strings.TrimSpace(value)
+	}
+	return ""
 }
 
 func (s *Scheduler) computeNextRun(cronExpr, tz string, from time.Time) (time.Time, error) {

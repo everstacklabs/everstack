@@ -74,7 +74,7 @@ export function AgentCardBlock({ data }: AgentCardBlockProps) {
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-white truncate">
+              <span className="text-sm font-medium text-white truncate light:text-brand-main-50">
                 {name || id}
               </span>
               {action && actionLabel(action) && (
@@ -87,14 +87,14 @@ export function AgentCardBlock({ data }: AgentCardBlockProps) {
                   <span
                     className={`size-1.5 rounded-full ${statusColor(status)}`}
                   />
-                  <span className="text-[10px] text-white/40 capitalize">
+                  <span className="text-[10px] text-white/40 capitalize light:text-black/40">
                     {status}
                   </span>
                 </span>
               )}
             </div>
             {description && (
-              <p className="text-xs text-white/50 truncate mt-0.5">
+              <p className="text-xs text-white/50 truncate mt-0.5 light:text-black/50">
                 {description}
               </p>
             )}
@@ -111,7 +111,7 @@ export function AgentCardBlock({ data }: AgentCardBlockProps) {
                 e.stopPropagation()
                 navigate({ to: `/deployments/agents/${id}/chat` })
               }}
-              className="text-white/40 hover:text-white/70"
+              className="text-white/40 hover:text-white/70 light:text-black/40 light:hover:text-black/70"
             >
               <MessageSquare className="size-3.5" />
             </Button>
@@ -123,7 +123,7 @@ export function AgentCardBlock({ data }: AgentCardBlockProps) {
                 e.stopPropagation()
                 navigate({ to: `/deployments/agents/${id}/settings` })
               }}
-              className="text-white/40 hover:text-white/70"
+              className="text-white/40 hover:text-white/70 light:text-black/40 light:hover:text-black/70"
             >
               <Settings className="size-3.5" />
             </Button>
@@ -132,7 +132,7 @@ export function AgentCardBlock({ data }: AgentCardBlockProps) {
       </div>
 
       {!isDeleted && (model || tools.length > 0) && (
-        <div className="mt-2 flex items-center gap-3 text-[11px] text-white/40">
+        <div className="mt-2 flex items-center gap-3 text-[11px] text-white/40 light:text-black/40">
           {model && <span className="font-mono">{model}</span>}
           {tools.length > 0 && (
             <span>

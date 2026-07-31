@@ -59,9 +59,9 @@ type ProvisionConfig struct {
 	Identity       IdentityFiles
 	Databases      DatabaseConfig
 	// WorkDir is the workspace path inside the sandbox — typically
-	// /trooper, but the agent composer's "Working Directory" field
+	// /workspace, but the agent composer's "Working Directory" field
 	// can override it. Empty means "use the sandbox manager's default"
-	// (which currently resolves to /trooper) so existing callers that
+	// (which currently resolves to /workspace) so existing callers that
 	// don't set this stay on the old behavior.
 	WorkDir string
 }
@@ -142,10 +142,10 @@ func (m *Manager) SyncIdentityFiles(ctx context.Context, sessionID string, ident
 	}
 
 	files := map[string]string{
-		"/trooper/SOUL.md":     identity.SoulMD,
-		"/trooper/IDENTITY.md": identity.IdentityMD,
-		"/trooper/USER.md":     identity.UserMD,
-		"/trooper/ROLE.md":     identity.RoleMD,
+		"/workspace/SOUL.md":     identity.SoulMD,
+		"/workspace/IDENTITY.md": identity.IdentityMD,
+		"/workspace/USER.md":     identity.UserMD,
+		"/workspace/ROLE.md":     identity.RoleMD,
 	}
 
 	var errs []string

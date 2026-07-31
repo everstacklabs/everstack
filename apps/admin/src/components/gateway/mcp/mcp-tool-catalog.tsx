@@ -63,7 +63,7 @@ export function McpToolCatalog() {
             width: 180,
             minWidth: 100,
             render: (tool: McpTool) => (
-                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-300">
+                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/15 text-blue-300 light:text-blue-600">
                     {serverMap.get(tool.serverId) ?? tool.serverId}
                 </span>
             ),
@@ -99,10 +99,10 @@ export function McpToolCatalog() {
                                 />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
                             No tools discovered yet
                         </h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Tools are discovered automatically when MCP servers are registered and connected.
                         </p>
                     </div>

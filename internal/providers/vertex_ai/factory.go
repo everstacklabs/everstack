@@ -17,6 +17,7 @@ import (
 func init() {
 	factory.Default.Register("vertex-ai", func(in factory.AggregatedInput) (gw.Provider, error) {
 		var credentials string
+		var selectedKeyID, selectedKeyName string
 		if len(in.APIKeys) > 0 {
 			domainKeys := make([]*provider_api_keys.ProviderAPIKey, len(in.APIKeys))
 			for i, k := range in.APIKeys {
@@ -27,6 +28,8 @@ func init() {
 			if err != nil {
 				return nil, fmt.Errorf("no available Vertex AI credentials: %w", err)
 			}
+			selectedKeyID = selectedKey.ID
+			selectedKeyName = selectedKey.KeyName
 			credentials = selectedKey.KeyEncrypted
 		} else {
 			credentials = in.APIKey
@@ -41,12 +44,7 @@ func init() {
 			return nil, err
 		}
 
-		var tracedProvider gw.Provider
-		if in.CatalogCache != nil {
-			tracedProvider = tracing.NewMiddlewareWithCatalog(baseProvider, in.CatalogCache)
-		} else {
-			tracedProvider = tracing.NewMiddleware(baseProvider)
-		}
+		tracedProvider := tracing.NewMiddlewareWithKey(baseProvider, in.CatalogCache, selectedKeyID, selectedKeyName)
 
 		return logging.NewMiddleware(tracedProvider, logging.SelectExtractor(baseProvider.Name())), nil
 	})

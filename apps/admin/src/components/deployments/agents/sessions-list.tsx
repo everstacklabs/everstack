@@ -15,7 +15,7 @@ const SESSION_STATUS_STYLES: Record<number, { label: string; className: string }
     [SessionStatus.WAITING_FOR_INPUT]: { label: 'Waiting', className: 'bg-brand-secondary-500/15 text-brand-secondary-200' },
     [SessionStatus.WAITING_FOR_APPROVAL]: { label: 'Approval', className: 'bg-brand-secondary-700/25 text-brand-secondary-300' },
     [SessionStatus.COMPLETED]: { label: 'Completed', className: 'bg-brand-secondary-400 text-brand-secondary-800' },
-    [SessionStatus.FAILED]: { label: 'Failed', className: 'bg-red-500/15 text-red-400' },
+    [SessionStatus.FAILED]: { label: 'Failed', className: 'bg-red-500/15 text-red-400 light:text-red-600' },
     [SessionStatus.CANCELLED]: { label: 'Cancelled', className: 'bg-brand-main-700/30 text-brand-main-300' },
 }
 
@@ -72,7 +72,7 @@ export function SessionsList({ sessions }: SessionsListProps) {
             width: 180,
             minWidth: 120,
             render: (session: AgentSession) => (
-                <span className="text-sm text-white/90">
+                <span className="text-sm text-white/90 light:text-black/90">
                     {agentNameMap.get(session.agentId) ?? session.agentId.slice(0, 12) + '...'}
                 </span>
             ),
@@ -107,7 +107,7 @@ export function SessionsList({ sessions }: SessionsListProps) {
             width: 70,
             minWidth: 60,
             render: (session: AgentSession) => (
-                <span className="text-sm text-white/70 tabular-nums">{session.turnCount}</span>
+                <span className="text-sm text-white/70 light:text-black/70 tabular-nums">{session.turnCount}</span>
             ),
         },
         {
@@ -116,7 +116,7 @@ export function SessionsList({ sessions }: SessionsListProps) {
             width: 100,
             minWidth: 80,
             render: (session: AgentSession) => (
-                <span className="text-sm text-white/70 tabular-nums">
+                <span className="text-sm text-white/70 light:text-black/70 tabular-nums">
                     {session.totalTokens > 0 ? session.totalTokens.toLocaleString() : '-'}
                 </span>
             ),
@@ -127,7 +127,7 @@ export function SessionsList({ sessions }: SessionsListProps) {
             width: 170,
             minWidth: 140,
             render: (session: AgentSession) => (
-                <span className="text-sm text-white/50">{formatTimestamp(session.createdAt)}</span>
+                <span className="text-sm text-white/50 light:text-black/50">{formatTimestamp(session.createdAt)}</span>
             ),
         },
         {
@@ -144,7 +144,7 @@ export function SessionsList({ sessions }: SessionsListProps) {
                     <div data-row-actions>
                         <button
                             type="button"
-                            className="px-2 py-1 rounded text-xs text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                            className="px-2 py-1 rounded text-xs text-red-400 light:text-red-600 hover:text-red-300 light:hover:text-red-700 hover:bg-red-500/10 transition-colors disabled:opacity-50"
                             onClick={(e) => handleCancel(e, session.id)}
                             disabled={cancelMutation.isPending}
                         >
@@ -171,8 +171,8 @@ export function SessionsList({ sessions }: SessionsListProps) {
                                 <Iconify.Icon icon="heroicons:chat-bubble-left-right" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No sessions found</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sessions found</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Sessions will appear here when agents are run.
                         </p>
                     </div>

@@ -6,7 +6,7 @@ export interface AuthLayoutProps {
 
 export function AuthLayout({ children }: AuthLayoutProps) {
     return (
-        <div className="min-h-screen bg-zinc-950 flex flex-col">
+        <div className="min-h-screen bg-zinc-950 light:bg-zinc-50 flex flex-col">
             {/* Background pattern */}
             <div
                 className="fixed inset-0 opacity-30"

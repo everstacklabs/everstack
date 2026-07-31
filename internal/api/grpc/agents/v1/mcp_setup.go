@@ -54,12 +54,15 @@ func (s *Server) HandleMCPConfig(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"client":      client,
-		"config_file": cc.ConfigFile,
+		"client":       client,
+		"config_file":  cc.ConfigFile,
 		"config_block": string(configJSON),
 		"instructions": []string{
-			"1. Install the Everstack CLI: curl -sSL https://get.everstack.ai | sh",
-			"2. Login: everstack login",
+			// get.everstack.ai/ only 302s to the docs page with an empty body, so
+			// the bare host piped into a shell was a no-op. The script lives at
+			// /install.sh and is bash, not sh.
+			"1. Install the Everstack CLI: curl -fsSL https://get.everstack.ai/install.sh | bash",
+			"2. Login: evs login",
 			"3. Add the config block to " + cc.ConfigFile,
 			"4. Restart " + client,
 			"5. The 'Everstack' MCP server will appear in your tools list",

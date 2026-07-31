@@ -8,6 +8,7 @@ import {
     type ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import { ui } from '@everstack/ui'
 import { useStudioStore } from '@/stores/studio-store'
 import type { StudioNode, StudioEdge } from '../types'
 import StudioNodeComponent from './studio-node'
@@ -22,6 +23,7 @@ import { createContext, useContext } from 'react'
 export const ReactFlowInstanceContext = createContext<React.RefObject<ReactFlowInstance<StudioNode, StudioEdge> | null> | null>(null)
 
 export function StudioCanvas() {
+    const isLight = ui.useChartMode() === 'light'
     const reactFlowWrapper = useRef<HTMLDivElement>(null)
     const reactFlowInstance = useRef<ReactFlowInstance<StudioNode, StudioEdge> | null>(null)
     const contextValue = useContext(ReactFlowInstanceContext)
@@ -176,12 +178,12 @@ export function StudioCanvas() {
                 defaultEdgeOptions={{
                     type: 'studioEdge',
                     animated: true,
-                    style: { stroke: '#525252', strokeWidth: 1 },
+                    style: { stroke: isLight ? '#b0b0b0' : '#525252', strokeWidth: 1 },
                     markerEnd: {
                         type: MarkerType.ArrowClosed,
                         width: 8,
                         height: 8,
-                        color: '#525252',
+                        color: isLight ? '#b0b0b0' : '#525252',
                     },
                 }}
             >
@@ -189,14 +191,14 @@ export function StudioCanvas() {
                     variant={BackgroundVariant.Dots}
                     gap={20}
                     size={1}
-                    color="#323232"
+                    color={isLight ? '#d4d4d4' : '#323232'}
                 />
                 <MiniMap
                     position="bottom-right"
                     pannable zoomable
                     className="!bg-brand-main-900 !border-brand-main-600"
-                    maskColor="rgba(0, 0, 0, 0.6)"
-                    nodeColor="#525252"
+                    maskColor={isLight ? 'rgba(255, 255, 255, 0.6)' : 'rgba(0, 0, 0, 0.6)'}
+                    nodeColor={isLight ? '#a3a3a3' : '#525252'}
                     style={{
                         opacity: minimapVisible ? 1 : 0,
                         pointerEvents: minimapVisible ? 'auto' : 'none',

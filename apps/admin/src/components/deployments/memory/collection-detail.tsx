@@ -12,7 +12,7 @@ export function CollectionDetail({ collectionName }: Props) {
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70">
+            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                 <Loader loaderText="Loading collection..." />
             </div>
         )
@@ -20,7 +20,7 @@ export function CollectionDetail({ collectionName }: Props) {
 
     if (error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400">
+            <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
                 Error: {error.message}
             </div>
         )
@@ -28,11 +28,11 @@ export function CollectionDetail({ collectionName }: Props) {
 
     if (!collection) {
         return (
-            <div className="flex-1 flex flex-col items-center justify-center gap-4 text-white/60">
+            <div className="flex-1 flex flex-col items-center justify-center gap-4 text-white/60 light:text-black/60">
                 <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
                     <Iconify.Icon icon="lucide:brain" className="size-10 text-brand-secondary-700" />
                 </span>
-                <p className="text-lg font-medium text-white/80">Collection not found</p>
+                <p className="text-lg font-medium text-white/80 light:text-black/80">Collection not found</p>
             </div>
         )
     }
@@ -60,8 +60,8 @@ export function CollectionDetail({ collectionName }: Props) {
 function MetadataItem({ label, value }: { label: string; value: string }) {
     return (
         <div className="bg-brand-main-800/50 border border-brand-main-700 rounded-lg p-3">
-            <div className="text-xs text-white/40 uppercase tracking-wider">{label}</div>
-            <div className="text-sm text-white/80 mt-1 font-mono">{value}</div>
+            <div className="text-xs text-white/40 light:text-black/40 uppercase tracking-wider">{label}</div>
+            <div className="text-sm text-white/80 light:text-black/80 mt-1 font-mono">{value}</div>
         </div>
     )
 }

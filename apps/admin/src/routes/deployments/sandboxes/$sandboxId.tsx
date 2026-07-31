@@ -36,8 +36,6 @@ export const Route = createFileRoute('/deployments/sandboxes/$sandboxId')({
     validateSearch: detailSearchSchema,
 })
 
-const TAB_TRIGGER_CLASS =
-    'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1'
 
 function SandboxDetailPage() {
     const { sandboxId } = Route.useParams()

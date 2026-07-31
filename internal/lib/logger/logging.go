@@ -55,7 +55,7 @@ type BracketFormatter struct {
 
 func NewDefaultBracketFormatter() *BracketFormatter {
 	return &BracketFormatter{
-		TimestampFormat: "2006-01-02T15:04:05.000-0400",
+		TimestampFormat: "2006-01-02T15:04:05.000-0700",
 		PadLevel:        true,
 		UppercaseLevel:  true,
 	}

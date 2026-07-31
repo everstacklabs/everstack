@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	defaultAPIURL    = "https://auth.everstack.ai"
+	defaultAPIURL    = ""
 	defaultOutput    = "table"
 	defaultTransport = "grpc"
 	configDir        = ".config/everstack"

@@ -42,7 +42,7 @@ export function LogsTab() {
                     placeholder="Filter logs..."
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
-                    className="bg-brand-main-800 border border-brand-main-600 text-white text-sm rounded px-2 py-1 ml-2 w-48"
+                    className="bg-brand-main-800 border border-brand-main-600 text-white light:text-brand-main-50 text-sm rounded px-2 py-1 ml-2 w-48"
                 />
 
                 <div className="flex-1" />
@@ -50,7 +50,7 @@ export function LogsTab() {
                 {isStreaming ? (
                     <button
                         onClick={stopStreaming}
-                        className="flex items-center gap-1 text-xs bg-red-500/20 text-red-400 border border-red-500/30 rounded px-2 py-1 hover:bg-red-500/30"
+                        className="flex items-center gap-1 text-xs bg-red-500/20 text-red-400 light:text-red-600 border border-red-500/30 rounded px-2 py-1 hover:bg-red-500/30"
                     >
                         <Iconify.Icon icon="heroicons:stop-solid" className="size-3" />
                         Stop
@@ -59,7 +59,7 @@ export function LogsTab() {
                     <button
                         onClick={startStreaming}
                         disabled={!activeSessionId}
-                        className="flex items-center gap-1 text-xs bg-green-500/20 text-green-400 border border-green-500/30 rounded px-2 py-1 hover:bg-green-500/30 disabled:opacity-50"
+                        className="flex items-center gap-1 text-xs bg-green-500/20 text-green-400 light:text-green-600 border border-green-500/30 rounded px-2 py-1 hover:bg-green-500/30 disabled:opacity-50"
                     >
                         <Iconify.Icon icon="heroicons:play-solid" className="size-3" />
                         Stream
@@ -68,7 +68,7 @@ export function LogsTab() {
 
                 <button
                     onClick={clearLogs}
-                    className="text-xs text-white/50 hover:text-white/70"
+                    className="text-xs text-white/50 light:text-black/50 hover:text-white/70 light:hover:text-black/70"
                 >
                     Clear
                 </button>
@@ -88,26 +88,26 @@ export function LogsTab() {
                                 <Iconify.Icon icon="heroicons:document-text" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
                             {!activeSessionId
                                 ? 'No session selected'
                                 : isStreaming
                                     ? 'Streaming — waiting for activity'
                                     : 'Stream not connected'}
                         </h3>
-                        <p className="text-sm text-white/50 max-w-md text-center leading-relaxed">
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-md text-center leading-relaxed">
                             {!activeSessionId ? (
                                 'Select a session to view logs.'
                             ) : isStreaming ? (
                                 <>
                                     Logs capture commands run via the Exec API and the
                                     interactive Shell. Run a command in the
-                                    {' '}<span className="text-white/75">Shell</span> tab,
+                                    {' '}<span className="text-white/75 light:text-black/75">Shell</span> tab,
                                     or trigger an agent tool, to see entries appear here.
                                 </>
                             ) : (
                                 <>
-                                    Click <span className="text-white/75">Stream</span> to
+                                    Click <span className="text-white/75 light:text-black/75">Stream</span> to
                                     start collecting logs. The stream auto-attaches when a
                                     session is selected; if it failed silently, retrying
                                     here reopens the connection.
@@ -117,7 +117,7 @@ export function LogsTab() {
                     </div>
                 ) : (
                     filteredLogs.map((line, i) => (
-                        <div key={i} className="text-white/80 py-0.5 hover:bg-white/5 px-1 whitespace-pre-wrap break-all">
+                        <div key={i} className="text-white/80 light:text-black/80 py-0.5 hover:bg-white/5 light:hover:bg-black/5 px-1 whitespace-pre-wrap break-all">
                             {line}
                         </div>
                     ))

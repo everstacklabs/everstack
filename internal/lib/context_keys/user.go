@@ -133,6 +133,17 @@ func GetUserRole(ctx context.Context) string {
 	return ""
 }
 
+// GetAuthenticatedUserID returns the concrete user identity populated by
+// either API-key/JWT authentication or the Admin UI's cookie-session
+// middleware. It does not synthesize an anonymous fallback, which makes it
+// suitable for audit actors and explicit user allowlists.
+func GetAuthenticatedUserID(ctx context.Context) string {
+	if userID := GetUserID(ctx); userID != "" {
+		return userID
+	}
+	return CloudUserIDFromContext(ctx)
+}
+
 // GetAPIKeyHash retrieves the API key hash from context.
 func GetAPIKeyHash(ctx context.Context) string {
 	if hash, ok := ctx.Value(APIKeyHashKey).(string); ok {

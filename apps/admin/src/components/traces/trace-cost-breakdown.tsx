@@ -68,12 +68,12 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
         return (
             <Card className="border-brand-main-500 bg-brand-main-900/50">
                 <CardHeader className="!pb-2">
-                    <CardTitle className="text-white text-sm flex items-center gap-1.5">
+                    <CardTitle className="text-brand-main-50 text-sm flex items-center gap-1.5 light:text-brand-main-50">
                         <DollarSign className="h-3.5 w-3.5 text-brand-main-300" />
                         Cost attribution
                     </CardTitle>
                 </CardHeader>
-                <CardContent className="!pt-0 flex items-center justify-center h-24 text-white/30 text-xs">
+                <CardContent className="!pt-0 flex items-center justify-center h-24 text-brand-main-50 text-xs light:text-black">
                     No cost recorded on this trace.
                 </CardContent>
             </Card>
@@ -83,13 +83,13 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
     return (
         <Card className="border-brand-main-500 bg-brand-main-900/50">
             <CardHeader className="!pb-2 flex flex-row items-center justify-between">
-                <CardTitle className="text-white text-sm flex items-center gap-1.5">
+                <CardTitle className="text-brand-main-50 text-sm flex items-center gap-1.5 light:text-brand-main-50">
                     <DollarSign className="h-3.5 w-3.5 text-brand-main-300" />
                     Cost attribution
                 </CardTitle>
-                <div className="text-xs text-white/40">
-                    Total <span className="font-mono text-white/70">${total.toFixed(4)}</span>
-                    <span className="ml-2 text-white/30">
+                <div className="text-xs text-brand-main-50 light:text-black">
+                    Total <span className="text-brand-main-50 light:text-black">${total.toFixed(4)}</span>
+                    <span className="ml-2 text-brand-main-50 light:text-black">
                         {rows.length} span{rows.length === 1 ? '' : 's'}
                     </span>
                 </div>
@@ -116,15 +116,15 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                                     <span className="text-xs text-zinc-200 truncate">
                                         {shorten(row.name)}
                                     </span>
-                                    <span className="text-[10px] text-white/35 shrink-0">
+                                    <span className="text-[10px] text-brand-main-50 shrink-0 light:text-black">
                                         {row.group}
                                     </span>
                                 </div>
-                                <div className="shrink-0 flex items-baseline gap-2 font-mono">
+                                <div className="shrink-0 flex items-baseline gap-2 ">
                                     <span className="text-xs text-zinc-300">
                                         ${row.cost.toFixed(4)}
                                     </span>
-                                    <span className="text-[10px] text-white/35 w-10 text-right">
+                                    <span className="text-[10px] text-brand-main-50 w-10 text-right light:text-black">
                                         {pct.toFixed(1)}%
                                     </span>
                                 </div>

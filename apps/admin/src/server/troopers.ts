@@ -184,9 +184,9 @@ function withTrooperDefaults(w: Partial<Trooper> | undefined): Trooper {
         },
         sandboxId: w?.sandboxId ?? '',
         databases: {
-            sqlitePath: w?.databases?.sqlitePath ?? '/trooper/data/trooper.db',
-            lancedbPath: w?.databases?.lancedbPath ?? '/trooper/data/lancedb',
-            redbPath: w?.databases?.redbPath ?? '/trooper/data/trooper.redb',
+            sqlitePath: w?.databases?.sqlitePath ?? '/workspace/data/workspace.db',
+            lancedbPath: w?.databases?.lancedbPath ?? '/workspace/data/lancedb',
+            redbPath: w?.databases?.redbPath ?? '/workspace/data/workspace.redb',
         },
         workers: {
             maxConcurrentWorkers: w?.workers?.maxConcurrentWorkers ?? 3,

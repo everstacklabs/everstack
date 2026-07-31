@@ -104,7 +104,7 @@ export function HomePage() {
   if (!onboardingHydrated) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-white/40" />
+        <Loader2 className="size-5 animate-spin text-white/40 light:text-black/40" />
       </div>
     )
   }
@@ -126,10 +126,10 @@ export function HomePage() {
             alt="Everstack"
             className="h-10 mx-auto mb-4"
           />
-          <h1 className="text-2xl font-semibold text-white">
+          <h1 className="text-2xl font-semibold text-white light:text-brand-main-50">
             {userName ? `Hello ${userName}` : 'How can I help you?'}
           </h1>
-          <p className="text-sm text-white/40">
+          <p className="text-sm text-white/40 light:text-black/40">
             Manage agents, query traces, and control your platform.
           </p>
         </div>
@@ -175,7 +175,7 @@ export function HomePage() {
                 setContext(topic.label.toLowerCase())
                 composerRef.current?.focus()
               }}
-              className="flex items-center gap-1.5 rounded-full border border-brand-main-600 bg-brand-main-800/40 px-3 py-1.5 text-xs text-white/50 transition-colors hover:border-brand-main-500 hover:text-white/70 hover:bg-brand-main-800/60"
+              className="flex items-center gap-1.5 rounded-full border border-brand-main-600 bg-brand-main-800/40 px-3 py-1.5 text-xs text-white/50 light:text-black/50 transition-colors hover:border-brand-main-500 hover:text-white/70 light:hover:text-black/70 hover:bg-brand-main-800/60"
             >
               <Iconify.Icon icon={topic.icon} className="size-3.5" />
               {topic.label}

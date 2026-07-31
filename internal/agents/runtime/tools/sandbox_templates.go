@@ -122,15 +122,15 @@ func (h *sandboxSetTemplateHandler) Execute(ctx context.Context, args map[string
 		}
 		// Safety for persistent troopers: do not destroy/recreate a live trooper
 		// sandbox during normal chat turns when real workspace data exists.
-		// Allow reset only when /trooper is effectively empty (identity stubs only),
+		// Allow reset only when /workspace is effectively empty (identity stubs only),
 		// so bootstrapping Node/Python tooling still works on fresh troopers.
 		if h.ctx.Config.Persistent && strings.TrimSpace(h.ctx.AgentID) != "" {
-			files, err := h.ctx.Manager.ListFiles(ctx, h.ctx.SessionID, "/trooper")
+			files, err := h.ctx.Manager.ListFiles(ctx, h.ctx.SessionID, "/workspace")
 			if err == nil && trooperWorkspaceLooksEmpty(files) {
 				// Workspace is empty, safe to reset template.
 			} else {
 				return fmt.Sprintf(
-					"Skipping environment reset to **%s** for this persistent trooper to preserve existing /trooper state. Continue with current environment.",
+					"Skipping environment reset to **%s** for this persistent trooper to preserve existing /workspace state. Continue with current environment.",
 					tpl.Name,
 				), nil
 			}

@@ -7,10 +7,10 @@ import { IssueStatus, IssueCategory } from '@everstack/proto/everstack/issues/v1
 type StatusFeed = { label: string; dot: string; text: string }
 
 const STATUS_FEED: Record<number, StatusFeed> = {
-  [IssueStatus.UNRESOLVED]: { label: 'Ongoing', dot: 'bg-white/30', text: 'text-white/45' },
+  [IssueStatus.UNRESOLVED]: { label: 'Ongoing', dot: 'bg-white/30 light:bg-black/30', text: 'text-white/45 light:text-black/45' },
   [IssueStatus.REGRESSED]: { label: 'Regressed', dot: 'bg-amber-400/60', text: 'text-amber-300/75' },
   [IssueStatus.RESOLVED]: { label: 'Resolved', dot: 'bg-emerald-400/50', text: 'text-emerald-300/70' },
-  [IssueStatus.IGNORED]: { label: 'Ignored', dot: 'bg-white/15', text: 'text-white/30' },
+  [IssueStatus.IGNORED]: { label: 'Ignored', dot: 'bg-white/15 light:bg-black/15', text: 'text-white/30 light:text-black/30' },
 }
 
 export function statusFeed(status: IssueStatus): StatusFeed {
@@ -55,7 +55,7 @@ export function categoryLabel(category: IssueCategory): string {
 export function IssueCategoryBadge({ category, className = '' }: { category: IssueCategory; className?: string }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium text-white/50 ${className}`}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] font-medium text-white/50 light:text-black/50${className} light:text-black/50`}
     >
       {categoryLabel(category)}
     </span>

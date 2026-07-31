@@ -283,8 +283,10 @@ func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderA
 			key_encrypted = EXCLUDED.key_encrypted,
 			weight = EXCLUDED.weight,
 			is_active = EXCLUDED.is_active,
+			source = 'config',
 			updated_at = EXCLUDED.updated_at
 		WHERE provider_api_keys.source = 'config'
+		   OR provider_api_keys.key_name = 'Config API Key'
 		RETURNING id, created_at, updated_at
 	`
 

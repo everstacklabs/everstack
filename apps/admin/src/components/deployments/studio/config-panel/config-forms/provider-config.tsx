@@ -49,7 +49,7 @@ export function ProviderConfigForm({ config, onChange }: Props) {
                     </p>
                 ) : (
                     <Select value={config.providerType} onValueChange={handleProviderChange}>
-                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -72,7 +72,7 @@ export function ProviderConfigForm({ config, onChange }: Props) {
                     </p>
                 ) : (
                     <Select value={config.model} onValueChange={(v) => onChange({ ...config, model: v })}>
-                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                             <SelectValue placeholder="Select a model" />
                         </SelectTrigger>
                         <SelectContent>
@@ -87,11 +87,11 @@ export function ProviderConfigForm({ config, onChange }: Props) {
             </div>
             <div className="space-y-1.5">
                 <Label className="text-sm text-brand-main-200">Base URL (optional)</Label>
-                <Input value={config.baseUrl} onChange={(e) => onChange({ ...config, baseUrl: e.target.value })} className="bg-brand-main-700/50 border-brand-main-500 text-white" placeholder="https://api.openai.com" />
+                <Input value={config.baseUrl} onChange={(e) => onChange({ ...config, baseUrl: e.target.value })} className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50" placeholder="https://api.openai.com" />
             </div>
             <div className="space-y-1.5">
                 <Label className="text-sm text-brand-main-200">Max Tokens</Label>
-                <Input type="number" value={config.maxTokens} onChange={(e) => onChange({ ...config, maxTokens: Number(e.target.value) })} className="bg-brand-main-700/50 border-brand-main-500 text-white" />
+                <Input type="number" value={config.maxTokens} onChange={(e) => onChange({ ...config, maxTokens: Number(e.target.value) })} className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50" />
             </div>
         </div>
     )

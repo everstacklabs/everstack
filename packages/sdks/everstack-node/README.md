@@ -183,6 +183,71 @@ const run = await client.evaluations.runs.create({
 console.log(run.evalRun?.id);
 ```
 
+### Emitting Custom Traces
+
+Emit self-contained OpenTelemetry spans directly to the instance. Unlike custom
+observations (append-only overlays that render on top of an existing trace), a
+span started here is a first-class trace: it appears in the trace list and
+renders in the detail sheet on its own. The setters map onto the exact
+attributes the trace UI reads for input/output/messages.
+
+```typescript
+const span = client.traces.startSpan({
+  name: "chat",
+  type: "GENERATION",
+  model: "@openai/gpt-4o",
+});
+
+span.setMessages([
+  { role: "system", content: "You are helpful." },
+  { role: "user", content: "Explain markdown tables." },
+]);
+span.setChoices([
+  { index: 0, message: { role: "assistant", content: "| a | b |\n|---|---|" } },
+]);
+span.setUsage({ inputTokens: 42, outputTokens: 128 });
+
+await span.end();
+console.log(span.traceId); // hex id, for building a trace URL
+
+// Build a span tree with startChild:
+const root = client.traces.startSpan({ name: "request", kind: "SERVER" });
+const gen = root.startChild({ name: "provider.chat", type: "GENERATION" });
+gen.setInput("prompt text"); // plain string -> flat markdown
+await gen.end("response markdown");
+await root.end();
+```
+
+Spans are sent to the OTLP receiver at `{baseUrl}/v1/traces`. For a
+plain-markdown payload use `setInput`/`setOutput` with a string; for a chat
+conversation use `setMessages`/`setChoices` (reasoning renders when a choice's
+`message` carries `reasoning_content`).
+
+### Webhooks That Emit Traces
+
+The `examples/webhooks-traces.ts` script starts a local webhook receiver and
+emits a full trace tree for each inbound webhook. It can also create and
+test-fire an Everstack agent webhook trigger.
+
+```bash
+# trace an inbound sample webhook
+EVERSTACK_GATEWAY_URL=http://localhost:8089 \
+EVERSTACK_API_KEY=sk-local-placeholder \
+pnpm --dir packages/sdks/everstack-node run example:webhooks-traces
+
+# keep the local webhook receiver running
+WEBHOOK_SECRET=dev-secret \
+pnpm --dir packages/sdks/everstack-node run example:webhooks-traces -- --listen
+
+# also create and test-fire an agent webhook trigger
+EVERSTACK_API_KEY=pk_... RUN_AGENT_TRIGGER=1 \
+pnpm --dir packages/sdks/everstack-node run example:webhooks-traces
+```
+
+Useful options: `--setup-trigger`, `--run-llm`, `--keep-agent`, `--no-sample`.
+For cloud or multi-tenant setups set `EVERSTACK_ORG_ID` and optionally
+`EVERSTACK_USER_ID`.
+
 ### SDK Method Groups
 
 - `client.agents.definitions.*` - agent CRUD + import/export

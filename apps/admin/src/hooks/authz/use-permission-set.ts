@@ -3,9 +3,9 @@ import { PermissionSet, EMPTY_PERMISSIONS } from '@everstack/admin-core'
 import { batchCheck, type AuthzCheck } from '@/server/authz'
 
 export interface UsePermissionSetResult {
-    /** Per-resource grants from the backend; EMPTY_PERMISSIONS until loaded. */
-    permissions: PermissionSet
-    isLoading: boolean
+  /** Per-resource grants from the backend; EMPTY_PERMISSIONS until loaded. */
+  permissions: PermissionSet
+  isLoading: boolean
 }
 
 /**
@@ -21,21 +21,21 @@ export interface UsePermissionSetResult {
  * grant — fall back to the role". Object keys are "type:id" (e.g. "dataset:42").
  */
 export function usePermissionSet(checks: AuthzCheck[]): UsePermissionSetResult {
-    // Stable, order-independent cache key for this set of checks.
-    const key = checks
-        .map((c) => `${c.permission}@${c.object}`)
-        .sort()
-        .join(',')
+  // Stable, order-independent cache key for this set of checks.
+  const key = checks
+    .map((c) => `${c.permission}@${c.object}`)
+    .sort()
+    .join(',')
 
-    const query = useQuery({
-        queryKey: ['authz', 'batch-check', key],
-        queryFn: async () => new PermissionSet(await batchCheck(checks)),
-        enabled: checks.length > 0,
-        staleTime: 60_000,
-    })
+  const query = useQuery({
+    queryKey: ['authz', 'batch-check', key],
+    queryFn: async () => new PermissionSet(await batchCheck(checks)),
+    enabled: checks.length > 0,
+    staleTime: 60_000,
+  })
 
-    return {
-        permissions: query.data ?? EMPTY_PERMISSIONS,
-        isLoading: query.isLoading,
-    }
+  return {
+    permissions: query.data ?? EMPTY_PERMISSIONS,
+    isLoading: query.isLoading,
+  }
 }

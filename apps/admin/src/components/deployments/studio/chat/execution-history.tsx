@@ -23,9 +23,9 @@ function formatDuration(ms: number): string {
 }
 
 const statusConfig: Record<string, { icon: string; color: string; bg: string }> = {
-    running: { icon: 'lucide:loader-2', color: 'text-blue-400', bg: 'bg-blue-500/20' },
-    completed: { icon: 'lucide:check', color: 'text-emerald-400', bg: 'bg-emerald-500/20' },
-    failed: { icon: 'lucide:x', color: 'text-red-400', bg: 'bg-red-500/20' },
+    running: { icon: 'lucide:loader-2', color: 'text-blue-400 light:text-blue-600', bg: 'bg-blue-500/20' },
+    completed: { icon: 'lucide:check', color: 'text-emerald-400 light:text-emerald-600', bg: 'bg-emerald-500/20' },
+    failed: { icon: 'lucide:x', color: 'text-red-400 light:text-red-600', bg: 'bg-red-500/20' },
 }
 
 const triggerIcons: Record<string, string> = {
@@ -75,8 +75,8 @@ export function ExecutionHistory() {
                         <Icon icon="lucide:history" className="size-6 text-brand-secondary-400" />
                     </div>
                 </div>
-                <h3 className="text-sm font-medium text-white mb-1">No executions yet</h3>
-                <p className="text-xs text-white/40">Execute the workflow to see history here</p>
+                <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No executions yet</h3>
+                <p className="text-xs text-white/40 light:text-black/40">Execute the workflow to see history here</p>
             </div>
         )
     }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/auth/m2m"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/everstacklabs/everstack/internal/edition"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 )
 
@@ -53,6 +54,9 @@ type LicenseEnforcer interface {
 	SetDeviceFingerprint(fingerprint string)
 	SetM2MProvider(provider m2m.TokenProvider)
 	SetDB(db *sqlx.DB)
+	// SetLicenseFile configures an offline license file (air-gapped installs);
+	// verified against the compiled-in vendor keyring only.
+	SetLicenseFile(path string)
 	SetEnabled(enabled bool)
 	SetDryRun(dry bool)
 	SetCacheTTL(ttl time.Duration)
@@ -153,6 +157,21 @@ type InstanceManager interface {
 // Edition
 // ---------------------------------------------------------------------------
 
+// Edition returns the current build edition ("ce", "ee", or "dev").
+//   - "ce"   — Community Edition (default, no build tags): CE limits + feature gates
+//   - "ee"   — Enterprise Edition (-tags=enterprise): cloud license enforcement
+//   - "dev"  — development (-tags=dev): everything unlocked, never shipped
+//
+// The edition state lives in the leaf package internal/edition so that
+// packages below enterprise in the import graph (e.g. internal/sandbox) can
+// consult it without a cycle.
+func Edition() string { return edition.Current() }
+
+// IsDev returns true only when the binary was built with -tags dev.
+// There is deliberately no runtime override: an env var that unlocks a shipped
+// binary is a licensing backdoor (see docs/design/editions-and-billing.md, D8).
+func IsDev() bool { return edition.IsDev() }
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -189,13 +208,14 @@ type LimitsUpdateCallback func(limits, cumulative any, exceeded bool)
 // LicenseState is the superset of fields used by both the enforcer and the
 // monitor.  Adapters populate the subset relevant to their source.
 type LicenseState struct {
-	Active       bool
-	Status       string // "active", "inactive", "expired", "suspended", "cancelled", "disabled"
-	Tier         string // "free", "basic", "pro", "enterprise"
-	IsPaid       bool
-	ExpiresAt    *time.Time
-	TrialExpires *time.Time
-	FetchedAt    time.Time
+	Active                bool
+	Status                string // "active", "inactive", "expired", "suspended", "cancelled", "disabled"
+	Tier                  string // "free", "basic", "pro", "enterprise"
+	IsPaid                bool
+	ExpiresAt             *time.Time
+	TrialExpires          *time.Time
+	FetchedAt             time.Time
+	SandboxBillingEnabled bool
 
 	// Set by the enforcer adapter.
 	TenantId   string
@@ -233,24 +253,29 @@ type FeatureState struct {
 type UsageType string
 
 const (
-	UsageTypeRPM                UsageType = "RPM"
-	UsageTypeRequests           UsageType = "REQUESTS"
-	UsageTypeRPS                UsageType = "RPS"
-	UsageTypeRPH                UsageType = "RPH"
-	UsageTypeTokens             UsageType = "TOKENS"
-	UsageTypeStorageBytes       UsageType = "STORAGE_BYTES"
-	UsageTypeDatasetItems       UsageType = "DATASET_ITEMS"
-	UsageTypeEvalRunsMonthly    UsageType = "EVAL_RUNS_MONTHLY"
-	UsageTypeAnnotationQueues   UsageType = "ANNOTATION_QUEUES"
-	UsageTypePersistentTroopers UsageType = "PERSISTENT_TROOPERS"
-	UsageTypeAgents             UsageType = "AGENTS"
-	UsageTypePersistentAgents   UsageType = "PERSISTENT_AGENTS"
-	UsageTypeConcurrentRunning  UsageType = "CONCURRENT_RUNNING"
-	UsageTypeSandboxMemoryMB    UsageType = "SANDBOX_MEMORY_MB"
-	UsageTypeMessagesMonthly    UsageType = "MESSAGES_MONTHLY"
-	UsageTypeChannelBindings    UsageType = "CHANNEL_BINDINGS"
-	UsageTypeSpawnDepth         UsageType = "SPAWN_DEPTH"
-	UsageTypeSessionRetention   UsageType = "SESSION_RETENTION_DAYS"
+	UsageTypeRPM                 UsageType = "RPM"
+	UsageTypeRequests            UsageType = "REQUESTS"
+	UsageTypeRPS                 UsageType = "RPS"
+	UsageTypeRPH                 UsageType = "RPH"
+	UsageTypeTokens              UsageType = "TOKENS"
+	UsageTypeStorageBytes        UsageType = "STORAGE_BYTES"
+	UsageTypeHostedSites         UsageType = "HOSTED_SITES"
+	UsageTypeHostingStorageBytes UsageType = "HOSTING_STORAGE_BYTES"
+	UsageTypeDatasetItems        UsageType = "DATASET_ITEMS"
+	UsageTypeEvalRunsMonthly     UsageType = "EVAL_RUNS_MONTHLY"
+	UsageTypeAnnotationQueues    UsageType = "ANNOTATION_QUEUES"
+	UsageTypePersistentTroopers  UsageType = "PERSISTENT_TROOPERS"
+	UsageTypeAgents              UsageType = "AGENTS"
+	UsageTypePersistentAgents    UsageType = "PERSISTENT_AGENTS"
+	UsageTypeConcurrentRunning   UsageType = "CONCURRENT_RUNNING"
+	UsageTypeConcurrentSandboxes UsageType = "CONCURRENT_SANDBOXES"
+	UsageTypeConcurrentBrowsers  UsageType = "CONCURRENT_BROWSERS"
+	UsageTypeBrowserSessionMax   UsageType = "BROWSER_SESSION_MAX_SECONDS"
+	UsageTypeSandboxMemoryMB     UsageType = "SANDBOX_MEMORY_MB"
+	UsageTypeMessagesMonthly     UsageType = "MESSAGES_MONTHLY"
+	UsageTypeChannelBindings     UsageType = "CHANNEL_BINDINGS"
+	UsageTypeSpawnDepth          UsageType = "SPAWN_DEPTH"
+	UsageTypeSessionRetention    UsageType = "SESSION_RETENTION_DAYS"
 )
 
 // UsageLimit represents a single usage limit configuration.
@@ -351,8 +376,9 @@ type MonitorConfig struct {
 
 // StorageConfig holds configuration for creating a PersistentMonitor.
 type StorageConfig struct {
-	InstanceID   string
-	SyncInterval time.Duration
+	InstanceID     string
+	GatewayVersion string
+	SyncInterval   time.Duration
 }
 
 // InstanceConfig holds configuration for the instance manager.

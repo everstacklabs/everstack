@@ -106,11 +106,11 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
     const getTypeBadgeColor = (type: ApiKeyType) => {
         switch (type) {
             case ApiKeyType.USER:
-                return 'bg-blue-500/20 text-blue-300'
+                return 'bg-blue-500/20 text-blue-300 light:text-blue-600'
             case ApiKeyType.ORG:
-                return 'bg-purple-500/20 text-purple-300'
+                return 'bg-purple-500/20 text-purple-300 light:text-purple-600'
             default:
-                return 'bg-gray-500/20 text-gray-300'
+                return 'bg-gray-500/20 text-gray-300 light:text-gray-700'
         }
     }
 
@@ -143,7 +143,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
             render: (apiKey: ApiKey) => (
                 <div className='flex items-center justify-start gap-2 w-full min-w-0'>
                     <div className='min-w-0 flex-1'>
-                        <span className='font-mono text-xs block truncate text-white/50'>
+                        <span className='font-mono text-xs block truncate text-white/50 light:text-black/50'>
                             {apiKey.sensitiveId
                                 ? truncateString(apiKey.sensitiveId)
                                 : 'N/A'}
@@ -158,7 +158,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
             width: 180,
             minWidth: 140,
             render: (apiKey: ApiKey) => (
-                <span className='truncate text-sm text-white/70'>{formatTimestamp(apiKey.createdAt)}</span>
+                <span className='truncate text-sm text-white/70 light:text-black/70'>{formatTimestamp(apiKey.createdAt)}</span>
             )
         },
         {
@@ -167,7 +167,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
             width: 150,
             minWidth: 120,
             render: (apiKey: ApiKey) => (
-                <span className='truncate text-sm text-white/70'>{apiKey.userId || 'System'}</span>
+                <span className='truncate text-sm text-white/70 light:text-black/70'>{apiKey.userId || 'System'}</span>
             )
         },
         {
@@ -181,7 +181,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
                 <div className='flex items-center gap-2 justify-center'>
                     <button
                         type='button'
-                        className='p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors'
+                        className='p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 light:hover:text-blue-600 transition-colors'
                         onClick={handleRegenerate}
                         title='Regenerate API key (creates new key, revokes old one)'
                     >
@@ -189,7 +189,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
                     </button>
                     <button
                         type='button'
-                        className='p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors'
+                        className='p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors'
                         onClick={() => setDeleteConfirmId(apiKey.id)}
                         title='Delete API key'
                     >
@@ -214,7 +214,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
             <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
                 <DialogContent className='w-[500px]'>
                     <DialogTitle>Delete API Key</DialogTitle>
-                    <DialogDescription className='text-white/70'>
+                    <DialogDescription className='text-white/70 light:text-black/70'>
                         Are you sure you want to delete this API key? This action cannot be undone and any applications using this key will lose access.
                     </DialogDescription>
                     <div className='flex justify-end gap-3 mt-4'>
@@ -227,7 +227,7 @@ export const ApiKeysTable = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
                         </Button>
                         <Button
                             variant='destructive'
-                            className='bg-destructive/60 text-white hover:bg-destructive/90'
+                            className='bg-destructive/60 text-white hover:bg-destructive/90 light:text-brand-main-50'
                             onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
                             disabled={deleteApiKeyMutation.isPending}
                         >

@@ -16,6 +16,7 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"go.opentelemetry.io/otel/attribute"
@@ -23,16 +24,22 @@ import (
 
 // BrowserSessionContext provides shared state for all browser tool handlers
 // within a single agent session. It manages the Rod browser lifecycle and
-// connects to Chromium running in the browser sidecar container via CDP.
+// connects to Chromium via CDP.
 //
-// Architecture: Chromium runs in a separate sidecar container that shares
-// the pod's network namespace (K8s) or bridge network (Docker). The agent
-// connects via localhost:<CDPPort>. The sidecar's entrypoint handles
-// launching Chromium and the browser-streamer for headed mode.
+// When Pool is configured, Chromium runs in a standalone tenant-isolated pod.
+// Otherwise, Chromium runs in the sandbox's browser sidecar for local and
+// Kubernetes-backed development.
 type BrowserSessionContext struct {
 	SandboxCtx *SandboxSessionContext
 	Config     sandbox.BrowserConfig
 	Emitter    *agentrt.Emitter
+	// PersistSnapshots makes automatic captures synchronous so an execution
+	// cannot finish before its artifact sink has retained the final frame.
+	// Interactive chat sessions keep the default asynchronous behavior.
+	PersistSnapshots bool
+	// Pool, when non-nil, provisions Chromium from the standalone browser pool
+	// instead of the sandbox's browser sidecar.
+	Pool *browserpool.Pool
 
 	mu      sync.Mutex
 	browser *rod.Browser
@@ -47,8 +54,9 @@ type BrowserSessionContext struct {
 	elementMap map[int]string // index → unique CSS selector
 }
 
-// ensureBrowser lazily connects to the Chromium sidecar, reviving the
-// sandbox once if its VM died underneath us.
+// ensureBrowser lazily connects to Chromium and retries establishment once.
+// Pooled browsers retry after discarding any bad lease. Sidecar browsers only
+// retry after a dead sandbox guest is detected and recovered.
 //
 // The connect path (establishBrowser) can fail because the sandbox VM
 // vanished mid-session — the symptom we hit was "sidecar not ready: ...
@@ -59,6 +67,19 @@ type BrowserSessionContext struct {
 // parallel; either way the second attempt finds a live VM.
 func (b *BrowserSessionContext) ensureBrowser(ctx context.Context) (*rod.Browser, error) {
 	br, err := b.establishBrowser(ctx)
+	if b.Pool != nil {
+		if err == nil {
+			return br, nil
+		}
+		logger.WithFields("session_id", b.SandboxCtx.SessionID, "error", err.Error()).
+			Warn("browser: pooled browser unavailable; releasing and retrying once")
+		b.resetBrowser()
+		if releaseErr := b.Pool.Release(ctx, b.SandboxCtx.SessionID); releaseErr != nil {
+			logger.WithFields("session_id", b.SandboxCtx.SessionID, "error", releaseErr.Error()).
+				Warn("browser: failed to release pooled browser before retry")
+		}
+		return b.establishBrowser(ctx)
+	}
 	if err == nil || !isDeadGuestToolError(err) {
 		return br, err
 	}
@@ -73,9 +94,9 @@ func (b *BrowserSessionContext) ensureBrowser(ctx context.Context) (*rod.Browser
 	return b.establishBrowser(ctx)
 }
 
-// establishBrowser is the single-attempt connect path: ensure the sandbox
-// pod is running (sidecar starts with it), expose the CDP/stream ports,
-// and connect Rod.
+// establishBrowser is the single-attempt connect path. It obtains a ready CDP
+// endpoint from the standalone pool or exposes the sandbox sidecar ports, then
+// connects Rod.
 func (b *BrowserSessionContext) establishBrowser(ctx context.Context) (*rod.Browser, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -84,54 +105,71 @@ func (b *BrowserSessionContext) establishBrowser(ctx context.Context) (*rod.Brow
 		return b.browser, nil
 	}
 
-	// 1. Ensure the sandbox pod is running (sidecar starts with it)
-	inst, err := ensureSandbox(ctx, b.SandboxCtx)
-	if err != nil {
-		return nil, fmt.Errorf("browser: sandbox not available: %w", err)
-	}
-
-	if b.Emitter != nil {
-		b.Emitter.Emit(agentrt.Event{
-			Type:      agentrt.EventBrowserStart,
-			SessionID: b.SandboxCtx.SessionID,
-			Timestamp: time.Now(),
-			SandboxID: inst.ID,
-		})
-	}
-
-	// 2. Wait for Chromium inside the sidecar to start listening before
-	//    exposing the port. K8s port-forward (SPDY) dies permanently if
-	//    the first connection hits a closed port, so we must confirm
-	//    readiness from inside the pod first. The sandbox container shares
-	//    the pod's network namespace, so localhost:9222 reaches the sidecar.
-	if err := b.waitForSidecarReady(ctx, 30*time.Second); err != nil {
-		b.emitError("Chromium sidecar not ready: " + err.Error())
-		return nil, fmt.Errorf("browser: sidecar not ready: %w", err)
-	}
-
-	mapping, err := b.SandboxCtx.Manager.ExposePort(ctx, b.SandboxCtx.SessionID, b.Config.CDPPort, "tcp")
-	if err != nil {
-		b.emitError("failed to expose CDP port: " + err.Error())
-		return nil, fmt.Errorf("browser: failed to expose CDP port %d: %w", b.Config.CDPPort, err)
-	}
-
-	cdpBaseURL := fmt.Sprintf("http://%s", mapping.BackendTarget)
-	// Quick sanity check — sidecar is already confirmed listening, so this
-	// should succeed almost immediately through the port-forward.
-	if err := waitForCDP(ctx, cdpBaseURL, 10*time.Second); err != nil {
-		b.emitError("CDP not reachable through port-forward: " + err.Error())
-		return nil, fmt.Errorf("browser: CDP not reachable at %s: %w", cdpBaseURL, err)
-	}
-
-	// 3. If headed mode, expose the streamer port for the frontend viewer.
-	// The browser-streamer sidecar process serves a WebSocket at :6080/ws
-	// that streams CDP screencast frames and accepts input events.
-	var streamURL string
-	if !b.Config.Headless {
-		streamMapping, streamErr := b.SandboxCtx.Manager.ExposePort(ctx, b.SandboxCtx.SessionID, b.Config.StreamPort, "tcp")
-		if streamErr == nil && streamMapping.BackendTarget != "" {
-			streamURL = fmt.Sprintf("ws://%s/ws", streamMapping.BackendTarget)
+	var cdpBaseURL, sandboxID string
+	streamAvailable := false
+	if b.Pool != nil {
+		if b.Emitter != nil {
+			b.Emitter.Emit(agentrt.Event{
+				Type:      agentrt.EventBrowserStart,
+				SessionID: b.SandboxCtx.SessionID,
+				Timestamp: time.Now(),
+				SandboxID: "",
+			})
 		}
+
+		lease, err := b.Pool.EnsureBrowser(ctx, b.SandboxCtx.SessionID, b.SandboxCtx.TenantID, b.Config)
+		if err != nil {
+			b.emitError("failed to provision pooled browser: " + err.Error())
+			return nil, fmt.Errorf("browser: failed to provision pooled browser: %w", err)
+		}
+		cdpBaseURL = lease.CDPBaseURL
+	} else {
+		// Keep the sandbox sidecar path for local and Kubernetes-backed
+		// development when the standalone browser pool is disabled.
+		// 1. Ensure the sandbox pod is running (sidecar starts with it)
+		inst, err := ensureSandbox(ctx, b.SandboxCtx)
+		if err != nil {
+			return nil, fmt.Errorf("browser: sandbox not available: %w", err)
+		}
+		sandboxID = inst.ID
+
+		if b.Emitter != nil {
+			b.Emitter.Emit(agentrt.Event{
+				Type:      agentrt.EventBrowserStart,
+				SessionID: b.SandboxCtx.SessionID,
+				Timestamp: time.Now(),
+				SandboxID: inst.ID,
+			})
+		}
+
+		// 2. Wait for Chromium inside the sidecar to start listening before
+		//    exposing the port. K8s port-forward (SPDY) dies permanently if
+		//    the first connection hits a closed port, so we must confirm
+		//    readiness from inside the pod first. The sandbox container shares
+		//    the pod's network namespace, so localhost:9222 reaches the sidecar.
+		if err := b.waitForSidecarReady(ctx, 30*time.Second); err != nil {
+			b.emitError("Chromium sidecar not ready: " + err.Error())
+			return nil, fmt.Errorf("browser: sidecar not ready: %w", err)
+		}
+
+		mapping, err := b.SandboxCtx.Manager.ExposePort(ctx, b.SandboxCtx.SessionID, b.Config.CDPPort, "tcp")
+		if err != nil {
+			b.emitError("failed to expose CDP port: " + err.Error())
+			return nil, fmt.Errorf("browser: failed to expose CDP port %d: %w", b.Config.CDPPort, err)
+		}
+
+		cdpBaseURL = fmt.Sprintf("http://%s", mapping.BackendTarget)
+		// Quick sanity check: sidecar is already confirmed listening, so this
+		// should succeed almost immediately through the port-forward.
+		if err := waitForCDP(ctx, cdpBaseURL, 10*time.Second); err != nil {
+			b.emitError("CDP not reachable through port-forward: " + err.Error())
+			return nil, fmt.Errorf("browser: CDP not reachable at %s: %w", cdpBaseURL, err)
+		}
+
+		// The same-origin stream endpoint exposes the sidecar lazily after
+		// authenticating the viewer. Never send an internal backend target to
+		// the browser or retain it in an execution event.
+		streamAvailable = !b.Config.Headless
 	}
 
 	// 4. Resolve the CDP websocket URL and connect Rod
@@ -153,18 +191,14 @@ func (b *BrowserSessionContext) establishBrowser(ctx context.Context) (*rod.Brow
 
 	if b.Emitter != nil {
 		readyData := map[string]interface{}{
-			"cdp_port":    b.Config.CDPPort,
-			"headless":    b.Config.Headless,
-			"stream_port": b.Config.StreamPort,
-		}
-		if streamURL != "" {
-			readyData["stream_url"] = streamURL
+			"headless":         b.Config.Headless,
+			"stream_available": streamAvailable,
 		}
 		b.Emitter.Emit(agentrt.Event{
 			Type:      agentrt.EventBrowserReady,
 			SessionID: b.SandboxCtx.SessionID,
 			Timestamp: time.Now(),
-			SandboxID: inst.ID,
+			SandboxID: sandboxID,
 			Data:      readyData,
 		})
 	}
@@ -208,10 +242,8 @@ func (b *BrowserSessionContext) ensurePage(ctx context.Context) (*rod.Page, erro
 }
 
 // resetBrowser drops the cached Rod connection without emitting a close
-// event. Used by ensureBrowser before a post-revival retry: the old
-// browser handle points at a CDP endpoint on the dead VM, so it must be
-// discarded so establishBrowser reconnects to the revived guest. Safe to
-// call when nothing is connected.
+// event. Used by ensureBrowser before a retry so establishBrowser creates a
+// clean connection to the new endpoint. Safe to call when nothing is connected.
 func (b *BrowserSessionContext) resetBrowser() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -225,10 +257,8 @@ func (b *BrowserSessionContext) resetBrowser() {
 }
 
 // Close tears down the browser connection and cleans up.
-func (b *BrowserSessionContext) Close(_ context.Context) {
+func (b *BrowserSessionContext) Close(ctx context.Context) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-
 	if b.browser != nil {
 		_ = b.browser.Close()
 		b.browser = nil
@@ -242,6 +272,18 @@ func (b *BrowserSessionContext) Close(_ context.Context) {
 				SessionID: b.SandboxCtx.SessionID,
 				Timestamp: time.Now(),
 			})
+		}
+	}
+	pool := b.Pool
+	sessionID := b.SandboxCtx.SessionID
+	b.mu.Unlock()
+
+	if pool != nil {
+		// Release performs CDP and Kubernetes I/O, so it must run without the
+		// browser state lock held.
+		if err := pool.Release(ctx, sessionID); err != nil {
+			logger.WithFields("session_id", sessionID, "error", err.Error()).
+				Warn("browser: failed to release pooled browser")
 		}
 	}
 }
@@ -474,7 +516,7 @@ func NewBrowserHandlers(bctx *BrowserSessionContext) []SyntheticToolHandler {
 	}
 	out := make([]SyntheticToolHandler, len(inner))
 	for i, h := range inner {
-		out[i] = &tracedBrowserHandler{SyntheticToolHandler: h}
+		out[i] = &tracedBrowserHandler{SyntheticToolHandler: h, bctx: bctx}
 	}
 	return out
 }
@@ -484,6 +526,7 @@ func NewBrowserHandlers(bctx *BrowserSessionContext) []SyntheticToolHandler {
 // and forwards wireBrowserEmitter so WireBrowserEmitter still finds it.
 type tracedBrowserHandler struct {
 	SyntheticToolHandler
+	bctx *BrowserSessionContext
 }
 
 func (t *tracedBrowserHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
@@ -498,10 +541,35 @@ func (t *tracedBrowserHandler) Execute(ctx context.Context, args map[string]inte
 	}
 
 	res, err := t.SyntheticToolHandler.Execute(ctx, args)
-	if err != nil {
-		telemetry.RecordError(span, err)
+	actionErr := err
+	if actionErr == nil && browserResultLooksFailed(res) {
+		actionErr = fmt.Errorf("%s", truncateBrowserError(res, 500))
+	}
+	if actionErr != nil {
+		telemetry.RecordError(span, actionErr)
+		if t.bctx != nil {
+			t.bctx.emitError(actionErr.Error())
+		}
 	}
 	return res, err
+}
+
+func browserResultLooksFailed(result string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(result))
+	return strings.HasPrefix(normalized, "failed") ||
+		strings.HasPrefix(normalized, "click failed") ||
+		strings.HasPrefix(normalized, "type failed") ||
+		strings.HasPrefix(normalized, "select failed") ||
+		strings.HasPrefix(normalized, "timeout waiting") ||
+		strings.HasPrefix(normalized, "javascript evaluation failed") ||
+		strings.Contains(normalized, " but could not save:")
+}
+
+func truncateBrowserError(value string, limit int) string {
+	if len(value) <= limit {
+		return value
+	}
+	return value[:limit] + "..."
 }
 
 // wireBrowserEmitter forwards emitter wiring to the inner handler so the UI

@@ -10,6 +10,20 @@ import (
 	"strings"
 )
 
+// cgroupOwnerID returns a stable fingerprint of a process's cgroup that
+// identifies which fcagent (pod) owns it. Returns "" when the cgroup
+// can't be read — callers MUST treat "" as "ownership unknown" and
+// refuse to kill (fail safe), because over-killing a peer DaemonSet's
+// live VMs is exactly the bug this guards against. The parsing rules
+// live in parseCgroupOwner (platform-agnostic + unit-tested).
+func cgroupOwnerID(pid string) string {
+	data, err := os.ReadFile(filepath.Join("/proc", pid, "cgroup"))
+	if err != nil {
+		return ""
+	}
+	return parseCgroupOwner(string(data))
+}
+
 // findFirecrackerChildren scans /proc and returns every running
 // process named "firecracker". The previous PPID-equals-fcagent
 // filter was too narrow: it missed any firecracker process that
@@ -32,12 +46,19 @@ import (
 // original parent if they want to (the orphan-reaper itself no
 // longer filters on it).
 //
-// Risk: on a host that runs OTHER firecracker users (not just our
-// DaemonSet), we'd see and potentially kill their VMs. That's not
-// the case in our deployment — one fcagent DaemonSet per node,
-// firecracker is only used by us — so accepted. If the topology
-// ever changes, the right fix is to also verify each process's
-// /proc/<pid>/exe matches our cfg.BinaryPath.
+// Ownership: on a host that runs OTHER fcagent DaemonSets (our real
+// topology — everstack-dev AND everstack-prod fcagent are colocated on
+// the single node), a comm-only scan sees a peer DaemonSet's VMs, and
+// since they aren't in THIS backend's tracked set the reaper SIGKILLs
+// them at the 5-min grace. That was THE "5-minute sandbox death": the
+// prod reaper killing dev VMs and vice-versa (bpftrace-confirmed
+// 2026-07-06, see project_sandbox_vm_5min_death). So we now filter
+// candidates to processes in OUR OWN cgroup (pod slice) — a firecracker
+// VM inherits its launching fcagent's cgroup, so own-cgroup membership
+// is a reparenting-proof "is this mine" that also distinguishes dev from
+// prod (unlike /proc/<pid>/exe, which is identical across DaemonSets).
+// If we cannot determine our own cgroup we fail safe and return nothing:
+// under-reaping leaks disk, but over-reaping kills live tenant VMs.
 //
 // StartedAt is derived from os.Stat ModTime of /proc/<pid>, the
 // same source the cluster CronJob used.
@@ -45,6 +66,12 @@ func findFirecrackerChildren(parentPID int) ([]firecrackerChild, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, fmt.Errorf("read /proc: %w", err)
+	}
+	// Fail safe: with no own-cgroup fingerprint we can't prove ownership
+	// of any candidate, so reap nothing rather than risk a peer's VMs.
+	ownCgroup := cgroupOwnerID("self")
+	if ownCgroup == "" {
+		return nil, nil
 	}
 	var out []firecrackerChild
 	for _, e := range entries {
@@ -61,6 +88,12 @@ func findFirecrackerChildren(parentPID int) ([]firecrackerChild, error) {
 			continue
 		}
 		if strings.TrimSpace(string(comm)) != "firecracker" {
+			continue
+		}
+		// Only reap firecracker processes that share our cgroup (i.e.
+		// were launched by THIS fcagent). A peer DaemonSet's VM lives in
+		// a different pod slice and must never be touched.
+		if cgroupOwnerID(e.Name()) != ownCgroup {
 			continue
 		}
 		// We still parse state so we can skip zombies — SIGKILL

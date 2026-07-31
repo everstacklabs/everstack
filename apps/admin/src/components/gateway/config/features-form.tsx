@@ -68,7 +68,7 @@ export function FeaturesForm({ config, onChange }: FeaturesFormProps) {
               className="flex items-center justify-between py-2.5 border-b border-brand-main-600/30 last:border-0"
             >
               <div>
-                <Label className="text-white text-sm">{metadata.label}</Label>
+                <Label className="text-white light:text-brand-main-50 text-sm">{metadata.label}</Label>
                 <p className="text-xs text-brand-main-200 mt-0.5">
                   {metadata.description}
                 </p>
@@ -93,7 +93,7 @@ export function FeaturesForm({ config, onChange }: FeaturesFormProps) {
             className="flex items-center justify-between py-2.5 border-b border-brand-main-600/30 last:border-0"
           >
             <div>
-              <Label className="text-white text-sm">{label}</Label>
+              <Label className="text-white light:text-brand-main-50 text-sm">{label}</Label>
               <p className="text-xs text-brand-main-200 mt-0.5">
                 {description}
               </p>

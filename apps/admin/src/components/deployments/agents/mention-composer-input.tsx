@@ -92,7 +92,7 @@ function getOrCreateComposerTooltip(doc: Document): HTMLElement {
     tooltip = doc.createElement('div')
     tooltip.id = COMPOSER_TOOLTIP_ID
     tooltip.setAttribute('aria-hidden', 'true')
-    tooltip.className = 'pointer-events-none fixed z-[9999] hidden whitespace-nowrap rounded border border-white/10 bg-brand-main-600 px-2 py-1 text-[11px] leading-none text-white shadow-sm'
+    tooltip.className = 'pointer-events-none fixed z-[9999] hidden whitespace-nowrap rounded border border-white/10 bg-brand-main-600 px-2 py-1 text-[11px] leading-none text-white shadow-sm light:border-black/10 light:text-brand-main-50'
     doc.body.appendChild(tooltip)
 
     return tooltip
@@ -480,7 +480,7 @@ export const MentionComposerInput = forwardRef<MentionComposerInputHandle, Menti
         return (
             <div className="relative">
                 {!value && placeholder && (
-                    <span className="pointer-events-none absolute left-4 top-3 text-sm text-white/25">
+                    <span className="pointer-events-none absolute left-4 top-3 text-sm text-white/25 light:text-black/25">
                         {placeholder}
                     </span>
                 )}
@@ -490,7 +490,7 @@ export const MentionComposerInput = forwardRef<MentionComposerInputHandle, Menti
                     suppressContentEditableWarning
                     spellCheck={false}
                     className={cn(
-                        'w-full h-14 max-h-[200px] overflow-y-auto whitespace-pre-wrap wrap-break-words bg-transparent px-4 pt-3 pb-1 text-sm text-white focus:outline-none',
+                        'w-full h-14 max-h-[200px] overflow-y-auto whitespace-pre-wrap wrap-break-words bg-transparent px-4 pt-3 pb-1 text-sm text-white focus:outline-none light:text-brand-main-50',
                         className,
                     )}
                     onInput={handleInput}

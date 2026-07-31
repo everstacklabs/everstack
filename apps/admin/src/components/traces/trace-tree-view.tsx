@@ -7,11 +7,12 @@ import { Route } from '@/routes/observability/traces'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
 import { useState, useRef, useEffect, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react'
 import { flattenSpanTree, countSpanNodes } from '@/utils/trace-tree-flatten'
+import { collectSearchMatches } from '@/utils/trace-search'
 import { cn } from '@everstack/utils/functions/cn'
 import { useTracesStore } from '@/stores/traces-store'
 import { formatDuration, formatCost, calculatePercentage } from '@/utils/trace-formatters'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
-import { categoryIcons, categoryColors, categoryLabels, categoryChipSolid } from '@/utils/span-display-helpers'
+import { categoryIcons, categoryColors, categoryLabels, categoryChipSolid, getTraceNameBadge } from '@/utils/span-display-helpers'
 import { getProviderAsset } from '@/components/providers/provider-icon'
 import { getSpanCostUSD } from '@/utils/span-metrics'
 import { costBadgeCls, statusBadge, statusTint } from './trace-viz'
@@ -28,7 +29,16 @@ export interface TraceTreeViewRef {
 interface TraceTreeViewProps {
     traceId: string
     hoveredSpanId?: string
+    /** In-trace search query. When non-empty the tree filters to matching spans
+     *  (plus their ancestors for context) and highlights the matches. */
+    searchQuery?: string
 }
+
+// During an active search every node is force-expanded so a matching descendant
+// is never hidden behind a collapsed ancestor: flattening against a map that
+// reports nothing collapsed yields the whole tree, which we then filter to the
+// visible set. Module-level for a stable reference across renders.
+const NO_COLLAPSE: Map<string, boolean> = new Map()
 
 // Tree layout constants
 const INDENT_PER_LEVEL = 24  // pixels per depth level
@@ -46,7 +56,7 @@ import type { SpanDisplayConfig } from '@/utils/traces-common'
 // Render the span's category chip. Provider (model) spans show the real
 // provider/model brand logo (Claude, Cohere, ...) on a neutral chip; every other
 // category gets a full-colour chip with a dark on-hue glyph.
-function getCategoryIcon(displayConfig: SpanDisplayConfig) {
+function getCategoryIcon(displayConfig: SpanDisplayConfig, isRoot = false) {
     const { category } = displayConfig
     const baseClasses = "w-5 h-5 rounded flex items-center justify-center flex-shrink-0"
 
@@ -54,7 +64,7 @@ function getCategoryIcon(displayConfig: SpanDisplayConfig) {
         const asset = getProviderAsset(displayConfig.provider)
         if (asset.type === 'image') {
             return (
-                <div className={cn(baseClasses, "bg-white/10 border border-white/10")}>
+                <div className={cn(baseClasses, "bg-white/10 border border-white/10 light:bg-black/10 light:border-black/10")}>
                     <img
                         src={asset.value}
                         alt=""
@@ -63,6 +73,19 @@ function getCategoryIcon(displayConfig: SpanDisplayConfig) {
                 </div>
             )
         }
+    }
+
+    // Root span with no real semantic category falls through to the muted
+    // `internal` chip — the same boring gray the trace list had. Give it the
+    // colourful, name-hashed identicon badge so the trace's own row in the sheet
+    // matches its badge in the list.
+    if (isRoot && category === 'internal') {
+        const badge = getTraceNameBadge(displayConfig.title)
+        return (
+            <div className={cn(baseClasses, badge.bg, "border", badge.border)}>
+                <Iconify.Icon icon={badge.icon} className={cn("w-3.5 h-3.5", badge.iconColor)} />
+            </div>
+        )
     }
 
     const chip = categoryChipSolid[category]
@@ -170,9 +193,9 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                             <div className="flex-shrink-0 mt-0.5 z-10" onClick={(e) => e.stopPropagation()}>
                                 <div className="flex items-center justify-center p-0.5 rounded bg-brand-main-450">
                                     {isExpanded ? (
-                                        <ChevronDown className="w-3.5 h-3.5 text-white/40 group-hover:text-white/60 transition" />
+                                        <ChevronDown className="w-3.5 h-3.5 text-brand-main-50 group-hover:text-brand-main-50 transition light:text-black light:group-hover:text-black" />
                                     ) : (
-                                        <ChevronRight className="w-3.5 h-3.5 text-white/40 group-hover:text-white/60 transition" />
+                                        <ChevronRight className="w-3.5 h-3.5 text-brand-main-50 group-hover:text-brand-main-50 transition light:text-black light:group-hover:text-black" />
                                     )}
                                 </div>
                             </div>
@@ -183,12 +206,12 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
 
                     {/* Node content */}
                     <div className="flex-1 flex-col min-w-0 flex items-start justify-start gap-2 overflow-clip">
-                        <div className="flex items-center gap-2 justify-between w-full text-sm text-white/90 truncate font-normal">
+                        <div className="flex items-center gap-2 justify-between w-full text-sm text-brand-main-50 truncate font-normal light:text-black">
                             <div className="flex items-center gap-2">
-                                {getCategoryIcon(displayConfig)}
-                                <span className="truncate text-xs">{displayConfig.title}</span>
+                                {getCategoryIcon(displayConfig, depth === 0)}
+                                <span className="truncate text-[13px] leading-5">{displayConfig.title}</span>
                                 {displayConfig.subtitle && (
-                                    <span className="text-xs text-white/50 truncate">{displayConfig.subtitle}</span>
+                                    <span className="truncate text-[12px] leading-4 text-brand-main-50 light:text-black">{displayConfig.subtitle}</span>
                                 )}
                             </div>
                             <div className="flex items-center gap-2 flex-shrink-0">
@@ -197,36 +220,36 @@ function SpanNode({ node, totalDuration, depth, isLast = false, expandedMap, onE
                                     const costTotal = getSpanCostUSD(span)
                                     if (costTotal <= 0) return null
                                     return (
-                                        <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border gap-0.5', costBadgeCls)}>
+                                        <Badge className={cn('h-5 gap-0.5 border px-1.5 py-0 text-[11px] font-normal', costBadgeCls)}>
                                             <DollarSign className="h-2.5 w-2.5" />
                                             {formatCost(costTotal)}
                                         </Badge>
                                     )
                                 })()}
                                 {/* Category badge */}
-                                <Badge className={cn("text-[10px] px-1.5 py-0 h-4 font-normal", colors.bg, colors.text, "border", colors.border)}>
+                                <Badge className={cn("h-5 px-1.5 py-0 text-[11px] font-normal", colors.bg, colors.text, "border", colors.border)}>
                                     {categoryLabels[displayConfig.category]}
                                 </Badge>
                                 {showDuration && (
-                                    <div className="flex items-center gap-2 text-xs text-white/50 font-mono">
+                                    <div className="flex items-center gap-2 text-[12px] text-brand-main-50 light:text-black">
                                         <span>{formatDuration(span.duration)}</span>
-                                        <span className="text-white/30">({calculatePercentage(span.duration, totalDuration)})</span>
+                                        <span className="text-brand-main-50 light:text-black">({calculatePercentage(span.duration, totalDuration)})</span>
                                     </div>
                                 )}
                             </div>
                         </div>
                         {showMetadata && <div className="flex items-start justify-start gap-2">
                             {nodeName && (
-                                <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border', statusBadge('neutral'))}>
+                                <Badge className={cn('h-5 border px-1.5 py-0 text-[11px] font-normal', statusBadge('neutral'))}>
                                     {nodeName}
                                 </Badge>
                             )}
                             {observationType && (
-                                <Badge className={cn('text-[10px] px-1.5 py-0 h-4 font-normal border', statusBadge('neutral'))}>
+                                <Badge className={cn('h-5 border px-1.5 py-0 text-[11px] font-normal', statusBadge('neutral'))}>
                                     {observationType}
                                 </Badge>
                             )}
-                            <Badge variant={statusBadgeVariant} className="text-[10px] px-1.5 py-0 h-4 font-normal">
+                            <Badge variant={statusBadgeVariant} className="h-5 px-1.5 py-0 text-[11px] font-normal">
                                 {span.statusCode}
                             </Badge>
                         </div>}
@@ -271,6 +294,8 @@ function FlatSpanRow({
     selected,
     hovered,
     onToggle,
+    isMatch = false,
+    dim = false,
 }: {
     span: Span
     depth: number
@@ -279,6 +304,10 @@ function FlatSpanRow({
     selected: boolean
     hovered: boolean
     onToggle: () => void
+    /** Highlight this row as a search match. */
+    isMatch?: boolean
+    /** Fade this row (a context ancestor of a match, not itself a match). */
+    dim?: boolean
 }) {
     const navigate = Route.useNavigate()
     const displayConfig = getSpanDisplayConfig(span)
@@ -295,9 +324,12 @@ function FlatSpanRow({
                 'flex w-full items-center gap-2 rounded border border-transparent px-2 py-1.5 text-sm transition-colors cursor-pointer',
                 selected
                     ? 'bg-brand-secondary-500/10 border-brand-main-600/30'
-                    : hovered
-                        ? 'bg-brand-secondary-500/20 border-brand-secondary-500/50'
-                        : 'hover:bg-brand-secondary-500/10 hover:border-brand-main-600/30',
+                    : isMatch
+                        ? 'bg-brand-secondary-500/15 border-brand-secondary-500/40 ring-1 ring-brand-secondary-500/30'
+                        : hovered
+                            ? 'bg-brand-secondary-500/20 border-brand-secondary-500/50'
+                            : 'hover:bg-brand-secondary-500/10 hover:border-brand-main-600/30',
+                dim && !selected && 'opacity-45',
             )}
             style={{ paddingLeft: `${depth * INDENT_PER_LEVEL + 6}px`, height: VIRTUAL_ROW_HEIGHT }}
             onClick={() => navigate({ search: (prev) => ({ ...prev, span: span.spanId || undefined }) })}
@@ -312,22 +344,22 @@ function FlatSpanRow({
                     }}
                 >
                     {expanded ? (
-                        <ChevronDown className="h-3.5 w-3.5 text-white/40" />
+                        <ChevronDown className="h-3.5 w-3.5 text-brand-main-50 light:text-black" />
                     ) : (
-                        <ChevronRight className="h-3.5 w-3.5 text-white/40" />
+                        <ChevronRight className="h-3.5 w-3.5 text-brand-main-50 light:text-black" />
                     )}
                 </button>
             ) : (
                 <div className="w-4 flex-shrink-0" />
             )}
-            {getCategoryIcon(displayConfig)}
-            <span className="truncate text-white/90 text-xs">{displayConfig.title}</span>
+            {getCategoryIcon(displayConfig, depth === 0)}
+            <span className="truncate text-[13px] leading-5 text-brand-main-50 light:text-black">{displayConfig.title}</span>
             {displayConfig.subtitle && (
-                <span className="truncate text-xs text-white/50">{displayConfig.subtitle}</span>
+                <span className="truncate text-[12px] leading-4 text-brand-main-50 light:text-black">{displayConfig.subtitle}</span>
             )}
             <div className="ml-auto flex flex-shrink-0 items-center gap-2">
-                <span className="font-mono text-[10px] text-white/40">{formatDuration(span.duration)}</span>
-                <Badge variant={statusBadgeVariant} className="h-4 px-1.5 py-0 text-[10px] font-normal">
+                <span className="text-[12px] text-brand-main-50 light:text-black">{formatDuration(span.duration)}</span>
+                <Badge variant={statusBadgeVariant} className="h-5 px-1.5 py-0 text-[11px] font-normal">
                     {span.statusCode}
                 </Badge>
             </div>
@@ -342,18 +374,37 @@ function VirtualizedSpanTree({
     onExpandedChange,
     hoveredSpanId,
     totalNodes,
+    searchActive = false,
+    visibleIds,
+    matchIds,
 }: {
     root: SpanTreeNode
     expandedMap: Map<string, boolean>
     onExpandedChange: (spanId: string, expanded: boolean) => void
     hoveredSpanId?: string
     totalNodes: number
+    /** When true, render filtered search results instead of the full tree. */
+    searchActive?: boolean
+    /** Spans to show (matches + their ancestors). Only used when searchActive. */
+    visibleIds?: Set<string>
+    /** Spans that actually matched the query (highlighted). */
+    matchIds?: Set<string>
 }) {
     const search = Route.useSearch()
     const selectedSpanId = search.span as string | undefined
     const scrollRef = useRef<HTMLDivElement>(null)
 
-    const rows = useMemo(() => flattenSpanTree(root, expandedMap), [root, expandedMap])
+    // During search, flatten the whole tree (force-expanded) then keep only the
+    // visible set, so a match nested under a collapsed ancestor still shows with
+    // its path. Otherwise honour the user's collapse state.
+    const rows = useMemo(() => {
+        const all = flattenSpanTree(root, searchActive ? NO_COLLAPSE : expandedMap)
+        if (searchActive && visibleIds) {
+            return all.filter((r) => visibleIds.has(r.spanId))
+        }
+        return all
+    }, [root, expandedMap, searchActive, visibleIds])
+
     const virtualizer = useVirtualizer({
         count: rows.length,
         getScrollElement: () => scrollRef.current,
@@ -361,18 +412,32 @@ function VirtualizedSpanTree({
         overscan: 12,
     })
 
+    const matchCount = matchIds?.size ?? 0
+
     return (
         <div className="flex h-full flex-col">
-            <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-white/40">
-                <span className="rounded border border-brand-main-600 bg-brand-main-800/50 px-1.5 py-0.5">
-                    Performance mode
-                </span>
-                {totalNodes.toLocaleString()} spans, windowed for speed
+            <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-brand-main-50 light:text-black">
+                {searchActive ? (
+                    <>
+                        <span className="rounded border border-brand-secondary-500/40 bg-brand-secondary-500/10 px-1.5 py-0.5 text-brand-secondary-300">
+                            Search
+                        </span>
+                        {matchCount.toLocaleString()} match{matchCount === 1 ? '' : 'es'}
+                    </>
+                ) : (
+                    <>
+                        <span className="rounded border border-brand-main-600 bg-brand-main-800/50 px-1.5 py-0.5">
+                            Performance mode
+                        </span>
+                        {totalNodes.toLocaleString()} spans, windowed for speed
+                    </>
+                )}
             </div>
             <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
                 <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}>
                     {virtualizer.getVirtualItems().map((vi) => {
                         const row = rows[vi.index]
+                        const isMatch = searchActive ? matchIds?.has(row.spanId) ?? false : false
                         return (
                             <div
                                 key={row.spanId}
@@ -388,12 +453,14 @@ function VirtualizedSpanTree({
                                     span={row.span as Span}
                                     depth={row.depth}
                                     hasChildren={row.hasChildren}
-                                    expanded={expandedMap.get(row.spanId) ?? true}
+                                    expanded={searchActive ? true : expandedMap.get(row.spanId) ?? true}
                                     selected={selectedSpanId === row.spanId}
                                     hovered={hoveredSpanId === row.spanId}
                                     onToggle={() =>
                                         onExpandedChange(row.spanId, !(expandedMap.get(row.spanId) ?? true))
                                     }
+                                    isMatch={isMatch}
+                                    dim={searchActive && !isMatch}
                                 />
                             </div>
                         )
@@ -405,7 +472,7 @@ function VirtualizedSpanTree({
 }
 
 export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
-    ({ traceId, hoveredSpanId }, ref) => {
+    ({ traceId, hoveredSpanId, searchQuery }, ref) => {
         const { data: treeRoot, isLoading, error } = useQuery({
             queryKey: ['trace-tree', traceId],
             queryFn: () => getTraceTree(traceId),
@@ -490,10 +557,20 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
             })
         }, [])
 
+        // In-trace search: collect the spans that match the query plus every
+        // ancestor of a match (so the path to each hit stays visible). Recomputed
+        // only when the tree or the query changes.
+        const query = (searchQuery ?? '').trim()
+        const searchActive = query.length > 0
+        const { matchIds, visibleIds } = useMemo(
+            () => collectSearchMatches(treeRoot, query),
+            [treeRoot, query],
+        )
+
         if (isLoading) {
             return (
                 <div className="flex items-center justify-center h-64">
-                    <Loader2 className="size-6 animate-spin text-white/70" />
+                    <Loader2 className="size-6 animate-spin text-brand-main-50 light:text-black" />
                 </div>
             )
         }
@@ -508,7 +585,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
 
         if (!treeRoot || !treeRoot.span) {
             return (
-                <div className="flex items-center justify-center h-64 text-white/70">
+                <div className="flex items-center justify-center h-64 text-brand-main-50 light:text-black">
                     No trace data found
                 </div>
             )
@@ -517,6 +594,31 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
         // Get total duration from root span
         const totalDuration = treeRoot.span.duration
         const totalNodes = countSpanNodes(treeRoot)
+
+        // Active search: render filtered, force-expanded results through the flat
+        // (virtualized) path so it stays fast even on very large traces.
+        if (searchActive) {
+            if (matchIds.size === 0) {
+                return (
+                    <div className="flex h-64 flex-col items-center justify-center gap-1 px-4 text-center text-sm text-brand-main-50 light:text-black">
+                        <span>No spans match &ldquo;{query}&rdquo;</span>
+                        <span className="text-xs text-brand-main-50 light:text-black">Searches span name, type, status, and I/O.</span>
+                    </div>
+                )
+            }
+            return (
+                <VirtualizedSpanTree
+                    root={treeRoot}
+                    expandedMap={expandedMap}
+                    onExpandedChange={handleExpandedChange}
+                    hoveredSpanId={hoveredSpanId}
+                    totalNodes={totalNodes}
+                    searchActive
+                    visibleIds={visibleIds}
+                    matchIds={matchIds}
+                />
+            )
+        }
 
         if (totalNodes > VIRTUALIZE_THRESHOLD) {
             return (

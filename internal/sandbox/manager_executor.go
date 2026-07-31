@@ -40,6 +40,12 @@ import (
 // and registers it in the manager's routing caches. The reconciler owns
 // the row; this owns the VM.
 func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cfg InstanceConfig) (*Instance, error) {
+	if err := m.RequireSandboxBilling(cfg.TenantID); err != nil {
+		return nil, err
+	}
+	if err := m.validateInstanceMachineProfile(cfg); err != nil {
+		return nil, err
+	}
 	inst, err := m.backend.Create(ctx, sandboxID, cfg)
 	if err != nil {
 		return nil, err
@@ -53,13 +59,18 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	if inst.AgentID != "" {
 		inst.Persistent = true
 	}
+	// Meter allocated compute from the point provisioning has actually
+	// completed. The durable row receives this exact boundary from Step;
+	// CreatedAt remains the sandbox identity timestamp.
+	inst.BillingStartedAt = time.Now().UTC()
+	inst.BillingEndedAt = time.Time{}
 	m.seedRouteFromInstance(inst)
 	m.registerInstanceInMemory(inst, cfg.SessionID)
 	m.recordEvent(sandboxID, cfg.SessionID, cfg.TenantID, EventCreated, "Sandbox created", nil, nil, "")
 	return inst, nil
 }
 
-// ExecuteStop snapshots /trooper, uploads the optional R2 VM snapshot,
+// ExecuteStop snapshots /workspace, uploads the optional R2 VM snapshot,
 // destroys the backend resource, and returns the host path of the
 // workspace tarball ("" when no snapshot could be taken). The caller
 // persists the returned ref on the row.
@@ -70,7 +81,7 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	}
 	sessionID := inst.Config.SessionID
 	tenantID := inst.Config.TenantID
-	wasRunning := inst.Status == StatusRunning
+	wasBillable := !inst.BillingStartedAt.IsZero()
 
 	// Execution-time re-check of the trooper turn guard: the idle
 	// policy checks this when MARKING the row for sleep, but a turn can
@@ -87,7 +98,7 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 
 	// Sample network counters while the VM is still alive; Destroy
 	// below frees them and metering happens afterward.
-	if wasRunning {
+	if wasBillable {
 		m.captureNetworkBytes(ctx, inst)
 	}
 
@@ -104,7 +115,7 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	var snapshotErr error
 	switch {
 	case backendImplementsSnapshotter(m.backend):
-		snapshotErr = m.backend.(Snapshotter).Snapshot(snapshotCtx, sandboxID, "/trooper", snapshotPath)
+		snapshotErr = m.backend.(Snapshotter).Snapshot(snapshotCtx, sandboxID, "/workspace", snapshotPath)
 	case m.backend.Name() == "docker":
 		snapshotErr = m.dockerSnapshot(snapshotCtx, inst.ContainerID, snapshotPath)
 	default:
@@ -150,8 +161,11 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	}
 
 	stoppedAt := time.Now()
-	if wasRunning {
-		m.recordUsageForInstance(ctx, inst, EventSandboxStopped, "stopped", stoppedAt)
+	if wasBillable {
+		if !m.recordUsageForInstance(ctx, inst, EventSandboxStopped, "stopped", stoppedAt) {
+		}
+		inst.BillingStartedAt = time.Time{}
+		inst.BillingEndedAt = time.Time{}
 	}
 	m.closeAllPortMappings(sandboxID)
 
@@ -195,6 +209,12 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 	if err != nil {
 		return nil, fmt.Errorf("load saved config: %w", err)
 	}
+	if err := m.RequireConcurrentSandboxSlot(ctx, savedConfig.TenantID, sandboxID); err != nil {
+		return nil, err
+	}
+	if err := m.validateInstanceMachineProfile(*savedConfig); err != nil {
+		return nil, err
+	}
 	prevInst := m.findInstanceBySandboxID(sandboxID)
 
 	snapshotPath := strings.TrimSpace(snapshotRef)
@@ -227,9 +247,11 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 	if strings.TrimSpace(inst.AgentID) != "" {
 		inst.Persistent = true
 	}
+	inst.BillingStartedAt = time.Now().UTC()
+	inst.BillingEndedAt = time.Time{}
 	m.seedRouteFromInstance(inst)
 
-	// Restore /trooper. A missing tarball degrades to a fresh
+	// Restore /workspace. A missing tarball degrades to a fresh
 	// workspace with a loud log (matches legacy revive semantics).
 	if snapshotPath != "" {
 		if _, statErr := os.Stat(snapshotPath); statErr != nil {
@@ -241,7 +263,7 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 			var restoreErr error
 			switch {
 			case backendImplementsSnapshotter(m.backend):
-				restoreErr = m.backend.(Snapshotter).Restore(restoreCtx, sandboxID, snapshotPath, "/trooper")
+				restoreErr = m.backend.(Snapshotter).Restore(restoreCtx, sandboxID, snapshotPath, "/workspace")
 			case m.backend.Name() == "docker":
 				restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
 			default:
@@ -399,12 +421,12 @@ func (m *SandboxManager) materializeArchivedWorkspace(ctx context.Context, sandb
 // data. Idempotent: a missing VM or already-deleted data dir is
 // success.
 func (m *SandboxManager) ExecuteTerminate(ctx context.Context, sandboxID string) error {
-	// Usage metering: when the VM was running until now, close out the
-	// usage record before the VM disappears.
+	// Capture the instance before teardown. The billing window is closed only
+	// after Destroy succeeds (or the backend confirms the VM is already gone),
+	// never before: a failed destroy still owns billable compute.
 	inst := m.findInstanceBySandboxID(sandboxID)
-	terminatedAt := time.Now()
-	if inst != nil && inst.Status == StatusRunning {
-		m.recordUsageForInstance(ctx, inst, EventSandboxTerminated, "terminated", terminatedAt)
+	if inst != nil && !inst.BillingStartedAt.IsZero() {
+		m.captureNetworkBytes(ctx, inst)
 	}
 
 	if err := m.backend.Destroy(ctx, sandboxID); err != nil {
@@ -413,6 +435,13 @@ func (m *SandboxManager) ExecuteTerminate(ctx context.Context, sandboxID string)
 		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
 			return fmt.Errorf("destroy during terminate: %w", err)
 		}
+	}
+	terminatedAt := time.Now()
+	if inst != nil && !inst.BillingStartedAt.IsZero() {
+		if !m.recordUsageForInstance(ctx, inst, EventSandboxTerminated, "terminated", terminatedAt) {
+		}
+		inst.BillingStartedAt = time.Time{}
+		inst.BillingEndedAt = time.Time{}
 	}
 
 	// Host-side data (workspace tar, git clone, logs) and any archived

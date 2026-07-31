@@ -119,7 +119,7 @@ const {
   TooltipProvider,
 } = ui
 
-const { EChart, brandTooltip, timeAxis, valueAxis, baseGrid, areaGradient } = ui
+const { EChart, brandTooltip, timeAxis, valueAxis, baseGrid, areaGradient, useChartMode } = ui
 
 const CHART_COLOR = '#8b5cf6'
 
@@ -403,18 +403,18 @@ function confidenceLabel(totalEvaluations: number): string {
 
 function getMetricClassName(status: HealthStatus): string {
   if (status === 'healthy') return 'text-brand-secondary-300'
-  if (status === 'watch') return 'text-white'
-  if (status === 'critical') return 'text-white'
-  return 'text-white/40'
+  if (status === 'watch') return 'text-white light:text-brand-main-50'
+  if (status === 'critical') return 'text-white light:text-brand-main-50'
+  return 'text-white/40 light:text-black/40'
 }
 
 function getStatusBadgeClass(status: HealthStatus): string {
   if (status === 'healthy')
-    return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25'
+    return 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600 border-emerald-500/25'
   if (status === 'watch')
-    return 'bg-amber-500/15 text-amber-300 border-amber-500/25'
+    return 'bg-amber-500/15 text-amber-300 light:text-amber-700 border-amber-500/25'
   if (status === 'critical')
-    return 'bg-red-500/15 text-red-400 border-red-500/25'
+    return 'bg-red-500/15 text-red-400 light:text-red-600 border-red-500/25'
   return 'bg-brand-main-500/30 text-brand-main-200 border-brand-main-500/25'
 }
 
@@ -485,7 +485,8 @@ function OutcomeDashboardPage() {
   const baseFilters = useMemo(() => {
     const msMap: Record<string, number> = {
       '15m': 15 * 60 * 1000,
-      '1h': 60 * 60 * 1000,
+      '6h': 6 * 60 * 60 * 1000,
+      '12h': 12 * 60 * 60 * 1000,
       '24h': 24 * 60 * 60 * 1000,
       '3d': 3 * 24 * 60 * 60 * 1000,
       '7d': 7 * 24 * 60 * 60 * 1000,
@@ -693,19 +694,19 @@ function OutcomeDashboardPage() {
           >
             <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
               <TabsTrigger
-                className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
+                className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
                 value="overview"
               >
                 Overview
               </TabsTrigger>
               <TabsTrigger
-                className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
+                className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
                 value="trends"
               >
                 Trends
               </TabsTrigger>
               <TabsTrigger
-                className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
+                className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
                 value="scores"
               >
                 Score Explorer
@@ -723,7 +724,7 @@ function OutcomeDashboardPage() {
                 })
               }
             >
-              <SelectTrigger className="h-8 w-[160px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+              <SelectTrigger className="h-8 w-[160px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="border-brand-main-600 bg-brand-main-900">
@@ -733,7 +734,7 @@ function OutcomeDashboardPage() {
                     <SelectItem
                       key={key}
                       value={key}
-                      className="text-sm text-white/70 focus:bg-brand-main-800 focus:text-white"
+                      className="text-sm text-white/70 light:text-black/70 focus:bg-brand-main-800 focus:text-white light:focus:text-brand-main-50"
                     >
                       {label}
                     </SelectItem>
@@ -750,7 +751,7 @@ function OutcomeDashboardPage() {
                 })
               }
             >
-              <SelectTrigger className="h-8 w-[220px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white">
+              <SelectTrigger className="h-8 w-[220px] border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50">
                 <SelectValue placeholder="All agents" />
               </SelectTrigger>
               <SelectContent className="border-brand-main-600 bg-brand-main-900">
@@ -998,21 +999,21 @@ function OverviewTab({
             <div>
               <div className="flex items-center gap-2">
                 <Badge variant="secondary">Scoped agent</Badge>
-                <span className="text-sm font-medium text-white">
+                <span className="text-sm font-medium text-white light:text-brand-main-50">
                   {selectedAgent.name || selectedAgent.id}
                 </span>
               </div>
-              <div className="mt-1 text-xs text-white/50">
+              <div className="mt-1 text-xs text-white/50 light:text-black/50">
                 This view isolates one agent and compares it against
                 instance-wide outcome health.
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <div className="rounded border border-brand-main-700 bg-brand-main-800/35 py-1 px-2 text-right">
-                <div className="text-[11px] uppercase tracking-wide text-white/40">
+                <div className="text-[11px] uppercase tracking-wide text-white/40 light:text-black/40">
                   vs instance baseline
                 </div>
-                <div className="text-sm font-semibold text-white">
+                <div className="text-sm font-semibold text-white light:text-brand-main-50">
                   {overallHealth.value !== null && globalHealthBaseline !== null
                     ? formatSignedPoints(
                       overallHealth.value - globalHealthBaseline,
@@ -1044,10 +1045,10 @@ function OverviewTab({
           <CardHeader>
             <div className="flex items-start justify-between -mx-2 -mb-4">
               <div>
-                <CardTitle className="text-sm font-medium text-white">
+                <CardTitle className="text-sm font-medium text-white light:text-brand-main-50">
                   Agent Outcome Health
                 </CardTitle>
-                <div className="mt-1 text-xs text-white/50">
+                <div className="mt-1 text-xs text-white/50 light:text-black/50">
                   Quality view of how agents behave, not just whether
                   infrastructure is up.
                 </div>
@@ -1060,7 +1061,7 @@ function OverviewTab({
           <CardContent className="space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-3 rounded border border-brand-main-700 bg-brand-main-800/40 px-2 py-3">
               <div>
-                <div className="text-[10px] uppercase tracking-wide text-white/40">
+                <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
                   Composite outcome score
                 </div>
                 <div
@@ -1073,16 +1074,16 @@ function OverviewTab({
                 </div>
               </div>
               <div className="space-y-0.5 text-right">
-                <div className="text-xs text-white/70">
+                <div className="text-xs text-white/70 light:text-black/70">
                   {formatSignedPoints(overallHealth.delta)} vs previous period
                 </div>
-                <div className="text-[11px] text-white/45">
+                <div className="text-[11px] text-white/45 light:text-black/45">
                   {confidenceLabel(totalEvaluations)} from{' '}
                   {formatNumber(totalEvaluations)} evaluations across{' '}
                   {formatNumber(uniqueSessions)} sessions
                 </div>
                 {selectedAgent && globalHealthBaseline !== null && (
-                  <div className="text-xs text-white/35">
+                  <div className="text-xs text-white/35 light:text-black/35">
                     Instance baseline {formatPercent(globalHealthBaseline)}
                     {globalHealthBaselineDelta !== null && (
                       <span>
@@ -1113,10 +1114,10 @@ function OverviewTab({
                           <Icon className="h-3.5 w-3.5" />
                         </div>
                         <div>
-                          <div className="text-xs font-medium text-white">
+                          <div className="text-xs font-medium text-white light:text-brand-main-50">
                             {pillar.label}
                           </div>
-                          <div className="text-[10px] text-white/45">
+                          <div className="text-[10px] text-white/45 light:text-black/45">
                             {pillar.description}
                           </div>
                         </div>
@@ -1134,7 +1135,7 @@ function OverviewTab({
                       >
                         {formatValue(pillar.value, 'percent')}
                       </div>
-                      <div className="text-right text-[11px] text-white/45">
+                      <div className="text-right text-[11px] text-white/45 light:text-black/45">
                         <div>{formatSignedPoints(pillar.delta)}</div>
                         <div>{pillar.scores.length} signals</div>
                       </div>
@@ -1148,14 +1149,14 @@ function OverviewTab({
 
         <Card className="border-brand-main-600 bg-brand-main-900/50">
           <CardHeader>
-            <CardTitle className="text-sm font-medium text-white -mx-2 -mb-4">
+            <CardTitle className="text-sm font-medium text-white light:text-brand-main-50 -mx-2 -mb-4">
               What Changed
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <ChangeList
               title="Biggest regressions"
-              icon={<ArrowDownRight className="h-4 w-4 text-white/60" />}
+              icon={<ArrowDownRight className="h-4 w-4 text-white/60 light:text-black/60" />}
               items={regressions}
               emptyText="No regressions detected in this period."
             />
@@ -1172,13 +1173,13 @@ function OverviewTab({
               <>
                 <Separator className="bg-brand-main-700" />
                 <div>
-                  <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-white/70">
+                  <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-white/70 light:text-black/70">
                     <AlertTriangle className="h-3.5 w-3.5" />
                     Newly critical
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {newlyCritical.slice(0, 4).map((entry) => (
-                      <Badge key={entry.scoreName} className="bg-red-500/15 text-red-400 border-red-500/25">
+                      <Badge key={entry.scoreName} className="bg-red-500/15 text-red-400 light:text-red-600 border-red-500/25">
                         {entry.meta.label}
                       </Badge>
                     ))}
@@ -1226,8 +1227,8 @@ function OverviewTab({
               <Iconify.Icon icon="lucide:target" className="size-8 text-brand-secondary-400" />
             </div>
           </div>
-          <h3 className="text-base font-medium text-white mb-2">No evaluation data yet</h3>
-          <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+          <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No evaluation data yet</h3>
+          <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
             Outcome scores are generated automatically from agent turns. Run some agent sessions to see outcome health, regressions, and score explorer data here.
           </p>
         </div>
@@ -1253,10 +1254,10 @@ function TrendsTab({
         <CardHeader>
           <div className="flex items-center justify-between -mx-2 -mb-2">
             <div>
-              <CardTitle className="text-sm font-medium text-white">
+              <CardTitle className="text-sm font-medium text-white light:text-brand-main-50">
                 Trends That Explain Behavior
               </CardTitle>
-              <div className="mt-1 text-xs text-white/50">
+              <div className="mt-1 text-xs text-white/50 light:text-black/50">
                 Every chart compares the latest score against the previous period so
                 flat lines still have context. Coverage and score descriptions stay
                 visible so low-volume trends do not overstate confidence.
@@ -1322,6 +1323,7 @@ function ScoreTrendChart({
   latestDelta: number | null
   status: HealthStatus
 }) {
+  const mode = useChartMode()
   const { data: currentTsResp } = useOutcomeTimeSeries(
     filters,
     scoreName,
@@ -1356,7 +1358,7 @@ function ScoreTrendChart({
   }, [previousSeries])
 
   const timeFmt =
-    timeRange === '15m' || timeRange === '1h' || timeRange === '24h'
+    timeRange === '15m' || timeRange === '6h' || timeRange === '12h' || timeRange === '24h'
       ? 'HH:mm'
       : 'MMM D'
 
@@ -1386,7 +1388,8 @@ function ScoreTrendChart({
         },
       ],
     }),
-    [chartData, timeFmt, format, label],
+    // `mode` rebuilds the option when the theme toggles (tooltip/axis getters are theme-aware)
+    [chartData, timeFmt, format, label, mode],
   )
 
   return (
@@ -1395,24 +1398,24 @@ function ScoreTrendChart({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-1">
-              <CardTitle className="text-xs font-medium text-white">
+              <CardTitle className="text-xs font-medium text-white light:text-brand-main-50">
                 {label}
               </CardTitle>
               {description && (
                 <TooltipProvider>
                   <UiTooltip
                     content={
-                      <div className="max-w-[220px] text-xs text-white/90">
+                      <div className="max-w-[220px] text-xs text-white/90 light:text-black/90">
                         {description}
                       </div>
                     }
                   >
-                    <Info className="h-3 w-3 shrink-0 cursor-help text-white/25" />
+                    <Info className="h-3 w-3 shrink-0 cursor-help text-white/25 light:text-black/25" />
                   </UiTooltip>
                 </TooltipProvider>
               )}
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-white/45">
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-white/45 light:text-black/45">
               <span>
                 Coverage {coverage !== null ? formatPercent(coverage) : '--'}
               </span>
@@ -1425,7 +1428,7 @@ function ScoreTrendChart({
             >
               {formatValue(latestValue, format)}
             </div>
-            <div className="text-[10px] text-white/40">
+            <div className="text-[10px] text-white/40 light:text-black/40">
               {formatDelta(latestDelta, format)} vs prev
             </div>
           </div>
@@ -1442,7 +1445,7 @@ function ScoreTrendChart({
                 <Iconify.Icon icon="heroicons:chart-bar" className="size-5 text-brand-secondary-400" />
               </div>
             </div>
-            <span className="text-xs text-white/50">No data</span>
+            <span className="text-xs text-white/50 light:text-black/50">No data</span>
           </div>
         )}
       </CardContent>
@@ -1546,8 +1549,8 @@ function ScoreBreakdownTab({
             <Iconify.Icon icon="heroicons:presentation-chart-line" className="size-8 text-brand-secondary-400" />
           </div>
         </div>
-        <h3 className="text-base font-medium text-white mb-2">No score data available</h3>
-        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No score data available</h3>
+        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
           Score data will appear here once agent evaluations have been processed.
         </p>
       </div>
@@ -1567,11 +1570,11 @@ function ScoreBreakdownTab({
                       {selectedAgent.name || selectedAgent.id}
                     </Badge>
                   )}
-                  <span className="text-sm font-medium text-white">
+                  <span className="text-sm font-medium text-white light:text-brand-main-50">
                     Investigation shortcuts
                   </span>
                 </div>
-                <div className="mt-1 text-xs text-white/50">
+                <div className="mt-1 text-xs text-white/50 light:text-black/50">
                   Jump from a score diagnosis into traces or sessions to inspect
                   the affected behavior in context.
                 </div>
@@ -1600,29 +1603,29 @@ function ScoreBreakdownTab({
           <CardHeader>
             <div className="flex flex-col gap-3 -mx-3 -mb-4 xl:flex-row xl:items-center xl:justify-between">
               <div>
-                <CardTitle className="text-sm font-medium text-white">
+                <CardTitle className="text-sm font-medium text-white light:text-brand-main-50">
                   Score Explorer
                 </CardTitle>
-                <div className="mt-1 text-xs text-white/50">
+                <div className="mt-1 text-xs text-white/50 light:text-black/50">
                   Sort by regression, filter by category, and open any score for
                   a detailed view.
                 </div>
               </div>
               <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 <div className="relative min-w-[220px]">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30 light:text-black/30" />
                   <Input
                     value={search}
                     onChange={(event) => onSearchChange(event.target.value)}
                     placeholder="Search scores"
-                    className="border-brand-main-600 bg-brand-main-800/50 pl-8 text-white placeholder:text-white/25"
+                    className="border-brand-main-600 bg-brand-main-800/50 pl-8 text-white light:text-brand-main-50 placeholder:text-white/25 light:placeholder:text-black/25"
                   />
                 </div>
                 <Select
                   value={category}
                   onValueChange={onCategoryChange}
                 >
-                  <SelectTrigger className="h-9 w-[170px] border-brand-main-600 bg-brand-main-800/50 text-white">
+                  <SelectTrigger className="h-9 w-[170px] border-brand-main-600 bg-brand-main-800/50 text-white light:text-brand-main-50">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="border-brand-main-600 bg-brand-main-900">
@@ -1646,7 +1649,7 @@ function ScoreBreakdownTab({
                   value={status}
                   onValueChange={onStatusChange}
                 >
-                  <SelectTrigger className="h-9 w-[150px] border-brand-main-600 bg-brand-main-800/50 text-white">
+                  <SelectTrigger className="h-9 w-[150px] border-brand-main-600 bg-brand-main-800/50 text-white light:text-brand-main-50">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="border-brand-main-600 bg-brand-main-900">
@@ -1661,7 +1664,7 @@ function ScoreBreakdownTab({
                   value={sortBy}
                   onValueChange={onSortChange}
                 >
-                  <SelectTrigger className="h-9 w-[180px] border-brand-main-600 bg-brand-main-800/50 text-white">
+                  <SelectTrigger className="h-9 w-[180px] border-brand-main-600 bg-brand-main-800/50 text-white light:text-brand-main-50">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="border-brand-main-600 bg-brand-main-900">
@@ -1678,12 +1681,12 @@ function ScoreBreakdownTab({
             </div>
           </CardHeader>
           <CardContent className="pt-0! px-0!">
-            <div className="mb-2 px-3 flex flex-wrap items-center gap-2 text-xs text-white/45">
+            <div className="mb-2 px-3 flex flex-wrap items-center gap-2 text-xs text-white/45 light:text-black/45">
               <span>{filteredScores.length} scores shown</span>
             </div>
           </CardContent>
         </Card>
-        <div className='px-3 mb-2 text-xs text-white/45'>
+        <div className='px-3 mb-2 text-xs text-white/45 light:text-black/45'>
           Coverage baseline {formatNumber(totalEvaluations)} evaluations
         </div>
         <ScoreExplorerTable
@@ -1705,7 +1708,7 @@ function ScoreBreakdownTab({
               <SheetHeader className="flex-row justify-between w-full items-center gap-1 py-3">
                 <div className="flex w-full items-center justify-between gap-3">
                   <div>
-                    <SheetTitle className='flex items-center gap-2 text-sm font-medium text-white'>
+                    <SheetTitle className='flex items-center gap-2 text-sm font-medium text-white light:text-brand-main-50'>
                       {selectedScore.meta.label}
                     </SheetTitle>
                     <SheetDescription>
@@ -1775,13 +1778,13 @@ function ScoreBreakdownTab({
 
                 <Card className="border-brand-main-600 bg-brand-main-900/50">
                   <CardHeader className="px-3! pb-2!">
-                    <CardTitle className="text-sm font-medium text-white">
+                    <CardTitle className="text-sm font-medium text-white light:text-brand-main-50">
                       Why It Matters
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-2 -mt-8 text-sm text-white/70">
+                  <CardContent className="space-y-2 -mt-8 text-sm text-white/70 light:text-black/70">
                     <p>{selectedScore.meta.description}</p>
-                    <p className="text-xs text-white/45">
+                    <p className="text-xs text-white/45 light:text-black/45">
                       This view is outcome-focused: it tells you whether the
                       agent is making progress, using tools effectively, and
                       staying reliable from the user perspective.
@@ -1878,7 +1881,7 @@ function ScoreExplorerTable({
       width: 90,
       minWidth: 70,
       render: (entry: DerivedScore) => (
-        <span className="text-xs font-mono text-white/70">
+        <span className="text-xs font-mono text-white/70 light:text-black/70">
           {formatDelta(entry.delta, entry.meta.format)}
         </span>
       ),
@@ -1889,7 +1892,7 @@ function ScoreExplorerTable({
       width: 80,
       minWidth: 70,
       render: (entry: DerivedScore) => (
-        <span className="text-xs font-mono text-white/70">
+        <span className="text-xs font-mono text-white/70 light:text-black/70">
           {entry.coverage !== null ? formatPercent(entry.coverage) : '--'}
         </span>
       ),
@@ -1900,7 +1903,7 @@ function ScoreExplorerTable({
       width: 70,
       minWidth: 60,
       render: (entry: DerivedScore) => (
-        <span className="text-xs font-mono text-white/70">
+        <span className="text-xs font-mono text-white/70 light:text-black/70">
           {formatNumber(entry.count)}
         </span>
       ),
@@ -1911,7 +1914,7 @@ function ScoreExplorerTable({
       width: 70,
       minWidth: 60,
       render: (entry: DerivedScore) => (
-        <span className="text-xs font-mono text-white/70">
+        <span className="text-xs font-mono text-white/70 light:text-black/70">
           {entry.score ? formatValue(entry.score.p50 ?? null, entry.meta.format) : '--'}
         </span>
       ),
@@ -1922,7 +1925,7 @@ function ScoreExplorerTable({
       width: 70,
       minWidth: 60,
       render: (entry: DerivedScore) => (
-        <span className="text-xs font-mono text-white/70">
+        <span className="text-xs font-mono text-white/70 light:text-black/70">
           {entry.score ? formatValue(entry.score.p95 ?? null, entry.meta.format) : '--'}
         </span>
       ),
@@ -1937,7 +1940,7 @@ function ScoreExplorerTable({
           <Badge className={getStatusBadgeClass(entry.status)}>
             {getStatusLabel(entry.status)}
           </Badge>
-          <ChevronRight className="h-3.5 w-3.5 text-white/25" />
+          <ChevronRight className="h-3.5 w-3.5 text-white/25 light:text-black/25" />
         </div>
       ),
     },
@@ -1959,8 +1962,8 @@ function ScoreExplorerTable({
               <Iconify.Icon icon="heroicons:presentation-chart-line" className="size-8 text-brand-secondary-400" />
             </div>
           </div>
-          <h3 className="text-base font-medium text-white mb-2">No matching scores</h3>
-          <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+          <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No matching scores</h3>
+          <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
             Try adjusting the filters to see more scores.
           </p>
         </div>
@@ -1982,7 +1985,7 @@ function ChangeList({
 }) {
   return (
     <div>
-      <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-white/60">
+      <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-white/60 light:text-black/60">
         {icon}
         {title}
       </div>
@@ -1994,10 +1997,10 @@ function ChangeList({
               className="flex items-center justify-between gap-3 rounded border border-brand-main-700 bg-brand-main-800/30 px-3 py-2"
             >
               <div className="min-w-0">
-                <div className="truncate text-sm text-white">
+                <div className="truncate text-sm text-white light:text-brand-main-50">
                   {entry.meta.label}
                 </div>
-                <div className="text-[11px] text-white/35">
+                <div className="text-[11px] text-white/35 light:text-black/35">
                   {entry.meta.category}
                 </div>
               </div>
@@ -2010,7 +2013,7 @@ function ChangeList({
                 >
                   {formatDelta(entry.delta, entry.meta.format)}
                 </div>
-                <div className="text-[11px] text-white/40">
+                <div className="text-[11px] text-white/40 light:text-black/40">
                   {formatValue(entry.value, entry.meta.format)}
                 </div>
               </div>
@@ -2024,7 +2027,7 @@ function ChangeList({
                 <Iconify.Icon icon="heroicons:check-circle" className="size-4 text-brand-secondary-400" />
               </div>
             </div>
-            <span className="text-xs text-white/50">{emptyText}</span>
+            <span className="text-xs text-white/50 light:text-black/50">{emptyText}</span>
           </div>
         )}
       </div>
@@ -2057,10 +2060,10 @@ function MetricCard({
               <div className="text-brand-secondary-300">{icon}</div>
             </div>
             <div className="min-w-0">
-              <div className="text-xs text-white uppercase tracking-wide truncate">
+              <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
                 {label}
               </div>
-              <div className="text-[10px] text-white/40">
+              <div className="text-[10px] text-white/40 light:text-black/40">
                 {formatSignedPoints(delta)}
               </div>
             </div>
@@ -2101,12 +2104,12 @@ function StatCard({
               {icon}
             </div>
             <div className="min-w-0">
-              <div className="text-xs text-white uppercase tracking-wide truncate">
+              <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
                 {label}
               </div>
             </div>
           </div>
-          <div className="text-sm font-semibold text-white">{value}</div>
+          <div className="text-sm font-semibold text-white light:text-brand-main-50">{value}</div>
         </div>
       </CardContent>
     </Card>
@@ -2116,10 +2119,10 @@ function StatCard({
 function DetailStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded border border-brand-main-500 bg-brand-main-800/15 px-3 py-2">
-      <div className="text-[11px] uppercase tracking-wide text-white/40">
+      <div className="text-[11px] uppercase tracking-wide text-white/40 light:text-black/40">
         {label}
       </div>
-      <div className="mt-1 text-sm font-medium text-white">{value}</div>
+      <div className="mt-1 text-sm font-medium text-white light:text-brand-main-50">{value}</div>
     </div>
   )
 }

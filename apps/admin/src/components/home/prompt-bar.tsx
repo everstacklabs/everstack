@@ -41,7 +41,7 @@ export function PromptBar({ onSubmit, placeholder, disabled }: PromptBarProps) {
         placeholder={placeholder ?? 'What can I help you with?'}
         disabled={disabled}
         rows={1}
-        className="w-full resize-none bg-transparent px-4 pt-3 pb-1 text-sm text-white placeholder:text-white/30 focus:outline-none"
+        className="w-full resize-none bg-transparent px-4 pt-3 pb-1 text-sm text-white light:text-brand-main-50 placeholder:text-white/30 light:placeholder:text-black/30 focus:outline-none"
       />
       <div className="flex items-center justify-between px-2 pb-2">
         <ContextSelector value={context} onChange={setContext} />

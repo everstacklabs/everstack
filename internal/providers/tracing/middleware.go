@@ -2,10 +2,13 @@ package tracing
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"time"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/modelidentity"
 	"github.com/everstacklabs/everstack/internal/providers/health"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry"
@@ -14,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/tokens"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Global token estimator for per-message token estimation
@@ -21,8 +25,11 @@ var globalTokenEstimator = tokens.NewEstimator()
 
 // TracingMiddleware wraps a provider with distributed tracing
 type TracingMiddleware struct {
-	provider       gw.Provider
-	costCalculator *cost.Calculator
+	provider        gw.Provider
+	catalogCache    *catalog.Cache
+	costCalculator  *cost.Calculator
+	selectedKeyID   string
+	selectedKeyName string
 }
 
 // SetCostCalculator sets the cost calculator for the middleware
@@ -41,8 +48,20 @@ func NewMiddleware(provider gw.Provider) gw.Provider {
 func NewMiddlewareWithCatalog(provider gw.Provider, catalogCache *catalog.Cache) gw.Provider {
 	return &TracingMiddleware{
 		provider:       provider,
+		catalogCache:   catalogCache,
 		costCalculator: cost.NewCalculator(catalogCache),
 	}
+}
+
+// NewMiddlewareWithKey creates tracing middleware that also stamps the
+// upstream provider API key that served the call. catalogCache may be nil
+// (no cost calculation). keyID/keyName may be empty (legacy single-key path).
+func NewMiddlewareWithKey(provider gw.Provider, catalogCache *catalog.Cache, keyID, keyName string) gw.Provider {
+	m := &TracingMiddleware{provider: provider, catalogCache: catalogCache, selectedKeyID: keyID, selectedKeyName: keyName}
+	if catalogCache != nil {
+		m.costCalculator = cost.NewCalculator(catalogCache)
+	}
+	return m
 }
 
 // Name returns the wrapped provider's name
@@ -76,6 +95,13 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	// Propagate tenant.id to provider span for metrics aggregation
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
 		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
+	}
+	m.setModelMetricsIdentity(span, ctx, req.Model)
+	if m.selectedKeyID != "" && !contextkeys.IsInternalCall(ctx) {
+		span.SetAttributes(
+			attribute.String(attrs.ProviderAPIKeyID, m.selectedKeyID),
+			attribute.String(attrs.ProviderAPIKeyName, m.selectedKeyName),
+		)
 	}
 
 	// Add step number from trace context
@@ -129,6 +155,9 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	respMetadata := attrs.AnalyzeResponse(resp)
 	attrs.SetLLMResponse(span, resp.Model, resp.ID, respMetadata)
 	attrs.SetLLMResponsePayload(span, resp.Choices)
+	if resp.Model != "" {
+		m.setModelMetricsIdentity(span, ctx, resp.Model)
+	}
 
 	// Estimate response body size
 	responseBodySize := len(attrs.SerializeToJSON(resp))
@@ -155,11 +184,13 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 		var promptBreakdown, completionBreakdown *attrs.TokenBreakdown
 		if resp.Usage.PromptDetails != nil {
 			promptBreakdown = &attrs.TokenBreakdown{
-				CachedTokens:    int64(resp.Usage.PromptDetails.CachedTokens),
-				ReasoningTokens: int64(resp.Usage.PromptDetails.ReasoningTokens),
-				AudioTokens:     int64(resp.Usage.PromptDetails.AudioTokens),
-				ImageTokens:     int64(resp.Usage.PromptDetails.ImageTokens),
-				TextTokens:      int64(resp.Usage.PromptDetails.TextTokens),
+				CachedTokens:     int64(resp.Usage.PromptDetails.CachedTokens),
+				CacheReadTokens:  int64(resp.Usage.PromptDetails.CacheReadTokens),
+				CacheWriteTokens: int64(resp.Usage.PromptDetails.CacheWriteTokens),
+				ReasoningTokens:  int64(resp.Usage.PromptDetails.ReasoningTokens),
+				AudioTokens:      int64(resp.Usage.PromptDetails.AudioTokens),
+				ImageTokens:      int64(resp.Usage.PromptDetails.ImageTokens),
+				TextTokens:       int64(resp.Usage.PromptDetails.TextTokens),
 			}
 		}
 		if resp.Usage.CompletionDetails != nil {
@@ -244,6 +275,13 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
 		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
 	}
+	m.setModelMetricsIdentity(span, ctx, req.Model)
+	if m.selectedKeyID != "" && !contextkeys.IsInternalCall(ctx) {
+		span.SetAttributes(
+			attribute.String(attrs.ProviderAPIKeyID, m.selectedKeyID),
+			attribute.String(attrs.ProviderAPIKeyName, m.selectedKeyName),
+		)
+	}
 
 	// Add step number and node name
 	traceCtx := telemetry.GetTraceContext(ctx)
@@ -256,6 +294,10 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	// Use centralized setters for request attributes
 	msgMetadata := attrs.AnalyzeMessages(req.Messages)
 	attrs.SetLLMRequest(span, req.Model, msgMetadata, req.Sampling)
+	// Capture the full request payload on the streaming span too, matching the
+	// non-streaming Chat path; without this, streaming provider spans (the common
+	// case) carried metadata only and rendered blank input in the trace UI.
+	attrs.SetLLMRequestPayload(span, req.Messages)
 	span.SetAttributes(attribute.Bool(attrs.LLMRequestStream, true))
 
 	// Add provider call start event
@@ -274,6 +316,10 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	var chunkLatencies []int64
 	var streamUsage *gw.Usage // Capture usage from final chunk
 	var streamModel string
+	// Accumulate streamed assistant content per choice index so the full response
+	// payload can be attached to the span after the stream completes.
+	assembled := map[int]*strings.Builder{}
+	finishReasons := map[int]string{}
 
 	// Wrap callback to track chunks
 	wrappedCallback := func(chunk gw.ChatResponseChunk) error {
@@ -295,12 +341,22 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			streamModel = chunk.Model
 		}
 
-		// Track content length and tokens
+		// Track content length and accumulate the assistant text per choice so
+		// the full response payload can be reconstructed after the stream.
 		for _, choice := range chunk.Choices {
+			b := assembled[choice.Index]
+			if b == nil {
+				b = &strings.Builder{}
+				assembled[choice.Index] = b
+			}
 			for _, part := range choice.Delta.Content {
 				if part.Text != nil {
 					totalContentLength += len(*part.Text)
+					b.WriteString(*part.Text)
 				}
+			}
+			if choice.FinishReason != "" {
+				finishReasons[choice.Index] = choice.FinishReason
 			}
 		}
 
@@ -360,6 +416,10 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			int64(streamUsage.CompletionTokens),
 			int64(streamUsage.TotalTokens),
 		)
+		promptBreakdown, completionBreakdown := tokenBreakdowns(streamUsage)
+		if promptBreakdown != nil || completionBreakdown != nil {
+			attrs.SetLLMTokenBreakdown(span, promptBreakdown, completionBreakdown, nil)
+		}
 
 		// Calculate costs if calculator is available
 		if m.costCalculator != nil {
@@ -375,6 +435,9 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			)
 			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.TotalCost)
 		}
+	}
+	if streamModel != "" {
+		m.setModelMetricsIdentity(span, ctx, streamModel)
 	}
 
 	// Add stream complete event
@@ -392,6 +455,29 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	if err != nil {
 		telemetry.RecordError(span, err)
 		return err
+	}
+
+	// Attach the assembled response payload so the streaming span carries the
+	// full output (llm.response.choices), matching the non-streaming path.
+	if len(assembled) > 0 {
+		indices := make([]int, 0, len(assembled))
+		for idx := range assembled {
+			indices = append(indices, idx)
+		}
+		sort.Ints(indices)
+		choices := make([]gw.Choice, 0, len(indices))
+		for _, idx := range indices {
+			text := assembled[idx].String()
+			choices = append(choices, gw.Choice{
+				Index: idx,
+				Message: gw.Message{
+					Role:    gw.RoleAssistant,
+					Content: []gw.ContentPart{{Type: "text", Text: &text}},
+				},
+				FinishReason: finishReasons[idx],
+			})
+		}
+		attrs.SetLLMResponsePayload(span, choices)
 	}
 
 	span.SetStatus(codes.Ok, "success")
@@ -416,6 +502,17 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	// Start child span for provider embedding call
 	ctx, span := telemetry.StartProviderSpan(ctx, m.provider.Name(), req.Model)
 	defer span.End()
+
+	if tenantID := contextkeys.ExtractTenantID(ctx); tenantID != "" {
+		span.SetAttributes(attribute.String(attrs.TenantID, tenantID))
+	}
+	m.setModelMetricsIdentity(span, ctx, req.Model)
+	if m.selectedKeyID != "" {
+		span.SetAttributes(
+			attribute.String(attrs.ProviderAPIKeyID, m.selectedKeyID),
+			attribute.String(attrs.ProviderAPIKeyName, m.selectedKeyName),
+		)
+	}
 
 	// Add step number and node name
 	traceCtx := telemetry.GetTraceContext(ctx)
@@ -505,4 +602,63 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 
 	span.SetStatus(codes.Ok, "success")
 	return resp, nil
+}
+
+func (m *TracingMiddleware) setModelMetricsIdentity(span trace.Span, ctx context.Context, model string) {
+	trafficKind := "customer"
+	if contextkeys.IsInternalCall(ctx) {
+		trafficKind = "internal"
+	}
+
+	var publisher, canonicalModelID string
+	if m.catalogCache != nil {
+		if definition, ok := m.catalogCache.GetModel(m.provider.Name(), model); ok {
+			publisher = definition.Publisher
+			canonicalModelID = definition.CanonicalModelID
+		} else if definition, ok := m.catalogCache.GetModelByPrefix(m.provider.Name(), model); ok {
+			publisher = definition.Publisher
+			canonicalModelID = definition.CanonicalModelID
+		}
+	}
+	identity := modelidentity.ResolveWithOverrides(
+		m.provider.Name(),
+		model,
+		publisher,
+		canonicalModelID,
+	)
+	span.SetAttributes(
+		attribute.String(attrs.TrafficKind, trafficKind),
+		attribute.String(attrs.ModelPublisher, identity.Publisher),
+		attribute.String(attrs.CanonicalModelID, identity.CanonicalModelID),
+	)
+}
+
+func tokenBreakdowns(usage *gw.Usage) (*attrs.TokenBreakdown, *attrs.TokenBreakdown) {
+	if usage == nil {
+		return nil, nil
+	}
+	var prompt, completion *attrs.TokenBreakdown
+	if usage.PromptDetails != nil {
+		prompt = &attrs.TokenBreakdown{
+			CachedTokens:     int64(usage.PromptDetails.CachedTokens),
+			CacheReadTokens:  int64(usage.PromptDetails.CacheReadTokens),
+			CacheWriteTokens: int64(usage.PromptDetails.CacheWriteTokens),
+			ReasoningTokens:  int64(usage.PromptDetails.ReasoningTokens),
+			AudioTokens:      int64(usage.PromptDetails.AudioTokens),
+			ImageTokens:      int64(usage.PromptDetails.ImageTokens),
+			TextTokens:       int64(usage.PromptDetails.TextTokens),
+		}
+	}
+	if usage.CompletionDetails != nil {
+		completion = &attrs.TokenBreakdown{
+			CachedTokens:     int64(usage.CompletionDetails.CachedTokens),
+			CacheReadTokens:  int64(usage.CompletionDetails.CacheReadTokens),
+			CacheWriteTokens: int64(usage.CompletionDetails.CacheWriteTokens),
+			ReasoningTokens:  int64(usage.CompletionDetails.ReasoningTokens),
+			AudioTokens:      int64(usage.CompletionDetails.AudioTokens),
+			ImageTokens:      int64(usage.CompletionDetails.ImageTokens),
+			TextTokens:       int64(usage.CompletionDetails.TextTokens),
+		}
+	}
+	return prompt, completion
 }

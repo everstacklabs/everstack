@@ -22,6 +22,18 @@ type WebFetchHandler struct {
 
 func (h *WebFetchHandler) Name() string { return "web_fetch" }
 
+// client returns the HTTP client used for fetches. When none is injected
+// (production wiring passes nil), it returns a process-wide SSRF-guarded client
+// that refuses to dial internal/metadata/private addresses — web_fetch resolves
+// arbitrary agent-supplied URLs, so it must never become an SSRF vector. Tests
+// inject an explicit client (e.g. httptest) to exercise the fetch logic.
+func (h *WebFetchHandler) client() *http.Client {
+	if h.HTTPClient != nil {
+		return h.HTTPClient
+	}
+	return guardedHTTPClient()
+}
+
 func (h *WebFetchHandler) Definition() gw.ToolDefinition {
 	return gw.ToolDefinition{
 		Type: "function",
@@ -109,7 +121,7 @@ func (h *WebFetchHandler) fetchViaJina(ctx context.Context, rawURL string, maxLe
 	req.Header.Set("Accept", "text/markdown")
 	req.Header.Set("X-Return-Format", "markdown")
 
-	resp, err := h.HTTPClient.Do(req)
+	resp, err := h.client().Do(req)
 	if err != nil {
 		return "", fmt.Errorf("jina fetch failed: %w", err)
 	}
@@ -141,7 +153,7 @@ func (h *WebFetchHandler) fetchLocal(ctx context.Context, rawURL string, maxLeng
 	req.Header.Set("User-Agent", "Everstack-Agent/1.0 (web_fetch tool)")
 	req.Header.Set("Accept", "text/html, text/plain, application/json, */*")
 
-	resp, err := h.HTTPClient.Do(req)
+	resp, err := h.client().Do(req)
 	if err != nil {
 		return fmt.Sprintf("Failed to fetch %s: %s", rawURL, err.Error()), nil
 	}

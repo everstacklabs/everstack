@@ -7,7 +7,7 @@ interface Props { config: TTSConfig; onChange: (config: TTSConfig) => void }
 
 const VOICES = ['Cherry', 'Serena', 'Ethan', 'Chelsie', 'Aura']
 
-const tabCls = "relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+const tabCls = "relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
 const sliderCls = "[&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-brand-main-700 [&_[data-slot=slider-range]]:bg-brand-secondary-500 [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-brand-secondary-500 [&_[data-slot=slider-thumb]]:bg-brand-secondary-400"
 
 export function TTSConfigForm({ config, onChange }: Props) {
@@ -29,7 +29,7 @@ export function TTSConfigForm({ config, onChange }: Props) {
                     <Textarea
                         value={config.inputText}
                         onChange={(e) => onChange({ ...config, inputText: e.target.value })}
-                        className="bg-brand-main-700/50 min-h-48 max-h-60 border-brand-main-500 text-white font-mono text-xs"
+                        className="bg-brand-main-700/50 min-h-48 max-h-60 border-brand-main-500 text-white light:text-brand-main-50 font-mono text-xs"
                         placeholder="Leave empty to use previous node output. Supports templates: {{$prev.content}}"
                         rows={3}
                     />
@@ -40,7 +40,7 @@ export function TTSConfigForm({ config, onChange }: Props) {
                 <div className="space-y-1.5">
                     <Label className="text-sm text-brand-main-200">Provider</Label>
                     <Select value={config.provider} onValueChange={(v) => onChange({ ...config, provider: v })}>
-                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -52,7 +52,7 @@ export function TTSConfigForm({ config, onChange }: Props) {
                 <div className="space-y-1.5">
                     <Label className="text-sm text-brand-main-200">Model</Label>
                     <Select value={config.model} onValueChange={(v) => onChange({ ...config, model: v })}>
-                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -68,7 +68,7 @@ export function TTSConfigForm({ config, onChange }: Props) {
                 <div className="space-y-1.5">
                     <Label className="text-sm text-brand-main-200">Voice</Label>
                     <Select value={config.voice} onValueChange={(v) => onChange({ ...config, voice: v })}>
-                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -85,7 +85,7 @@ export function TTSConfigForm({ config, onChange }: Props) {
                             value={config.voiceCloneProfileId || 'none'}
                             onValueChange={(v) => onChange({ ...config, voiceCloneProfileId: v === 'none' ? '' : v })}
                         >
-                            <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                            <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -102,14 +102,14 @@ export function TTSConfigForm({ config, onChange }: Props) {
                     <Input
                         value={config.language}
                         onChange={(e) => onChange({ ...config, language: e.target.value })}
-                        className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                        className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                         placeholder="en"
                     />
                 </div>
                 <div className="space-y-1.5">
                     <Label className="text-sm text-brand-main-200">Response Format</Label>
                     <Select value={config.responseFormat} onValueChange={(v) => onChange({ ...config, responseFormat: v })}>
-                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -126,7 +126,7 @@ export function TTSConfigForm({ config, onChange }: Props) {
                     <div className="rounded-md border border-brand-main-600 bg-brand-main-800/30 p-2.5">
                         <p className="text-[10px] text-brand-main-400">
                             Speed and style controls require the <span className="text-brand-secondary-300">instruct</span> model.
-                            Switch to <span className="font-mono text-[10px] text-white/60">qwen3-tts-instruct-flash</span> to enable them.
+                            Switch to <span className="font-mono text-[10px] text-white/60 light:text-black/60">qwen3-tts-instruct-flash</span> to enable them.
                         </p>
                     </div>
                 )}
@@ -151,7 +151,7 @@ export function TTSConfigForm({ config, onChange }: Props) {
                     <Textarea
                         value={config.instructions}
                         onChange={(e) => onChange({ ...config, instructions: e.target.value })}
-                        className="bg-brand-main-700/50 border-brand-main-500 text-white text-xs"
+                        className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 text-xs"
                         placeholder="Speak with a warm, friendly tone and moderate pace..."
                         rows={2}
                     />

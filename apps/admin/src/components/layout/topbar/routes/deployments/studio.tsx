@@ -66,13 +66,13 @@ function StudioEditorTitle() {
 
     return (
         <div className="flex items-center gap-2 ml-2">
-            <span className="text-sm font-semibold text-white">{name || 'Untitled Workflow'}</span>
+            <span className="text-sm font-semibold text-white light:text-brand-main-50">{name || 'Untitled Workflow'}</span>
             {workflowId && (
                 <Button
                     size="xs"
                     onClick={handleCopy}
                     title="Copy workflow link"
-                    className="items-center rounded bg-brand-main-600/50 border border-brand-main-500 text-[10px] font-mono text-brand-main-200 hover:bg-brand-main-500/50 hover:text-white transition-colors"
+                    className="items-center rounded bg-brand-main-600/50 border border-brand-main-500 text-[10px] font-mono text-brand-main-200 hover:bg-brand-main-500/50 hover:text-white light:hover:text-brand-main-50 transition-colors"
                 >
                     {workflowId.slice(0, 8)}
                 </Button>

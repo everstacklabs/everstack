@@ -27,6 +27,7 @@ func TestPGClientStore(t *testing.T) {
 		`SET search_path TO everstack, public`,
 		`CREATE TABLE IF NOT EXISTS oidc_clients (
 			client_id TEXT PRIMARY KEY,
+			client_kind TEXT NOT NULL DEFAULT 'instance',
 			org_id TEXT NOT NULL,
 			instance_id TEXT NOT NULL,
 			redirect_uris JSONB NOT NULL DEFAULT '[]',

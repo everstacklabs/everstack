@@ -187,7 +187,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		s.CommandBus.RegisterHandler(agentsHandler.NewAgentsCommandHandler())
 		s.CommandBus.RegisterHandler(usageHandler.NewUsageCommandHandler())
 		s.CommandBus.RegisterHandler(storageHandler.NewStorageCommandHandler())
-		s.CommandBus.RegisterHandler(annotationsHandler.NewAnnotationsCommandHandler())
+		s.CommandBus.RegisterHandler(annotationsHandler.NewAnnotationsCommandHandler(db))
 		s.CommandBus.RegisterHandler(datasetsHandler.NewDatasetsCommandHandler())
 		s.CommandBus.RegisterHandler(datasetsHandler.NewEvalCommandHandler())
 		s.CommandBus.RegisterHandler(promptsHandler.NewPromptsCommandHandler())

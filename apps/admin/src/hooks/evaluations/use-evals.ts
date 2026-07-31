@@ -9,25 +9,37 @@ import {
     getEvalRunItems,
     getEvalRunSummary,
     compareEvalRuns,
+    listComparisonRows,
     setBaseline,
     listEvalSchedules,
     createEvalSchedule,
     updateEvalSchedule,
     deleteEvalSchedule,
+    listSamplingEvalRules,
+    createSamplingEvalRule,
+    updateSamplingEvalRule,
+    deleteSamplingEvalRule,
+    runSamplingEvalRuleNow,
     type CreateEvalRunParams,
     type CreateEvalScheduleParams,
     type UpdateEvalScheduleParams,
+    type CreateSamplingEvalRuleParams,
+    type UpdateSamplingEvalRuleParams,
     type EvalRun,
     type EvalRunItem,
     type EvalSchedule,
+    type SamplingEvalRule,
 } from '@/server/evals'
-import type { GetEvalRunSummaryResponse, CompareEvalRunsResponse } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
+import type { GetEvalRunSummaryResponse, CompareEvalRunsResponse, ListComparisonRowsResponse } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
+import { Code, ConnectError } from '@everstack/client'
 import { useSession } from '@/hooks/auth'
 
 const EVAL_RUNS_KEY = ['eval-runs']
 const EVAL_RUN_ITEMS_KEY = ['eval-run-items']
 const EVAL_RUN_SUMMARY_KEY = ['eval-run-summary']
+const COMPARISON_ROWS_KEY = ['comparison-rows']
 const EVAL_SCHEDULES_KEY = ['eval-schedules']
+const SAMPLING_RULES_KEY = ['sampling-eval-rules']
 
 function useOrganizationId(): string {
     const { data: session } = useSession()
@@ -177,16 +189,50 @@ export function useRetryEvalRun(): UseMutationResult<
 
 export function useCompareEvalRuns(
     runIds: string[],
+    opts?: { persist?: boolean },
 ): UseQueryResult<CompareEvalRunsResponse, Error> {
     const orgId = useOrganizationId()
+    const persist = opts?.persist ?? false
     // Sort so the cache key is order-independent (A,B and B,A are one fetch).
+    // Persisted verdicts are baseline/candidate-symmetric server-side.
     const key = [...runIds].sort().join(',')
     return useQuery({
-        queryKey: [...EVAL_RUNS_KEY, 'compare', orgId, key],
-        queryFn: () => compareEvalRuns({ tenantId: orgId, runIds }),
+        queryKey: [...EVAL_RUNS_KEY, 'compare', orgId, key, persist],
+        queryFn: async () => {
+            if (!persist) return compareEvalRuns({ tenantId: orgId, runIds })
+            try {
+                return await compareEvalRuns({ tenantId: orgId, runIds, persist: true })
+            } catch (err) {
+                // Materialization requires both runs terminal. While one is
+                // still in flight, fall back to a verdict-only preview (no
+                // comparisonId, so no per-row grid) instead of erroring.
+                if (err instanceof ConnectError && err.code === Code.FailedPrecondition) {
+                    return compareEvalRuns({ tenantId: orgId, runIds, persist: false })
+                }
+                throw err
+            }
+        },
         enabled: !!orgId && runIds.length >= 2,
         refetchOnWindowFocus: false,
         staleTime: 5_000,
+    })
+}
+
+export function useListComparisonRows(
+    comparisonId: string,
+    opts?: { onlyRegressions?: boolean; limit?: number; offset?: number },
+): UseQueryResult<ListComparisonRowsResponse, Error> {
+    const orgId = useOrganizationId()
+    const onlyRegressions = opts?.onlyRegressions ?? false
+    const limit = opts?.limit ?? 50
+    const offset = opts?.offset ?? 0
+    return useQuery({
+        queryKey: [...COMPARISON_ROWS_KEY, orgId, comparisonId, onlyRegressions, limit, offset],
+        queryFn: () =>
+            listComparisonRows({ tenantId: orgId, comparisonId, onlyRegressions, limit, offset }),
+        enabled: !!orgId && !!comparisonId,
+        refetchOnWindowFocus: false,
+        staleTime: 30_000,
     })
 }
 
@@ -249,6 +295,79 @@ export function useDeleteEvalSchedule(): UseMutationResult<unknown, Error, strin
         mutationFn: (id: string) => deleteEvalSchedule(id, orgId),
         onSuccess: async () => {
             await queryClient.invalidateQueries({ queryKey: EVAL_SCHEDULES_KEY })
+        },
+    })
+}
+
+// ─── Sampling / Online Eval Rules ────────────────────────────────────
+
+export function useSamplingEvalRules(enabledOnly = false): UseQueryResult<SamplingEvalRule[], Error> {
+    const orgId = useOrganizationId()
+    return useQuery({
+        queryKey: [...SAMPLING_RULES_KEY, orgId, enabledOnly],
+        queryFn: async () => {
+            const response = await listSamplingEvalRules({ tenantId: orgId, enabledOnly })
+            return response.rules ?? []
+        },
+        enabled: !!orgId,
+        refetchOnWindowFocus: false,
+        staleTime: 15_000,
+        refetchInterval: 60_000,
+    })
+}
+
+export function useCreateSamplingEvalRule(): UseMutationResult<unknown, Error, Omit<CreateSamplingEvalRuleParams, 'tenantId'>> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (params) => createSamplingEvalRule({ ...params, tenantId: orgId }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: SAMPLING_RULES_KEY })
+        },
+    })
+}
+
+export function useUpdateSamplingEvalRule(): UseMutationResult<unknown, Error, Omit<UpdateSamplingEvalRuleParams, 'tenantId'>> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (params) => updateSamplingEvalRule({ ...params, tenantId: orgId }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: SAMPLING_RULES_KEY })
+        },
+    })
+}
+
+export function useDeleteSamplingEvalRule(): UseMutationResult<unknown, Error, string> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: (id: string) => deleteSamplingEvalRule(id, orgId),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: SAMPLING_RULES_KEY })
+        },
+    })
+}
+
+export function useRunSamplingEvalRuleNow(): UseMutationResult<
+    { tracesMatched: number; tracesSampled: number; scoresRecorded: number; error: string },
+    Error,
+    string
+> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: async (id: string) => {
+            const res = await runSamplingEvalRuleNow(id, orgId)
+            return {
+                tracesMatched: Number(res.tracesMatched ?? 0),
+                tracesSampled: Number(res.tracesSampled ?? 0),
+                scoresRecorded: Number(res.scoresRecorded ?? 0),
+                error: res.error ?? '',
+            }
+        },
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: SAMPLING_RULES_KEY })
         },
     })
 }

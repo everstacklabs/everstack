@@ -9,7 +9,7 @@ export function ResponseConfigForm({ config, onChange }: Props) {
             <div className="space-y-1.5">
                 <Label className="text-sm text-brand-main-200">Format</Label>
                 <Select value={config.format} onValueChange={(v) => onChange({ ...config, format: v })}>
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

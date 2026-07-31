@@ -8,23 +8,26 @@
 //
 // Usage:
 //
-//   everstack-eval run \
-//     --dataset <dataset_id> \
-//     --target-type chat \
-//     --target-id @openai/gpt-4o-mini \
-//     --scorer <score_config_id> [--scorer ...] \
-//     [--threshold scorer_name=0.9] [--threshold ...] \
-//     [--baseline <run_id>] \
-//     [--name "PR-1234"] \
-//     [--api-key $EVERSTACK_API_KEY] \
-//     [--base-url $EVERSTACK_BASE_URL] \
-//     [--timeout 30m]
+//	everstack-eval run \
+//	  --dataset <dataset_id> \
+//	  [--dataset-version <version_id>] \
+//	  --target-type chat \
+//	  --target-id @openai/gpt-4o-mini \
+//	  --scorer <score_config_id> [--scorer ...] \
+//	  [--threshold scorer_name=0.9] [--threshold ...] \
+//	  [--baseline <run_id>] \
+//	  [--markdown-summary eval-summary.md] \
+//	  [--name "PR-1234"] \
+//	  [--api-key $EVERSTACK_API_KEY] \
+//	  [--base-url $EVERSTACK_BASE_URL] \
+//	  [--timeout 30m]
 //
 // Exit codes:
-//   0  — all thresholds met, no regression
-//   1  — usage / network / server error
-//   2  — eval completed but failed threshold check
-//   3  — eval completed but regressed against baseline
+//
+//	0  — all thresholds met, no regression
+//	1  — usage / network / server error
+//	2  — eval completed but failed threshold check
+//	3  — eval completed but regressed against baseline
 package main
 
 import (
@@ -36,6 +39,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -47,10 +51,10 @@ import (
 )
 
 const (
-	exitOK             = 0
-	exitUsageOrServer  = 1
-	exitThresholdFail  = 2
-	exitRegression     = 3
+	exitOK            = 0
+	exitUsageOrServer = 1
+	exitThresholdFail = 2
+	exitRegression    = 3
 )
 
 type stringSliceFlag []string
@@ -100,6 +104,7 @@ func runCmd(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 
 	datasetID := fs.String("dataset", "", "Dataset id to evaluate against (required)")
+	datasetVersionID := fs.String("dataset-version", "", "Dataset version id to pin for this eval run (optional)")
 	targetType := fs.String("target-type", "chat", "Eval target type: chat, agent, completion")
 	targetID := fs.String("target-id", "", "Eval target id (model name, agent id, etc.)")
 	scorerIDs := stringSliceFlag{}
@@ -112,6 +117,7 @@ func runCmd(args []string) int {
 	baseURL := fs.String("base-url", envOr("EVERSTACK_BASE_URL", "https://api.everstack.ai"), "Base URL")
 	timeoutFlag := fs.Duration("timeout", 30*time.Minute, "Max time to wait for run to finish")
 	pollInterval := fs.Duration("poll-interval", 5*time.Second, "Poll interval while waiting")
+	markdownSummaryPath := fs.String("markdown-summary", "", "Write a Markdown summary to this path (optional)")
 	quiet := fs.Bool("quiet", false, "Suppress progress lines")
 
 	if err := fs.Parse(args); err != nil {
@@ -155,11 +161,12 @@ func runCmd(args []string) int {
 	}
 
 	createReq := &datasetspb.CreateEvalRunRequest{
-		DatasetId:       *datasetID,
-		Name:            runName,
-		EvalTargetType:  *targetType,
-		EvalTargetId:    targetID,
-		ScorerConfigIds: scorerIDs,
+		DatasetId:        *datasetID,
+		DatasetVersionId: *datasetVersionID,
+		Name:             runName,
+		EvalTargetType:   *targetType,
+		EvalTargetId:     targetID,
+		ScorerConfigIds:  scorerIDs,
 	}
 	createResp, err := evalClient.CreateEvalRun(ctx, connect.NewRequest(createReq))
 	if err != nil {
@@ -189,7 +196,7 @@ func runCmd(args []string) int {
 		logf("  status=%s completed=%d failed=%d total=%d",
 			status, run.GetCompletedItems(), run.GetFailedItems(), run.GetTotalItems())
 		if status == "completed" || status == "failed" || status == "cancelled" {
-			return gateOnResult(ctx, evalClient, run, parsedThresholds, *baseline, logf)
+			return gateOnResult(ctx, evalClient, run, parsedThresholds, *baseline, *markdownSummaryPath, logf)
 		}
 		time.Sleep(*pollInterval)
 	}
@@ -199,6 +206,15 @@ type thresholdPredicate struct {
 	scorer string
 	op     string // ">=" or "==" or "<="
 	value  float64
+}
+
+type thresholdResult struct {
+	scorer  string
+	op      string
+	want    float64
+	got     float64
+	present bool
+	passed  bool
 }
 
 func parseThresholds(specs []string) ([]thresholdPredicate, error) {
@@ -244,29 +260,32 @@ func gateOnResult(
 	run *datasetspb.EvalRun,
 	thresholds []thresholdPredicate,
 	baseline string,
+	markdownSummaryPath string,
 	logf func(string, ...interface{}),
 ) int {
 	scores := extractScoreSummary(run)
 	logf("scores: %v", scores)
 
 	// 1. Threshold gate
+	thresholdResults := evaluateThresholds(scores, thresholds)
 	fail := false
-	for _, t := range thresholds {
-		got, ok := scores[t.scorer]
-		if !ok {
-			fmt.Fprintf(os.Stderr, "threshold %q: scorer not present in run\n", t.scorer)
+	for _, r := range thresholdResults {
+		if !r.present {
+			fmt.Fprintf(os.Stderr, "threshold %q: scorer not present in run\n", r.scorer)
 			fail = true
 			continue
 		}
-		passed := evalOp(t.op, got, t.value)
-		if !passed {
-			fmt.Fprintf(os.Stderr, "FAIL %s: got %.4f, want %s %.4f\n", t.scorer, got, t.op, t.value)
+		if !r.passed {
+			fmt.Fprintf(os.Stderr, "FAIL %s: got %.4f, want %s %.4f\n", r.scorer, r.got, r.op, r.want)
 			fail = true
 		} else {
-			logf("PASS %s: got %.4f %s %.4f", t.scorer, got, t.op, t.value)
+			logf("PASS %s: got %.4f %s %.4f", r.scorer, r.got, r.op, r.want)
 		}
 	}
 	if fail {
+		if err := writeMarkdownSummary(markdownSummaryPath, buildThresholdMarkdownSummary(run, scores, thresholdResults, false)); err != nil {
+			fmt.Fprintf(os.Stderr, "write markdown summary: %v\n", err)
+		}
 		return exitThresholdFail
 	}
 
@@ -274,21 +293,67 @@ func gateOnResult(
 	if baseline != "" {
 		cmpResp, err := client.CompareEvalRuns(ctx, connect.NewRequest(&datasetspb.CompareEvalRunsRequest{
 			EvalRunIds: []string{baseline, run.GetId()},
+			Persist:    true,
 		}))
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "CompareEvalRuns: %v\n", err)
 			return exitUsageOrServer
 		}
-		hasRegression := readRegressionFlag(cmpResp.Msg.GetComparison())
+
+		hasRegression := false
+		overall := cmpResp.Msg.GetOverall()
+		if overall != nil {
+			logf("comparison overall grade=%s rationale=%s", comparisonGradeLabel(overall.GetGrade()), overall.GetRationale())
+			hasRegression = overall.GetGrade() == datasetspb.ComparisonGrade_COMPARISON_GRADE_REGRESSION
+		} else {
+			hasRegression = readRegressionFlag(cmpResp.Msg.GetComparison())
+			logf("comparison overall grade=unavailable rationale=legacy has_regression=%t", hasRegression)
+		}
+
+		summaryErr := writeMarkdownSummary(markdownSummaryPath, buildComparisonMarkdownSummary(baseline, run, cmpResp.Msg))
 		if hasRegression {
-			fmt.Fprintln(os.Stderr, "REGRESSION detected vs baseline; blocking.")
+			if overall != nil {
+				fmt.Fprintf(os.Stderr, "REGRESSION detected vs baseline; blocking. grade=%s rationale=%s\n", comparisonGradeLabel(overall.GetGrade()), overall.GetRationale())
+			} else {
+				fmt.Fprintln(os.Stderr, "REGRESSION detected vs baseline; blocking.")
+			}
+			if summaryErr != nil {
+				fmt.Fprintf(os.Stderr, "write markdown summary: %v\n", summaryErr)
+			}
 			return exitRegression
+		}
+		if summaryErr != nil {
+			fmt.Fprintf(os.Stderr, "write markdown summary: %v\n", summaryErr)
+			return exitUsageOrServer
 		}
 		logf("no regression vs baseline %s", baseline)
 	}
 
+	if baseline == "" {
+		if err := writeMarkdownSummary(markdownSummaryPath, buildThresholdMarkdownSummary(run, scores, thresholdResults, true)); err != nil {
+			fmt.Fprintf(os.Stderr, "write markdown summary: %v\n", err)
+			return exitUsageOrServer
+		}
+	}
+
 	logf("all gates passed.")
 	return exitOK
+}
+
+func evaluateThresholds(scores map[string]float64, thresholds []thresholdPredicate) []thresholdResult {
+	out := make([]thresholdResult, 0, len(thresholds))
+	for _, t := range thresholds {
+		got, ok := scores[t.scorer]
+		out = append(out, thresholdResult{
+			scorer:  t.scorer,
+			op:      t.op,
+			want:    t.value,
+			got:     got,
+			present: ok,
+			passed:  ok && evalOp(t.op, got, t.value),
+		})
+	}
+	return out
 }
 
 func evalOp(op string, got, want float64) bool {
@@ -351,6 +416,180 @@ func readRegressionFlag(s *structpb.Struct) bool {
 		}
 	}
 	return false
+}
+
+func writeMarkdownSummary(path, body string) error {
+	if path == "" {
+		return nil
+	}
+	return os.WriteFile(path, []byte(body), 0644)
+}
+
+func buildComparisonMarkdownSummary(baseline string, run *datasetspb.EvalRun, cmp *datasetspb.CompareEvalRunsResponse) string {
+	var b strings.Builder
+	overall := cmp.GetOverall()
+	if overall != nil {
+		grade := comparisonGradeLabel(overall.GetGrade())
+		rationale := strings.TrimSpace(overall.GetRationale())
+		if rationale != "" {
+			fmt.Fprintf(&b, "# Everstack Eval: %s — %s\n\n", grade, rationale)
+		} else {
+			fmt.Fprintf(&b, "# Everstack Eval: %s\n\n", grade)
+		}
+	} else {
+		legacy := "no regression"
+		if readRegressionFlag(cmp.GetComparison()) {
+			legacy = "regression"
+		}
+		fmt.Fprintf(&b, "# Everstack Eval: legacy comparison — %s\n\n", legacy)
+	}
+
+	fmt.Fprintf(&b, "- Candidate run: `%s`\n", run.GetId())
+	fmt.Fprintf(&b, "- Baseline run: `%s`\n", baseline)
+	if cmp.GetComparisonId() != "" {
+		fmt.Fprintf(&b, "- Comparison: `%s`\n", cmp.GetComparisonId())
+	}
+	b.WriteString("\n")
+
+	b.WriteString("| Scorer | Baseline | Candidate | Δ | CI | Verdict | n |\n")
+	b.WriteString("|---|---:|---:|---:|---|---|---:|\n")
+	if len(cmp.GetScorerResults()) == 0 {
+		b.WriteString("| _No scorer comparison results returned_ |  |  |  |  |  |  |\n")
+	} else {
+		for _, r := range cmp.GetScorerResults() {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d |\n",
+				mdCell(r.GetName()),
+				formatFloat(r.GetBaselineMean()),
+				formatFloat(r.GetCandidateMean()),
+				formatSignedFloat(r.GetMeanDiff()),
+				mdCell(fmt.Sprintf("[%s, %s]", formatSignedFloat(r.GetCiLow()), formatSignedFloat(r.GetCiHigh()))),
+				mdCell(r.GetVerdict()),
+				r.GetN(),
+			)
+		}
+	}
+
+	b.WriteString("\n")
+	b.WriteString("| Metric | Value |\n")
+	b.WriteString("|---|---:|\n")
+	if overall != nil {
+		fmt.Fprintf(&b, "| Latency Δ (ms) | %s |\n", formatSignedFloat(overall.GetLatencyDelta()))
+		fmt.Fprintf(&b, "| Cost Δ | %s |\n", formatSignedFloat(overall.GetCostDelta()))
+		fmt.Fprintf(&b, "| Error-rate Δ | %s |\n", formatSignedPercent(overall.GetErrorRateDelta()))
+		fmt.Fprintf(&b, "| Coverage | %s |\n", formatPercent(overall.GetCoverage()))
+	} else {
+		b.WriteString("| Latency Δ (ms) | n/a |\n")
+		b.WriteString("| Cost Δ | n/a |\n")
+		b.WriteString("| Error-rate Δ | n/a |\n")
+		b.WriteString("| Coverage | n/a |\n")
+	}
+	fmt.Fprintf(&b, "| Match mode | %s |\n", mdCell(valueOrNA(cmp.GetMatchMode())))
+
+	return b.String()
+}
+
+func buildThresholdMarkdownSummary(run *datasetspb.EvalRun, scores map[string]float64, results []thresholdResult, passed bool) string {
+	var b strings.Builder
+	if passed {
+		b.WriteString("# Everstack Eval: thresholds passed\n\n")
+	} else {
+		b.WriteString("# Everstack Eval: thresholds failed\n\n")
+	}
+	fmt.Fprintf(&b, "- Eval run: `%s`\n", run.GetId())
+	fmt.Fprintf(&b, "- Status: `%s`\n\n", run.GetStatus())
+
+	if len(results) > 0 {
+		b.WriteString("| Scorer | Score | Threshold | Result |\n")
+		b.WriteString("|---|---:|---|---|\n")
+		for _, r := range results {
+			score := "missing"
+			if r.present {
+				score = formatFloat(r.got)
+			}
+			result := "PASS"
+			if !r.passed {
+				result = "FAIL"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s %.4f | %s |\n",
+				mdCell(r.scorer),
+				score,
+				r.op,
+				r.want,
+				result,
+			)
+		}
+		return b.String()
+	}
+
+	b.WriteString("| Scorer | Score |\n")
+	b.WriteString("|---|---:|\n")
+	if len(scores) == 0 {
+		b.WriteString("| _No score summary returned_ |  |\n")
+		return b.String()
+	}
+	names := make([]string, 0, len(scores))
+	for name := range scores {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(&b, "| %s | %s |\n", mdCell(name), formatFloat(scores[name]))
+	}
+	return b.String()
+}
+
+func comparisonGradeLabel(grade datasetspb.ComparisonGrade) string {
+	switch grade {
+	case datasetspb.ComparisonGrade_COMPARISON_GRADE_IMPROVEMENT:
+		return "Improvement"
+	case datasetspb.ComparisonGrade_COMPARISON_GRADE_REGRESSION:
+		return "Regression"
+	case datasetspb.ComparisonGrade_COMPARISON_GRADE_TRADEOFF:
+		return "Tradeoff"
+	case datasetspb.ComparisonGrade_COMPARISON_GRADE_TIE:
+		return "Tie"
+	case datasetspb.ComparisonGrade_COMPARISON_GRADE_INSUFFICIENT_DATA:
+		return "Insufficient data"
+	case datasetspb.ComparisonGrade_COMPARISON_GRADE_UNSPECIFIED:
+		return "Unspecified"
+	default:
+		return grade.String()
+	}
+}
+
+func formatFloat(v float64) string {
+	return strconv.FormatFloat(v, 'f', 4, 64)
+}
+
+func formatSignedFloat(v float64) string {
+	if v > 0 {
+		return "+" + formatFloat(v)
+	}
+	return formatFloat(v)
+}
+
+func formatPercent(v float64) string {
+	return strconv.FormatFloat(v*100, 'f', 2, 64) + "%"
+}
+
+func formatSignedPercent(v float64) string {
+	if v > 0 {
+		return "+" + formatPercent(v)
+	}
+	return formatPercent(v)
+}
+
+func valueOrNA(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "n/a"
+	}
+	return v
+}
+
+func mdCell(s string) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
+	return strings.ReplaceAll(s, "|", `\|`)
 }
 
 func envOr(key, def string) string {

@@ -45,6 +45,7 @@ func (noopLicenseEnforcer) SetLicenseServiceURL(string)                         
 func (noopLicenseEnforcer) SetDeviceFingerprint(string)                          {}
 func (noopLicenseEnforcer) SetM2MProvider(m2m.TokenProvider)                     {}
 func (noopLicenseEnforcer) SetDB(*sqlx.DB)                                       {}
+func (noopLicenseEnforcer) SetLicenseFile(string)                                {}
 func (noopLicenseEnforcer) SetEnabled(bool)                                      {}
 func (noopLicenseEnforcer) SetDryRun(bool)                                       {}
 func (noopLicenseEnforcer) SetCacheTTL(time.Duration)                            {}
@@ -112,6 +113,9 @@ func (noopInstanceManager) Stop()                 {}
 func (noopInstanceManager) IsActivated(context.Context) (bool, error) { return false, nil }
 func (noopInstanceManager) GetActiveInstance(context.Context) (*InstanceInfo, error) {
 	return nil, nil
+}
+func (noopInstanceManager) GetInstanceId(context.Context) (string, bool, error) {
+	return "", false, nil
 }
 func (noopInstanceManager) GetLocalInstanceId(context.Context) (string, error) { return "", nil }
 func (noopInstanceManager) EnsureLocalInstanceId(context.Context) (string, error) {

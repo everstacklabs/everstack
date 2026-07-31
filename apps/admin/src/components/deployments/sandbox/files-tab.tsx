@@ -15,7 +15,7 @@ import {
 
 // FilesTab is a Daytona-style file browser over the sandbox fs API:
 // breadcrumb navigation, upload into the current directory, download
-// and delete per entry, new-folder. Defaults to /trooper (the
+// and delete per entry, new-folder. Defaults to /workspace (the
 // workspace) since that is where user data lives.
 
 const filesQueryKey = (sandboxId: string, path: string) =>
@@ -38,7 +38,7 @@ export function FilesTab() {
     const inst = instances.find((i) => i.id === activeSandboxId)
     const running = inst ? isSandboxRunning(inst) : false
 
-    const [path, setPath] = useState('/trooper')
+    const [path, setPath] = useState('/workspace')
     const queryClient = useQueryClient()
     const fileInputRef = useRef<HTMLInputElement>(null)
     const [busy, setBusy] = useState(false)
@@ -150,17 +150,17 @@ export function FilesTab() {
                         <span key={i} className="flex items-center gap-1 shrink-0">
                             <button
                                 onClick={() => setPath('/' + segments.slice(0, i + 1).join('/'))}
-                                className={i === segments.length - 1 ? 'text-white/90' : 'text-brand-secondary-400 hover:text-brand-secondary-300'}
+                                className={i === segments.length - 1 ? 'text-white/90 light:text-black/90' : 'text-brand-secondary-400 hover:text-brand-secondary-300'}
                             >
                                 {seg}
                             </button>
-                            {i < segments.length - 1 && <span className="text-white/30">/</span>}
+                            {i < segments.length - 1 && <span className="text-white/30 light:text-black/30">/</span>}
                         </span>
                     ))}
                 </nav>
                 <button
                     onClick={() => refetch()}
-                    className="p-1.5 rounded text-white/60 hover:text-white hover:bg-brand-main-700/60"
+                    className="p-1.5 rounded text-white/60 light:text-black/60 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-700/60"
                     title="Refresh"
                     aria-label="Refresh file list"
                 >
@@ -168,7 +168,7 @@ export function FilesTab() {
                 </button>
                 <button
                     onClick={handleNewFolder}
-                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border border-brand-main-600 text-white/75 hover:text-white hover:bg-brand-main-700/60"
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded border border-brand-main-600 text-white/75 light:text-black/75 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-700/60"
                 >
                     <Iconify.Icon icon="heroicons:folder-plus" className="size-4" />
                     New folder
@@ -197,15 +197,15 @@ export function FilesTab() {
                         <Loader loaderText="Loading files..." />
                     </div>
                 ) : error ? (
-                    <div className="p-4 text-sm text-white/60">
+                    <div className="p-4 text-sm text-white/60 light:text-black/60">
                         Failed to list directory: {(error as Error).message}
                     </div>
                 ) : entries.length === 0 ? (
-                    <div className="p-6 text-sm text-white/40 text-center">Empty directory</div>
+                    <div className="p-6 text-sm text-white/40 light:text-black/40 text-center">Empty directory</div>
                 ) : (
                     <table className="w-full text-sm">
                         <thead>
-                            <tr className="text-left text-xs uppercase tracking-wider text-white/40 border-b border-brand-main-700">
+                            <tr className="text-left text-xs uppercase tracking-wider text-white/40 light:text-black/40 border-b border-brand-main-700">
                                 <th className="px-3 py-2 font-medium">Name</th>
                                 <th className="px-3 py-2 font-medium w-28">Size</th>
                                 <th className="px-3 py-2 font-medium w-24" />
@@ -217,9 +217,9 @@ export function FilesTab() {
                                     className="border-b border-brand-main-800 hover:bg-brand-main-800/40 cursor-pointer"
                                     onClick={() => setPath('/' + segments.slice(0, -1).join('/') || '/')}
                                 >
-                                    <td className="px-3 py-2 text-white/60" colSpan={3}>
+                                    <td className="px-3 py-2 text-white/60 light:text-black/60" colSpan={3}>
                                         <span className="inline-flex items-center gap-2">
-                                            <Iconify.Icon icon="heroicons:arrow-uturn-left" className="size-4 text-white/40" />
+                                            <Iconify.Icon icon="heroicons:arrow-uturn-left" className="size-4 text-white/40 light:text-black/40" />
                                             ..
                                         </span>
                                     </td>
@@ -234,15 +234,15 @@ export function FilesTab() {
                                         className={`px-3 py-2 ${entryIsDir(entry) ? 'cursor-pointer' : ''}`}
                                         onClick={() => entryIsDir(entry) && setPath(`${path === '/' ? '' : path}/${entry.name}`)}
                                     >
-                                        <span className="inline-flex items-center gap-2 text-white/85">
+                                        <span className="inline-flex items-center gap-2 text-white/85 light:text-black/85">
                                             <Iconify.Icon
                                                 icon={entryIsDir(entry) ? 'heroicons:folder' : 'heroicons:document'}
-                                                className={`size-4 ${entryIsDir(entry) ? 'text-brand-secondary-400' : 'text-white/40'}`}
+                                                className={`size-4 ${entryIsDir(entry) ? 'text-brand-secondary-400' : 'text-white/40 light:text-black/40'}`}
                                             />
                                             {entry.name}
                                         </span>
                                     </td>
-                                    <td className="px-3 py-2 text-white/45 text-xs">
+                                    <td className="px-3 py-2 text-white/45 light:text-black/45 text-xs">
                                         {entryIsDir(entry) ? '' : formatSize(entry.size)}
                                     </td>
                                     <td className="px-3 py-2">
@@ -250,7 +250,7 @@ export function FilesTab() {
                                             {!entryIsDir(entry) && (
                                                 <button
                                                     onClick={() => handleDownload(entry)}
-                                                    className="p-1 rounded text-white/45 hover:text-white hover:bg-brand-main-700/60"
+                                                    className="p-1 rounded text-white/45 light:text-black/45 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-700/60"
                                                     title="Download"
                                                     aria-label={`Download ${entry.name}`}
                                                 >
@@ -259,7 +259,7 @@ export function FilesTab() {
                                             )}
                                             <button
                                                 onClick={() => handleDelete(entry)}
-                                                className="p-1 rounded text-white/45 hover:text-red-400 hover:bg-red-500/10"
+                                                className="p-1 rounded text-white/45 light:text-black/45 hover:text-red-400 light:hover:text-red-600 hover:bg-red-500/10"
                                                 title="Delete"
                                                 aria-label={`Delete ${entry.name}`}
                                             >
@@ -280,8 +280,8 @@ export function FilesTab() {
 function EmptyState({ message }: { message: string }) {
     return (
         <div className="flex flex-col items-center justify-center h-full pb-16">
-            <Iconify.Icon icon="heroicons:folder-open" className="size-8 text-white/25 mb-3" />
-            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">{message}</p>
+            <Iconify.Icon icon="heroicons:folder-open" className="size-8 text-white/25 light:text-black/25 mb-3" />
+            <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">{message}</p>
         </div>
     )
 }

@@ -67,6 +67,41 @@ service DatasetService {
     option (google.api.http) = {delete: "/v1/datasets/{id}"};
   }
 
+  // --- Dataset Versions ---
+
+  rpc CreateDatasetVersion(CreateDatasetVersionRequest) returns (CreateDatasetVersionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Create an immutable dataset version"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/datasets/{dataset_id}/versions"
+      body: "*"
+    };
+  }
+
+  rpc ListDatasetVersions(ListDatasetVersionsRequest) returns (ListDatasetVersionsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List immutable versions for a dataset"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/datasets/{dataset_id}/versions"};
+  }
+
+  rpc GetDatasetVersion(GetDatasetVersionRequest) returns (GetDatasetVersionResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get dataset version by ID"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/datasets/versions/{id}"};
+  }
+
   // --- Dataset Items ---
 
   rpc CreateDatasetItem(CreateDatasetItemRequest) returns (CreateDatasetItemResponse) {
@@ -91,6 +126,32 @@ service DatasetService {
     };
     option (google.api.http) = {
       post: "/v1/datasets/{dataset_id}/items/batch"
+      body: "*"
+    };
+  }
+
+  rpc GenerateDatasetItems(GenerateDatasetItemsRequest) returns (GenerateDatasetItemsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Generate dataset items with an LLM"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/datasets/{dataset_id}/items/generate"
+      body: "*"
+    };
+  }
+
+  rpc GenerateRedTeamDataset(GenerateRedTeamDatasetRequest) returns (GenerateRedTeamDatasetResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Generate adversarial red-team dataset items"}
+      }
+    };
+    option (google.api.http) = {
+      post: "/v1/datasets/{dataset_id}/items/generate-redteam"
       body: "*"
     };
   }
@@ -314,6 +375,16 @@ service EvalService {
     };
   }
 
+  rpc ListComparisonRows(ListComparisonRowsRequest) returns (ListComparisonRowsResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "List paginated per-item rows for a materialized comparison"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/comparisons/{comparison_id}/rows"};
+  }
+
   rpc SetBaseline(SetBaselineRequest) returns (SetBaselineResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
@@ -413,5 +484,35 @@ service EvalService {
   // caller can edit and save via CreateScoreConfig.
   rpc GenerateScorer(GenerateScorerRequest) returns (GenerateScorerResponse) {
     option (google.api.http) = {post: "/v1/scorers/generate" body: "*"};
+  }
+
+  // --- Synchronous scoring (playground) ---
+
+  // ScoreOutput scores a single output synchronously against the given
+  // scorer configs and returns the scores immediately. This is the
+  // interactive counterpart to the background eval-run scorer loop: the
+  // playground uses it to fill in per-cell scores live as outputs stream.
+  // Tenant is resolved from the authenticated context, never from the
+  // request body.
+  rpc ScoreOutput(ScoreOutputRequest) returns (ScoreOutputResponse) {
+    option (google.api.http) = {post: "/v1/score-output" body: "*"};
+  }
+}
+
+service PlaygroundService {
+  rpc CreatePlayground(CreatePlaygroundRequest) returns (CreatePlaygroundResponse) {
+    option (google.api.http) = {post: "/v1/playgrounds" body: "*"};
+  }
+  rpc GetPlayground(GetPlaygroundRequest) returns (GetPlaygroundResponse) {
+    option (google.api.http) = {get: "/v1/playgrounds/{id}"};
+  }
+  rpc ListPlaygrounds(ListPlaygroundsRequest) returns (ListPlaygroundsResponse) {
+    option (google.api.http) = {get: "/v1/playgrounds"};
+  }
+  rpc UpdatePlayground(UpdatePlaygroundRequest) returns (UpdatePlaygroundResponse) {
+    option (google.api.http) = {patch: "/v1/playgrounds/{id}" body: "*"};
+  }
+  rpc DeletePlayground(DeletePlaygroundRequest) returns (DeletePlaygroundResponse) {
+    option (google.api.http) = {delete: "/v1/playgrounds/{id}"};
   }
 }

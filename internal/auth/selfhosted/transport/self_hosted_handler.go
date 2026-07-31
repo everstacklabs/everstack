@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/oauthserver"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -23,13 +25,98 @@ import (
 // SelfHostedAuthHandler implements the self-hosted auth endpoints
 type SelfHostedAuthHandler struct {
 	*AuthHandler
-	selfHostedSvc *service.SelfHostedAuthService
-	cfg           *domain.InternalConfig
-	seatLimit     int                // From license, 0 = unlimited
-	batchCheck    *authzhttp.Handler // frontend PDP; nil when authz is disabled
+	selfHostedSvc   *service.SelfHostedAuthService
+	cfg             *domain.InternalConfig
+	seatLimit       int // From license, 0 = unlimited
+	batchCheck      *authzhttp.Handler
+	deviceAuth      deviceauth.Store
+	organizations   *service.OrganizationService
+	deviceTokens    *deviceauth.TokenManager
+	externalAuthURL string
+	oauthHandler    http.Handler
 }
 
-func NewSelfHostedAuthHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int, batchCheck *authzhttp.Handler) *SelfHostedAuthHandler {
+type DeviceAuthorizationDependencies struct {
+	Store         deviceauth.Store
+	Organizations *service.OrganizationService
+	Tokens        *deviceauth.TokenManager
+	ExternalURL   string
+}
+
+// NewSelfHostedAuthHandler creates a new self-hosted auth handler.
+func NewSelfHostedAuthHandler(
+	cfg *domain.InternalConfig,
+	svc *service.SelfHostedAuthService,
+	seatLimit int,
+	batchCheck *authzhttp.Handler,
+	deviceDeps ...DeviceAuthorizationDependencies,
+) *SelfHostedAuthHandler {
+	handler := &SelfHostedAuthHandler{
+		AuthHandler:   &AuthHandler{svc: svc.AuthService, cfg: cfg},
+		selfHostedSvc: svc,
+		cfg:           cfg,
+		seatLimit:     seatLimit,
+		batchCheck:    batchCheck,
+	}
+	if len(deviceDeps) > 0 {
+		handler.deviceAuth = deviceDeps[0].Store
+		handler.organizations = deviceDeps[0].Organizations
+		handler.deviceTokens = deviceDeps[0].Tokens
+		handler.externalAuthURL = deviceDeps[0].ExternalURL
+	}
+	return handler
+}
+
+// ConfigureOAuth mounts the first-party CLI authorization server on the same
+// instance origin as the dashboard session. The browser session proves the
+// user identity; the selected organization is bound into the one-time code.
+func (h *SelfHostedAuthHandler) ConfigureOAuth(store oauthserver.Store, tokens *deviceauth.TokenManager) {
+	if h == nil || store == nil || tokens == nil {
+		return
+	}
+	h.oauthHandler = oauthserver.NewHandler(oauthserver.Config{
+		Store: store,
+		ResolveIdentity: func(r *http.Request) (*oauthserver.Identity, error) {
+			user := h.resolveSessionUser(r.Context(), r.Header)
+			if user == nil {
+				return nil, oauthserver.ErrUnauthenticated
+			}
+			if len(user.Organizations) == 0 {
+				return nil, oauthserver.ErrAccessDenied
+			}
+			org := user.Organizations[0]
+			return &oauthserver.Identity{
+				UserID:           user.User.ID.String(),
+				Email:            user.User.Email,
+				OrganizationID:   org.ID.String(),
+				OrganizationSlug: org.Slug,
+			}, nil
+		},
+		AuthorizeRefresh: func(ctx context.Context, identity oauthserver.Identity) error {
+			userID, err := uuid.Parse(identity.UserID)
+			if err != nil {
+				return oauthserver.ErrAccessDenied
+			}
+			orgID, err := uuid.Parse(identity.OrganizationID)
+			if err != nil {
+				return oauthserver.ErrAccessDenied
+			}
+			user, err := h.selfHostedSvc.GetUserWithOrganizations(ctx, userID)
+			if err != nil {
+				return err
+			}
+			if user == nil {
+				return oauthserver.ErrAccessDenied
+			}
+			for _, org := range user.Organizations {
+				if org.ID == orgID {
+					return nil
+				}
+			}
+			return oauthserver.ErrAccessDenied
+		},
+		IssueAccessToken: oauthserver.NewDeviceTokenIssuer(tokens, oauthserver.AccessTokenTTL),
+	})
 }
 
 // GetSession returns the current user session if authenticated (overrides base handler for self-hosted)
@@ -56,22 +143,24 @@ func (h *SelfHostedAuthHandler) GetSession(ctx context.Context, req *connect.Req
 			Authenticated: false,
 		}), nil
 	}
+
 	protoUser := userToProto(&user.User, user.Organizations)
+
 	return connect.NewResponse(&authv1.GetSessionResponse{
 		Authenticated: true,
 		User:          protoUser,
 	}), nil
 }
 
-// resolveSessionUser resolves the authenticated user + organizations from the
-// session cookie or the cloud-relay context, following the same order GetSession
-// documents above. Returns nil when the request is unauthenticated. Shared by
-// GetSession and the authz BatchCheck route so both agree on identity.
+// resolveSessionUser is shared by the dashboard and device approval. It
+// accepts an instance-local session (including one minted by the OIDC auth
+// overhaul) and retains the verified cloud-relay fallback during migration.
 func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header http.Header) *domain.UserWithOrganizations {
 	// 1. Local cookie path
 	token := h.getSessionToken(header)
 
 	var user *domain.UserWithOrganizations
+
 	if token != "" {
 		var err error
 		user, err = h.selfHostedSvc.GetSessionUser(ctx, token)
@@ -136,34 +225,22 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 	return user
 }
 
-// handleAuthzBatchCheck answers the frontend PDP's batch permission query. It
-// resolves the session (user + active-org role), installs the verified
-// identity/tenant/role into context, and delegates to the authz engine. Returns
-// 404 when authz is disabled (no handler wired). Mounted under the tenant
-// middleware, so the request tenant is already in context on managed instances.
+// handleAuthzBatchCheck resolves the same authenticated identity used by the
+// dashboard, installs its tenant and role in context, and delegates to the
+// authorization engine.
 func (h *SelfHostedAuthHandler) handleAuthzBatchCheck(w http.ResponseWriter, r *http.Request) {
 	if h.batchCheck == nil {
 		http.NotFound(w, r)
 		return
 	}
+
 	ctx := r.Context()
 	user := h.resolveSessionUser(ctx, r.Header)
 	if user == nil {
 		http.Error(w, "unauthenticated", http.StatusUnauthorized)
 		return
 	}
-	// Tenant: prefer the request tenant set by the tenant middleware (the
-	// instance id on managed instances — the same tenant the resource recorder
-	// writes tuples under); fall back to the user's active org for pure
-	// self-hosted. Role comes from the active org (Organizations[0]); on a
-	// managed instance the user acts within that instance's single org, so the
-	// tenant and the role's org agree.
-	//
-	// NOTE (enforce prerequisite): the role's accuracy depends on the local org
-	// membership being correct. The cloud-relay synthesis path (resolveSessionUser
-	// step 3, local-DB miss) defaults to "member", which can under- or over-grant
-	// a cloud owner/viewer until the local membership is populated. Acceptable in
-	// shadow mode; membership must be accurate before EVS_AUTHZ_ENFORCE.
+
 	tenant := contextkeys.GetTenantID(ctx)
 	role := ""
 	if len(user.Organizations) > 0 {
@@ -172,6 +249,7 @@ func (h *SelfHostedAuthHandler) handleAuthzBatchCheck(w http.ResponseWriter, r *
 		}
 		role = user.Organizations[0].Role
 	}
+
 	ctx = contextkeys.WithUserID(ctx, user.User.ID.String())
 	if tenant != "" {
 		ctx = contextkeys.WithTenantID(ctx, tenant)
@@ -566,6 +644,12 @@ func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHo
 // RegisterHTTPRoutes registers the HTTP endpoints for login/register on the given router
 // This is used to integrate with the main gateway router
 func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
+	if h.oauthHandler != nil {
+		router.Handle("/oauth/authorize", h.oauthHandler).Methods(http.MethodGet)
+		router.Handle("/oauth/token", h.oauthHandler).Methods(http.MethodPost)
+		router.Handle("/oauth/revoke", h.oauthHandler).Methods(http.MethodPost)
+		router.Handle("/.well-known/oauth-authorization-server", h.oauthHandler).Methods(http.MethodGet)
+	}
 	router.HandleFunc("/api/auth/signin", h.handleCloudSignIn).Methods("GET")
 	router.HandleFunc("/api/auth/exchange", h.handleTokenExchange).Methods("GET")
 	// Cloud relay → tenant landing. Cloud mints a single-use launch code
@@ -578,9 +662,7 @@ func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 	// cloud OpenID Provider). Flag-gated; dual-run with the launch-code flow.
 	h.registerOIDCRelyingParty(router)
 
-	// Frontend PDP: batch permission checks for per-resource UI gating. Mounted
-	// only when authz is enabled (h.batchCheck wired); resolves the session and
-	// delegates to the ReBAC engine.
+	// Frontend PDP: batch permission checks for per-resource UI gating.
 	if h.batchCheck != nil {
 		router.HandleFunc("/api/authz/batch-check", h.handleAuthzBatchCheck).Methods("POST")
 		logger.Info("authz: BatchCheck endpoint mounted (/api/authz/batch-check)")

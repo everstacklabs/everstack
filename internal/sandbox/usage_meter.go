@@ -2,7 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -39,12 +41,23 @@ func (m *SandboxManager) EffectiveDiskRateUSD(ctx context.Context, tenantID stri
 }
 
 func (m *SandboxManager) LiveAccruedCost(ctx context.Context, tenantID string) (costUSD float64, computeSeconds int64) {
+}
 
-	pricing := m.resolvePricingFromRuntimeConfig(ctx, m.globalConfig.Pricing)
-	if mul, ok := pricing.TierMultipliers[tier]; ok && mul > 0 {
+// hasAllocatedCompute is the process-local fallback for deciding whether an
+// open billing window still represents allocated compute. Durable lifecycle
+// rows normally make billing_started_at authoritative; this guard prevents a
+// stale field on a stopped cache entry from accruing after a partial restart.
+func hasAllocatedCompute(inst *Instance) bool {
+	if inst == nil || inst.BillingStartedAt.IsZero() {
+		return false
 	}
-
-	for _, inst := range m.ListInstances() {
+	switch inst.LifecycleState {
+	case LifecycleRunning, LifecycleStopping, LifecycleTerminating:
+		return true
+	case "":
+		return inst.Status == StatusRunning
+	default:
+		return false
 	}
 }
 
@@ -67,15 +80,37 @@ func (m *SandboxManager) captureNetworkBytes(ctx context.Context, inst *Instance
 	}
 }
 
+func (m *SandboxManager) recordUsageForInstance(ctx context.Context, inst *Instance, lifecycleEvent EventType, reason string, periodEnd time.Time) bool {
+	if inst == nil {
+		return true
+	}
+	return m.recordUsageSnapshot(
+		ctx,
+		inst.ID,
+		inst.BillingStartedAt,
+		periodEnd,
+		lifecycleEvent,
+		reason,
+		inst.LastNetworkRxBytes,
+		inst.LastNetworkTxBytes,
+	)
+}
+
 func (m *SandboxManager) recordUsageSnapshot(
 	ctx context.Context,
 	periodStart, periodEnd time.Time,
 	lifecycleEvent EventType,
 	reason string,
 	networkRxBytes, networkTxBytes int64,
-) {
+) bool {
 	if m.db == nil {
-		return
+		return true
+	}
+
+	if err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_manager: failed to pin sandbox billing end")
+		return false
 	}
 
 	pricing := m.resolvePricingFromRuntimeConfig(ctx, m.globalConfig.Pricing)
@@ -84,7 +119,7 @@ func (m *SandboxManager) recordUsageSnapshot(
 	}
 
 	if durationSeconds <= 0 {
-		return
+		return true
 	}
 
 	// Rates after the pricing.Enabled gate — recorded so future audits
@@ -119,21 +154,6 @@ func (m *SandboxManager) recordUsageSnapshot(
 	if err != nil {
 	}
 
-	const q = `
-		INSERT INTO sandbox_usage_records (
-			sandbox_id, session_id, tenant_id, backend, lifecycle_event, reason,
-			period_start, period_end, duration_seconds,
-			cpu_limit, memory_mb, disk_mb,
-			pricing, cost_total_usd,
-			network_rx_bytes, network_tx_bytes
-		) VALUES (
-			$1, $2, $3, $4, $5, $6,
-			$7, $8, $9,
-			$10, $11, $12,
-			$13, $14,
-			$15, $16
-		)`
-
 	usageMetadata := map[string]interface{}{
 		"session_id":       sessionID,
 		"backend":          backend,
@@ -146,9 +166,13 @@ func (m *SandboxManager) recordUsageSnapshot(
 		"network_tx_bytes": networkTxBytes,
 		"pricing":          pricingSnapshot,
 	}
+	// The start boundary identifies one allocation window across retries. The
+	// lifecycle event/end time are deliberately excluded: a lease retry after
+	// the VM is already gone must not create another charge for the same run.
 	usageKey := fmt.Sprintf(
+		"sandbox:%s:compute:%d",
 		sandboxID,
-		lifecycleEvent,
+		periodStart.UTC().UnixNano(),
 	)
 	usageRec := usage.BillingUsageRecord{
 		IdempotencyKey: usageKey,
@@ -165,6 +189,98 @@ func (m *SandboxManager) recordUsageSnapshot(
 		Metadata:       usageMetadata,
 		PeriodStart:    &periodStart,
 		PeriodEnd:      &periodEnd,
+	}
+
+	// Serialize closes for this sandbox and commit the domain ledger + billing
+	// outbox atomically. This makes stop/terminate retries exactly-once for a
+	// billing window even when a reconciler lease expires mid-transition.
+	tx, err := m.db.BeginTxx(ctx, nil)
+	if err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_manager: failed to begin sandbox usage transaction")
+		return false
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "sandbox-billing:"+sandboxID); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_manager: failed to lock sandbox billing window")
+		return false
+	}
+	var alreadyClosed bool
+	if err := tx.GetContext(ctx, &alreadyClosed, `
+		SELECT EXISTS (
+			SELECT 1 FROM sandbox_usage_records
+			WHERE sandbox_id = $1 AND period_start = $2
+		)`, sandboxID, periodStart.UTC()); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_manager: failed to check sandbox billing window")
+		return false
+	}
+	if alreadyClosed {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE sandbox_instances
+			SET billing_started_at = NULL, billing_ended_at = NULL
+			WHERE id = $1 AND billing_started_at = $2`, sandboxID, periodStart.UTC()); err != nil {
+			logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+				Warn("sandbox_manager: failed to close duplicate billing window")
+			return false
+		}
+		if err := tx.Commit(); err != nil {
+			logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+				Warn("sandbox_manager: failed to finish duplicate billing-window check")
+			return false
+		}
+		return true
+	}
+
+	const q = `
+		INSERT INTO sandbox_usage_records (
+			sandbox_id, session_id, tenant_id, backend, lifecycle_event, reason,
+			period_start, period_end, duration_seconds,
+			cpu_limit, memory_mb, disk_mb,
+			pricing, cost_total_usd,
+			network_rx_bytes, network_tx_bytes
+		) VALUES (
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $9,
+			$10, $11, $12,
+			$13, $14,
+			$15, $16
+		)`
+	if _, err := tx.ExecContext(ctx, q,
+		sandboxID, sessionID, tenantID, backend, string(lifecycleEvent), reason,
+		periodStart.UTC(), periodEnd.UTC(), durationSeconds,
+		cfg.CPULimit, cfg.MemoryMB, cfg.DiskMB,
+		pricingJSON, cost.TotalUSD,
+		networkRxBytes, networkTxBytes,
+	); err != nil {
+		logger.WithFields(
+			"sandbox_id", sandboxID,
+			"event_type", lifecycleEvent,
+			"error", err.Error(),
+		).Warn("sandbox_manager: failed to persist sandbox usage record")
+		return false
+	}
+
+	if err := usage.InsertBillingUsageRecordTx(ctx, tx, usageRec); err != nil {
+		logger.WithFields(
+			"sandbox_id", sandboxID,
+			"error", err.Error(),
+		).Warn("sandbox_manager: failed to persist billing usage record")
+		return false
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sandbox_instances
+		SET billing_started_at = NULL, billing_ended_at = NULL
+		WHERE id = $1 AND billing_started_at = $2`, sandboxID, periodStart.UTC()); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_manager: failed to close sandbox billing window")
+		return false
+	}
+	if err := tx.Commit(); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_manager: failed to commit sandbox usage transaction")
+		return false
 	}
 
 	m.emitBillingUsageCommand(ctx, usageRec)
@@ -187,6 +303,7 @@ func (m *SandboxManager) recordUsageSnapshot(
 		nil,
 		"",
 	)
+	return true
 }
 
 func (m *SandboxManager) emitBillingUsageCommand(ctx context.Context, rec usage.BillingUsageRecord) {

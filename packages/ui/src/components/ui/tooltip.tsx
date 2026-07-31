@@ -4,9 +4,11 @@ import * as React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { cn } from "../../lib/utils.js";
 
+const DEFAULT_TOOLTIP_DELAY_MS = 300;
+
 export function TooltipProvider({ children }: { children: React.ReactNode }) {
   return (
-    <TooltipPrimitive.Provider delayDuration={150}>
+    <TooltipPrimitive.Provider delayDuration={DEFAULT_TOOLTIP_DELAY_MS}>
       {children}
     </TooltipPrimitive.Provider>
   );
@@ -22,6 +24,8 @@ export interface TooltipProps
   disabled?: boolean;
   disableHoverableContent?: TooltipPrimitive.TooltipProps["disableHoverableContent"];
   delayDuration?: TooltipPrimitive.TooltipProps["delayDuration"];
+  forceOpen?: boolean;
+  openOnClick?: boolean;
   children: React.ReactNode;
 }
 
@@ -32,14 +36,17 @@ export function Tooltip({
   disabled,
   side = "top",
   disableHoverableContent,
-  delayDuration = 0,
+  delayDuration = DEFAULT_TOOLTIP_DELAY_MS,
+  forceOpen,
+  openOnClick = false,
   ...rest
 }: TooltipProps) {
   const [open, setOpen] = React.useState(false);
+  const effectiveOpen = disabled ? false : forceOpen ?? open;
 
   return (
     <TooltipPrimitive.Root
-      open={disabled ? false : open}
+      open={effectiveOpen}
       onOpenChange={setOpen}
       delayDuration={delayDuration}
       disableHoverableContent={disableHoverableContent}
@@ -47,7 +54,10 @@ export function Tooltip({
       <TooltipPrimitive.Trigger
         asChild
         onClick={() => {
-          setOpen(true);
+          if (openOnClick) setOpen(true);
+        }}
+        onPointerDown={() => {
+          if (!openOnClick) setOpen(false);
         }}
         onBlur={() => {
           setOpen(false);
@@ -57,10 +67,11 @@ export function Tooltip({
       </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
+          data-slot="tooltip-content"
           sideOffset={8}
           side={side}
           className={cn(
-            "data-[state=delayed-open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=delayed-open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=delayed-open]:zoom-in-95 pointer-events-auto z-[99] items-center overflow-hidden rounded border border-white/5 bg-brand-main-600 shadow-sm",
+            "data-[state=delayed-open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=delayed-open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=delayed-open]:zoom-in-95 pointer-events-auto z-[99] items-center overflow-hidden rounded border border-white/5 light:border-black/5 bg-brand-main-600 shadow-sm",
             contentClassName
           )}
           collisionPadding={8}
@@ -69,7 +80,7 @@ export function Tooltip({
           {typeof content === "string" ? (
             <span
               className={cn(
-                "block max-w-xs text-pretty px-2 py-1 text-center text-xs text-white"
+                "block max-w-xs text-pretty px-2 py-1 text-center text-xs text-white light:text-brand-main-50"
               )}
             >
               {content}
@@ -100,7 +111,7 @@ export function TooltipContent({
 }) {
   return (
     <div className="flex max-w-xs flex-col items-center space-y-3 p-4 text-center">
-      <p className="text-sm text-white">{title}</p>
+      <p className="text-sm text-white light:text-brand-main-50">{title}</p>
       {cta &&
         (href ? (
           <a
@@ -132,7 +143,7 @@ export function SimpleTooltipContent({
   href?: string;
 }) {
   return (
-    <div className="max-w-xs px-4 py-2 text-center text-sm text-white">
+    <div className="max-w-xs px-4 py-2 text-center text-sm text-white light:text-brand-main-50">
       {title}
       {cta && href && (
         <>
@@ -142,7 +153,7 @@ export function SimpleTooltipContent({
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex text-brand-main-200 underline underline-offset-4 hover:text-white"
+            className="inline-flex text-brand-main-200 underline underline-offset-4 hover:text-white light:hover:text-brand-main-50"
           >
             {cta}
           </a>
@@ -151,4 +162,3 @@ export function SimpleTooltipContent({
     </div>
   );
 }
-

@@ -71,11 +71,29 @@ func (s *MemCodeStore) Consume(_ context.Context, code string) (AuthCode, bool, 
 	return c, true, nil
 }
 
+type ClientKind string
+
+const (
+	ClientKindInstance ClientKind = "instance"
+	ClientKindPlatform ClientKind = "platform"
+)
+
+// Client is an OAuth client. Managed instances use instance clients; private
+// staff applications use platform clients and are authorized independently of
+// customer organization membership.
 type Client struct {
 	ID           string
+	Kind         ClientKind
 	RedirectURIs []string
 	OrgID        string // org that owns the instance this client represents
 	InstanceID   string
+}
+
+func (c Client) EffectiveKind() ClientKind {
+	if c.Kind == "" {
+		return ClientKindInstance
+	}
+	return c.Kind
 }
 
 // ValidRedirect reports whether uri exactly matches a registered redirect URI.

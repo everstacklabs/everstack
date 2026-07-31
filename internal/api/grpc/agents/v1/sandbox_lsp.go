@@ -149,6 +149,7 @@ func (s *Server) typeScriptLSP(ctx context.Context, sessionID, op, path string) 
 func (s *Server) lspExec(ctx context.Context, sessionID, cmd string, timeout time.Duration) (string, error) {
 	result, err := s.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
 		Command: []string{"/bin/sh", "-c", cmd}, Timeout: timeout,
+		SilentLog: true, // LSP plumbing; not user activity
 	})
 	if err != nil {
 		return "", connect.NewError(connect.CodeInternal, err)

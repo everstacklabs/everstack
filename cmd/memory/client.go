@@ -14,7 +14,9 @@ import (
 type Client struct {
 	baseURL    string
 	apiKey     string
+	tenantID   string
 	httpClient *http.Client
+	initErr    error
 }
 
 // NewClient creates a new memory API client.
@@ -89,6 +91,7 @@ type AnalyticsSummary struct {
 
 // ListCollections lists all collections for a tenant.
 func (c *Client) ListCollections(tenantID string) ([]CollectionResponse, error) {
+	tenantID = c.resolveTenantID(tenantID)
 	path := "/collections"
 	if tenantID != "" {
 	}
@@ -107,6 +110,7 @@ func (c *Client) ListCollections(tenantID string) ([]CollectionResponse, error) 
 
 // GetCollection gets a single collection by name.
 func (c *Client) GetCollection(tenantID, name string) (*CollectionResponse, error) {
+	tenantID = c.resolveTenantID(tenantID)
 	path := "/collections/" + url.PathEscape(name)
 	if tenantID != "" {
 	}
@@ -134,6 +138,7 @@ type CreateCollectionOpts struct {
 
 // CreateCollection creates a new collection.
 func (c *Client) CreateCollection(tenantID, name string, opts CreateCollectionOpts) (*CollectionResponse, error) {
+	tenantID = c.resolveTenantID(tenantID)
 	body := map[string]interface{}{
 		"name": name,
 	}
@@ -171,6 +176,7 @@ func (c *Client) CreateCollection(tenantID, name string, opts CreateCollectionOp
 
 // DeleteCollection deletes a collection by name.
 func (c *Client) DeleteCollection(tenantID, name string) error {
+	tenantID = c.resolveTenantID(tenantID)
 	path := "/collections/" + url.PathEscape(name)
 	if tenantID != "" {
 	}
@@ -182,6 +188,7 @@ func (c *Client) DeleteCollection(tenantID, name string) error {
 
 // AddDocuments adds documents to a collection.
 func (c *Client) AddDocuments(tenantID, collectionName string, docs []DocumentInput, chunkSize int) ([]string, int, error) {
+	tenantID = c.resolveTenantID(tenantID)
 	body := map[string]interface{}{
 		"documents": docs,
 	}
@@ -210,6 +217,7 @@ func (c *Client) AddDocuments(tenantID, collectionName string, docs []DocumentIn
 
 // QueryCollection queries a collection.
 func (c *Client) QueryCollection(tenantID, collectionName, query string, topK int, minScore float32) ([]SearchResult, error) {
+	tenantID = c.resolveTenantID(tenantID)
 	body := map[string]interface{}{
 		"query": query,
 	}
@@ -240,6 +248,7 @@ func (c *Client) QueryCollection(tenantID, collectionName, query string, topK in
 
 // GetAnalytics retrieves memory analytics.
 func (c *Client) GetAnalytics(tenantID, from, to string) (*AnalyticsSummary, error) {
+	tenantID = c.resolveTenantID(tenantID)
 	body := map[string]interface{}{}
 	if tenantID != "" {
 		body["tenant_id"] = tenantID
@@ -260,6 +269,13 @@ func (c *Client) GetAnalytics(tenantID, from, to string) (*AnalyticsSummary, err
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 	return &resp, nil
+}
+
+func (c *Client) resolveTenantID(tenantID string) string {
+	if tenantID != "" {
+		return tenantID
+	}
+	return c.tenantID
 }
 
 // ── Setup method ────────────────────────────────────────────────────

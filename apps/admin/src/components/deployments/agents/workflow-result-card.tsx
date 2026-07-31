@@ -99,7 +99,7 @@ export function WorkflowResultCard({ resultJson }: { resultJson: string }) {
 
     if (!parsed) {
         return (
-            <pre className="text-[11px] font-mono text-white/50 whitespace-pre-wrap break-all">
+            <pre className="text-[11px] font-mono text-white/50 whitespace-pre-wrap break-all light:text-black/50">
                 {resultJson}
             </pre>
         )
@@ -159,9 +159,9 @@ export function WorkflowResultCard({ resultJson }: { resultJson: string }) {
             {/* Header */}
             <div className="flex items-center justify-between">
                 <div>
-                    <h4 className="text-sm font-medium text-white/90">{parsed.name}</h4>
+                    <h4 className="text-sm font-medium text-white/90 light:text-black/90">{parsed.name}</h4>
                     {parsed.description && (
-                        <p className="text-[11px] text-white/40 mt-0.5">{parsed.description}</p>
+                        <p className="text-[11px] text-white/40 mt-0.5 light:text-black/40">{parsed.description}</p>
                     )}
                 </div>
                 <span

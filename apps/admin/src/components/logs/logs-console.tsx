@@ -65,7 +65,7 @@ const LogLine = memo(({ log, isSelected, customColumnDefs, onClick, rowRef, onHo
 	const tokenBreakdown = formatTokenBreakdown(log.promptTokens, log.completionTokens)
 	const cost = formatCostCompact(log.cost)
 	const status = getStatusIcon(log.status)
-	const statusColor = log.status === 'success' ? 'text-emerald-400' : log.status === 'error' ? 'text-rose-400' : 'text-yellow-400'
+	const statusColor = log.status === 'success' ? 'text-emerald-400 light:text-emerald-600' : log.status === 'error' ? 'text-rose-400 light:text-rose-600' : 'text-yellow-400 light:text-yellow-700'
 	const correlationId = truncateText(log.correlationId, 8)
 	const preview = truncateText(log.requestText || log.responseText || '', 35)
 
@@ -90,7 +90,7 @@ const LogLine = memo(({ log, isSelected, customColumnDefs, onClick, rowRef, onHo
 		<div
 			ref={rowRef}
 			className={cn(
-				'text-sm px-4 py-2 mt-0.5 cursor-pointer hover:bg-brand-main-800/50 transition-colors border-b border-white/5 flex items-center w-full',
+				'text-sm px-4 py-2 mt-0.5 cursor-pointer hover:bg-brand-main-800/50 transition-colors border-b border-white/5 light:border-black/5 flex items-center w-full',
 				isSelected && 'bg-brand-secondary-500/20'
 			)}
 			onClick={onClick}
@@ -127,7 +127,7 @@ const LogLine = memo(({ log, isSelected, customColumnDefs, onClick, rowRef, onHo
 				if (!value) return null
 				return (
 					<span key={def.key} className='text-brand-main-100 ml-4 text-xs shrink-0' title={def.label}>
-						<span className='text-white/40'>{def.label}:</span> {value}
+						<span className='text-white/40 light:text-black/40'>{def.label}:</span> {value}
 					</span>
 				)
 			})}
@@ -308,8 +308,8 @@ export const LogsConsole = ({
 									<Iconify.Icon icon='tabler:logs' className='size-8 text-brand-secondary-400' />
 								</div>
 							</div>
-							<h3 className='text-base font-medium text-white mb-2'>Welcome to Everstack Logs</h3>
-							<p className='text-sm text-white/50 max-w-sm text-center leading-relaxed'>
+							<h3 className='text-base font-medium text-white light:text-brand-main-50 mb-2'>Welcome to Everstack Logs</h3>
+							<p className='text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed'>
 								Start sending requests through your gateway to see logs appear here in real-time.
 							</p>
 						</div>
@@ -348,8 +348,8 @@ export const LogsConsole = ({
 							className='fixed w-[280px] transition-all duration-100 z-50'
 							style={{ top: `${tooltipPosition.top}px`, left: `${tooltipPosition.left + 35}px` }}
 						>
-							<div className='bg-brand-main-600 border border-white/5 rounded shadow-lg p-1 text-xs space-y-1.5'>
-								<div className='flex gap-3 border-b border-white/10 pb-1'>
+							<div className='bg-brand-main-600 border border-white/5 light:border-black/5 rounded shadow-lg p-1 text-xs space-y-1.5'>
+								<div className='flex gap-3 border-b border-white/10 light:border-black/10 pb-1'>
 									<span className='text-brand-main-100 w-20 shrink-0'>Timestamp:</span>
 									<span className='text-brand-main-100 wrap-break-words font-mono'>{formatTimeHHMMSS(hoveredLog.timestamp)}</span>
 								</div>
@@ -371,9 +371,9 @@ export const LogsConsole = ({
 								<div className='flex gap-3'>
 									<span className='text-brand-main-100 w-20 shrink-0'>Status:</span>
 									<span className={cn(
-										hoveredLog.status === 'success' ? 'text-emerald-400' :
-											hoveredLog.status === 'error' ? 'text-rose-400' :
-												'text-yellow-400'
+										hoveredLog.status === 'success' ? 'text-emerald-400 light:text-emerald-600' :
+											hoveredLog.status === 'error' ? 'text-rose-400 light:text-rose-600' :
+												'text-yellow-400 light:text-yellow-700'
 									)}>
 										{hoveredLog.status.toUpperCase()}
 									</span>
@@ -395,10 +395,10 @@ export const LogsConsole = ({
 								{hoveredLog.fallbackOccurred && (
 									<div className='flex gap-3'>
 										<span className='text-brand-main-100 w-20 shrink-0'>Fallback:</span>
-										<span className='text-yellow-400'>YES</span>
+										<span className='text-yellow-400 light:text-yellow-700'>YES</span>
 									</div>
 								)}
-								<div className='flex gap-3 border-t border-white/10 pt-1.5'>
+								<div className='flex gap-3 border-t border-white/10 light:border-black/10 pt-1.5'>
 									<span className='text-brand-main-100 w-20 shrink-0'>ID:</span>
 									<span className='text-brand-main-100 text-[10px] break-all font-mono'>{hoveredLog.correlationId}</span>
 								</div>
@@ -408,7 +408,7 @@ export const LogsConsole = ({
 										<span className='text-brand-main-100 italic wrap-break-words line-clamp-2'>"{truncateText(hoveredLog.requestText || hoveredLog.responseText || '', 35)}"</span>
 									</div>
 								)}
-								<div className='text-brand-main-100 text-[10px] pt-2 border-t border-white/10 text-center'>
+								<div className='text-brand-main-100 text-[10px] pt-2 border-t border-white/10 light:border-black/10 text-center'>
 									Click to view full details
 								</div>
 							</div>

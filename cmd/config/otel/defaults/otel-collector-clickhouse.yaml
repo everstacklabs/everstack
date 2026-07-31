@@ -55,7 +55,12 @@ exporters:
     logs_table_name: otel_logs
     traces_table_name: otel_traces
     timeout: 10s
-    ttl: 72h
+    # Must stay >= the retention in the otel_retention_ttl_20260728191232
+    # migration. The exporter creates otel_traces/otel_logs with CREATE TABLE IF
+    # NOT EXISTS and wins that race against the migration, so this value decides
+    # retention for a brand-new environment until the migration ALTERs it. It
+    # sat at 72h and silently capped every deployment at 3 days.
+    ttl: 720h
     retry_on_failure:
       enabled: true
       initial_interval: 5s

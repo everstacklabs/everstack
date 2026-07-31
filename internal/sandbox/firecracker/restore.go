@@ -167,6 +167,13 @@ func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts
 	// can't fully reconstitute the high-level MicroVM struct — only
 	// the running process. Callers that need vsock should pass the
 	// CID separately or extend this signature.
+	// NOTE: per-VM :8080 auth token. The restored guest still holds the token
+	// captured in its memory snapshot, so it stays default-deny protected
+	// against peers — this restored MicroVM just has no host-side token (and,
+	// per the Phase-2 note above, no reconstructed Vsock), so the host cannot
+	// call its authenticated :8080 endpoints. When the vsock reconstruction
+	// above is completed, also generate a fresh token and push it via
+	// vsockClient.SetAgentToken (as recovery.go does) before any :8080 use.
 	vm := &MicroVM{
 		ID:         opts.SandboxID,
 		SocketPath: socketPath,

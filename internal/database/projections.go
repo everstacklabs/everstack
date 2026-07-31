@@ -1977,6 +1977,27 @@ func payloadJSON(v interface{}) []byte {
 	return data
 }
 
+func payloadOptionalJSON(v interface{}) interface{} {
+	if v == nil {
+		return nil
+	}
+	if s, ok := v.(string); ok {
+		if strings.TrimSpace(s) == "" {
+			return nil
+		}
+		return s
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	s := strings.TrimSpace(string(data))
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
 func payloadStringSlice(v interface{}) []string {
 	if v == nil {
 		return nil
@@ -2182,16 +2203,16 @@ func (pm *ProjectionManager) handleScoreConfigCreated(ctx context.Context, event
 		INSERT INTO score_configs (
 			id, tenant_id, name, data_type, description, min_value, max_value,
 			categories, eval_prompt, eval_model, is_archived,
-			scorer_code, scorer_language, use_sandbox,
+			scorer_code, scorer_language, use_sandbox, dag_definition,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::timestamptz, $17::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, data_type=EXCLUDED.data_type, description=EXCLUDED.description,
 			min_value=EXCLUDED.min_value, max_value=EXCLUDED.max_value,
 			categories=EXCLUDED.categories, eval_prompt=EXCLUDED.eval_prompt,
 			eval_model=EXCLUDED.eval_model,
 			scorer_code=EXCLUDED.scorer_code, scorer_language=EXCLUDED.scorer_language,
-			use_sandbox=EXCLUDED.use_sandbox,
+			use_sandbox=EXCLUDED.use_sandbox, dag_definition=EXCLUDED.dag_definition,
 			updated_at=EXCLUDED.updated_at
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["data_type"],
@@ -2204,6 +2225,7 @@ func (pm *ProjectionManager) handleScoreConfigCreated(ctx context.Context, event
 		payloadString(payload["scorer_code"]),
 		payloadString(payload["scorer_language"]),
 		payloadBool(payload["use_sandbox"]),
+		payloadOptionalJSON(payload["dag_definition"]),
 		payload["created_at"], payload["updated_at"],
 	)
 	return err
@@ -2254,6 +2276,11 @@ func (pm *ProjectionManager) handleScoreConfigUpdated(ctx context.Context, event
 		args = append(args, us)
 		argIndex++
 	}
+	if dagDefinition, ok := payload["dag_definition"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("dag_definition = $%d::jsonb", argIndex))
+		args = append(args, payloadOptionalJSON(dagDefinition))
+		argIndex++
+	}
 
 	query := fmt.Sprintf("UPDATE score_configs SET %s WHERE id = $1", joinSetClauses(setClauses))
 	_, err := pm.db.ExecContext(ctx, query, args...)
@@ -2290,9 +2317,9 @@ func (pm *ProjectionManager) handleEvalRunCreated(ctx context.Context, event Eve
 		INSERT INTO eval_runs (
 			id, tenant_id, dataset_id, name, description, status,
 			eval_target_type, eval_target_id, eval_config, scorer_config_ids,
-			total_items, completed_items, failed_items, score_summary,
+			dataset_version_id, total_items, completed_items, failed_items, score_summary,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16::timestamptz, $17::timestamptz)
 		ON CONFLICT (id) DO NOTHING
 	`,
 		payload["id"], payload["tenant_id"], payload["dataset_id"],
@@ -2300,6 +2327,7 @@ func (pm *ProjectionManager) handleEvalRunCreated(ctx context.Context, event Eve
 		payload["eval_target_type"], payloadString(payload["eval_target_id"]),
 		payloadJSON(payload["eval_config"]),
 		payloadStringSlice(payload["scorer_config_ids"]),
+		payloadString(payload["dataset_version_id"]),
 		payloadInt(payload["total_items"]),
 		payloadInt(payload["completed_items"]),
 		payloadInt(payload["failed_items"]),
@@ -2319,7 +2347,13 @@ func (pm *ProjectionManager) handleEvalRunCancelled(ctx context.Context, event E
 	}
 
 	_, err := pm.db.ExecContext(ctx,
-		"UPDATE eval_runs SET status = $2, updated_at = $3::timestamptz WHERE id = $1",
+		`UPDATE eval_runs
+		SET status = $2,
+			lease_owner = NULL,
+			lease_expires_at = NULL,
+			lease_epoch = lease_epoch + 1,
+			updated_at = $3::timestamptz
+		WHERE id = $1`,
 		payload["id"], payload["status"], payload["updated_at"],
 	)
 	return err
@@ -2470,15 +2504,44 @@ func (pm *ProjectionManager) handleAnnotationItemCompleted(ctx context.Context, 
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, `
+	result, err := pm.db.ExecContext(ctx, `
 		UPDATE annotation_queue_items
-		SET status = 'completed', completed_by = $2, completed_at = $3::timestamptz, updated_at = $4::timestamptz
+		SET
+			status = 'completed',
+			completed_by = $2,
+			completed_at = $3::timestamptz,
+			updated_at = $4::timestamptz,
+			assigned_to = CASE WHEN assigned_to = '' AND $5 <> '' THEN $5 ELSE assigned_to END,
+			assigned_at = CASE WHEN assigned_to = '' AND $5 <> '' THEN $3::timestamptz ELSE assigned_at END
 		WHERE id = $1
+			AND tenant_id = $6
+			AND (assigned_to = $5 OR assigned_to = '')
+			AND EXISTS (
+				SELECT 1
+				FROM annotation_queues
+				WHERE annotation_queues.id = annotation_queue_items.queue_id
+					AND annotation_queues.tenant_id = $6
+					AND (
+						COALESCE(cardinality(annotation_queues.annotators), 0) = 0
+						OR ($5 <> '' AND $5 = ANY(annotation_queues.annotators))
+					)
+			)
 	`,
 		payload["item_id"], payloadString(payload["completed_by"]),
 		payload["completed_at"], payload["updated_at"],
+		payloadString(payload["user_id"]), payload["tenant_id"],
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to verify annotation_queue_item.completed projection update: %w", err)
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("annotation_queue_item.completed projection update affected no rows")
+	}
+	return nil
 }
 
 func (pm *ProjectionManager) handleAnnotationItemSkipped(ctx context.Context, event Event) error {
@@ -2490,14 +2553,42 @@ func (pm *ProjectionManager) handleAnnotationItemSkipped(ctx context.Context, ev
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, `
+	result, err := pm.db.ExecContext(ctx, `
 		UPDATE annotation_queue_items
-		SET status = 'skipped', completed_at = $2::timestamptz, updated_at = $3::timestamptz
+		SET
+			status = 'skipped',
+			completed_at = $2::timestamptz,
+			updated_at = $3::timestamptz,
+			assigned_to = CASE WHEN assigned_to = '' AND $4 <> '' THEN $4 ELSE assigned_to END,
+			assigned_at = CASE WHEN assigned_to = '' AND $4 <> '' THEN $2::timestamptz ELSE assigned_at END
 		WHERE id = $1
+			AND tenant_id = $5
+			AND (assigned_to = $4 OR assigned_to = '')
+			AND EXISTS (
+				SELECT 1
+				FROM annotation_queues
+				WHERE annotation_queues.id = annotation_queue_items.queue_id
+					AND annotation_queues.tenant_id = $5
+					AND (
+						COALESCE(cardinality(annotation_queues.annotators), 0) = 0
+						OR ($4 <> '' AND $4 = ANY(annotation_queues.annotators))
+					)
+			)
 	`,
 		payload["item_id"], payload["completed_at"], payload["updated_at"],
+		payloadString(payload["user_id"]), payload["tenant_id"],
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to verify annotation_queue_item.skipped projection update: %w", err)
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("annotation_queue_item.skipped projection update affected no rows")
+	}
+	return nil
 }
 
 // ============================================================================

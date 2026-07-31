@@ -10,7 +10,7 @@ func TestExecRequestWireNames(t *testing.T) {
 	req := ExecRequest{
 		ID:        "exec-1",
 		Command:   []string{"sh", "-lc", "pwd"},
-		WorkDir:   "/trooper",
+		WorkDir:   "/workspace",
 		Env:       map[string]string{"A": "B"},
 		TimeoutMS: 5000,
 	}
@@ -19,7 +19,7 @@ func TestExecRequestWireNames(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	got := string(b)
-	for _, want := range []string{"\"timeout_ms\":5000", "\"work_dir\":\"/trooper\"", "\"command\""} {
+	for _, want := range []string{"\"timeout_ms\":5000", "\"work_dir\":\"/workspace\"", "\"command\""} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("wire JSON %s missing %s", got, want)
 		}

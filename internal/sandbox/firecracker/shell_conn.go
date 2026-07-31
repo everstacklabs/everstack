@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -163,13 +164,15 @@ func (c *firecrackerShellConn) readLoop() {
 			}
 			// Tee the guest's PTY output into the per-sandbox log buffer
 			// so the Logs tab reflects shell activity in (near) real time.
-			// We don't try to split lines — the buffer's consumer handles
-			// presentation; we just want the bytes to be there.
-			if len(f.Payload) > 0 {
+			// Strip terminal control sequences first, then skip the entry if
+			// nothing printable remains: a frame that is purely cursor-move
+			// or redraw escapes has len(payload) > 0 but strips to "" (or
+			// whitespace), which would otherwise emit a blank log line.
+			if line := stripControl(f.Payload); strings.TrimSpace(line) != "" {
 				c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
 					Timestamp: time.Now(),
 					Stream:    "shell",
-					Line:      stripControl(f.Payload),
+					Line:      line,
 				})
 			}
 		case shellframe.TypeScrollback:
@@ -202,29 +205,65 @@ func (c *firecrackerShellConn) readLoop() {
 }
 
 // stripControl produces a printable-friendly approximation of PTY
-// bytes for the log buffer. We keep newlines (so each emitted line in
-// logs looks like an actual line) but drop the rest of the ANSI/CSI
-// noise that would otherwise junk up the Logs tab with terminal
-// escape sequences. The shell itself still gets the raw bytes.
+// bytes for the log buffer. We keep tabs + newlines (so each emitted
+// line in logs looks like an actual line) but drop the ANSI/CSI/OSC
+// terminal escape sequences that would otherwise junk up the Logs tab.
+// The shell itself still gets the raw bytes.
+//
+// The previous implementation skipped only ONE byte after ESC, which
+// left the body of every variable-length CSI sequence in the output —
+// e.g. ESC[?25l → "?25l", ESC[1;24r → "1;24r", ESC[30m → "30m",
+// ESC[K → "K" — exactly the noise this is meant to remove. We now parse
+// whole sequences.
+//
+// Limitation: stripping is per-payload; an escape sequence split across
+// two frames leaves a small residue. Frames are whole PTY writes in
+// practice, so this is rare; carry parser state on the conn if it ever
+// matters.
 func stripControl(b []byte) string {
 	out := make([]byte, 0, len(b))
-	skip := 0
-	for _, r := range b {
-		if skip > 0 {
-			skip--
-			continue
-		}
+	i, n := 0, len(b)
+	for i < n {
+		r := b[i]
 		switch {
-		case r == 0x1b: // ESC — skip the next byte (most CSIs are 2-byte intros)
-			skip = 1
-		case r == '\r' || r == '\n':
+		case r == 0x1b: // ESC — start of an escape sequence
+			i++
+			if i >= n {
+				break
+			}
+			switch b[i] {
+			case '[': // CSI: ESC [ (params 0x30-0x3f)(interm 0x20-0x2f) final(0x40-0x7e)
+				i++
+				for i < n && (b[i] < 0x40 || b[i] > 0x7e) {
+					i++
+				}
+				i++ // consume the final byte (or no-op past end if truncated)
+			case ']', 'P', 'X', '^', '_': // OSC / DCS / SOS / PM / APC: string until BEL or ST (ESC \)
+				i++
+				for i < n {
+					if b[i] == 0x07 { // BEL
+						i++
+						break
+					}
+					if b[i] == 0x1b && i+1 < n && b[i+1] == '\\' { // ST
+						i += 2
+						break
+					}
+					i++
+				}
+			case '(', ')', '*', '+': // charset designation: ESC ( <one byte>
+				i += 2
+			default: // simple two-byte ESC (ESC =, ESC >, ESC c, ESC M, ...)
+				i++
+			}
+		case r == '\n' || r == '\r' || r == '\t':
 			out = append(out, r)
-		case r < 0x20: // other C0 controls
-			continue
-		case r == 0x7f:
-			continue
+			i++
+		case r < 0x20 || r == 0x7f: // other C0 controls + DEL
+			i++
 		default:
 			out = append(out, r)
+			i++
 		}
 	}
 	return string(out)

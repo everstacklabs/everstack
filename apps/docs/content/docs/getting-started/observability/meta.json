@@ -1,4 +1,4 @@
 {
   "title": "Observability",
-  "pages": ["overview", "traces", "coding-agents", "logs"]
+  "pages": ["overview", "traces", "search", "coding-agents", "logs"]
 }

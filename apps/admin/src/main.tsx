@@ -10,6 +10,8 @@ import { routeTree } from './routeTree.gen'
 import '@everstack/ui/styles.css';
 import './styles/styles.css';
 
+import { EverstackThemeProvider } from '@everstack/ui/components'
+
 import reportWebVitals from './reportWebVitals.ts'
 
 // Create a new router instance
@@ -96,9 +98,11 @@ if (rootElement && !rootElement.innerHTML) {
   const root = ReactDOM.createRoot(rootElement)
   root.render(
     <StrictMode>
-      <TanStackQueryProvider.Provider {...TanStackQueryProviderContext}>
-        <RouterProvider router={router} />
-      </TanStackQueryProvider.Provider>
+      <EverstackThemeProvider>
+        <TanStackQueryProvider.Provider {...TanStackQueryProviderContext}>
+          <RouterProvider router={router} />
+        </TanStackQueryProvider.Provider>
+      </EverstackThemeProvider>
     </StrictMode>,
   )
 }

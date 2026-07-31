@@ -24,6 +24,7 @@ func CreateOpenAICompatibleFactory(
 ) factory.ProviderFactory {
 	return func(in factory.AggregatedInput) (gw.Provider, error) {
 		var apiKey string
+		var selectedKeyID, selectedKeyName string
 
 		// New path: Select from multiple keys
 		if len(in.APIKeys) > 0 {
@@ -50,6 +51,8 @@ func CreateOpenAICompatibleFactory(
 				// All keys rate-limited or unavailable, trigger provider fallback
 				return nil, fmt.Errorf("no available %s API keys: %w", providerName, err)
 			}
+			selectedKeyID = selectedKey.ID
+			selectedKeyName = selectedKey.KeyName
 			apiKey = selectedKey.KeyEncrypted
 		} else {
 			// Legacy path: Use single key
@@ -75,12 +78,7 @@ func CreateOpenAICompatibleFactory(
 		})
 
 		// Wrap with tracing middleware (innermost) - with cost calculation if catalog available
-		var tracedProvider gw.Provider
-		if in.CatalogCache != nil {
-			tracedProvider = tracing.NewMiddlewareWithCatalog(baseProvider, in.CatalogCache)
-		} else {
-			tracedProvider = tracing.NewMiddleware(baseProvider)
-		}
+		tracedProvider := tracing.NewMiddlewareWithKey(baseProvider, in.CatalogCache, selectedKeyID, selectedKeyName)
 
 		// Wrap with compact middleware (between tracing and logging).
 		compacted := compact.NewMiddleware(tracedProvider, baseProvider.Name(), in.CompactConfig, compact.SummarizerResolver(in.SummarizerResolve))

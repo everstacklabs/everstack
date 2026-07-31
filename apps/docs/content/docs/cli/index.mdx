@@ -41,6 +41,12 @@ evs --help
 curl -fsSL https://get.everstack.ai/install.sh | bash
 ```
 
+Or with Homebrew:
+
+```bash
+brew install everstacklabs/tap/evs
+```
+
 See [installation](/getting-started/installation) for options and manual install steps.
 
 ## Global flags
@@ -54,9 +60,11 @@ These flags are available on every command:
 | `--help` / `-h` | Help for any command |
 | `--version` / `-v` | Print version and exit |
 
-## Authentication flags
+## Authentication
 
-The `sandbox` and `memory` commands accept these flags directly until the global auth layer is fully wired:
+Run `evs login --api-url <instance-url>` once. The `sandbox` and `memory` commands then use the endpoint and credential saved for the active context automatically.
+
+The `sandbox` and `memory` commands also accept per-command connection overrides:
 
 | Flag | Description |
 |---|---|
@@ -64,4 +72,4 @@ The `sandbox` and `memory` commands accept these flags directly until the global
 | `--api-url` | API server URL (env: `EVS_API_URL`) |
 | `--tenant-id` | Tenant ID override |
 
-For interactive use, run `evs login` once and credentials are stored automatically. See [evs login](/cli/login).
+See [evs login](/cli/login) for browser and API-key authentication.

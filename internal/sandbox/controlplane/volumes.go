@@ -120,6 +120,7 @@ func NormalizeVolumeMountPath(mountPath string) (string, error) {
 		return "", fmt.Errorf("%w: path must not be root", ErrVolumeMountPath)
 	}
 	if !isAllowedVolumeMountRoot(cleaned) {
+		return "", fmt.Errorf("%w: path must be under /mnt or /workspace/mounts", ErrVolumeMountPath)
 	}
 	return cleaned, nil
 }
@@ -141,6 +142,8 @@ func NormalizeVolumeSubPath(subPath string) (string, error) {
 }
 
 func isAllowedVolumeMountRoot(cleaned string) bool {
+	return cleaned == "/mnt" || strings.HasPrefix(cleaned, "/mnt/") ||
+		cleaned == "/workspace/mounts" || strings.HasPrefix(cleaned, "/workspace/mounts/")
 }
 
 func volumeTenantID(scope sandbox.TenantInstanceScope) (string, error) {

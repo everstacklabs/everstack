@@ -22,8 +22,20 @@ type Registry struct {
 	DBConn *database.Conn
 	Writer database.Writer
 	LP     *apilic.Policy
-	Shared bool
-	Authz  connect.Interceptor
+
+	// Managed reports whether this gateway serves other people's tenants. Its
+	// only consumer is LocalTenantInterceptor, which must inject nothing on a
+	// managed gateway: a single local tenant id is meaningless there, and any
+	// request that reaches a handler without one would otherwise be attributed
+	// to it. Named for what it gates rather than for SharedDB, because a
+	// gateway can be managed without a pre-opened shared pool — see
+	// isManagedGateway in cmd/serve.
+	Managed bool
+
+	// Authz is the central ReBAC enforcement point. It is nil unless authz is
+	// enabled at startup, and runs after authentication has populated the
+	// caller's user and tenant context.
+	Authz connect.Interceptor
 }
 
 func New(policy AuthPolicy) *Registry {
@@ -57,8 +69,10 @@ func (r *Registry) SetDatabase(conn *database.Conn, writer database.Writer) {
 	r.Writer = writer
 }
 
-func (r *Registry) SetSharedMode(shared bool) {
-	r.Shared = shared
+// SetManagedMode records whether this gateway serves other people's tenants.
+// See Registry.Managed.
+func (r *Registry) SetManagedMode(managed bool) {
+	r.Managed = managed
 }
 
 func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect.Interceptor {
@@ -73,6 +87,7 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 	db := dbFromConn(r.DBConn)
 	base := []connect.Interceptor{
 		apiKeyInterceptor,
+		middleware.NewLocalTenantInterceptor(db, r.Managed),
 	}
 
 	base = append(base,
@@ -96,6 +111,8 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 	return base
 }
 
+// SetAuthzInterceptor wires the central authorization interceptor. Passing nil
+// leaves the existing per-handler authorization behavior unchanged.
 func (r *Registry) SetAuthzInterceptor(i connect.Interceptor) {
 	r.Authz = i
 }

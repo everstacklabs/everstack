@@ -3,7 +3,7 @@
  *
  *   import { EChart, brandTooltip, timeAxis, BRAND_PALETTE } from '@everstack/ui'
  */
-export { EChart, exportChartPng } from './echart.js'
+export { EChart, exportChartPng, useChartMode } from './echart.js'
 export type { EChartProps, EChartsInstance, ZoomRange } from './echart.js'
 export { brandTooltip } from './tooltip.js'
 export type { BrandTooltipOptions } from './tooltip.js'
@@ -12,8 +12,13 @@ export {
     SEMANTIC,
     AXIS,
     EVERSTACK_THEME,
+    EVERSTACK_THEME_LIGHT,
+    brandPalette,
+    semantic,
+    chartMode,
     ensureTheme,
 } from './theme.js'
+export type { ChartMode } from './theme.js'
 export {
     baseGrid,
     timeAxis,

@@ -37,12 +37,12 @@ function MetricCard({
                             <div className="text-brand-secondary-300">{icon}</div>
                         </div>
                         <div className="min-w-0">
-                            <div className="text-xs text-white uppercase tracking-wide truncate">
+                            <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
                                 {label}
                             </div>
                         </div>
                     </div>
-                    <div className="text-sm font-semibold text-white">
+                    <div className="text-sm font-semibold text-white light:text-brand-main-50">
                         {value}
                     </div>
                 </div>
@@ -61,10 +61,10 @@ const ITEM_STATUS_ENUM_TO_KEY: Record<number, string> = {
 
 function itemStatusBadge(status: string | number) {
     const map: Record<string, { className: string; label: string }> = {
-        pending: { className: 'bg-amber-500/15 text-amber-300', label: 'Pending' },
-        in_progress: { className: 'bg-blue-500/15 text-blue-300', label: 'In Progress' },
-        completed: { className: 'bg-emerald-500/15 text-emerald-300', label: 'Completed' },
-        skipped: { className: 'bg-white/10 text-white/45', label: 'Skipped' },
+        pending: { className: 'bg-amber-500/15 text-amber-300 light:text-amber-700', label: 'Pending' },
+        in_progress: { className: 'bg-blue-500/15 text-blue-300 light:text-blue-600', label: 'In Progress' },
+        completed: { className: 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600', label: 'Completed' },
+        skipped: { className: 'bg-white/10 light:bg-black/10 text-white/45 light:text-black/45', label: 'Skipped' },
     }
     const key = typeof status === 'number' ? ITEM_STATUS_ENUM_TO_KEY[status] ?? 'pending' : status?.toLowerCase()
     const s = map[key] ?? map.pending
@@ -106,7 +106,7 @@ function AnnotationQueueDetailPageContent() {
             width: 180,
             minWidth: 120,
             render: (item: any) => (
-                <span className="truncate font-mono text-xs text-white">
+                <span className="truncate font-mono text-xs text-white light:text-brand-main-50">
                     {item.traceId?.substring(0, 12) ?? '-'}...
                 </span>
             ),
@@ -135,7 +135,7 @@ function AnnotationQueueDetailPageContent() {
             width: 220,
             minWidth: 120,
             render: (item: any) => (
-                <span className="text-xs text-white/60">
+                <span className="text-xs text-white/60 light:text-black/60">
                     {item.scores && Object.keys(item.scores).length > 0
                         ? Object.entries(item.scores).map(([k, v]) => `${k}: ${v}`).join(', ')
                         : '-'}
@@ -165,13 +165,13 @@ function AnnotationQueueDetailPageContent() {
 
     if (!queue) {
         return (
-            <div className="flex flex-col flex-1 items-center justify-center text-white/70 gap-4">
+            <div className="flex flex-col flex-1 items-center justify-center text-white/70 light:text-black/70 gap-4">
                 <div className="text-center flex flex-col justify-center items-center space-y-2">
                     <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
                         <Iconify.Icon icon="heroicons:clipboard-document-check" className="size-10 text-brand-secondary-700" />
                     </span>
-                    <h3 className="text-lg font-medium text-white">Queue not found</h3>
-                    <p className="text-sm w-2/3 mb-4 text-center text-white/60">
+                    <h3 className="text-lg font-medium text-white light:text-brand-main-50">Queue not found</h3>
+                    <p className="text-sm w-2/3 mb-4 text-center text-white/60 light:text-black/60">
                         The annotation queue you're looking for doesn't exist or has been deleted.
                     </p>
                 </div>
@@ -230,7 +230,7 @@ function AnnotationQueueDetailPageContent() {
                             <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
                                 <Iconify.Icon icon="heroicons:inbox" className="size-8 text-brand-secondary-700" />
                             </span>
-                            <p className="text-sm text-white/40">No items in this queue. Add items from traces to get started.</p>
+                            <p className="text-sm text-white/40 light:text-black/40">No items in this queue. Add items from traces to get started.</p>
                         </div>
                     }
                 />

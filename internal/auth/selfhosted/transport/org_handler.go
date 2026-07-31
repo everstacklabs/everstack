@@ -7,13 +7,13 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	orgv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -214,6 +214,93 @@ func (h *OrgHandler) ListOrganizations(ctx context.Context, req *connect.Request
 	return connect.NewResponse(&orgv1.ListOrganizationsResponse{
 		Organizations: protoOrgs,
 	}), nil
+}
+
+// CheckOrganizationAccess preserves the shared cloud/self-hosted API contract.
+// Self-hosted deployments use their local session and membership model and do
+// not apply the cloud organization SSO policy.
+func (h *OrgHandler) CheckOrganizationAccess(
+	ctx context.Context,
+	req *connect.Request[orgv1.CheckOrganizationAccessRequest],
+) (*connect.Response[orgv1.CheckOrganizationAccessResponse], error) {
+	userID, err := h.getUserID(ctx, req.Header())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, err)
+	}
+
+	var organization *domain.Organization
+	switch identifier := req.Msg.Identifier.(type) {
+	case *orgv1.CheckOrganizationAccessRequest_OrganizationId:
+		organizationID, parseErr := uuid.Parse(identifier.OrganizationId)
+		if parseErr != nil {
+			return nil, connect.NewError(
+				connect.CodeInvalidArgument,
+				fmt.Errorf("invalid organization ID"),
+			)
+		}
+		organization, _, err = h.orgSvc.GetOrganizationWithRole(
+			ctx,
+			organizationID,
+			userID,
+		)
+	case *orgv1.CheckOrganizationAccessRequest_OrganizationSlug:
+		organization, err = h.orgSvc.GetOrganization(
+			ctx,
+			nil,
+			&identifier.OrganizationSlug,
+		)
+		if err == nil && organization != nil {
+			organization, _, err = h.orgSvc.GetOrganizationWithRole(
+				ctx,
+				organization.ID,
+				userID,
+			)
+		}
+	default:
+		return nil, connect.NewError(
+			connect.CodeInvalidArgument,
+			fmt.Errorf("organization identifier is required"),
+		)
+	}
+	if err != nil {
+		return nil, mapOrgError(err)
+	}
+	if organization == nil {
+		return nil, connect.NewError(
+			connect.CodeNotFound,
+			fmt.Errorf("organization not found"),
+		)
+	}
+
+	return connect.NewResponse(&orgv1.CheckOrganizationAccessResponse{
+		Decision:         orgv1.OrganizationAccessDecision_ORGANIZATION_ACCESS_DECISION_ALLOW,
+		OrganizationId:   organization.ID.String(),
+		OrganizationSlug: organization.Slug,
+	}), nil
+}
+
+// GetOrganizationIdentitySettings is cloud-only. Self-hosted authentication
+// settings remain deployment configuration, not an organization policy.
+func (h *OrgHandler) GetOrganizationIdentitySettings(
+	context.Context,
+	*connect.Request[orgv1.GetOrganizationIdentitySettingsRequest],
+) (*connect.Response[orgv1.GetOrganizationIdentitySettingsResponse], error) {
+	return nil, connect.NewError(
+		connect.CodeUnimplemented,
+		fmt.Errorf("organization identity policies are only available in Everstack Cloud"),
+	)
+}
+
+// UpdateOrganizationIdentityPolicy is cloud-only. See
+// GetOrganizationIdentitySettings for the self-hosted boundary.
+func (h *OrgHandler) UpdateOrganizationIdentityPolicy(
+	context.Context,
+	*connect.Request[orgv1.UpdateOrganizationIdentityPolicyRequest],
+) (*connect.Response[orgv1.UpdateOrganizationIdentityPolicyResponse], error) {
+	return nil, connect.NewError(
+		connect.CodeUnimplemented,
+		fmt.Errorf("organization identity policies are only available in Everstack Cloud"),
+	)
 }
 
 // UpdateOrganization updates an organization's settings

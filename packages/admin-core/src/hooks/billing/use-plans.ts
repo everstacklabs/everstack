@@ -1,6 +1,17 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import type { Plan, PlansApiResponse } from '../../lib/plans'
 
+/**
+ * Return type for useBillingPlans hook
+ */
+export interface UseBillingPlansResult {
+    data: Plan[] | null
+    plansConfig: Record<string, Plan> | null | undefined
+    isLoading: boolean
+    isError: boolean
+    error: Error | null
+    refetch: UseQueryResult<Record<string, Plan> | null>['refetch']
+}
 
 /**
  * Query key factory for plans
@@ -10,6 +21,10 @@ export const plansKeys = {
     config: () => [...plansKeys.all, 'config'] as const,
 }
 
+/**
+ * Fetch plans from the billing API
+ * Used by the cloud console billing UI.
+ */
 async function fetchPlansFromApi(): Promise<Record<string, Plan> | null> {
     try {
         const response = await fetch('/api/billing/plans', {
@@ -54,4 +69,35 @@ export function usePlansConfig() {
     })
 }
 
+/**
+ * Hook to fetch plans as an ordered array
+ * Useful for displaying plan lists
+ *
+ * @example
+ * const { data: plans, isLoading } = useBillingPlans()
+ * plans?.map(plan => <PlanCard key={plan.tier} plan={plan} />)
+ */
+export function useBillingPlans(): UseBillingPlansResult {
+    const { data: plansConfig, isLoading, isError, error, refetch } = usePlansConfig()
 
+    // Convert to ordered array
+    const plans: Plan[] = []
+    if (plansConfig) {
+        const order = ['free', 'basic', 'pro', 'enterprise']
+        for (const tier of order) {
+            const plan = plansConfig[tier]
+            if (plan) {
+                plans.push(plan)
+            }
+        }
+    }
+
+    return {
+        data: plans.length > 0 ? plans : null,
+        plansConfig,
+        isLoading,
+        isError,
+        error,
+        refetch,
+    }
+}

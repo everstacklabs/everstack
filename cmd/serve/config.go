@@ -10,14 +10,14 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/common-nighthawk/go-figure"
-	"github.com/fatih/color"
-	"github.com/fsnotify/fsnotify"
-	"github.com/gorilla/mux"
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/idgenerator"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/fatih/color"
+	"github.com/fsnotify/fsnotify"
+	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 	"github.com/mitchellh/mapstructure"
 	"github.com/spf13/viper"
@@ -56,6 +56,13 @@ type EmbeddedDefaults struct {
 	// When set alongside SharedDB, startAPI uses hybrid mode with per-tenant
 	// ClickHouse database switching via USE {database}.
 	SharedAnalytics *sqlx.DB
+
+	// SharedBillingUsageURL is the internal billing-service endpoint used by
+	// the managed shared gateway to forward tenant-scoped sandbox meters. It
+	// is supplied by the cloud service process rather than inferred from a
+	// public URL. Sandbox allocation fails closed when this path is unavailable
+	// because sandbox compute is never free.
+	SharedBillingUsageURL string
 
 	// AuthProvider overrides the builtin self-hosted auth server.
 	// Used by the cloud control plane to inject WorkOS-based authentication.

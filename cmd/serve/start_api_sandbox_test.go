@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -124,6 +126,57 @@ func TestApplySandboxPricingFromPlans(t *testing.T) {
 	}
 	if pricing.DiskTier2Multiplier != 1.25 {
 		t.Fatalf("tier2 multiplier = %v, want 1.25", pricing.DiskTier2Multiplier)
+	}
+}
+
+func TestLoadBrowserUsagePricingFromPlans(t *testing.T) {
+	pricing, err := loadBrowserUsagePricing(sandboxPlansConfigPath())
+	if err != nil {
+		t.Fatalf("loadBrowserUsagePricing() error = %v", err)
+	}
+	if pricing.CostMicrosPerHour != 10_000 {
+		t.Fatalf("browser hourly micros = %d, want 10000", pricing.CostMicrosPerHour)
+	}
+	if pricing.BillingIncrementSeconds != 1 || pricing.MinimumSessionSeconds != 60 {
+		t.Fatalf("browser billing window = %#v", pricing)
+	}
+}
+
+func TestLoadBrowserTenantLimitsFromPlans(t *testing.T) {
+	limits, err := loadBrowserTenantLimits(sandboxPlansConfigPath())
+	if err != nil {
+		t.Fatalf("loadBrowserTenantLimits() error = %v", err)
+	}
+	if got := limits["free"]; got.MaxConcurrent != 2 || got.MaxSession.Seconds() != 900 {
+		t.Fatalf("free browser limits = %#v", got)
+	}
+	if got := limits["basic"]; got.MaxConcurrent != 10 || got.MaxSession.Seconds() != 3600 {
+		t.Fatalf("basic browser limits = %#v", got)
+	}
+	if got := limits["pro"]; got.MaxConcurrent != 25 || got.MaxSession.Seconds() != 14_400 {
+		t.Fatalf("pro browser limits = %#v", got)
+	}
+	if got := limits["enterprise"]; got.MaxConcurrent != -1 || got.MaxSession != -1 {
+		t.Fatalf("enterprise browser limits = %#v", got)
+	}
+}
+
+func TestApplySandboxPricingFromPlansRejectsZeroComputeRates(t *testing.T) {
+	plansPath := filepath.Join(t.TempDir(), "plans.json")
+	if err := os.WriteFile(plansPath, []byte(`{
+		"plans": {},
+		"sandbox_compute_pricing": {
+			"currency": "USD",
+			"cpu_per_vcpu_hour": 0,
+			"memory_per_gib_hour": 0.0162
+		}
+	}`), 0o600); err != nil {
+		t.Fatalf("write plans fixture: %v", err)
+	}
+
+	pricing := sandbox.DefaultGlobalSandboxConfig().Pricing
+	if err := applySandboxPricingFromPlans(&pricing, plansPath); err == nil {
+		t.Fatal("applySandboxPricingFromPlans() error = nil, want zero-rate rejection")
 	}
 }
 

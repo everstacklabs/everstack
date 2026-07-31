@@ -3,13 +3,17 @@ package eval_runner
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"reflect"
-	"sync"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -32,6 +36,12 @@ type RunnerOpts struct {
 	VectorStore memory.VectorStore       // optional
 	Embedder    memory.EmbedderInterface // optional
 	SandboxMgr  *sandbox.SandboxManager  // optional
+
+	// AllowUnsandboxedScorers is a server-gated escape hatch: when true, code
+	// scorers with use_sandbox=false run in-process on this host. Default
+	// false — code scorers execute arbitrary user code, so without this flag
+	// they either run in a sandbox or fail closed.
+	AllowUnsandboxedScorers bool
 }
 
 // RegressionNotifier is called when a regression is detected after a run completes.
@@ -43,15 +53,27 @@ type Runner struct {
 	db           *sqlx.DB
 	chConn       clickhouse.Conn
 	pollInterval time.Duration
+	leaseTTL     time.Duration
+	claimBatch   int
+	workerID     string
 
-	retriever      *EvalRetriever  // nil if no vector store
-	sandboxScorer  *SandboxScorer  // nil if no sandbox manager
-	regNotifier    RegressionNotifier // nil until set via SetRegressionNotifier
-	scoreRecorder  *scores.Recorder // nil until set via SetScoreRecorder (used by sampling runner)
+	retriever     *EvalRetriever     // nil if no vector store
+	sandboxScorer *SandboxScorer     // nil if no sandbox manager
+	regNotifier   RegressionNotifier // nil until set via SetRegressionNotifier
+	scoreRecorder *scores.Recorder   // nil until set via SetScoreRecorder (used by sampling runner)
+	judgeCall     judgeCallFunc
 
-	mu      sync.Mutex
-	running map[string]struct{}
+	// allowUnsandboxedScorers gates in-process execution of code scorers with
+	// use_sandbox=false. Zero value (false) means such scorers are refused.
+	allowUnsandboxedScorers bool
 }
+
+const (
+	defaultEvalRunLeaseTTL   = 60 * time.Second
+	defaultEvalRunClaimBatch = 10
+)
+
+var errEvalRunLeaseLost = errors.New("eval run lease lost")
 
 // SetRegressionNotifier sets the notifier that fires alerts on regressions.
 // Called after alert system initialization (which happens after runner start).
@@ -60,14 +82,15 @@ func (r *Runner) SetRegressionNotifier(n RegressionNotifier) {
 }
 
 type evalRunRow struct {
-	ID              string         `db:"id"`
-	TenantID        string         `db:"tenant_id"`
-	DatasetID       string         `db:"dataset_id"`
-	Status          string         `db:"status"`
-	EvalTargetType  string         `db:"eval_target_type"`
-	EvalTargetID    string         `db:"eval_target_id"`
-	EvalConfig      []byte         `db:"eval_config"`
-	ScorerConfigIDs pq.StringArray `db:"scorer_config_ids"`
+	ID               string         `db:"id"`
+	TenantID         string         `db:"tenant_id"`
+	DatasetID        string         `db:"dataset_id"`
+	DatasetVersionID string         `db:"dataset_version_id"`
+	Status           string         `db:"status"`
+	EvalTargetType   string         `db:"eval_target_type"`
+	EvalTargetID     string         `db:"eval_target_id"`
+	EvalConfig       []byte         `db:"eval_config"`
+	ScorerConfigIDs  pq.StringArray `db:"scorer_config_ids"`
 }
 
 type pendingItemRow struct {
@@ -86,7 +109,11 @@ func Start(ctx context.Context, opts RunnerOpts) *Runner {
 		db:           opts.DB,
 		chConn:       opts.CHConn,
 		pollInterval: 2 * time.Second,
-		running:      make(map[string]struct{}),
+		leaseTTL:     defaultEvalRunLeaseTTL,
+		claimBatch:   defaultEvalRunClaimBatch,
+		workerID:     uuid.New().String(),
+
+		allowUnsandboxedScorers: opts.AllowUnsandboxedScorers,
 	}
 
 	// Wire retriever if vector store is available
@@ -118,62 +145,103 @@ func (r *Runner) loop(ctx context.Context) {
 }
 
 func (r *Runner) tick(ctx context.Context) {
-	runs, err := r.listActiveRuns(ctx)
+	claims, err := r.claimRuns(ctx)
 	if err != nil {
-		logger.WithError(err).Warn("eval_runner: failed to list active runs")
+		logger.WithError(err).Warn("eval_runner: failed to claim runs")
 		return
 	}
 
-	for _, run := range runs {
-		if !r.markRunning(run.ID) {
+	for _, claim := range claims {
+		if err := r.resetStaleRunningItems(ctx, claim.ID); err != nil {
+			logger.WithFields("eval_run_id", claim.ID).WithError(err).Warn("eval_runner: failed to reset stale running items")
+			r.releaseLeaseOnNonTerminalExit(claim.ID, claim.LeaseEpoch)
 			continue
 		}
 
-		go func(run evalRunRow) {
-			defer r.unmarkRunning(run.ID)
-			if err := r.processRun(ctx, run); err != nil {
+		run, err := r.getClaimedRun(ctx, claim.ID, claim.LeaseEpoch)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			logger.WithFields("eval_run_id", claim.ID).WithError(err).Warn("eval_runner: failed to load claimed run")
+			r.releaseLeaseOnNonTerminalExit(claim.ID, claim.LeaseEpoch)
+			continue
+		}
+
+		go func(run evalRunRow, leaseEpoch int64) {
+			if err := r.processRun(ctx, run, leaseEpoch); err != nil {
 				logger.WithFields("eval_run_id", run.ID).WithError(err).Warn("eval_runner: run processing failed")
 			}
-		}(run)
+		}(run, claim.LeaseEpoch)
 	}
 }
 
-func (r *Runner) markRunning(id string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.running[id]; exists {
-		return false
+type claimedEvalRun struct {
+	ID         string `db:"id"`
+	LeaseEpoch int64  `db:"lease_epoch"`
+}
+
+func (r *Runner) claimRuns(ctx context.Context) ([]claimedEvalRun, error) {
+	ttlSeconds := int64(r.leaseTTL.Seconds())
+	if ttlSeconds < 1 {
+		ttlSeconds = int64(defaultEvalRunLeaseTTL.Seconds())
 	}
-	r.running[id] = struct{}{}
-	return true
+	batch := r.claimBatch
+	if batch < 1 {
+		batch = defaultEvalRunClaimBatch
+	}
+
+	var claims []claimedEvalRun
+	err := r.db.SelectContext(ctx, &claims, `
+		UPDATE eval_runs
+		SET lease_owner = $1,
+			lease_expires_at = NOW() + ($2 * INTERVAL '1 second'),
+			lease_epoch = lease_epoch + 1,
+			status = 'running',
+			started_at = COALESCE(started_at, NOW()),
+			updated_at = NOW()
+		WHERE id IN (
+			SELECT id
+			FROM eval_runs
+			WHERE status IN ('pending','running')
+				AND (lease_owner IS NULL OR lease_expires_at < NOW())
+			ORDER BY created_at
+			FOR UPDATE SKIP LOCKED
+			LIMIT $3
+		)
+		RETURNING id, lease_epoch
+	`, r.workerID, ttlSeconds, batch)
+	return claims, err
 }
 
-func (r *Runner) unmarkRunning(id string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.running, id)
+func (r *Runner) resetStaleRunningItems(ctx context.Context, runID string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE eval_run_items
+		SET status = 'pending', updated_at = NOW()
+		WHERE eval_run_id = $1 AND status = 'running'
+	`, runID)
+	return err
 }
 
-// listActiveRuns is the runner's scheduler step — it intentionally
-// scans across every tenant because the runner is a single shared
-// service that processes pending/running runs cluster-wide. The select
-// itself is unscoped on purpose; tenant isolation is enforced
-// downstream by every per-run UPDATE/SELECT pairing on (id, tenant_id)
-// using run.TenantID from the row read here. Do NOT add a tenant filter
-// to this query — that would break cross-tenant scheduling.
-func (r *Runner) listActiveRuns(ctx context.Context) ([]evalRunRow, error) {
-	var runs []evalRunRow
-	err := r.db.SelectContext(ctx, &runs, `
-		SELECT id, tenant_id, dataset_id, status, eval_target_type, eval_target_id, eval_config, scorer_config_ids
+func (r *Runner) getClaimedRun(ctx context.Context, runID string, leaseEpoch int64) (evalRunRow, error) {
+	var run evalRunRow
+	err := r.db.GetContext(ctx, &run, `
+		SELECT
+			id, tenant_id, dataset_id, COALESCE(dataset_version_id, '') AS dataset_version_id,
+			status, eval_target_type, eval_target_id, eval_config, scorer_config_ids
 		FROM eval_runs
-		WHERE status IN ('pending', 'running')
-		ORDER BY created_at ASC
-		LIMIT 10
-	`)
-	return runs, err
+		WHERE id = $1 AND lease_owner = $2 AND lease_epoch = $3 AND status = 'running'
+	`, runID, r.workerID, leaseEpoch)
+	return run, err
 }
 
-func (r *Runner) processRun(ctx context.Context, run evalRunRow) error {
+func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int64) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopHeartbeat := r.startLeaseHeartbeat(ctx, run.ID, leaseEpoch, cancel)
+	defer stopHeartbeat()
+	defer r.releaseLeaseOnNonTerminalExit(run.ID, leaseEpoch)
+
 	status, err := r.getRunStatus(ctx, run.ID, run.TenantID)
 	if err != nil {
 		return err
@@ -192,6 +260,10 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow) error {
 	}
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
 		status, err = r.getRunStatus(ctx, run.ID, run.TenantID)
 		if err != nil {
 			return err
@@ -200,16 +272,22 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow) error {
 			return nil
 		}
 
-		items, err := r.listPendingItems(ctx, run.ID)
+		items, err := r.listPendingItems(ctx, run)
 		if err != nil {
 			return err
 		}
 		if len(items) == 0 {
-			return r.finalizeRun(ctx, run.ID, run.TenantID)
+			return r.finalizeRun(ctx, run.ID, run.TenantID, leaseEpoch)
 		}
 
 		for _, item := range items {
-			if err := r.processItem(ctx, run, item); err != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := r.processItem(ctx, run, item, leaseEpoch); err != nil {
+				if errors.Is(err, errEvalRunLeaseLost) {
+					return err
+				}
 				logger.WithFields("eval_run_id", run.ID, "item_id", item.ID).WithError(err).Warn("eval_runner: item failed")
 			}
 		}
@@ -217,6 +295,78 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow) error {
 		if err := r.updateRunStats(ctx, run.ID, run.TenantID); err != nil {
 			return err
 		}
+	}
+}
+
+func (r *Runner) startLeaseHeartbeat(ctx context.Context, runID string, leaseEpoch int64, cancel context.CancelFunc) func() {
+	interval := r.leaseTTL / 3
+	if interval < time.Second {
+		interval = time.Second
+	}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := r.heartbeatLease(ctx, runID, leaseEpoch); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						cancel()
+						return
+					}
+					if !errors.Is(err, context.Canceled) {
+						logger.WithFields("eval_run_id", runID, "lease_epoch", leaseEpoch).WithError(err).Warn("eval_runner: lease heartbeat failed")
+					}
+				}
+			}
+		}
+	}()
+
+	return func() {
+		close(done)
+		<-stopped
+	}
+}
+
+func (r *Runner) heartbeatLease(ctx context.Context, runID string, leaseEpoch int64) error {
+	ttlSeconds := int64(r.leaseTTL.Seconds())
+	if ttlSeconds < 1 {
+		ttlSeconds = int64(defaultEvalRunLeaseTTL.Seconds())
+	}
+
+	var id string
+	return r.db.GetContext(ctx, &id, `
+		UPDATE eval_runs
+		SET lease_expires_at = NOW() + ($4 * INTERVAL '1 second'),
+			updated_at = NOW()
+		WHERE id = $1 AND lease_owner = $2 AND lease_epoch = $3
+		RETURNING id
+	`, runID, r.workerID, leaseEpoch, ttlSeconds)
+}
+
+func (r *Runner) releaseLeaseOnNonTerminalExit(runID string, leaseEpoch int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, err := r.db.ExecContext(ctx, `
+		UPDATE eval_runs
+		SET lease_owner = NULL,
+			lease_expires_at = NULL,
+			updated_at = NOW()
+		WHERE id = $1
+			AND lease_epoch = $2
+			AND status NOT IN ('completed','failed','cancelled')
+	`, runID, leaseEpoch); err != nil {
+		logger.WithFields("eval_run_id", runID, "lease_epoch", leaseEpoch).WithError(err).Warn("eval_runner: failed to release lease")
 	}
 }
 
@@ -236,49 +386,94 @@ func (r *Runner) startRun(ctx context.Context, runID, tenantID string) error {
 }
 
 func (r *Runner) ensureRunItems(ctx context.Context, run evalRunRow) error {
-	var count int
-	if err := r.db.GetContext(ctx, &count, "SELECT COUNT(*) FROM eval_run_items WHERE eval_run_id = $1", run.ID); err != nil {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	if count > 0 {
-		return nil
-	}
+	defer func() { _ = tx.Rollback() }()
 
 	type datasetItemID struct {
-		ID string `db:"id"`
+		ID    string `db:"id"`
+		Input []byte `db:"input"`
 	}
 	var items []datasetItemID
-	if err := r.db.SelectContext(ctx, &items, `
-		SELECT id
-		FROM dataset_items
-		WHERE dataset_id = $1 AND tenant_id = $2 AND status = 'active'
-	`, run.DatasetID, run.TenantID); err != nil {
-		return err
+	if run.DatasetVersionID != "" {
+		if err := tx.SelectContext(ctx, &items, `
+			SELECT COALESCE(source_dataset_item_id, id) AS id, input
+			FROM dataset_version_items
+			WHERE dataset_version_id = $1 AND tenant_id = $2
+		`, run.DatasetVersionID, run.TenantID); err != nil {
+			return err
+		}
+	} else {
+		if err := tx.SelectContext(ctx, &items, `
+			SELECT id, input
+			FROM dataset_items
+			WHERE dataset_id = $1 AND tenant_id = $2 AND status = 'active'
+		`, run.DatasetID, run.TenantID); err != nil {
+			return err
+		}
 	}
 
 	now := time.Now()
 	for _, item := range items {
-		_, err := r.db.ExecContext(ctx, `
+		var canonicalParam interface{}
+		var hashParam interface{}
+		canonical, hash, err := CanonicalizeInput(item.Input)
+		if err != nil {
+			logger.WithFields("eval_run_id", run.ID, "dataset_item_id", item.ID).WithError(err).Warn("eval_runner: failed to canonicalize item input")
+		} else {
+			canonicalParam = string(canonical)
+			hashParam = hash
+		}
+
+		_, err = tx.ExecContext(ctx, `
 			INSERT INTO eval_run_items (
-				id, eval_run_id, dataset_item_id, tenant_id, status, created_at, updated_at
-			) VALUES ($1, $2, $3, $4, 'pending', $5, $6)
-			ON CONFLICT (id) DO NOTHING
-		`, uuid.New().String(), run.ID, item.ID, run.TenantID, now, now)
+				id, eval_run_id, dataset_item_id, tenant_id, status,
+				input_canonical, input_hash, created_at, updated_at
+			) VALUES ($1, $2, $3, $4, 'pending', $5::jsonb, $6, $7, $8)
+			ON CONFLICT (eval_run_id, dataset_item_id) DO NOTHING
+		`, uuid.New().String(), run.ID, item.ID, run.TenantID, canonicalParam, hashParam, now, now)
 		if err != nil {
 			return err
 		}
 	}
 
-	_, err := r.db.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		UPDATE eval_runs
 		SET total_items = $2, updated_at = NOW()
 		WHERE id = $1 AND tenant_id = $3
 	`, run.ID, len(items), run.TenantID)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func (r *Runner) listPendingItems(ctx context.Context, runID string) ([]pendingItemRow, error) {
+func (r *Runner) listPendingItems(ctx context.Context, run evalRunRow) ([]pendingItemRow, error) {
 	var items []pendingItemRow
+	if run.DatasetVersionID != "" {
+		err := r.db.SelectContext(ctx, &items, `
+			SELECT
+				eri.id,
+				eri.dataset_item_id,
+				dvi.input,
+				dvi.expected_output,
+				dvi.source_trace_id,
+				dvi.source_observation_id,
+				dvi.metadata
+			FROM eval_run_items eri
+			JOIN dataset_version_items dvi
+				ON COALESCE(dvi.source_dataset_item_id, dvi.id) = eri.dataset_item_id
+				AND dvi.dataset_version_id = $2
+				AND dvi.tenant_id = $3
+			WHERE eri.eval_run_id = $1 AND eri.tenant_id = $3 AND eri.status = 'pending'
+			ORDER BY eri.created_at ASC
+			LIMIT 25
+		`, run.ID, run.DatasetVersionID, run.TenantID)
+		return items, err
+	}
+
 	err := r.db.SelectContext(ctx, &items, `
 		SELECT
 			eri.id,
@@ -290,24 +485,30 @@ func (r *Runner) listPendingItems(ctx context.Context, runID string) ([]pendingI
 			di.metadata
 		FROM eval_run_items eri
 		JOIN dataset_items di ON di.id = eri.dataset_item_id
-		WHERE eri.eval_run_id = $1 AND eri.status = 'pending'
+		WHERE eri.eval_run_id = $1 AND eri.tenant_id = $2 AND eri.status = 'pending'
 		ORDER BY eri.created_at ASC
 		LIMIT 25
-	`, runID)
+	`, run.ID, run.TenantID)
 	return items, err
 }
 
-func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingItemRow) error {
+func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingItemRow, leaseEpoch int64) error {
 	// Tenant filter is mandatory even though the (id) match is unique —
 	// it's the cheapest defense-in-depth against a hypothetical
 	// projection bug or RLS bypass that ever lets two rows share an id
 	// across tenants. Pairs with the runner's invariant that every row
 	// it processes was selected with run.TenantID known.
-	if _, err := r.db.ExecContext(ctx, `
+	startRes, err := r.db.ExecContext(ctx, `
 		UPDATE eval_run_items SET status = 'running', updated_at = NOW()
-		WHERE id = $1 AND tenant_id = $2
-	`, item.ID, run.TenantID); err != nil {
+		WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
+	`, item.ID, run.TenantID)
+	if err != nil {
 		return err
+	}
+	if rows, err := startRes.RowsAffected(); err != nil {
+		return err
+	} else if rows != 1 {
+		return nil
 	}
 
 	var (
@@ -421,55 +622,17 @@ func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingIt
 				}
 			}
 
-			codeScorerInput := CodeScorerInput{
-				Input:          parsedInput,
-				Output:         output,
-				ExpectedOutput: parsedExpected,
-				Context:        retrievedContext,
-				Metadata:       parsedMeta,
-			}
-
-			for _, cfg := range configs {
-				var result *ScoreResult
-				var scorerErr error
-
-				switch {
-				case IsBuiltinScorer(cfg.DataType):
-					// Built-in deterministic scorer (no LLM, no sandbox).
-					// Falls through if the data_type prefix matches but no
-					// scorer is registered (returns matched=false).
-					var matched bool
-					result, matched, scorerErr = runBuiltinScorer(ctx, cfg, parsedInput, output, parsedExpected, retrievedContext)
-					if !matched {
-						continue
-					}
-				case cfg.ScorerCode != "" && cfg.ScorerLanguage != "":
-					// Code scorer
-					if cfg.UseSandbox && r.sandboxScorer != nil {
-						result, scorerErr = r.sandboxScorer.ScoreInSandbox(ctx, run.ID, run.TenantID, cfg, codeScorerInput)
-					} else {
-						result, scorerErr = r.runCodeScorer(ctx, cfg, codeScorerInput)
-					}
-				case cfg.EvalPrompt != "":
-					// LLM judge
-					if cfg.UseSandbox && r.sandboxScorer != nil {
-						result, scorerErr = r.sandboxScorer.ScoreInSandbox(ctx, run.ID, run.TenantID, cfg, codeScorerInput)
-					} else {
-						result, scorerErr = r.runScorer(ctx, run.TenantID, cfg, parsedInput, output, parsedExpected, retrievedContext)
-					}
-				default:
-					continue
-				}
-
-				if scorerErr != nil {
-					logger.WithFields("scorer", cfg.Name).WithError(scorerErr).Warn("eval_runner: scorer failed")
-					scores[cfg.Name+"_error"] = scorerErr.Error()
-					continue
-				}
-				scores[cfg.Name] = result.Value
-				if result.Reason != "" {
-					scores[cfg.Name+"_reason"] = result.Reason
-				}
+			// Shared scorer dispatch (see score_output.go). The namespace scopes
+			// any sandbox execution by run and lease epoch.
+			scoreResults := r.ScoreOutput(ctx, run.TenantID, evalRunSandboxNamespace(run.ID, leaseEpoch), ScoreInput{
+				Input:            parsedInput,
+				Output:           output,
+				ExpectedOutput:   parsedExpected,
+				Metadata:         parsedMeta,
+				RetrievedContext: retrievedContext,
+			}, configs)
+			for k, v := range scoreResults {
+				scores[k] = v
 			}
 		}
 	}
@@ -478,13 +641,54 @@ func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingIt
 	tokenJSON, _ := json.Marshal(tokenUsage)
 	scoresJSON, _ := json.Marshal(scores)
 
-	_, err := r.db.ExecContext(ctx, `
+	return r.writeItemResult(ctx, run, item.ID, leaseEpoch, evalItemResult{
+		status:     status,
+		outputJSON: outputJSON,
+		traceID:    traceID,
+		latencyMs:  latencyMs,
+		cost:       cost,
+		tokenJSON:  tokenJSON,
+		errMsg:     errMsg,
+		scoresJSON: scoresJSON,
+	})
+}
+
+func evalRunSandboxNamespace(runID string, leaseEpoch int64) string {
+	return fmt.Sprintf("%s-e%d", runID, leaseEpoch)
+}
+
+type evalItemResult struct {
+	status     string
+	outputJSON []byte
+	traceID    string
+	latencyMs  int64
+	cost       float64
+	tokenJSON  []byte
+	errMsg     string
+	scoresJSON []byte
+}
+
+func (r *Runner) writeItemResult(ctx context.Context, run evalRunRow, itemID string, leaseEpoch int64, result evalItemResult) error {
+	writeRes, err := r.db.ExecContext(ctx, `
 		UPDATE eval_run_items
 		SET status = $2, output = $3, trace_id = $4, latency_ms = $5, cost = $6,
 			token_usage = $7, error = $8, scores = $9, updated_at = NOW()
 		WHERE id = $1 AND tenant_id = $10
-	`, item.ID, status, outputJSON, traceID, latencyMs, cost, tokenJSON, errMsg, scoresJSON, run.TenantID)
-	return err
+			AND EXISTS (
+				SELECT 1
+				FROM eval_runs
+				WHERE id = $11 AND lease_epoch = $12
+			)
+	`, itemID, result.status, result.outputJSON, result.traceID, result.latencyMs, result.cost, result.tokenJSON, result.errMsg, result.scoresJSON, run.TenantID, run.ID, leaseEpoch)
+	if err != nil {
+		return err
+	}
+	if rows, err := writeRes.RowsAffected(); err != nil {
+		return err
+	} else if rows != 1 {
+		return errEvalRunLeaseLost
+	}
+	return nil
 }
 
 func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingItemRow) (interface{}, map[string]interface{}, int64, error) {
@@ -514,7 +718,27 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 		return nil, nil, 0, fmt.Errorf("model target not specified")
 	}
 
-	reqPayload := buildChatRequest(input, model)
+	cfg := parseEvalConfig(run.EvalConfig)
+
+	// When the eval config carries a prompt template (`prompt_messages`), render
+	// it against the dataset item — substituting {{input}}/{{expected}} — instead
+	// of deriving the request straight from the raw input. This is what lets a
+	// playground "experiment" snapshot reproduce a task's system+user prompt
+	// faithfully (see the frontend's applyRowTemplate).
+	var reqPayload map[string]interface{}
+	if tmpl := extractPromptMessages(cfg); tmpl != nil {
+		expected := parseJSONBytesNoErr(item.ExpectedOutput)
+		engine := "mustache"
+		if e, ok := cfg["templating"].(string); ok && e != "" {
+			engine = e
+		}
+		reqPayload = map[string]interface{}{
+			"model":    model,
+			"messages": renderPromptTemplate(tmpl, input, expected, engine),
+		}
+	} else {
+		reqPayload = buildChatRequest(input, model)
+	}
 	if reqPayload == nil {
 		return nil, nil, 0, fmt.Errorf("unable to build chat request from dataset input")
 	}
@@ -522,7 +746,7 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 	// Ensure non-streaming so we get a single JSON response
 	reqPayload["stream"] = false
 
-	if cfg := parseEvalConfig(run.EvalConfig); cfg != nil {
+	if cfg != nil {
 		mergeEvalConfig(reqPayload, cfg)
 	}
 
@@ -694,12 +918,93 @@ func parseEvalConfig(raw []byte) map[string]interface{} {
 
 func mergeEvalConfig(dst map[string]interface{}, cfg map[string]interface{}) {
 	for k, v := range cfg {
-		if k == "model" {
+		// Skip keys that are not gateway chat-completion params: the model is
+		// applied separately, and prompt_messages/templating/messages are
+		// prompt-template inputs consumed by renderPromptTemplate above.
+		switch k {
+		case "model", "prompt_messages", "templating", "messages":
 			continue
 		}
 		if _, exists := dst[k]; !exists {
 			dst[k] = v
 		}
+	}
+}
+
+// extractPromptMessages returns the eval config's prompt template messages, or
+// nil if none are configured.
+func extractPromptMessages(cfg map[string]interface{}) []interface{} {
+	if cfg == nil {
+		return nil
+	}
+	if pm, ok := cfg["prompt_messages"].([]interface{}); ok && len(pm) > 0 {
+		return pm
+	}
+	return nil
+}
+
+var promptVarRe = regexp.MustCompile(`\{\{\s*(input|expected)\s*\}\}`)
+
+// renderPromptTemplate substitutes {{input}}/{{expected}} into each template
+// message's content and returns chat-completion messages. Mirrors the
+// playground's applyRowTemplate so a snapshot reproduces the task exactly.
+// engine "none" disables substitution.
+func renderPromptTemplate(msgs []interface{}, input, expected interface{}, engine string) []map[string]interface{} {
+	inStr := templateText(input)
+	expStr := templateText(expected)
+	out := make([]map[string]interface{}, 0, len(msgs))
+	for _, m := range msgs {
+		mm, ok := m.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		role, _ := mm["role"].(string)
+		if role == "" {
+			role = "user"
+		}
+		content, _ := mm["content"].(string)
+		if engine != "none" {
+			content = promptVarRe.ReplaceAllStringFunc(content, func(tok string) string {
+				if strings.Contains(tok, "expected") {
+					return expStr
+				}
+				return inStr
+			})
+		}
+		out = append(out, map[string]interface{}{"role": role, "content": content})
+	}
+	return out
+}
+
+// templateText derives a string form of a dataset item field for {{var}}
+// substitution. Mirrors the frontend's structToText: unwrap common single-value
+// shapes, else JSON-encode.
+func templateText(v interface{}) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(t)
+	case map[string]interface{}:
+		for _, k := range []string{"input", "value", "text", "output", "expected", "expected_output"} {
+			if val, ok := t[k]; ok {
+				return templateText(val)
+			}
+		}
+		if len(t) == 1 {
+			for _, val := range t {
+				return templateText(val)
+			}
+		}
+		b, _ := json.Marshal(t)
+		return string(b)
+	default:
+		b, _ := json.Marshal(t)
+		return string(b)
 	}
 }
 
@@ -765,7 +1070,7 @@ func (r *Runner) updateRunStats(ctx context.Context, runID, tenantID string) err
 	return err
 }
 
-func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string) error {
+func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseEpoch int64) error {
 	var pending int
 	if err := r.db.GetContext(ctx, &pending, `
 		SELECT COUNT(*) FROM eval_run_items
@@ -790,18 +1095,33 @@ func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string) error 
 		finalStatus = "failed"
 	}
 
-	// Clean up sandboxes for this run
-	if r.sandboxScorer != nil {
-		r.sandboxScorer.DestroyRunSandboxes(ctx, runID)
-	}
-
-	_, err := r.db.ExecContext(ctx, `
+	res, err := r.db.ExecContext(ctx, `
 		UPDATE eval_runs
-		SET status = $2, completed_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND tenant_id = $3 AND status != 'cancelled'
-	`, runID, finalStatus, tenantID)
+		SET status = $2,
+			completed_at = NOW(),
+			lease_owner = NULL,
+			lease_expires_at = NULL,
+			updated_at = NOW()
+		WHERE id = $1
+			AND tenant_id = $3
+			AND lease_epoch = $4
+			AND status NOT IN ('completed','failed','cancelled')
+	`, runID, finalStatus, tenantID, leaseEpoch)
 	if err != nil {
 		return err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return nil
+	}
+
+	// Clean up sandboxes for this run after this caller wins the terminal
+	// transition; stale finalizers must not reap the current owner's sandboxes.
+	if r.sandboxScorer != nil {
+		r.sandboxScorer.DestroyRunSandboxes(ctx, runID)
 	}
 
 	// Run regression detection against baseline (best-effort, don't fail the run)

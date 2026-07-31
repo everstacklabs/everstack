@@ -27,8 +27,8 @@ export function NavigationButtons({
             <div className='flex items-center gap-2'>
                 <Tooltip content={
                     <div className='flex items-center gap-2 px-2 py-1'>
-                        <span className='text-white/90 text-xs'>{previousLabel}</span>
-                        <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↑</kbd>
+                        <span className='text-white/90 light:text-black/90 text-xs'>{previousLabel}</span>
+                        <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 light:bg-black/10 border border-white/20 light:border-black/20 rounded'>↑</kbd>
                     </div>
                 }>
                     <Button
@@ -43,8 +43,8 @@ export function NavigationButtons({
                 </Tooltip>
                 <Tooltip content={
                     <div className='flex items-center gap-2 px-2 py-1'>
-                        <span className='text-white/90 text-xs'>{nextLabel}</span>
-                        <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 border border-white/20 rounded'>↓</kbd>
+                        <span className='text-white/90 light:text-black/90 text-xs'>{nextLabel}</span>
+                        <kbd className='px-1.5 py-0.5 text-xs font-semibold bg-white/10 light:bg-black/10 border border-white/20 light:border-black/20 rounded'>↓</kbd>
                     </div>
                 }>
                     <Button

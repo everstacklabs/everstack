@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/database"
-	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
+	"github.com/jmoiron/sqlx"
 )
 
 // LogsQueryHandler handles gateway request logs queries
@@ -109,10 +109,20 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		min(Timestamp) as first_timestamp,
 		-- Get command_type from earliest event where it exists (gateway.request.received is first)
 		argMinIf(LogAttributes['command_type'], Timestamp, LogAttributes['command_type'] != '') as command_type,
-		-- Get provider from first provider event (provider.request.issued is first)
-		argMinIf(LogAttributes['provider'], Timestamp, LogAttributes['provider'] != '' AND LogAttributes['event'] LIKE 'provider.%') as provider,
-		-- Get model from first provider event where it exists (KEPT FOR BACKWARD COMPATIBILITY)
-		argMinIf(LogAttributes['model'], Timestamp, LogAttributes['model'] != '' AND LogAttributes['event'] LIKE 'provider.%') as model,
+		-- Provider from the latest SUCCESSFUL provider event (provider.response.received),
+		-- falling back to the latest provider event. Using the earliest event surfaced a
+		-- failed first attempt (a Cohere->OpenAI fallback showed Cohere in the logs list).
+		coalesce(
+			nullIf(argMaxIf(LogAttributes['provider'], Timestamp, LogAttributes['provider'] != '' AND LogAttributes['event'] = 'provider.response.received'), ''),
+			nullIf(argMaxIf(LogAttributes['provider'], Timestamp, LogAttributes['provider'] != '' AND LogAttributes['event'] LIKE 'provider.%'), ''),
+			''
+		) as provider,
+		-- Model from the latest successful provider event, same fallback (KEPT FOR BACKWARD COMPATIBILITY).
+		coalesce(
+			nullIf(argMaxIf(LogAttributes['model'], Timestamp, LogAttributes['model'] != '' AND LogAttributes['event'] = 'provider.response.received'), ''),
+			nullIf(argMaxIf(LogAttributes['model'], Timestamp, LogAttributes['model'] != '' AND LogAttributes['event'] LIKE 'provider.%'), ''),
+			''
+		) as model,
 		-- Prefer provider latency_ms (from provider.response.received or provider.error), fallback to command elapsed_ms
 		COALESCE(
 			maxIf(toInt64OrZero(LogAttributes['latency_ms']), LogAttributes['event'] IN ('provider.response.received', 'provider.error')),

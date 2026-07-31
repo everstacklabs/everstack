@@ -81,8 +81,8 @@ function ConfigTab() {
                 {/* Header */}
                 <div className='flex items-center justify-between'>
                     <div>
-                        <h1 className='text-2xl font-bold text-white'>Configuration</h1>
-                        <p className='text-white/60 mt-1'>
+                        <h1 className='text-2xl font-bold text-white light:text-brand-main-50'>Configuration</h1>
+                        <p className='text-white/60 light:text-black/60 mt-1'>
                             Edit your gateway configuration as YAML code
                         </p>
                     </div>
@@ -121,10 +121,10 @@ function ConfigTab() {
                 {/* Warning */}
                 <div className='bg-blue-500/10 border border-blue-500/20 rounded-lg p-4'>
                     <div className='flex items-start gap-3'>
-                        <Iconify.Icon icon='mdi:information' className='h-5 w-5 text-blue-400 mt-0.5' />
+                        <Iconify.Icon icon='mdi:information' className='h-5 w-5 text-blue-400 light:text-blue-600 mt-0.5' />
                         <div className='flex-1'>
-                            <h3 className='text-sm font-medium text-blue-400'>Configuration Editor</h3>
-                            <p className='text-sm text-blue-300/80 mt-1'>
+                            <h3 className='text-sm font-medium text-blue-400 light:text-blue-600'>Configuration Editor</h3>
+                            <p className='text-sm text-blue-300/80 light:text-blue-600/80 mt-1'>
                                 Changes made here will be saved to both the YAML file and the database.
                                 Make sure to validate your YAML syntax before saving.
                             </p>
@@ -133,13 +133,13 @@ function ConfigTab() {
                 </div>
 
                 {/* Code Editor */}
-                <div className='bg-gray-900/50 border border-gray-700 rounded-lg overflow-hidden'>
-                    <div className='bg-gray-800/50 px-4 py-2 border-b border-gray-700'>
+                <div className='bg-gray-900/50 light:bg-gray-100/50 border border-gray-700 light:border-gray-300 rounded-lg overflow-hidden'>
+                    <div className='bg-gray-800/50 light:bg-gray-200/50 px-4 py-2 border-b border-gray-700 light:border-gray-300'>
                         <div className='flex items-center gap-2'>
-                            <Iconify.Icon icon='mdi:file-code' className='h-4 w-4 text-gray-400' />
-                            <span className='text-sm text-gray-300'>gateway.yaml</span>
+                            <Iconify.Icon icon='mdi:file-code' className='h-4 w-4 text-gray-400 light:text-gray-600' />
+                            <span className='text-sm text-gray-300 light:text-gray-700'>gateway.yaml</span>
                             {hasChanges && (
-                                <span className='text-xs text-yellow-400 bg-yellow-400/10 px-2 py-1 rounded'>
+                                <span className='text-xs text-yellow-400 light:text-yellow-700 bg-yellow-400/10 px-2 py-1 rounded'>
                                     Modified
                                 </span>
                             )}
@@ -149,7 +149,7 @@ function ConfigTab() {
                         <textarea
                             value={yamlContent}
                             onChange={(e) => handleContentChange(e.target.value)}
-                            className='w-full h-96 bg-transparent text-gray-100 font-mono text-sm p-4 resize-none focus:outline-none'
+                            className='w-full h-96 bg-transparent text-gray-100 light:text-gray-900 font-mono text-sm p-4 resize-none focus:outline-none'
                             placeholder='Loading configuration...'
                             spellCheck={false}
                         />
@@ -157,7 +157,7 @@ function ConfigTab() {
                 </div>
 
                 {/* Footer Info */}
-                <div className='text-xs text-gray-400 text-center'>
+                <div className='text-xs text-gray-400 light:text-gray-600 text-center'>
                     <p>
                         This editor allows you to modify the gateway configuration directly.
                         Changes are saved to both the YAML file and synchronized with the database.

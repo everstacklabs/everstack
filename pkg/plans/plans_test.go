@@ -1,0 +1,121 @@
+package plans_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/everstacklabs/everstack/pkg/plans"
+)
+
+func TestEmbeddedReturnsCachedCanonicalPlans(t *testing.T) {
+	first, err := plans.Embedded()
+	if err != nil {
+		t.Fatalf("Embedded() error = %v", err)
+	}
+	second, err := plans.Embedded()
+	if err != nil {
+		t.Fatalf("second Embedded() error = %v", err)
+	}
+	if first != second {
+		t.Fatal("Embedded() did not return the cached configuration")
+	}
+
+	free, ok := first.GetPlan("free")
+	if !ok {
+		t.Fatal("embedded plans have no free tier")
+	}
+	if first.SandboxComputePricing == nil {
+		t.Fatal("embedded plans have no sandbox_compute_pricing")
+	}
+}
+
+func TestGetPlanLimitsIncludesEveryUsageLimit(t *testing.T) {
+	config, err := plans.Embedded()
+	if err != nil {
+		t.Fatalf("Embedded() error = %v", err)
+	}
+	free, ok := config.GetPlan("free")
+	if !ok {
+		t.Fatal("embedded plans have no free tier")
+	}
+
+	limits := config.GetPlanLimits("free")
+	if limits == nil {
+		t.Fatal("GetPlanLimits(\"free\") = nil")
+	}
+	if limits.SeatLimit != free.SeatLimit || limits.InstanceLimit != free.InstanceLimit {
+		t.Fatalf("plan limits omit top-level limits: got seats %d, instances %d", limits.SeatLimit, limits.InstanceLimit)
+	}
+	if len(limits.UsageLimits) != len(free.UsageLimits) {
+		t.Fatalf("GetPlanLimits returned %d usage types; want %d", len(limits.UsageLimits), len(free.UsageLimits))
+	}
+	for _, want := range free.UsageLimits {
+		got, ok := limits.GetUsageLimit(want.Type)
+		if !ok {
+			t.Errorf("GetPlanLimits omitted %q", want.Type)
+			continue
+		}
+		if got != want.Value {
+			t.Errorf("usage limit %q = %d; want %d", want.Type, got, want.Value)
+		}
+	}
+	if _, ok := limits.GetUsageLimit("NOT_DEFINED"); ok {
+		t.Fatal("GetUsageLimit reported a missing type as present")
+	}
+	if got := config.GetPlanLimits("not-a-tier"); got != nil {
+		t.Fatalf("GetPlanLimits for missing tier = %#v; want nil", got)
+	}
+}
+
+func TestLoadUsesFileOverrideAndFallsBackToEmbedded(t *testing.T) {
+	dir := t.TempDir()
+	overridePath := filepath.Join(dir, "plans.json")
+	const override = `{"plans":{"test":{"tier":"test","name":"Test","seat_limit":7,"instance_limit":9,"usage_limits":[{"type":"CUSTOM","value":42}]}}}`
+	if err := os.WriteFile(overridePath, []byte(override), 0o600); err != nil {
+		t.Fatalf("write override: %v", err)
+	}
+
+	loaded, err := plans.Load(overridePath)
+	if err != nil {
+		t.Fatalf("Load(override) error = %v", err)
+	}
+	testPlan, ok := loaded.GetPlan("test")
+	if !ok {
+		t.Fatal("Load(override) did not load the override tier")
+	}
+	if testPlan.SeatLimit != 7 || testPlan.InstanceLimit != 9 {
+		t.Fatalf("override limits = seats %d, instances %d; want 7, 9", testPlan.SeatLimit, testPlan.InstanceLimit)
+	}
+
+	embedded, err := plans.Embedded()
+	if err != nil {
+		t.Fatalf("Embedded() error = %v", err)
+	}
+	for _, path := range []string{"", filepath.Join(dir, "missing.json")} {
+		fallback, err := plans.Load(path)
+		if err != nil {
+			t.Fatalf("Load(%q) error = %v", path, err)
+		}
+		if fallback != embedded {
+			t.Errorf("Load(%q) did not return the embedded configuration", path)
+		}
+	}
+}
+
+func TestGetAllPlansKeepsStableTierOrder(t *testing.T) {
+	config, err := plans.Embedded()
+	if err != nil {
+		t.Fatalf("Embedded() error = %v", err)
+	}
+	got := config.GetAllPlans()
+	want := []string{"free", "basic", "pro", "enterprise"}
+	if len(got) < len(want) {
+		t.Fatalf("GetAllPlans returned %d plans; want at least %d", len(got), len(want))
+	}
+	for i, tier := range want {
+		if got[i].Tier != tier {
+			t.Errorf("GetAllPlans()[%d].Tier = %q; want %q", i, got[i].Tier, tier)
+		}
+	}
+}

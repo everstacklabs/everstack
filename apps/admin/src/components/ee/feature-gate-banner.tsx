@@ -31,15 +31,15 @@ export function FeatureGateBanner({
                 </div>
             </div>
 
-            <h3 className="text-base font-medium text-white mb-2">
+            <h3 className="text-base font-medium text-white mb-2 light:text-brand-main-50">
                 {featureName}
             </h3>
 
-            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4">
+            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4 light:text-black/50">
                 {description}
             </p>
 
-            <div className="mb-5 rounded-md bg-brand-main-800/60 border border-brand-main-600/40 px-4 py-2.5 text-xs text-white/50">
+            <div className="mb-5 rounded-md bg-brand-main-800/60 border border-brand-main-600/40 px-4 py-2.5 text-xs text-white/50 light:text-black/50">
                 {isCE ? (
                     <>This feature is available on <span className="font-medium text-brand-secondary-400">Everstack Cloud</span> ({requiredTier}+ plan).</>
                 ) : (

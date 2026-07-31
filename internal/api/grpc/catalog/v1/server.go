@@ -147,90 +147,122 @@ func (s *Server) GetCatalogStatus(ctx context.Context, req *connect.Request[cata
 
 // GetChangelog returns changelog for catalog updates
 func (s *Server) GetChangelog(ctx context.Context, req *connect.Request[catalogv1.GetChangelogRequest]) (*connect.Response[catalogv1.Changelog], error) {
-	_, remoteVersion, _, _, _, lastSync := s.syncService.GetStatus()
-
-	newModels := s.syncService.GetNewModels()
-	newProviders := s.syncService.GetNewProviders()
-	updatedModels := s.syncService.GetUpdatedModels()
-	deprecatedItems := s.syncService.GetDeprecatedItems()
-
-	// If no changes, return empty changelog
-	if len(newModels) == 0 && len(newProviders) == 0 && len(updatedModels) == 0 && len(deprecatedItems) == 0 {
-		return connect.NewResponse(&catalogv1.Changelog{
-			Entries: []*catalogv1.ChangelogEntry{},
-		}), nil
+	changelog, err := s.syncService.GetChangelog()
+	if err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to load catalog changelog: %w", err))
 	}
 
-	// Create a single changelog entry for the latest sync
-	entry := &catalogv1.ChangelogEntry{
-		Version:          remoteVersion,
-		Date:             lastSync.Format("2006-01-02"),
-		Description:      formatChangeDescription(len(newProviders), len(newModels), len(updatedModels), len(deprecatedItems)),
-		NewModels:        newModels,
-		NewProviders:     newProviders,
-		UpdatedModels:    updatedModels,
-		DeprecatedModels: deprecatedItems,
-	}
-
-	return connect.NewResponse(&catalogv1.Changelog{
-		Entries: []*catalogv1.ChangelogEntry{entry},
-	}), nil
-}
-
-// formatChangeDescription creates a human-readable description of changes
-func formatChangeDescription(providers, models, updated, deprecated int) string {
-	parts := []string{}
-	if providers > 0 {
-		parts = append(parts, fmt.Sprintf("%d new provider(s)", providers))
-	}
-	if models > 0 {
-		parts = append(parts, fmt.Sprintf("%d new model(s)", models))
-	}
-	if updated > 0 {
-		parts = append(parts, fmt.Sprintf("%d updated model(s)", updated))
-	}
-	if deprecated > 0 {
-		parts = append(parts, fmt.Sprintf("%d deprecated item(s)", deprecated))
-	}
-
-	if len(parts) == 0 {
-		return "No changes"
-	}
-
-	result := strings.Join(parts, ", ")
-	return "Catalog updated: " + result
+	return connect.NewResponse(buildChangelogResponse(changelog, req.Msg.FromVersion)), nil
 }
 
 // GetNewModels returns list of new models and providers
 func (s *Server) GetNewModels(ctx context.Context, req *connect.Request[catalogv1.GetNewModelsRequest]) (*connect.Response[catalogv1.NewModels], error) {
-	newModels := s.syncService.GetNewModels()
-	newProviders := s.syncService.GetNewProviders()
-
-	// Convert to proto format
-	protoModels := make([]*catalogv1.NewModel, 0, len(newModels)+len(newProviders))
-
-	// Add new models
-	for _, modelName := range newModels {
-		protoModels = append(protoModels, &catalogv1.NewModel{
-			Name:        modelName,
-			DisplayName: modelName,
-			Provider:    "", // Will be filled from model name if needed
-		})
+	changelog, err := s.syncService.GetChangelog()
+	if err != nil {
+		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to load catalog changelog: %w", err))
 	}
 
-	// Add new providers (represented as models with provider name)
-	for _, providerName := range newProviders {
-		protoModels = append(protoModels, &catalogv1.NewModel{
-			Name:        providerName,
-			DisplayName: providerName + " (Provider)",
-			Provider:    providerName,
-		})
+	return connect.NewResponse(buildNewModelsResponse(changelog, req.Msg.Provider)), nil
+}
+
+func buildChangelogResponse(changelog *catalog_sync.Changelog, fromVersion string) *catalogv1.Changelog {
+	response := &catalogv1.Changelog{Entries: []*catalogv1.ChangelogEntry{}}
+	if changelog == nil {
+		return response
 	}
 
-	return connect.NewResponse(&catalogv1.NewModels{
-		Models:     protoModels,
-		TotalCount: int32(len(protoModels)),
-	}), nil
+	for _, version := range changelog.Versions {
+		if fromVersion != "" && version.Version == fromVersion {
+			break
+		}
+
+		entry := &catalogv1.ChangelogEntry{
+			Version:        version.Version,
+			Date:           version.Date,
+			Description:    version.Description,
+			PricingChanges: append([]string(nil), version.Changes.PricingChanges...),
+		}
+		for _, change := range version.Changes.NewModels {
+			entry.NewModels = append(entry.NewModels, formatModelChange(change, false))
+		}
+		for _, change := range version.Changes.NewProviders {
+			entry.NewProviders = append(entry.NewProviders, displayProviderName(change.Name))
+		}
+		for _, change := range version.Changes.UpdatedModels {
+			entry.UpdatedModels = append(entry.UpdatedModels, formatModelChange(change, true))
+		}
+		for _, change := range version.Changes.DeprecatedModels {
+			entry.DeprecatedModels = append(entry.DeprecatedModels, formatModelChange(change, true))
+		}
+		response.Entries = append(response.Entries, entry)
+	}
+
+	return response
+}
+
+func buildNewModelsResponse(changelog *catalog_sync.Changelog, providerFilter string) *catalogv1.NewModels {
+	response := &catalogv1.NewModels{Models: []*catalogv1.NewModel{}}
+	if changelog == nil || len(changelog.Versions) == 0 {
+		return response
+	}
+
+	for _, change := range changelog.Versions[0].Changes.NewModels {
+		if providerFilter != "" && !strings.EqualFold(change.Provider, providerFilter) {
+			continue
+		}
+
+		displayName := change.DisplayName
+		if displayName == "" {
+			displayName = change.Model
+		}
+		response.Models = append(response.Models, &catalogv1.NewModel{
+			Provider:    change.Provider,
+			Name:        change.Model,
+			DisplayName: displayName,
+		})
+	}
+	response.TotalCount = int32(len(response.Models))
+	return response
+}
+
+func formatModelChange(change catalog_sync.ChangelogModelChange, includeDescription bool) string {
+	modelName := change.DisplayName
+	if modelName == "" {
+		modelName = change.Model
+	}
+
+	label := modelName
+	if change.Provider != "" {
+		label = displayProviderName(change.Provider) + " · " + modelName
+	}
+	if includeDescription && change.Description != "" {
+		label += " — " + change.Description
+	}
+	return label
+}
+
+func displayProviderName(provider string) string {
+	switch strings.ToLower(provider) {
+	case "aws-bedrock":
+		return "AWS Bedrock"
+	case "azure-openai":
+		return "Azure OpenAI"
+	case "nvidia-nim":
+		return "NVIDIA NIM"
+	case "xai":
+		return "xAI"
+	}
+
+	words := strings.FieldsFunc(provider, func(r rune) bool {
+		return r == '-' || r == '_'
+	})
+	for index, word := range words {
+		if word == "" {
+			continue
+		}
+		words[index] = strings.ToUpper(word[:1]) + word[1:]
+	}
+	return strings.Join(words, " ")
 }
 
 // TriggerSync triggers manual catalog sync

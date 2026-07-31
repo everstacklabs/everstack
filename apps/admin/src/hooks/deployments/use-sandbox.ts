@@ -895,7 +895,7 @@ export function useSandboxFiles(
 
 /**
  * Prefetch the sandbox root directory so file browsing is instant when the
- * user opens the @ mention dropdown. Tries /repo first, then /trooper.
+ * user opens the @ mention dropdown. Tries /repo first, then /workspace.
  */
 export function usePrefetchSandboxFiles(sessionId: string | undefined) {
   const queryClient = useQueryClient()
@@ -912,10 +912,10 @@ export function usePrefetchSandboxFiles(sessionId: string | undefined) {
           staleTime: 30_000,
         })
       } catch {
-        // /repo failed — prefetch /trooper as fallback
+        // /repo failed — prefetch /workspace as fallback
         queryClient.prefetchQuery({
-          queryKey: [...SANDBOX_FILES_KEY, sessionId, '/trooper'],
-          queryFn: () => listSandboxFiles(sessionId, '/trooper'),
+          queryKey: [...SANDBOX_FILES_KEY, sessionId, '/workspace'],
+          queryFn: () => listSandboxFiles(sessionId, '/workspace'),
           staleTime: 30_000,
         })
       }

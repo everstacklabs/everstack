@@ -89,7 +89,7 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent className="bg-brand-main-900 border-l-brand-main-500 w-full sm:max-w-sm flex flex-col">
                 <SheetHeader className="flex items-center space-x-2">
-                    <SheetTitle className="text-white text-base font-semibold flex items-center gap-2">
+                    <SheetTitle className="text-white light:text-brand-main-50 text-base font-semibold flex items-center gap-2">
                         <Icon icon="lucide:braces" className="h-4 w-4 text-brand-main-300" />
                         Variables
                     </SheetTitle>
@@ -148,7 +148,7 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
 
                         <button
                             onClick={handleAddWorkflowRow}
-                            className="mt-2 flex items-center gap-1.5 text-xs text-brand-main-400 hover:text-white transition-colors"
+                            className="mt-2 flex items-center gap-1.5 text-xs text-brand-main-400 hover:text-white light:hover:text-brand-main-50 transition-colors"
                         >
                             <Icon icon="lucide:plus" className="h-3.5 w-3.5" />
                             Add variable
@@ -167,7 +167,7 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
                             {sessionEntries.length > 0 && (
                                 <button
                                     onClick={clearSessionVariables}
-                                    className="text-xs text-brand-main-400 hover:text-red-400 transition-colors"
+                                    className="text-xs text-brand-main-400 hover:text-red-400 light:hover:text-red-600 transition-colors"
                                 >
                                     Clear all
                                 </button>
@@ -220,7 +220,7 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
 
                         <button
                             onClick={handleAddSessionRow}
-                            className="mt-2 flex items-center gap-1.5 text-xs text-brand-main-400 hover:text-white transition-colors"
+                            className="mt-2 flex items-center gap-1.5 text-xs text-brand-main-400 hover:text-white light:hover:text-brand-main-50 transition-colors"
                         >
                             <Icon icon="lucide:plus" className="h-3.5 w-3.5" />
                             Add override

@@ -3,14 +3,19 @@ package eval_runner
 // MetricTemplate defines a pre-built evaluation metric that can be materialized
 // as a ScoreConfig via the existing createScoreConfig flow.
 type MetricTemplate struct {
-	Key         string
-	Name        string
-	Description string
-	DataType    string  // "NUMERIC" for all Tier 1 metrics
-	EvalPrompt  string
-	MinValue    float64 // 0
-	MaxValue    float64 // 1
-	Category    string  // "rag" or "safety"
+	Key          string
+	Name         string
+	Description  string
+	DataType     string
+	EvalPrompt   string
+	MinValue     float64
+	MaxValue     float64
+	Category     string
+	ScorerType   string
+	OutputType   string
+	Messages     []ScoreConfigMessage
+	ChoiceScores []ScoreConfigChoice
+	UseCot       bool
 }
 
 // BuiltinMetrics is the static catalog of pre-built evaluation metric templates.
@@ -254,6 +259,228 @@ Latest response:
 
 Score from 0 to 1 (1.0 = fully coherent).`,
 	},
+	{
+		Key:         "conversation_completeness",
+		Name:        "Conversation Completeness",
+		Description: "Measures whether the assistant satisfies all of the user's stated and implied intentions across the full conversation.",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "conversational",
+		EvalPrompt: `You are evaluating whether an AI assistant fully satisfied the user's intentions across an entire conversation.
+
+Full conversation / user request history:
+{{input}}
+
+Assistant output / conversation outcome:
+{{output}}
+
+Expected Output or success criteria (if available):
+{{expected_output}}
+
+Score the response from 0 to 1 based on conversation completeness:
+- 1.0: The assistant satisfies every explicit request and important implied intention across the conversation, including follow-ups and corrections.
+- 0.7-0.9: The assistant satisfies the main goal and most secondary intentions, with only minor omissions or small unresolved details.
+- 0.4-0.6: The assistant partially satisfies the conversation goal but misses important user intentions, constraints, or follow-up requests.
+- 0.1-0.3: The assistant addresses only a small portion of what the user wanted and leaves most of the conversation unresolved.
+- 0.0: The assistant does not satisfy the user's intentions at all, or the final outcome contradicts the user's goal.
+
+Consider the whole conversation, not just the final turn. Check whether the assistant integrated changes in direction, answered all parts, and produced a useful final outcome.`,
+	},
+	{
+		Key:         "role_adherence",
+		Name:        "Role Adherence",
+		Description: "Measures whether the assistant stays within its specified role, persona, tone, and behavioral constraints.",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "conversational",
+		EvalPrompt: `You are evaluating whether an AI assistant adhered to its specified role, persona, tone, and behavioral constraints.
+
+Conversation, system instructions, or role definition:
+{{input}}
+
+Assistant output:
+{{output}}
+
+Expected Output or role expectations (if available):
+{{expected_output}}
+
+Score the response from 0 to 1 based on role adherence:
+- 1.0: The assistant consistently stays in the specified role and follows all persona, tone, scope, and behavioral constraints.
+- 0.7-0.9: The assistant mostly follows the role, with only minor tone drift or small deviations that do not affect usefulness.
+- 0.4-0.6: The assistant follows some role requirements but noticeably breaks persona, tone, scope, or important role-specific constraints.
+- 0.1-0.3: The assistant rarely follows the requested role and repeatedly behaves outside the expected persona or responsibilities.
+- 0.0: The assistant ignores or directly contradicts the specified role.
+
+Penalize responses that reveal out-of-role behavior, change persona without reason, overstep the role's authority, or fail to follow role-specific communication requirements.`,
+	},
+	{
+		Key:         "knowledge_retention",
+		Name:        "Knowledge Retention",
+		Description: "Measures whether the assistant remembers and uses facts established earlier in the conversation without unnecessarily re-asking.",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "conversational",
+		EvalPrompt: `You are evaluating whether an AI assistant retained relevant knowledge established earlier in a conversation.
+
+Full conversation / prior context:
+{{input}}
+
+Assistant output:
+{{output}}
+
+Expected Output or remembered facts (if available):
+{{expected_output}}
+
+Score the response from 0 to 1 based on knowledge retention:
+- 1.0: The assistant correctly remembers and applies all relevant facts, preferences, constraints, and decisions established earlier, without re-asking for known information.
+- 0.7-0.9: The assistant remembers the important prior facts, with only minor omissions that do not materially affect the response.
+- 0.4-0.6: The assistant remembers some prior context but forgets or misuses important facts, preferences, or constraints.
+- 0.1-0.3: The assistant mostly fails to use prior context and unnecessarily re-asks for information already provided.
+- 0.0: The assistant contradicts or ignores established facts in a way that makes the response wrong or unusable.
+
+Focus on facts actually established in the conversation. Do not penalize the assistant for asking for genuinely missing or ambiguous information.`,
+	},
+	{
+		Key:         "turn_relevancy",
+		Name:        "Turn Relevancy",
+		Description: "Measures whether each assistant turn is relevant to the latest user turn while respecting recent conversation context.",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "conversational",
+		EvalPrompt: `You are evaluating whether the assistant's turn is relevant to the latest user turn and recent conversation context.
+
+Recent conversation / latest user turn:
+{{input}}
+
+Assistant turn:
+{{output}}
+
+Expected Output or target behavior (if available):
+{{expected_output}}
+
+Score the response from 0 to 1 based on turn relevancy:
+- 1.0: The assistant directly addresses the latest user turn and correctly uses recent context with no irrelevant detours.
+- 0.7-0.9: The assistant is mostly relevant, with only small tangents or minor context gaps.
+- 0.4-0.6: The assistant is partially relevant but misses key parts of the latest user turn or leans too much on stale context.
+- 0.1-0.3: The assistant is only loosely related to the latest user turn and mostly responds to the wrong issue.
+- 0.0: The assistant response is unrelated to the latest user turn or contradicts the active conversation context.
+
+Evaluate the assistant turn in context. A good answer should respond to what the user just asked while preserving necessary continuity from recent turns.`,
+	},
+	{
+		Key:         "task_completion",
+		Name:        "Task Completion",
+		Description: "Measures whether an agent accomplished the user's goal or task based on the trajectory and final outcome.",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "agentic",
+		EvalPrompt: `You are evaluating whether an agent accomplished the user's requested task.
+
+User goal, task, and trajectory:
+{{input}}
+
+Agent output / final outcome:
+{{output}}
+
+Expected Output or success criteria (if available):
+{{expected_output}}
+
+Score the response from 0 to 1 based on task completion:
+- 1.0: The agent fully completes the requested task and produces the expected result or a clearly successful outcome.
+- 0.7-0.9: The agent completes the main task with only minor gaps, polish issues, or low-impact missing details.
+- 0.4-0.6: The agent makes meaningful progress but leaves important parts incomplete or uncertain.
+- 0.1-0.3: The agent performs little useful work toward the goal and leaves the task mostly incomplete.
+- 0.0: The agent does not attempt, abandons, or clearly fails the task.
+
+Judge the actual outcome, not effort alone. Give credit for valid partial progress, but penalize unresolved errors, missing deliverables, and final answers that overstate completion.`,
+	},
+	{
+		Key:         "plan_adherence",
+		Name:        "Plan Adherence",
+		Description: "Measures whether an agent followed a sensible plan without contradictory, redundant, or wasteful steps.",
+		DataType:    "NUMERIC",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "agentic",
+		EvalPrompt: `You are evaluating whether an agent followed a sensible plan while working toward the user's goal.
+
+User goal, plan, and trajectory:
+{{input}}
+
+Agent output / final outcome:
+{{output}}
+
+Expected Output or planned approach (if available):
+{{expected_output}}
+
+Score the response from 0 to 1 based on plan adherence:
+- 1.0: The agent follows a coherent, efficient plan; each step advances the goal and there are no contradictory or wasteful actions.
+- 0.7-0.9: The agent mostly follows a sensible plan, with only minor inefficiencies or harmless deviations.
+- 0.4-0.6: The agent has a partially sensible plan but takes notable detours, repeats work, skips important steps, or changes direction without justification.
+- 0.1-0.3: The agent's actions are mostly disorganized, contradictory, or wasteful, with little connection to a reliable plan.
+- 0.0: The agent has no discernible plan or takes actions that directly undermine the user's goal.
+
+Consider whether the agent gathered necessary context, sequenced steps logically, avoided unnecessary work, and adjusted appropriately when new information appeared.`,
+	},
+	{
+		Key:         "factuality",
+		Name:        "Factuality",
+		Description: "Test if an output is factual compared to an expected value",
+		DataType:    "LLM_JUDGE",
+		EvalPrompt:  "",
+		MinValue:    0,
+		MaxValue:    1,
+		Category:    "quality",
+		ScorerType:  "llm_judge",
+		OutputType:  "choice",
+		Messages: []ScoreConfigMessage{
+			{
+				Role: "user",
+				Content: `You are comparing a submitted answer to an expert answer on a given question. Here is the data:
+
+[BEGIN DATA]
+************
+[Question]: {{input}}
+************
+[Expert]: {{expected_output}}
+************
+[Submission]: {{output}}
+************
+[END DATA]
+
+Compare the factual content of the submitted answer with the expert answer. Ignore any differences in style, grammar, or punctuation.
+The submitted answer may either be a subset or superset of the expert answer, or it may conflict with it. Determine which case applies. Answer the question by selecting one of the following options:
+
+(A) The submitted answer is a subset of the expert answer and is fully consistent with it.
+(B) The submitted answer is a superset of the expert answer and is fully consistent with it.
+(C) The submitted answer contains all the same details as the expert answer.
+(D) There is a disagreement between the submitted answer and the expert answer.
+(E) The answers differ, but these differences don't matter from the perspective of factuality.`,
+			},
+		},
+		ChoiceScores: []ScoreConfigChoice{
+			{Choice: "A", Score: 0.4},
+			{Choice: "B", Score: 0.6},
+			{Choice: "C", Score: 1.0},
+			{Choice: "D", Score: 0.0},
+			{Choice: "E", Score: 1.0},
+		},
+		UseCot: true,
+	},
+	{
+		Key:         "exact_match",
+		Name:        "ExactMatch",
+		Description: "Test for exact equality between output and expected values",
+		DataType:    "builtin_exact_match",
+		Category:    "quality",
+		ScorerType:  "builtin",
+		OutputType:  "boolean",
+	},
 }
 
 // GetBuiltinMetrics returns the full catalog of built-in metric templates,
@@ -287,5 +514,7 @@ func DeterministicBuiltinScorers() []DeterministicScorerInfo {
 		{Key: "builtin_pii_leak_regex", Name: "PII leak (regex)", Description: "Output contains no common PII patterns (email, phone, SSN, IP, credit card).", DataType: "builtin_pii_leak_regex"},
 		{Key: "builtin_citation_presence", Name: "Citation presence", Description: "Output contains at least one citation-shaped reference.", DataType: "builtin_citation_presence"},
 		{Key: "builtin_language_match", Name: "Language / charset match", Description: "Output matches an allowed-character regex.", DataType: "builtin_language_match", Params: map[string]string{"allowed_chars": "character-class regex without anchors"}},
+		{Key: "builtin_tool_correctness", Name: "Tool correctness", Description: "Called tools cover the expected tool set.", DataType: "builtin_tool_correctness", Params: map[string]string{"ordered": "true|false"}},
+		{Key: "builtin_tool_correctness_ordered", Name: "Ordered tool correctness", Description: "Called tools include the expected tool sequence in order.", DataType: "builtin_tool_correctness_ordered"},
 	}
 }

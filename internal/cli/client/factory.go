@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
+	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -21,6 +22,9 @@ type Options struct {
 	APIURL string
 	// AccessToken is a Bearer JWT from device-auth.
 	AccessToken string
+	// AccessTokenSource returns a current bearer token before each request.
+	// It is used by OAuth logins to refresh and persist short-lived tokens.
+	AccessTokenSource AccessTokenSource
 	// APIKey is a raw API key for x-mf-api-key auth.
 	// One of AccessToken or APIKey must be set (unless used for unauthenticated calls like device-auth).
 	APIKey string
@@ -32,6 +36,11 @@ type Options struct {
 	Timeout time.Duration
 	// Debug enables verbose request logging to stderr.
 	Debug bool
+}
+
+// AccessTokenSource provides a current bearer token for an API request.
+type AccessTokenSource interface {
+	AccessToken(context.Context) (string, error)
 }
 
 // WhoamiResult is a simple identity summary returned by Whoami.
@@ -65,6 +74,54 @@ func (f *Factory) Auth() authconnect.AuthServiceClient {
 	return authconnect.NewAuthServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
+// CLI returns a Connect client for the CLIService.
+func (f *Factory) CLI() cliconnect.CLIServiceClient {
+	return cliconnect.NewCLIServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// HTTPClient returns an authenticated client for REST, streaming, and
+// WebSocket-adjacent endpoints that do not use generated Connect clients.
+func (f *Factory) HTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: f.httpClient.Timeout,
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}
+}
+
+type authTransport struct {
+	base http.RoundTripper
+	opts Options
+}
+
+func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	cloned := req.Clone(req.Context())
+	cloned.Header = req.Header.Clone()
+
+	accessToken := t.opts.AccessToken
+	if t.opts.AccessTokenSource != nil {
+		var err error
+		accessToken, err = t.opts.AccessTokenSource.AccessToken(req.Context())
+		if err != nil {
+			return nil, err
+		}
+	}
+	if accessToken != "" {
+		cloned.Header.Set("Authorization", "Bearer "+accessToken)
+	} else if t.opts.APIKey != "" {
+		cloned.Header.Set("x-mf-api-key", t.opts.APIKey)
+	}
+	if t.opts.OrgID != "" {
+		cloned.Header.Set("x-mf-org-id", t.opts.OrgID)
+	}
+	if t.opts.TenantID != "" {
+		cloned.Header.Set("x-mf-tenant-id", t.opts.TenantID)
+	}
+	return t.base.RoundTrip(cloned)
+}
+
 // connectOptions returns the standard set of Connect client options for this factory.
 func (f *Factory) connectOptions() []connect.ClientOption {
 	return []connect.ClientOption{
@@ -80,8 +137,16 @@ func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			h := req.Header()
-			if f.opts.AccessToken != "" {
-				h.Set("Authorization", "Bearer "+f.opts.AccessToken)
+			accessToken := f.opts.AccessToken
+			if f.opts.AccessTokenSource != nil {
+				var err error
+				accessToken, err = f.opts.AccessTokenSource.AccessToken(ctx)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if accessToken != "" {
+				h.Set("Authorization", "Bearer "+accessToken)
 			} else if f.opts.APIKey != "" {
 				h.Set("x-mf-api-key", f.opts.APIKey)
 			}
@@ -96,26 +161,23 @@ func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
 	}
 }
 
-// Whoami calls GetSession and returns a summary of the authenticated identity.
+// Whoami calls the CLI identity endpoint, which supports both API keys and
+// device-auth Bearer tokens.
 func (f *Factory) Whoami(ctx context.Context) (*WhoamiResult, error) {
-	resp, err := f.Auth().GetSession(ctx, connect.NewRequest(&authv1.GetSessionRequest{}))
+	resp, err := f.CLI().Whoami(ctx, connect.NewRequest(&cliv1.WhoamiRequest{}))
 	if err != nil {
 		return nil, MapError(err)
 	}
-	user := resp.Msg.GetUser()
-	if user == nil {
+	identity := resp.Msg
+	if identity.GetUserId() == "" {
 		return nil, fmt.Errorf("server returned an empty session")
 	}
-	result := &WhoamiResult{
-		UserID: user.GetUser().GetId(),
-		Email:  user.GetUser().GetEmail(),
-	}
-	if orgs := user.GetOrganizations(); len(orgs) > 0 {
-		result.OrgID = orgs[0].GetId()
-		result.OrgSlug = orgs[0].GetSlug()
-		result.OrgName = orgs[0].GetName()
-	}
-	return result, nil
+	return &WhoamiResult{
+		UserID:  identity.GetUserId(),
+		Email:   identity.GetEmail(),
+		OrgID:   identity.GetOrgId(),
+		OrgSlug: identity.GetOrgSlug(),
+	}, nil
 }
 
 // MapError converts a Connect/gRPC error into a human-readable CLI error.

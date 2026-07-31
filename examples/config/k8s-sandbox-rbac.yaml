@@ -53,6 +53,12 @@ rules:
     resources: ["pods/exec"]
     verbs: ["create"]
 
+  # Port-forward to pods. Only needed for the out-of-cluster browser-pool path
+  # (explicit kubeconfig); in-cluster the pool dials the browser pod IP directly.
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    verbs: ["create", "get"]
+
   # Network policies (for deny/whitelist network modes)
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]

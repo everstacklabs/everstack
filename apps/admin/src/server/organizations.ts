@@ -6,6 +6,7 @@ import {
   ListOrganizationsRequestSchema,
   UpdateOrganizationRequestSchema,
   ListWorkspacesRequestSchema,
+  UpdateWorkspaceRequestSchema,
   ListWorkspaceMembersRequestSchema,
   AddWorkspaceMemberRequestSchema,
   UpdateWorkspaceMemberRoleRequestSchema,
@@ -16,6 +17,7 @@ import type {
   ListOrganizationsResponse,
   UpdateOrganizationResponse,
   ListWorkspacesResponse,
+  UpdateWorkspaceResponse,
   ListWorkspaceMembersResponse,
   AddWorkspaceMemberResponse,
   UpdateWorkspaceMemberRoleResponse,
@@ -63,6 +65,20 @@ export async function updateOrganization(params: {
 export async function listWorkspaces(organizationId: string): Promise<ListWorkspacesResponse> {
   const req = create(ListWorkspacesRequestSchema, { organizationId })
   return organizationClient.listWorkspaces(req)
+}
+
+export async function updateWorkspace(params: {
+  workspaceId: string
+  name?: string
+  gatewayUrl?: string
+}): Promise<UpdateWorkspaceResponse> {
+  const req = create(UpdateWorkspaceRequestSchema, {
+    workspaceId: params.workspaceId,
+    name: params.name,
+    gatewayUrl: params.gatewayUrl,
+  })
+
+  return organizationClient.updateWorkspace(req)
 }
 
 // ========== Workspace Member Operations ==========

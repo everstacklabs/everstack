@@ -100,10 +100,10 @@ export function CreateCollectionDialog({ open, onOpenChange }: Props) {
                         <div className="space-y-2">
                             <Label htmlFor="distance-metric">Distance Metric</Label>
                             <Select value={distanceMetric} onValueChange={setDistanceMetric}>
-                                <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white">
+                                <SelectTrigger className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50">
                                     <SelectValue />
                                 </SelectTrigger>
-                                <SelectContent className="bg-brand-main-800 border-brand-main-600 text-white">
+                                <SelectContent className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50">
                                     <SelectItem value="cosine">Cosine</SelectItem>
                                     <SelectItem value="euclidean">Euclidean</SelectItem>
                                     <SelectItem value="dot_product">Dot Product</SelectItem>
@@ -120,7 +120,7 @@ export function CreateCollectionDialog({ open, onOpenChange }: Props) {
                                 className="bg-brand-main-800 border-brand-main-600"
                                 placeholder="Leave blank for system default"
                             />
-                            <p className="text-xs text-white/40">
+                            <p className="text-xs text-white/40 light:text-black/40">
                                 The model used to generate vector embeddings for this collection.
                             </p>
                         </div>
@@ -135,7 +135,7 @@ export function CreateCollectionDialog({ open, onOpenChange }: Props) {
                                 className="bg-brand-main-800 border-brand-main-600"
                                 placeholder="0 = system default"
                             />
-                            <p className="text-xs text-white/40">
+                            <p className="text-xs text-white/40 light:text-black/40">
                                 Vector dimension size. Leave at 0 to use the model's default.
                             </p>
                         </div>

@@ -46,10 +46,10 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
                         />
                     </div>
                     <div className="flex flex-col">
-                        <CardTitle className="text-base text-white">
+                        <CardTitle className="text-base text-white light:text-brand-main-50">
                             {catalog?.displayName}
                         </CardTitle>
-                        <p className="text-xs text-white/50">
+                        <p className="text-xs text-white/50 light:text-black/50">
                             {catalog?.name}
                         </p>
                     </div>
@@ -57,16 +57,16 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
                 <div className="flex items-center gap-2">
                     <NewModelsIndicator providerName={catalog?.name} />
                     {apiKeys.length > 0 ? (
-                        <Badge className="text-xs rounded-sm px-1.5 py-0.5 bg-blue-600/20 text-blue-400 border border-blue-600/30">
+                        <Badge className="text-xs rounded-sm px-1.5 py-0.5 bg-blue-600/20 text-blue-400 light:text-blue-600 border border-blue-600/30">
                             {apiKeys.length} API Keys
                         </Badge>
                     ) : isConfigured && (
-                        <Badge variant="outline" className="text-xs rounded-sm px-1.5 py-0.5 bg-orange-600/20 text-orange-400 border border-orange-600/30">
+                        <Badge variant="outline" className="text-xs rounded-sm px-1.5 py-0.5 bg-orange-600/20 text-orange-400 light:text-orange-600 border border-orange-600/30">
                             No API Keys
                         </Badge>
                     )}
                     {isDefault && (
-                        <Badge className="text-xs rounded-sm px-1.5 py-0.5 bg-blue-600/20 text-blue-400 border border-blue-600/30">
+                        <Badge className="text-xs rounded-sm px-1.5 py-0.5 bg-blue-600/20 text-blue-400 light:text-blue-600 border border-blue-600/30">
                             Default
                         </Badge>
                     )}
@@ -76,7 +76,7 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
                         </Badge>
                     )}
                     {!isConfigured && (
-                        <Badge variant="outline" className="rounded-sm px-1 py-0.5 text-xs border-brand-main-400 text-white/60">
+                        <Badge variant="outline" className="rounded-sm px-1 py-0.5 text-xs border-brand-main-400 text-white/60 light:text-black/60">
                             Not Configured
                         </Badge>
                     )}
@@ -86,8 +86,8 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
                 <div className="space-y-3">
                     {/* Models info */}
                     <div className="flex items-center justify-between text-sm">
-                        <span className="text-white/60">Models</span>
-                        <span className="text-white">
+                        <span className="text-white/60 light:text-black/60">Models</span>
+                        <span className="text-white light:text-brand-main-50">
                             {isConfigured
                                 ? `${provider.configuredModelsCount} enabled`
                                 : `${provider.availableModelsCount} available`
@@ -98,8 +98,8 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
                     {/* Base URL */}
                     {catalog?.baseUrl && (
                         <div className="flex items-center justify-between text-sm">
-                            <span className="text-white/60">Base URL</span>
-                            <span className="text-white/80 text-xs truncate max-w-[200px]">
+                            <span className="text-white/60 light:text-black/60">Base URL</span>
+                            <span className="text-white/80 light:text-black/80 text-xs truncate max-w-[200px]">
                                 {configuration?.customBaseUrl || catalog.baseUrl}
                             </span>
                         </div>
@@ -123,8 +123,8 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
                                 className={cn(
                                     "px-3 py-2 rounded-md text-sm font-medium transition-colors",
                                     isActive
-                                        ? "bg-green-600/20 hover:bg-green-600/30 text-green-400"
-                                        : "bg-gray-600/20 hover:bg-gray-600/30 text-gray-400"
+                                        ? "bg-green-600/20 hover:bg-green-600/30 text-green-400 light:text-green-600"
+                                        : "bg-gray-600/20 hover:bg-gray-600/30 text-gray-400 light:text-gray-600"
                                 )}
                                 title={isActive ? "Disable provider" : "Enable provider"}
                             >
@@ -141,8 +141,8 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
                                 className={cn(
                                     "px-3 py-2 rounded-md text-sm font-medium transition-colors",
                                     isDefault
-                                        ? "bg-blue-600/20 hover:bg-blue-600/30 text-blue-400"
-                                        : "bg-brand-main-700 hover:bg-brand-main-600 text-white/60",
+                                        ? "bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 light:text-blue-600"
+                                        : "bg-brand-main-700 hover:bg-brand-main-600 text-white/60 light:text-black/60",
                                     !isActive && !isDefault && "opacity-50 cursor-not-allowed"
                                 )}
                                 title={
@@ -161,7 +161,7 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
                             <Button
                                 variant="destructive"
                                 onClick={() => onDelete(catalog?.name || '')}
-                                className="px-3 py-2 rounded-md text-sm font-medium bg-red-600/10 hover:bg-red-600/20 text-red-400 transition-colors"
+                                className="px-3 py-2 rounded-md text-sm font-medium bg-red-600/10 hover:bg-red-600/20 text-red-400 light:text-red-600 transition-colors"
                             >
                                 <Iconify.Icon icon="heroicons:trash" className="size-4" />
                             </Button>

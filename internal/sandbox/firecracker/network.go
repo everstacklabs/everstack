@@ -517,6 +517,30 @@ func configureIptables(cfg *NetworkConfig) error {
 		return fmt.Errorf("metadata/link-local block: %w", err)
 	}
 
+	// Tenant isolation: drop this guest's traffic to any OTHER VM in the
+	// shared 10.0.0.0/16 pool. Every VM gets its own /30 (subnet_alloc.go),
+	// but all TAPs live in the host root netns with ip_forward=1, so without
+	// this the terminal ACCEPT below would forward a packet from this guest
+	// straight to a peer guest's 10.0.<n>.2 — reaching that tenant's
+	// UNAUTHENTICATED :8080 agent (exec / file read-write / shell), its SSH,
+	// and any port it exposed. That is unauthenticated cross-tenant RCE
+	// between co-resident sandboxes.
+	//
+	// This is the "block internal RFC1918" follow-up flagged above, scoped to
+	// the sandbox /16 ONLY (never all of RFC1918) so it cannot break the paths
+	// that warning was about: the guest's DNS proxy listens on THIS VM's host
+	// TAP .1, reached as a local address (INPUT, not FORWARD — untouched here);
+	// the model proxy and cluster DNS resolve to cluster/external IPs outside
+	// 10.0.0.0/16. The only thing 10.0.0.0/16 contains is {host TAP .1, guest
+	// .2} per /30, and .1 is local — so this rule blocks exactly guest->guest
+	// transit and nothing legitimate. Scoped by -i <tap> and placed inside the
+	// per-VM chain so it rides the same position-1 FORWARD jump and wins over
+	// the node's baseline FORWARD policy. host->guest (fcagent :8080, source is
+	// not a TAP) and guest->its-own-host-.1 DNS (INPUT) are unaffected.
+	if err := runIptables("-A", chain, "-i", cfg.TapDevice, "-d", "10.0.0.0/16", "-j", "DROP"); err != nil {
+		return fmt.Errorf("inter-guest isolation block: %w", err)
+	}
+
 	// Whitelist mode: enforcement happens at the DNS layer (proxy returns
 	// NXDOMAIN for non-matching names). Allow mode: same code path,
 	// empty allowlist means everything resolves. Once a name resolves to
@@ -620,6 +644,7 @@ func verifyIptables(cfg *NetworkConfig) error {
 		{name: "dns gate udp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "udp", "--dport 53", "-j DROP"}},
 		{name: "dns gate tcp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "tcp", "--dport 53", "-j DROP"}},
 		{name: "metadata block", chain: chain, fragments: []string{"-i " + tap, "-d 169.254.0.0/16", "-j DROP"}},
+		{name: "inter-guest isolation block", chain: chain, fragments: []string{"-i " + tap, "-d 10.0.0.0/16", "-j DROP"}},
 		{name: "general accept", chain: chain, fragments: []string{"-i " + tap, "-j ACCEPT"}},
 		{name: "input accept udp", chain: "INPUT", fragments: []string{"-i " + tap, "-d " + host, "udp", "--dport 53", "-j ACCEPT"}},
 		{name: "input accept tcp", chain: "INPUT", fragments: []string{"-i " + tap, "-d " + host, "tcp", "--dport 53", "-j ACCEPT"}},

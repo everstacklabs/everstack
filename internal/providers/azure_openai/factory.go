@@ -18,6 +18,7 @@ import (
 func init() {
 	factory.Default.Register("azure-openai", func(in factory.AggregatedInput) (gw.Provider, error) {
 		var apiKey string
+		var selectedKeyID, selectedKeyName string
 
 		if len(in.APIKeys) > 0 {
 			domainKeys := make([]*provider_api_keys.ProviderAPIKey, len(in.APIKeys))
@@ -41,6 +42,8 @@ func init() {
 			if err != nil {
 				return nil, fmt.Errorf("no available Azure OpenAI API keys: %w", err)
 			}
+			selectedKeyID = selectedKey.ID
+			selectedKeyName = selectedKey.KeyName
 			apiKey = selectedKey.KeyEncrypted
 		} else {
 			apiKey = in.APIKey
@@ -62,12 +65,7 @@ func init() {
 			SupportedModels: normalizeModels(in.Models),
 		})
 
-		var tracedProvider gw.Provider
-		if in.CatalogCache != nil {
-			tracedProvider = tracing.NewMiddlewareWithCatalog(baseProvider, in.CatalogCache)
-		} else {
-			tracedProvider = tracing.NewMiddleware(baseProvider)
-		}
+		tracedProvider := tracing.NewMiddlewareWithKey(baseProvider, in.CatalogCache, selectedKeyID, selectedKeyName)
 
 		// Wrap with compact middleware (between tracing and logging).
 		compacted := compact.NewMiddleware(tracedProvider, baseProvider.Name(), in.CompactConfig, compact.SummarizerResolver(in.SummarizerResolve))

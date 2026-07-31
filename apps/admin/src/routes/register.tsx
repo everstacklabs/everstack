@@ -15,7 +15,7 @@ function RegisterPage() {
   if (authModeLoading || sessionLoading) {
     return (
       <AuthLayout>
-        <div className="text-zinc-400">Loading...</div>
+        <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
       </AuthLayout>
     )
   }
@@ -27,14 +27,14 @@ function RegisterPage() {
 
   // If users already exist, redirect to login
   if (authMode?.hasUsers) {
-    return <Navigate to="/login" />
+    return <Navigate to="/login" search={{ returnUrl: undefined }} />
   }
 
   // If cloud mode, registration is not available
   if (authMode?.mode === 'cloud') {
     return (
       <AuthLayout>
-        <div className="text-center text-zinc-400">
+        <div className="text-center text-zinc-400 light:text-zinc-600">
           <p>This instance uses SSO for authentication.</p>
           <p className="mt-2">Registration is managed by your identity provider.</p>
         </div>

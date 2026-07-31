@@ -5,6 +5,13 @@
 
 -- Note: The OTEL collector creates this table automatically with create_schema: true
 -- This migration ensures the table exists even if collector hasn't run yet
+--
+-- RETENTION IS NOT SET HERE. Because the collector usually creates both tables
+-- first, the CREATE TABLE IF NOT EXISTS below is a no-op in practice and the
+-- TTL clauses in it never take effect. The authoritative retention lives in
+-- otel_retention_ttl_20260728191232, which ALTERs it unconditionally. Change it
+-- there; changing the TTL literals below has no effect on any existing
+-- deployment.
 
 CREATE TABLE IF NOT EXISTS otel_logs (
     Timestamp DateTime64(9) CODEC(Delta(8), ZSTD(1)),

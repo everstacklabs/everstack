@@ -11,9 +11,24 @@
  */
 import * as React from 'react'
 import ReactEChartsCore from 'echarts-for-react/lib/core.js'
+import { useTheme } from 'next-themes'
 import { cn } from '../../lib/utils.js'
 import { echarts } from './core.js'
-import { ensureTheme } from './theme.js'
+import { chartMode, ensureTheme, type ChartMode } from './theme.js'
+
+/**
+ * The current chart mode, reactive to theme toggles. Include this in the deps
+ * of any option `useMemo` that bakes in `AXIS`/`SEMANTIC`/`BRAND_PALETTE`
+ * colours so the option rebuilds when the theme flips.
+ */
+export function useChartMode(): ChartMode {
+    const { resolvedTheme } = useTheme()
+    // resolvedTheme is undefined until next-themes mounts; the html attribute
+    // is already set pre-paint by the index.html bootstrap script.
+    return resolvedTheme === 'light' || resolvedTheme === 'dark'
+        ? resolvedTheme
+        : chartMode()
+}
 
 export type EChartsInstance = ReturnType<typeof echarts.init>
 
@@ -90,7 +105,8 @@ export function EChart({
     instanceRef,
     onReady,
 }: EChartProps) {
-    const theme = React.useMemo(() => ensureTheme(), [])
+    const mode = useChartMode()
+    const theme = React.useMemo(() => ensureTheme(mode), [mode])
     const localRef = React.useRef<EChartsInstance | null>(null)
 
     // `any` here sidesteps a private-property clash between echarts/core's
@@ -136,7 +152,7 @@ export function EChart({
         return (
             <div
                 className={cn(
-                    'flex items-center justify-center text-xs text-white/25',
+                    'flex items-center justify-center text-xs text-brand-main-200/60',
                     className,
                 )}
                 style={style}

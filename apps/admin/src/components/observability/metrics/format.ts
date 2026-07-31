@@ -89,6 +89,26 @@ export const BOARD_COLORS = {
   ttftP95: '#a78bfa',
 } as const
 
+/**
+ * Light-theme counterparts (600-weight hues) so series keep contrast on a
+ * white canvas. Mirrors the light entries in @everstack/ui's chart theme.
+ */
+const BOARD_COLORS_LIGHT: Record<keyof typeof BOARD_COLORS, string> = {
+  requests: '#6d55e8',
+  errors: '#e11d48',
+  errorRate: '#d97706',
+  cost: '#059669',
+  ttftP50: '#0284c7',
+  ttftP95: '#7c3aed',
+}
+
+/** Board series colors for the given chart mode. */
+export function boardColors(
+  mode: 'dark' | 'light',
+): Record<keyof typeof BOARD_COLORS, string> {
+  return mode === 'light' ? BOARD_COLORS_LIGHT : BOARD_COLORS
+}
+
 export function windowMsFromGranularity(granularity: string): number {
   if (granularity === 'day') return 24 * 60 * 60 * 1000
   if (granularity === '6hour') return 6 * 60 * 60 * 1000

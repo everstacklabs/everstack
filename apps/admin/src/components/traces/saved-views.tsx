@@ -131,122 +131,121 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
 
     return (
         <TooltipProvider>
-        <div className={cn('flex items-center gap-1', className)}>
-            <Tooltip content="Copy a shareable link to this view">
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    className="text-white/60 hover:text-white"
-                    onClick={copyLink}
-                >
-                    {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <LinkIcon className="h-3.5 w-3.5" />}
-                </Button>
-            </Tooltip>
-
-            <Popover>
-                <Tooltip content="Saved views">
-                    <PopoverTrigger asChild>
-                        <Button variant="ghost" size="icon" className="text-white/60 hover:text-white">
-                            <Bookmark className="h-3.5 w-3.5" />
-                        </Button>
-                    </PopoverTrigger>
+            <div className={cn('flex items-center gap-1', className)}>
+                <Tooltip content="Copy a shareable link to this view">
+                    <Button
+                        variant="outline"
+                        className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50"
+                        onClick={copyLink}
+                    >
+                        {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <LinkIcon className="h-3.5 w-3.5" />}
+                    </Button>
                 </Tooltip>
-                <PopoverContent
-                    side="bottom"
-                    align="end"
-                    className="w-72 p-2 bg-brand-main-900 border-brand-main-500"
-                >
-                    <div className="flex items-center gap-2 mb-2 pb-2 border-b border-brand-main-700">
-                        <BookmarkPlus className="h-3.5 w-3.5 text-brand-main-200" />
-                        <span className="text-xs font-medium text-white">Save current view</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                        <input
-                            type="text"
-                            placeholder="View name"
-                            value={pendingName}
-                            onChange={(e) => setPendingName(e.target.value)}
-                            onKeyDown={(e) => {
-                                if (e.key === 'Enter') save()
-                            }}
-                            className="flex-1 bg-brand-main-700/60 text-xs text-zinc-200 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
-                        />
-                        <Button
-                            size="sm"
-                            className="h-6 text-[11px] px-2"
-                            disabled={!pendingName.trim() || upsert.isPending}
-                            onClick={save}
-                        >
-                            Save
-                        </Button>
-                    </div>
 
-                    <div className="mt-3 pt-2 border-t border-brand-main-700">
-                        <div className="text-[10px] text-white/40 uppercase tracking-wide mb-1.5">
-                            Saved ({ownViews.length})
+                <Popover>
+                    <Tooltip content="Saved views">
+                        <PopoverTrigger asChild>
+                            <Button variant="outline" className="text-brand-main-50 h-8 w-8 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50">
+                                <Bookmark className="h-3.5 w-3.5" />
+                            </Button>
+                        </PopoverTrigger>
+                    </Tooltip>
+                    <PopoverContent
+                        side="bottom"
+                        align="end"
+                        className="w-72 p-2 bg-brand-main-900 border-brand-main-500"
+                    >
+                        <div className="flex items-center gap-2 mb-2 pb-2 border-b border-brand-main-700">
+                            <BookmarkPlus className="h-3.5 w-3.5 text-brand-main-200" />
+                            <span className="text-xs font-medium text-brand-main-50 light:text-brand-main-50">Save current view</span>
                         </div>
-                        {ownViews.length === 0 ? (
-                            <div className="text-xs text-white/30 py-2 text-center">No saved views yet.</div>
-                        ) : (
-                            <div className="space-y-0.5 max-h-60 overflow-auto">
-                                {ownViews
-                                    .slice()
-                                    .sort((a, b) => b.createdAt - a.createdAt)
-                                    .map((v) => (
-                                        <div
-                                            key={v.id}
-                                            className="group/view flex items-center justify-between gap-1 px-1.5 py-1 rounded hover:bg-brand-main-700/40"
-                                        >
-                                            <button
-                                                type="button"
-                                                onClick={() => onApply(v.search)}
-                                                className="flex-1 min-w-0 text-left text-xs text-white/80 hover:text-white truncate"
-                                                title={v.name}
-                                            >
-                                                {v.name}
-                                            </button>
-                                            <Tooltip content="Copy this view's link">
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation()
-                                                        const usp = new URLSearchParams()
-                                                        for (const [k, val] of Object.entries(v.search)) {
-                                                            if (val === undefined || val === null) continue
-                                                            usp.set(k, String(val))
-                                                        }
-                                                        const url = `${window.location.origin}${v.path}?${usp.toString()}`
-                                                        navigator.clipboard.writeText(url).catch(() => {})
-                                                    }}
-                                                    className="opacity-0 group-hover/view:opacity-100 transition-opacity text-white/40 hover:text-white"
-                                                >
-                                                    <Copy className="h-3 w-3" />
-                                                </button>
-                                            </Tooltip>
-                                            <Tooltip content="Delete">
-                                                <button
-                                                    type="button"
-                                                    disabled={remove.isPending}
-                                                    onClick={(e) => {
-                                                        e.stopPropagation()
-                                                        remove.mutate(v.id)
-                                                    }}
-                                                    className="opacity-0 group-hover/view:opacity-100 transition-opacity text-white/40 hover:text-rose-400"
-                                                >
-                                                    <Trash2 className="h-3 w-3" />
-                                                </button>
-                                            </Tooltip>
-                                        </div>
-                                    ))}
+                        <div className="flex items-center gap-1">
+                            <input
+                                type="text"
+                                placeholder="View name"
+                                value={pendingName}
+                                onChange={(e) => setPendingName(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') save()
+                                }}
+                                className="flex-1 bg-brand-main-700/60 text-xs text-zinc-200 rounded px-2 py-1 border border-brand-main-500 focus:border-brand-secondary-500 outline-none"
+                            />
+                            <Button
+                                size="sm"
+                                className="h-6 text-[11px] px-2"
+                                disabled={!pendingName.trim() || upsert.isPending}
+                                onClick={save}
+                            >
+                                Save
+                            </Button>
+                        </div>
+
+                        <div className="mt-3 pt-2 border-t border-brand-main-700">
+                            <div className="text-[10px] text-brand-main-50 uppercase tracking-wide mb-1.5 light:text-black">
+                                Saved ({ownViews.length})
                             </div>
-                        )}
-                    </div>
-                    <div className="mt-2 pt-2 border-t border-brand-main-700 text-[10px] text-white/30 leading-snug">
-                        Saved to your workspace and shared across devices.
-                    </div>
-                </PopoverContent>
-            </Popover>
-        </div>
+                            {ownViews.length === 0 ? (
+                                <div className="text-xs text-brand-main-50 py-2 text-center light:text-black">No saved views yet.</div>
+                            ) : (
+                                <div className="space-y-0.5 max-h-60 overflow-auto">
+                                    {ownViews
+                                        .slice()
+                                        .sort((a, b) => b.createdAt - a.createdAt)
+                                        .map((v) => (
+                                            <div
+                                                key={v.id}
+                                                className="group/view flex items-center justify-between gap-1 px-1.5 py-1 rounded hover:bg-brand-main-700/40"
+                                            >
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onApply(v.search)}
+                                                    className="flex-1 min-w-0 text-left text-xs text-brand-main-50 hover:text-brand-main-50 truncate light:text-black light:hover:text-brand-main-50"
+                                                    title={v.name}
+                                                >
+                                                    {v.name}
+                                                </button>
+                                                <Tooltip content="Copy this view's link">
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation()
+                                                            const usp = new URLSearchParams()
+                                                            for (const [k, val] of Object.entries(v.search)) {
+                                                                if (val === undefined || val === null) continue
+                                                                usp.set(k, String(val))
+                                                            }
+                                                            const url = `${window.location.origin}${v.path}?${usp.toString()}`
+                                                            navigator.clipboard.writeText(url).catch(() => { })
+                                                        }}
+                                                        className="opacity-0 group-hover/view:opacity-100 transition-opacity text-brand-main-50 hover:text-brand-main-50 light:text-black light:hover:text-brand-main-50"
+                                                    >
+                                                        <Copy className="h-3 w-3" />
+                                                    </button>
+                                                </Tooltip>
+                                                <Tooltip content="Delete">
+                                                    <button
+                                                        type="button"
+                                                        disabled={remove.isPending}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation()
+                                                            remove.mutate(v.id)
+                                                        }}
+                                                        className="opacity-0 group-hover/view:opacity-100 transition-opacity text-brand-main-50 hover:text-rose-400 light:text-black"
+                                                    >
+                                                        <Trash2 className="h-3 w-3" />
+                                                    </button>
+                                                </Tooltip>
+                                            </div>
+                                        ))}
+                                </div>
+                            )}
+                        </div>
+                        <div className="mt-2 pt-2 border-t border-brand-main-700 text-[10px] text-brand-main-50 leading-snug light:text-black">
+                            Saved to your workspace and shared across devices.
+                        </div>
+                    </PopoverContent>
+                </Popover>
+            </div>
         </TooltipProvider>
     )
 }

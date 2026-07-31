@@ -34,7 +34,7 @@ server:
       - "x-requested-with"
       - "Cookie"
   security:
-    api_key_hash_secret: "YOUR_VALUE"
+    api_key_hash_secret: "${EVS_API_KEY_HASH_SECRET}"
   # OpenTelemetry configuration for logs and traces export to ClickHouse
   telemetry:
     otel:
@@ -155,7 +155,7 @@ gateway:
         - qwen3-tts-vd
         - qwen3-tts-instruct-flash
         - qwen3-8b
-      api_key: "YOUR_VALUE"
+      api_key: ${DASHSCOPE_API_KEY}
       base_url: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
       max_tokens: 4096
       default: true

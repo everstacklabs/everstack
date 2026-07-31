@@ -39,6 +39,11 @@ const {
   Slider,
   InputWithIcon,
   Checkbox,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } = ui
 
 interface ConfigureProviderSheetProps {
@@ -387,21 +392,23 @@ export function ConfigureProviderSheet({
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent className="bg-brand-main-900 border-l-brand-main-500 w-full sm:max-w-2xl  scrollbar-macos flex flex-col">
           <SheetHeader className="flex items-center space-x-2.5">
-            <SheetTitle className="text-white text-base font-semibold flex items-center gap-2">
+            <SheetTitle className="text-white light:text-brand-main-50 text-base font-semibold flex items-center gap-2">
               <ProviderDisplay
                 providerName={providerName || ''}
                 isActive={true}
               />
               <span>Configure {catalog?.displayName || providerName}</span>
             </SheetTitle>
-            <SheetDescription className="text-white/60 mt-1 text-xs">
+            <SheetDescription className="text-white/60 light:text-black/60 mt-1 text-xs">
               Manage API keys, models, and global parameters.
             </SheetDescription>
           </SheetHeader>
 
           {isLoadingProvider ? (
             <div className="flex-1 flex items-center justify-center">
-              <div className="text-white/60">Loading provider details...</div>
+              <div className="text-white/60 light:text-black/60">
+                Loading provider details...
+              </div>
             </div>
           ) : (
             <form
@@ -416,33 +423,33 @@ export function ConfigureProviderSheet({
                 <TabsList className="mt-2 ml-4 w-fit bg-brand-main-800/50 border border-brand-main-600 rounded p-1 h-auto gap-1">
                   <TabsTrigger
                     value="general"
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
                   >
                     General
                   </TabsTrigger>
                   <TabsTrigger
                     value="parameters"
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
                   >
                     Parameters
                   </TabsTrigger>
                   <TabsTrigger
                     value="models"
-                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+                    className="relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
                   >
                     Models
                   </TabsTrigger>
                 </TabsList>
 
-                <div className="flex-1 overflow-y-auto scrollbar-macos pb-10 px-4">
+                <div className="flex-1 min-h-0 overflow-hidden pb-10 px-4">
                   <TabsContent
                     value="general"
-                    className="space-y-6 mt-0 h-full"
+                    className="space-y-6 mt-0 h-full overflow-y-auto scrollbar-macos"
                   >
                     {/* API Keys Section */}
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
-                        <Label className="text-white font-medium">
+                        <Label className="text-white light:text-brand-main-50 font-medium">
                           API Keys
                         </Label>
                         <Button
@@ -450,7 +457,7 @@ export function ConfigureProviderSheet({
                           variant="ghost"
                           size="sm"
                           onClick={() => setShowAddKeyForm(!showAddKeyForm)}
-                          className="text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 h-8"
+                          className="text-blue-400 light:text-blue-600 hover:text-blue-300 light:hover:text-blue-600 hover:bg-blue-500/10 h-8"
                         >
                           <Iconify.Icon
                             icon={
@@ -469,7 +476,7 @@ export function ConfigureProviderSheet({
                           <div className="space-y-2">
                             <Label
                               htmlFor="newKeyName"
-                              className="text-white text-xs"
+                              className="text-white light:text-brand-main-50 text-xs"
                             >
                               Key Name
                             </Label>
@@ -478,14 +485,14 @@ export function ConfigureProviderSheet({
                               value={newKeyName}
                               onChange={(e) => setNewKeyName(e.target.value)}
                               placeholder="e.g., Production Key"
-                              className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                              className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                               required
                             />
                           </div>
                           <div className="space-y-2">
                             <Label
                               htmlFor="newKeyValue"
-                              className="text-white text-xs"
+                              className="text-white light:text-brand-main-50 text-xs"
                             >
                               API Key
                             </Label>
@@ -495,14 +502,14 @@ export function ConfigureProviderSheet({
                               value={newKeyValue}
                               onChange={(e) => setNewKeyValue(e.target.value)}
                               placeholder="sk-..."
-                              className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                              className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                               required
                             />
                           </div>
                           <div className="space-y-2">
                             <Label
                               htmlFor="newKeyWeight"
-                              className="text-white text-xs"
+                              className="text-white light:text-brand-main-50 text-xs"
                             >
                               Weight
                             </Label>
@@ -515,9 +522,9 @@ export function ConfigureProviderSheet({
                                 onChange={(e) =>
                                   setNewKeyWeight(parseInt(e.target.value) || 1)
                                 }
-                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm w-20"
+                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm w-20"
                               />
-                              <span className="text-xs text-white/40">
+                              <span className="text-xs text-white/65 light:text-black/65">
                                 Higher weight = more traffic
                               </span>
                             </div>
@@ -548,7 +555,7 @@ export function ConfigureProviderSheet({
                             />
                           ))
                         ) : (
-                          <div className="text-center text-white/40 py-6 border border-dashed border-brand-main-600 rounded bg-brand-main-800/20">
+                          <div className="text-center text-white/65 light:text-black/65 py-6 border border-dashed border-brand-main-600 rounded bg-brand-main-800/20">
                             No API keys configured
                           </div>
                         )}
@@ -557,8 +564,14 @@ export function ConfigureProviderSheet({
 
                     {/* Base URL */}
                     <div className="space-y-2">
-                      <Label htmlFor="baseUrl" className="text-white">
-                        Base URL <span className="text-red-400">*</span>
+                      <Label
+                        htmlFor="baseUrl"
+                        className="text-white light:text-brand-main-50"
+                      >
+                        Base URL{' '}
+                        <span className="text-red-400 light:text-red-600">
+                          *
+                        </span>
                       </Label>
                       <Input
                         id="baseUrl"
@@ -568,43 +581,55 @@ export function ConfigureProviderSheet({
                         placeholder={
                           catalog?.baseUrl || 'https://api.example.com/v1'
                         }
-                        className="bg-brand-main-700 border-brand-main-500 text-white placeholder:text-white/30"
+                        className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 placeholder:text-white/55 light:placeholder:text-black/55"
                         required
                       />
-                      <p className="text-xs text-white/40">
+                      <p className="text-xs text-white/65 light:text-black/65">
                         Default: {catalog?.baseUrl}
                       </p>
                     </div>
+                  </TabsContent>
 
+                  <TabsContent
+                    value="models"
+                    className="mt-0 flex h-full min-h-0 flex-col gap-4"
+                  >
                     {/* Model Selection */}
-                    <div className="space-y-3">
+                    <div className="flex min-h-0 flex-1 flex-col gap-3">
                       <div className="flex items-center justify-between">
-                        <Label className="text-white">
-                          Enabled Models <span className="text-red-400">*</span>
+                        <Label className="text-white light:text-brand-main-50">
+                          Enabled Models{' '}
+                          <span className="text-red-400 light:text-red-600">
+                            *
+                          </span>
                         </Label>
                         <div className="flex gap-2 items-center">
                           <button
                             type="button"
                             onClick={selectAllModels}
-                            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                            className="text-xs text-blue-400 light:text-blue-600 hover:text-blue-300 light:hover:text-blue-600 transition-colors"
                           >
                             All
                           </button>
-                          <span className="text-white/30">|</span>
+                          <span className="text-white/30 light:text-black/30">
+                            |
+                          </span>
                           <button
                             type="button"
                             onClick={deselectAllModels}
-                            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                            className="text-xs text-blue-400 light:text-blue-600 hover:text-blue-300 light:hover:text-blue-600 transition-colors"
                           >
                             None
                           </button>
                           {isMetaProvider && (
                             <>
-                              <span className="text-white/30">|</span>
+                              <span className="text-white/30 light:text-black/30">
+                                |
+                              </span>
                               <button
                                 type="button"
                                 onClick={() => setDiscoveryDialogOpen(true)}
-                                className="text-xs text-green-400 hover:text-green-300 transition-colors flex items-center gap-1"
+                                className="text-xs text-green-400 light:text-green-600 hover:text-green-300 light:hover:text-green-600 transition-colors flex items-center gap-1"
                               >
                                 <Iconify.Icon
                                   icon="heroicons:plus-circle"
@@ -614,7 +639,7 @@ export function ConfigureProviderSheet({
                               </button>
                             </>
                           )}
-                          <span className="ml-2 text-xs text-white/35">
+                          <span className="ml-2 text-xs text-white/60 light:text-black/60">
                             {selectedModels.size} selected
                           </span>
                         </div>
@@ -630,7 +655,7 @@ export function ConfigureProviderSheet({
                           icon={
                             <Iconify.Icon
                               icon="heroicons:magnifying-glass"
-                              className="size-4 text-white/40"
+                              className="size-4 text-white/60 light:text-black/60"
                             />
                           }
                           iconPosition="left"
@@ -641,7 +666,7 @@ export function ConfigureProviderSheet({
                           <button
                             type="button"
                             onClick={() => setModelSearchQuery('')}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white/60 transition-colors z-10"
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80 transition-colors z-10"
                           >
                             <Iconify.Icon
                               icon="heroicons:x-mark"
@@ -651,7 +676,7 @@ export function ConfigureProviderSheet({
                         )}
                       </div>
 
-                      <div className="border border-brand-main-500 rounded p-1 space-y-1 max-h-60 min-h-60 overflow-y-auto bg-brand-main-800/30 scrollbar-macos">
+                      <div className="min-h-[16rem] flex-1 overflow-y-auto rounded border border-brand-main-500 bg-brand-main-800/30 p-1 space-y-1 scrollbar-macos">
                         {/* Catalog Models */}
                         {filteredCatalogModels.map((model) => (
                           <div
@@ -675,7 +700,7 @@ export function ConfigureProviderSheet({
                               >
                                 {selectedModels?.has(model.name) && (
                                   <svg
-                                    className="size-3 text-white"
+                                    className="size-3 text-white light:text-brand-main-50"
                                     viewBox="0 0 12 12"
                                     fill="none"
                                     stroke="currentColor"
@@ -688,21 +713,26 @@ export function ConfigureProviderSheet({
                             </div>
                             <div className="flex-1 min-w-0 pointer-events-none">
                               <div className="flex items-center gap-1.5">
-                                <div className="text-white font-medium text-sm truncate">
+                                <div className="text-white light:text-brand-main-50 font-medium text-sm truncate">
                                   {model.displayName}
                                 </div>
 
+                                {model.freshness === 'new' && (
+                                  <span className="rounded bg-brand-secondary-500/15 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider text-brand-secondary-300">
+                                    New
+                                  </span>
+                                )}
                                 {model.status && model.status !== 'stable' && (
                                   <span
                                     className={cn(
                                       'text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-medium',
                                       model.status === 'deprecated'
-                                        ? 'bg-red-500/20 text-red-400'
+                                        ? 'bg-red-500/20 text-red-400 light:text-red-600'
                                         : model.status === 'beta'
-                                          ? 'bg-yellow-500/20 text-yellow-400'
+                                          ? 'bg-yellow-500/20 text-yellow-400 light:text-yellow-700'
                                           : model.status === 'preview'
-                                            ? 'bg-blue-500/20 text-blue-400'
-                                            : 'bg-white/10 text-white/60',
+                                            ? 'bg-blue-500/20 text-blue-400 light:text-blue-600'
+                                            : 'bg-white/10 light:bg-black/10 text-white/60 light:text-black/60',
                                     )}
                                   >
                                     {model.status}
@@ -714,21 +744,21 @@ export function ConfigureProviderSheet({
                                     e.stopPropagation()
                                     handleCopy(model.name)
                                   }}
-                                  className="invisible group-hover/model:visible p-1 hover:bg-white/20 rounded flex-shrink-0 transition-all pointer-events-auto"
+                                  className="invisible group-hover/model:visible p-1 hover:bg-white/20 light:hover:bg-black/20 rounded flex-shrink-0 transition-all pointer-events-auto"
                                   title="Copy model name"
                                 >
                                   <Iconify.Icon
                                     icon="heroicons:clipboard-document"
-                                    className="size-3.5 text-white/70 hover:text-white"
+                                    className="size-3.5 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50"
                                   />
                                 </button>
                               </div>
                               <div className="flex items-center justify-between gap-2">
-                                <p className="text-xs text-white/40 truncate font-mono">
+                                <p className="text-xs text-white/65 light:text-black/65 truncate font-mono">
                                   {model.name}
                                 </p>
                                 {model.maxTokens && (
-                                  <span className="text-[10px] text-white/30 whitespace-nowrap">
+                                  <span className="text-[10px] text-white/55 light:text-black/55 whitespace-nowrap">
                                     {model.maxTokens.toLocaleString()} ctx
                                   </span>
                                 )}
@@ -740,7 +770,7 @@ export function ConfigureProviderSheet({
                         {/* Custom Models */}
                         {filteredCustomModels.length > 0 &&
                           filteredCatalogModels.length > 0 && (
-                            <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-[0.18em] text-white/30">
+                            <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-[0.18em] text-white/60 light:text-black/60">
                               Custom Models
                             </div>
                           )}
@@ -767,7 +797,7 @@ export function ConfigureProviderSheet({
                                 >
                                   {selectedModels?.has(model.modelName) && (
                                     <svg
-                                      className="size-3 text-white"
+                                      className="size-3 text-white light:text-brand-main-50"
                                       viewBox="0 0 12 12"
                                       fill="none"
                                       stroke="currentColor"
@@ -779,9 +809,9 @@ export function ConfigureProviderSheet({
                                 </div>
                               </div>
                               <div className="flex-1 min-w-0 pointer-events-none">
-                                <div className="text-white font-medium text-sm flex items-center gap-1.5">
+                                <div className="text-white light:text-brand-main-50 font-medium text-sm flex items-center gap-1.5">
                                   {model.displayName}
-                                  <span className="text-[9px] px-1 py-0 rounded bg-green-500/20 text-green-400 uppercase tracking-wider">
+                                  <span className="text-[9px] px-1 py-0 rounded bg-green-500/20 text-green-400 light:text-green-600 uppercase tracking-wider">
                                     Custom
                                   </span>
                                   <button
@@ -790,16 +820,16 @@ export function ConfigureProviderSheet({
                                       e.stopPropagation()
                                       handleCopy(model.modelName)
                                     }}
-                                    className="invisible group-hover/model:visible p-1 hover:bg-white/20 rounded flex-shrink-0 transition-all pointer-events-auto"
+                                    className="invisible group-hover/model:visible p-1 hover:bg-white/20 light:hover:bg-black/20 rounded flex-shrink-0 transition-all pointer-events-auto"
                                     title="Copy model name"
                                   >
                                     <Iconify.Icon
                                       icon="heroicons:clipboard-document"
-                                      className="size-3.5 text-white/70 hover:text-white"
+                                      className="size-3.5 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50"
                                     />
                                   </button>
                                 </div>
-                                <p className="text-xs text-white/40 truncate font-mono">
+                                <p className="text-xs text-white/65 light:text-black/65 truncate font-mono">
                                   {model.modelName}
                                 </p>
                               </div>
@@ -809,7 +839,7 @@ export function ConfigureProviderSheet({
                         {/* No Results Message */}
                         {filteredCatalogModels.length === 0 &&
                           filteredCustomModels.length === 0 && (
-                            <div className="flex flex-col min-h-52 items-center justify-center py-8 text-white/40">
+                            <div className="flex flex-col min-h-52 items-center justify-center py-8 text-white/60 light:text-black/60">
                               <Iconify.Icon
                                 icon="heroicons:magnifying-glass"
                                 className="size-8 mb-2 opacity-50"
@@ -824,15 +854,17 @@ export function ConfigureProviderSheet({
                           )}
                       </div>
                       {defaultModel && (
-                        <p className="text-xs text-white/40 text-right">
+                        <p className="text-xs text-white/65 light:text-black/65 text-right">
                           Default model:{' '}
-                          <span className="text-white/60">{defaultModel}</span>
+                          <span className="text-white/60 light:text-black/60">
+                            {defaultModel}
+                          </span>
                         </p>
                       )}
                     </div>
 
                     {/* Default Provider & Model */}
-                    <div className="p-4 rounded bg-brand-main-800/30 border border-brand-main-600/50 space-y-4">
+                    <div className="shrink-0 p-4 rounded bg-brand-main-800/30 border border-brand-main-600/50 space-y-4">
                       <div className="flex items-start gap-3">
                         <Checkbox
                           id="isDefaultProvider"
@@ -844,11 +876,11 @@ export function ConfigureProviderSheet({
                         <div>
                           <Label
                             htmlFor="isDefaultProvider"
-                            className="text-white cursor-pointer font-medium"
+                            className="text-white light:text-brand-main-50 cursor-pointer font-medium"
                           >
                             Set as default provider
                           </Label>
-                          <p className="text-xs text-white/50 mt-0.5">
+                          <p className="text-xs text-white/50 light:text-black/50 mt-0.5">
                             Used when no specific provider is requested.
                           </p>
                         </div>
@@ -858,23 +890,33 @@ export function ConfigureProviderSheet({
                         <div className="space-y-2  border-t border-brand-main-600/30">
                           <Label
                             htmlFor="defaultModel"
-                            className="text-white text-xs"
+                            className="text-white light:text-brand-main-50 text-xs"
                           >
                             Default Model (Optional)
                           </Label>
-                          <select
-                            id="defaultModel"
-                            value={defaultModel}
-                            onChange={(e) => setDefaultModel(e.target.value)}
-                            className="w-full bg-brand-main-700 border border-brand-main-500 text-white rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          <Select
+                            value={defaultModel || '__none__'}
+                            onValueChange={(value) =>
+                              setDefaultModel(value === '__none__' ? '' : value)
+                            }
                           >
-                            <option value="">No default model</option>
-                            {Array.from(selectedModels).map((modelName) => (
-                              <option key={modelName} value={modelName}>
-                                {modelName}
-                              </option>
-                            ))}
-                          </select>
+                            <SelectTrigger
+                              id="defaultModel"
+                              className="w-full border-brand-main-500 bg-brand-main-700 text-white light:text-brand-main-50"
+                            >
+                              <SelectValue placeholder="No default model" />
+                            </SelectTrigger>
+                            <SelectContent className="border-brand-main-600 bg-brand-main-900 text-white">
+                              <SelectItem value="__none__">
+                                No default model
+                              </SelectItem>
+                              {Array.from(selectedModels).map((modelName) => (
+                                <SelectItem key={modelName} value={modelName}>
+                                  {modelName}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </div>
                       )}
                     </div>
@@ -882,9 +924,9 @@ export function ConfigureProviderSheet({
 
                   <TabsContent
                     value="parameters"
-                    className="space-y-8 mt-0 h-full"
+                    className="space-y-8 mt-0 h-full overflow-y-auto scrollbar-macos"
                   >
-                    <div className="p-4 rounded bg-blue-500/10 border border-blue-500/20 text-blue-200 text-sm">
+                    <div className="p-4 rounded bg-blue-500/10 border border-blue-500/20 text-blue-200 light:text-blue-600 text-sm">
                       <div className="flex items-start gap-3">
                         <Iconify.Icon
                           icon="heroicons:information-circle"
@@ -898,7 +940,7 @@ export function ConfigureProviderSheet({
                         <button
                           type="button"
                           onClick={resetParameterDefaults}
-                          className="text-xs text-blue-200/70 hover:text-blue-100 transition-colors whitespace-nowrap"
+                          className="text-xs text-blue-200/70 light:text-blue-600/70 hover:text-blue-100 light:hover:text-blue-900 transition-colors whitespace-nowrap"
                         >
                           Reset all
                         </button>
@@ -908,8 +950,10 @@ export function ConfigureProviderSheet({
                     {/* Max Tokens */}
                     <div className="space-y-4">
                       <div className="flex items-center justify-between">
-                        <Label className="text-white">Max Tokens</Label>
-                        <span className="text-sm font-mono text-blue-400 bg-blue-400/10 px-2 py-0.5 rounded">
+                        <Label className="text-white light:text-brand-main-50">
+                          Max Tokens
+                        </Label>
+                        <span className="text-sm font-mono text-blue-400 light:text-blue-600 bg-blue-400/10 px-2 py-0.5 rounded">
                           {maxTokens}
                         </span>
                       </div>
@@ -922,12 +966,12 @@ export function ConfigureProviderSheet({
                           onValueChange={([v]) => setMaxTokens(v)}
                           className="py-2"
                         />
-                        <div className="flex justify-between text-xs text-white/30">
+                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
                           <span>1</span>
                           <span>32,000</span>
                         </div>
                       </div>
-                      <p className="text-xs text-white/50">
+                      <p className="text-xs text-white/65 light:text-black/65">
                         Maximum number of tokens to generate.
                       </p>
                     </div>
@@ -935,13 +979,15 @@ export function ConfigureProviderSheet({
                     {/* Temperature */}
                     <div className="space-y-4">
                       <div className="flex items-center justify-between">
-                        <Label className="text-white">Temperature</Label>
+                        <Label className="text-white light:text-brand-main-50">
+                          Temperature
+                        </Label>
                         <div className="flex items-center gap-2">
                           {temperature !== undefined && (
                             <button
                               type="button"
                               onClick={() => setTemperature(undefined)}
-                              className="text-xs text-white/30 hover:text-white/50"
+                              className="text-xs text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80"
                             >
                               Reset
                             </button>
@@ -950,8 +996,8 @@ export function ConfigureProviderSheet({
                             className={cn(
                               'text-sm font-mono px-2 py-0.5 rounded',
                               temperature !== undefined
-                                ? 'text-blue-400 bg-blue-400/10'
-                                : 'text-white/30 bg-white/5',
+                                ? 'text-blue-400 light:text-blue-600 bg-blue-400/10'
+                                : 'text-white/60 light:text-black/60 bg-white/5 light:bg-black/5',
                             )}
                           >
                             {temperature ?? 'Default'}
@@ -970,7 +1016,7 @@ export function ConfigureProviderSheet({
                             temperature === undefined && 'opacity-50',
                           )}
                         />
-                        <div className="flex justify-between text-xs text-white/30">
+                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
                           <span>Precise (0)</span>
                           <span>Creative (2)</span>
                         </div>
@@ -980,13 +1026,15 @@ export function ConfigureProviderSheet({
                     {/* Top P */}
                     <div className="space-y-4">
                       <div className="flex items-center justify-between">
-                        <Label className="text-white">Top P</Label>
+                        <Label className="text-white light:text-brand-main-50">
+                          Top P
+                        </Label>
                         <div className="flex items-center gap-2">
                           {topP !== undefined && (
                             <button
                               type="button"
                               onClick={() => setTopP(undefined)}
-                              className="text-xs text-white/30 hover:text-white/50"
+                              className="text-xs text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80"
                             >
                               Reset
                             </button>
@@ -995,8 +1043,8 @@ export function ConfigureProviderSheet({
                             className={cn(
                               'text-sm font-mono px-2 py-0.5 rounded',
                               topP !== undefined
-                                ? 'text-blue-400 bg-blue-400/10'
-                                : 'text-white/30 bg-white/5',
+                                ? 'text-blue-400 light:text-blue-600 bg-blue-400/10'
+                                : 'text-white/60 light:text-black/60 bg-white/5 light:bg-black/5',
                             )}
                           >
                             {topP ?? 'Default'}
@@ -1015,7 +1063,7 @@ export function ConfigureProviderSheet({
                             topP === undefined && 'opacity-50',
                           )}
                         />
-                        <div className="flex justify-between text-xs text-white/30">
+                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
                           <span>0</span>
                           <span>1</span>
                         </div>
@@ -1025,13 +1073,15 @@ export function ConfigureProviderSheet({
                     {/* Frequency Penalty */}
                     <div className="space-y-4">
                       <div className="flex items-center justify-between">
-                        <Label className="text-white">Frequency Penalty</Label>
+                        <Label className="text-white light:text-brand-main-50">
+                          Frequency Penalty
+                        </Label>
                         <div className="flex items-center gap-2">
                           {frequencyPenalty !== undefined && (
                             <button
                               type="button"
                               onClick={() => setFrequencyPenalty(undefined)}
-                              className="text-xs text-white/30 hover:text-white/50"
+                              className="text-xs text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80"
                             >
                               Reset
                             </button>
@@ -1040,8 +1090,8 @@ export function ConfigureProviderSheet({
                             className={cn(
                               'text-sm font-mono px-2 py-0.5 rounded',
                               frequencyPenalty !== undefined
-                                ? 'text-blue-400 bg-blue-400/10'
-                                : 'text-white/30 bg-white/5',
+                                ? 'text-blue-400 light:text-blue-600 bg-blue-400/10'
+                                : 'text-white/60 light:text-black/60 bg-white/5 light:bg-black/5',
                             )}
                           >
                             {frequencyPenalty ?? 'Default'}
@@ -1060,7 +1110,7 @@ export function ConfigureProviderSheet({
                             frequencyPenalty === undefined && 'opacity-50',
                           )}
                         />
-                        <div className="flex justify-between text-xs text-white/30">
+                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
                           <span>Repetitive (-2)</span>
                           <span>Varied (2)</span>
                         </div>
@@ -1070,13 +1120,15 @@ export function ConfigureProviderSheet({
                     {/* Presence Penalty */}
                     <div className="space-y-4">
                       <div className="flex items-center justify-between">
-                        <Label className="text-white">Presence Penalty</Label>
+                        <Label className="text-white light:text-brand-main-50">
+                          Presence Penalty
+                        </Label>
                         <div className="flex items-center gap-2">
                           {presencePenalty !== undefined && (
                             <button
                               type="button"
                               onClick={() => setPresencePenalty(undefined)}
-                              className="text-xs text-white/30 hover:text-white/50"
+                              className="text-xs text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80"
                             >
                               Reset
                             </button>
@@ -1085,8 +1137,8 @@ export function ConfigureProviderSheet({
                             className={cn(
                               'text-sm font-mono px-2 py-0.5 rounded',
                               presencePenalty !== undefined
-                                ? 'text-blue-400 bg-blue-400/10'
-                                : 'text-white/30 bg-white/5',
+                                ? 'text-blue-400 light:text-blue-600 bg-blue-400/10'
+                                : 'text-white/60 light:text-black/60 bg-white/5 light:bg-black/5',
                             )}
                           >
                             {presencePenalty ?? 'Default'}
@@ -1105,7 +1157,7 @@ export function ConfigureProviderSheet({
                             presencePenalty === undefined && 'opacity-50',
                           )}
                         />
-                        <div className="flex justify-between text-xs text-white/30">
+                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
                           <span>Focused (-2)</span>
                           <span>New Topics (2)</span>
                         </div>
@@ -1121,7 +1173,7 @@ export function ConfigureProviderSheet({
                     type="button"
                     variant="outline"
                     onClick={() => onOpenChange(false)}
-                    className="text-white w-1/2 hover:bg-brand-main-800"
+                    className="text-white light:text-brand-main-50 w-1/2 hover:bg-brand-main-800"
                   >
                     Cancel
                   </Button>

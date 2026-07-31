@@ -5,12 +5,12 @@ const baseUrl = getApiBaseUrl()
 
 /** A single (permission, object) the UI wants to gate on. object is "type:id". */
 export interface AuthzCheck {
-    permission: Permission
-    object: string
+  permission: Permission
+  object: string
 }
 
 interface BatchResponse {
-    granted?: string[]
+  granted?: string[]
 }
 
 /**
@@ -25,18 +25,18 @@ interface BatchResponse {
  * fall back to the role".
  */
 export async function batchCheck(checks: AuthzCheck[]): Promise<string[]> {
-    if (checks.length === 0) return []
-    try {
-        const res = await fetch(`${baseUrl}/api/authz/batch-check`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ checks }),
-        })
-        if (!res.ok) return []
-        const data = (await res.json().catch(() => ({}))) as BatchResponse
-        return data.granted ?? []
-    } catch {
-        return []
-    }
+  if (checks.length === 0) return []
+  try {
+    const res = await fetch(`${baseUrl}/api/authz/batch-check`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checks }),
+    })
+    if (!res.ok) return []
+    const data = (await res.json().catch(() => ({}))) as BatchResponse
+    return data.granted ?? []
+  } catch {
+    return []
+  }
 }

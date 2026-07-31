@@ -11,8 +11,8 @@ const {
     Switch,
 } = ui
 
-const brandSelectTriggerClass = 'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200'
-const brandSelectContentClass = 'bg-brand-main-900 border-brand-main-600 text-zinc-200'
+const brandSelectTriggerClass = 'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800'
+const brandSelectContentClass = 'bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800'
 const brandInputClass = 'bg-brand-main-900 border-brand-main-600'
 
 const TRANSPORT_OPTIONS: { value: McpTransportType; label: string }[] = [

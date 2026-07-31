@@ -151,7 +151,7 @@ export function FileUpload({
                     relative border-2 border-dashed rounded-lg p-6 text-center transition-colors cursor-pointer
                     ${isDragging
                         ? 'border-emerald-500 bg-emerald-500/10'
-                        : 'border-zinc-700 hover:border-zinc-500 bg-zinc-900/50'
+                        : 'border-zinc-700 light:border-zinc-300 hover:border-zinc-500 bg-zinc-900/50 light:bg-zinc-100/50'
                     }
                     ${isUploading ? 'pointer-events-none opacity-60' : ''}
                 `}
@@ -171,20 +171,20 @@ export function FileUpload({
                 {isUploading ? (
                     <div className="space-y-3">
                         <Icon icon="lucide:upload-cloud" className="h-8 w-8 mx-auto text-emerald-500 animate-pulse" />
-                        <p className="text-sm text-zinc-400">Uploading...</p>
+                        <p className="text-sm text-zinc-400 light:text-zinc-600">Uploading...</p>
                         <Progress value={progress} className="h-2 max-w-[200px] mx-auto" />
                         <p className="text-xs text-zinc-500">{progress}%</p>
                     </div>
                 ) : uploadedFile ? (
                     <div className="space-y-2">
                         <Icon icon="lucide:check-circle" className="h-8 w-8 mx-auto text-emerald-500" />
-                        <p className="text-sm text-white">{uploadedFile}</p>
+                        <p className="text-sm text-white light:text-brand-main-50">{uploadedFile}</p>
                         <p className="text-xs text-zinc-500">Upload complete. Drop another file to replace.</p>
                     </div>
                 ) : (
                     <div className="space-y-2">
                         <Icon icon="lucide:upload-cloud" className="h-8 w-8 mx-auto text-zinc-500" />
-                        <p className="text-sm text-zinc-400">
+                        <p className="text-sm text-zinc-400 light:text-zinc-600">
                             Drag and drop a file here, or click to browse
                         </p>
                         <p className="text-xs text-zinc-600">
@@ -195,7 +195,7 @@ export function FileUpload({
             </div>
 
             {error && (
-                <div className="mt-2 rounded border border-red-500/20 bg-red-500/10 p-2 text-sm text-red-400">
+                <div className="mt-2 rounded border border-red-500/20 bg-red-500/10 p-2 text-sm text-red-400 light:text-red-600">
                     {error}
                 </div>
             )}

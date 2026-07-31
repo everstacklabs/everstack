@@ -14,15 +14,15 @@ func TestValidateWritablePath(t *testing.T) {
 		wantErr bool
 		errMsg  string
 	}{
-		{name: "trooper path ok", path: "/trooper/foo.py", wantErr: false},
-		{name: "trooper root ok", path: "/trooper", wantErr: false},
+		{name: "trooper path ok", path: "/workspace/foo.py", wantErr: false},
+		{name: "trooper root ok", path: "/workspace", wantErr: false},
 		{name: "tmp path ok", path: "/tmp/patch.diff", wantErr: false},
 		{name: "repo path rejected", path: "/repo/main.go", wantErr: true, errMsg: "read-only"},
 		{name: "repo root rejected", path: "/repo", wantErr: true, errMsg: "read-only"},
 		{name: "etc path rejected", path: "/etc/passwd", wantErr: true, errMsg: "must be under"},
 		{name: "empty path rejected", path: "", wantErr: true, errMsg: "required"},
 		{name: "relative path rejected", path: "foo/bar.py", wantErr: true, errMsg: "must be under"},
-		{name: "traversal rejected", path: "/trooper/../etc/passwd", wantErr: true, errMsg: "must be under"},
+		{name: "traversal rejected", path: "/workspace/../etc/passwd", wantErr: true, errMsg: "must be under"},
 	}
 
 	for _, tt := range tests {
@@ -49,10 +49,10 @@ func TestValidateWritablePath(t *testing.T) {
 func TestValidateWritablePathWithConstraint(t *testing.T) {
 	t.Parallel()
 
-	if got := validateWritablePathWithConstraint("/trooper/app/main.go", "/trooper/app"); got != "" {
+	if got := validateWritablePathWithConstraint("/workspace/app/main.go", "/workspace/app"); got != "" {
 		t.Fatalf("expected path to be allowed, got error: %s", got)
 	}
-	if got := validateWritablePathWithConstraint("/trooper/other/main.go", "/trooper/app"); !strings.Contains(got, "working_directory") {
+	if got := validateWritablePathWithConstraint("/workspace/other/main.go", "/workspace/app"); !strings.Contains(got, "working_directory") {
 		t.Fatalf("expected working_directory violation, got: %q", got)
 	}
 }
@@ -63,7 +63,7 @@ func TestValidateReadablePathWithConstraint(t *testing.T) {
 	if got := validateReadablePathWithConstraint("/repo/project/README.md", "/repo/project"); got != "" {
 		t.Fatalf("expected repo path to be allowed, got error: %s", got)
 	}
-	if got := validateReadablePathWithConstraint("/trooper/project/README.md", "/repo/project"); !strings.Contains(got, "working_directory") {
+	if got := validateReadablePathWithConstraint("/workspace/project/README.md", "/repo/project"); !strings.Contains(got, "working_directory") {
 		t.Fatalf("expected working_directory violation, got: %q", got)
 	}
 }
@@ -122,34 +122,34 @@ func TestBuildGrepCommand(t *testing.T) {
 		{
 			name:         "basic grep",
 			pattern:      "func main",
-			path:         "/trooper",
-			wantContains: []string{"grep", "-rn", "-E", "--", "func main", "/trooper"},
+			path:         "/workspace",
+			wantContains: []string{"grep", "-rn", "-E", "--", "func main", "/workspace"},
 		},
 		{
 			name:         "with include filter",
 			pattern:      "import",
-			path:         "/trooper",
+			path:         "/workspace",
 			include:      "*.py",
 			wantContains: []string{"--include=*.py"},
 		},
 		{
 			name:         "with context lines",
 			pattern:      "TODO",
-			path:         "/trooper",
+			path:         "/workspace",
 			contextLines: 3,
 			wantContains: []string{"-C3"},
 		},
 		{
 			name:         "with max results",
 			pattern:      "error",
-			path:         "/trooper",
+			path:         "/workspace",
 			maxResults:   100,
 			wantContains: []string{"-m100"},
 		},
 		{
 			name:         "excludes default dirs",
 			pattern:      "test",
-			path:         "/trooper",
+			path:         "/workspace",
 			wantContains: []string{"--exclude-dir=node_modules", "--exclude-dir=.git", "--exclude-dir=__pycache__"},
 		},
 	}
@@ -182,21 +182,21 @@ func TestBuildFindCommand(t *testing.T) {
 		{
 			name:         "simple name pattern",
 			pattern:      "*.ts",
-			path:         "/trooper",
+			path:         "/workspace",
 			maxResults:   100,
-			wantContains: []string{"find", "/trooper", "-name", "*.ts", "-type", "f"},
+			wantContains: []string{"find", "/workspace", "-name", "*.ts", "-type", "f"},
 		},
 		{
 			name:         "deep glob strips prefix",
 			pattern:      "**/*.py",
-			path:         "/trooper",
+			path:         "/workspace",
 			maxResults:   100,
 			wantContains: []string{"-name", "*.py"},
 		},
 		{
 			name:         "prunes excluded dirs",
 			pattern:      "*.go",
-			path:         "/trooper",
+			path:         "/workspace",
 			maxResults:   100,
 			wantContains: []string{"-prune"},
 		},

@@ -87,8 +87,8 @@ export function ShellTab() {
                                 <Iconify.Icon icon="heroicons:command-line" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No sandbox selected</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sandbox selected</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Select a running sandbox to open a shell.
                         </p>
                     </div>

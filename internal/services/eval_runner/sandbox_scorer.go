@@ -38,8 +38,8 @@ func NewSandboxScorer(manager *sandbox.SandboxManager) *SandboxScorer {
 // ScoreInSandbox runs a scorer inside a sandbox container.
 // For code scorers: writes the script + input, executes, parses stdout.
 // For LLM judge scorers: writes a wrapper script that calls the gateway endpoint.
-func (s *SandboxScorer) ScoreInSandbox(ctx context.Context, runID, tenantID string, cfg ScoreConfig, input CodeScorerInput) (*ScoreResult, error) {
-	sessionID := fmt.Sprintf("eval-%s-%s", runID, cfg.ID)
+func (s *SandboxScorer) ScoreInSandbox(ctx context.Context, namespace, tenantID string, cfg ScoreConfig, input CodeScorerInput) (*ScoreResult, error) {
+	sessionID := fmt.Sprintf("eval-%s-%s", namespace, cfg.ID)
 
 	if err := s.ensureSandbox(ctx, sessionID, tenantID, cfg); err != nil {
 		return nil, fmt.Errorf("sandbox setup failed: %w", err)
@@ -147,7 +147,7 @@ func (s *SandboxScorer) runJudgeInSandbox(ctx context.Context, sessionID string,
 	outputJSON, _ := json.Marshal(input.Output)
 	expectedJSON, _ := json.Marshal(input.ExpectedOutput)
 
-	userPrompt := buildJudgePrompt(cfg.EvalPrompt, input.Input, input.Output, input.ExpectedOutput, input.Context)
+	userPrompt := buildJudgePrompt(cfg.EvalPrompt, input.Input, input.Output, input.ExpectedOutput, input.Metadata, input.Context)
 
 	gatewayURL := evalRunnerGatewayURL()
 
@@ -212,24 +212,18 @@ print(content)
 
 // DestroyRunSandboxes cleans up all sandboxes for a given run.
 func (s *SandboxScorer) DestroyRunSandboxes(ctx context.Context, runID string) {
-	s.mu.Lock()
-	var toDestroy []string
 	prefix := fmt.Sprintf("eval-%s-", runID)
+	if err := s.manager.DestroyBySessionPrefix(ctx, prefix); err != nil {
+		logger.WithFields("eval_run_id", runID).WithError(err).Warn("eval_runner: sandbox prefix cleanup failed")
+	}
+
+	s.mu.Lock()
 	for sid := range s.sessions {
 		if strings.HasPrefix(sid, prefix) {
-			toDestroy = append(toDestroy, sid)
+			delete(s.sessions, sid)
 		}
 	}
 	s.mu.Unlock()
-
-	for _, sid := range toDestroy {
-		if err := s.manager.Destroy(ctx, sid); err != nil {
-			logger.WithFields("session_id", sid).WithError(err).Warn("eval_runner: sandbox cleanup failed")
-		}
-		s.mu.Lock()
-		delete(s.sessions, sid)
-		s.mu.Unlock()
-	}
 }
 
 func defaultSandboxImage(language string) string {

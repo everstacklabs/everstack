@@ -161,7 +161,7 @@ function SessionView({ sessionId, agentId, initialModel }: { sessionId: string; 
   if (!effectiveSession) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-sm text-white/40">Session not found.</p>
+        <p className="text-sm text-white/40 light:text-black/40">Session not found.</p>
       </div>
     )
   }
@@ -268,8 +268,8 @@ function NewChatView({
         {/* Logo + heading */}
         <div className="text-center space-y-2">
           <img src="/everstack-logo.svg" alt="Everstack" className="h-10 mx-auto mb-4" />
-          <h1 className="text-2xl font-semibold text-white">How can I help you?</h1>
-          <p className="text-sm text-white/40">Manage agents, query traces, and control your platform.</p>
+          <h1 className="text-2xl font-semibold text-white light:text-brand-main-50">How can I help you?</h1>
+          <p className="text-sm text-white/40 light:text-black/40">Manage agents, query traces, and control your platform.</p>
         </div>
 
         {/* Prompt bar */}
@@ -312,18 +312,18 @@ function NewChatView({
         </div>
 
         {platformAgentError && !platformAgentId ? (
-          <div className="flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200/80">
+          <div className="flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200/80 light:text-amber-700/80">
             <AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
             <div className="min-w-0 space-y-0.5">
-              <p className="font-medium text-amber-200">Platform agent unavailable.</p>
-              <p className="text-amber-200/60 break-words">{platformAgentError.message}</p>
-              <p className="text-amber-200/50">Pick one of your agents above to keep going.</p>
+              <p className="font-medium text-amber-200 light:text-amber-700">Platform agent unavailable.</p>
+              <p className="text-amber-200/60 light:text-amber-700/60 break-words">{platformAgentError.message}</p>
+              <p className="text-amber-200/50 light:text-amber-700/50">Pick one of your agents above to keep going.</p>
             </div>
           </div>
         ) : null}
 
         {!effectiveAgentId && !isPlatformAgentLoading && !isUserAgentsLoading ? (
-          <div className="rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs text-white/50 text-center">
+          <div className="rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs text-white/50 light:text-black/50 text-center">
             No agents available yet. Create one in Agents to start chatting.
           </div>
         ) : null}
@@ -337,7 +337,7 @@ function NewChatView({
                 setContext(topic.label.toLowerCase())
                 composerRef.current?.focus()
               }}
-              className="flex items-center gap-1.5 rounded-full border border-brand-main-600 bg-brand-main-800/40 px-3 py-1.5 text-xs text-white/50 transition-colors hover:border-brand-main-500 hover:text-white/70 hover:bg-brand-main-800/60"
+              className="flex items-center gap-1.5 rounded-full border border-brand-main-600 bg-brand-main-800/40 px-3 py-1.5 text-xs text-white/50 light:text-black/50 transition-colors hover:border-brand-main-500 hover:text-white/70 light:hover:text-black/70 hover:bg-brand-main-800/60"
             >
               <Iconify.Icon icon={topic.icon} className="size-3.5" />
               {topic.label}
@@ -392,7 +392,7 @@ function AgentPicker({
       <button
         onClick={() => setOpen(!open)}
         disabled={!options.length}
-        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 transition-colors hover:text-white/90 hover:border-brand-main-600 disabled:opacity-50 disabled:cursor-not-allowed"
+        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 transition-colors hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600 disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <Bot className="size-3.5" />
         <span className="max-w-[140px] truncate">{label}</span>
@@ -414,7 +414,7 @@ function AgentPicker({
             >
               <span className="text-xs font-medium truncate">{option.label}</span>
               {option.sublabel ? (
-                <span className="text-[10px] text-white/40 truncate shrink-0 max-w-[80px]">{option.sublabel}</span>
+                <span className="text-[10px] text-white/40 light:text-black/40 truncate shrink-0 max-w-[80px]">{option.sublabel}</span>
               ) : null}
             </button>
           ))}

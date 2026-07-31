@@ -161,13 +161,13 @@ const SECTIONS: {
 
 const panelClass =
   'rounded border border-brand-main-600 bg-brand-main-900/50'
-const inputClass = 'bg-brand-main-900/60 border-brand-main-600 text-zinc-200'
+const inputClass = 'bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800'
 const selectTriggerClass =
-  'bg-brand-main-900/60 border-brand-main-600 text-zinc-200'
+  'bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800'
 const selectContentClass =
-  'bg-brand-main-900 border-brand-main-600 text-zinc-200'
+  'bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800'
 const brandActionButtonClass =
-  'h-8 gap-1.5 px-3 text-xs border-brand-main-600 text-zinc-400 hover:text-white'
+  'h-8 gap-1.5 px-3 text-xs border-brand-main-600 text-zinc-400 light:text-zinc-600 hover:text-white light:hover:text-brand-main-50'
 const brandPrimaryButtonClass = 'h-8 gap-1.5 px-3 text-xs'
 
 function SettingsRoute() {
@@ -194,10 +194,10 @@ function SettingsRoute() {
           <div className="px-2 pb-2 pt-1">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-white">
+                <h2 className="text-sm font-semibold text-white light:text-brand-main-50">
                   Operational Settings
                 </h2>
-                <p className="mt-1 text-[11px] leading-relaxed text-white/50">
+                <p className="mt-1 text-[11px] leading-relaxed text-white/50 light:text-black/50">
                   Tune the live agent without duplicating basic setup.
                 </p>
               </div>
@@ -234,14 +234,14 @@ function SettingsRoute() {
                   className={`w-full rounded px-2.5 py-2 text-left transition-colors ${
                     isActive
                       ? 'border border-brand-secondary-500/35 bg-brand-secondary-600/15 text-brand-secondary-200'
-                      : 'border border-transparent text-brand-main-200 hover:border-brand-main-600 hover:bg-brand-main-800/60 hover:text-white'
-                  }`}
+                      : 'border border-transparent text-brand-main-200 hover:border-brand-main-600 hover:bg-brand-main-800/60 hover:text-white light:hover:text-brand-main-50'
+                  } light:hover:text-brand-main-50`}
                 >
                   <span className="flex items-center gap-2 text-xs font-medium">
                     <Icon className="size-3.5 shrink-0" />
                     {item.label}
                   </span>
-                  <span className="mt-1 block pl-5 text-[10px] leading-snug text-white/40">
+                  <span className="mt-1 block pl-5 text-[10px] leading-snug text-white/40 light:text-black/40">
                     {item.description}
                   </span>
                 </button>
@@ -381,7 +381,7 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
           description="Approval posture for task execution and tool usage."
         >
           <div className="space-y-2">
-            <Label className="text-xs text-white/60">
+            <Label className="text-xs text-white/60 light:text-black/60">
               Task permission mode
             </Label>
             <Select value={permissionMode} onValueChange={setPermissionMode}>
@@ -417,11 +417,11 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
               placeholder="Default"
             />
             <div className="space-y-2">
-              <Label className="text-xs text-white/60">Working directory</Label>
+              <Label className="text-xs text-white/60 light:text-black/60">Working directory</Label>
               <Input
                 value={workingDirectory}
                 onChange={(event) => setWorkingDirectory(event.target.value)}
-                placeholder="/trooper"
+                placeholder="/workspace"
                 className={inputClass}
               />
             </div>
@@ -433,7 +433,7 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
           description="Disable platform-injected runtime tools without changing the agent's basic tool list."
         >
           <div className="space-y-2">
-            <Label className="text-xs text-white/60">
+            <Label className="text-xs text-white/60 light:text-black/60">
               Disabled runtime tools
             </Label>
             <Input
@@ -442,7 +442,7 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
               placeholder="shell, browser, memory_store"
               className={inputClass}
             />
-            <p className="text-[11px] leading-relaxed text-white/40">
+            <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
               Comma-separated tool names. The basic enabled tools still live in
               the Edit panel.
             </p>
@@ -570,7 +570,7 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
           />
           <FieldGrid>
             <div className="space-y-2">
-              <Label className="text-xs text-white/60">Scope</Label>
+              <Label className="text-xs text-white/60 light:text-black/60">Scope</Label>
               <Select value={scope} onValueChange={setScope}>
                 <SelectTrigger className={selectTriggerClass}>
                   <SelectValue />
@@ -620,7 +620,7 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
               size="sm"
               disabled={memories.length === 0 || deactivateMemory.isPending}
               onClick={handleDeactivateMemories}
-              className={`${brandActionButtonClass} border-red-500/25 text-red-300 hover:bg-red-500/10`}
+              className={`${brandActionButtonClass} border-red-500/25 text-red-300 light:text-red-600 hover:bg-red-500/10`}
             >
               {deactivateMemory.isPending ? 'Clearing...' : 'Deactivate active'}
             </Button>
@@ -859,7 +859,7 @@ function EnvironmentPanel({
           </div>
           {mode === 'existing' ? (
             <div className="space-y-2">
-              <Label className="text-xs text-white/60">Running sandbox</Label>
+              <Label className="text-xs text-white/60 light:text-black/60">Running sandbox</Label>
               <Select
                 value={linkedSessionId}
                 onValueChange={setLinkedSessionId}
@@ -881,26 +881,26 @@ function EnvironmentPanel({
                   )}
                 </SelectContent>
               </Select>
-              <p className="text-[11px] leading-relaxed text-white/40">
+              <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
                 The agent will share this sandbox instead of creating its own.
                 Resource fields are ignored while linked.
               </p>
             </div>
           ) : (
-            <p className="text-[11px] leading-relaxed text-white/40">
+            <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
               The agent gets a dedicated sandbox with the resource and network
               shape you configure below.
             </p>
           )}
         </SettingsCard>
 
-        {mode === 'new' && (
+        {mode ==='new' && (
           <SettingsCard
             title="Resources"
             description="Configured sandbox envelope"
           >
             <div className="space-y-2">
-              <Label className="text-xs text-white/60">Image</Label>
+              <Label className="text-xs text-white/60 light:text-black/60">Image</Label>
               <Input
                 value={image}
                 onChange={(event) => setImage(event.target.value)}
@@ -937,13 +937,13 @@ function EnvironmentPanel({
           </SettingsCard>
         )}
 
-        {mode === 'new' && (
+        {mode ==='new' && (
           <SettingsCard
             title="Source control"
             description="Optional repository pre-mounted at /repo"
           >
             <div className="space-y-2">
-              <Label className="text-xs text-white/60">Repo URL</Label>
+              <Label className="text-xs text-white/60 light:text-black/60">Repo URL</Label>
               <Input
                 value={gitRepoUrl}
                 onChange={(event) => setGitRepoUrl(event.target.value)}
@@ -952,7 +952,7 @@ function EnvironmentPanel({
               />
             </div>
             <div className="space-y-2">
-              <Label className="text-xs text-white/60">Branch</Label>
+              <Label className="text-xs text-white/60 light:text-black/60">Branch</Label>
               <Input
                 value={gitBranch}
                 onChange={(event) => setGitBranch(event.target.value)}
@@ -969,13 +969,13 @@ function EnvironmentPanel({
           </SettingsCard>
         )}
 
-        {mode === 'new' && (
+        {mode ==='new' && (
           <SettingsCard
             title="Network"
             description="Egress mode and allowed hosts"
           >
             <div className="space-y-2">
-              <Label className="text-xs text-white/60">Network mode</Label>
+              <Label className="text-xs text-white/60 light:text-black/60">Network mode</Label>
               <Select value={networkMode} onValueChange={setNetworkMode}>
                 <SelectTrigger className={selectTriggerClass}>
                   <SelectValue />
@@ -991,19 +991,18 @@ function EnvironmentPanel({
                 </SelectContent>
               </Select>
             </div>
-            {networkMode === 'whitelist' && (
+            {networkMode ==='whitelist' && (
               <div className="space-y-2">
-                <Label className="text-xs text-white/60">Allowed hosts</Label>
+                <Label className="text-xs text-white/60 light:text-black/60">Allowed hosts</Label>
                 <Textarea
                   value={allowedHosts}
                   onChange={(event) => setAllowedHosts(event.target.value)}
-                  placeholder={
-                    'registry.npmjs.org\n*.pypi.org\ngithub.com'
+                  placeholder={'registry.npmjs.org\n*.pypi.org\ngithub.com'
                   }
                   rows={5}
                   className={`${inputClass} font-mono text-xs`}
                 />
-                <p className="text-[11px] leading-relaxed text-white/40">
+                <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
                   One host per line. Wildcards like <code>*.example.com</code>{' '}
                   are matched at the DNS proxy.
                 </p>
@@ -1017,12 +1016,12 @@ function EnvironmentPanel({
         className={`${panelClass} mt-3 flex flex-wrap items-center justify-between gap-3 p-3`}
       >
         <div className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400/80" />
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400/80 light:text-amber-700/80" />
           <div>
-            <p className="text-sm font-medium text-white">
+            <p className="text-sm font-medium text-white light:text-brand-main-50">
               Changes restart the sandbox
             </p>
-            <p className="mt-1 text-xs text-white/50">
+            <p className="mt-1 text-xs text-white/50 light:text-black/50">
               Applying a new resource shape, network mode, repo binding, or
               source toggle recreates the sandbox. In-flight session work may
               be interrupted. Environment variables are still managed in the
@@ -1047,7 +1046,7 @@ function EnvironmentPanel({
             disabled={
               !dirty ||
               updateMutation.isPending ||
-              (mode === 'existing' && !linkedSessionId)
+              (mode ==='existing' && !linkedSessionId)
             }
             onClick={() => setConfirmOpen(true)}
             className={brandPrimaryButtonClass}
@@ -1065,13 +1064,13 @@ function EnvironmentPanel({
           <AlertDialogHeader className="p-5 pb-4 sm:text-left">
             <div className="flex items-start gap-3">
               <div className="shrink-0 size-9 rounded-md bg-amber-500/10 border border-amber-500/25 flex items-center justify-center">
-                <AlertTriangle size={18} className="text-amber-400" />
+                <AlertTriangle size={18} className="text-amber-400 light:text-amber-700" />
               </div>
               <div className="flex-1 min-w-0">
-                <AlertDialogTitle className="text-white text-[15px] font-semibold leading-tight">
+                <AlertDialogTitle className="text-white light:text-brand-main-50 text-[15px] font-semibold leading-tight">
                   Restart the sandbox?
                 </AlertDialogTitle>
-                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 leading-relaxed">
+                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 light:text-black/55 leading-relaxed">
                   Saving these changes recreates the agent's sandbox with the
                   new shape. Any in-flight session work running inside the
                   sandbox will be lost. Linked sandboxes are re-attached
@@ -1083,7 +1082,7 @@ function EnvironmentPanel({
           <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
             <AlertDialogCancel
               disabled={updateMutation.isPending}
-              className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 hover:bg-brand-main-800 hover:text-white"
+              className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 light:text-black/75 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50"
             >
               Cancel
             </AlertDialogCancel>
@@ -1109,7 +1108,7 @@ function modeButtonClass(active: boolean) {
   return `inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs transition-colors ${
     active
       ? 'border-brand-secondary-500 bg-brand-secondary-500/15 text-brand-secondary-400'
-      : 'border-brand-main-700 bg-brand-main-900/60 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-200'
+      : 'border-brand-main-700 bg-brand-main-900/60 text-zinc-400 light:text-zinc-600 hover:border-brand-main-500 hover:text-zinc-200 light:hover:text-zinc-800'
   }`
 }
 
@@ -1165,7 +1164,7 @@ function CollaborationPanel({ agent }: { agent: AgentDefinition }) {
           description="Connect this agent to another persistent agent."
         >
           <div className="space-y-2">
-            <Label className="text-xs text-white/60">Target agent</Label>
+            <Label className="text-xs text-white/60 light:text-black/60">Target agent</Label>
             <Select value={targetId} onValueChange={setTargetId}>
               <SelectTrigger className={selectTriggerClass}>
                 <SelectValue placeholder="Select an agent" />
@@ -1333,17 +1332,17 @@ function DiagnosticsPanel({ agent }: { agent: AgentDefinition }) {
                     className="rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-[11px] text-white/70">
+                      <span className="truncate font-mono text-[11px] text-white/70 light:text-black/70">
                         {session.id}
                       </span>
                       <Badge
                         variant="outline"
-                        className="border-brand-main-600 text-[10px] text-white/55"
+                        className="border-brand-main-600 text-[10px] text-white/55 light:text-black/55"
                       >
                         {sessionStatusLabel(session.status)}
                       </Badge>
                     </div>
-                    <p className="mt-1 text-[11px] text-white/40">
+                    <p className="mt-1 text-[11px] text-white/40 light:text-black/40">
                       {session.turnCount} turns
                     </p>
                   </div>
@@ -1477,8 +1476,8 @@ function PanelHeader({
 }) {
   return (
     <div className="mb-3 shrink-0 rounded border border-brand-main-600 bg-brand-main-900/50 px-4 py-3">
-      <h1 className="text-base font-semibold text-white">{title}</h1>
-      <p className="mt-1 max-w-3xl text-xs leading-relaxed text-white/50">
+      <h1 className="text-base font-semibold text-white light:text-brand-main-50">{title}</h1>
+      <p className="mt-1 max-w-3xl text-xs leading-relaxed text-white/50 light:text-black/50">
         {description}
       </p>
     </div>
@@ -1507,9 +1506,9 @@ function SettingsCard({
   return (
     <section className={`${panelClass} p-4 ${className}`}>
       <div className="mb-3">
-        <h2 className="text-sm font-medium text-white">{title}</h2>
+        <h2 className="text-sm font-medium text-white light:text-brand-main-50">{title}</h2>
         {description && (
-          <p className="mt-1 text-xs leading-relaxed text-white/50">
+          <p className="mt-1 text-xs leading-relaxed text-white/50 light:text-black/50">
             {description}
           </p>
         )}
@@ -1536,7 +1535,7 @@ function NumberField({
 }) {
   return (
     <div className="space-y-2">
-      <Label className="text-xs text-white/60">{label}</Label>
+      <Label className="text-xs text-white/60 light:text-black/60">{label}</Label>
       <Input
         type="number"
         min={0}
@@ -1563,8 +1562,8 @@ function ToggleRow({
   return (
     <div className="flex items-start justify-between gap-4 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2.5">
       <div>
-        <p className="text-sm text-white/80">{title}</p>
-        <p className="mt-1 text-[11px] leading-relaxed text-white/40">
+        <p className="text-sm text-white/80 light:text-black/80">{title}</p>
+        <p className="mt-1 text-[11px] leading-relaxed text-white/40 light:text-black/40">
           {description}
         </p>
       </div>
@@ -1608,8 +1607,8 @@ function SummaryList({ rows }: { rows: [string, string][] }) {
           key={label}
           className="grid grid-cols-[132px_minmax(0,1fr)] gap-3 px-3 py-2"
         >
-          <dt className="text-[11px] text-white/40">{label}</dt>
-          <dd className="min-w-0 truncate text-xs text-white/70">{value}</dd>
+          <dt className="text-[11px] text-white/40 light:text-black/40">{label}</dt>
+          <dd className="min-w-0 truncate text-xs text-white/70 light:text-black/70">{value}</dd>
         </div>
       ))}
     </dl>
@@ -1629,17 +1628,17 @@ function PostureCard({
 }) {
   const toneClass =
     tone === 'good'
-      ? 'border-green-500/25 bg-green-500/10 text-green-300'
+      ? 'border-green-500/25 bg-green-500/10 text-green-300 light:text-green-600'
       : tone === 'warn'
-        ? 'border-yellow-500/25 bg-yellow-500/10 text-yellow-300'
-        : 'border-brand-main-600 bg-brand-main-900/60 text-white/60'
+        ? 'border-yellow-500/25 bg-yellow-500/10 text-yellow-300 light:text-yellow-700'
+        : 'border-brand-main-600 bg-brand-main-900/60 text-white/60 light:text-black/60'
   return (
     <div className={`${panelClass} p-4`}>
-      <p className="text-xs text-white/50">{title}</p>
+      <p className="text-xs text-white/50 light:text-black/50">{title}</p>
       <div className={`mt-3 rounded border px-3 py-2 text-sm ${toneClass}`}>
         {value}
       </div>
-      <p className="mt-3 text-[11px] leading-relaxed text-white/40">
+      <p className="mt-3 text-[11px] leading-relaxed text-white/40 light:text-black/40">
         {description}
       </p>
     </div>
@@ -1649,8 +1648,8 @@ function PostureCard({
 function CheckItem({ label }: { label: string }) {
   return (
     <div className="flex items-start gap-2 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2">
-      <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-green-400/80" />
-      <span className="text-xs leading-relaxed text-white/60">{label}</span>
+      <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-green-400/80 light:text-green-600/80" />
+      <span className="text-xs leading-relaxed text-white/60 light:text-black/60">{label}</span>
     </div>
   )
 }
@@ -1667,10 +1666,10 @@ function LinkedAgentRow({
   return (
     <div className="flex items-center justify-between gap-3 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2.5">
       <div className="min-w-0">
-        <p className="truncate text-sm text-white/80">
+        <p className="truncate text-sm text-white/80 light:text-black/80">
           {link.targetName || link.targetId}
         </p>
-        <p className="mt-1 flex items-center gap-2 text-[11px] text-white/35">
+        <p className="mt-1 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
           <span>{linkTypeLabel(link.linkType)}</span>
           <span>/</span>
           <span>{linkProtocolLabel(link.protocol)}</span>
@@ -1682,7 +1681,7 @@ function LinkedAgentRow({
         size="sm"
         disabled={isDeleting}
         onClick={onDelete}
-        className="h-8 px-2 text-white/45 hover:text-red-300"
+        className="h-8 px-2 text-white/45 light:text-black/45 hover:text-red-300 light:hover:text-red-600"
       >
         <Trash2 className="size-3.5" />
       </Button>
@@ -1712,8 +1711,8 @@ function DangerAction({
       className={`${panelClass} flex items-center justify-between gap-4 p-4`}
     >
       <div>
-        <h2 className="text-sm font-medium text-white">{title}</h2>
-        <p className="mt-1 text-xs leading-relaxed text-white/50">
+        <h2 className="text-sm font-medium text-white light:text-brand-main-50">{title}</h2>
+        <p className="mt-1 text-xs leading-relaxed text-white/50 light:text-black/50">
           {description}
         </p>
       </div>
@@ -1738,7 +1737,7 @@ function DangerAction({
 
 function EmptyState({ label }: { label: string }) {
   return (
-    <div className="rounded border border-dashed border-brand-main-600 bg-brand-main-900/40 px-3 py-6 text-center text-xs text-white/40">
+    <div className="rounded border border-dashed border-brand-main-600 bg-brand-main-900/40 px-3 py-6 text-center text-xs text-white/40 light:text-black/40">
       {label}
     </div>
   )

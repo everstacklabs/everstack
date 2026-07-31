@@ -41,7 +41,7 @@ function SectionHeader({
       className="flex items-center justify-between w-full group py-2.5"
     >
       <div className="text-left">
-        <h4 className="text-sm font-semibold text-white">{title}</h4>
+        <h4 className="text-sm font-semibold text-white light:text-brand-main-50">{title}</h4>
         <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
       </div>
       <Iconify.Icon
@@ -138,7 +138,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
       {/* Enable Agents toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white text-sm">Enable Agents</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable Agents</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Enable AI agent capabilities
           </p>
@@ -164,7 +164,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
             <div className="pb-4 space-y-4">
               <div className="flex items-center justify-between py-2.5">
                 <div>
-                  <Label className="text-white text-sm">Enable Memory</Label>
+                  <Label className="text-white light:text-brand-main-50 text-sm">Enable Memory</Label>
                   <p className="text-xs text-brand-main-200 mt-0.5">
                     Controls features.enable_memory
                   </p>
@@ -185,7 +185,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       updateMemory({ ...(config.memory ?? {}), backend: value })
                     }
                   >
-                    <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                    <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -211,7 +211,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                         })
                       }}
                     >
-                      <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                      <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                         <SelectValue placeholder="Select embedding model" />
                       </SelectTrigger>
                       <SelectContent>
@@ -253,7 +253,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                         embeddingModels: [nextFirst, ...prev.slice(1)],
                       })
                     }}
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
               )}
@@ -267,7 +267,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                         updateMemoryNested('qdrant', { address: e.target.value })
                       }
                       placeholder="localhost:6334"
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Qdrant API Key">
@@ -276,7 +276,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       onChange={(e) =>
                         updateMemoryNested('qdrant', { apiKey: e.target.value })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -290,7 +290,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       onChange={(e) =>
                         updateMemoryNested('pinecone', { apiKey: e.target.value })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Pinecone Cloud">
@@ -299,7 +299,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       onChange={(e) =>
                         updateMemoryNested('pinecone', { cloud: e.target.value })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Pinecone Region">
@@ -308,7 +308,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       onChange={(e) =>
                         updateMemoryNested('pinecone', { region: e.target.value })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Pinecone Environment">
@@ -317,7 +317,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       onChange={(e) =>
                         updateMemoryNested('pinecone', { environment: e.target.value })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>
@@ -332,7 +332,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                         updateMemoryNested('weaviate', { url: e.target.value })
                       }
                       placeholder="http://localhost:8080"
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                   <Field label="Weaviate API Key">
@@ -341,7 +341,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       onChange={(e) =>
                         updateMemoryNested('weaviate', { apiKey: e.target.value })
                       }
-                      className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                      className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
                 </div>

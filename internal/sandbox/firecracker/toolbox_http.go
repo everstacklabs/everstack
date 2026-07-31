@@ -24,6 +24,7 @@ const defaultToolboxHTTPTimeout = 30 * time.Second
 type toolboxHTTPClient struct {
 	baseURL string
 	client  *http.Client
+	token   string // per-VM bearer token sent as Authorization on every request
 }
 
 type toolboxHTTPResponse struct {
@@ -31,7 +32,7 @@ type toolboxHTTPResponse struct {
 	Error  string          `json:"error,omitempty"`
 }
 
-func newToolboxHTTPClientForGuest(guestIP string, timeout time.Duration) (*toolboxHTTPClient, bool) {
+func newToolboxHTTPClientForGuest(guestIP, token string, timeout time.Duration) (*toolboxHTTPClient, bool) {
 	if guestIP == "" {
 		return nil, false
 	}
@@ -42,6 +43,7 @@ func newToolboxHTTPClientForGuest(guestIP string, timeout time.Duration) (*toolb
 	return &toolboxHTTPClient{
 		baseURL: "http://" + host,
 		client:  &http.Client{Timeout: timeout},
+		token:   token,
 	}, true
 }
 
@@ -49,7 +51,7 @@ func (vm *MicroVM) toolboxHTTPClient(timeout time.Duration) (*toolboxHTTPClient,
 	if vm == nil || vm.Network == nil || vm.Network.GuestIP == "" {
 		return nil, false
 	}
-	return newToolboxHTTPClientForGuest(vm.Network.GuestIP, timeout)
+	return newToolboxHTTPClientForGuest(vm.Network.GuestIP, vm.AgentToken, timeout)
 }
 
 func (vm *MicroVM) ToolboxExec(ctx context.Context, cmd ExecCommand) (*sandbox.ExecResult, error) {
@@ -251,6 +253,9 @@ func (c *toolboxHTTPClient) call(ctx context.Context, method string, reqBody any
 		return fmt.Errorf("build toolbox HTTP request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -264,6 +269,15 @@ func (c *toolboxHTTPClient) call(ctx context.Context, method string, reqBody any
 	}
 	if envelope.Error != "" {
 		return fmt.Errorf("guest agent error: %s", envelope.Error)
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		// Log 401 distinctly from a transport failure. Falling back to vsock
+		// keeps the call working (vsock is host-only), but a PERSISTENT 401
+		// means the host/guest token drifted and :8080 is silently unused —
+		// otherwise invisible. Surface it so an auth regression is diagnosable.
+		logger.WithFields("url", c.baseURL, "endpoint", endpoint).
+			Warn("firecracker_toolbox: :8080 auth rejected (token mismatch); falling back to vsock")
+		return fmt.Errorf("%w: unauthorized (401)", ErrToolboxHTTPUnavailable)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("%w: status %d", ErrToolboxHTTPUnavailable, resp.StatusCode)

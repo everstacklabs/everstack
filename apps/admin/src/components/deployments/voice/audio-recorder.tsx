@@ -295,7 +295,7 @@ export function AudioRecorder({ onRecorded }: AudioRecorderProps) {
                     >
                         <Icon
                             icon={playing ? 'lucide:pause' : 'lucide:play'}
-                            className="h-3.5 w-3.5 text-white"
+                            className="h-3.5 w-3.5 text-white light:text-brand-main-50"
                         />
                     </button>
                     <div className="flex-1 min-w-0 space-y-1">
@@ -309,10 +309,10 @@ export function AudioRecorder({ onRecorded }: AudioRecorderProps) {
                             className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-brand-main-700 accent-emerald-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-500"
                         />
                         <div className="flex items-center justify-between">
-                            <span className="text-[10px] text-white/40">
+                            <span className="text-[10px] text-white/40 light:text-black/40">
                                 {formatTime(playbackTime)} / {formatTime(recordedDuration)}
                             </span>
-                            <span className="text-[10px] text-emerald-400 flex items-center gap-1">
+                            <span className="text-[10px] text-emerald-400 light:text-emerald-600 flex items-center gap-1">
                                 <Icon icon="lucide:check" className="h-3 w-3" />
                                 Recorded
                             </span>
@@ -325,7 +325,7 @@ export function AudioRecorder({ onRecorded }: AudioRecorderProps) {
                             className="p-1.5 rounded hover:bg-brand-main-600 transition-colors"
                             title="Re-record"
                         >
-                            <Icon icon="lucide:rotate-ccw" className="h-3.5 w-3.5 text-white/50 hover:text-white" />
+                            <Icon icon="lucide:rotate-ccw" className="h-3.5 w-3.5 text-white/50 light:text-black/50 hover:text-white light:hover:text-brand-main-50" />
                         </button>
                         <button
                             type="button"
@@ -333,7 +333,7 @@ export function AudioRecorder({ onRecorded }: AudioRecorderProps) {
                             className="p-1.5 rounded hover:bg-red-500/20 transition-colors"
                             title="Remove recording"
                         >
-                            <Icon icon="lucide:x" className="h-3.5 w-3.5 text-white/50 hover:text-red-400" />
+                            <Icon icon="lucide:x" className="h-3.5 w-3.5 text-white/50 light:text-black/50 hover:text-red-400 light:hover:text-red-600" />
                         </button>
                     </div>
                 </div>
@@ -353,7 +353,7 @@ export function AudioRecorder({ onRecorded }: AudioRecorderProps) {
                             <Icon icon="lucide:square" className="mr-2 h-3 w-3" />
                             Stop ({formatTime(duration)})
                         </Button>
-                        <span className="text-[10px] text-white/40">
+                        <span className="text-[10px] text-white/40 light:text-black/40">
                             {remaining}s remaining
                         </span>
                     </>

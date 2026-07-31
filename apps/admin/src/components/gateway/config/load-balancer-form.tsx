@@ -155,7 +155,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
       {/* Enable Toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white text-sm">Enable Load Balancer</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable Load Balancer</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Distribute requests across multiple providers
           </p>
@@ -174,7 +174,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                 value={config.strategy}
                 onValueChange={(value) => updateConfig({ strategy: value })}
               >
-                <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                   <SelectValue placeholder="Select strategy" />
                 </SelectTrigger>
                 <SelectContent>
@@ -191,7 +191,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                 value={config.keySource}
                 onValueChange={(value) => updateConfig({ keySource: value })}
               >
-                <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                   <SelectValue placeholder="Select key source" />
                 </SelectTrigger>
                 <SelectContent>
@@ -209,7 +209,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
           <div className="border-t border-brand-main-600 pt-4">
             <div className="flex items-center justify-between py-2.5">
               <div>
-                <Label className="text-white text-sm">Enable Fallback</Label>
+                <Label className="text-white light:text-brand-main-50 text-sm">Enable Fallback</Label>
                 <p className="text-xs text-brand-main-200 mt-0.5">
                   Automatically try alternative providers when the primary fails
                 </p>
@@ -224,7 +224,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
               <div className="space-y-4 mt-2">
                 {/* Default fallback model */}
                 <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/30 p-4 space-y-3">
-                  <Label className="text-white text-xs font-medium">Default Fallback Model</Label>
+                  <Label className="text-white light:text-brand-main-50 text-xs font-medium">Default Fallback Model</Label>
                   <p className="text-[11px] text-brand-main-300">
                     Used when the primary model fails and no factor matches
                   </p>
@@ -237,7 +237,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                         })
                       }
                     >
-                      <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                      <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                         <SelectValue placeholder="Provider" />
                       </SelectTrigger>
                       <SelectContent>
@@ -254,7 +254,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                         })
                       }
                     >
-                      <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                      <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                         <SelectValue placeholder="Model" />
                       </SelectTrigger>
                       <SelectContent>
@@ -269,7 +269,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                 {/* Fallback Factors */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <Label className="text-white text-xs font-medium">Fallback Factors</Label>
+                    <Label className="text-white light:text-brand-main-50 text-xs font-medium">Fallback Factors</Label>
                     <Button
                       variant="ghost"
                       onClick={addFactor}
@@ -288,13 +288,13 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                         <Input
                           value={factor.name}
                           onChange={(e) => updateFactor(fi, { name: e.target.value })}
-                          className="bg-transparent border-none text-white text-sm font-medium p-0 h-auto focus-visible:ring-0"
+                          className="bg-transparent border-none text-white light:text-brand-main-50 text-sm font-medium p-0 h-auto focus-visible:ring-0"
                           placeholder="Factor name"
                         />
                         <Button
                           variant="ghost"
                           onClick={() => removeFactor(fi)}
-                          className="text-red-400 w-7.5 h-7.5 hover:text-red-300"
+                          className="text-red-400 light:text-red-600 w-7.5 h-7.5 hover:text-red-300 light:hover:text-red-600"
                         >
                           <Trash2 className="size-3.5" />
                         </Button>
@@ -307,7 +307,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                             value={factor.strategy}
                             onValueChange={(v) => updateFactor(fi, { strategy: v })}
                           >
-                            <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                            <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -323,7 +323,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                             type="number"
                             value={factor.timeoutMs ?? 30000}
                             onChange={(e) => updateFactor(fi, { timeoutMs: Number(e.target.value) })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                           />
                         </div>
                         <div>
@@ -332,7 +332,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                             type="number"
                             value={factor.backoffMs ?? 1000}
                             onChange={(e) => updateFactor(fi, { backoffMs: Number(e.target.value) })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                           />
                         </div>
                         <div>
@@ -341,7 +341,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                             type="number"
                             value={factor.maxAttempts ?? 3}
                             onChange={(e) => updateFactor(fi, { maxAttempts: Number(e.target.value) })}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                           />
                         </div>
                       </div>
@@ -367,7 +367,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                                 updateModelInFactor(fi, mi, { provider, model: '' })
                               }
                             >
-                              <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                              <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                                 <SelectValue placeholder="Provider" />
                               </SelectTrigger>
                               <SelectContent>
@@ -380,7 +380,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                               value={model.model}
                               onValueChange={(m) => updateModelInFactor(fi, mi, { model: m })}
                             >
-                              <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                              <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                                 <SelectValue placeholder="Model" />
                               </SelectTrigger>
                               <SelectContent>
@@ -392,7 +392,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                             <Button
                               variant="ghost"
                               onClick={() => removeModelFromFactor(fi, mi)}
-                              className="text-red-400 w-7.5 h-7.5 hover:text-red-300"
+                              className="text-red-400 light:text-red-600 w-7.5 h-7.5 hover:text-red-300 light:hover:text-red-600"
                             >
                               <Trash2 className="size-3.5" />
                             </Button>

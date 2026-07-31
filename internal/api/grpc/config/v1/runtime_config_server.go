@@ -103,7 +103,7 @@ func (s *RuntimeConfigServer) publishConfigReset(ctx context.Context, tenantID, 
 // Unauthenticated when none is present. Per audit finding H6 the tenant boundary
 // is never derived from a client header, so a missing tenant here means the
 // request was not tenant-authenticated and must be rejected rather than silently
-// reading or writing the empty-tenant ('') runtime-config row.
+// reading or writing the empty-tenant ("") runtime-config row.
 func requireTenant(ctx context.Context) (string, error) {
 	tenantID := contextkeys.ExtractTenantID(ctx)
 	if tenantID == "" {

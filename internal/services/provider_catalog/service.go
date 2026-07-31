@@ -3,6 +3,7 @@ package provider_catalog
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -19,6 +20,8 @@ type ModelMetadata struct {
 	InputCostPer1K  float64
 	OutputCostPer1K float64
 	Status          string
+	ReleaseDate     string
+	AddedInVersion  string
 }
 
 // ModelFamily represents a family of models
@@ -270,8 +273,11 @@ func (s *Service) buildCatalog() error {
 				InputCostPer1K:  model.InputCost,
 				OutputCostPer1K: model.OutputCost,
 				Status:          model.Status,
+				ReleaseDate:     model.ReleaseDate,
+				AddedInVersion:  model.AddedInVersion,
 			})
 		}
+		sortModelsByReleaseDate(entry.Models)
 
 		// Merge with provider details from providers.yaml if available
 		if providerDetails, exists := providersToUse.Providers[providerKey]; exists {
@@ -330,6 +336,34 @@ func (s *Service) buildCatalog() error {
 	}
 
 	return nil
+}
+
+// sortModelsByReleaseDate keeps the provider picker predictable: dated models
+// are ordered newest-first, while legacy entries without a release date retain
+// a deterministic alphabetical order at the end.
+func sortModelsByReleaseDate(models []ModelMetadata) {
+	sort.SliceStable(models, func(i, j int) bool {
+		left := models[i]
+		right := models[j]
+
+		switch {
+		case left.ReleaseDate != "" && right.ReleaseDate != "":
+			if left.ReleaseDate != right.ReleaseDate {
+				return left.ReleaseDate > right.ReleaseDate
+			}
+		case left.ReleaseDate != "":
+			return true
+		case right.ReleaseDate != "":
+			return false
+		}
+
+		leftLabel := strings.ToLower(left.DisplayName)
+		rightLabel := strings.ToLower(right.DisplayName)
+		if leftLabel != rightLabel {
+			return leftLabel < rightLabel
+		}
+		return strings.ToLower(left.Name) < strings.ToLower(right.Name)
+	})
 }
 
 // GetCatalog returns all providers in the catalog

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-export type TimeRangePreset = '15m' | '1h' | '24h' | '3d' | '7d' | '14d' | '30d' | '90d' | 'custom'
+export type TimeRangePreset = '15m' | '6h' | '12h' | '24h' | '3d' | '7d' | '14d' | '30d' | '90d' | 'custom'
 
 export interface CustomTimeRange {
     start: Date
@@ -23,17 +23,16 @@ export const useLogsStore = create<LogsStore>()(
     persist(
         (set) => ({
             isLiveMode: true, // default to live mode
-            timeRange: '1h',
+            timeRange: '15m',
             customRange: null,
 
             setLiveMode: (isLive) => set({ isLiveMode: isLive }),
             setTimeRange: (range) => set({ timeRange: range }),
             setCustomRange: (range) => set({ customRange: range }),
-            goLive: () => set({ isLiveMode: true, timeRange: '1h', customRange: null }),
+            goLive: () => set({ isLiveMode: true, timeRange: '15m', customRange: null }),
         }),
         {
             name: 'logs-view-settings', // localStorage key
         }
     )
 )
-

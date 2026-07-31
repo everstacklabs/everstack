@@ -40,21 +40,17 @@ export function executeWorkflow(
 ): AbortController {
     const abortController = new AbortController()
 
-    const req = create(ExecuteWorkflowRequestSchema, {
-        workflowId,
-        tenantId,
-        messages: messages.map((m) => ({
-            role: m.role,
-            content: m.content,
-        })),
-        metadata: metadata ?? {},
-    })
-
     console.log('[workflow-exec] starting stream', { workflowId, tenantId, messageCount: messages.length })
 
     // Start the streaming call
     const run = async () => {
         try {
+            const req = create(ExecuteWorkflowRequestSchema, {
+                workflowId,
+                tenantId,
+                messages,
+                metadata,
+            })
             const stream = workflowsClient.executeWorkflow(req, {
                 signal: abortController.signal,
             })
@@ -115,4 +111,46 @@ export function executeWorkflow(
     run()
 
     return abortController
+}
+
+/**
+ * Execute a workflow via server-streaming RPC as an async generator that yields
+ * ExecutionEvents. Preferred over the callback-based executeWorkflow for
+ * for-await consumption (e.g. the playground run store). Pass `{ signal }` to
+ * cancel; the generator stops when the signal aborts or the stream ends.
+ */
+export async function* streamWorkflowExecution(
+    params: {
+        workflowId: string
+        tenantId: string
+        messages: Array<{ role: string; content: string }>
+        metadata?: Record<string, string>
+    },
+    opts?: { signal?: AbortSignal },
+): AsyncGenerator<ExecutionEvent> {
+    const req = create(ExecuteWorkflowRequestSchema, {
+        workflowId: params.workflowId,
+        tenantId: params.tenantId,
+        messages: params.messages,
+        metadata: params.metadata,
+    })
+
+    const stream = workflowsClient.executeWorkflow(req, { signal: opts?.signal })
+
+    for await (const event of stream) {
+        if (opts?.signal?.aborted) break
+        yield {
+            type: event.type as ExecutionEvent['type'],
+            nodeId: event.nodeId,
+            nodeType: event.nodeType,
+            nodeLabel: event.nodeLabel,
+            error: event.error || undefined,
+            durationMs: event.durationMs ? Number(event.durationMs) : undefined,
+            timestamp: event.timestamp ? Number(event.timestamp) : undefined,
+            chunkContent: event.chunkContent || undefined,
+            data: event.data
+                ? Object.fromEntries(Object.entries(event.data))
+                : undefined,
+        }
+    }
 }

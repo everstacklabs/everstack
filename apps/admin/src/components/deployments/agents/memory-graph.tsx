@@ -68,6 +68,25 @@ const EDGE_STYLES: Record<string, CSSProperties> = {
   },
 }
 
+// Light-mode edge palette: amber darkened for contrast on light surfaces;
+// neutral strokes lightened so they read as subtle links rather than heavy lines.
+const EDGE_STYLES_LIGHT: Record<string, CSSProperties> = {
+  superseded: {
+    stroke: '#d97706',
+    strokeWidth: 2,
+    strokeDasharray: '6 4',
+  },
+  same_fact_key: {
+    stroke: '#a3a3a3',
+    strokeWidth: 2,
+  },
+  same_session: {
+    stroke: '#c4c4c4',
+    strokeWidth: 1.5,
+    strokeDasharray: '2 4',
+  },
+}
+
 function MemoryEdgeComponent({
   sourceX,
   sourceY,
@@ -82,6 +101,8 @@ function MemoryEdgeComponent({
   target,
 }: EdgeProps<MemoryGraphEdge>) {
   const ctx = useContext(MemoryGraphContext)
+  const chartMode = ui.useChartMode()
+  const edgeStyles = chartMode === 'light' ? EDGE_STYLES_LIGHT : EDGE_STYLES
   const kind = data?.edgeKind ?? 'same_session'
   const [path] = getSmoothStepPath({
     sourceX,
@@ -102,7 +123,7 @@ function MemoryEdgeComponent({
       style={
         {
           ...(style ?? {}),
-          ...EDGE_STYLES[kind],
+          ...edgeStyles[kind],
           opacity: dimmed ? 0.18 : 0.9,
           transition: 'opacity 160ms ease',
         } as any
@@ -119,6 +140,8 @@ const edgeTypes = { memoryEdge: MemoryEdgeComponent }
 /* ── Inner component (needs ReactFlowProvider above) ── */
 
 function MemoryGraphInner({ memories }: { memories: AgentMemoryEntry[] }) {
+  const chartMode = ui.useChartMode()
+  const isLight = chartMode === 'light'
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
@@ -201,12 +224,12 @@ function MemoryGraphInner({ memories }: { memories: AgentMemoryEntry[] }) {
             variant={BackgroundVariant.Dots}
             gap={20}
             size={1}
-            color="#323232"
+            color={isLight ? '#d4d4d4' : '#323232'}
           />
           <Panel position="top-left" className="m-4">
             <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/95 px-3 py-2 shadow-lg">
               <div className="mb-2 flex items-center justify-between gap-8 border-b border-brand-main-700 pb-2">
-                <div className="text-xs font-medium text-white">
+                <div className="text-xs font-medium text-white light:text-brand-main-50">
                   Memory graph
                 </div>
                 <div className="text-[10px] tabular-nums text-brand-main-400">
@@ -235,10 +258,10 @@ function MemoryGraphInner({ memories }: { memories: AgentMemoryEntry[] }) {
           />
           <MiniMap
             nodeColor={miniMapNodeColor}
-            maskColor="rgba(0, 0, 0, 0.6)"
+            maskColor={isLight ? 'rgba(255, 255, 255, 0.6)' : 'rgba(0, 0, 0, 0.6)'}
             style={{
-              background: '#18181b',
-              border: '1px solid #525252',
+              background: isLight ? '#f4f4f5' : '#18181b',
+              border: isLight ? '1px solid #d4d4d8' : '1px solid #525252',
             }}
             pannable
             zoomable
@@ -315,7 +338,7 @@ function DetailPanel({
               <span className="text-[10px] text-zinc-600 italic">inactive</span>
             )}
             {memory.supersededBy && (
-              <span className="text-[10px] text-amber-500/70 italic">
+              <span className="text-[10px] text-amber-500/70 light:text-amber-700/70 italic">
                 superseded
               </span>
             )}
@@ -326,7 +349,7 @@ function DetailPanel({
         </div>
         <button
           onClick={onClose}
-          className="rounded-md p-1 text-zinc-500 transition-colors hover:bg-brand-main-800 hover:text-zinc-200"
+          className="rounded-md p-1 text-zinc-500 transition-colors hover:bg-brand-main-800 hover:text-zinc-200 light:hover:text-zinc-800"
           title="Close details"
         >
           <X className="w-4 h-4" />
@@ -335,7 +358,7 @@ function DetailPanel({
 
       {/* Content */}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        <p className="text-sm text-zinc-200 whitespace-pre-wrap break-words leading-relaxed">
+        <p className="text-sm text-zinc-200 light:text-zinc-800 whitespace-pre-wrap break-words leading-relaxed">
           {memory.content}
         </p>
       </div>
@@ -400,7 +423,7 @@ function MetaRow({
     <div className="flex items-center justify-between gap-3 text-[11px]">
       <span className="text-zinc-500">{label}</span>
       <span
-        className={`min-w-0 truncate text-zinc-300 ${mono ? 'font-mono' : ''}`}
+        className={`min-w-0 truncate text-zinc-300 light:text-zinc-700 ${mono ? 'font-mono' : ''}`}
       >
         {value}
       </span>

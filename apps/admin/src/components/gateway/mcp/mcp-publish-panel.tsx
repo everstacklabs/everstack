@@ -9,7 +9,7 @@ import { MCP_CLIENTS, type McpClient, mcpEndpointUrl, buildMcpClientConfig } fro
 const { Tabs, TabsList, TabsTrigger, TabsContent, Switch, Badge } = ui
 
 const TAB_TRIGGER =
-    'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1'
+    'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1'
 
 // The tools the MCP server can expose. Read-only descriptions; the toggle writes
 // a per-tenant override.
@@ -35,13 +35,13 @@ export function McpPublishPanel() {
     return (
         <div className="flex flex-col gap-6 p-4">
             <div className="space-y-2">
-                <div className="text-[11px] text-white/45 uppercase tracking-wider">
+                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
                     Your MCP endpoint
                 </div>
                 <CopyField value={url} />
                 <p className="text-xs leading-5 text-brand-main-300">
                     External clients authenticate with an Everstack API key as a Bearer token. Create or manage keys in{' '}
-                    <Link to="/vault/api-keys" className="text-brand-secondary-300 hover:text-white underline">
+                    <Link to="/vault/api-keys" className="text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50 underline">
                         Vault → API Keys
                     </Link>
                     .
@@ -49,7 +49,7 @@ export function McpPublishPanel() {
             </div>
 
             <div className="space-y-2">
-                <div className="text-[11px] text-white/45 uppercase tracking-wider">
+                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
                     Connect a client
                 </div>
                 <Tabs value={client} onValueChange={(v) => setClient(v as McpClient)}>
@@ -66,11 +66,11 @@ export function McpPublishPanel() {
                         </TabsContent>
                     ))}
                 </Tabs>
-                <p className="text-[11px] text-white/45">Showing {activeClient.label} configuration.</p>
+                <p className="text-[11px] text-white/45 light:text-black/45">Showing {activeClient.label} configuration.</p>
             </div>
 
             <div className="space-y-2">
-                <div className="text-[11px] text-white/45 uppercase tracking-wider">
+                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
                     Exposed tools
                 </div>
                 <div className="space-y-2">

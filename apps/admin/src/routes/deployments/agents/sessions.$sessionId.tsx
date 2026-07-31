@@ -24,7 +24,7 @@ function SessionDetailPage() {
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70">
+            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                 <Loader loaderText="Loading session..." />
             </div>
         )
@@ -33,7 +33,7 @@ function SessionDetailPage() {
     if (error || !session) {
         return (
             <div className="flex-1 flex flex-col items-center justify-center gap-4">
-                <div className="text-red-400">{error?.message ?? 'Session not found'}</div>
+                <div className="text-red-400 light:text-red-600">{error?.message ??'Session not found'}</div>
                 <Link to="/deployments/agents" className="text-sm text-brand-secondary-400 hover:text-brand-secondary-300">
                     Back to agents
                 </Link>

@@ -20,7 +20,7 @@ export function AccountSettingsPage() {
     if (isLoading) {
         return (
             <div className="flex items-center justify-center h-64">
-                <div className="text-zinc-400">Loading...</div>
+                <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
             </div>
         )
     }
@@ -28,7 +28,7 @@ export function AccountSettingsPage() {
     if (!session?.authenticated || !session?.user?.user) {
         return (
             <div className="flex items-center justify-center h-64">
-                <div className="text-zinc-400">Not authenticated</div>
+                <div className="text-zinc-400 light:text-zinc-600">Not authenticated</div>
             </div>
         )
     }
@@ -48,7 +48,7 @@ export function AccountSettingsPage() {
             {/* Profile Card */}
             <Card className=" border-brand-main-600">
                 <CardHeader>
-                    <CardTitle className="text-white flex items-center gap-2">
+                    <CardTitle className="text-white light:text-brand-main-50 flex items-center gap-2">
                         Profile
                     </CardTitle>
                     <CardDescription className="text-brand-main-100">
@@ -60,7 +60,7 @@ export function AccountSettingsPage() {
                         <div className="grid gap-4 pt-4">
                             <div>
                                 <p className="text-sm text-brand-main-100">Name</p>
-                                <p className="text-white capitalize">{userData?.name}</p>
+                                <p className="text-white light:text-brand-main-50 capitalize">{userData?.name}</p>
                             </div>
                             <div>
                                 <p className="text-sm text-brand-main-100">Email</p>
@@ -72,8 +72,8 @@ export function AccountSettingsPage() {
                     <div className="grid gap-4 pt-4 border-t border-brand-main-500">
                         <div className="flex items-center justify-between">
                             <div>
-                                <p className="text-sm text-zinc-400">Role</p>
-                                <p className="text-white capitalize">{role}</p>
+                                <p className="text-sm text-zinc-400 light:text-zinc-600">Role</p>
+                                <p className="text-white light:text-brand-main-50 capitalize">{role}</p>
                             </div>
                             {role === 'owner' && (
                                 <Badge className="bg-brand-secondary-500/20 text-brand-secondary-400 border-brand-secondary-500/30">
@@ -88,7 +88,7 @@ export function AccountSettingsPage() {
             {/* Session Card */}
             <Card className=" border-brand-main-600">
                 <CardHeader>
-                    <CardTitle className="text-white flex items-center gap-2">
+                    <CardTitle className="text-white light:text-brand-main-50 flex items-center gap-2">
                         Session
                     </CardTitle>
                     <CardDescription className="text-brand-main-100">
@@ -98,7 +98,7 @@ export function AccountSettingsPage() {
                 <CardContent>
                     <div className="flex items-center justify-between">
                         <div>
-                            <p className="text-white">Sign out of your account</p>
+                            <p className="text-white light:text-brand-main-50">Sign out of your account</p>
                             <p className="text-sm text-brand-main-100">
                                 You will be redirected to the login page
                             </p>
@@ -107,7 +107,7 @@ export function AccountSettingsPage() {
                             variant="destructive"
                             onClick={handleSignOut}
                             disabled={signOutMutation.isPending}
-                            className="bg-red-500/20 text-red-400 hover:bg-red-500/30 border-red-500/30"
+                            className="bg-red-500/20 text-red-400 light:text-red-600 hover:bg-red-500/30 border-red-500/30"
                         >
                             <Iconify.Icon icon="lucide:log-out" className="mr-2 size-4" />
                             {signOutMutation.isPending ? 'Signing out...' : 'Sign Out'}

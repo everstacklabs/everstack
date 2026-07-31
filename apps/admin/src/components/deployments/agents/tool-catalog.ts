@@ -67,7 +67,7 @@ export const TOOL_CATALOG: ToolCategoryDef[] = [
     icon: 'heroicons:magnifying-glass',
     description: 'Search the web and fetch content from URLs.',
     tools: [
-      { name: 'web_search', label: 'Web Search', description: 'Search the web using Brave Search' },
+      { name: 'web_search', label: 'Web Search', description: 'Search the web via self-hosted SearXNG' },
       { name: 'web_fetch', label: 'Web Fetch', description: 'Fetch and extract content from a URL' },
     ],
   },

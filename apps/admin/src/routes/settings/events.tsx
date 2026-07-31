@@ -58,7 +58,7 @@ function EventsContent({ maxRange, gate }: { maxRange?: string; gate: ReturnType
         const raw = (search.range || '24h') as TimeRangePreset
         if (!maxRange) return raw
         // If user selected a range larger than 24h, clamp to 24h
-        const rangeOrder: TimeRangePreset[] = ['15m', '1h', '24h', '3d', '7d', '14d', '30d', '90d']
+        const rangeOrder: TimeRangePreset[] = ['15m', '6h', '12h', '24h', '3d', '7d', '14d', '30d', '90d']
         const maxIdx = rangeOrder.indexOf(maxRange as TimeRangePreset)
         const curIdx = rangeOrder.indexOf(raw)
         if (curIdx > maxIdx && raw !== 'custom') return maxRange as TimeRangePreset

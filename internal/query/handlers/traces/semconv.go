@@ -37,6 +37,9 @@ var (
 		"provider",
 		"model.provider", // gateway model-resolution span carries the resolved provider here
 	}
+	// providerKeyAttrs are the span-attribute keys that carry the upstream
+	// provider API key id (read-side coalesce).
+	providerKeyAttrs = []string{"provider.api_key_id"}
 	inputTokensAttrs = []string{
 		"llm.tokens.input",
 		"gen_ai.usage.input_tokens",
@@ -122,6 +125,16 @@ var (
 		"user.id",
 		"user_id",
 	}
+	// Existing ListTracesHandler filters correlation ids from this span
+	// attribute; command/provider code emits it for request log-to-trace linking.
+	correlationAttrs = []string{
+		"correlation_id",
+	}
+	// TraceThreadID is emitted by the telemetry attributes registry as the
+	// conversational thread id and is already used by ListTracesHandler.
+	threadAttrs = []string{
+		"trace.thread_id",
+	}
 	// Span-level (generation) I/O across namespaces. Unlike inputAttrs/outputAttrs
 	// these exclude the trace-level trace.input/output keys, so a non-root
 	// generation span reads its own messages, not the trace payload.
@@ -151,6 +164,27 @@ func coalesceString(mapName string, attrs []string) string {
 	}
 	parts = append(parts, "''")
 	return "coalesce(" + strings.Join(parts, ", ") + ")"
+}
+
+// rootPreferred returns an aggregate that reads a field from the root span when
+// there is one, and otherwise from any span in the trace that carries it.
+//
+// The root-derived columns were a plain maxIf scoped to the root span, which
+// evaluates to the empty string for a trace whose root has not been emitted
+// yet. Roots are emitted when the work finishes, so every in-flight trace showed
+// blank user, session, thread, model-parameter and metadata columns until it
+// completed. Those attributes are carried on child spans too, so falling back to
+// any non-empty value fills the row immediately while still preferring the
+// root's own value once it lands.
+//
+// expr is evaluated more than once, so it must not contain bound placeholders.
+// Every fragment in this file inlines its attribute names, which is what makes
+// that safe — do not pass a caller-supplied string with a `?` in it.
+func rootPreferred(expr string) string {
+	return fmt.Sprintf(
+		"coalesce(nullIf(maxIf(%s, ParentSpanId = ''), ''), nullIf(maxIf(%s, %s != ''), ''), '')",
+		expr, expr, expr,
+	)
 }
 
 // coalesceFloat returns a SQL fragment that evaluates to the first non-zero
@@ -202,15 +236,50 @@ func withExtra(base, extra []string) []string {
 // mappings) without us editing this file. Existing callers pass none.
 
 // modelSQL is the canonical fragment for a span's model name.
-func modelSQL(extra ...string) string { return coalesceString("SpanAttributes", withExtra(modelAttrs, extra)) }
+func modelSQL(extra ...string) string {
+	return coalesceString("SpanAttributes", withExtra(modelAttrs, extra))
+}
 
 // providerSQL is the canonical fragment for a span's provider/system.
 func providerSQL(extra ...string) string {
 	return coalesceString("SpanAttributes", withExtra(providerAttrs, extra))
 }
 
+// isGenerationSpanSQL matches an actual LLM-call (generation) span. Provider
+// calls are named `provider.<p>.chat`; OTel-GenAI generation spans set
+// observation.type=GENERATION. Non-generation spans (gateway model-resolution,
+// agent turn) can still carry a stale provider/model from a failed first
+// attempt, so trace-level rollups must ignore them.
+const isGenerationSpanSQL = "(SpanName LIKE 'provider.%' OR SpanAttributes['observation.type'] = 'GENERATION')"
+
+// latestSuccessfulGenExpr builds a ClickHouse expression that reads a value
+// (provider or model) from the LATEST SUCCESSFUL generation span in a trace,
+// falling back to the latest generation span, then to any span. It fixes the
+// multi-provider attribution bug: a failed first attempt (e.g. Cohere) stamped
+// provider/model onto its resolution/turn spans and polluted the old
+// `anyIf(frag != ”)` rollup, so the list showed Cohere while the detail
+// (which restricts to generation spans) correctly showed the later OpenAI call.
+//
+// provider and model must be read with the SAME condition and ordering so they
+// always resolve to the same span; callers pass frag=providerFrag for provider
+// and frag=modelFrag for model, and the same providerFrag/modelFrag pair for the
+// shared "has attribution" guard. Ordering by (Timestamp, SpanId) is total, so
+// the two argMaxIf calls pick an identical row.
+func latestSuccessfulGenExpr(frag, providerFrag, modelFrag string) string {
+	hasAttr := fmt.Sprintf("(%s != '' OR %s != '')", providerFrag, modelFrag)
+	okCond := fmt.Sprintf("%s AND StatusCode != 'STATUS_CODE_ERROR' AND %s", isGenerationSpanSQL, hasAttr)
+	anyGenCond := fmt.Sprintf("%s AND %s", isGenerationSpanSQL, hasAttr)
+	const order = "(Timestamp, SpanId)"
+	return fmt.Sprintf(
+		"coalesce(nullIf(argMaxIf(%[1]s, %[4]s, %[2]s), ''), nullIf(argMaxIf(%[1]s, %[4]s, %[3]s), ''), nullIf(anyIf(%[1]s, %[1]s != ''), ''), '')",
+		frag, okCond, anyGenCond, order,
+	)
+}
+
 // costSQL is the canonical fragment for a span's total LLM cost in USD.
-func costSQL(extra ...string) string { return coalesceFloat("SpanAttributes", withExtra(costAttrs, extra)) }
+func costSQL(extra ...string) string {
+	return coalesceFloat("SpanAttributes", withExtra(costAttrs, extra))
+}
 
 // inputTokensSQL / outputTokensSQL / totalTokensSQL for usage.
 func inputTokensSQL(extra ...string) string {
@@ -250,7 +319,84 @@ func traceOutputSQL(extra ...string) string {
 func sessionSQL(extra ...string) string {
 	return coalesceString("SpanAttributes", withExtra(sessionAttrs, extra))
 }
-func userSQL(extra ...string) string { return coalesceString("SpanAttributes", withExtra(userAttrs, extra)) }
+func userSQL(extra ...string) string {
+	return coalesceString("SpanAttributes", withExtra(userAttrs, extra))
+}
+
+// toolNameSQL is the canonical fragment for a tool/function-call span's name.
+func toolNameSQL(extra ...string) string {
+	return coalesceString("SpanAttributes", withExtra(toolNameAttrs, extra))
+}
+
+// correlationSQL / threadSQL preserve the existing direct map lookup used by
+// ListTracesHandler's hand-written membership filters.
+func correlationSQL() string {
+	return fmt.Sprintf("SpanAttributes['%s']", correlationAttrs[0])
+}
+func threadSQL() string {
+	return fmt.Sprintf("SpanAttributes['%s']", threadAttrs[0])
+}
+
+// ttftAttrs: time-to-first-token in ms across streaming conventions. Keys
+// verified in internal/telemetry/attributes/registry.go (LLMStreamTimeToFirstTokenMs,
+// LLMStreamFirstChunkLatencyMs, LatencyTTFTMs).
+var ttftAttrs = []string{
+	"llm.stream.time_to_first_token_ms",
+	"llm.stream.first_chunk_latency_ms",
+	"latency.ttft_ms",
+}
+
+// ttftSQL is the raw (string) coalesce for time-to-first-token; numeric callers
+// wrap it in toInt64OrZero.
+func ttftSQL(extra ...string) string {
+	return coalesceString("SpanAttributes", withExtra(ttftAttrs, extra))
+}
+
+// toolErrorExistsSQL matches a span where a tool call failed. Key verified in
+// registry.go (AgentToolCallSuccess = "agent.tool_call.success").
+func toolErrorExistsSQL() string {
+	return "SpanAttributes['agent.tool_call.success'] = 'false'"
+}
+
+// cacheHitExistsSQL matches a span served from cache. Key verified in registry.go
+// (CacheHit = "cache.hit", a bool string).
+func cacheHitExistsSQL() string {
+	return "SpanAttributes['cache.hit'] = 'true'"
+}
+
+// agentNameSQL is the fragment for an agent span's name. Key verified in
+// registry.go (AgentName = "agent.name").
+func agentNameSQL() string {
+	return "SpanAttributes['agent.name']"
+}
+
+// hasSpanCondition maps a "has:<span-type>" value to a fixed span-match
+// condition. Values map to observation.type (observation.go taxonomy) or a
+// SpanName pattern; the value is never interpolated, so this is injection-safe.
+func hasSpanCondition(value string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "sandbox":
+		return "SpanAttributes['observation.type'] = 'SANDBOX'", true
+	case "tool":
+		return "SpanAttributes['observation.type'] = 'TOOL'", true
+	case "agent":
+		return "SpanAttributes['observation.type'] = 'AGENT'", true
+	case "browser":
+		return "SpanAttributes['observation.type'] = 'BROWSER'", true
+	case "voice", "media", "audio":
+		return "SpanAttributes['observation.type'] = 'MEDIA'", true
+	case "memory":
+		return "SpanAttributes['observation.type'] = 'RETRIEVER'", true
+	case "vector", "embedding", "embeddings":
+		return "SpanAttributes['observation.type'] = 'EMBEDDING'", true
+	case "llm", "generation":
+		return "SpanAttributes['observation.type'] = 'GENERATION'", true
+	case "mcp":
+		return "SpanName LIKE 'mcp.%'", true
+	default:
+		return "", false
+	}
+}
 
 // AttrFromMap returns the first non-empty value among the given keys in a
 // Go-side attribute map. Mirrors the SQL coalesceString helper for use in

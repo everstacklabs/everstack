@@ -3,10 +3,11 @@ package sandbox
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"text/tabwriter"
 	"time"
 
+	cliclient "github.com/everstacklabs/everstack/internal/cli/client"
+	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	"github.com/spf13/cobra"
 )
 
@@ -26,9 +27,9 @@ func New() *cobra.Command {
 		Long:  "Manage sandbox instances, command execution, networking, and SSH access from the Everstack CLI.",
 	}
 
-	cmd.PersistentFlags().StringVar(&apiURL, "api-url", envOrDefault("EVS_API_URL", "http://localhost:8089"), "API server base URL")
-	cmd.PersistentFlags().StringVar(&apiKey, "api-key", envOrDefault("EVS_API_KEY", ""), "API key for authentication")
-	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", envOrDefault("EVS_TENANT_ID", ""), "tenant ID")
+	cmd.PersistentFlags().StringVar(&apiURL, "api-url", "", "API server base URL (env: EVS_API_URL; default: active context)")
+	cmd.PersistentFlags().StringVar(&apiKey, "api-key", "", "API key override (env: EVS_API_KEY; default: active login)")
+	cmd.PersistentFlags().StringVar(&tenantID, "tenant-id", "", "tenant ID override (env: EVS_TENANT_ID)")
 	cmd.PersistentFlags().DurationVar(&requestTimeout, "timeout", 30*time.Second, "request timeout")
 	cmd.PersistentFlags().BoolVar(&outputJSON, "json", false, "output JSON")
 
@@ -55,7 +56,30 @@ func New() *cobra.Command {
 }
 
 func newClient() *Client {
-	return NewClient(apiURL, apiKey, tenantID, requestTimeout)
+	resolved, err := resolveSession()
+	client := NewClient(resolved.APIURL, resolved.APIKey, resolved.TenantID, requestTimeout)
+	client.initErr = err
+	if err == nil {
+		factory := cliclient.New(cliclient.Options{
+			APIURL:            resolved.APIURL,
+			AccessToken:       resolved.AccessToken,
+			AccessTokenSource: resolved.AccessTokenSource,
+			APIKey:            resolved.APIKey,
+			OrgID:             resolved.OrgID,
+			TenantID:          resolved.TenantID,
+			Timeout:           requestTimeout,
+		})
+		client.httpClient = factory.HTTPClient()
+	}
+	return client
+}
+
+func resolveSession() (cliruntime.Session, error) {
+	return cliruntime.Resolve(cliruntime.Overrides{
+		APIURL:   apiURL,
+		APIKey:   apiKey,
+		TenantID: tenantID,
+	})
 }
 
 func writeJSON(cmd *cobra.Command, v interface{}) error {
@@ -73,7 +97,11 @@ func printKV(cmd *cobra.Command, rows map[string]string) {
 }
 
 func requireTenantForScaffold() error {
-	if tenantID == "" {
+	resolved, err := resolveSession()
+	if err != nil {
+		return err
+	}
+	if resolved.TenantID == "" {
 		return fmt.Errorf("--tenant-id (or EVS_TENANT_ID) is required for this command")
 	}
 	return nil

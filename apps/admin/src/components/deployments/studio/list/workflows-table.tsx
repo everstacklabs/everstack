@@ -67,8 +67,8 @@ export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
             render: (w: Workflow) => (
                 <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border ${
                     w.enabled
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                        : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                        ? 'bg-emerald-500/20 text-emerald-300 light:text-emerald-600 border-emerald-500/30'
+                        : 'bg-amber-500/20 text-amber-300 light:text-amber-700 border-amber-500/30'
                 }`}>
                     {w.enabled ? 'Published' : 'Draft'}
                 </span>
@@ -112,7 +112,7 @@ export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
                 <div className='flex items-center justify-center'>
                     <button
                         type='button'
-                        className='p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors'
+                        className='p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors'
                         onClick={(e) => {
                             e.stopPropagation()
                             setDeleteConfirmId(w.id)
@@ -142,8 +142,8 @@ export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
                                 <Iconify.Icon icon="heroicons:rectangle-group" className="size-8 text-brand-secondary-400" />
                             </div>
                         </div>
-                        <h3 className="text-base font-medium text-white mb-2">No workflows found</h3>
-                        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No workflows found</h3>
+                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                             Create a workflow to get started.
                         </p>
                     </div>

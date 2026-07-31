@@ -1,15 +1,11 @@
 package v1
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
@@ -43,7 +39,7 @@ func (s *EvalServer) GenerateScorer(
 
 	// Talk to the gateway exactly like eval_runner does — same auth
 	// pattern, same tenant headers.
-	body, _ := json.Marshal(map[string]interface{}{
+	content, err := generateChatCompletionContent(ctx, tenantID, map[string]interface{}{
 		"model": defaultScorerModel(),
 		"messages": []map[string]interface{}{
 			{"role": "system", "content": scorerSystemPrompt()},
@@ -54,34 +50,8 @@ func (s *EvalServer) GenerateScorer(
 			"type": "json_object",
 		},
 	})
-
-	url := scorerGenGatewayURL()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("build request: %w", err))
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if key := os.Getenv("MF_EVAL_RUNNER_API_KEY"); key != "" {
-		httpReq.Header.Set("x-mf-api-key", key)
-	} else {
-		httpReq.Header.Set("Sec-Fetch-Site", "same-origin")
-	}
-	httpReq.Header.Set("x-tenant-id", tenantID)
-
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scorer-gen request failed: %w", err))
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scorer-gen failed (%d): %s", resp.StatusCode, string(respBody)))
-	}
-
-	content := extractScorerContent(respBody)
-	if content == "" {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("empty response from model"))
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	suggestion, err := parseScorerSuggestion(content)
@@ -95,11 +65,11 @@ func (s *EvalServer) GenerateScorer(
 	}
 
 	return connect.NewResponse(&datasetspb.GenerateScorerResponse{
-		SuggestedName:        suggestion.SuggestedName,
-		Prompt:               suggestion.Prompt,
-		DataType:             suggestion.DataType,
-		SuggestedCategories:  suggestion.SuggestedCategories,
-		Notes:                suggestion.Notes,
+		SuggestedName:       suggestion.SuggestedName,
+		Prompt:              suggestion.Prompt,
+		DataType:            suggestion.DataType,
+		SuggestedCategories: suggestion.SuggestedCategories,
+		Notes:               suggestion.Notes,
 	}), nil
 }
 
@@ -112,12 +82,7 @@ type scorerSuggestion struct {
 }
 
 func parseScorerSuggestion(content string) (scorerSuggestion, error) {
-	content = strings.TrimSpace(content)
-	// Strip markdown fences if Claude wrapped the JSON.
-	content = strings.TrimPrefix(content, "```json")
-	content = strings.TrimPrefix(content, "```")
-	content = strings.TrimSuffix(content, "```")
-	content = strings.TrimSpace(content)
+	content = stripJSONCodeFence(content)
 
 	var out scorerSuggestion
 	if err := json.Unmarshal([]byte(content), &out); err != nil {

@@ -220,7 +220,7 @@ export function HitlReviewQueue() {
 
   if (isLoading) {
     return (
-      <div className="flex flex-1 items-center justify-center text-white/70">
+      <div className="flex flex-1 items-center justify-center text-white/70 light:text-black/70">
         <Loader loaderText="Loading approvals..." />
       </div>
     )
@@ -264,10 +264,10 @@ export function HitlReviewQueue() {
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-white">
+            <h3 className="text-sm font-semibold text-white light:text-brand-main-50">
               Approvals Center
             </h3>
-            <p className="text-xs text-white/50">
+            <p className="text-xs text-white/50 light:text-black/50">
               Review sensitive agent actions, see why they paused, and keep an
               audit trail.
             </p>
@@ -360,13 +360,13 @@ function FilterBar({
   riskOptions,
 }: FilterBarProps) {
   const triggerClass =
-    'h-9 border-brand-main-700 bg-brand-main-950/70 text-white'
+    'h-9 border-brand-main-700 bg-brand-main-950/70 text-white light:text-brand-main-50'
 
   return (
     <Card className="border-brand-main-800/50 bg-brand-main-900/40">
       <CardContent className="grid gap-3 p-4 md:grid-cols-3">
         <div className="space-y-2">
-          <Label className="text-xs text-white/55">Agent</Label>
+          <Label className="text-xs text-white/55 light:text-black/55">Agent</Label>
           <Select value={agentFilter} onValueChange={onAgentFilterChange}>
             <SelectTrigger className={triggerClass}>
               <SelectValue placeholder="All agents" />
@@ -383,7 +383,7 @@ function FilterBar({
         </div>
 
         <div className="space-y-2">
-          <Label className="text-xs text-white/55">Tool</Label>
+          <Label className="text-xs text-white/55 light:text-black/55">Tool</Label>
           <Select value={toolFilter} onValueChange={onToolFilterChange}>
             <SelectTrigger className={triggerClass}>
               <SelectValue placeholder="All tools" />
@@ -400,7 +400,7 @@ function FilterBar({
         </div>
 
         <div className="space-y-2">
-          <Label className="text-xs text-white/55">Risk</Label>
+          <Label className="text-xs text-white/55 light:text-black/55">Risk</Label>
           <Select value={riskFilter} onValueChange={onRiskFilterChange}>
             <SelectTrigger className={triggerClass}>
               <SelectValue placeholder="All risks" />
@@ -461,8 +461,8 @@ function ReviewWorkspace({
               <Iconify.Icon icon="heroicons:clipboard-document-check" className="size-6 text-brand-secondary-400" />
             </div>
           </div>
-          <div className="text-sm font-medium text-white">{emptyTitle}</div>
-          <div className="mt-2 max-w-md text-sm leading-relaxed text-white/50">
+          <div className="text-sm font-medium text-white light:text-brand-main-50">{emptyTitle}</div>
+          <div className="mt-2 max-w-md text-sm leading-relaxed text-white/50 light:text-black/50">
             {emptyDescription}
           </div>
         </CardContent>
@@ -534,19 +534,19 @@ function ReviewCard({
             >
               {statusMeta.label}
             </span>
-            <span className="text-xs font-medium text-white/85">
+            <span className="text-xs font-medium text-white/85 light:text-black/85">
               {agentName}
             </span>
-            <span className="text-[11px] text-white/40">
+            <span className="text-[11px] text-white/40 light:text-black/40">
               Turn {review.turnNumber}
             </span>
           </div>
 
-          <div className="mt-2 text-sm font-medium text-white">
+          <div className="mt-2 text-sm font-medium text-white light:text-brand-main-50">
             {summarizeReviewIntent(review)}
           </div>
 
-          <div className="mt-1 text-xs text-white/45">
+          <div className="mt-1 text-xs text-white/45 light:text-black/45">
             Requested {formatRelativeTime(review.requestedAt)}
             {review.status === ApprovalReviewStatus.PENDING && review.expiresAt
               ? ` • Expires ${formatRelativeTime(review.expiresAt)}`
@@ -554,15 +554,15 @@ function ReviewCard({
           </div>
 
           {review.status !== ApprovalReviewStatus.PENDING && (
-            <div className="mt-2 space-y-1 text-xs text-white/55">
+            <div className="mt-2 space-y-1 text-xs text-white/55 light:text-black/55">
               <div>
                 Reviewed by{' '}
-                <span className="text-white/75">
+                <span className="text-white/75 light:text-black/75">
                   {review.resolvedBy || 'Unassigned'}
                 </span>
               </div>
               {review.resolutionReason && (
-                <div className="line-clamp-2 text-white/45">
+                <div className="line-clamp-2 text-white/45 light:text-black/45">
                   Note: {review.resolutionReason}
                 </div>
               )}
@@ -570,7 +570,7 @@ function ReviewCard({
           )}
         </div>
 
-        <div className="text-right text-[11px] text-white/45">
+        <div className="text-right text-[11px] text-white/45 light:text-black/45">
           <div>
             {review.toolCalls.length} tool call
             {review.toolCalls.length === 1 ? '' : 's'}
@@ -583,7 +583,7 @@ function ReviewCard({
         {riskBadges.map((badge) => (
           <span
             key={badge}
-            className="rounded-full bg-brand-main-800/80 px-2 py-0.5 text-[10px] uppercase tracking-wide text-white/60"
+            className="rounded-full bg-brand-main-800/80 px-2 py-0.5 text-[10px] uppercase tracking-wide text-white/60 light:text-black/60"
           >
             {badge}
           </span>
@@ -624,7 +624,7 @@ function ReviewDetailPanel({
   if (!review) {
     return (
       <Card className="hidden h-full border-brand-main-800/50 bg-brand-main-900/40 xl:flex xl:items-center xl:justify-center">
-        <CardContent className="text-center text-sm text-white/50">
+        <CardContent className="text-center text-sm text-white/50 light:text-black/50">
           Select an approval to inspect its context and take action.
         </CardContent>
       </Card>
@@ -657,14 +657,14 @@ function ReviewDetailPanel({
               >
                 {statusMeta.label}
               </span>
-              <span className="font-mono text-xs text-white/45">
+              <span className="font-mono text-xs text-white/45 light:text-black/45">
                 {review.id}
               </span>
             </div>
-            <h3 className="mt-3 text-lg font-semibold text-white">
+            <h3 className="mt-3 text-lg font-semibold text-white light:text-brand-main-50">
               {summarizeReviewIntent(review)}
             </h3>
-            <p className="mt-1 text-sm text-white/55">{resolvedLabel}</p>
+            <p className="mt-1 text-sm text-white/55 light:text-black/55">{resolvedLabel}</p>
           </div>
 
           {review.status === ApprovalReviewStatus.PENDING && (
@@ -695,7 +695,7 @@ function ReviewDetailPanel({
           {deriveRiskBadges(review).map((badge) => (
             <span
               key={badge}
-              className="rounded-full bg-brand-main-800/80 px-2 py-0.5 text-[10px] uppercase tracking-wide text-white/60"
+              className="rounded-full bg-brand-main-800/80 px-2 py-0.5 text-[10px] uppercase tracking-wide text-white/60 light:text-black/60"
             >
               {badge}
             </span>
@@ -750,7 +750,7 @@ function ReviewDetailPanel({
 
         <Section title="Approval Briefing">
           {selectedSession.isLoading ? (
-            <div className="text-sm text-white/55">
+            <div className="text-sm text-white/55 light:text-black/55">
               Loading transcript context...
             </div>
           ) : selectedSession.error ? (
@@ -758,7 +758,7 @@ function ReviewDetailPanel({
               Failed to load session context.
             </div>
           ) : relevantTurns.length === 0 ? (
-            <div className="text-sm text-white/55">
+            <div className="text-sm text-white/55 light:text-black/55">
               No transcript context available for this review yet.
             </div>
           ) : (
@@ -774,12 +774,12 @@ function ReviewDetailPanel({
                 <BriefingCard
                   label="Assistant response before pause"
                   value={triggeringTurn.assistantOutput}
-                  accent="text-white/80"
+                  accent="text-white/80 light:text-black/80"
                 />
               )}
               {relevantTurns.length > 1 && (
                 <div className="space-y-2">
-                  <div className="text-xs uppercase tracking-[0.16em] text-white/40">
+                  <div className="text-xs uppercase tracking-[0.16em] text-white/40 light:text-black/40">
                     Nearby context
                   </div>
                   {relevantTurns.slice(0, -1).map((turn) => (
@@ -787,7 +787,7 @@ function ReviewDetailPanel({
                       key={turn.id}
                       className="rounded-xl border border-brand-main-800/60 bg-brand-main-950/60 p-3"
                     >
-                      <div className="text-[11px] text-white/40">
+                      <div className="text-[11px] text-white/40 light:text-black/40">
                         Turn {turn.turnNumber}
                       </div>
                       {turn.userInput && (
@@ -796,7 +796,7 @@ function ReviewDetailPanel({
                         </div>
                       )}
                       {turn.assistantOutput && (
-                        <div className="mt-2 text-sm text-white/65">
+                        <div className="mt-2 text-sm text-white/65 light:text-black/65">
                           Assistant: {truncateText(turn.assistantOutput, 280)}
                         </div>
                       )}
@@ -809,7 +809,7 @@ function ReviewDetailPanel({
         </Section>
 
         <Section title="Why It Paused">
-          <p className="text-sm leading-relaxed text-white/65">
+          <p className="text-sm leading-relaxed text-white/65 light:text-black/65">
             This run hit a human approval gate before the agent could continue.
             Review the target, scope, and payload below to decide whether the
             action should proceed.
@@ -824,14 +824,14 @@ function ReviewDetailPanel({
                 className="rounded-xl border border-brand-main-800/60 bg-brand-main-950/70 p-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-sm font-medium text-white">
+                  <div className="text-sm font-medium text-white light:text-brand-main-50">
                     {toolCall.toolName}
                   </div>
-                  <div className="font-mono text-[11px] text-white/35">
+                  <div className="font-mono text-[11px] text-white/35 light:text-black/35">
                     {toolCall.toolCallId}
                   </div>
                 </div>
-                <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/20 p-3 text-xs leading-relaxed text-white/65">
+                <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/20 p-3 text-xs leading-relaxed text-white/65 light:text-black/65">
                   {prettyToolArgs(toolCall.toolArgs)}
                 </pre>
               </div>
@@ -864,7 +864,7 @@ function ReviewDetailPanel({
                   {review.decisions.map((decision) => (
                     <div
                       key={decision.toolCallId}
-                      className="font-mono text-xs text-white/65"
+                      className="font-mono text-xs text-white/65 light:text-black/65"
                     >
                       {decision.toolCallId}:{' '}
                       {decision.action === ApprovalAction.APPROVE
@@ -888,7 +888,7 @@ function ReviewDetailPanel({
               <div className="space-y-2">
                 <Label
                   htmlFor="approval-note"
-                  className="text-xs text-white/55"
+                  className="text-xs text-white/55 light:text-black/55"
                 >
                   Decision note (optional)
                 </Label>
@@ -897,7 +897,7 @@ function ReviewDetailPanel({
                   value={note}
                   onChange={(event) => setNote(event.target.value)}
                   placeholder="Add context for why you approved or denied this action."
-                  className="min-h-24 border-brand-main-700 bg-brand-main-950/70 text-white placeholder:text-white/30"
+                  className="min-h-24 border-brand-main-700 bg-brand-main-950/70 text-white placeholder:text-white/30 light:text-brand-main-50 light:placeholder:text-black/30"
                 />
               </div>
 
@@ -940,7 +940,7 @@ function BriefingCard({
 }) {
   return (
     <div className="rounded-xl border border-brand-main-800/60 bg-brand-main-950/60 p-3">
-      <div className="text-xs uppercase tracking-[0.16em] text-white/40">
+      <div className="text-xs uppercase tracking-[0.16em] text-white/40 light:text-black/40">
         {label}
       </div>
       <div
@@ -964,11 +964,11 @@ function StatsCard({
   return (
     <Card className="border-brand-main-800/50 bg-brand-main-900/40">
       <CardContent className="px-4 py-3">
-        <div className="text-[11px] uppercase tracking-[0.14em] text-white/40">
+        <div className="text-[11px] uppercase tracking-[0.14em] text-white/40 light:text-black/40">
           {label}
         </div>
-        <div className="mt-1 text-2xl font-semibold text-white">{value}</div>
-        <div className="mt-1 text-xs text-white/45">{hint}</div>
+        <div className="mt-1 text-2xl font-semibold text-white light:text-brand-main-50">{value}</div>
+        <div className="mt-1 text-xs text-white/45 light:text-black/45">{hint}</div>
       </CardContent>
     </Card>
   )
@@ -977,7 +977,7 @@ function StatsCard({
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h4 className="text-xs font-semibold uppercase tracking-[0.16em] text-white/40">
+      <h4 className="text-xs font-semibold uppercase tracking-[0.16em] text-white/40 light:text-black/40">
         {title}
       </h4>
       <div className="mt-3 space-y-3">{children}</div>
@@ -988,8 +988,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function MetaRow({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="grid gap-1 sm:grid-cols-[140px_minmax(0,1fr)] sm:gap-4">
-      <div className="text-xs text-white/40">{label}</div>
-      <div className="break-all text-sm text-white/75">{value}</div>
+      <div className="text-xs text-white/40 light:text-black/40">{label}</div>
+      <div className="break-all text-sm text-white/75 light:text-black/75">{value}</div>
     </div>
   )
 }

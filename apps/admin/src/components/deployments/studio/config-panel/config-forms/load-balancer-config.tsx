@@ -23,7 +23,7 @@ export function LoadBalancerConfigForm({ config, onChange }: Props) {
             <div className="space-y-1.5">
                 <Label className="text-sm text-brand-main-200">Strategy</Label>
                 <Select value={config.strategy} onValueChange={(v) => onChange({ ...config, strategy: v })}>
-                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white">
+                    <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -44,7 +44,7 @@ export function LoadBalancerConfigForm({ config, onChange }: Props) {
                 <>
                     <div className="space-y-1.5">
                         <Label className="text-sm text-brand-main-200">Fallback</Label>
-                        <Input value={config.fallback} onChange={(e) => onChange({ ...config, fallback: e.target.value })} className="bg-brand-main-700/50 border-brand-main-500 text-white" placeholder="Fallback provider" />
+                        <Input value={config.fallback} onChange={(e) => onChange({ ...config, fallback: e.target.value })} className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50" placeholder="Fallback provider" />
                     </div>
                     <div className="space-y-2">
                         <div className="flex items-center justify-between">
@@ -55,9 +55,9 @@ export function LoadBalancerConfigForm({ config, onChange }: Props) {
                         </div>
                         {config.weights.map((w, i) => (
                             <div key={i} className="flex gap-2 items-center">
-                                <Input value={w.provider} onChange={(e) => updateWeight(i, 'provider', e.target.value)} placeholder="Provider" className="flex-1 bg-brand-main-700/50 border-brand-main-500 text-white text-xs h-8" />
-                                <Input type="number" value={w.weight} onChange={(e) => updateWeight(i, 'weight', Number(e.target.value))} className="w-16 bg-brand-main-700/50 border-brand-main-500 text-white text-xs h-8" />
-                                <button onClick={() => removeWeight(i)} className="p-1 text-brand-main-400 hover:text-red-400">
+                                <Input value={w.provider} onChange={(e) => updateWeight(i, 'provider', e.target.value)} placeholder="Provider" className="flex-1 bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 text-xs h-8" />
+                                <Input type="number" value={w.weight} onChange={(e) => updateWeight(i, 'weight', Number(e.target.value))} className="w-16 bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 text-xs h-8" />
+                                <button onClick={() => removeWeight(i)} className="p-1 text-brand-main-400 hover:text-red-400 light:hover:text-red-600">
                                     <Icon icon="lucide:x" className="h-3.5 w-3.5" />
                                 </button>
                             </div>

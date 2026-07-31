@@ -11,7 +11,7 @@ server:
     external_domain: "localhost"
 
   security:
-    api_key_hash_secret: "YOUR_VALUE"
+    api_key_hash_secret: "${EVS_API_KEY_HASH_SECRET}"
 
   log:
     level: info
@@ -67,5 +67,4 @@ features:
   gateway:
     enable_streaming: true
     enable_sse: false
-
 

@@ -12,19 +12,9 @@ const {
   timeAxis,
   valueAxis,
   baseGrid,
+  brandPalette,
+  useChartMode,
 } = ui
-
-// Shared multi-series palette, defined once (brand primary + distinct hues).
-const PALETTE = [
-  '#826cf5', // brand purple
-  '#22d3ee', // cyan
-  '#34d399', // emerald
-  '#fbbf24', // amber
-  '#fb7185', // rose
-  '#a78bfa', // violet
-  '#60a5fa', // blue
-  '#e879f9', // fuchsia
-]
 
 export type NamedSeries = {
   name: string
@@ -56,8 +46,11 @@ export function MetricMultiChart({
 }) {
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const showLegend = series.length > 1
+  const mode = useChartMode()
+  // Theme-aware multi-series palette (brand primary + distinct hues).
+  const palette = brandPalette(mode)
   const colorOf = (s: NamedSeries, i: number) =>
-    s.color ?? PALETTE[i % PALETTE.length]
+    s.color ?? palette[i % palette.length]
 
   const visibleSeries = useMemo(
     () =>
@@ -102,18 +95,18 @@ export function MetricMultiChart({
         itemStyle: { color: colorOf(s, index) },
       })),
     }
-  }, [visibleSeries, timeFmt, yFormatter, tooltipFormatter])
+  }, [visibleSeries, timeFmt, yFormatter, tooltipFormatter, mode])
 
   return (
     <Card className="border-brand-main-700 bg-brand-main-950/80 rounded">
       <CardContent className="px-3">
         <div className="mb-2 flex items-center justify-between gap-3">
-          <span className="text-[11px] uppercase text-white/45">{title}</span>
+          <span className="text-[11px] uppercase text-white/45 light:text-black/45">{title}</span>
           {summary !== undefined && (
-            <span className="text-xs text-white/70">
-              <span className="font-mono text-white">{summary}</span>
+            <span className="text-xs text-white/70 light:text-black/70">
+              <span className="font-mono text-white light:text-brand-main-50">{summary}</span>
               {summaryLabel ? (
-                <span className="ml-1 text-white/40">{summaryLabel}</span>
+                <span className="ml-1 text-white/40 light:text-black/40">{summaryLabel}</span>
               ) : null}
             </span>
           )}
@@ -145,7 +138,7 @@ export function MetricMultiChart({
                     className="inline-block size-2 rounded-full"
                     style={{ background: colorOf(s, i) }}
                   />
-                  <span className="font-mono text-white/70">{s.name}</span>
+                  <span className="font-mono text-white/70 light:text-black/70">{s.name}</span>
                 </button>
               )
             })}

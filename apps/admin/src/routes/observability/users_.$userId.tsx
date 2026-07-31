@@ -33,7 +33,7 @@ function UserDetailPage() {
     if (isLoading) {
         return (
             <div className="flex flex-col h-full w-full items-center justify-center">
-                <div className="text-white/60">Loading user details...</div>
+                <div className="text-white/60 light:text-black/60">Loading user details...</div>
             </div>
         )
     }
@@ -43,7 +43,7 @@ function UserDetailPage() {
     if (!user) {
         return (
             <div className="flex flex-col h-full w-full items-center justify-center">
-                <div className="text-white/60">User not found.</div>
+                <div className="text-white/60 light:text-black/60">User not found.</div>
             </div>
         )
     }
@@ -55,14 +55,14 @@ function UserDetailPage() {
                     variant="ghost"
                     size="sm"
                     onClick={() => navigate({ to: '/observability/users' })}
-                    className="text-white/60 hover:text-white"
+                    className="text-white/60 light:text-black/60 hover:text-white light:hover:text-brand-main-50"
                 >
                     <Icon icon="lucide:arrow-left" className="h-4 w-4 mr-1" />
                     Back
                 </Button>
                 <div>
-                    <span className="text-white font-medium">{user.userId}</span>
-                    <span className="text-white/40 ml-3 text-sm">
+                    <span className="text-white light:text-brand-main-50 font-medium">{user.userId}</span>
+                    <span className="text-white/40 light:text-black/40 ml-3 text-sm">
                         First seen: {tsToDate(user.firstSeen)?.toLocaleString() ?? '-'} | Last seen: {tsToDate(user.lastSeen)?.toLocaleString() ?? '-'}
                     </span>
                 </div>
@@ -72,32 +72,32 @@ function UserDetailPage() {
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                     <Card className="border-brand-main-500 rounded-md">
                         <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 text-sm">Sessions</div>
-                            <div className="text-2xl font-bold text-white mt-1">{user.sessionCount}</div>
+                            <div className="text-white/60 light:text-black/60 text-sm">Sessions</div>
+                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">{user.sessionCount}</div>
                         </CardContent>
                     </Card>
                     <Card className="border-brand-main-500 rounded-md">
                         <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 text-sm">Traces</div>
-                            <div className="text-2xl font-bold text-white mt-1">{user.traceCount}</div>
+                            <div className="text-white/60 light:text-black/60 text-sm">Traces</div>
+                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">{user.traceCount}</div>
                         </CardContent>
                     </Card>
                     <Card className="border-brand-main-500 rounded-md">
                         <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 text-sm">Total Tokens</div>
-                            <div className="text-2xl font-bold text-white mt-1">{Number(user.totalTokens).toLocaleString()}</div>
+                            <div className="text-white/60 light:text-black/60 text-sm">Total Tokens</div>
+                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">{Number(user.totalTokens).toLocaleString()}</div>
                         </CardContent>
                     </Card>
                     <Card className="border-brand-main-500 rounded-md">
                         <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 text-sm">Total Cost</div>
-                            <div className="text-2xl font-bold text-white mt-1">${user.totalCost?.toFixed(4)}</div>
+                            <div className="text-white/60 light:text-black/60 text-sm">Total Cost</div>
+                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">${user.totalCost?.toFixed(4)}</div>
                         </CardContent>
                     </Card>
                     <Card className="border-brand-main-500 rounded-md">
                         <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 text-sm">Error Rate</div>
-                            <div className={`text-2xl font-bold mt-1 ${user.errorRate > 0.05 ? 'text-red-400' : 'text-white'}`}>
+                            <div className="text-white/60 light:text-black/60 text-sm">Error Rate</div>
+                            <div className={`text-2xl font-bold mt-1 ${user.errorRate > 0.05 ? 'text-red-400 light:text-red-600' : 'text-white light:text-brand-main-50'}`}>
                                 {(user.errorRate * 100).toFixed(1)}%
                             </div>
                         </CardContent>
@@ -106,7 +106,7 @@ function UserDetailPage() {
 
                 <Card className="border-brand-main-500 rounded-md">
                     <CardHeader>
-                        <CardTitle className="text-white text-base">Traces by this user</CardTitle>
+                        <CardTitle className="text-white light:text-brand-main-50 text-base">Traces by this user</CardTitle>
                     </CardHeader>
                     <CardContent className="p-0">
                         <LinkedTracesTable userId={userId} />

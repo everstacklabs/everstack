@@ -16,7 +16,9 @@ function getExposedURLsStorageKey(sessionId: string): string {
   return `${EXPOSED_URLS_STORAGE_PREFIX}:${sessionId}`
 }
 
-export function readPersistedExposedURLs(sessionId: string): Record<number, string> {
+export function readPersistedExposedURLs(
+  sessionId: string,
+): Record<number, string> {
   if (!sessionId || typeof window === 'undefined') return {}
   try {
     const raw = window.localStorage.getItem(getExposedURLsStorageKey(sessionId))
@@ -34,7 +36,10 @@ export function readPersistedExposedURLs(sessionId: string): Record<number, stri
   }
 }
 
-function persistExposedURLs(sessionId: string, urls: Record<number, string>): void {
+function persistExposedURLs(
+  sessionId: string,
+  urls: Record<number, string>,
+): void {
   if (!sessionId || typeof window === 'undefined') return
   try {
     window.localStorage.setItem(
@@ -74,13 +79,16 @@ function openSessionCacheDb(): Promise<IDBDatabase> {
       }
     }
     request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error ?? new Error('failed to open indexeddb'))
+    request.onerror = () =>
+      reject(request.error ?? new Error('failed to open indexeddb'))
   })
 
   return sessionCacheDbPromise
 }
 
-function writeSessionSnapshotToIndexedDB(snapshot: PersistedSessionSnapshot): void {
+function writeSessionSnapshotToIndexedDB(
+  snapshot: PersistedSessionSnapshot,
+): void {
   if (typeof window === 'undefined') return
   void openSessionCacheDb()
     .then((db) => {
@@ -92,7 +100,10 @@ function writeSessionSnapshotToIndexedDB(snapshot: PersistedSessionSnapshot): vo
     })
 }
 
-function buildSnapshot(sessionId: string, entry: SessionEntry): PersistedSessionSnapshot {
+function buildSnapshot(
+  sessionId: string,
+  entry: SessionEntry,
+): PersistedSessionSnapshot {
   let turnNumber = 0
   for (const e of entry.events) {
     if (e.turnNumber > turnNumber) turnNumber = e.turnNumber
@@ -108,7 +119,10 @@ function buildSnapshot(sessionId: string, entry: SessionEntry): PersistedSession
   }
 }
 
-function scheduleSessionSnapshotPersist(sessionId: string, entry: SessionEntry): void {
+function scheduleSessionSnapshotPersist(
+  sessionId: string,
+  entry: SessionEntry,
+): void {
   if (!sessionId || typeof window === 'undefined') return
   const existing = persistTimers.get(sessionId)
   if (existing) {
@@ -123,7 +137,10 @@ function scheduleSessionSnapshotPersist(sessionId: string, entry: SessionEntry):
 
 /** Immediately persist to IndexedDB — use for critical events like turn.start
  *  (which contains the user's input) and error events so they survive crashes. */
-function immediateSessionSnapshotPersist(sessionId: string, entry: SessionEntry): void {
+function immediateSessionSnapshotPersist(
+  sessionId: string,
+  entry: SessionEntry,
+): void {
   if (!sessionId || typeof window === 'undefined') return
   // Cancel any pending debounced write — we're writing now.
   const existing = persistTimers.get(sessionId)
@@ -135,7 +152,10 @@ function immediateSessionSnapshotPersist(sessionId: string, entry: SessionEntry)
 }
 
 /** Flush any pending debounced persist by writing the given entry immediately. */
-function flushSessionSnapshotPersist(sessionId: string, entry: SessionEntry): void {
+function flushSessionSnapshotPersist(
+  sessionId: string,
+  entry: SessionEntry,
+): void {
   if (!sessionId || typeof window === 'undefined') return
   const timer = persistTimers.get(sessionId)
   if (timer) {
@@ -145,18 +165,24 @@ function flushSessionSnapshotPersist(sessionId: string, entry: SessionEntry): vo
   writeSessionSnapshotToIndexedDB(buildSnapshot(sessionId, entry))
 }
 
-function readSessionSnapshotFromIndexedDB(sessionId: string): Promise<PersistedSessionSnapshot | null> {
+function readSessionSnapshotFromIndexedDB(
+  sessionId: string,
+): Promise<PersistedSessionSnapshot | null> {
   if (!sessionId || typeof window === 'undefined') return Promise.resolve(null)
   return openSessionCacheDb()
-    .then((db) => new Promise<PersistedSessionSnapshot | null>((resolve, reject) => {
-      const tx = db.transaction(SESSION_CACHE_STORE_NAME, 'readonly')
-      const req = tx.objectStore(SESSION_CACHE_STORE_NAME).get(sessionId)
-      req.onsuccess = () => {
-        const value = req.result as PersistedSessionSnapshot | undefined
-        resolve(value && value.version === 2 ? value : null)
-      }
-      req.onerror = () => reject(req.error ?? new Error('failed to read indexeddb snapshot'))
-    }))
+    .then(
+      (db) =>
+        new Promise<PersistedSessionSnapshot | null>((resolve, reject) => {
+          const tx = db.transaction(SESSION_CACHE_STORE_NAME, 'readonly')
+          const req = tx.objectStore(SESSION_CACHE_STORE_NAME).get(sessionId)
+          req.onsuccess = () => {
+            const value = req.result as PersistedSessionSnapshot | undefined
+            resolve(value && value.version === 2 ? value : null)
+          }
+          req.onerror = () =>
+            reject(req.error ?? new Error('failed to read indexeddb snapshot'))
+        }),
+    )
     .catch(() => null)
 }
 
@@ -298,7 +324,10 @@ interface AgentSessionState {
   toggleTTS: (sessionId: string) => void
   setVoiceProfile: (sessionId: string, profileId: string | null) => void
   /** Hydrate session from IndexedDB cache, filtering out events for already-persisted turns. */
-  hydrateSessionFromCache: (sessionId: string, persistedTurnNumbers: Set<number>) => Promise<void>
+  hydrateSessionFromCache: (
+    sessionId: string,
+    persistedTurnNumbers: Set<number>,
+  ) => Promise<void>
 
   /**
    * @deprecated Phase 3 unified persistent agents into the standard steer flow.
@@ -354,7 +383,11 @@ function ensureEntry(
 
 /** Append an event to the entry, skipping duplicates and pruning if needed. Returns a new entry (immutable).
  *  Dedup Set is stored in the module-level seenEventsMap to avoid cloning it into every Zustand snapshot. */
-function appendEvent(sessionId: string, entry: SessionEntry, event: AgentStreamEvent): SessionEntry {
+function appendEvent(
+  sessionId: string,
+  entry: SessionEntry,
+  event: AgentStreamEvent,
+): SessionEntry {
   const key = eventDedupeKey(event)
   // null key = no dedup (e.g. llm.chunk — always append)
   if (key !== null) {
@@ -447,7 +480,11 @@ function flushEventBatch(
         // Track browser stream availability from live events only — cached/hydrated
         // events should not activate the browser panel since the sandbox may be stopped.
         if (isLive) {
-          if (evt.type === 'browser.ready' && !evt.data?.headless) {
+          if (
+            evt.type === 'browser.ready' &&
+            !evt.data?.headless &&
+            evt.data?.stream_available !== false
+          ) {
             // Only activate the browser stream panel for headed mode.
             // Headless browsers have no streamer sidecar — the panel would
             // just show a perpetual "Connecting..." spinner.
@@ -671,78 +708,61 @@ export const useAgentSessionStore = create<AgentSessionState>()(
         const baseUrl = getApiBaseUrl()
         const url = `${baseUrl}/v1/agents/sessions/${sessionId}/events/subscribe`
 
-          ; (async () => {
-            try {
-              const response = await fetch(url, {
-                method: 'GET',
-                signal: controller.signal,
-              })
+        ;(async () => {
+          try {
+            const response = await fetch(url, {
+              method: 'GET',
+              signal: controller.signal,
+            })
 
-              if (response.status === 204) {
-                // Session runner not active — may be idle between turns
-                // (e.g. channel session). Refetch data and retry subscribe
-                // in case a new turn starts shortly.
-                queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
+            if (response.status === 204) {
+              // Session runner not active — may be idle between turns
+              // (e.g. channel session). Refetch data and retry subscribe
+              // in case a new turn starts shortly.
+              queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
 
-                // Retry subscribe after a delay — handles channel sessions
-                // where a Discord/Slack message may re-launch the runner.
-                const current = get().sessions[sessionId]
-                if (current?.subscribeAbort !== controller) return
-                const retryCount = current.subscribeRetries
-                if (retryCount < 20 && !controller.signal.aborted) {
-                  set((s) => ({
-                    sessions: {
-                      ...s.sessions,
-                      [sessionId]: {
-                        ...(s.sessions[sessionId] ?? createDefaultEntry()),
-                        isStreaming: false,
-                        // Clear transient browser state — sandbox may be stopped
-                        browserStreamActive: false,
-                        browserStreamSessionId: null,
-                        browserScreenshotBase64: null,
-                        // Keep controller reference but track retries
-                        subscribeAbort: controller,
-                        subscribeRetries: retryCount + 1,
-                      },
+              // Retry subscribe after a delay — handles channel sessions
+              // where a Discord/Slack message may re-launch the runner.
+              const current = get().sessions[sessionId]
+              if (current?.subscribeAbort !== controller) return
+              const retryCount = current.subscribeRetries
+              if (retryCount < 20 && !controller.signal.aborted) {
+                set((s) => ({
+                  sessions: {
+                    ...s.sessions,
+                    [sessionId]: {
+                      ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                      isStreaming: false,
+                      // Clear transient browser state — sandbox may be stopped
+                      browserStreamActive: false,
+                      browserStreamSessionId: null,
+                      browserScreenshotBase64: null,
+                      // Keep controller reference but track retries
+                      subscribeAbort: controller,
+                      subscribeRetries: retryCount + 1,
                     },
-                  }))
-                  await new Promise((r) => setTimeout(r, 3000))
-                  if (!controller.signal.aborted) {
-                    const currentAfterDelay = get().sessions[sessionId]
-                    if (currentAfterDelay?.subscribeAbort !== controller) return
-                    // Clear subscribeAbort before re-invoking so
-                    // the idempotency check allows re-entry.
-                    set((s) => ({
-                      sessions: {
-                        ...s.sessions,
-                        [sessionId]: {
-                          ...(s.sessions[sessionId] ?? createDefaultEntry()),
-                          subscribeAbort: null,
-                        },
-                      },
-                    }))
-                    get().subscribe(sessionId, sessionStatus, queryClient)
-                  }
-                } else {
-                  const currentAfterRetry = get().sessions[sessionId]
-                  if (currentAfterRetry?.subscribeAbort !== controller) return
+                  },
+                }))
+                await new Promise((r) => setTimeout(r, 3000))
+                if (!controller.signal.aborted) {
+                  const currentAfterDelay = get().sessions[sessionId]
+                  if (currentAfterDelay?.subscribeAbort !== controller) return
+                  // Clear subscribeAbort before re-invoking so
+                  // the idempotency check allows re-entry.
                   set((s) => ({
                     sessions: {
                       ...s.sessions,
                       [sessionId]: {
                         ...(s.sessions[sessionId] ?? createDefaultEntry()),
-                        isStreaming: false,
                         subscribeAbort: null,
                       },
                     },
                   }))
+                  get().subscribe(sessionId, sessionStatus, queryClient)
                 }
-                return
-              }
-
-              if (!response.ok || !response.body) {
-                const current = get().sessions[sessionId]
-                if (current?.subscribeAbort !== controller) return
+              } else {
+                const currentAfterRetry = get().sessions[sessionId]
+                if (currentAfterRetry?.subscribeAbort !== controller) return
                 set((s) => ({
                   sessions: {
                     ...s.sessions,
@@ -753,10 +773,11 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                     },
                   },
                 }))
-                return
               }
+              return
+            }
 
-              // Now we know the stream is active — mark isStreaming
+            if (!response.ok || !response.body) {
               const current = get().sessions[sessionId]
               if (current?.subscribeAbort !== controller) return
               set((s) => ({
@@ -764,75 +785,91 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                   ...s.sessions,
                   [sessionId]: {
                     ...(s.sessions[sessionId] ?? createDefaultEntry()),
-                    isStreaming: true,
-                    lastActiveAt: Date.now(),
-                  },
-                },
-              }))
-
-              const batchEvent = createEventBatcher(sessionId, set)
-              await consumeSSEStream(
-                response,
-                (event) => {
-                  const current = get().sessions[sessionId]
-                  if (current?.subscribeAbort !== controller) return
-                  batchEvent(event)
-                },
-                controller.signal,
-                'subscribe',
-              )
-              // Normal completion — flush remaining events
-              batchEvent.flush()
-            } catch (err) {
-              if ((err as Error).name !== 'AbortError') {
-                console.error('[agent-session-store] Subscribe error:', err)
-              }
-            } finally {
-              const entry = get().sessions[sessionId]
-              const isCurrentSubscribe = entry?.subscribeAbort === controller
-              if (!isCurrentSubscribe) return
-              const stoppedByUser = entry?.stoppedByUser ?? false
-
-              // Flush any pending debounced persist before clearing streaming state
-              if (entry) flushSessionSnapshotPersist(sessionId, entry)
-
-              set((s) => ({
-                sessions: {
-                  ...s.sessions,
-                  [sessionId]: {
-                    ...(s.sessions[sessionId] ?? createDefaultEntry()),
                     isStreaming: false,
                     subscribeAbort: null,
-                    stoppedByUser: false,
-                    subscribeRetries: 0,
                   },
                 },
               }))
-
-              if (!stoppedByUser) {
-                // Delay invalidation to give the async CQRS projection
-                // time to persist turns to the read-model table before
-                // the refetch happens.
-                setTimeout(() => {
-                  queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
-                }, 1000)
-
-                // Re-subscribe after a short delay — handles channel
-                // sessions that may get a new turn from Discord/Slack.
-                setTimeout(() => {
-                  const current = get().sessions[sessionId]
-                  if (
-                    !current?.isStreaming &&
-                    !current?.subscribeAbort &&
-                    !current?.turnAbort &&
-                    !current?.stoppedByUser
-                  ) {
-                    get().subscribe(sessionId, sessionStatus, queryClient)
-                  }
-                }, 2000)
-              }
+              return
             }
-          })()
+
+            // Now we know the stream is active — mark isStreaming
+            const current = get().sessions[sessionId]
+            if (current?.subscribeAbort !== controller) return
+            set((s) => ({
+              sessions: {
+                ...s.sessions,
+                [sessionId]: {
+                  ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                  isStreaming: true,
+                  lastActiveAt: Date.now(),
+                },
+              },
+            }))
+
+            const batchEvent = createEventBatcher(sessionId, set)
+            await consumeSSEStream(
+              response,
+              (event) => {
+                const current = get().sessions[sessionId]
+                if (current?.subscribeAbort !== controller) return
+                batchEvent(event)
+              },
+              controller.signal,
+              'subscribe',
+            )
+            // Normal completion — flush remaining events
+            batchEvent.flush()
+          } catch (err) {
+            if ((err as Error).name !== 'AbortError') {
+              console.error('[agent-session-store] Subscribe error:', err)
+            }
+          } finally {
+            const entry = get().sessions[sessionId]
+            const isCurrentSubscribe = entry?.subscribeAbort === controller
+            if (!isCurrentSubscribe) return
+            const stoppedByUser = entry?.stoppedByUser ?? false
+
+            // Flush any pending debounced persist before clearing streaming state
+            if (entry) flushSessionSnapshotPersist(sessionId, entry)
+
+            set((s) => ({
+              sessions: {
+                ...s.sessions,
+                [sessionId]: {
+                  ...(s.sessions[sessionId] ?? createDefaultEntry()),
+                  isStreaming: false,
+                  subscribeAbort: null,
+                  stoppedByUser: false,
+                  subscribeRetries: 0,
+                },
+              },
+            }))
+
+            if (!stoppedByUser) {
+              // Delay invalidation to give the async CQRS projection
+              // time to persist turns to the read-model table before
+              // the refetch happens.
+              setTimeout(() => {
+                queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY })
+              }, 1000)
+
+              // Re-subscribe after a short delay — handles channel
+              // sessions that may get a new turn from Discord/Slack.
+              setTimeout(() => {
+                const current = get().sessions[sessionId]
+                if (
+                  !current?.isStreaming &&
+                  !current?.subscribeAbort &&
+                  !current?.turnAbort &&
+                  !current?.stoppedByUser
+                ) {
+                  get().subscribe(sessionId, sessionStatus, queryClient)
+                }
+              }, 2000)
+            }
+          }
+        })()
       },
 
       startTurn: async (sessionId, orgId, userInput, queryClient, options) => {
@@ -849,7 +886,6 @@ export const useAgentSessionStore = create<AgentSessionState>()(
         // Preserve existing events — never wipe history.
         // Reset dedup set so new turn events are not filtered as duplicates.
         seenEventsMap.delete(sessionId)
-
 
         // Compute the next turn number from existing events AND the persisted
         // lastTurnNumber counter. Events may have been discarded after a turn
@@ -931,7 +967,9 @@ export const useAgentSessionStore = create<AgentSessionState>()(
               user_input: userInput,
               enable_streaming: true,
               enable_web_search: options?.enableWebSearch ?? false,
-              ...(options?.modelOverride ? { model_override: options.modelOverride } : {}),
+              ...(options?.modelOverride
+                ? { model_override: options.modelOverride }
+                : {}),
             }),
             signal: turnController.signal,
           })
@@ -942,7 +980,10 @@ export const useAgentSessionStore = create<AgentSessionState>()(
             let errorMessage: string
             try {
               const errorBody = await response.json()
-              errorMessage = errorBody.message || response.statusText || `HTTP ${response.status}`
+              errorMessage =
+                errorBody.message ||
+                response.statusText ||
+                `HTTP ${response.status}`
             } catch {
               errorMessage = response.statusText || `HTTP ${response.status}`
             }
@@ -1120,7 +1161,10 @@ export const useAgentSessionStore = create<AgentSessionState>()(
           if (kept.length === 0) {
             deleteSessionSnapshotFromIndexedDB(sessionId)
           } else {
-            scheduleSessionSnapshotPersist(sessionId, { ...entry, events: kept })
+            scheduleSessionSnapshotPersist(sessionId, {
+              ...entry,
+              events: kept,
+            })
           }
           return {
             sessions: {
@@ -1208,7 +1252,9 @@ export const useAgentSessionStore = create<AgentSessionState>()(
 
       hydrateSessionFromCache: async (sessionId, persistedTurnNumbers) => {
         if (!sessionId) {
-          set((s) => ({ hydrationDone: { ...s.hydrationDone, [sessionId]: true } }))
+          set((s) => ({
+            hydrationDone: { ...s.hydrationDone, [sessionId]: true },
+          }))
           return
         }
 
@@ -1228,7 +1274,10 @@ export const useAgentSessionStore = create<AgentSessionState>()(
           }
 
           // If the cached turn is already persisted by the backend, discard entirely
-          if (snapshot.turnNumber > 0 && persistedTurnNumbers.has(snapshot.turnNumber)) {
+          if (
+            snapshot.turnNumber > 0 &&
+            persistedTurnNumbers.has(snapshot.turnNumber)
+          ) {
             deleteSessionSnapshotFromIndexedDB(sessionId)
             return { hydrationDone: { ...s.hydrationDone, [sessionId]: true } }
           }
@@ -1271,14 +1320,19 @@ export const useAgentSessionStore = create<AgentSessionState>()(
 
       // @deprecated Phase 3 unified persistent agents into the standard steer flow.
       // Use startTurn instead. Will be removed in Phase 6.
-      startTrooperSession: async (trooperId, tenantId, userInput, queryClient, onSessionResolved) => {
+      startTrooperSession: async (
+        trooperId,
+        tenantId,
+        userInput,
+        queryClient,
+        onSessionResolved,
+      ) => {
         const { createTrooperSessionStream } = await import('@/server/troopers')
         const turnController = new AbortController()
 
         // We'll use a temp session ID until we parse it from SSE
         const tempId = `ws-pending-${trooperId}`
         seenEventsMap.delete(tempId)
-
 
         // Inject a synthetic turn.start so the user's message is visible
         // immediately in the timeline (same pattern as startTurn).
@@ -1333,7 +1387,11 @@ export const useAgentSessionStore = create<AgentSessionState>()(
         let activeBatcher: ReturnType<typeof createEventBatcher> | null = null
 
         try {
-          const response = await createTrooperSessionStream(tenantId, trooperId, userInput)
+          const response = await createTrooperSessionStream(
+            tenantId,
+            trooperId,
+            userInput,
+          )
           if (!response.ok || !response.body) {
             set((s) => {
               const { [tempId]: _, ...rest } = s.sessions
@@ -1354,10 +1412,12 @@ export const useAgentSessionStore = create<AgentSessionState>()(
                   const entry = s.sessions[tempId]
                   if (!entry) return s
                   const { [tempId]: _, ...rest } = s.sessions
-                  seenEventsMap.set(resolvedSessionId!, seenEventsMap.get(tempId) ?? new Set())
+                  seenEventsMap.set(
+                    resolvedSessionId!,
+                    seenEventsMap.get(tempId) ?? new Set(),
+                  )
                   seenEventsMap.delete(tempId)
 
-          
                   return { sessions: { ...rest, [resolvedSessionId!]: entry } }
                 })
                 // Switch batcher to target the real session ID
@@ -1415,7 +1475,6 @@ export const useAgentSessionStore = create<AgentSessionState>()(
         const turnController = new AbortController()
         // Reset dedup set for new turn, but preserve existing events
         seenEventsMap.delete(sessionId)
-
 
         const existingEvents = existing?.events ?? []
         let maxTurn = 0
@@ -1476,11 +1535,19 @@ export const useAgentSessionStore = create<AgentSessionState>()(
         let batchEvent: ReturnType<typeof createEventBatcher> | null = null
 
         try {
-          const { steerTrooperSessionStream } = await import('@/server/troopers')
-          const response = await steerTrooperSessionStream(tenantId, sessionId, userInput)
+          const { steerTrooperSessionStream } =
+            await import('@/server/troopers')
+          const response = await steerTrooperSessionStream(
+            tenantId,
+            sessionId,
+            userInput,
+          )
           if (!response.ok || !response.body) {
             const statusText = response.statusText || `HTTP ${response.status}`
-            console.error('[agent-session-store] trooper steer bad response:', response.status)
+            console.error(
+              '[agent-session-store] trooper steer bad response:',
+              response.status,
+            )
             const errorEvent: AgentStreamEvent = {
               ...syntheticTurnStart,
               type: 'session.error',

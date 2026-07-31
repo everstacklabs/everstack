@@ -4,6 +4,8 @@ import { useTextToSpeech } from '@/hooks/deployments/use-audio'
 import { useStorageConfigs } from '@/hooks/settings/use-storage'
 import { getPresignedDownloadURL } from '@/server/storage'
 import { useSession } from '@/hooks/auth'
+import { FeatureKey } from '@/config/features'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { VoiceProfileSheet } from './voice-profile-sheet'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Pencil, ui } from '@everstack/ui'
@@ -132,7 +134,7 @@ export function VoiceProfilesList() {
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70">
+            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
                 <Loader loaderText="Loading voice profiles..." />
             </div>
         )
@@ -140,9 +142,12 @@ export function VoiceProfilesList() {
 
     if (error) {
         return (
-            <div className="flex-1 flex items-center justify-center text-red-400">
-                Error loading voice profiles: {error.message}
-            </div>
+            <FeatureGatedError
+                error={error}
+                featureKey={FeatureKey.VOICE}
+                featureName="Voice"
+                description="Voice cloning, text-to-speech, and speech-to-text capabilities for your agents and workflows."
+            />
         )
     }
 
@@ -158,7 +163,7 @@ export function VoiceProfilesList() {
                         {profile.name}
                     </span>
                     {profile.description && (
-                        <span className="truncate text-[10px] text-white/45">
+                        <span className="truncate text-[10px] text-white/45 light:text-black/45">
                             {profile.description}
                         </span>
                     )}
@@ -171,7 +176,7 @@ export function VoiceProfilesList() {
             width: 100,
             minWidth: 80,
             render: (profile: VoiceCloneProfile) => (
-                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-300">
+                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/15 text-emerald-300 light:text-emerald-600">
                     {profile.provider}
                 </span>
             ),
@@ -191,7 +196,7 @@ export function VoiceProfilesList() {
             width: 200,
             minWidth: 100,
             render: (profile: VoiceCloneProfile) => (
-                <span className="truncate text-xs text-white/45">
+                <span className="truncate text-xs text-white/45 light:text-black/45">
                     {profile.referenceText || '\u2014'}
                 </span>
             ),
@@ -222,7 +227,7 @@ export function VoiceProfilesList() {
                             title={playingRefId === profile.id ? 'Stop reference' : 'Play reference audio'}
                         >
                             {playingRefId === profile.id ? (
-                                <Icon icon="lucide:square" className="h-3.5 w-3.5 text-amber-300" />
+                                <Icon icon="lucide:square" className="h-3.5 w-3.5 text-amber-300 light:text-amber-700" />
                             ) : (
                                 <Icon icon="lucide:headphones" className="h-3.5 w-3.5 text-brand-main-200" />
                             )}
@@ -242,7 +247,7 @@ export function VoiceProfilesList() {
                         {tts.isPending && playingId === profile.id ? (
                             <Icon icon="lucide:loader-2" className="h-3.5 w-3.5 animate-spin text-brand-main-200" />
                         ) : playingId === profile.id ? (
-                            <Icon icon="lucide:square" className="h-3 w-3 text-emerald-300" />
+                            <Icon icon="lucide:square" className="h-3 w-3 text-emerald-300 light:text-emerald-600" />
                         ) : (
                             <Icon icon="lucide:play" className="h-3.5 w-3.5 text-brand-main-200" />
                         )}
@@ -261,7 +266,7 @@ export function VoiceProfilesList() {
                 <div className="flex items-center gap-2 justify-center" data-row-actions>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 transition-colors"
+                        className="p-1 rounded hover:bg-blue-500/20 hover:text-blue-400 light:hover:text-blue-600 transition-colors"
                         onClick={() => handleEdit(profile)}
                         title="Edit profile"
                     >
@@ -269,7 +274,7 @@ export function VoiceProfilesList() {
                     </button>
                     <button
                         type="button"
-                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                        className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors"
                         onClick={() => {
                             setDeleteConfirmId(profile.id)
                             setDeleteConfirmName(profile.name)
@@ -289,9 +294,9 @@ export function VoiceProfilesList() {
             {!storageLoading && !hasStorage && (
                 <div className="shrink-0 flex items-center gap-3 px-4 py-2.5 border-b border-amber-500/20 bg-amber-500/5">
                     <Icon icon="lucide:hard-drive" className="h-4 w-4 text-amber-500 shrink-0" />
-                    <p className="text-xs text-amber-300/80">
+                    <p className="text-xs text-amber-300/80 light:text-amber-700/80">
                         Object storage is required for voice profiles.{' '}
-                        <Link to="/storage/overview" className="underline hover:text-amber-200">
+                        <Link to="/storage/overview" className="underline hover:text-amber-200 light:hover:text-amber-700">
                             Configure storage
                         </Link>
                     </p>
@@ -313,8 +318,8 @@ export function VoiceProfilesList() {
                                         <Icon icon="lucide:mic" className="size-8 text-brand-secondary-400" />
                                     </div>
                                 </div>
-                                <h3 className="text-base font-medium text-white mb-2">No voice profiles yet</h3>
-                                <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+                                <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No voice profiles yet</h3>
+                                <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
                                     {hasStorage
                                         ? 'Create your first voice profile to get started.'
                                         : 'Configure object storage to start creating voice profiles.'}

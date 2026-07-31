@@ -8,7 +8,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## What it does
 
-`evs login` authenticates your CLI session. Without flags it uses a browser-based device authorization flow (RFC 8628) — you get a short code, open a URL, approve in your browser, and the CLI stores your access token automatically. For CI and automation use `--api-key` to skip the browser.
+`evs login` authenticates your CLI session against an Everstack instance. Interactive login uses browser-based OAuth Authorization Code with PKCE. On a headless machine, `--device` uses the Device Authorization Grant instead. For CI and automation, use `--api-key` to skip the browser.
+
+The first login for a context needs the API URL for the instance you want to manage. Once login succeeds, the CLI saves that endpoint with the context, so subsequent commands do not need `--api-url` or `--api-key`.
 
 Related commands: `evs logout`, `evs whoami`.
 
@@ -16,19 +18,22 @@ Related commands: `evs logout`, `evs whoami`.
 
 ```bash
 # Browser flow (recommended for interactive use)
-evs login
+evs login --api-url https://api.your-domain.com
 
 # API key (CI / scripts)
-evs login --api-key evs_...
+evs login --api-url https://api.your-domain.com --api-key evs_...
 
-# Target a specific instance
-evs login --api-url https://api.your-domain.com
+# Headless device flow
+evs login --api-url https://api.your-domain.com --device
+
+# After the endpoint has been saved for this context
+evs login
 ```
 
 ## Device authorization flow
 
 ```
-$ evs login
+$ evs login --api-url https://api.your-domain.com --device
 
 Open this URL in your browser:
 
@@ -40,7 +45,7 @@ Waiting for authorization...
 Logged in as you@example.com (your-org)
 ```
 
-1. The CLI calls the Everstack auth service and receives a user code and verification URL.
+1. The CLI calls the selected Everstack instance and receives a user code and verification URL.
 2. Your browser opens automatically (or you open the URL manually).
 3. Sign in and enter the code on the page. The CLI polls in the background.
 4. Once approved, your access token is stored in `~/.config/everstack/credentials` with `0600` permissions.
@@ -50,18 +55,19 @@ Logged in as you@example.com (your-org)
 | Flag | Default | Description |
 |---|---|---|
 | `--api-key` | | Authenticate with an existing API key instead of the browser flow |
-| `--api-url` | `https://auth.everstack.ai` | Override the Everstack API endpoint (env: `EVS_API_URL`) |
+| `--api-url` | Active context | Everstack instance API endpoint (env: `EVS_API_URL`; required when the context has no saved endpoint) |
+| `--device` | `false` | Use the device authorization flow for a headless environment |
 
 ## Environment variables
 
 | Variable | Description |
 |---|---|
 | `EVS_API_KEY` | Equivalent to `--api-key`. Useful in CI without storing the key in shell history. |
-| `EVS_API_URL` | Override the default API endpoint. |
+| `EVS_API_URL` | Select the Everstack instance API endpoint. |
 
 ## Credential storage
 
-Tokens are stored in `~/.config/everstack/credentials` as JSON with `0600` permissions. The file holds per-context credentials keyed by profile name (default: `default`). Secrets are never written to `~/.config/everstack/config.yaml`.
+Tokens are stored in `~/.config/everstack/credentials` as JSON with `0600` permissions. Browser login stores a rotating refresh credential and short-lived access token; device and API-key login retain their corresponding credential. The file is keyed by context name (default: `default`). Secrets are never written to `~/.config/everstack/config.yaml`.
 
 <Callout type="info">
 To use a different named profile, set the active context first: `evs config use-context prod`, then run `evs login`.
@@ -71,9 +77,14 @@ To use a different named profile, set the active context first: `evs config use-
 
 ```bash
 evs logout
+
+# If the server is offline, forget only the local credential
+evs logout --local
 ```
 
-Invalidates the server session and removes stored credentials for the active context.
+For OAuth browser logins, this revokes the refresh credential before removing the active context's local credential. Device and API-key logins perform a best-effort server sign-out and then forget the local credential; logging out does not delete or rotate an API key.
+
+If the server is offline and you intentionally want to skip revocation, use `--local`.
 
 ## whoami
 
@@ -89,6 +100,6 @@ User       you@example.com
 User ID    usr_abc123
 Org        your-org
 Org ID     org_xyz456
-Endpoint   https://auth.everstack.ai
+Endpoint   https://api.your-domain.com
 Context    default
 ```

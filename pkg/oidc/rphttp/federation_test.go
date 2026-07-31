@@ -20,8 +20,11 @@ func (f fakeAuth) LoginURL(*http.Request) string                        { return
 
 type fakeAccess struct{ id ophttp.AccessIdentity }
 
-func (f fakeAccess) Authorize(context.Context, string, oidc.Client) (ophttp.AccessIdentity, bool, error) {
-	return f.id, true, nil
+func (f fakeAccess) Authorize(context.Context, ophttp.CurrentUser, oidc.Client) (ophttp.AccessResult, error) {
+	return ophttp.AccessResult{
+		Decision: ophttp.AccessAllowed,
+		Identity: f.id,
+	}, nil
 }
 
 // --- fake minter for the RP side -------------------------------------------
@@ -142,6 +145,25 @@ func TestCallbackStateMismatch(t *testing.T) {
 	rp.Callback(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for missing flow cookie, got %d", rec.Code)
+	}
+}
+
+func TestClearFlowPreservesCookieSecurityAttributes(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	handler := &Handler{cookieSecure: true}
+
+	handler.clearFlow(recorder)
+
+	cookies := recorder.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("clearFlow() cookies = %d", len(cookies))
+	}
+	cookie := cookies[0]
+	if !cookie.Secure || !cookie.HttpOnly {
+		t.Fatalf("clearFlow() cookie security = Secure %v HttpOnly %v", cookie.Secure, cookie.HttpOnly)
+	}
+	if cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("clearFlow() SameSite = %v", cookie.SameSite)
 	}
 }
 

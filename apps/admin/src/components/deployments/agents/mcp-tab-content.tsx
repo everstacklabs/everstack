@@ -67,12 +67,12 @@ export function McpTabContent({
       <div className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-6 py-10 text-center">
         <Iconify.Icon
           icon="heroicons:server-stack"
-          className="mx-auto h-8 w-8 text-white/30"
+          className="mx-auto h-8 w-8 text-white/30 light:text-black/30"
         />
-        <div className="mt-3 text-sm font-medium text-white/80">
+        <div className="mt-3 text-sm font-medium text-white/80 light:text-black/80">
           No MCP servers configured
         </div>
-        <div className="mt-1 text-xs text-white/50">
+        <div className="mt-1 text-xs text-white/50 light:text-black/50">
           Register an MCP server in the gateway to make its tools available to agents.
         </div>
         <a
@@ -91,7 +91,7 @@ export function McpTabContent({
     <div className="space-y-4">
       <div className="flex items-center gap-3">
         <div className="relative flex-1">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/30" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/30 light:text-black/30" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -99,13 +99,13 @@ export function McpTabContent({
             className={`${brandInputClass} pl-8 h-8 text-xs`}
           />
         </div>
-        <span className="text-[11px] text-white/50 tabular-nums shrink-0">
+        <span className="text-[11px] text-white/50 tabular-nums shrink-0 light:text-black/50">
           {attachedServerCount}/{mcpServers.length} attached
         </span>
       </div>
 
       {filteredServers.length === 0 && (
-        <div className="text-center py-8 text-sm text-white/40">
+        <div className="text-center py-8 text-sm text-white/40 light:text-black/40">
           No MCP servers matching "{search}"
         </div>
       )}
@@ -188,19 +188,19 @@ function McpServerCard({
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-white/85 truncate">
+            <span className="text-xs font-medium text-white/85 truncate light:text-black/85">
               {server.name}
             </span>
             <HealthDot status={server.healthStatus} />
             {tools.length > 0 ? (
-              <span className="text-[10px] text-white/35 tabular-nums">
+              <span className="text-[10px] text-white/35 tabular-nums light:text-black/35">
                 {selectedInGroup.length}/{toolNames.length}
               </span>
             ) : (
-              <span className="text-[10px] text-white/35">no tools</span>
+              <span className="text-[10px] text-white/35 light:text-black/35">no tools</span>
             )}
           </div>
-          <div className="text-[11px] text-white/40 leading-tight truncate">
+          <div className="text-[11px] text-white/40 leading-tight truncate light:text-black/40">
             {server.url}
           </div>
         </div>
@@ -210,9 +210,9 @@ function McpServerCard({
             variant="ghost"
             size="sm"
             onClick={() => setExpanded((v) => !v)}
-            className="h-6 px-2 text-[11px] text-white/50 hover:text-white/80 shrink-0"
+            className="h-6 px-2 text-[11px] text-white/50 hover:text-white/80 shrink-0 light:text-black/50 light:hover:text-black/80"
           >
-            {expanded ? 'Hide tools' : 'Customize tools'}
+            {expanded ?'Hide tools' : 'Customize tools'}
             <ChevronDown className={`ml-1 h-3 w-3 transition-transform ${expanded ? 'rotate-180' : ''}`} />
           </Button>
         )}
@@ -254,11 +254,11 @@ function McpServerCard({
                     className="mt-0.5 border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
                   />
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-white/85 truncate">
+                    <div className="text-xs font-medium text-white/85 truncate light:text-black/85">
                       {tool.toolName}
                     </div>
                     {tool.description && (
-                      <div className="mt-1 text-[11px] leading-tight text-white/40 line-clamp-2">
+                      <div className="mt-1 text-[11px] leading-tight text-white/40 line-clamp-2 light:text-black/40">
                         {tool.description}
                       </div>
                     )}
@@ -279,7 +279,7 @@ function HealthDot({ status }: { status: McpServer['healthStatus'] }) {
       ? 'bg-emerald-400'
       : status === 'MCP_SERVER_HEALTH_STATUS_UNHEALTHY'
         ? 'bg-red-400'
-        : 'bg-white/30'
+        : 'bg-white/30 light:bg-black/30'
   const label =
     status === 'MCP_SERVER_HEALTH_STATUS_HEALTHY'
       ? 'Healthy'

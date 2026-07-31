@@ -29,7 +29,7 @@ export function AdkStatusPanel() {
     return (
         <div className="space-y-2">
             <div className="flex items-center justify-between">
-                <div className="text-[11px] text-white/45 uppercase tracking-wider">ADK runtime</div>
+                <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">ADK runtime</div>
                 <Badge variant={enabled ? 'success' : 'secondary'}>{enabled ? 'Enabled' : 'Unavailable'}</Badge>
             </div>
 

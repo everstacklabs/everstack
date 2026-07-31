@@ -28,15 +28,19 @@ export function redirectToCloudLogin(): void {
 }
 
 /**
- * Returns true if the given Connect-style error represents an auth
- * failure that should bounce to cloud /login. We treat both
- * `Unauthenticated` (16) and `PermissionDenied` (7) as "wrong session for
- * this instance" — a per-resource PermissionDenied would also bounce,
- * which is the lesser evil: after re-auth on the cloud the user lands
- * back on the same URL and either succeeds (it was a session/membership
- * issue) or sees the same denial in the UI (genuinely off-limits). The
- * alternative — let auth-shaped errors render as broken UI — is the bug
- * users actually hit.
+ * Returns true only for an *authentication* failure — `Unauthenticated`
+ * (16) — meaning the session itself is gone/invalid, so re-login is the
+ * correct recovery.
+ *
+ * We deliberately do NOT treat `PermissionDenied` (7) as a logout trigger.
+ * PermissionDenied means "you are authenticated but not allowed to do this
+ * specific thing" — a plan/feature gate, a per-resource authz denial, or a
+ * tenant not resolved for one request. Bouncing to /login on those logged
+ * users out for no reason when they merely visited a gated or restricted
+ * page (e.g. /observability/alerts, /deployments/voice, the LLM providers
+ * page). Those must surface as an in-app error/upgrade prompt; only a real
+ * lost session (Unauthenticated) warrants re-auth, and AuthGuard's session
+ * poll is the authority for that.
  *
  * Accepts numeric codes (Connect's wire format) and the string aliases
  * some SDK builds surface so the check survives a transport upgrade.
@@ -44,10 +48,5 @@ export function redirectToCloudLogin(): void {
 export function isAuthError(err: unknown): boolean {
     if (!err || typeof err !== 'object') return false
     const code = (err as { code?: unknown }).code
-    return (
-        code === 16 ||
-        code === 7 ||
-        code === 'unauthenticated' ||
-        code === 'permission_denied'
-    )
+    return code === 16 || code === 'unauthenticated'
 }

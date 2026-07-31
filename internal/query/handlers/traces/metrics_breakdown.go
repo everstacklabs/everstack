@@ -136,13 +136,15 @@ func (h *MetricsBreakdownHandler) queryAggregateWindow(ctx context.Context, q *M
 		}
 	}
 
-	// Surface the dominant provider per model so the UI can show a provider
-	// logo. Only meaningful when grouping by model; other dimensions return ''.
+	// Surface the dominant provider per key so the UI can show a provider
+	// logo. Meaningful when grouping by model or provider_api_key_id (both of
+	// which fan out under a single provider); other dimensions return ''.
 	providerExpr := "''"
-	if q.GroupBy == "model" {
+	if q.GroupBy == "model" || q.GroupBy == "provider_api_key_id" {
 		providerExpr = "argMax(provider, request_count)"
 	}
 
+	source := breakdownAggregateSource(q.GroupBy)
 	where := joinConditions(conditions)
 	sqlQuery := fmt.Sprintf(`
 		SELECT
@@ -150,13 +152,13 @@ func (h *MetricsBreakdownHandler) queryAggregateWindow(ctx context.Context, q *M
 			%s as value,
 			sum(request_count) as request_count_total,
 			%s as provider
-		FROM trace_metrics_hourly
+		FROM %s
 		WHERE %s
 		GROUP BY key
 		HAVING key != ''
 		ORDER BY value DESC
 		LIMIT ?
-	`, dim, valueExpr, providerExpr, where)
+	`, dim, valueExpr, providerExpr, source, where)
 
 	queryArgs := append([]interface{}{}, args...)
 	if len(restrictKeys) > 0 {
@@ -185,7 +187,7 @@ func (h *MetricsBreakdownHandler) queryAggregateWindow(ctx context.Context, q *M
 	}
 
 	if len(restrictKeys) == 0 {
-		total, err := h.queryAggregateTotalGroups(ctx, dim, where, args)
+		total, err := h.queryAggregateTotalGroups(ctx, source, dim, where, args)
 		if err != nil {
 			logger.WithFields("error", err.Error()).Warn("failed to query metrics breakdown total groups")
 		} else {
@@ -196,12 +198,12 @@ func (h *MetricsBreakdownHandler) queryAggregateWindow(ctx context.Context, q *M
 	return result, nil
 }
 
-func (h *MetricsBreakdownHandler) queryAggregateTotalGroups(ctx context.Context, dim, where string, args []interface{}) (uint64, error) {
+func (h *MetricsBreakdownHandler) queryAggregateTotalGroups(ctx context.Context, source, dim, where string, args []interface{}) (uint64, error) {
 	sqlQuery := fmt.Sprintf(`
 		SELECT uniqExactIf(%s, %s != '')
-		FROM trace_metrics_hourly
+		FROM %s
 		WHERE %s
-	`, dim, dim, where)
+	`, dim, dim, source, where)
 	rows, err := h.conn.Query(ctx, sqlQuery, args...)
 	if err != nil {
 		return 0, err
@@ -315,9 +317,22 @@ func breakdownAggregateDimension(groupBy string) (string, error) {
 		return "provider", nil
 	case "environment":
 		return "environment", nil
+	case "provider_api_key_id":
+		return "provider_api_key_id", nil
 	default:
 		return "", fmt.Errorf("unsupported aggregate breakdown group_by: %s", groupBy)
 	}
+}
+
+// breakdownAggregateSource picks the pre-aggregated table for a dimension.
+// provider_api_key_id lives only on provider spans and is rolled up into a
+// dedicated table (see mv_provider_key_metrics); every other aggregate
+// dimension comes from trace_metrics_hourly.
+func breakdownAggregateSource(groupBy string) string {
+	if groupBy == "provider_api_key_id" {
+		return "provider_key_metrics_hourly"
+	}
+	return "trace_metrics_hourly"
 }
 
 func breakdownAggregateMetric(metric string) (string, error) {

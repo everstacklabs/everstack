@@ -10,7 +10,7 @@ interface AuthGuardProps {
  * AuthGuard wraps protected routes and handles authentication redirects.
  *
  * Flow:
- * 1. If auth service is not available (error/disabled), allow access
+ * 1. Cloud-managed instances fail closed if authentication cannot be verified
  * 2. If loading, show loading state (prevents flash)
  * 3. If authenticated, render children
  * 4. If not authenticated:
@@ -31,34 +31,20 @@ export function AuthGuard({ children }: AuthGuardProps) {
     useGlobalLogoutWatcher()
 
     // Public routes that don't require authentication
-    const publicRoutes = ['/login', '/register', '/invite']
+    const publicRoutes = ['/login', '/register', '/invite', '/device']
 
     const unauthed = !!sessionError || !session?.authenticated
-
-    // Cloud-managed instances are detected by host/env independently of the
-    // backend RPCs, so this stays trustworthy even when getAuthMode fails.
     const cloudManaged = isCloudManaged()
+    const authModeUnknown =
+        !!authModeError || !authMode?.mode || authMode.mode === 'unspecified'
 
-    // We cannot establish the auth mode: the RPC errored or returned the
-    // unspecified sentinel. On a cloud-managed instance this MUST NOT fail
-    // open (audit finding H5) — a transient backend error would otherwise
-    // expose protected content to an unauthenticated user. We only treat
-    // "unknown auth mode" as "auth disabled" for non-cloud (self-hosted /
-    // local dev) deployments.
-    const authModeUnknown = authModeError || !authMode?.mode || authMode.mode === 'unspecified'
-
-    // For cloud-managed instances, an unauthenticated (or undeterminable)
-    // state means "the cloud session is gone / unverifiable." Local /login on
-    // the instance can't re-auth the user (the instance has no login form of
-    // its own); only the cloud can. Send the user there via a full navigation
-    // so the browser carries any remaining cookies and the cloud's session
-    // check runs against the parent-domain cookie that is the source of truth.
+    // A cloud-managed instance must not expose protected content when either
+    // the session or the auth-mode check cannot be verified. Local /login
+    // cannot establish the cloud identity, so redirect to the cloud console.
     useEffect(() => {
         if (isPublicRoute) return
         if (authModeLoading || sessionLoading) return
         if (!cloudManaged) return
-        // Cloud-managed: redirect on unauthenticated OR on an undeterminable
-        // auth mode. Both are fail-closed states.
         if (!unauthed && !authModeUnknown) return
         if (typeof window !== 'undefined' && window.location.href !== target) {
             window.location.href = target
@@ -80,37 +66,31 @@ export function AuthGuard({ children }: AuthGuardProps) {
     // Show loading state while checking auth
     if (authModeLoading || sessionLoading) {
         return (
-            <div className="flex h-screen items-center justify-center bg-zinc-950">
-                <div className="text-zinc-400">Loading...</div>
+            <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
+                <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
             </div>
         )
     }
 
-    // Cloud-managed instances fail closed whenever auth can't be confirmed:
-    // either the session is gone or the auth mode is undeterminable. The
-    // effect above kicks off a full navigation to the cloud's /login; render
-    // a brief placeholder until the browser leaves.
     if (cloudManaged && (authModeUnknown || unauthed)) {
         return (
-            <div className="flex h-screen items-center justify-center bg-zinc-950">
-                <div className="text-zinc-400">Redirecting to cloud sign-in…</div>
+            <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
+                <div className="text-zinc-400 light:text-zinc-600">Redirecting to cloud sign-in…</div>
             </div>
         )
     }
 
-    // Non-cloud (self-hosted / local dev): an undeterminable auth mode is
-    // treated as "auth not configured" and access is allowed. This branch is
-    // unreachable for cloud-managed instances (handled above).
+    // Self-hosted/local deployments retain the historical behavior when auth
+    // is disabled or the auth endpoint is unavailable.
     if (authModeUnknown) {
         return <>{children}</>
     }
 
-    // Unauthenticated (self-hosted with auth enabled). Cloud-managed was
-    // already handled above, so this is always the local routing case.
+    // Unauthenticated self-hosted deployment.
     if (unauthed) {
         return (
-            <div className="flex h-screen items-center justify-center bg-zinc-950">
-                <div className="text-zinc-400">Redirecting…</div>
+            <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
+                <div className="text-zinc-400 light:text-zinc-600">Redirecting…</div>
                 <Navigate to={authMode.mode === 'self_hosted' && !authMode.hasUsers ? '/register' : '/login'} />
             </div>
         )

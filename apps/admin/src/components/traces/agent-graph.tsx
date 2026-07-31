@@ -60,9 +60,9 @@ function SpanGraphNode({ data }: NodeProps) {
         <span className={`text-[11px] font-medium truncate ${colors.text}`}>{d.title}</span>
         {d.looping && <AlertTriangle className="h-3 w-3 text-amber-400 shrink-0 ml-auto" />}
       </div>
-      <div className="mt-0.5 flex items-center justify-between text-[9px] text-white/40">
+      <div className="mt-0.5 flex items-center justify-between text-[9px] text-brand-main-50 light:text-black">
         <span className="truncate">{d.subtitle || ''}</span>
-        <span className="font-mono shrink-0 ml-1">{d.durationLabel}</span>
+        <span className="shrink-0 ml-1">{d.durationLabel}</span>
       </div>
       <Handle type="source" position={Position.Bottom} className="!bg-white/30 !border-0 !w-1.5 !h-1.5" />
     </div>
@@ -199,10 +199,10 @@ function TrajectorySignals({ spans }: { spans: Span[] }) {
     <div className="absolute top-2 right-2 z-10 flex items-center gap-3 rounded border border-brand-main-600 bg-brand-main-900/85 px-2.5 py-1 backdrop-blur-sm">
       {stats.map((s) => (
         <div key={s.label} className="flex items-baseline gap-1">
-          <span className={`font-mono text-[12px] ${s.warn ? 'text-amber-300' : 'text-white'}`}>
+          <span className={`text-[12px] ${s.warn ? 'text-amber-300' : 'text-brand-main-50 light:text-brand-main-50'}`}>
             {s.value}
           </span>
-          <span className="text-[10px] uppercase tracking-wide text-white/40">{s.label}</span>
+          <span className="text-[10px] uppercase tracking-wide text-brand-main-50 light:text-black">{s.label}</span>
         </div>
       ))}
     </div>
@@ -228,7 +228,7 @@ export function AgentGraph({
   )
 
   if (spans.length === 0) {
-    return <div className="flex-1 flex items-center justify-center text-white/30 text-xs">No spans to graph</div>
+    return <div className="flex-1 flex items-center justify-center text-brand-main-50 text-xs light:text-black">No spans to graph</div>
   }
 
   return (

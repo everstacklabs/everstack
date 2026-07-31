@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/everstacklabs/everstack/internal/modelidentity"
 	"gopkg.in/yaml.v3"
 )
 
@@ -16,6 +17,22 @@ type CatalogManifest struct {
 	SchemaVersion string             `yaml:"schema_version"`
 	Providers     []ManifestProvider `yaml:"providers"`
 	Stats         ManifestStats      `yaml:"stats"`
+}
+
+type CatalogChangelog struct {
+	Versions []CatalogChangelogVersion `yaml:"versions"`
+}
+
+type CatalogChangelogVersion struct {
+	Version string `yaml:"version"`
+	Changes struct {
+		NewModels []CatalogChangelogModel `yaml:"new_models"`
+	} `yaml:"changes"`
+}
+
+type CatalogChangelogModel struct {
+	Provider string `yaml:"provider"`
+	Model    string `yaml:"model"`
 }
 
 // ManifestProvider represents a provider entry in the manifest
@@ -67,14 +84,18 @@ type CatalogRateLimits struct {
 
 // CatalogModelConfig represents an individual model YAML file structure
 type CatalogModelConfig struct {
-	Name        string          `yaml:"name"`
-	DisplayName string          `yaml:"display_name"`
-	Family      string          `yaml:"family"`
-	Status      string          `yaml:"status"`
-	Cost        CatalogCost     `yaml:"cost"`
-	Limits      CatalogLimits   `yaml:"limits"`
-	Capabilities []string       `yaml:"capabilities"`
-	Modalities  CatalogModalities `yaml:"modalities"`
+	Name             string            `yaml:"name"`
+	DisplayName      string            `yaml:"display_name"`
+	Family           string            `yaml:"family"`
+	Status           string            `yaml:"status"`
+	ReleaseDate      string            `yaml:"release_date"`
+	AddedInVersion   string            `yaml:"added_in_version"`
+	Publisher        string            `yaml:"publisher"`
+	CanonicalModelID string            `yaml:"canonical_model_id"`
+	Cost             CatalogCost       `yaml:"cost"`
+	Limits           CatalogLimits     `yaml:"limits"`
+	Capabilities     []string          `yaml:"capabilities"`
+	Modalities       CatalogModalities `yaml:"modalities"`
 }
 
 // CatalogCost represents model cost configuration
@@ -99,6 +120,10 @@ type CatalogModalities struct {
 // and returns the aggregated models and providers data as YAML bytes (backward compatible)
 func LoadCatalogFromDirectory(catalogPath string) (modelsYAML []byte, providersYAML []byte, err error) {
 	providersDir := filepath.Join(catalogPath, "providers")
+	catalogVersion, latestAdditions, err := loadLatestCatalogAdditions(catalogPath)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	// Check if the providers directory exists
 	if _, err := os.Stat(providersDir); os.IsNotExist(err) {
@@ -145,6 +170,12 @@ func LoadCatalogFromDirectory(catalogPath string) (modelsYAML []byte, providersY
 		if err != nil {
 			// Models directory might not exist for meta-providers like Ollama
 			models = []CatalogModelConfig{}
+		}
+		for index := range models {
+			key := providerName + "/" + models[index].Name
+			if _, added := latestAdditions[key]; added {
+				models[index].AddedInVersion = catalogVersion
+			}
 		}
 
 		// Convert to the old format for backward compatibility
@@ -219,14 +250,28 @@ func loadModelsFromDirectory(modelsDir string) ([]CatalogModelConfig, error) {
 func buildLegacyModelsProvider(provider *CatalogProviderConfig, models []CatalogModelConfig) map[string]interface{} {
 	legacyModels := make([]map[string]interface{}, 0, len(models))
 	for _, m := range models {
+		identity := modelidentity.ResolveWithOverrides(
+			provider.Name,
+			m.Name,
+			m.Publisher,
+			m.CanonicalModelID,
+		)
 		legacyModel := map[string]interface{}{
-			"name":              m.Name,
-			"display_name":      m.DisplayName,
-			"max_tokens":        m.Limits.MaxTokens,
-			"input_cost_per_1k": m.Cost.InputPer1k,
+			"name":               m.Name,
+			"display_name":       m.DisplayName,
+			"publisher":          identity.Publisher,
+			"canonical_model_id": identity.CanonicalModelID,
+			"max_tokens":         m.Limits.MaxTokens,
+			"input_cost_per_1k":  m.Cost.InputPer1k,
 			"output_cost_per_1k": m.Cost.OutputPer1k,
-			"capabilities":      m.Capabilities,
-			"status":            m.Status,
+			"capabilities":       m.Capabilities,
+			"status":             m.Status,
+		}
+		if m.ReleaseDate != "" {
+			legacyModel["release_date"] = m.ReleaseDate
+		}
+		if m.AddedInVersion != "" {
+			legacyModel["added_in_version"] = m.AddedInVersion
 		}
 		legacyModels = append(legacyModels, legacyModel)
 	}
@@ -236,6 +281,37 @@ func buildLegacyModelsProvider(provider *CatalogProviderConfig, models []Catalog
 		"base_url": provider.BaseURL,
 		"models":   legacyModels,
 	}
+}
+
+func loadLatestCatalogAdditions(catalogPath string) (string, map[string]struct{}, error) {
+	additions := make(map[string]struct{})
+	version, err := GetCatalogVersion(catalogPath)
+	if err != nil {
+		return "", additions, nil
+	}
+
+	data, err := os.ReadFile(filepath.Join(catalogPath, "changelog.yaml"))
+	if os.IsNotExist(err) {
+		return version, additions, nil
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to read catalog changelog: %w", err)
+	}
+
+	var changelog CatalogChangelog
+	if err := yaml.Unmarshal(data, &changelog); err != nil {
+		return "", nil, fmt.Errorf("failed to parse catalog changelog: %w", err)
+	}
+	for _, entry := range changelog.Versions {
+		if entry.Version != version {
+			continue
+		}
+		for _, model := range entry.Changes.NewModels {
+			additions[model.Provider+"/"+model.Model] = struct{}{}
+		}
+		break
+	}
+	return version, additions, nil
 }
 
 // buildLegacyProvidersEntry builds the legacy providers entry from new structure
@@ -302,4 +378,3 @@ func GetCatalogVersion(catalogPath string) (string, error) {
 	}
 	return manifest.Version, nil
 }
-

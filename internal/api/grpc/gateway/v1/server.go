@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/docker"
+	functionsfcagent "github.com/everstacklabs/everstack/internal/functions/isolation/fcagent"
 	firecrackeriso "github.com/everstacklabs/everstack/internal/functions/isolation/firecracker"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -53,6 +55,7 @@ import (
 	_ "github.com/everstacklabs/everstack/internal/providers/together"
 	_ "github.com/everstacklabs/everstack/internal/providers/vertex_ai"
 	_ "github.com/everstacklabs/everstack/internal/providers/xai"
+	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
@@ -153,6 +156,12 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 			var backendMgr *docker.BackendManager
 
 			isolationBackendType := "docker"
+			if features != nil {
+				sandboxBackend := strings.ToLower(strings.TrimSpace(features.Sandbox.Backend))
+				if sandboxBackend == "firecracker-agent" || strings.TrimSpace(features.Sandbox.FirecrackerAgent.Service) != "" {
+					isolationBackendType = "firecracker-agent"
+				}
+			}
 			if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_BACKEND")); v != "" {
 				isolationBackendType = strings.ToLower(v)
 			}
@@ -275,6 +284,71 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 				} else {
 					isolationBackend = firecrackerBackend
 					logger.Info("gateway: firecracker isolation backend initialized for isolated functions")
+				}
+			case "firecracker-agent", "fcagent":
+				// Remote-agent execution: the gateway has no KVM, so it
+				// dials the firecracker-agent fleet (the SAME agents the
+				// sandbox backend uses) and issues InvokeFunction. This is
+				// the VPS/managed path — Docker and in-gateway Firecracker
+				// both require host capabilities the gateway pod lacks.
+				fcaCfg := functionsfcagent.Config{Config: isolation.DefaultConfig()}
+				if features != nil {
+					if features.IsolatedFunctions.DefaultTimeoutMs > 0 {
+						fcaCfg.DefaultTimeoutMS = features.IsolatedFunctions.DefaultTimeoutMs
+					}
+					if features.IsolatedFunctions.DefaultMemoryMb > 0 {
+						fcaCfg.DefaultMemoryMB = features.IsolatedFunctions.DefaultMemoryMb
+					}
+					capturedCtx := ctx
+					fcaCfg.TenantDefaults = func(tenantID string) (int, int) {
+						svc, ok := capturedCtx.Value(contextkeys.RuntimeConfigService).(*rtconfig.Service)
+						if !ok || svc == nil {
+							return 0, 0
+						}
+						f := svc.GetFeatures(tenantID)
+						if f.IsolatedFunctions == nil {
+							return 0, 0
+						}
+						return f.IsolatedFunctions.DefaultTimeoutMs, f.IsolatedFunctions.DefaultMemoryMb
+					}
+
+					// Reuse the sandbox firecracker-agent fleet address —
+					// functions and sandboxes share the same KVM nodes.
+					agent := features.Sandbox.FirecrackerAgent
+					fcaCfg.Agent.Service = agent.Service
+					fcaCfg.Agent.Port = agent.Port
+					fcaCfg.Agent.RefreshInterval = time.Duration(agent.RefreshIntervalMs) * time.Millisecond
+					fcaCfg.Agent.DialTimeout = time.Duration(agent.DialTimeoutMs) * time.Millisecond
+					fcaCfg.Agent.TLS = sandboxfcagent.TLSConfig{
+						ClientCert: agent.TLSClientCert,
+						ClientKey:  agent.TLSClientKey,
+						ServerCA:   agent.TLSServerCA,
+						ServerName: agent.TLSServerName,
+					}
+				}
+
+				// Env overrides. Default to the sandbox agent fleet vars so
+				// a single service address configures both; a functions-
+				// specific override wins if set.
+				if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_SERVICE")); v != "" {
+					fcaCfg.Agent.Service = v
+				}
+				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FCAGENT_SERVICE")); v != "" {
+					fcaCfg.Agent.Service = v
+				}
+				if v := strings.TrimSpace(os.Getenv("EVS_ISOLATED_FUNCTIONS_FCAGENT_PORT")); v != "" {
+					if p, perr := strconv.Atoi(v); perr == nil && p > 0 {
+						fcaCfg.Agent.Port = p
+					}
+				}
+
+				agentBackend, err := functionsfcagent.New(fcaCfg)
+				if err != nil {
+					logger.WithFields("error", err.Error()).Warn("gateway: firecracker-agent backend unavailable - isolated functions will be disabled")
+				} else {
+					isolationBackend = agentBackend
+					logger.WithFields("service", fcaCfg.Agent.Service).
+						Info("gateway: firecracker-agent isolation backend initialized for isolated functions")
 				}
 			default:
 				logger.WithFields("backend", isolationBackendType).

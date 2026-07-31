@@ -80,6 +80,18 @@ func (r *Router) ResolveWithContext(ctx context.Context, requestedModel string) 
 		return nil, ModelRoute{}, errors.New("model is required")
 	}
 
+	// Accept the "@provider/model" reference emitted by the admin UI (and some
+	// SDKs) so the whole gateway understands it, not just bare model ids. When
+	// the named provider is registered, route straight to it; otherwise strip
+	// the "@provider/" prefix and resolve the bare model through the catalog
+	// path below.
+	if provName, bareModel, ok := parseProviderRef(requestedModel); ok {
+		if p, exists := r.lookupProvider(provName); exists {
+			return p, ModelRoute{ProviderName: provName, ModelName: bareModel}, nil
+		}
+		requestedModel = bareModel
+	}
+
 	// 0. Check FastPath RouterCache
 	// This avoids regex matching and map iteration for frequently accessed models.
 	if engine := fastpath.GetGlobalEngine(); engine != nil && engine.RouterCache() != nil {
@@ -141,4 +153,35 @@ func (r *Router) ResolveWithContext(ctx context.Context, requestedModel string) 
 		RequestedModel: requestedModel,
 		Message:        "no provider found for model (model may not be activated or configured)",
 	}
+}
+
+// parseProviderRef splits an "@provider/model" reference (e.g.
+// "@openai/gpt-5.5") into its provider and bare model. Returns ok=false for any
+// other form so bare model ids fall straight through.
+func parseProviderRef(s string) (provider, model string, ok bool) {
+	if len(s) < 2 || s[0] != '@' {
+		return "", "", false
+	}
+	rest := s[1:]
+	i := strings.IndexByte(rest, '/')
+	if i <= 0 || i >= len(rest)-1 {
+		return "", "", false
+	}
+	return rest[:i], rest[i+1:], true
+}
+
+// lookupProvider finds a registered provider by name, case-insensitively —
+// registry keys are provider.Name(), whose casing may differ from the name in
+// an "@provider/" prefix.
+func (r *Router) lookupProvider(name string) (Provider, bool) {
+	if p, ok := r.registry.Get(name); ok {
+		return p, true
+	}
+	lower := strings.ToLower(name)
+	for k, p := range r.registry.All() {
+		if strings.ToLower(k) == lower {
+			return p, true
+		}
+	}
+	return nil, false
 }

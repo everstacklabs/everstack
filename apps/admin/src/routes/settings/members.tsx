@@ -33,9 +33,9 @@ function roleBadgeClass(role: string) {
     case 'owner':
       return 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-300'
     case 'admin':
-      return 'border-blue-500/30 bg-blue-500/10 text-blue-300'
+      return 'border-blue-500/30 bg-blue-500/10 text-blue-300 light:text-blue-600'
     case 'member':
-      return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+      return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 light:text-emerald-600'
     default:
       return 'border-brand-main-500/40 bg-brand-main-700/40 text-brand-main-200'
   }
@@ -98,9 +98,9 @@ function MembersSettingsPage() {
                   <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
                     <Icon icon="lucide:users" className="size-4 text-brand-secondary-300" />
                   </div>
-                  <div className="text-xs text-white uppercase tracking-wide">Members</div>
+                  <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide">Members</div>
                 </div>
-                <div className="text-sm font-semibold text-white">{allMembers.length}</div>
+                <div className="text-sm font-semibold text-white light:text-brand-main-50">{allMembers.length}</div>
               </div>
             </CardContent>
           </Card>
@@ -111,9 +111,9 @@ function MembersSettingsPage() {
                   <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
                     <Icon icon="lucide:shield" className="size-4 text-brand-secondary-300" />
                   </div>
-                  <div className="text-xs text-white uppercase tracking-wide">Admins</div>
+                  <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide">Admins</div>
                 </div>
-                <div className="text-sm font-semibold text-white">{adminCount}</div>
+                <div className="text-sm font-semibold text-white light:text-brand-main-50">{adminCount}</div>
               </div>
             </CardContent>
           </Card>
@@ -124,9 +124,9 @@ function MembersSettingsPage() {
                   <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
                     <Icon icon="lucide:building" className="size-4 text-brand-secondary-300" />
                   </div>
-                  <div className="text-xs text-white uppercase tracking-wide">Via Org</div>
+                  <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide">Via Org</div>
                 </div>
-                <div className="text-sm font-semibold text-white">{implicitMembers.length}</div>
+                <div className="text-sm font-semibold text-white light:text-brand-main-50">{implicitMembers.length}</div>
               </div>
             </CardContent>
           </Card>
@@ -136,10 +136,10 @@ function MembersSettingsPage() {
         {implicitMembers.length > 0 && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between px-1 pb-1">
-              <h3 className="text-[13px] font-medium text-white/60">
+              <h3 className="text-[13px] font-medium text-white/60 light:text-black/60">
                 Organization Admins ({implicitMembers.length})
               </h3>
-              <span className="text-[11px] text-white/30">
+              <span className="text-[11px] text-white/30 light:text-black/30">
                 Managed at org level
               </span>
             </div>
@@ -161,7 +161,7 @@ function MembersSettingsPage() {
         {/* ── Explicit members (instance-level) ── */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between px-1 pb-1">
-            <h3 className="text-[13px] font-medium text-white/60">
+            <h3 className="text-[13px] font-medium text-white/60 light:text-black/60">
               Instance Members ({explicitMembers.length})
             </h3>
             {workspaceId && canManage && (
@@ -179,8 +179,8 @@ function MembersSettingsPage() {
 
           {explicitMembers.length === 0 ? (
             <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/50 p-8 text-center">
-              <Icon icon="lucide:users" className="mx-auto size-8 text-white/15" />
-              <p className="mt-2 text-sm text-white/40">
+              <Icon icon="lucide:users" className="mx-auto size-8 text-white/15 light:text-black/15" />
+              <p className="mt-2 text-sm text-white/40 light:text-black/40">
                 No instance-specific members. Add org members to grant them access.
               </p>
             </div>
@@ -248,14 +248,14 @@ function MemberRow({
 
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="truncate text-sm font-medium text-white">
+          <span className="truncate text-sm font-medium text-white light:text-brand-main-50">
             {member.name || member.email}
           </span>
           {isSelf && (
-            <span className="text-[10px] text-white/30">you</span>
+            <span className="text-[10px] text-white/30 light:text-black/30">you</span>
           )}
         </div>
-        <span className="truncate text-xs text-white/40">
+        <span className="truncate text-xs text-white/40 light:text-black/40">
           {member.email}
         </span>
       </div>
@@ -278,7 +278,7 @@ function MemberRow({
         )}
       </div>
 
-      <span className="hidden shrink-0 text-xs text-white/30 sm:block">
+      <span className="hidden shrink-0 text-xs text-white/30 light:text-black/30 sm:block">
         {new Date(member.createdAt).toLocaleDateString()}
       </span>
 
@@ -287,7 +287,7 @@ function MemberRow({
           <button
             onClick={() => onRemove(member.userId)}
             disabled={removePending}
-            className="rounded p-1 text-red-400/50 opacity-0 transition-all hover:bg-red-500/10 hover:text-red-400 group-hover:opacity-100 disabled:opacity-50"
+            className="rounded p-1 text-red-400/50 light:text-red-600/50 opacity-0 transition-all hover:bg-red-500/10 hover:text-red-400 light:hover:text-red-600 group-hover:opacity-100 disabled:opacity-50"
             title="Remove from instance"
           >
             <Icon icon="lucide:user-minus" className="size-3.5" />

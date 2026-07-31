@@ -49,6 +49,28 @@ func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentsp
 	if sandboxID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
 	}
+	if s.sandboxMgr != nil {
+		cfg, _, err := s.sandboxMgr.GetInstanceConfig(ctx, sandboxID)
+		if err != nil {
+			return nil, mapLifecycleError(err)
+		}
+		if err := s.sandboxMgr.RequireSandboxBilling(cfg.TenantID); err != nil {
+			return nil, mapLifecycleError(err)
+		}
+		if err := s.sandboxMgr.RequireConcurrentSandboxSlot(ctx, cfg.TenantID, sandboxID); err != nil {
+			return nil, mapLifecycleError(err)
+		}
+		if s.lifecycleRepo != nil {
+			if err := s.lifecycleRepo.SetDesiredStateWithLimit(
+				ctx,
+				sandboxID,
+				sandboxlc.DesireRunning,
+				s.sandboxMgr.ConcurrentSandboxLimit(cfg.TenantID),
+			); err != nil {
+				return nil, mapLifecycleError(err)
+			}
+		}
+	}
 
 	result, err := sandboxcp.NewLifecycleService(s.lifecycleRepo, s.sandboxMgr).Revive(ctx, sandboxID)
 	if err != nil {
@@ -91,16 +113,40 @@ func (s *Server) HandleRestoreFromArchive(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusServiceUnavailable, "reconciler not enabled")
 		return
 	}
+	if s.sandboxMgr == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "sandbox runtime not enabled")
+		return
+	}
 	sandboxID := mux.Vars(r)["sandbox_id"]
 	if sandboxID == "" {
 		writeJSONError(w, http.StatusBadRequest, "sandbox_id is required")
 		return
 	}
+	if !s.requireSandboxOwnershipHTTP(w, r, sandboxID) {
+		return
+	}
+	if !s.requireSandboxBillingHTTP(w, r) {
+		return
+	}
 
 	ctx := r.Context()
-	if err := s.lifecycleRepo.SetDesiredState(ctx, sandboxID, sandboxlc.DesireRunning); err != nil {
+	cfg, _, err := s.sandboxMgr.GetInstanceConfig(ctx, sandboxID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "restore failed: "+err.Error())
+		return
+	}
+	if err := s.lifecycleRepo.SetDesiredStateWithLimit(
+		ctx,
+		sandboxID,
+		sandboxlc.DesireRunning,
+		s.sandboxMgr.ConcurrentSandboxLimit(cfg.TenantID),
+	); err != nil {
 		if errors.Is(err, sandboxlc.ErrNotFound) {
 			writeJSONError(w, http.StatusNotFound, "sandbox not found")
+			return
+		}
+		if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
+			writeJSONError(w, http.StatusTooManyRequests, err.Error())
 			return
 		}
 		writeJSONError(w, http.StatusInternalServerError, "restore failed: "+err.Error())
@@ -179,8 +225,23 @@ func (s *Server) HandleRecoverSandbox(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "sandbox_id is required")
 		return
 	}
+	if !s.requireSandboxOwnershipHTTP(w, r, sandboxID) {
+		return
+	}
 
 	ctx := r.Context()
+	before, err := s.lifecycleRepo.GetByID(ctx, sandboxID)
+	if err != nil {
+		if errors.Is(err, sandboxlc.ErrNotFound) {
+			writeJSONError(w, http.StatusNotFound, "sandbox not found")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if before.DesiredState == sandboxlc.DesireRunning && !s.requireSandboxBillingHTTP(w, r) {
+		return
+	}
 	if err := s.lifecycleRepo.Recover(ctx, sandboxID); err != nil {
 		if errors.Is(err, sandboxlc.ErrNotFound) {
 			writeJSONError(w, http.StatusConflict, "sandbox is not in a recoverable state")
@@ -212,6 +273,10 @@ func mapLifecycleError(err error) error {
 		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, sandbox.ErrLifecycleTransitionRejected):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, sandbox.ErrConcurrentSandboxLimit):
+		return connect.NewError(connect.CodeResourceExhausted, err)
+	case errors.Is(err, sandbox.ErrUnsupportedSandboxSize):
+		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, sandbox.ErrUnsupportedBackend):
 		return connect.NewError(connect.CodeUnimplemented, err)
 	case strings.Contains(strings.ToLower(err.Error()), "not found"):

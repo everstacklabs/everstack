@@ -23,16 +23,16 @@ function RunBreadcrumb() {
 
     return (
         <div className="flex items-center gap-1.5">
-            <Link to="/evaluations/runs" className="text-sm font-normal text-brand-main-300 hover:text-white/80 transition-colors">
+            <Link to="/evaluations/runs" className="text-sm font-normal text-brand-main-300 hover:text-white/80 light:hover:text-black/80 transition-colors">
                 Eval Runs
             </Link>
             {runId && (
                 <>
                     <span className="text-brand-main-400 text-sm">/</span>
                     {isLoading ? (
-                        <span className="inline-block h-4 w-24 rounded bg-white/10 animate-pulse" />
+                        <span className="inline-block h-4 w-24 rounded bg-white/10 light:bg-black/10 animate-pulse" />
                     ) : (
-                        <span className="text-sm text-white font-normal">
+                        <span className="text-sm text-white light:text-brand-main-50 font-normal">
                             {(run as any)?.name ?? runId.substring(0, 12) + '...'}
                         </span>
                     )}
@@ -88,7 +88,7 @@ function RetryRunDropdown() {
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
-                <Button variant="outline" disabled={retryMutation.isPending} className="border-brand-main-600 bg-brand-main-800 text-brand-main-100 hover:bg-brand-main-700 hover:text-white">
+                <Button variant="outline" disabled={retryMutation.isPending} className="border-brand-main-600 bg-brand-main-800 text-brand-main-100 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50">
                     {retryMutation.isPending ? 'Retrying...' : 'Retry'}
                     <ChevronDown className="ml-1 h-3.5 w-3.5" />
                 </Button>
@@ -96,13 +96,13 @@ function RetryRunDropdown() {
             <DropdownMenuContent align="end" className="bg-brand-main-700 border-brand-main-600 text-brand-main-100">
                 <DropdownMenuItem
                     onClick={() => handleRetry(false)}
-                    className="text-brand-main-50 cursor-pointer hover:bg-brand-secondary-500/15 focus:bg-brand-secondary-500/15 focus:text-white"
+                    className="text-brand-main-50 cursor-pointer hover:bg-brand-secondary-500/15 focus:bg-brand-secondary-500/15 focus:text-white light:focus:text-brand-main-50"
                 >
                     Retry Failed Items
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     onClick={() => handleRetry(true)}
-                    className="text-brand-main-50 cursor-pointer hover:bg-brand-secondary-500/15 focus:bg-brand-secondary-500/15 focus:text-white"
+                    className="text-brand-main-50 cursor-pointer hover:bg-brand-secondary-500/15 focus:bg-brand-secondary-500/15 focus:text-white light:focus:text-brand-main-50"
                 >
                     Retry All Items
                 </DropdownMenuItem>

@@ -245,6 +245,11 @@ func createTmuxSession(id string, params sessionCreateParams) error {
 	// the smallest attached.
 	_, _ = tmuxAs("set-environment", "-t", id, "EVERSTACK_SESSION_ID", id)
 	_, _ = tmuxAs("set-window-option", "-t", id, "aggressive-resize", "on")
+	// Disable the tmux status bar. Users interact through xterm.js, not the
+	// tmux status line, and that line (session id, host label, clock) plus
+	// its once-a-second redraw gets captured into the PTY stream and teed
+	// into the Logs tab as noise. Turning it off keeps the shell log clean.
+	_, _ = tmuxAs("set-option", "-t", id, "status", "off")
 
 	return nil
 }

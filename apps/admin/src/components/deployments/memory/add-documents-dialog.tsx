@@ -56,7 +56,7 @@ export function AddDocumentsDialog({ collectionName, open, onOpenChange }: Props
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="bg-brand-main-800 border-brand-main-600 text-white max-h-[80vh] p-4 flex flex-col">
+            <DialogContent className="bg-brand-main-800 border-brand-main-600 text-white light:text-brand-main-50 max-h-[80vh] p-4 flex flex-col">
                 <DialogHeader>
                     <DialogTitle>Add Documents to "{collectionName}"</DialogTitle>
                 </DialogHeader>
@@ -67,7 +67,7 @@ export function AddDocumentsDialog({ collectionName, open, onOpenChange }: Props
                         <Textarea
                             value={content}
                             onChange={(e) => setContent(e.target.value)}
-                            className="bg-brand-main-700/50 focus-visible:ring-0 border-brand-main-500 focus-visible:ring-offset-0 focus:border-brand-secondary-500 text-white"
+                            className="bg-brand-main-700/50 focus-visible:ring-0 border-brand-main-500 focus-visible:ring-offset-0 focus:border-brand-secondary-500 text-white light:text-brand-main-50"
                             placeholder="Paste text content to store..."
                             rows={8}
                         />
@@ -78,7 +78,7 @@ export function AddDocumentsDialog({ collectionName, open, onOpenChange }: Props
                         <Input
                             value={source}
                             onChange={(e) => setSource(e.target.value)}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                             placeholder="e.g. docs/api-reference.md"
                         />
                     </div>
@@ -89,7 +89,7 @@ export function AddDocumentsDialog({ collectionName, open, onOpenChange }: Props
                             type="number"
                             value={chunkSize}
                             onChange={(e) => setChunkSize(Number(e.target.value))}
-                            className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                            className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                             min={100}
                             max={4096}
                         />

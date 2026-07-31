@@ -27,11 +27,15 @@ var DefaultRetentionMap = map[string]time.Duration{
 }
 
 // DefaultStopRetentionMap maps plan tiers to the duration a stopped sandbox
-// remains revivable before being automatically terminated.
+// remains revivable before being automatically terminated. Sourced from
+// plans.json SESSION_RETENTION_DAYS per tier (enterprise -1 = no expiration).
+// Applies to sandboxes at stop time only, so upgrading never retroactively
+// sweeps existing history (editions-and-billing.md, grandfathering rule).
 var DefaultStopRetentionMap = map[string]time.Duration{
-	"free":  3 * 24 * time.Hour,  // 3 days
-	"basic": 30 * 24 * time.Hour, // 30 days
-	"pro":   90 * 24 * time.Hour, // 90 days
+	"free":       7 * 24 * time.Hour,  // SESSION_RETENTION_DAYS: 7
+	"basic":      30 * 24 * time.Hour, // SESSION_RETENTION_DAYS: 30
+	"pro":        90 * 24 * time.Hour, // SESSION_RETENTION_DAYS: 90
+	"enterprise": 0,                   // SESSION_RETENTION_DAYS: -1 (no expiration)
 }
 
 // StaticRetentionResolver is a simple fallback that always returns the same
@@ -94,10 +98,15 @@ var DefaultTrooperLimitMap = DefaultPersistentAgentLimitMap
 
 // DefaultTrooperResourceMap maps plan tiers to trooper resource limits:
 // [0] = CPU cores, [1] = Memory MB, [2] = Disk MB.
+// Memory follows plans.json SANDBOX_MEMORY_MB per tier (enterprise is -1 =
+// unlimited there; the 8192 here is the concrete default allocation, not a
+// cap). CPU and disk have no plans.json equivalent yet (Phase 1c of
+// docs/design/editions-and-billing.md).
 var DefaultTrooperResourceMap = map[string][3]float64{
-	"free":  {0.5, 256, 512},
-	"basic": {1, 1024, 2048},
-	"pro":   {2, 2048, 10240},
+	"free":       {0.5, 512, 20480},
+	"basic":      {1, 1024, 20480},
+	"pro":        {4, 4096, 20480},
+	"enterprise": {8, 8192, 20480},
 }
 
 // ResolveTrooperIdleTimeout returns the idle-to-sleep timeout for persistent

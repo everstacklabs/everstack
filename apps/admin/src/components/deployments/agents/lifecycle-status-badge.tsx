@@ -1,14 +1,14 @@
 import { AgentLifecycleStatus } from '@/server/agents'
 
 export const LIFECYCLE_STATUS_META: Record<number, { label: string; colors: string; pulse?: boolean; spin?: boolean }> = {
-    [AgentLifecycleStatus.CREATED]: { label: 'Created', colors: 'bg-gray-500/20 text-gray-400' },
-    [AgentLifecycleStatus.PROVISIONING]: { label: 'Provisioning', colors: 'bg-blue-500/20 text-blue-300', spin: true },
-    [AgentLifecycleStatus.RUNNING]: { label: 'Running', colors: 'bg-green-500/20 text-green-300', pulse: true },
-    [AgentLifecycleStatus.IDLE]: { label: 'Idle', colors: 'bg-amber-500/20 text-amber-300' },
-    [AgentLifecycleStatus.SLEEPING]: { label: 'Sleeping', colors: 'bg-gray-500/20 text-gray-400' },
-    [AgentLifecycleStatus.WAKING]: { label: 'Waking', colors: 'bg-yellow-500/20 text-yellow-300' },
-    [AgentLifecycleStatus.FAILED]: { label: 'Failed', colors: 'bg-red-500/20 text-red-300' },
-    [AgentLifecycleStatus.TERMINATED]: { label: 'Terminated', colors: 'bg-gray-500/20 text-gray-400' },
+    [AgentLifecycleStatus.CREATED]: { label: 'Created', colors: 'bg-gray-500/20 text-gray-400 light:text-gray-600' },
+    [AgentLifecycleStatus.PROVISIONING]: { label: 'Provisioning', colors: 'bg-blue-500/20 text-blue-300 light:text-blue-600', spin: true },
+    [AgentLifecycleStatus.RUNNING]: { label: 'Running', colors: 'bg-green-500/20 text-green-300 light:text-green-600', pulse: true },
+    [AgentLifecycleStatus.IDLE]: { label: 'Idle', colors: 'bg-amber-500/20 text-amber-300 light:text-amber-700' },
+    [AgentLifecycleStatus.SLEEPING]: { label: 'Sleeping', colors: 'bg-gray-500/20 text-gray-400 light:text-gray-600' },
+    [AgentLifecycleStatus.WAKING]: { label: 'Waking', colors: 'bg-yellow-500/20 text-yellow-300 light:text-yellow-700' },
+    [AgentLifecycleStatus.FAILED]: { label: 'Failed', colors: 'bg-red-500/20 text-red-300 light:text-red-600' },
+    [AgentLifecycleStatus.TERMINATED]: { label: 'Terminated', colors: 'bg-gray-500/20 text-gray-400 light:text-gray-600' },
 }
 
 export function LifecycleStatusBadge({ status }: { status: AgentLifecycleStatus }) {

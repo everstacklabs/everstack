@@ -115,8 +115,11 @@ function SSHAccessPanel({
   if (!enabled) {
     return (
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2.5">
-        <div className="flex items-center gap-2 text-sm text-white/55">
-          <Iconify.Icon icon="heroicons:key" className="size-4 text-white/30" />
+        <div className="flex items-center gap-2 text-sm text-white/55 light:text-black/55">
+          <Iconify.Icon
+            icon="heroicons:key"
+            className="size-4 text-white/30 light:text-black/30"
+          />
           <span>SSH unlocks when the sandbox is running.</span>
         </div>
       </section>
@@ -125,7 +128,7 @@ function SSHAccessPanel({
 
   if (isLoading) {
     return (
-      <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2.5 text-sm text-white/40">
+      <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2.5 text-sm text-white/40 light:text-black/40">
         Loading SSH access...
       </section>
     )
@@ -134,7 +137,7 @@ function SSHAccessPanel({
   if (!sshInfo) {
     return (
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2.5">
-        <p className="text-sm text-white/45">
+        <p className="text-sm text-white/45 light:text-black/45">
           SSH is unavailable for this sandbox.
         </p>
       </section>
@@ -184,8 +187,10 @@ function SSHAccessPanel({
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
-            <Label className="text-sm text-white">Key-based SSH</Label>
-            <p className="mt-1 text-xs text-white/45">
+            <Label className="text-sm text-white light:text-brand-main-50">
+              Key-based SSH
+            </Label>
+            <p className="mt-1 text-xs text-white/45 light:text-black/45">
               Uses your registered SSH keys for this sandbox.
             </p>
           </div>
@@ -193,7 +198,7 @@ function SSHAccessPanel({
             <button
               type="button"
               onClick={() => copyText(connStr, 'SSH command copied')}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-brand-main-600 bg-brand-main-800 px-2.5 py-1.5 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/40 hover:text-white"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-brand-main-600 bg-brand-main-800 px-2.5 py-1.5 text-xs text-white/65 light:text-black/65 transition-colors hover:border-brand-secondary-500/40 hover:text-white light:hover:text-brand-main-50"
             >
               <Iconify.Icon
                 icon={
@@ -210,13 +215,13 @@ function SSHAccessPanel({
             {connStr}
           </code>
         ) : (
-          <div className="rounded-md border border-dashed border-brand-main-700 bg-black/15 px-3 py-2.5 text-xs text-white/40">
+          <div className="rounded-md border border-dashed border-brand-main-700 bg-black/15 px-3 py-2.5 text-xs text-white/40 light:text-black/40">
             {sshInfo.disabledReason ||
               'Add an SSH key to use persistent key-based SSH.'}
           </div>
         )}
         {keyBasedEnabled && shortLabel && (
-          <div className="mt-3 flex items-center gap-2 text-[11px] text-white/35">
+          <div className="mt-3 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
             <Iconify.Icon
               icon="heroicons:identification"
               className="size-3.5"
@@ -228,8 +233,10 @@ function SSHAccessPanel({
 
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
         <div className="mb-3">
-          <Label className="text-sm text-white">Temporary token</Label>
-          <p className="mt-1 text-xs text-white/45">
+          <Label className="text-sm text-white light:text-brand-main-50">
+            Temporary token
+          </Label>
+          <p className="mt-1 text-xs text-white/45 light:text-black/45">
             Generate a one-time command for short-lived debugging access. No
             registered SSH key required.
           </p>
@@ -238,7 +245,7 @@ function SSHAccessPanel({
           <div className="min-w-0 flex-1 space-y-1.5">
             <Label
               htmlFor={`ssh-token-expiry-${sandboxId}`}
-              className="text-xs text-white/55"
+              className="text-xs text-white/55 light:text-black/55"
             >
               Expires in
             </Label>
@@ -254,7 +261,7 @@ function SSHAccessPanel({
                 }
                 className="h-9 pr-12 font-mono"
               />
-              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-white/35">
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-white/35 light:text-black/35">
                 min
               </span>
             </div>
@@ -268,7 +275,7 @@ function SSHAccessPanel({
           </Button>
         </div>
         {!temporaryTokensEnabled && (
-          <div className="mt-3 rounded-md border border-dashed border-brand-main-700 bg-black/15 px-3 py-2 text-xs text-white/40">
+          <div className="mt-3 rounded-md border border-dashed border-brand-main-700 bg-black/15 px-3 py-2 text-xs text-white/40 light:text-black/40">
             {sshInfo.disabledReason ||
               'Temporary SSH tokens are unavailable for this sandbox.'}
           </div>
@@ -324,22 +331,24 @@ function SSHAccessPanel({
       <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
-            <Label className="text-sm text-white">Active tokens</Label>
-            <p className="mt-1 text-xs text-white/45">
+            <Label className="text-sm text-white light:text-brand-main-50">
+              Active tokens
+            </Label>
+            <p className="mt-1 text-xs text-white/45 light:text-black/45">
               Revoke tokens when a handoff is complete.
             </p>
           </div>
-          <span className="text-xs text-white/30">
+          <span className="text-xs text-white/30 light:text-black/30">
             {activeTokens.length} active
           </span>
         </div>
         <div className="max-h-52 space-y-2 overflow-auto pr-1 scrollbar-macos">
           {tokensLoading ? (
-            <div className="rounded-md border border-brand-main-700 bg-brand-main-900/40 px-3 py-3 text-xs text-white/35">
+            <div className="rounded-md border border-brand-main-700 bg-brand-main-900/40 px-3 py-3 text-xs text-white/35 light:text-black/35">
               Loading tokens...
             </div>
           ) : activeTokens.length === 0 ? (
-            <div className="rounded-md border border-dashed border-brand-main-700 bg-black/15 px-3 py-4 text-center text-xs text-white/35">
+            <div className="rounded-md border border-dashed border-brand-main-700 bg-black/15 px-3 py-4 text-center text-xs text-white/35 light:text-black/35">
               No temporary SSH tokens are active.
             </div>
           ) : (
@@ -349,10 +358,10 @@ function SSHAccessPanel({
                 className="flex items-center gap-3 rounded-md border border-brand-main-700 bg-black/20 px-3 py-2"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="font-mono text-xs text-white/70">
+                  <div className="font-mono text-xs text-white/70 light:text-black/70">
                     {token.tokenPrefix}...
                   </div>
-                  <div className="mt-0.5 text-[11px] text-white/30">
+                  <div className="mt-0.5 text-[11px] text-white/30 light:text-black/30">
                     Expires {formatTokenTime(token.expiresAt)}
                     {token.lastUsedAt
                       ? ` · used ${formatTokenTime(token.lastUsedAt)}`
@@ -380,7 +389,7 @@ function SSHAccessPanel({
                       },
                     )
                   }
-                  className="rounded border border-red-500/20 px-2 py-1 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                  className="rounded border border-red-500/20 px-2 py-1 text-xs text-red-300 light:text-red-600 hover:bg-red-500/10 disabled:opacity-50"
                 >
                   Revoke
                 </button>
@@ -469,8 +478,10 @@ const STATUS_STYLES: Record<string, string> = {
     'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
   running:
     'bg-brand-secondary-400/20 text-brand-secondary-200 border-brand-secondary-400/40',
-  stopped: 'bg-brand-main-600/40 text-white/55 border-brand-main-500/40',
-  failed: 'bg-brand-main-600/40 text-white/70 border-brand-main-500/50',
+  stopped:
+    'bg-brand-main-600/40 text-white/55 light:text-black/55 border-brand-main-500/40',
+  failed:
+    'bg-brand-main-600/40 text-white/70 light:text-black/70 border-brand-main-500/50',
 }
 
 const LIFECYCLE_STYLES: Record<string, string> = {
@@ -484,22 +495,31 @@ const LIFECYCLE_STYLES: Record<string, string> = {
     'bg-brand-secondary-400/20 text-brand-secondary-200 border-brand-secondary-400/40',
   stopping:
     'bg-brand-secondary-400/10 text-brand-secondary-300 border-brand-secondary-400/25',
-  stopped: 'bg-brand-main-600/40 text-white/55 border-brand-main-500/40',
+  stopped:
+    'bg-brand-main-600/40 text-white/55 light:text-black/55 border-brand-main-500/40',
   restoring:
     'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
-  archiving: 'bg-brand-main-700/50 text-white/40 border-brand-main-600/40',
-  archived: 'bg-brand-main-700/60 text-white/35 border-brand-main-600/35',
-  deleting: 'bg-brand-main-600/50 text-white/65 border-brand-main-500/50',
-  deleted: 'bg-brand-main-600/40 text-white/45 border-brand-main-500/40',
-  failed: 'bg-brand-main-600/40 text-white/70 border-brand-main-500/50',
+  archiving:
+    'bg-brand-main-700/50 text-white/40 light:text-black/40 border-brand-main-600/40',
+  archived:
+    'bg-brand-main-700/60 text-white/35 light:text-black/35 border-brand-main-600/35',
+  deleting:
+    'bg-brand-main-600/50 text-white/65 light:text-black/65 border-brand-main-500/50',
+  deleted:
+    'bg-brand-main-600/40 text-white/45 light:text-black/45 border-brand-main-500/40',
+  failed:
+    'bg-brand-main-600/40 text-white/70 light:text-black/70 border-brand-main-500/50',
   // Reconciler vocabulary (sleeping = stopped; reviving/terminating
   // mirror restoring/deleting) plus the recoverable error state, which
   // pops harder than terminal states while staying in the palette.
-  sleeping: 'bg-brand-main-600/40 text-white/55 border-brand-main-500/40',
+  sleeping:
+    'bg-brand-main-600/40 text-white/55 light:text-black/55 border-brand-main-500/40',
   reviving:
     'bg-brand-secondary-400/15 text-brand-secondary-200 border-brand-secondary-400/30',
-  terminating: 'bg-brand-main-600/50 text-white/65 border-brand-main-500/50',
-  terminated: 'bg-brand-main-600/40 text-white/45 border-brand-main-500/40',
+  terminating:
+    'bg-brand-main-600/50 text-white/65 light:text-black/65 border-brand-main-500/50',
+  terminated:
+    'bg-brand-main-600/40 text-white/45 light:text-black/45 border-brand-main-500/40',
   error:
     'bg-brand-secondary-500/15 text-brand-secondary-100 border-brand-secondary-500/50',
 }
@@ -610,15 +630,17 @@ function sandboxResourceParts(inst: SandboxInstance): string[] {
 
 function ResourceSegments({ parts }: { parts: string[] }) {
   if (parts.length === 0)
-    return <span className="text-xs text-white/20">--</span>
+    return <span className="text-xs text-white/20 light:text-black/20">--</span>
   return (
     <div
-      className="flex min-w-0 items-center overflow-hidden font-mono text-xs text-white/65"
+      className="flex min-w-0 items-center overflow-hidden font-mono text-xs text-white/65 light:text-black/65"
       title={parts.join(' | ')}
     >
       {parts.map((part, index) => (
         <span key={part} className="flex min-w-0 items-center">
-          {index > 0 && <span className="mx-2 h-4 w-px shrink-0 bg-white/10" />}
+          {index > 0 && (
+            <span className="mx-2 h-4 w-px shrink-0 bg-white/10 light:bg-black/10" />
+          )}
           <span className="truncate">{part}</span>
         </span>
       ))}
@@ -633,7 +655,7 @@ function ResourcePills({ parts }: { parts: string[] }) {
     'heroicons:archive-box',
   ]
   if (parts.length === 0)
-    return <span className="text-sm text-white/35">--</span>
+    return <span className="text-sm text-white/35 light:text-black/35">--</span>
   return (
     <div className="flex flex-wrap gap-2">
       {parts.map((part, index) => (
@@ -658,6 +680,19 @@ function formatDurationSeconds(value?: number): string {
   if (value < 3600) return `${Math.round(value / 60)}m`
   if (value < 86400) return `${Math.round(value / 3600)}h`
   return `${Math.round(value / 86400)}d`
+}
+
+function formatComputeSeconds(value = 0): string {
+  if (value < 60) return `${Math.max(0, value)}s`
+  const hours = Math.floor(value / 3600)
+  const minutes = Math.floor((value % 3600) / 60)
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`
+}
+
+function formatComputeCost(value = 0): string {
+  if (value <= 0) return '$0.00'
+  if (value < 0.01) return '<$0.01'
+  return value < 1 ? `$${value.toFixed(3)}` : `$${value.toFixed(2)}`
 }
 
 function formatDays(value?: number): string {
@@ -708,7 +743,7 @@ function InfoLine({
               navigator.clipboard.writeText(copyValue)
               toast.success('Copied to clipboard')
             }}
-            className="shrink-0 text-brand-main-300 transition-colors hover:text-white"
+            className="shrink-0 text-brand-main-300 transition-colors hover:text-white light:hover:text-brand-main-50"
           >
             <Iconify.Icon
               icon="heroicons:clipboard-document"
@@ -723,7 +758,7 @@ function InfoLine({
 
 function SectionTitle({ children }: { children: ReactNode }) {
   return (
-    <div className="text-[11px] uppercase tracking-wider text-white/45">
+    <div className="text-[11px] uppercase tracking-wider text-white/45 light:text-black/45">
       {children}
     </div>
   )
@@ -751,10 +786,10 @@ function SandboxStatusBadge({ instance }: { instance: SandboxInstance }) {
 
 function DetailRow({ label, value }: { label: string; value?: string }) {
   return (
-    <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-3 border-b border-white/5 py-2 last:border-b-0">
-      <div className="text-xs text-white/35">{label}</div>
+    <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-3 border-b border-white/5 light:border-black/5 py-2 last:border-b-0">
+      <div className="text-xs text-white/35 light:text-black/35">{label}</div>
       <div
-        className="min-w-0 truncate font-mono text-xs text-white/65"
+        className="min-w-0 truncate font-mono text-xs text-white/65 light:text-black/65"
         title={value}
       >
         {value || '--'}
@@ -795,275 +830,6 @@ function SandboxDetailsSheet({
     configString(instance?.config, ['region', 'regionSlug', 'region_slug']) ??
     '--'
 
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="w-full sm:max-w-[620px] h-[100vh] flex flex-col overflow-hidden"
-      >
-        {instance && (
-          <>
-            <SheetHeader className="min-w-0 flex-1 items-center justify-between gap-3 pr-2">
-              <div className="min-w-0 flex-1 py-2">
-                <SheetTitle className="truncate text-base leading-5">
-                  {title}
-                </SheetTitle>
-                <SheetDescription className="mt-1 truncate text-xs text-white/45">
-                  {instance.shortCode ? `${instance.shortCode} · ` : ''}
-                  {instance.image}
-                </SheetDescription>
-              </div>
-              <div className="shrink-0">
-                <SandboxStatusBadge instance={instance} />
-              </div>
-            </SheetHeader>
-
-            <SheetBody className="py-4 flex-1 min-h-0 overflow-hidden flex flex-col">
-              <Tabs
-                value={activeTab}
-                onValueChange={setActiveTab}
-                className="flex flex-col flex-1 min-h-0 space-y-4"
-              >
-                <TabsList className="h-auto w-fit shrink-0 gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
-                  <TabsTrigger
-                    className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
-                    value="overview"
-                  >
-                    Overview
-                  </TabsTrigger>
-                  <TabsTrigger
-                    className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
-                    value="access"
-                  >
-                    SSH
-                  </TabsTrigger>
-                </TabsList>
-
-                <TabsContent
-                  value="overview"
-                  className="mt-0 flex-1 min-h-0 space-y-4 overflow-y-auto pb-4 scrollbar-macos data-[state=inactive]:hidden"
-                >
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-3">
-                    <InfoLine
-                      label="Name / UUID"
-                      value={instance.id}
-                      mono
-                      copyValue={instance.id}
-                    />
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 text-sm text-brand-main-100">
-                        <span
-                          className={`size-2 rounded-full ${isRunning ? 'bg-brand-secondary-300' : 'bg-white/35'}`}
-                        />
-                        <span className="capitalize">{stateLabel}</span>
-                      </div>
-                      <div className="flex overflow-hidden rounded-md border border-brand-main-600">
-                        <button
-                          type="button"
-                          disabled={!isRunning}
-                          onClick={() => onOpenShell(instance)}
-                          className="inline-flex h-8 items-center gap-1.5 border-r border-brand-main-600 px-2.5 text-xs text-brand-main-100 hover:bg-brand-main-800 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <Iconify.Icon
-                            icon="heroicons:command-line"
-                            className="size-3.5"
-                          />
-                          Shell
-                        </button>
-                        <button
-                          type="button"
-                          disabled={
-                            !(isRunning || isStopped || isFailed || isDeleted)
-                          }
-                          onClick={() => onViewLogs(instance)}
-                          className="inline-flex h-8 items-center justify-center border-r border-brand-main-600 px-2.5 text-brand-main-100 hover:bg-brand-main-800 disabled:cursor-not-allowed disabled:opacity-40"
-                          title="View logs"
-                        >
-                          <Iconify.Icon
-                            icon="heroicons:document-text"
-                            className="size-3.5"
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isDeleted}
-                          onClick={() => onEditConfig(instance)}
-                          className="inline-flex h-8 items-center justify-center px-2.5 text-brand-main-100 hover:bg-brand-main-800 disabled:cursor-not-allowed disabled:opacity-40"
-                          title="Edit config"
-                        >
-                          <Iconify.Icon
-                            icon="heroicons:cog-6-tooth"
-                            className="size-3.5"
-                          />
-                        </button>
-                      </div>
-                    </div>
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-1">
-                    <InfoLine
-                      label="Region"
-                      value={region}
-                      copyValue={region !== '--' ? region : undefined}
-                    />
-                    <InfoLine label="Class" value="Container" />
-                    <InfoLine
-                      label="Snapshot"
-                      value={instance.snapshotId || '--'}
-                      mono
-                    />
-                    <InfoLine label="Preview access" value="Private" />
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-3">
-                    <SectionTitle>Resources</SectionTitle>
-                    <ResourcePills parts={resourceParts} />
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-2">
-                    <SectionTitle>Lifecycle</SectionTitle>
-                    <InfoLine
-                      label="Auto-stop"
-                      value={formatDurationSeconds(instance.idleRetentionSecs)}
-                    />
-                    <InfoLine
-                      label="Auto-archive"
-                      value={formatDays(instance.autoArchiveAfterDays)}
-                    />
-                    <InfoLine
-                      label="Auto-delete"
-                      value={formatDays(instance.autoDeleteAfterDays)}
-                    />
-                    {isStopped && instance.revivableUntil && (
-                      <InfoLine
-                        label="Revivable"
-                        value={formatTimeUntil(instance.revivableUntil)}
-                      />
-                    )}
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 flex items-center justify-between gap-3">
-                    <SectionTitle>SSH Access</SectionTitle>
-                    <div className="flex overflow-hidden rounded-md border border-brand-main-600">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('access')}
-                        className="inline-flex h-8 items-center gap-1.5 border-r border-brand-main-600 px-2.5 text-xs font-medium text-brand-main-100 hover:bg-brand-main-800"
-                      >
-                        <Iconify.Icon
-                          icon="heroicons:key"
-                          className="size-3.5"
-                        />
-                        Create
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('access')}
-                        className="inline-flex h-8 items-center gap-1.5 px-2.5 text-xs font-medium text-brand-main-100 hover:bg-brand-main-800"
-                      >
-                        <Iconify.Icon
-                          icon="heroicons:user-minus"
-                          className="size-3.5"
-                        />
-                        Revoke
-                      </button>
-                    </div>
-                  </section>
-
-                  {labelEntries.length > 0 && (
-                    <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-3">
-                      <SectionTitle>Labels</SectionTitle>
-                      <div className="flex flex-wrap gap-1.5">
-                        {labelEntries.map(([key, value]) => (
-                          <span
-                            key={key}
-                            className="max-w-full overflow-hidden rounded border border-brand-main-600 bg-brand-main-800/70 font-mono text-xs text-white/70"
-                            title={`${key}=${value}`}
-                          >
-                            <span className="inline-block border-r border-brand-main-600 px-2 py-1 text-white/40">
-                              {key}
-                            </span>
-                            <span className="inline-block px-2 py-1 text-white/85">
-                              {value}
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 flex items-center justify-between gap-3">
-                    <SectionTitle>Recordings</SectionTitle>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-main-100 transition-colors hover:text-white"
-                    >
-                      View
-                      <Iconify.Icon
-                        icon="heroicons:arrow-up-right"
-                        className="size-3.5"
-                      />
-                    </button>
-                  </section>
-
-                  <section className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3 space-y-2">
-                    <SectionTitle>Activity</SectionTitle>
-                    <InfoLine
-                      label="Created"
-                      value={formatRelativeTime(instance.createdAt)}
-                    />
-                    <InfoLine
-                      label="Last event"
-                      value={formatRelativeTime(instance.lastUsedAt)}
-                    />
-                  </section>
-
-                  <details className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
-                    <summary className="cursor-pointer text-[11px] text-white/45 uppercase tracking-wider">
-                      Technical details
-                    </summary>
-                    <div className="mt-3">
-                      <DetailRow label="Sandbox" value={instance.id} />
-                      <DetailRow label="Session" value={instance.sessionId} />
-                      <DetailRow label="Tenant" value={instance.tenantId} />
-                      <DetailRow
-                        label="Container"
-                        value={instance.containerId}
-                      />
-                      <DetailRow label="Agent" value={instance.agentId} />
-                      <DetailRow
-                        label="Expires"
-                        value={formatDateTime(instance.expiresAt)}
-                      />
-                    </div>
-                  </details>
-                </TabsContent>
-
-                <TabsContent
-                  value="access"
-                  className="mt-0 flex-1 min-h-0 space-y-4 overflow-y-auto pb-4 scrollbar-macos data-[state=inactive]:hidden"
-                >
-                  <SSHAccessPanel sandboxId={instance.id} enabled={isRunning} />
-                  {configEntries.length > 0 && (
-                    <details className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 p-3">
-                      <summary className="cursor-pointer text-[11px] text-white/45 uppercase tracking-wider">
-                        Sandbox config
-                      </summary>
-                      <div className="mt-3 max-h-52 overflow-auto rounded border border-brand-main-700 bg-black/25 p-3 scrollbar-macos">
-                        <pre className="text-xs leading-relaxed text-white/55">
-                          {JSON.stringify(instance.config, null, 2)}
-                        </pre>
-                      </div>
-                    </details>
-                  )}
-                </TabsContent>
-              </Tabs>
-            </SheetBody>
-          </>
-        )}
-      </SheetContent>
-    </Sheet>
-  )
 }
 
 export function InstancesTab() {
@@ -1094,7 +860,7 @@ export function InstancesTab() {
 
   if (isLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center text-white/70">
+      <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
         <Loader loaderText="Loading instances..." />
       </div>
     )
@@ -1102,7 +868,7 @@ export function InstancesTab() {
 
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center text-red-400">
+      <div className="flex-1 flex items-center justify-center text-red-400 light:text-red-600">
         Error loading instances: {error.message}
       </div>
     )
@@ -1117,7 +883,7 @@ export function InstancesTab() {
       render: (inst) => (
         <div className="flex min-w-0 items-center gap-2">
           <span
-            className={`size-2 shrink-0 rounded-full ${inst.agentHealthy === false ? 'bg-red-400' : isSandboxRunning(inst) ? 'bg-brand-secondary-300' : 'bg-white/25'}`}
+            className={`size-2 shrink-0 rounded-full ${inst.agentHealthy === false ? 'bg-red-400' : isSandboxRunning(inst) ? 'bg-brand-secondary-300' : 'bg-white/25 light:bg-black/25'}`}
             title={
               inst.agentHealthy === false
                 ? 'Agent unhealthy'
@@ -1127,13 +893,13 @@ export function InstancesTab() {
             }
           />
           <span
-            className="truncate text-sm font-medium text-white/85"
+            className="truncate text-sm font-medium text-white/85 light:text-black/85"
             title={sandboxDisplayName(inst)}
           >
             {sandboxDisplayName(inst)}
           </span>
           {inst.persistent && (
-            <span className="shrink-0 rounded border border-brand-main-600 px-1.5 py-0.5 text-[10px] text-white/35">
+            <span className="shrink-0 rounded border border-brand-main-600 px-1.5 py-0.5 text-[10px] text-white/35 light:text-black/35">
               persistent
             </span>
           )}
@@ -1154,7 +920,7 @@ export function InstancesTab() {
       minWidth: 170,
       render: (inst) => (
         <span
-          className="truncate font-mono text-xs text-white/70"
+          className="truncate font-mono text-xs text-white/70 light:text-black/70"
           title={inst.image}
         >
           {inst.image}
@@ -1178,7 +944,11 @@ export function InstancesTab() {
       minWidth: 110,
       render: (inst) => {
         if (!isSandboxRunning(inst))
-          return <span className="text-xs text-white/20">--</span>
+          return (
+            <span className="text-xs text-white/20 light:text-black/20">
+              --
+            </span>
+          )
         return (
           <span
             className="inline-flex max-w-full items-center gap-1.5 rounded border border-brand-secondary-400/20 bg-brand-secondary-400/10 px-2 py-1 font-mono text-xs text-brand-secondary-200"
@@ -1191,12 +961,18 @@ export function InstancesTab() {
       },
     },
     {
+      id: 'compute',
+      header: 'Compute now',
+      width: 145,
+      minWidth: 125,
+    },
+    {
       id: 'createdAt',
       header: 'Created',
       width: 150,
       minWidth: 120,
       render: (inst) => (
-        <span className="text-sm text-white/50">
+        <span className="text-sm text-white/50 light:text-black/50">
           {formatDateTime(inst.createdAt)}
         </span>
       ),
@@ -1307,7 +1083,7 @@ export function InstancesTab() {
                 <button
                   aria-label="Sandbox actions"
                   disabled={pending}
-                  className="p-1 rounded text-white/60 hover:text-white hover:bg-brand-main-700/60 transition-colors disabled:opacity-50 focus:outline-none focus:ring-1 focus:ring-brand-secondary-400/40"
+                  className="p-1 rounded text-white/60 light:text-black/60 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-700/60 transition-colors disabled:opacity-50 focus:outline-none focus:ring-1 focus:ring-brand-secondary-400/40"
                 >
                   <Iconify.Icon
                     icon="heroicons:ellipsis-vertical"
@@ -1324,7 +1100,7 @@ export function InstancesTab() {
               >
                 <DropdownMenuItem
                   onSelect={() => setSelectedSandboxId(inst.id)}
-                  className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                  className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                 >
                   <Iconify.Icon icon="heroicons:eye" className="size-4" />
                   Quick view
@@ -1332,7 +1108,7 @@ export function InstancesTab() {
                 {showShell && (
                   <DropdownMenuItem
                     onSelect={() => navigate(goShell)}
-                    className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                    className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                   >
                     <Iconify.Icon
                       icon="heroicons:command-line"
@@ -1344,7 +1120,7 @@ export function InstancesTab() {
                 {showLogs && (
                   <DropdownMenuItem
                     onSelect={() => navigate(goLogs)}
-                    className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                    className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                   >
                     <Iconify.Icon
                       icon="heroicons:document-text"
@@ -1356,7 +1132,7 @@ export function InstancesTab() {
                 {showEditConfig && (
                   <DropdownMenuItem
                     onSelect={() => navigate(goEditConfig)}
-                    className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                    className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                   >
                     <Iconify.Icon
                       icon="heroicons:cog-6-tooth"
@@ -1377,7 +1153,7 @@ export function InstancesTab() {
                           toast.error(`Failed to stop: ${e.message}`),
                       })
                     }
-                    className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                    className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                   >
                     <Iconify.Icon icon="heroicons:pause" className="size-4" />
                     Stop
@@ -1392,7 +1168,7 @@ export function InstancesTab() {
                           toast.error(`Failed to revive: ${e.message}`),
                       })
                     }
-                    className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                    className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                   >
                     <Iconify.Icon icon="heroicons:play" className="size-4" />
                     Revive
@@ -1407,9 +1183,12 @@ export function InstancesTab() {
                           toast.error(`Failed to recover: ${e.message}`),
                       })
                     }
-                    className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                    className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                   >
-                    <Iconify.Icon icon="heroicons:arrow-path" className="size-4" />
+                    <Iconify.Icon
+                      icon="heroicons:arrow-path"
+                      className="size-4"
+                    />
                     Recover
                   </DropdownMenuItem>
                 )}
@@ -1433,7 +1212,7 @@ export function InstancesTab() {
                         )
                       }
                     }}
-                    className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                    className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                   >
                     <Iconify.Icon
                       icon="heroicons:archive-box-arrow-down"
@@ -1454,7 +1233,7 @@ export function InstancesTab() {
                         },
                       )
                     }
-                    className="rounded text-white/75 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer [&_svg]:text-brand-secondary-400"
+                    className="rounded text-white/75 light:text-black/75 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50 focus:bg-brand-main-700 focus:text-white light:focus:text-brand-main-50 cursor-pointer [&_svg]:text-brand-secondary-400"
                   >
                     <Iconify.Icon
                       icon="heroicons:arrow-path"
@@ -1469,7 +1248,7 @@ export function InstancesTab() {
                 {showTerminate && (
                   <DropdownMenuItem
                     onSelect={() => setTerminateTarget(inst)}
-                    className="rounded text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:bg-red-500/10 focus:text-red-300 cursor-pointer [&_svg]:text-red-400 hover:[&_svg]:text-red-300"
+                    className="rounded text-red-400 light:text-red-600 hover:bg-red-500/10 hover:text-red-300 light:hover:text-red-600 focus:bg-red-500/10 focus:text-red-300 light:focus:text-red-600 cursor-pointer [&_svg]:text-red-400 light:[&_svg]:text-red-600 hover:[&_svg]:text-red-300 light:hover:[&_svg]:text-red-600"
                   >
                     <Iconify.Icon
                       icon="heroicons:x-circle"
@@ -1481,7 +1260,7 @@ export function InstancesTab() {
                 {showDelete && (
                   <DropdownMenuItem
                     onSelect={() => setDeleteTarget(inst)}
-                    className="rounded text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:bg-red-500/10 focus:text-red-300 cursor-pointer [&_svg]:text-red-400 hover:[&_svg]:text-red-300"
+                    className="rounded text-red-400 light:text-red-600 hover:bg-red-500/10 hover:text-red-300 light:hover:text-red-600 focus:bg-red-500/10 focus:text-red-300 light:focus:text-red-600 cursor-pointer [&_svg]:text-red-400 light:[&_svg]:text-red-600 hover:[&_svg]:text-red-300 light:hover:[&_svg]:text-red-600"
                   >
                     <Iconify.Icon icon="heroicons:trash" className="size-4" />
                     Delete
@@ -1515,10 +1294,10 @@ export function InstancesTab() {
                 />
               </div>
             </div>
-            <h3 className="text-base font-medium text-white mb-2">
+            <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
               No sandbox instances
             </h3>
-            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed">
+            <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
               Instances are created when agents with sandbox enabled run.
             </p>
           </div>
@@ -1580,14 +1359,14 @@ export function InstancesTab() {
               <div className="shrink-0 size-9 rounded-md bg-red-500/10 border border-red-500/25 flex items-center justify-center">
                 <Iconify.Icon
                   icon="heroicons:exclamation-triangle"
-                  className="size-5 text-red-400"
+                  className="size-5 text-red-400 light:text-red-600"
                 />
               </div>
               <div className="flex-1 min-w-0">
-                <AlertDialogTitle className="text-white text-[15px] font-semibold leading-tight">
+                <AlertDialogTitle className="text-white light:text-brand-main-50 text-[15px] font-semibold leading-tight">
                   Terminate sandbox?
                 </AlertDialogTitle>
-                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 leading-relaxed">
+                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 light:text-black/55 leading-relaxed">
                   Stops{' '}
                   <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-brand-main-800 text-brand-secondary-300 border border-brand-main-700">
                     {terminateTarget?.name?.trim() ||
@@ -1596,8 +1375,10 @@ export function InstancesTab() {
                   </span>{' '}
                   and releases its compute resources back to the host. The
                   record stays in this list with status{' '}
-                  <span className="text-white/75">deleted</span>, so you can
-                  recreate or purge it later.
+                  <span className="text-white/75 light:text-black/75">
+                    deleted
+                  </span>
+                  , so you can recreate or purge it later.
                 </AlertDialogDescription>
               </div>
             </div>
@@ -1607,9 +1388,11 @@ export function InstancesTab() {
                   icon="heroicons:link"
                   className="size-4 text-brand-secondary-400 shrink-0 mt-0.5"
                 />
-                <p className="text-xs text-white/65 leading-relaxed">
+                <p className="text-xs text-white/65 light:text-black/65 leading-relaxed">
                   Bound to a persistent agent. The agent will also be marked as{' '}
-                  <span className="text-white/85 font-medium">terminated</span>{' '}
+                  <span className="text-white/85 light:text-black/85 font-medium">
+                    terminated
+                  </span>{' '}
                   and stop running. The agent definition itself stays in place.
                 </p>
               </div>
@@ -1618,7 +1401,7 @@ export function InstancesTab() {
           <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
             <AlertDialogCancel
               disabled={terminateMutation.isPending}
-              className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 hover:bg-brand-main-800 hover:text-white"
+              className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 light:text-black/75 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50"
             >
               Cancel
             </AlertDialogCancel>
@@ -1676,14 +1459,14 @@ export function InstancesTab() {
               <div className="shrink-0 size-9 rounded-md bg-red-500/10 border border-red-500/25 flex items-center justify-center">
                 <Iconify.Icon
                   icon="heroicons:trash"
-                  className="size-5 text-red-400"
+                  className="size-5 text-red-400 light:text-red-600"
                 />
               </div>
               <div className="flex-1 min-w-0">
-                <AlertDialogTitle className="text-white text-[15px] font-semibold leading-tight">
+                <AlertDialogTitle className="text-white light:text-brand-main-50 text-[15px] font-semibold leading-tight">
                   Delete sandbox permanently?
                 </AlertDialogTitle>
-                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 leading-relaxed">
+                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 light:text-black/55 leading-relaxed">
                   Removes{' '}
                   <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-brand-main-800 text-brand-secondary-300 border border-brand-main-700">
                     {deleteTarget?.name?.trim() ||
@@ -1697,19 +1480,22 @@ export function InstancesTab() {
             <div className="mt-4 rounded-md border border-brand-main-700 bg-brand-main-800/60 px-3 py-2.5 flex items-start gap-2">
               <Iconify.Icon
                 icon="heroicons:exclamation-circle"
-                className="size-4 text-red-400 shrink-0 mt-0.5"
+                className="size-4 text-red-400 light:text-red-600 shrink-0 mt-0.5"
               />
-              <p className="text-xs text-white/65 leading-relaxed">
+              <p className="text-xs text-white/65 light:text-black/65 leading-relaxed">
                 Workspace data, snapshots, logs, and event history will be
                 erased.
-                <span className="text-white/85"> This cannot be undone.</span>
+                <span className="text-white/85 light:text-black/85">
+                  {' '}
+                  This cannot be undone.
+                </span>
               </p>
             </div>
           </AlertDialogHeader>
           <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
             <AlertDialogCancel
               disabled={destroyMutation.isPending}
-              className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 hover:bg-brand-main-800 hover:text-white"
+              className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 light:text-black/75 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50"
             >
               Cancel
             </AlertDialogCancel>

@@ -327,11 +327,13 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 
 	sl := b.getOrCreateLogs(id)
 	now := time.Now()
-	sl.Append(logbuffer.Entry{
-		Timestamp: now,
-		Stream:    "system",
-		Line:      fmt.Sprintf("$ %s", strings.Join(cmd, " ")),
-	})
+	if !req.SilentLog {
+		sl.Append(logbuffer.Entry{
+			Timestamp: now,
+			Stream:    "system",
+			Line:      fmt.Sprintf("$ %s", strings.Join(cmd, " ")),
+		})
+	}
 
 	result, err := vm.ToolboxExec(ctx, ExecCommand{
 		ID:        fmt.Sprintf("exec_%d", time.Now().UnixNano()),
@@ -341,15 +343,17 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 		TimeoutMS: int(timeout.Milliseconds()),
 	})
 	if err != nil {
-		sl.Append(logbuffer.Entry{
-			Timestamp: time.Now(),
-			Stream:    "stderr",
-			Line:      "exec failed: " + err.Error(),
-		})
+		if !req.SilentLog {
+			sl.Append(logbuffer.Entry{
+				Timestamp: time.Now(),
+				Stream:    "stderr",
+				Line:      "exec failed: " + err.Error(),
+			})
+		}
 		return nil, err
 	}
 
-	if out := strings.TrimRight(result.Stdout, "\n"); out != "" {
+	if out := strings.TrimRight(result.Stdout, "\n"); out != "" && !req.SilentLog {
 		for _, line := range strings.Split(out, "\n") {
 			sl.Append(logbuffer.Entry{
 				Timestamp: time.Now(),
@@ -358,7 +362,7 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 			})
 		}
 	}
-	if out := strings.TrimRight(result.Stderr, "\n"); out != "" {
+	if out := strings.TrimRight(result.Stderr, "\n"); out != "" && !req.SilentLog {
 		for _, line := range strings.Split(out, "\n") {
 			sl.Append(logbuffer.Entry{
 				Timestamp: time.Now(),
@@ -602,7 +606,7 @@ func (b *FirecrackerBackend) Stats(ctx context.Context, id string) (*sandbox.Con
 	result, err := vm.ToolboxExec(ctx, ExecCommand{
 		ID:        fmt.Sprintf("stats_%d", time.Now().UnixNano()),
 		Command:   statsCmd,
-		WorkDir:   "/trooper",
+		WorkDir:   "/workspace",
 		TimeoutMS: 5000,
 	})
 	if err != nil {
@@ -716,13 +720,13 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 	// Initial working directory comes from the sandbox config — agents
 	// and templates set this per their own convention (e.g. /repo for a
 	// git-imported sandbox, /workspace for some templates). Falling back
-	// to /trooper only when nothing is configured matches the behavior
+	// to /workspace only when nothing is configured matches the behavior
 	// the user lands in for a manual sandbox. The work_dir is only
 	// honored when the guest creates a new tmux session; reattach
 	// ignores it because the existing session already has a cwd.
 	workDir := vm.Config.WorkDir
 	if workDir == "" {
-		workDir = "/trooper"
+		workDir = "/workspace"
 	}
 	shellParams := ShellOpenParams{
 		SessionID: shellSessionID,
@@ -744,7 +748,7 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 	transport := selectShellTransport(vm)
 	switch transport {
 	case shellTransportWS:
-		conn, result, err = OpenShellViaWS(ctx, vm.Network.GuestIP, shellParams)
+		conn, result, err = OpenShellViaWS(ctx, vm.Network.GuestIP, vm.AgentToken, shellParams)
 		if errors.Is(err, ErrShellWSUnavailable) {
 			logger.WithFields("sandbox_id", id, "error", err.Error()).
 				Debug("firecracker: shell WS unavailable, falling back to vsock")

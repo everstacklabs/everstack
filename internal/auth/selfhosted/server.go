@@ -7,6 +7,8 @@ import (
 
 	"connectrpc.com/connect"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/oauthserver"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/transport"
@@ -31,6 +33,8 @@ type Config struct {
 	SessionSecure     bool
 	SessionHTTPOnly   bool
 	SessionSameSite   string
+	ExternalURL       string
+	DeviceTokens      *deviceauth.TokenManager
 }
 
 // Server implements grpcserver.ConnectServer for self-hosted auth.
@@ -91,29 +95,53 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 	invitationRepo := repository.NewInvitationRepository(db)
 	magicLinkRepo := repository.NewMagicLinkRepository(db)
 	authConfigRepo := repository.NewAuthConfigRepository(db)
+	deviceAuthRepo := deviceauth.NewRepository(db)
 
 	// Create self-hosted service
 	selfHostedSvc := service.NewSelfHostedAuthService(
 		internalCfg, userRepo, sessionRepo, credentialsRepo, invitationRepo, magicLinkRepo, orgRepo, authConfigRepo,
 	)
 
-	// Build the frontend PDP BatchCheck handler against the SAME relation_tuples
-	// the PEP and resource recorder use (both keyed off this primary DB), gated
-	// by EVS_AUTHZ_ENABLED. Reads through a BridgeStore so session role resolves
-	// instance resources.
+	// Build the frontend PDP against the same relation tuples used by the
+	// gateway PEP and resource recorder.
 	var batchCheck *authzhttp.Handler
 	if v := os.Getenv("EVS_AUTHZ_ENABLED"); v == "true" || v == "1" {
 		store := authz.NewPostgresStore(db, "relation_tuples")
-		engine := authz.NewEngine(authz.NewBridgeStore(store),
-			authz.EverstackSchema().WithResourceTypes(authz.DefaultResourceTypes()...))
-		batchCheck = authzhttp.New(engine,
-			contextkeys.GetUserID, contextkeys.GetTenantID, contextkeys.GetUserRole)
+		engine := authz.NewEngine(
+			authz.NewBridgeStore(store),
+			authz.EverstackSchema().WithResourceTypes(authz.DefaultResourceTypes()...),
+		)
+		batchCheck = authzhttp.New(
+			engine,
+			contextkeys.GetUserID,
+			contextkeys.GetTenantID,
+			contextkeys.GetUserRole,
+		)
 	}
-
-	selfHostedHandler := transport.NewSelfHostedAuthHandler(internalCfg, selfHostedSvc, seatLimit, batchCheck)
 
 	// Create organization service
 	orgSvc := service.NewOrganizationService(orgRepo, authConfigRepo)
+	deviceTokens := cfg.DeviceTokens
+	if deviceTokens == nil {
+		var tokenErr error
+		deviceTokens, tokenErr = deviceauth.NewTokenManager([]byte(cfg.SessionSecret), 90*24*time.Hour)
+		if tokenErr != nil {
+			logger.WithError(tokenErr).Warn("auth: device authorization disabled because token signing is not configured securely")
+		}
+	}
+	selfHostedHandler := transport.NewSelfHostedAuthHandler(
+		internalCfg,
+		selfHostedSvc,
+		seatLimit,
+		batchCheck,
+		transport.DeviceAuthorizationDependencies{
+			Store:         deviceAuthRepo,
+			Organizations: orgSvc,
+			Tokens:        deviceTokens,
+			ExternalURL:   cfg.ExternalURL,
+		},
+	)
+	selfHostedHandler.ConfigureOAuth(oauthserver.NewPostgresStore(db), deviceTokens)
 	orgHandler := transport.NewOrgHandler(internalCfg, selfHostedSvc.AuthService, orgSvc)
 
 	logger.Info("auth: server created in SELF-HOSTED mode")

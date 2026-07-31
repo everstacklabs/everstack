@@ -4,7 +4,8 @@ import "time"
 
 // AuthConfig holds configuration for the Auth service
 type AuthConfig struct {
-	HTTP struct {
+	ExternalURL string `mapstructure:"external_url" yaml:"external_url"`
+	HTTP        struct {
 		Address  string `mapstructure:"address" yaml:"address"`
 		Timeouts struct {
 			Read  time.Duration `mapstructure:"read" yaml:"read"`
@@ -24,6 +25,11 @@ type AuthConfig struct {
 		ClientSecret string `mapstructure:"client_secret" yaml:"client_secret"`
 		RedirectURI  string `mapstructure:"redirect_uri" yaml:"redirect_uri"`
 	} `mapstructure:"workos" yaml:"workos"`
+	Identity struct {
+		Enabled       bool   `mapstructure:"enabled" yaml:"enabled"`
+		BaseURL       string `mapstructure:"base_url" yaml:"base_url"`
+		InternalToken string `mapstructure:"internal_token" yaml:"internal_token"`
+	} `mapstructure:"identity" yaml:"identity"`
 	Session struct {
 		Secret     string        `mapstructure:"secret" yaml:"secret"`
 		CookieName string        `mapstructure:"cookie_name" yaml:"cookie_name"`
@@ -36,5 +42,3 @@ type AuthConfig struct {
 		Domain string `mapstructure:"domain" yaml:"domain"`
 	} `mapstructure:"session" yaml:"session"`
 }
-
-

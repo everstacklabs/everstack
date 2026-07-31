@@ -6,9 +6,6 @@ export interface TopbarActionBase {
     key: string
     label: string
     className?: string
-    // When set, the action is hidden unless the current user holds this coarse
-    // permission (mirrors the backend ReBAC layer via usePermissions). Keeps
-    // mutate affordances (e.g. "Invite Member") off-screen for viewers/members.
     requiredPermission?: Permission
 }
 

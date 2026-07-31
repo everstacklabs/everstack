@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/everstacklabs/everstack/cmd/auth"
+	"github.com/everstacklabs/everstack/cmd/backfill"
 	"github.com/everstacklabs/everstack/cmd/build"
 	cliconfig "github.com/everstacklabs/everstack/cmd/cli_config"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -105,6 +106,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 
 	rootCmd.AddCommand(serve.New(server, embeddedDefaults))
 	rootCmd.AddCommand(migrate.New())
+	rootCmd.AddCommand(backfill.New())
 	rootCmd.AddCommand(version.New())
 	rootCmd.AddCommand(otel.New())
 	rootCmd.AddCommand(memory.New())

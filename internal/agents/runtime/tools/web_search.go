@@ -17,9 +17,13 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
 
-// WebSearchHandler handles the web_search synthetic tool using the Brave Search API.
+// WebSearchHandler handles the web_search synthetic tool using a self-hosted
+// SearXNG metasearch instance (JSON API). No third-party API key required.
 type WebSearchHandler struct {
-	APIKey     string
+	// SearXNGURL is the base URL of the SearXNG instance (e.g.
+	// "http://searxng.everstack-sandboxes-dev.svc.cluster.local:8080").
+	// Empty disables the tool.
+	SearXNGURL string
 	HTTPClient *http.Client
 	Emitter    *agentrt.Emitter
 }
@@ -50,14 +54,15 @@ func (h *WebSearchHandler) Definition() gw.ToolDefinition {
 	}
 }
 
-type braveSearchResponse struct {
-	Web struct {
-		Results []struct {
-			Title       string `json:"title"`
-			URL         string `json:"url"`
-			Description string `json:"description"`
-		} `json:"results"`
-	} `json:"web"`
+// searxngResponse mirrors the SearXNG JSON search API
+// (GET /search?format=json). Each result carries title, url, and a text
+// snippet under "content".
+type searxngResponse struct {
+	Results []struct {
+		Title   string `json:"title"`
+		URL     string `json:"url"`
+		Content string `json:"content"`
+	} `json:"results"`
 }
 
 type webSearchCacheEntry struct {
@@ -83,7 +88,7 @@ func (h *WebSearchHandler) Execute(ctx context.Context, args map[string]interfac
 	if query == "" {
 		return "", fmt.Errorf("query is required")
 	}
-	if h.APIKey == "" {
+	if h.SearXNGURL == "" {
 		return "", fmt.Errorf("web search is not configured")
 	}
 
@@ -109,8 +114,10 @@ func (h *WebSearchHandler) Execute(ctx context.Context, args map[string]interfac
 		})
 	}
 
-	reqURL := fmt.Sprintf("https://api.search.brave.com/res/v1/web/search?q=%s&count=%d",
-		url.QueryEscape(query), maxResults)
+	// SearXNG has no result-count parameter; it returns a page of aggregated
+	// results which we slice to maxResults below.
+	reqURL := fmt.Sprintf("%s/search?q=%s&format=json&safesearch=1&language=en",
+		strings.TrimRight(h.SearXNGURL, "/"), url.QueryEscape(query))
 
 	httpClient := h.HTTPClient
 	if httpClient == nil {
@@ -176,14 +183,17 @@ func (h *WebSearchHandler) Execute(ctx context.Context, args map[string]interfac
 		break
 	}
 
-	var searchResp braveSearchResponse
+	var searchResp searxngResponse
 	if err := json.Unmarshal(body, &searchResp); err != nil {
 		return "", fmt.Errorf("failed to parse search response: %w", err)
 	}
 
-	results := searchResp.Web.Results
+	results := searchResp.Results
 	if len(results) == 0 {
 		return fmt.Sprintf("No results found for %q.", query), nil
+	}
+	if len(results) > maxResults {
+		results = results[:maxResults]
 	}
 
 	// Emit results event with source metadata
@@ -193,7 +203,7 @@ func (h *WebSearchHandler) Execute(ctx context.Context, args map[string]interfac
 			sources[i] = map[string]string{
 				"title":       r.Title,
 				"url":         r.URL,
-				"description": r.Description,
+				"description": r.Content,
 			}
 		}
 		h.Emitter.Emit(agentrt.Event{
@@ -210,7 +220,7 @@ func (h *WebSearchHandler) Execute(ctx context.Context, args map[string]interfac
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Found %d results for %q:\n\n", len(results), query))
 	for i, r := range results {
-		sb.WriteString(fmt.Sprintf("%d. **%s** (%s)\n   %s\n\n", i+1, r.Title, r.URL, r.Description))
+		sb.WriteString(fmt.Sprintf("%d. **%s** (%s)\n   %s\n\n", i+1, r.Title, r.URL, r.Content))
 	}
 
 	rendered := sb.String()

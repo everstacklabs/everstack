@@ -165,17 +165,17 @@ export function DatasetFileImport({
             <SheetContent side="right" className="min-w-[500px]">
                 <SheetHeader>
                     <SheetTitle>Import Dataset Items</SheetTitle>
-                    <SheetDescription className="text-white/60 text-xs">
+                    <SheetDescription className="text-white/60 text-xs light:text-black/60">
                         Upload a CSV or JSON file to import items into this dataset.
                     </SheetDescription>
                 </SheetHeader>
                 <SheetBody>
                     <div className="space-y-4 mt-4">
                         <div className="space-y-2">
-                            <Label className="text-xs text-white/60">File</Label>
+                            <Label className="text-xs text-white/60 light:text-black/60">File</Label>
                             <label className="flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-brand-main-600 bg-brand-main-900/30 px-4 py-6 cursor-pointer hover:border-brand-secondary-500/50 transition-colors">
-                                <Upload className="w-6 h-6 text-white/40" />
-                                <span className="text-sm text-white/60">
+                                <Upload className="w-6 h-6 text-white/40 light:text-black/40" />
+                                <span className="text-sm text-white/60 light:text-black/60">
                                     {fileName ?? 'Choose .csv or .json file'}
                                 </span>
                                 <input
@@ -196,7 +196,7 @@ export function DatasetFileImport({
 
                         {parsed.length > 0 && (
                             <>
-                                <div className="flex items-center gap-2 text-sm text-white/60">
+                                <div className="flex items-center gap-2 text-sm text-white/60 light:text-black/60">
                                     <FileText className="w-4 h-4" />
                                     {parsed.length} item{parsed.length !== 1 ? 's' : ''} parsed
                                 </div>
@@ -205,19 +205,19 @@ export function DatasetFileImport({
                                     <Table>
                                         <TableHeader>
                                             <TableRow className="border-brand-main-700">
-                                                <TableHead className="text-white/60 text-xs">#</TableHead>
-                                                <TableHead className="text-white/60 text-xs">Input</TableHead>
-                                                <TableHead className="text-white/60 text-xs">Expected Output</TableHead>
+                                                <TableHead className="text-white/60 text-xs light:text-black/60">#</TableHead>
+                                                <TableHead className="text-white/60 text-xs light:text-black/60">Input</TableHead>
+                                                <TableHead className="text-white/60 text-xs light:text-black/60">Expected Output</TableHead>
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
                                             {parsed.slice(0, 50).map((item, i) => (
                                                 <TableRow key={i} className="border-brand-main-700">
-                                                    <TableCell className="text-white/40 text-xs">{i + 1}</TableCell>
-                                                    <TableCell className="text-white font-mono text-xs max-w-[180px] truncate">
+                                                    <TableCell className="text-white/40 text-xs light:text-black/40">{i + 1}</TableCell>
+                                                    <TableCell className="text-white font-mono text-xs max-w-[180px] truncate light:text-brand-main-50">
                                                         {JSON.stringify(item.input)}
                                                     </TableCell>
-                                                    <TableCell className="text-white/60 font-mono text-xs max-w-[180px] truncate">
+                                                    <TableCell className="text-white/60 font-mono text-xs max-w-[180px] truncate light:text-black/60">
                                                         {item.expectedOutput ? JSON.stringify(item.expectedOutput) : '-'}
                                                     </TableCell>
                                                 </TableRow>
@@ -225,7 +225,7 @@ export function DatasetFileImport({
                                         </TableBody>
                                     </Table>
                                     {parsed.length > 50 && (
-                                        <div className="text-center py-2 text-xs text-white/40">
+                                        <div className="text-center py-2 text-xs text-white/40 light:text-black/40">
                                             ... and {parsed.length - 50} more items
                                         </div>
                                     )}

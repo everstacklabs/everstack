@@ -21,7 +21,7 @@ export function ConfigSectionWrapper({
         <div className="border border-brand-main-600 rounded-lg bg-brand-main-800/30">
             <div className="flex items-start justify-between p-4 pb-0">
                 <div>
-                    <h2 className="text-white text-lg font-semibold">{title}</h2>
+                    <h2 className="text-white light:text-brand-main-50 text-lg font-semibold">{title}</h2>
                     <p className="text-brand-main-100 text-sm mt-0.5">
                         {description}
                     </p>

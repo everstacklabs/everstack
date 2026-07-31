@@ -13,6 +13,14 @@ describe('getSpanDisplayName — external SDK + humanizer', () => {
     expect(humanizeSpanName('tenantcheck-123')).toBe('Tenantcheck 123')
     expect(humanizeSpanName('mcp.tool_use')).toBe('MCP Tool Use')
   })
+
+  it('renders unrecognized (user SDK) span names verbatim, not re-cased', () => {
+    // v1: the name a user chose in startSpan() is authoritative — no humanizing.
+    expect(getSpanDisplayName('Fetch user profile')).toBe('Fetch user profile')
+    expect(getSpanDisplayName('handleWebhook')).toBe('handleWebhook')
+    expect(getSpanDisplayName('process_order')).toBe('process_order')
+    expect(getSpanDisplayName('my-custom-step')).toBe('my-custom-step')
+  })
 })
 
 describe('getSpanDisplayName — semantic taxonomy names', () => {

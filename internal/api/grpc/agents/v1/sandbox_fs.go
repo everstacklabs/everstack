@@ -89,7 +89,8 @@ func (s *Server) fsRequestContext(w http.ResponseWriter, r *http.Request) (strin
 // a 422 with the stderr surfaced. Used by the metadata operations.
 func (s *Server) fsExec(w http.ResponseWriter, r *http.Request, sandboxID string, argv ...string) bool {
 	res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), sandboxID, sandbox.ExecRequest{
-		Command: argv,
+		Command:   argv,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
@@ -116,7 +117,7 @@ func (s *Server) HandleSandboxFSList(w http.ResponseWriter, r *http.Request) {
 	}
 	p := r.URL.Query().Get("path")
 	if p == "" {
-		p = "/trooper"
+		p = "/workspace"
 	}
 	cleaned, err := cleanSandboxPath(p)
 	if err != nil {

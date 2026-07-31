@@ -11,7 +11,7 @@ export const SettingsEventsActions: ActionGroup[] = [
                 label: 'Export Events',
                 icon: Download,
                 variant: 'outline',
-                className: 'border-brand-main-600 text-white hover:bg-brand-main-800',
+                className: 'border-brand-main-600 text-white light:text-brand-main-50 hover:bg-brand-main-800',
                 onClick: () => () => {
                     // TODO: Implement export functionality
                     console.log('Export events clicked')

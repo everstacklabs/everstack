@@ -81,7 +81,7 @@ function TagInput({
             <button
               type="button"
               onClick={() => removeValue(value)}
-              className="hover:text-red-400 transition-colors"
+              className="hover:text-red-400 light:hover:text-red-600 transition-colors"
             >
               <Iconify.Icon icon="mdi:close" className="h-3 w-3" />
             </button>
@@ -107,7 +107,7 @@ function TagInput({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-5 px-1.5 text-[10px] text-brand-main-300 hover:text-white"
+                className="h-5 px-1.5 text-[10px] text-brand-main-300 hover:text-white light:hover:text-brand-main-50"
                 onClick={() => addValue(suggestion)}
               >
                 + {suggestion}
@@ -132,7 +132,7 @@ export function CORSForm({ config, onChange }: CORSFormProps) {
       {/* Enable Toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white text-sm">Enable CORS</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable CORS</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Allow cross-origin requests
           </p>
@@ -178,13 +178,13 @@ export function CORSForm({ config, onChange }: CORSFormProps) {
                 value={config.maxAge ?? ''}
                 onChange={(e) => updateConfig({ maxAge: e.target.value })}
                 placeholder="3600"
-                className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
               />
             </Field>
           </div>
           <div className="flex items-center justify-between py-2.5 border-t border-brand-main-600/30">
             <div>
-              <Label className="text-white text-sm">Allow Credentials</Label>
+              <Label className="text-white light:text-brand-main-50 text-sm">Allow Credentials</Label>
               <p className="text-xs text-brand-main-200 mt-0.5">
                 Allow cookies and auth headers
               </p>

@@ -23,8 +23,11 @@ export function LoginForm({ onSuccess }: LoginFormProps) {
         e.preventDefault()
         try {
             await loginMutation.mutateAsync({ email, password })
-            onSuccess?.()
-            window.location.href = '/'
+            if (onSuccess) {
+                onSuccess()
+            } else {
+                window.location.href = '/'
+            }
         } catch (error) {
             // Error is handled by the mutation
         }

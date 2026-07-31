@@ -39,6 +39,18 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
 import { fromConnectError } from "../errors.js";
+import { OtelSpan, type OtelSpanOptions } from "../tracing/otel-span.js";
+
+/**
+ * Config the Traces resource needs to emit OTLP spans directly to the instance's
+ * `/v1/traces` receiver (separate from the Connect/gRPC transport used for the
+ * query and overlay APIs).
+ */
+export interface TraceEmitConfig {
+  baseUrl: string;
+  apiKey: string;
+  headers?: Record<string, string>;
+}
 
 type TracesClient = Client<typeof TracesService>;
 
@@ -227,10 +239,66 @@ export class Traces {
     ) => this._call("getResourceUtilization", request, options),
   };
 
+  /** @internal Config for the OTLP span emitter; undefined disables startSpan. */
+  private readonly emitConfig?: TraceEmitConfig;
+
   /** @internal */
-  constructor(client: TracesClient) {
+  constructor(client: TracesClient, emitConfig?: TraceEmitConfig) {
     this.raw = client;
+    this.emitConfig = emitConfig;
   }
+
+  /**
+   * Start a self-contained OTLP span that is emitted directly to the instance's
+   * trace store. Unlike {@link withSpan} / {@link wrap} (append-only overlays
+   * that render only on top of an existing trace), a span started here is a
+   * first-class trace: it appears in the trace list and renders on its own.
+   *
+   * Populate it with setters, then `await span.end()` to flush. Use
+   * {@link OtelSpan.startChild} to build a span tree.
+   *
+   * @example
+   * ```typescript
+   * const span = client.traces.startSpan({ name: "chat", type: "GENERATION", model: "gpt-4o" });
+   * span.setMessages([{ role: "user", content: "Hello" }]);
+   * span.setChoices([{ index: 0, message: { role: "assistant", content: "Hi!" } }]);
+   * await span.end();
+   * console.log(span.traceId); // hex id, for building a trace URL
+   * ```
+   */
+  startSpan(options: OtelSpanOptions): OtelSpan {
+    if (!this.emitConfig) {
+      throw new Error(
+        "traces.startSpan requires a configured client (apiKey + baseUrl). " +
+          "Create the client via `new Everstack({ apiKey, baseUrl })`.",
+      );
+    }
+    return new OtelSpan(options, this.emitSpan, "everstack-sdk");
+  }
+
+  /** @internal Flush one finished span to {baseUrl}/v1/traces. */
+  private emitSpan = async (span: OtelSpan): Promise<void> => {
+    const cfg = this.emitConfig!;
+    const url = `${cfg.baseUrl.replace(/\/+$/, "")}/v1/traces`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        // OTLP ingest authenticates via Bearer / x-everstack-api-key (its own
+        // path, distinct from the gateway's x-mf-api-key header).
+        Authorization: `Bearer ${cfg.apiKey}`,
+        "x-everstack-api-key": cfg.apiKey,
+        ...cfg.headers,
+      },
+      body: JSON.stringify(span.toExportRequest()),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(
+        `failed to emit span to ${url}: HTTP ${res.status} ${res.statusText} ${body.slice(0, 300)}`,
+      );
+    }
+  };
 
   private async _call<K extends keyof TracesClient>(
     method: K,

@@ -68,6 +68,14 @@ type Config struct {
 	UpdatedAt        time.Time  `db:"updated_at"          json:"updated_at"`
 	PausedAt         *time.Time `db:"paused_at"           json:"paused_at,omitempty"`
 
+	// PlanTier is the org's commercial plan ("free"/"basic"/"pro"/"enterprise"),
+	// written at provision time and refreshed by the controlplane reconciler.
+	// nil = not yet resolved: the gateway entitlements resolver treats nil as
+	// the legacy managed bypass (no gateway-level plan limits), so enforcement
+	// rolls out incrementally as rows are backfilled.
+	// See docs/design/editions-and-billing.md, section 3.
+	PlanTier *string `db:"plan_tier" json:"plan_tier,omitempty"`
+
 	// CustomDomain is an optional tenant-owned domain (e.g. "api.acme.com")
 	// that routes to this instance. Verification + cert issuance flow through
 	// the controlplane. See docs/tenant-ingress.md.

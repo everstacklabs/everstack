@@ -52,7 +52,12 @@ import {
   type ToolResultCacheEntry,
 } from '@/hooks/deployments/use-agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
-import { Button, Tooltip, TooltipProvider, toast } from '@everstack/ui/components'
+import {
+  Button,
+  Tooltip,
+  TooltipProvider,
+  toast,
+} from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { ui } from '@everstack/ui'
 import { AgentMarkdown } from './agent-markdown'
@@ -101,6 +106,10 @@ import {
   useProviderCatalog,
 } from '@/hooks/vault/use-providers'
 import { cn } from '@/lib/utils'
+import {
+  AGENT_SESSION_JSON_DOWNLOAD_EVENT,
+  getAgentSessionJsonDownloadDetail,
+} from './session-json-export-events'
 
 const {
   Checkbox,
@@ -156,11 +165,17 @@ function ComposerDropdown({
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 transition-colors hover:text-white/90 hover:border-brand-main-600"
+        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 transition-colors hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600"
       >
-        <span className="text-white/45 text-[11px]">{label}</span>
-        <span className={mono ? 'font-mono' : ''}>{selected?.label ?? value}</span>
-        <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />
+        <span className="text-white/45 light:text-black/45 text-[11px]">
+          {label}
+        </span>
+        <span className={mono ? 'font-mono' : ''}>
+          {selected?.label ?? value}
+        </span>
+        <ChevronDown
+          className={cn('size-3 transition-transform', open && 'rotate-180')}
+        />
       </button>
       {open && (
         <div className="absolute bottom-full left-0 mb-1 min-w-[120px] rounded border border-brand-main-600 bg-brand-main-800 shadow-xl z-50 p-1">
@@ -176,7 +191,9 @@ function ComposerDropdown({
               )}
             >
               {option.label}
-              {option.value === value && <Check className="size-3 shrink-0 text-brand-secondary-400 ml-auto" />}
+              {option.value === value && (
+                <Check className="size-3 shrink-0 text-brand-secondary-400 ml-auto" />
+              )}
             </button>
           ))}
         </div>
@@ -207,7 +224,8 @@ function ComposerToolsPopover({
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) setOpen(false)
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node))
+        setOpen(false)
     }
     document.addEventListener('mousedown', handleClick)
     return () => document.removeEventListener('mousedown', handleClick)
@@ -217,7 +235,7 @@ function ComposerToolsPopover({
     <div ref={popoverRef} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="flex items-center justify-center h-7 w-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 text-white/50 transition-colors hover:text-white/80 hover:border-brand-main-600"
+        className="flex items-center justify-center h-7 w-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 text-white/50 light:text-black/50 transition-colors hover:text-white/80 light:hover:text-black/80 hover:border-brand-main-600"
       >
         <Plus className="size-3.5" />
       </button>
@@ -228,7 +246,7 @@ function ComposerToolsPopover({
               onAttachFiles()
               setOpen(false)
             }}
-            className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded text-left text-xs text-white/60 hover:bg-brand-main-700 hover:text-white/80 transition-colors"
+            className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded text-left text-xs text-white/60 light:text-black/60 hover:bg-brand-main-700 hover:text-white/80 light:hover:text-black/80 transition-colors"
           >
             <Paperclip className="size-3.5 shrink-0" />
             Attach files
@@ -238,7 +256,7 @@ function ComposerToolsPopover({
               onAttachImages()
               setOpen(false)
             }}
-            className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded text-left text-xs text-white/60 hover:bg-brand-main-700 hover:text-white/80 transition-colors"
+            className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded text-left text-xs text-white/60 light:text-black/60 hover:bg-brand-main-700 hover:text-white/80 light:hover:text-black/80 transition-colors"
           >
             <ImageIcon className="size-3.5 shrink-0" />
             Attach images
@@ -250,8 +268,8 @@ function ComposerToolsPopover({
             className={cn(
               'flex w-full items-center justify-between px-2.5 py-2 rounded text-left text-xs transition-colors',
               !webSearchAvailable
-                ? 'text-white/25 cursor-not-allowed'
-                : 'text-white/60 hover:bg-brand-main-700 hover:text-white/80',
+                ? 'text-white/25 light:text-black/25 cursor-not-allowed'
+                : 'text-white/60 light:text-black/60 hover:bg-brand-main-700 hover:text-white/80 light:hover:text-black/80',
             )}
           >
             <span className="flex items-center gap-2.5">
@@ -266,8 +284,8 @@ function ComposerToolsPopover({
             />
           </button>
           {!webSearchAvailable && (
-            <p className="px-2.5 pb-1 text-[10px] text-white/20">
-              Set EVS_BRAVE_SEARCH_API_KEY to enable
+            <p className="px-2.5 pb-1 text-[10px] text-white/20 light:text-black/20">
+              Set EVS_SEARXNG_URL to enable
             </p>
           )}
         </div>
@@ -463,7 +481,7 @@ const SESSION_STATUS_STYLES: Record<
   },
   [SessionStatus.FAILED]: {
     label: 'Failed',
-    className: 'bg-red-500/15 text-red-400',
+    className: 'bg-red-500/15 text-red-400 light:text-red-600',
   },
   [SessionStatus.CANCELLED]: {
     label: 'Cancelled',
@@ -626,6 +644,38 @@ function extractModelFromProviderError(
   const fallbackMatch = error.match(/model not found:\s*([^\s(]+)/i)
   if (fallbackMatch?.[1]?.trim()) return fallbackMatch[1].trim()
   return null
+}
+
+function parseDebugJson(raw: string | undefined): unknown {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch (error) {
+    return {
+      parseError: error instanceof Error ? error.message : 'Invalid JSON',
+      raw,
+    }
+  }
+}
+
+function sessionExportReplacer(_key: string, value: unknown): unknown {
+  if (typeof value === 'bigint') return value.toString()
+  return value
+}
+
+function downloadJson(filename: string, payload: unknown) {
+  if (typeof window === 'undefined') return
+  const blob = new Blob([JSON.stringify(payload, sessionExportReplacer, 2)], {
+    type: 'application/json',
+  })
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.URL.revokeObjectURL(url)
 }
 
 interface AgentMentionSuggestion {
@@ -802,8 +852,9 @@ function LiveTokenCounter({
 
   return (
     <span
-      className={`text-xs font-mono tabular-nums transition-colors duration-300 ${isStreaming ? 'text-blue-400' : 'text-white/30'
-        }`}
+      className={`text-xs font-mono tabular-nums transition-colors duration-300 ${
+        isStreaming ? 'text-blue-400' : 'text-white/30 light:text-black/30'
+      }`}
     >
       {displayCount.toLocaleString()} tokens
     </span>
@@ -891,29 +942,32 @@ function ContextWindowIndicator({
       side="top"
       delayDuration={150}
       content={
-        <div className="w-72 p-3 text-xs text-white space-y-2">
+        <div className="w-72 p-3 text-xs text-white space-y-2 light:text-brand-main-50">
           <div className="flex items-center justify-between gap-3">
             <span className="font-medium">Context window</span>
-            <span className="font-mono tabular-nums" style={{ color: ringStroke }}>
+            <span
+              className="font-mono tabular-nums"
+              style={{ color: ringStroke }}
+            >
               {pct.toFixed(1)}%
             </span>
           </div>
           <div className="space-y-1">
-            <div className="flex justify-between text-white/70">
+            <div className="flex justify-between text-white/70 light:text-black/70">
               <span>Used</span>
-              <span className="font-mono tabular-nums text-white">
+              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
                 {used.toLocaleString()} tokens
               </span>
             </div>
-            <div className="flex justify-between text-white/70">
+            <div className="flex justify-between text-white/70 light:text-black/70">
               <span>Limit</span>
-              <span className="font-mono tabular-nums text-white">
+              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
                 {maxContextTokens.toLocaleString()} tokens
               </span>
             </div>
-            <div className="flex justify-between text-white/70">
+            <div className="flex justify-between text-white/70 light:text-black/70">
               <span>Remaining</span>
-              <span className="font-mono tabular-nums text-white">
+              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
                 {Math.max(0, maxContextTokens - used).toLocaleString()} tokens
               </span>
             </div>
@@ -927,13 +981,15 @@ function ContextWindowIndicator({
             {[0.8, 0.85, 0.95].map((t) => (
               <div
                 key={t}
-                className="absolute inset-y-0 w-px bg-white/30"
+                className="absolute inset-y-0 w-px bg-white/30 light:bg-black/30"
                 style={{ left: `${t * 100}%` }}
               />
             ))}
           </div>
-          <div className="text-[10px] text-white/50">{tierLabel}</div>
-          <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed">
+          <div className="text-[10px] text-white/50 light:text-black/50">
+            {tierLabel}
+          </div>
+          <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed light:border-black/10 light:text-black/40">
             Compaction tiers: 80% background · 85% aggressive · 95% emergency.
             Counts the most recent LLM call's prompt size, not cumulative
             tokens.
@@ -944,7 +1000,7 @@ function ContextWindowIndicator({
       <button
         type="button"
         aria-label={`Context window ${pct.toFixed(0)}% used`}
-        className="relative inline-flex items-center justify-center h-7 w-7 shrink-0 rounded hover:bg-white/5 focus:outline-none focus:ring-1 focus:ring-white/20"
+        className="relative inline-flex items-center justify-center h-7 w-7 shrink-0 rounded hover:bg-white/5 focus:outline-none focus:ring-1 focus:ring-white/20 light:hover:bg-black/5 light:focus:ring-black/20"
       >
         <svg
           width={SIZE}
@@ -1169,7 +1225,7 @@ export function SessionTimeline({
     includeHidden: true,
     mode: AgentMode.SUBAGENT,
   })
-  const [contextPath, setContextPath] = useState('/trooper')
+  const [contextPath, setContextPath] = useState('/workspace')
   const [permissionProfile, setPermissionProfile] = useState('default')
   const [composerContext, setComposerContext] = useState('auto')
   const [composerModel, setComposerModel] = useState(() => {
@@ -1181,12 +1237,15 @@ export function SessionTimeline({
     return initialModel || agent?.model || ''
   })
   // Persist model selection per session
-  const handleModelChange = useCallback((newModel: string) => {
-    setComposerModel(newModel)
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(`chat:model:${session.id}`, newModel)
-    }
-  }, [session.id])
+  const handleModelChange = useCallback(
+    (newModel: string) => {
+      setComposerModel(newModel)
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(`chat:model:${session.id}`, newModel)
+      }
+    },
+    [session.id],
+  )
 
   // Pull max_context_tokens off the agent config for the context indicator
   // shown next to the model picker. Mirrors parseExistingMonitorConfig in
@@ -1324,16 +1383,16 @@ export function SessionTimeline({
     return {
       repo: repo ? normalizeRepoReference(repo) : null,
       branch,
-      mountPath: repo ? '/repo' : (explicitWorkDir ?? '/trooper'),
+      mountPath: repo ? '/repo' : (explicitWorkDir ?? '/workspace'),
     }
   }, [session.metadata, agent?.config])
   const contextPathOptions = useMemo(
-    () => (sessionRepoContext.repo ? ['/repo', '/trooper'] : ['/trooper']),
+    () => (sessionRepoContext.repo ? ['/repo', '/workspace'] : ['/workspace']),
     [sessionRepoContext.repo],
   )
 
   const startTurnWithMentionRouting = useCallback(
-    async (input: string) => {
+    async (input: string, modelOverride = composerModel) => {
       const resolvedMentions = resolveMentionedAgents(input, subagents)
 
       if (resolvedMentions.length > 0) {
@@ -1359,9 +1418,19 @@ export function SessionTimeline({
         }
       }
 
-      await startTurn(input, { enableWebSearch: webSearchEnabled, modelOverride: composerModel || undefined })
+      await startTurn(input, {
+        enableWebSearch: webSearchEnabled,
+        modelOverride: modelOverride || undefined,
+      })
     },
-    [session.id, startTurn, steerSessionMutation, subagents, webSearchEnabled, composerModel],
+    [
+      session.id,
+      startTurn,
+      steerSessionMutation,
+      subagents,
+      webSearchEnabled,
+      composerModel,
+    ],
   )
 
   const handleCopyTurn = useCallback(async (turn: AgentSessionTurn) => {
@@ -1490,7 +1559,7 @@ export function SessionTimeline({
   useEffect(() => {
     if (!contextPathOptions.includes(contextPath)) {
       contextInitRef.current = true
-      setContextPath(contextPathOptions[0] ?? '/trooper')
+      setContextPath(contextPathOptions[0] ?? '/workspace')
       setContextSaveStatus('idle')
       const t = setTimeout(() => {
         contextInitRef.current = false
@@ -1652,11 +1721,11 @@ export function SessionTimeline({
             prev.map((f) =>
               f.file === file
                 ? {
-                  ...f,
-                  objectId: result.objectId,
-                  url: result.url,
-                  uploading: false,
-                }
+                    ...f,
+                    objectId: result.objectId,
+                    url: result.url,
+                    uploading: false,
+                  }
                 : f,
             ),
           )
@@ -1850,6 +1919,13 @@ export function SessionTimeline({
     }
 
     try {
+      await configureProviderMutation.mutateAsync({
+        providerName: selectedInlineProvider.name,
+        apiKey: inlineApiKey.trim(),
+        enabledModels: [inlineModelName],
+        customBaseUrl: selectedInlineProvider.baseUrl || undefined,
+      })
+
       if (agent?.id && inlineModelName !== configuredAgentModel) {
         await updateAgentMutation.mutateAsync({
           id: agent.id,
@@ -1857,12 +1933,7 @@ export function SessionTimeline({
         })
       }
 
-      await configureProviderMutation.mutateAsync({
-        providerName: selectedInlineProvider.name,
-        apiKey: inlineApiKey.trim(),
-        enabledModels: [inlineModelName],
-        customBaseUrl: selectedInlineProvider.baseUrl || undefined,
-      })
+      handleModelChange(inlineModelName)
       setInlineApiKey('')
       setShowInlineApiKey(false)
       toast.success(
@@ -1872,7 +1943,7 @@ export function SessionTimeline({
         queuedMessage || pendingMessage || stickyUserMessageRef.current
       if (replayMessage && !isStreaming) {
         setPendingMessage(replayMessage)
-        void startTurnWithMentionRouting(replayMessage)
+        void startTurnWithMentionRouting(replayMessage, inlineModelName)
       }
       requestAnimationFrame(() => {
         composerRef.current?.focus()
@@ -1886,6 +1957,7 @@ export function SessionTimeline({
     agent?.id,
     configuredAgentModel,
     configureProviderMutation,
+    handleModelChange,
     isStreaming,
     inlineApiKey,
     inlineModelName,
@@ -1903,7 +1975,7 @@ export function SessionTimeline({
     const timer = setTimeout(() => {
       const normalizedRepo = repoInput.trim()
       const normalizedBranch = branchInput.trim()
-      const selectedPath = contextPath.trim() || '/trooper'
+      const selectedPath = contextPath.trim() || '/workspace'
       const permissionLabel =
         permissionProfile === 'read_only'
           ? 'read-only'
@@ -1917,7 +1989,7 @@ export function SessionTimeline({
         `- Permission profile: ${permissionLabel}`,
         normalizedRepo
           ? `- Repository hint: ${normalizedRepo}`
-          : '- Repository hint: none (use trooper context)',
+          : '- Repository hint: none (use instance context)',
         normalizedBranch
           ? `- Branch hint: ${normalizedBranch}`
           : '- Branch hint: default',
@@ -2052,43 +2124,45 @@ export function SessionTimeline({
     | { kind: 'text'; content: string }
     | { kind: 'narration'; content: string }
     | {
-      kind: 'tool-call'
-      toolCallId: string
-      toolName: string
-      toolArgs?: string
-      toolResult?: string
-      toolSuccess?: boolean
-      toolDurationMs?: number
-      status: 'running' | 'done' | 'failed'
-      sandboxId?: string
-      sandboxExitCode?: number
-      sandboxDurationMs?: number
-      sandboxParentDurationMs?: number
-    }
+        kind: 'tool-call'
+        toolCallId: string
+        toolName: string
+        toolArgs?: string
+        toolResult?: string
+        toolSuccess?: boolean
+        toolDurationMs?: number
+        status: 'running' | 'done' | 'failed'
+        sandboxId?: string
+        sandboxExitCode?: number
+        sandboxDurationMs?: number
+        sandboxParentDurationMs?: number
+      }
     | {
-      kind: 'hitl-resolved'
-      inputId: string
-      question: string
-      response: string
-    }
+        kind: 'hitl-resolved'
+        inputId: string
+        question: string
+        response: string
+      }
     | {
-      kind: 'hitl-cancelled'
-      inputId: string
-      question: string
-      reason: string
-    }
+        kind: 'hitl-cancelled'
+        inputId: string
+        question: string
+        reason: string
+      }
     | {
-      kind: 'hitl-pending'
-      inputId: string
-      question: string
-      inputType: PendingUserInputRequest['inputType']
-      options: UserInputOption[]
-      allowCustomResponse: boolean
-    }
+        kind: 'hitl-pending'
+        inputId: string
+        question: string
+        inputType: PendingUserInputRequest['inputType']
+        options: UserInputOption[]
+        allowCustomResponse: boolean
+      }
     | {
-      kind: 'system-block'
-      data: Record<string, unknown>
-    }
+        kind: 'system-block'
+        data: Record<string, unknown>
+      }
+    | { kind: 'fallback'; event: AgentStreamEvent }
+    | { kind: 'session-error'; event: AgentStreamEvent }
 
   const toolCallStarts = useMemo(() => {
     const starts = latestTurnEvents.filter(
@@ -2347,6 +2421,16 @@ export function SessionTimeline({
     new Set(),
   )
 
+  const latestFullPersistedTurnNumber = useMemo(() => {
+    for (let i = orderedTurns.length - 1; i >= 0; i--) {
+      const turn = orderedTurns[i]
+      if (turn?.turnNumber && turn.userInput && turn.assistantOutput) {
+        return turn.turnNumber
+      }
+    }
+    return 0
+  }, [orderedTurns])
+
   // Derive the current turn's user message from events (authoritative source).
   // The synthetic turn.start always carries data.user_input, so this works for
   // both UI-initiated and external (Discord/Slack) messages. Falls back to
@@ -2389,6 +2473,21 @@ export function SessionTimeline({
 
     if (isStreaming) return false
 
+    let latestEventTurnNumber = 0
+    for (let i = latestTurnEvents.length - 1; i >= 0; i--) {
+      const tn = latestTurnEvents[i]?.turnNumber
+      if (tn && tn > 0) {
+        latestEventTurnNumber = tn
+        break
+      }
+    }
+    if (
+      latestEventTurnNumber > 0 &&
+      latestFullPersistedTurnNumber > latestEventTurnNumber
+    ) {
+      return true
+    }
+
     for (let i = latestTurnEvents.length - 1; i >= 0; i--) {
       const tn = latestTurnEvents[i]?.turnNumber
       if (tn && tn > 0) {
@@ -2399,7 +2498,13 @@ export function SessionTimeline({
     }
 
     return !isStreaming && (orderedTurns?.length ?? 0) > 0
-  }, [currentTurnUserMessage, isStreaming, latestTurnEvents, orderedTurns])
+  }, [
+    currentTurnUserMessage,
+    isStreaming,
+    latestFullPersistedTurnNumber,
+    latestTurnEvents,
+    orderedTurns,
+  ])
 
   // Keep the sticky ref in sync: capture non-null messages.
   // Clear it when the turn is fully persisted so the live block doesn't
@@ -2717,11 +2822,27 @@ export function SessionTimeline({
     )
   }, [latestTurnEvents])
 
-  // Session-level errors (model not found, config errors, etc.)
-  // Scoped to latestTurnEvents so old errors clear when a new turn starts.
+  // Session-level errors (model not found, config errors, etc.). Keep them
+  // tied to the current live turn; failed-turn events can remain cached after a
+  // later successful persisted turn, and should not keep re-opening the setup card.
   const sessionErrors = useMemo(() => {
-    return latestTurnEvents.filter((e) => e.type === 'session.error' && e.error)
-  }, [latestTurnEvents])
+    const hasTurnBoundary = latestTurnEvents.some(
+      (e) => e.type === 'turn.start',
+    )
+    return latestTurnEvents.filter((e) => {
+      if (e.type !== 'session.error' || !e.error) return false
+      if (!hasTurnBoundary && latestFullPersistedTurnNumber > 0) return false
+      if (
+        !isStreaming &&
+        latestFullPersistedTurnNumber > 0 &&
+        e.turnNumber > 0 &&
+        e.turnNumber < latestFullPersistedTurnNumber
+      ) {
+        return false
+      }
+      return true
+    })
+  }, [isStreaming, latestFullPersistedTurnNumber, latestTurnEvents])
   const missingProviderSessionError = useMemo(() => {
     return sessionErrors.find((event) => {
       const error = event.error?.toLowerCase() ?? ''
@@ -2901,9 +3022,9 @@ export function SessionTimeline({
         if (!pendingUserInput) return current
         const next = checked
           ? clampSelection(
-            [...current.filter((item) => item !== value), value],
-            pendingUserInput.maxSelections,
-          )
+              [...current.filter((item) => item !== value), value],
+              pendingUserInput.maxSelections,
+            )
           : current.filter((item) => item !== value)
         return next
       })
@@ -2944,6 +3065,7 @@ export function SessionTimeline({
     const segments: TimelineSegment[] = []
     let currentText = ''
     const seenToolSegmentKeys = new Set<string>()
+    const visibleSessionErrors = new Set(sessionErrors)
 
     // Build question lookup
     const questionMap = new Map<string, string>()
@@ -3072,6 +3194,17 @@ export function SessionTimeline({
           kind: 'system-block',
           data: e.data as Record<string, unknown>,
         })
+      } else if (
+        e.type === 'fallback.triggered' ||
+        e.type === 'fallback.succeeded' ||
+        e.type === 'fallback.failed'
+      ) {
+        flushText()
+        segments.push({ kind: 'fallback', event: e })
+      } else if (e.type === 'session.error' && e.error) {
+        if (!visibleSessionErrors.has(e)) continue
+        flushText()
+        segments.push({ kind: 'session-error', event: e })
       }
     }
     flushText()
@@ -3163,7 +3296,104 @@ export function SessionTimeline({
     }
 
     return result
-  }, [latestTurnEvents, isStreaming, toolCallEndByKey, sandboxState.sandboxId])
+  }, [
+    latestTurnEvents,
+    isStreaming,
+    sessionErrors,
+    toolCallEndByKey,
+    sandboxState.sandboxId,
+  ])
+
+  const handleDownloadSessionJson = useCallback(() => {
+    const exportedAt = new Date().toISOString()
+    const payload = {
+      schemaVersion: 1,
+      exportedAt,
+      session,
+      renderer: {
+        orderedTurns: orderedTurns.map((turn) => ({
+          ...turn,
+          parsedToolCalls: parseDebugJson(turn.toolCalls),
+          parsedTimeline: parseDebugJson(turn.timeline),
+        })),
+        liveEvents: events,
+        latestTurnEvents,
+        timelineSegments,
+        fallbackEvents,
+        sessionErrors,
+        missingProviderSessionError,
+        missingProviderModelName,
+        currentTurnUserMessage,
+        currentTurnPersisted,
+        liveUserMessageAlreadyPersisted,
+        streamingText,
+        isStreaming,
+        hydrationDone,
+        modelState: {
+          composerModel,
+          configuredAgentModel,
+          inlineProviderName,
+          inlineModelName,
+          selectedInlineProvider: selectedInlineProvider
+            ? {
+                name: selectedInlineProvider.name,
+                displayName: selectedInlineProvider.displayName,
+              }
+            : null,
+        },
+        toolResultsCache,
+        exposedURLs,
+      },
+    }
+    const safeDate = exportedAt.replace(/[:.]/g, '-')
+    downloadJson(
+      `agent-session-${session.id.slice(0, 8)}-${safeDate}.json`,
+      payload,
+    )
+    toast.success('Session JSON downloaded')
+  }, [
+    composerModel,
+    configuredAgentModel,
+    currentTurnPersisted,
+    currentTurnUserMessage,
+    events,
+    exposedURLs,
+    fallbackEvents,
+    hydrationDone,
+    inlineModelName,
+    inlineProviderName,
+    isStreaming,
+    latestTurnEvents,
+    liveUserMessageAlreadyPersisted,
+    missingProviderModelName,
+    missingProviderSessionError,
+    orderedTurns,
+    selectedInlineProvider,
+    session,
+    sessionErrors,
+    streamingText,
+    timelineSegments,
+    toolResultsCache,
+  ])
+
+  useEffect(() => {
+    const handleRequestedDownload = (event: Event) => {
+      const { sessionId } = getAgentSessionJsonDownloadDetail(event)
+      if (sessionId && sessionId !== session.id) return
+      handleDownloadSessionJson()
+    }
+
+    window.addEventListener(
+      AGENT_SESSION_JSON_DOWNLOAD_EVENT,
+      handleRequestedDownload,
+    )
+    return () => {
+      window.removeEventListener(
+        AGENT_SESSION_JSON_DOWNLOAD_EVENT,
+        handleRequestedDownload,
+      )
+    }
+  }, [handleDownloadSessionJson, session.id])
 
   const showBrowserPanel = browserStreamActive && !browserViewerDismissed
   const showWorkflowPanel = workflowPanelData !== null && workflowPanelVisible
@@ -3179,12 +3409,12 @@ export function SessionTimeline({
               <p className="text-sm font-medium text-red-300">
                 Missing API key
               </p>
-              <p className="text-sm leading-6 text-white/65">
+              <p className="text-sm leading-6 text-white/65 light:text-black/65">
                 Connect a provider and model here, then I will retry your last
                 message automatically.
               </p>
               {missingProviderModelName && (
-                <p className="text-xs text-white/40">
+                <p className="text-xs text-white/40 light:text-black/40">
                   Requested model: `{missingProviderModelName}`
                 </p>
               )}
@@ -3192,7 +3422,7 @@ export function SessionTimeline({
 
             <div className="grid gap-3 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
               <div className="space-y-1.5">
-                <Label className="text-xs uppercase tracking-[0.14em] text-white/40">
+                <Label className="text-xs uppercase tracking-[0.14em] text-white/40 light:text-black/40">
                   Provider
                 </Label>
                 <Select
@@ -3203,7 +3433,7 @@ export function SessionTimeline({
                     setInlineModelName('')
                   }}
                 >
-                  <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white">
+                  <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white light:text-brand-main-50">
                     <SelectValue placeholder="Select provider" />
                   </SelectTrigger>
                   <SelectContent className="z-9999">
@@ -3217,7 +3447,7 @@ export function SessionTimeline({
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs uppercase tracking-[0.14em] text-white/40">
+                <Label className="text-xs uppercase tracking-[0.14em] text-white/40 light:text-black/40">
                   Model
                 </Label>
                 <Select
@@ -3225,7 +3455,7 @@ export function SessionTimeline({
                   onValueChange={setInlineModelName}
                   disabled={selectedInlineProviderModels.length === 0}
                 >
-                  <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white">
+                  <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white light:text-brand-main-50">
                     <SelectValue placeholder="Select model" />
                   </SelectTrigger>
                   <SelectContent className="z-[9999]">
@@ -3242,7 +3472,7 @@ export function SessionTimeline({
             <div className="space-y-1.5">
               <Label
                 htmlFor="inline-provider-api-key"
-                className="text-xs uppercase tracking-[0.14em] text-white/40"
+                className="text-xs uppercase tracking-[0.14em] text-white/40 light:text-black/40"
               >
                 API Key
               </Label>
@@ -3253,12 +3483,12 @@ export function SessionTimeline({
                   value={inlineApiKey}
                   onChange={(e) => setInlineApiKey(e.target.value)}
                   placeholder="Paste your provider API key"
-                  className="h-11 border-brand-main-600 bg-brand-main-950 pr-12 text-white placeholder:text-white/25"
+                  className="h-11 border-brand-main-600 bg-brand-main-950 pr-12 text-white placeholder:text-white/25 light:text-brand-main-50 light:placeholder:text-black/25"
                 />
                 <button
                   type="button"
                   onClick={() => setShowInlineApiKey((prev) => !prev)}
-                  className="absolute inset-y-0 right-0 flex items-center px-3 text-white/35 transition-colors hover:text-white/60"
+                  className="absolute inset-y-0 right-0 flex items-center px-3 text-white/35 transition-colors hover:text-white/60 light:text-black/35 light:hover:text-black/60"
                   aria-label={
                     showInlineApiKey ? 'Hide API key' : 'Show API key'
                   }
@@ -3270,7 +3500,7 @@ export function SessionTimeline({
                   )}
                 </button>
               </div>
-              <p className="text-xs text-white/35">
+              <p className="text-xs text-white/35 light:text-black/35">
                 We will enable `{inlineModelName || 'the selected model'}` and
                 retry the request.
               </p>
@@ -3300,7 +3530,7 @@ export function SessionTimeline({
                 type="button"
                 variant="ghost"
                 onClick={() => navigate({ to: '/vault/llm-providers' })}
-                className="text-white/55 hover:text-white"
+                className="text-white/55 hover:text-white light:text-black/55 light:hover:text-brand-main-50"
               >
                 Open Vault
               </Button>
@@ -3324,7 +3554,7 @@ export function SessionTimeline({
                 >
                   {statusStyle.label}
                 </span>
-                <span className="text-xs text-white/30">
+                <span className="text-xs text-white/30 light:text-black/30">
                   {session.turnCount} turn{session.turnCount !== 1 ? 's' : ''}
                 </span>
                 <LiveTokenCounter
@@ -3350,10 +3580,11 @@ export function SessionTimeline({
                   <button
                     type="button"
                     onClick={openActivityPanel}
-                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[10px] transition-colors ${runningActivityCount > 0
-                      ? 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-200'
-                      : 'border-brand-main-700/40 bg-brand-main-900/50 text-white/55 hover:border-brand-secondary-500/30 hover:text-white/75'
-                      }`}
+                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[10px] transition-colors ${
+                      runningActivityCount > 0
+                        ? 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-200'
+                        : 'border-brand-main-700/40 bg-brand-main-900/50 text-white/55 hover:border-brand-secondary-500/30 hover:text-white/75 light:text-black/55 light:hover:text-black/75'
+                    } light:text-black/55`}
                   >
                     {runningActivityCount > 0 ? (
                       <span className="inline-block h-1.5 w-1.5 rounded-full bg-brand-secondary-300 animate-pulse" />
@@ -3361,7 +3592,7 @@ export function SessionTimeline({
                       <Terminal className="w-3 h-3 text-brand-secondary-400/75" />
                     )}
                     {runningActivityCount > 0 ? 'Active tools' : 'Activity'}
-                    <span className="rounded bg-brand-main-800/80 px-1.5 py-0.5 text-[10px] font-medium text-white/45">
+                    <span className="rounded bg-brand-main-800/80 px-1.5 py-0.5 text-[10px] font-medium text-white/45 light:text-black/45">
                       {activitySummary.items.length}
                     </span>
                     {runningActivityCount > 0 && (
@@ -3445,10 +3676,11 @@ export function SessionTimeline({
                   <button
                     type="button"
                     onClick={() => setBrowserViewerDismissed((d) => !d)}
-                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${showBrowserPanel
-                      ? 'text-brand-secondary-300 border-brand-secondary-500/30 bg-brand-secondary-500/10'
-                      : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50'
-                      }`}
+                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
+                      showBrowserPanel
+                        ? 'text-brand-secondary-300 border-brand-secondary-500/30 bg-brand-secondary-500/10'
+                        : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50 light:text-black/30 light:hover:text-black/50'
+                    } light:hover:text-black/50`}
                   >
                     <Iconify.Icon
                       icon="simple-icons:googlechrome"
@@ -3463,16 +3695,17 @@ export function SessionTimeline({
                     onClick={() =>
                       useSidePanelStore.getState().toggleWorkflowPanel()
                     }
-                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${showWorkflowPanel
-                      ? 'text-violet-300 border-violet-500/30 bg-violet-500/10'
-                      : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50'
-                      }`}
+                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
+                      showWorkflowPanel
+                        ? 'text-violet-300 border-violet-500/30 bg-violet-500/10'
+                        : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50 light:text-black/30 light:hover:text-black/50'
+                    } light:hover:text-black/50`}
                   >
                     <Workflow className="w-3 h-3" />
                     Studio
                   </button>
                 )}
-                <span className="text-[10px] text-white/20 font-mono">
+                <span className="text-[10px] text-white/20 font-mono light:text-black/20">
                   {session.id.slice(0, 12)}
                 </span>
                 {isActive && !isStreaming && !sessionDormant && (
@@ -3480,7 +3713,7 @@ export function SessionTimeline({
                     type="button"
                     onClick={handleEndSession}
                     disabled={completeMutation.isPending}
-                    className="text-[10px] text-white/40 hover:text-white/60 transition-colors px-2.5 py-1 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50"
+                    className="text-[10px] text-white/40 hover:text-white/60 transition-colors px-2.5 py-1 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50 light:text-black/40 light:hover:text-black/60"
                   >
                     {completeMutation.isPending ? 'Closing...' : 'Close'}
                   </button>
@@ -3561,7 +3794,7 @@ export function SessionTimeline({
                           <div className="flex justify-end">
                             <div className="max-w-[80%] rounded-md bg-brand-secondary-600/20 px-4 pt-1.5 pb-2">
                               {msgText && (
-                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap">
+                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
                                   {msgText}
                                 </MentionText>
                               )}
@@ -3579,92 +3812,17 @@ export function SessionTimeline({
                         <div className="shrink-0 w-6 h-6 rounded-full bg-brand-secondary-500/15 flex items-center justify-center mt-0.5">
                           <Sparkles className="w-3.5 h-3.5 text-brand-secondary-400" />
                         </div>
-                        <div className="flex items-center gap-2 text-sm text-white/40">
+                        <div className="flex items-center gap-2 text-sm text-white/40 light:text-black/40">
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           <span>{thinkingPhase}</span>
                           <span className="flex gap-0.5">
-                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:0ms]" />
-                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:150ms]" />
-                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:300ms]" />
+                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:0ms] light:bg-black/30" />
+                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:150ms] light:bg-black/30" />
+                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:300ms] light:bg-black/30" />
                           </span>
                         </div>
                       </div>
                     )}
-                    {/* Fallback events */}
-                    {fallbackEvents.map((fe, i) => (
-                      <div
-                        key={`fallback-${i}`}
-                        className={`flex items-center gap-2 rounded px-3 py-2 text-xs border ${fe.type === 'fallback.succeeded'
-                          ? 'bg-green-500/10 text-green-400 border-green-500/15'
-                          : fe.type === 'fallback.failed'
-                            ? 'bg-red-500/10 text-red-400 border-red-500/15'
-                            : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/15'
-                          }`}
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        <span>
-                          {fe.type === 'fallback.triggered' && (
-                            <>
-                              Fallback: {fe.fallbackFromModel} →{' '}
-                              {fe.fallbackToModel} (attempt {fe.fallbackAttempt}
-                              )
-                            </>
-                          )}
-                          {fe.type === 'fallback.succeeded' && (
-                            <>Fallback succeeded: using {fe.fallbackToModel}</>
-                          )}
-                          {fe.type === 'fallback.failed' && (
-                            <>Fallback exhausted: all models failed</>
-                          )}
-                        </span>
-                      </div>
-                    ))}
-
-                    {/* Session errors (model not found, config errors, etc.) */}
-                    {sessionErrors.map((se, i) => {
-                      if (
-                        shouldReplaceSessionErrorWithProviderSetup &&
-                        se === missingProviderSessionError
-                      ) {
-                        return (
-                          <div key={`session-error-${i}`}>
-                            {inlineProviderSetupCard}
-                          </div>
-                        )
-                      }
-                      const isMaxTurns = se.error
-                        ?.toLowerCase()
-                        .includes('maximum turns exceeded')
-                      return (
-                        <div
-                          key={`session-error-${i}`}
-                          className={`rounded px-4 py-3 border ${isMaxTurns ? 'bg-amber-500/10 border-amber-500/20' : 'bg-red-500/10 border-red-500/20'}`}
-                        >
-                          <div className="flex items-start gap-2.5">
-                            <AlertTriangle
-                              className={`w-4 h-4 shrink-0 mt-0.5 ${isMaxTurns ? 'text-amber-400' : 'text-red-400'}`}
-                            />
-                            <div className="min-w-0">
-                              <p
-                                className={`text-sm font-medium ${isMaxTurns ? 'text-amber-300' : 'text-red-300'}`}
-                              >
-                                {isMaxTurns
-                                  ? 'Session Limit Reached'
-                                  : 'Session Error'}
-                              </p>
-                              <p
-                                className={`text-sm mt-1 break-all ${isMaxTurns ? 'text-amber-400/90' : 'text-red-400/90'}`}
-                              >
-                                {isMaxTurns
-                                  ? 'This session has reached its maximum number of turns. Please start a new session to continue.'
-                                  : se.error}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })}
-
                     {/* Sandbox provisioning indicator */}
                     {sandboxState.isProvisioning && (
                       <div className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
@@ -3740,7 +3898,7 @@ export function SessionTimeline({
                             key={`seg-narration-${segIdx}`}
                             className="min-w-0 group/narration"
                           >
-                            <summary className="flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-xs text-white/30 hover:text-white/40 transition-colors select-none list-none [&::-webkit-details-marker]:hidden">
+                            <summary className="flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-xs text-white/30 hover:text-white/40 transition-colors select-none list-none [&::-webkit-details-marker]:hidden light:text-black/30 light:hover:text-black/40">
                               <CyclingReasoningIcon
                                 active={isActiveReasoning}
                               />
@@ -3756,7 +3914,7 @@ export function SessionTimeline({
                               <ChevronDown className="w-3 h-3 ml-auto transition-transform group-open/narration:rotate-180" />
                             </summary>
                             <div
-                              className={`mt-1 px-3 text-xs whitespace-pre-wrap leading-relaxed ${isActiveReasoning ? 'text-white/40 reasoning-shimmer' : 'text-white/30'}`}
+                              className={`mt-1 px-3 text-xs whitespace-pre-wrap leading-relaxed ${isActiveReasoning ? 'text-white/40 reasoning-shimmer light:text-black/40' : 'text-white/30 light:text-black/30'}`}
                             >
                               {seg.content}
                             </div>
@@ -3770,7 +3928,7 @@ export function SessionTimeline({
                           .some((s) => s.kind === 'text')
                         return (
                           <div key={`seg-text-${segIdx}`} className="min-w-0">
-                            <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90">
+                            <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90 light:text-black/90">
                               <AgentMarkdown
                                 variant="chat"
                                 isStreaming={isStreaming && isLastTextSegment}
@@ -3820,13 +3978,13 @@ export function SessionTimeline({
                           >
                             <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
                               <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
-                              <div className="text-sm text-white/80">
+                              <div className="text-sm text-white/80 light:text-black/80">
                                 {seg.question}
                               </div>
                             </div>
                             <div className="flex justify-end">
                               <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap">
+                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
                                   {seg.response}
                                 </MentionText>
                               </div>
@@ -3842,7 +4000,7 @@ export function SessionTimeline({
                           >
                             <Clock className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />
                             <div>
-                              <div className="text-sm text-white/70">
+                              <div className="text-sm text-white/70 light:text-black/70">
                                 {seg.question}
                               </div>
                               <div className="text-xs text-yellow-400/70 mt-1">
@@ -3862,13 +4020,13 @@ export function SessionTimeline({
                             >
                               <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
                                 <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
-                                <div className="text-sm text-white/80">
+                                <div className="text-sm text-white/80 light:text-black/80">
                                   {seg.question}
                                 </div>
                               </div>
                               <div className="flex justify-end">
                                 <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                  <MentionText className="text-sm text-white/90 whitespace-pre-wrap">
+                                  <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
                                     {submittedUserInput.text}
                                   </MentionText>
                                 </div>
@@ -3889,7 +4047,7 @@ export function SessionTimeline({
                             >
                               <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
                               <div className="flex-1 min-w-0">
-                                <div className="text-sm text-white/80">
+                                <div className="text-sm text-white/80 light:text-black/80">
                                   {seg.question}
                                 </div>
                                 <div className="flex items-center gap-1.5 mt-1.5 text-[10px] text-brand-secondary-400/50">
@@ -3905,6 +4063,85 @@ export function SessionTimeline({
                         return (
                           <div key={`seg-sysblock-${segIdx}`}>
                             <SystemBlockRenderer data={seg.data} />
+                          </div>
+                        )
+                      }
+                      if (seg.kind === 'fallback') {
+                        const fe = seg.event
+                        return (
+                          <div
+                            key={`seg-fallback-${segIdx}`}
+                            className={`flex items-center gap-2 rounded px-3 py-2 text-xs border ${
+                              fe.type === 'fallback.succeeded'
+                                ? 'bg-green-500/10 text-green-400 border-green-500/15'
+                                : fe.type === 'fallback.failed'
+                                  ? 'bg-red-500/10 text-red-400 border-red-500/15'
+                                  : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/15'
+                            }`}
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {fe.type === 'fallback.triggered' && (
+                                <>
+                                  Fallback: {fe.fallbackFromModel}
+                                  {' -> '}
+                                  {fe.fallbackToModel} (attempt{' '}
+                                  {fe.fallbackAttempt})
+                                </>
+                              )}
+                              {fe.type === 'fallback.succeeded' && (
+                                <>
+                                  Fallback succeeded: using {fe.fallbackToModel}
+                                </>
+                              )}
+                              {fe.type === 'fallback.failed' && (
+                                <>Fallback exhausted: all models failed</>
+                              )}
+                            </span>
+                          </div>
+                        )
+                      }
+                      if (seg.kind === 'session-error') {
+                        const se = seg.event
+                        if (
+                          shouldReplaceSessionErrorWithProviderSetup &&
+                          se === missingProviderSessionError
+                        ) {
+                          return (
+                            <div key={`seg-session-error-${segIdx}`}>
+                              {inlineProviderSetupCard}
+                            </div>
+                          )
+                        }
+                        const isMaxTurns = se.error
+                          ?.toLowerCase()
+                          .includes('maximum turns exceeded')
+                        return (
+                          <div
+                            key={`seg-session-error-${segIdx}`}
+                            className={`rounded px-4 py-3 border ${isMaxTurns ? 'bg-amber-500/10 border-amber-500/20' : 'bg-red-500/10 border-red-500/20'}`}
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <AlertTriangle
+                                className={`w-4 h-4 shrink-0 mt-0.5 ${isMaxTurns ? 'text-amber-400' : 'text-red-400'}`}
+                              />
+                              <div className="min-w-0">
+                                <p
+                                  className={`text-sm font-medium ${isMaxTurns ? 'text-amber-300' : 'text-red-300'}`}
+                                >
+                                  {isMaxTurns
+                                    ? 'Session Limit Reached'
+                                    : 'Session Error'}
+                                </p>
+                                <p
+                                  className={`text-sm mt-1 break-all ${isMaxTurns ? 'text-amber-400/90' : 'text-red-400/90'}`}
+                                >
+                                  {isMaxTurns
+                                    ? 'This session has reached its maximum number of turns. Please start a new session to continue.'
+                                    : se.error}
+                                </p>
+                              </div>
+                            </div>
                           </div>
                         )
                       }
@@ -3971,7 +4208,7 @@ export function SessionTimeline({
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <Box className="w-3 h-3 text-brand-secondary-400/70" />
-                    <span className="text-[11px] text-white/50">
+                    <span className="text-[11px] text-white/50 light:text-black/50">
                       Pick an environment
                     </span>
                   </div>
@@ -3988,10 +4225,10 @@ export function SessionTimeline({
                           className="w-3.5 h-3.5 shrink-0"
                           style={{ color: tpl.iconColor }}
                         />
-                        <span className="text-xs font-medium text-white/90">
+                        <span className="text-xs font-medium text-white/90 light:text-black/90">
                           {tpl.name}
                         </span>
-                        <span className="text-[10px] text-white/35">
+                        <span className="text-[10px] text-white/35 light:text-black/35">
                           {tpl.description}
                         </span>
                       </button>
@@ -4006,7 +4243,7 @@ export function SessionTimeline({
               <button
                 type="button"
                 onClick={scrollToBottom}
-                className="sticky bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand-main-800/90 border border-brand-main-700/50 text-xs text-white/50 hover:text-white/70 transition-colors shadow-lg backdrop-blur-sm"
+                className="sticky bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand-main-800/90 border border-brand-main-700/50 text-xs text-white/50 hover:text-white/70 transition-colors shadow-lg backdrop-blur-sm light:text-black/50 light:hover:text-black/70"
               >
                 <ChevronDown className="w-3 h-3" />
                 New messages
@@ -4022,12 +4259,12 @@ export function SessionTimeline({
                 {queuedMessage && (
                   <div className="mb-2 flex items-start gap-2 rounded border border-brand-main-700/40 bg-brand-main-900/60 px-3 py-2">
                     <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
-                      <Loader2 className="w-3 h-3 animate-spin text-white/30" />
-                      <span className="text-[10px] font-medium uppercase tracking-wider text-white/30">
+                      <Loader2 className="w-3 h-3 animate-spin text-white/30 light:text-black/30" />
+                      <span className="text-[10px] font-medium uppercase tracking-wider text-white/30 light:text-black/30">
                         Queued
                       </span>
                     </div>
-                    <MentionText className="text-sm text-white/50 whitespace-pre-wrap wrap-break-words min-w-0 flex-1">
+                    <MentionText className="text-sm text-white/50 whitespace-pre-wrap wrap-break-words min-w-0 flex-1 light:text-black/50">
                       {queuedMessage}
                     </MentionText>
                     <button
@@ -4041,7 +4278,7 @@ export function SessionTimeline({
                     <button
                       type="button"
                       onClick={() => setQueuedMessage(null)}
-                      className="shrink-0 p-0.5 rounded text-white/20 hover:text-white/50 transition-colors"
+                      className="shrink-0 p-0.5 rounded text-white/20 hover:text-white/50 transition-colors light:text-black/20 light:hover:text-black/50"
                       title="Cancel queued message"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -4058,7 +4295,7 @@ export function SessionTimeline({
                         <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/70">
                           Agent needs your input
                         </div>
-                        <div className="text-sm leading-5 text-white/85">
+                        <div className="text-sm leading-5 text-white/85 light:text-black/85">
                           {pendingUserInput.question}
                         </div>
                       </div>
@@ -4079,16 +4316,17 @@ export function SessionTimeline({
                                     setStructuredSelections([opt.value])
                                   }
                                   disabled={userInputSubmitting}
-                                  className={`w-full rounded-md border px-2.5 py-2 text-left transition-colors ${selected
-                                    ? 'border-brand-secondary-400/60 bg-brand-secondary-500/15 text-white'
-                                    : 'border-brand-secondary-500/20 bg-brand-main-950/60 text-white/80 hover:border-brand-secondary-500/50 hover:bg-brand-secondary-500/10'
-                                    } disabled:opacity-50`}
+                                  className={`w-full rounded-md border px-2.5 py-2 text-left transition-colors ${
+                                    selected
+                                      ? 'border-brand-secondary-400/60 bg-brand-secondary-500/15 text-white light:text-brand-main-50'
+                                      : 'border-brand-secondary-500/20 bg-brand-main-950/60 text-white/80 hover:border-brand-secondary-500/50 hover:bg-brand-secondary-500/10 light:text-black/80'
+                                  } disabled:opacity-50 light:text-black/80`}
                                 >
                                   <div className="text-xs font-medium leading-4">
                                     {opt.label}
                                   </div>
                                   {opt.description && (
-                                    <div className="mt-0.5 text-[11px] leading-4 text-white/45">
+                                    <div className="mt-0.5 text-[11px] leading-4 text-white/45 light:text-black/45">
                                       {opt.description}
                                     </div>
                                   )}
@@ -4104,7 +4342,7 @@ export function SessionTimeline({
                             {pendingUserInput.options.map((opt) => (
                               <label
                                 key={opt.value}
-                                className="flex items-start gap-2 text-sm text-white/85"
+                                className="flex items-start gap-2 text-sm text-white/85 light:text-black/85"
                               >
                                 <Checkbox
                                   checked={structuredSelections.includes(
@@ -4123,7 +4361,7 @@ export function SessionTimeline({
                                         opt.value,
                                       ) &&
                                       structuredSelections.length >=
-                                      pendingUserInput.maxSelections)
+                                        pendingUserInput.maxSelections)
                                   }
                                   className="mt-0.5 border-brand-secondary-500/40 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:text-brand-main-950"
                                 />
@@ -4132,7 +4370,7 @@ export function SessionTimeline({
                                     {opt.label}
                                   </span>
                                   {opt.description && (
-                                    <span className="mt-0.5 block text-[11px] leading-4 text-white/45">
+                                    <span className="mt-0.5 block text-[11px] leading-4 text-white/45 light:text-black/45">
                                       {opt.description}
                                     </span>
                                   )}
@@ -4141,36 +4379,36 @@ export function SessionTimeline({
                             ))}
                             {(pendingUserInput.minSelections > 0 ||
                               pendingUserInput.maxSelections > 0) && (
-                                <div className="pt-0.5 text-[11px] text-white/40">
-                                  {pendingUserInput.minSelections > 0
-                                    ? `Choose at least ${pendingUserInput.minSelections}. `
-                                    : ''}
-                                  {pendingUserInput.maxSelections > 0
-                                    ? `Up to ${pendingUserInput.maxSelections} selections.`
-                                    : ''}
-                                </div>
-                              )}
+                              <div className="pt-0.5 text-[11px] text-white/40 light:text-black/40">
+                                {pendingUserInput.minSelections > 0
+                                  ? `Choose at least ${pendingUserInput.minSelections}. `
+                                  : ''}
+                                {pendingUserInput.maxSelections > 0
+                                  ? `Up to ${pendingUserInput.maxSelections} selections.`
+                                  : ''}
+                              </div>
+                            )}
                           </div>
                         )}
 
                       {(pendingUserInput.inputType === 'text' ||
                         pendingUserInput.allowCustomResponse) && (
-                          <Input
-                            value={structuredCustomResponse}
-                            onChange={(event) =>
-                              setStructuredCustomResponse(event.target.value)
-                            }
-                            placeholder={
-                              pendingUserInput.placeholder ||
-                              'Type your response...'
-                            }
-                            disabled={userInputSubmitting}
-                            className="h-9 border-brand-main-700 bg-brand-main-950/70 text-sm text-white placeholder:text-white/30"
-                          />
-                        )}
+                        <Input
+                          value={structuredCustomResponse}
+                          onChange={(event) =>
+                            setStructuredCustomResponse(event.target.value)
+                          }
+                          placeholder={
+                            pendingUserInput.placeholder ||
+                            'Type your response...'
+                          }
+                          disabled={userInputSubmitting}
+                          className="h-9 border-brand-main-700 bg-brand-main-950/70 text-sm text-white placeholder:text-white/30 light:text-brand-main-50 light:placeholder:text-black/30"
+                        />
+                      )}
 
                       <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <div className="text-[11px] text-white/35">
+                        <div className="text-[11px] text-white/35 light:text-black/35">
                           {pendingUserInput.inputType === 'multi_select'
                             ? 'Select options and submit'
                             : pendingUserInput.inputType === 'single_select'
@@ -4203,9 +4441,9 @@ export function SessionTimeline({
                 >
                   {mentionOpen && showAgentMentionDropdown && (
                     <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded shadow-xl overflow-hidden">
-                      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40">
+                      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40 light:text-black/40">
                         <span>Subagents</span>
-                        <span className="text-white/25">
+                        <span className="text-white/25 light:text-black/25">
                           ({agentMentionSuggestions.length})
                         </span>
                       </div>
@@ -4218,26 +4456,27 @@ export function SessionTimeline({
                             onMouseEnter={() =>
                               setSelectedAgentMentionIndex(index)
                             }
-                            className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors ${index === selectedAgentMentionIndex
-                              ? 'bg-brand-main-700/50'
-                              : 'hover:bg-brand-main-800/50'
-                              }`}
+                            className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors ${
+                              index === selectedAgentMentionIndex
+                                ? 'bg-brand-main-700/50'
+                                : 'hover:bg-brand-main-800/50'
+                            }`}
                           >
                             <span
-                              className="h-2 w-2 shrink-0 rounded-full border border-white/20"
+                              className="h-2 w-2 shrink-0 rounded-full border border-white/20 light:border-black/20"
                               style={{
                                 backgroundColor: item.agent.color || '#64748b',
                               }}
                             />
-                            <span className="truncate text-white/85">
+                            <span className="truncate text-white/85 light:text-black/85">
                               {item.agent.name}
                             </span>
                             {item.agent.mentionAlias && (
-                              <span className="rounded bg-brand-main-800/80 px-1 py-0.5 text-[10px] text-white/50">
+                              <span className="rounded bg-brand-main-800/80 px-1 py-0.5 text-[10px] text-white/50 light:text-black/50">
                                 @{item.agent.mentionAlias}
                               </span>
                             )}
-                            <span className="ml-auto text-[10px] text-white/30">
+                            <span className="ml-auto text-[10px] text-white/30 light:text-black/30">
                               insert
                             </span>
                           </button>
@@ -4264,7 +4503,7 @@ export function SessionTimeline({
                     placeholder={
                       pendingUserInput && !submittedUserInput
                         ? pendingUserInput.placeholder ||
-                        'Type your response...'
+                          'Type your response...'
                         : isStreaming
                           ? 'Type a message to queue for after this turn...'
                           : sessionDormant
@@ -4280,13 +4519,13 @@ export function SessionTimeline({
                         return (
                           <Popover key={idx}>
                             <PopoverTrigger asChild>
-                              <span className="inline-flex items-center gap-1 rounded bg-brand-main-800 px-2 py-0.5 text-xs text-white/70 cursor-pointer hover:bg-brand-main-700 transition-colors">
+                              <span className="inline-flex items-center gap-1 rounded bg-brand-main-800 px-2 py-0.5 text-xs text-white/70 cursor-pointer hover:bg-brand-main-700 transition-colors light:text-black/70">
                                 {af.uploading ? (
                                   <Loader2 className="w-3 h-3 animate-spin" />
                                 ) : isImage ? (
-                                  <ImageIcon className="w-3 h-3 text-white/40" />
+                                  <ImageIcon className="w-3 h-3 text-white/40 light:text-black/40" />
                                 ) : (
-                                  <Paperclip className="w-3 h-3 text-white/40" />
+                                  <Paperclip className="w-3 h-3 text-white/40 light:text-black/40" />
                                 )}
                                 <span className="truncate max-w-[120px]">
                                   {af.file.name}
@@ -4297,7 +4536,7 @@ export function SessionTimeline({
                                     e.stopPropagation()
                                     removeAttachedFile(af.file)
                                   }}
-                                  className="text-white/30 hover:text-red-400"
+                                  className="text-white/30 hover:text-red-400 light:text-black/30"
                                 >
                                   <X className="w-3 h-3" />
                                 </button>
@@ -4321,13 +4560,13 @@ export function SessionTimeline({
                                 />
                               ) : (
                                 <div className="space-y-1">
-                                  <div className="flex items-center gap-2 text-xs text-white/70">
-                                    <Paperclip className="w-3.5 h-3.5 text-white/40" />
+                                  <div className="flex items-center gap-2 text-xs text-white/70 light:text-black/70">
+                                    <Paperclip className="w-3.5 h-3.5 text-white/40 light:text-black/40" />
                                     <span className="font-medium truncate">
                                       {af.file.name}
                                     </span>
                                   </div>
-                                  <div className="text-[10px] text-white/40">
+                                  <div className="text-[10px] text-white/40 light:text-black/40">
                                     {af.file.type || 'Unknown type'} &middot;{' '}
                                     {(af.file.size / 1024).toFixed(1)} KB
                                   </div>
@@ -4341,7 +4580,10 @@ export function SessionTimeline({
                   )}
                   <div className="flex items-center justify-between px-2 pb-2">
                     <div className="flex items-center gap-1">
-                      <ContextSelector value={composerContext} onChange={setComposerContext} />
+                      <ContextSelector
+                        value={composerContext}
+                        onChange={setComposerContext}
+                      />
                       <input
                         ref={fileInputRef}
                         type="file"
@@ -4379,11 +4621,11 @@ export function SessionTimeline({
                       )}
                       {!isStreaming && userInput.trim() && (
                         <span className="text-[11px] text-brand-main-300 font-light hidden sm:flex items-center gap-1 select-none">
-                          <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">
+                          <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50 light:bg-black/10">
                             ↵
                           </kbd>
                           to {isHitlMode ? 'respond' : 'send'} ·
-                          <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">
+                          <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50 light:bg-black/10">
                             ⇧↵
                           </kbd>
                           for newline
@@ -4399,15 +4641,17 @@ export function SessionTimeline({
                         onChange={handleModelChange}
                         variant="compact"
                       />
-                      {(
+                      {
                         <Button
                           size="xs"
-                          variant={!userInput.trim().length ? "ghost" : "default"}
+                          variant={
+                            !userInput.trim().length ? 'ghost' : 'default'
+                          }
                           type="button"
                           onClick={handleSend}
                           disabled={
                             (isStreaming && queuedMessage !== null) ||
-                            userInputSubmitting && !userInput.trim().length
+                            (userInputSubmitting && !userInput.trim().length)
                           }
                           title={
                             isHitlMode
@@ -4419,8 +4663,8 @@ export function SessionTimeline({
                           className={cn(
                             isHitlMode
                               ? 'bg-brand-secondary-500/20 hover:bg-brand-secondary-500/30 text-brand-secondary-400 border-brand-secondary-500/30'
-                              : undefined)
-                          }
+                              : undefined,
+                          )}
                         >
                           {userInputSubmitting ? (
                             <Loader2 className="w-4 h-4 animate-spin" />
@@ -4428,21 +4672,24 @@ export function SessionTimeline({
                             <ArrowUp className="w-4 h-4" />
                           )}
                         </Button>
-                      )}
+                      }
                     </div>
                   </div>
                 </div>
                 <div className="mt-2 px-1">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1.5 h-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 px-2 text-[11px] text-white/70">
-                        <Box className="w-3 h-3 text-white/50" />
+                      <span className="inline-flex items-center gap-1.5 h-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 px-2 text-[11px] text-white/70 light:text-black/70">
+                        <Box className="w-3 h-3 text-white/50 light:text-black/50" />
                         Local
                       </span>
                       <ComposerDropdown
                         label="Path"
                         value={contextPath}
-                        options={contextPathOptions.map((p) => ({ value: p, label: p }))}
+                        options={contextPathOptions.map((p) => ({
+                          value: p,
+                          label: p,
+                        }))}
                         onChange={setContextPath}
                         mono
                       />
@@ -4461,20 +4708,20 @@ export function SessionTimeline({
                       <button
                         type="button"
                         onClick={() => setContextEditorOpen((v) => !v)}
-                        className="inline-flex items-center gap-1.5 h-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 px-2 text-[11px] text-white/70 hover:text-white/90 hover:border-brand-main-600 transition-colors"
+                        className="inline-flex items-center gap-1.5 h-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 px-2 text-[11px] text-white/70 hover:text-white/90 hover:border-brand-main-600 transition-colors light:text-black/70 light:hover:text-black/90"
                       >
-                        <GitBranch className="w-3 h-3 text-white/50" />
+                        <GitBranch className="w-3 h-3 text-white/50 light:text-black/50" />
                         <span className="font-mono text-[11px]">
                           {branchInput.trim() ||
                             sessionRepoContext.branch ||
                             'default'}
                         </span>
                         <ChevronDown
-                          className={`w-3 h-3 text-white/40 transition-transform ${contextEditorOpen ? 'rotate-180' : ''}`}
+                          className={`w-3 h-3 text-white/40 transition-transform light:text-black/40${contextEditorOpen ? 'rotate-180' : ''} light:text-black/40`}
                         />
                       </button>
                       {contextSaveStatus === 'saving' && (
-                        <Loader2 className="w-3 h-3 text-white/30 animate-spin" />
+                        <Loader2 className="w-3 h-3 text-white/30 animate-spin light:text-black/30" />
                       )}
                       {contextSaveStatus === 'saved' && (
                         <span className="text-[10px] text-brand-secondary-400">
@@ -4490,7 +4737,7 @@ export function SessionTimeline({
                     (isGitHubConnected ? (
                       <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-2">
                         <div className="space-y-1">
-                          <span className="text-[10px] text-white/40">
+                          <span className="text-[10px] text-white/40 light:text-black/40">
                             Repository
                           </span>
                           {gitInstallationId > 0 && gitHubRepos.length > 0 ? (
@@ -4511,7 +4758,7 @@ export function SessionTimeline({
                             >
                               <SelectTrigger
                                 size="sm"
-                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80"
+                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 light:text-black/80"
                               >
                                 <SelectValue placeholder="Select repository" />
                               </SelectTrigger>
@@ -4530,7 +4777,7 @@ export function SessionTimeline({
                             <Select disabled>
                               <SelectTrigger
                                 size="sm"
-                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 opacity-50"
+                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 opacity-50 light:text-black/80"
                               >
                                 <SelectValue placeholder="Select repository" />
                               </SelectTrigger>
@@ -4539,12 +4786,12 @@ export function SessionTimeline({
                           )}
                         </div>
                         <div className="space-y-1">
-                          <span className="text-[10px] text-white/40">
+                          <span className="text-[10px] text-white/40 light:text-black/40">
                             Branch
                           </span>
                           {gitInstallationId > 0 &&
-                            parsedRepo &&
-                            gitHubBranches.length > 0 ? (
+                          parsedRepo &&
+                          gitHubBranches.length > 0 ? (
                             <Select
                               value={branchInput || '__default__'}
                               onValueChange={(value) =>
@@ -4555,7 +4802,7 @@ export function SessionTimeline({
                             >
                               <SelectTrigger
                                 size="sm"
-                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80"
+                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 light:text-black/80"
                               >
                                 <SelectValue placeholder="Select branch" />
                               </SelectTrigger>
@@ -4577,7 +4824,7 @@ export function SessionTimeline({
                             <Select disabled>
                               <SelectTrigger
                                 size="sm"
-                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 opacity-50"
+                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 opacity-50 light:text-black/80"
                               >
                                 <SelectValue placeholder="Select branch" />
                               </SelectTrigger>
@@ -4590,10 +4837,10 @@ export function SessionTimeline({
                       <div className="mt-2 flex items-center gap-3 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-3">
                         <Iconify.Icon
                           icon="mdi:github"
-                          className="w-5 h-5 text-white/40 shrink-0"
+                          className="w-5 h-5 text-white/40 shrink-0 light:text-black/40"
                         />
                         <div className="flex-1 min-w-0">
-                          <p className="text-[11px] text-white/60">
+                          <p className="text-[11px] text-white/60 light:text-black/60">
                             Connect GitHub to select repositories and branches.
                           </p>
                         </div>
@@ -4612,7 +4859,7 @@ export function SessionTimeline({
                         </Button>
                       </div>
                     ))}
-                  {/* <div className="mt-1.5 text-[10px] text-white/35">
+                  {/* <div className="mt-1.5 text-[10px] text-white/35 light:text-black/35">
                     {sessionRepoContext.repo
                       ? `Using repo ${sessionRepoContext.repo} at ${contextPath}.`
                       : `Using ${contextPath}.`}
@@ -4632,7 +4879,7 @@ export function SessionTimeline({
                 <SheetTitle className="flex items-center gap-2 text-base">
                   <Terminal className="w-4 h-4 text-brand-secondary-400" />
                   Session Activity
-                  <span className="px-1.5 py-0.5 rounded bg-brand-main-800/70 text-white/50 text-xs font-medium">
+                  <span className="px-1.5 py-0.5 rounded bg-brand-main-800/70 text-white/50 text-xs font-medium light:text-black/50">
                     {activitySummary.items.length}
                   </span>
                 </SheetTitle>
@@ -4641,7 +4888,7 @@ export function SessionTimeline({
                 <div className="space-y-4">
                   <div className="flex flex-wrap gap-2">
                     {activitySummary.totalTools > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded border border-brand-main-600/40 bg-brand-main-800/40 px-2.5 py-1 text-[11px] text-white/55">
+                      <span className="inline-flex items-center gap-1.5 rounded border border-brand-main-600/40 bg-brand-main-800/40 px-2.5 py-1 text-[11px] text-white/55 light:text-black/55">
                         <Terminal className="w-3 h-3 text-brand-secondary-400/70" />
                         {activitySummary.totalTools} tools
                       </span>
@@ -4689,13 +4936,14 @@ export function SessionTimeline({
                         key={tab.key}
                         type="button"
                         onClick={() => setActivityPanelTab(tab.key)}
-                        className={`relative inline-flex items-center gap-2 rounded px-3 py-1 text-[11px] transition-colors ${activityPanelTab === tab.key
-                          ? 'border border-brand-secondary-500/30 bg-brand-secondary-600/20 text-brand-secondary-300'
-                          : 'text-brand-secondary-100 hover:text-white'
-                          }`}
+                        className={`relative inline-flex items-center gap-2 rounded px-3 py-1 text-[11px] transition-colors ${
+                          activityPanelTab === tab.key
+                            ? 'border border-brand-secondary-500/30 bg-brand-secondary-600/20 text-brand-secondary-300'
+                            : 'text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50'
+                        }`}
                       >
                         <span>{tab.label}</span>
-                        <span className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] text-white/35">
+                        <span className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] text-white/35 light:text-black/35">
                           {tab.count}
                         </span>
                       </button>
@@ -4715,19 +4963,20 @@ export function SessionTimeline({
                               className="flex items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2"
                             >
                               <span
-                                className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${spawn.status === 'running'
-                                  ? 'bg-blue-400 animate-pulse'
-                                  : spawn.status === 'failed'
-                                    ? 'bg-red-400'
-                                    : 'bg-emerald-400/60'
-                                  }`}
+                                className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  spawn.status === 'running'
+                                    ? 'bg-blue-400 animate-pulse'
+                                    : spawn.status === 'failed'
+                                      ? 'bg-red-400'
+                                      : 'bg-emerald-400/60'
+                                }`}
                               />
-                              <span className="flex-1 truncate text-[11px] text-white/55">
+                              <span className="flex-1 truncate text-[11px] text-white/55 light:text-black/55">
                                 {spawn.task ?? 'Sub-agent'}
                               </span>
                               {spawn.durationMs != null &&
                                 spawn.durationMs > 0 && (
-                                  <span className="text-[10px] tabular-nums text-white/25">
+                                  <span className="text-[10px] tabular-nums text-white/25 light:text-black/25">
                                     {spawn.durationMs > 1000
                                       ? `${(spawn.durationMs / 1000).toFixed(1)}s`
                                       : `${spawn.durationMs}ms`}
@@ -4790,21 +5039,22 @@ export function SessionTimeline({
                                       className="flex w-full items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2 text-left"
                                     >
                                       <span
-                                        className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${group.running > 0
-                                          ? 'bg-blue-400 animate-pulse'
-                                          : group.failed > 0
-                                            ? 'bg-red-400'
-                                            : 'bg-emerald-400/60'
-                                          }`}
+                                        className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                                          group.running > 0
+                                            ? 'bg-blue-400 animate-pulse'
+                                            : group.failed > 0
+                                              ? 'bg-red-400'
+                                              : 'bg-emerald-400/60'
+                                        }`}
                                       />
-                                      <span className="flex-1 truncate font-mono text-[11px] text-white/55">
+                                      <span className="flex-1 truncate font-mono text-[11px] text-white/55 light:text-black/55">
                                         {name}
                                       </span>
-                                      <span className="rounded bg-white/[0.03] px-1.5 py-0.5 text-[10px] tabular-nums text-white/25">
+                                      <span className="rounded bg-white/[0.03] px-1.5 py-0.5 text-[10px] tabular-nums text-white/25 light:text-black/25">
                                         {group.items.length}
                                       </span>
                                       <ChevronDown
-                                        className={`w-2.5 h-2.5 text-white/15 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                                        className={`w-2.5 h-2.5 text-white/15 transition-transform light:text-black/15${isExpanded ? 'rotate-180' : ''} light:text-black/15`}
                                       />
                                     </button>
                                     {isExpanded && (
@@ -4812,25 +5062,26 @@ export function SessionTimeline({
                                         {group.items.map((t, i) => (
                                           <div
                                             key={t.id}
-                                            className="flex items-center gap-2 text-[10px] text-white/28"
+                                            className="flex items-center gap-2 text-[10px] text-white/28 light:text-black/28"
                                           >
                                             <span
-                                              className={`inline-block w-1 h-1 rounded-full shrink-0 ${t.status === 'running'
-                                                ? 'bg-blue-400 animate-pulse'
-                                                : t.status === 'failed'
-                                                  ? 'bg-red-400'
-                                                  : 'bg-emerald-400/50'
-                                                }`}
+                                              className={`inline-block w-1 h-1 rounded-full shrink-0 ${
+                                                t.status === 'running'
+                                                  ? 'bg-blue-400 animate-pulse'
+                                                  : t.status === 'failed'
+                                                    ? 'bg-red-400'
+                                                    : 'bg-emerald-400/50'
+                                              }`}
                                             />
                                             <span>#{i + 1}</span>
                                             {t.turnNumber != null && (
-                                              <span className="text-white/15">
+                                              <span className="text-white/15 light:text-black/15">
                                                 T{t.turnNumber}
                                               </span>
                                             )}
                                             {t.durationMs != null &&
                                               t.durationMs > 0 && (
-                                                <span className="ml-auto tabular-nums text-white/15">
+                                                <span className="ml-auto tabular-nums text-white/15 light:text-black/15">
                                                   {t.durationMs > 1000
                                                     ? `${(t.durationMs / 1000).toFixed(1)}s`
                                                     : `${t.durationMs}ms`}
@@ -4875,19 +5126,19 @@ export function SessionTimeline({
 
                   {activityPanelTab === 'tools' &&
                     activitySummary.tools.length === 0 && (
-                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30">
+                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30 light:text-black/30">
                         No tool calls yet
                       </div>
                     )}
                   {activityPanelTab === 'sandbox' &&
                     activitySummary.sandbox.length === 0 && (
-                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30">
+                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30 light:text-black/30">
                         No sandbox operations yet
                       </div>
                     )}
                   {activityPanelTab === 'spawns' &&
                     activitySummary.spawns.length === 0 && (
-                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30">
+                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30 light:text-black/30">
                         No sub-agent activity yet
                       </div>
                     )}
@@ -4916,7 +5167,7 @@ export function SessionTimeline({
               </SheetHeader>
               <SheetBody ref={sandboxSheetRef} className="py-4">
                 {sandboxToolCalls.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-16 text-white/20">
+                  <div className="flex flex-col items-center justify-center py-16 text-white/20 light:text-black/20">
                     <Terminal className="w-8 h-8 mb-3 text-brand-secondary-500/20" />
                     <p className="text-sm">No sandbox operations yet</p>
                   </div>
@@ -4930,7 +5181,7 @@ export function SessionTimeline({
                       return (
                         <div key={tc.key}>
                           {showTurnLabel && (
-                            <div className="text-[10px] text-white/20 mb-1.5 pl-1">
+                            <div className="text-[10px] text-white/20 mb-1.5 pl-1 light:text-black/20">
                               Turn {tc.turnNumber}
                             </div>
                           )}
@@ -5006,7 +5257,7 @@ export function SessionTimeline({
               <button
                 type="button"
                 onClick={() => setBrowserViewerDismissed(true)}
-                className="text-white/30 hover:text-white/60 transition-colors p-0.5"
+                className="text-white/30 hover:text-white/60 transition-colors p-0.5 light:text-black/30 light:hover:text-black/60"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -5056,7 +5307,7 @@ export function SessionTimeline({
               <button
                 type="button"
                 onClick={() => useSidePanelStore.getState().hideWorkflowPanel()}
-                className="text-white/30 hover:text-white/60 transition-colors p-0.5"
+                className="text-white/30 hover:text-white/60 transition-colors p-0.5 light:text-black/30 light:hover:text-black/60"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

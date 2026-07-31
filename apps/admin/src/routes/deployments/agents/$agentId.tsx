@@ -39,8 +39,6 @@ export const Route = createFileRoute('/deployments/agents/$agentId')({
 })
 
 const { Tabs, TabsList, TabsTrigger } = ui
-const TAB_TRIGGER_CLASS =
-  'relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1'
 
 const STATUS_STYLES: Record<number, { label: string; className: string }> = {
   [SessionStatus.CREATED]: {
@@ -53,23 +51,23 @@ const STATUS_STYLES: Record<number, { label: string; className: string }> = {
   },
   [SessionStatus.WAITING_FOR_INPUT]: {
     label: 'Waiting',
-    className: 'bg-yellow-500/15 text-yellow-300',
+    className: 'bg-yellow-500/15 text-yellow-300 light:text-yellow-700',
   },
   [SessionStatus.WAITING_FOR_APPROVAL]: {
     label: 'Approval',
-    className: 'bg-orange-500/15 text-orange-300',
+    className: 'bg-orange-500/15 text-orange-300 light:text-orange-600',
   },
   [SessionStatus.COMPLETED]: {
     label: 'Completed',
-    className: 'bg-green-500/15 text-green-300',
+    className: 'bg-green-500/15 text-green-300 light:text-green-600',
   },
   [SessionStatus.FAILED]: {
     label: 'Failed',
-    className: 'bg-red-500/15 text-red-300',
+    className: 'bg-red-500/15 text-red-300 light:text-red-600',
   },
   [SessionStatus.CANCELLED]: {
     label: 'Cancelled',
-    className: 'bg-gray-500/20 text-gray-400',
+    className: 'bg-gray-500/20 text-gray-400 light:text-gray-600',
   },
 }
 
@@ -198,7 +196,7 @@ function SandboxHealthIndicator({
       <div className="mx-4 mt-2">
         <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
           <span className="h-3.5 w-3.5 rounded-full border-[1.5px] border-brand-secondary-400 border-t-transparent animate-spin shrink-0" />
-          <span className="text-xs text-white/50">
+          <span className="text-xs text-white/50 light:text-black/50">
             {health.message ?? 'Preparing sandbox environment...'}
           </span>
         </div>
@@ -212,7 +210,7 @@ function SandboxHealthIndicator({
       <div className="mx-4 mt-2">
         <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
           <span className="h-3.5 w-3.5 rounded-full border-[1.5px] border-brand-secondary-400 border-t-transparent animate-spin shrink-0" />
-          <span className="text-xs text-white/50">{health.message}</span>
+          <span className="text-xs text-white/50 light:text-black/50">{health.message}</span>
         </div>
       </div>
     )
@@ -223,8 +221,8 @@ function SandboxHealthIndicator({
     return (
       <div className="mx-4 mt-2">
         <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
-          <Moon className="w-3.5 h-3.5 text-white/30 shrink-0" />
-          <span className="text-xs text-white/50">{health.message}</span>
+          <Moon className="w-3.5 h-3.5 text-white/30 light:text-black/30 shrink-0" />
+          <span className="text-xs text-white/50 light:text-black/50">{health.message}</span>
         </div>
       </div>
     )
@@ -234,14 +232,14 @@ function SandboxHealthIndicator({
   return (
     <div className="mx-4 mt-2">
       <div className="flex items-center gap-3 rounded-md border border-red-500/20 bg-red-500/5 px-3 py-2.5">
-        <AlertTriangle className="w-4 h-4 text-red-400/70 shrink-0" />
-        <span className="text-xs text-red-300/80 flex-1">{health.message}</span>
+        <AlertTriangle className="w-4 h-4 text-red-400/70 light:text-red-600/70 shrink-0" />
+        <span className="text-xs text-red-300/80 light:text-red-600/80 flex-1">{health.message}</span>
         <button
           type="button"
           onClick={onRetry}
           disabled={isRetrying}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors
-                        border border-brand-main-600/40 bg-brand-main-900/80 hover:bg-brand-main-800 text-white/70 hover:text-white
+                        border border-brand-main-600/40 bg-brand-main-900/80 hover:bg-brand-main-800 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50
                         disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
         >
           <RefreshCw
@@ -304,7 +302,7 @@ function AgentDetailLayout() {
 
   if (isLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center text-white/70">
+      <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
         <Loader loaderText="Loading agent..." />
       </div>
     )
@@ -316,13 +314,13 @@ function AgentDetailLayout() {
         <div className="relative mb-6">
           <div className="absolute inset-0 bg-red-500/20 rounded-full blur-xl" />
           <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-            <AlertTriangle className="size-8 text-red-400" />
+            <AlertTriangle className="size-8 text-red-400 light:text-red-600" />
           </div>
         </div>
-        <h3 className="text-base font-medium text-white mb-2">
+        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
           {error?.message ?? 'Agent not found'}
         </h3>
-        <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4">
+        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed mb-4">
           The agent may have been deleted or you may not have access.
         </p>
         <Link
@@ -445,11 +443,11 @@ function AgentDetailLayout() {
           <div className="flex flex-col items-center justify-center h-full gap-4 text-center">
             <div className="flex items-center gap-3">
               <span className="h-5 w-5 rounded-full border-2 border-blue-400 border-t-transparent animate-spin" />
-              <span className="text-white/80 text-sm font-medium">
+              <span className="text-white/80 light:text-black/80 text-sm font-medium">
                 Provisioning agent...
               </span>
             </div>
-            <p className="text-white/40 text-xs max-w-sm">
+            <p className="text-white/40 light:text-black/40 text-xs max-w-sm">
               Setting up the sandbox environment. This may take a moment. Chat
               will be available once provisioning completes.
             </p>
@@ -493,7 +491,7 @@ function ChatStatusBar({
     effectiveStatus != null
       ? (STATUS_STYLES[effectiveStatus] ?? {
           label: 'Unknown',
-          className: 'bg-gray-500/20 text-gray-400',
+          className: 'bg-gray-500/20 text-gray-400 light:text-gray-600',
         })
       : null
 
@@ -514,7 +512,7 @@ function ChatStatusBar({
         </span>
       )}
       {sessionId && (isStreaming || storeStreaming) && (
-        <span className="flex items-center gap-1.5 text-[10px] text-blue-400">
+        <span className="flex items-center gap-1.5 text-[10px] text-blue-400 light:text-blue-600">
           <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
           Streaming
         </span>
@@ -524,7 +522,7 @@ function ChatStatusBar({
           type="button"
           onClick={() => completeMutation.mutate(sessionId)}
           disabled={completeMutation.isPending}
-          className="text-[10px] text-white/40 hover:text-white/60 transition-colors px-2 py-0.5 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50"
+          className="text-[10px] text-white/40 light:text-black/40 hover:text-white/60 light:hover:text-black/60 transition-colors px-2 py-0.5 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50"
         >
           {completeMutation.isPending ? 'Closing...' : 'Close'}
         </button>
@@ -538,7 +536,7 @@ function ChatStatusBar({
                 new Event(`session-timeline:open-activity:${sessionId}`),
               )
             }
-            className="inline-flex items-center gap-1.5 rounded border border-brand-main-700/40 bg-brand-main-900/50 px-2 py-1 text-[10px] text-white/55 transition-colors hover:border-brand-secondary-500/30 hover:text-white/75"
+            className="inline-flex items-center gap-1.5 rounded border border-brand-main-700/40 bg-brand-main-900/50 px-2 py-1 text-[10px] text-white/55 light:text-black/55 transition-colors hover:border-brand-secondary-500/30 hover:text-white/75 light:hover:text-black/75"
           >
             <Terminal className="w-3 h-3 text-brand-secondary-400/75" />
             Activity
@@ -550,7 +548,7 @@ function ChatStatusBar({
                 new Event(`session-timeline:open-sandbox:${sessionId}`),
               )
             }
-            className="inline-flex items-center gap-1.5 rounded border border-brand-main-700/40 bg-brand-main-900/50 px-2 py-1 text-[10px] text-white/55 transition-colors hover:border-brand-secondary-500/30 hover:text-brand-secondary-200"
+            className="inline-flex items-center gap-1.5 rounded border border-brand-main-700/40 bg-brand-main-900/50 px-2 py-1 text-[10px] text-white/55 light:text-black/55 transition-colors hover:border-brand-secondary-500/30 hover:text-brand-secondary-200"
           >
             <Box className="w-3 h-3 text-brand-secondary-400/75" />
             Sandbox
@@ -563,8 +561,8 @@ function ChatStatusBar({
           onClick={toggleWorkflowPanel}
           className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
             workflowPanelVisible
-              ? 'text-violet-300 border-violet-500/30 bg-violet-500/10'
-              : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50'
+              ? 'text-violet-300 light:text-violet-600 border-violet-500/30 bg-violet-500/10'
+              : 'text-white/30 light:text-black/30 border-brand-main-700/30 hover:text-white/50 light:hover:text-black/50 hover:border-brand-main-600/50'
           }`}
           title="Toggle Studio preview"
         >

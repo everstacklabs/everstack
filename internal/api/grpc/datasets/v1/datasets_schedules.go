@@ -24,7 +24,10 @@ func (s *EvalServer) SetBaseline(ctx context.Context, req *connect.Request[datas
 		return nil, err
 	}
 
-	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	tenantID, err := requireTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
 	ctx = ensureTenantSchema(ctx, tenantID)
 
 	db, err := getDBFromContext(ctx, sys)
@@ -64,7 +67,10 @@ func (s *EvalServer) CreateEvalSchedule(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 
-	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	tenantID, err := requireTenantID(ctx, req.Msg.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
 	ctx = ensureTenantSchema(ctx, tenantID)
 
 	db, err := getDBFromContext(ctx, sys)
@@ -72,9 +78,16 @@ func (s *EvalServer) CreateEvalSchedule(ctx context.Context, req *connect.Reques
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
-	var evalConfig []byte
+	evalConfigMap := map[string]interface{}{}
 	if req.Msg.EvalConfig != nil {
-		evalConfig, _ = json.Marshal(req.Msg.EvalConfig.AsMap())
+		evalConfigMap = req.Msg.EvalConfig.AsMap()
+	}
+	if req.Msg.GetDatasetVersionId() != "" {
+		evalConfigMap["dataset_version_id"] = req.Msg.GetDatasetVersionId()
+	}
+	var evalConfig []byte
+	if len(evalConfigMap) > 0 {
+		evalConfig, _ = json.Marshal(evalConfigMap)
 	}
 
 	rec := &eval_runner.EvalScheduleRecord{

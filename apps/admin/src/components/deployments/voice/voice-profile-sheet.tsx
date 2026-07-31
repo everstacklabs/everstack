@@ -110,7 +110,7 @@ export function VoiceProfileSheet({ open, onOpenChange, profile }: VoiceProfileS
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent className="bg-brand-main-900 border-l-brand-main-500 w-full sm:max-w-[500px]">
                 <SheetHeader className="flex items-center space-x-2.5">
-                    <SheetTitle className="text-white text-base font-semibold flex items-center gap-2">
+                    <SheetTitle className="text-white light:text-brand-main-50 text-base font-semibold flex items-center gap-2">
                         <Iconify.Icon icon="lucide:audio-waveform" className="h-5 w-5" />
                         <span>{isEdit ? `Edit ${name || 'Profile'}` : 'Create Voice Profile'}</span>
                     </SheetTitle>
@@ -121,8 +121,8 @@ export function VoiceProfileSheet({ open, onOpenChange, profile }: VoiceProfileS
                         {!isEdit && !hasStorage && (
                             <div className="rounded-md border border-amber-500/20 bg-amber-500/5 p-3">
                                 <div className="flex items-start gap-2">
-                                    <Iconify.Icon icon="lucide:hard-drive" className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
-                                    <p className="text-xs text-white/50">
+                                    <Iconify.Icon icon="lucide:hard-drive" className="h-4 w-4 text-amber-400 light:text-amber-700 mt-0.5 shrink-0" />
+                                    <p className="text-xs text-white/50 light:text-black/50">
                                         Object storage is not configured. Reference audio will not be persisted.
                                     </p>
                                 </div>
@@ -130,31 +130,31 @@ export function VoiceProfileSheet({ open, onOpenChange, profile }: VoiceProfileS
                         )}
 
                         <div className="space-y-2">
-                            <Label className="text-white font-medium">
-                                Name <span className="text-red-400">*</span>
+                            <Label className="text-white light:text-brand-main-50 font-medium">
+                                Name <span className="text-red-400 light:text-red-600">*</span>
                             </Label>
                             <Input
                                 placeholder="e.g., Customer Support Voice"
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
-                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                 required
                             />
                         </div>
 
                         <div className="space-y-2">
-                            <Label className="text-white font-medium">Description</Label>
+                            <Label className="text-white light:text-brand-main-50 font-medium">Description</Label>
                             <Input
                                 placeholder="Optional description"
                                 value={description}
                                 onChange={(e) => setDescription(e.target.value)}
-                                className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                             />
                         </div>
 
                         {!isEdit && (
                             <div className="space-y-2">
-                                <Label className="text-white font-medium">Reference Audio</Label>
+                                <Label className="text-white light:text-brand-main-50 font-medium">Reference Audio</Label>
                                 <div className="space-y-3">
                                     <AudioRecorder onRecorded={handleAudioRecorded} />
                                     <div className="relative">
@@ -162,18 +162,18 @@ export function VoiceProfileSheet({ open, onOpenChange, profile }: VoiceProfileS
                                             <span className="w-full border-t border-brand-main-600" />
                                         </div>
                                         <div className="relative flex justify-center text-xs uppercase">
-                                            <span className="bg-brand-main-900 px-2 text-white/40">or upload</span>
+                                            <span className="bg-brand-main-900 px-2 text-white/40 light:text-black/40">or upload</span>
                                         </div>
                                     </div>
                                     <Input
                                         type="file"
                                         accept="audio/*"
                                         onChange={handleFileChange}
-                                        className="bg-brand-main-700 border-brand-main-500 text-white h-8 text-sm"
+                                        className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 h-8 text-sm"
                                     />
                                 </div>
                                 {audioFile && (
-                                    <p className="text-xs text-white/40">
+                                    <p className="text-xs text-white/40 light:text-black/40">
                                         File selected: {audioFile.name}
                                     </p>
                                 )}
@@ -181,18 +181,18 @@ export function VoiceProfileSheet({ open, onOpenChange, profile }: VoiceProfileS
                         )}
 
                         <div className="space-y-2">
-                            <Label className="text-white font-medium">
-                                Reference Text {!isEdit && <span className="text-white/40 font-normal">(optional)</span>}
+                            <Label className="text-white light:text-brand-main-50 font-medium">
+                                Reference Text {!isEdit && <span className="text-white/40 light:text-black/40 font-normal">(optional)</span>}
                             </Label>
                             <Textarea
                                 placeholder="Transcript of the reference audio..."
                                 value={referenceText}
                                 onChange={(e) => setReferenceText(e.target.value)}
                                 rows={3}
-                                className="bg-brand-main-700 border-brand-main-500 text-white text-sm"
+                                className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 text-sm"
                             />
                             {!isEdit && (
-                                <p className="text-xs text-white/40">
+                                <p className="text-xs text-white/40 light:text-black/40">
                                     Providing a transcript improves voice cloning quality.
                                 </p>
                             )}
@@ -201,24 +201,24 @@ export function VoiceProfileSheet({ open, onOpenChange, profile }: VoiceProfileS
                         {!isEdit && (
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
-                                    <Label className="text-white font-medium">Provider</Label>
+                                    <Label className="text-white light:text-brand-main-50 font-medium">Provider</Label>
                                     <Select value={provider} onValueChange={setProvider}>
-                                        <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200">
+                                        <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                             <SelectValue />
                                         </SelectTrigger>
-                                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                             <SelectItem value="qwen">Qwen</SelectItem>
                                             <SelectItem value="openai">OpenAI</SelectItem>
                                         </SelectContent>
                                     </Select>
                                 </div>
                                 <div className="space-y-2">
-                                    <Label className="text-white font-medium">Model</Label>
+                                    <Label className="text-white light:text-brand-main-50 font-medium">Model</Label>
                                     <Select value={model} onValueChange={setModel}>
-                                        <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200">
+                                        <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                             <SelectValue />
                                         </SelectTrigger>
-                                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200">
+                                        <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
                                             <SelectItem value="qwen3-tts-vc-2026-01-22">Qwen3 TTS VC</SelectItem>
                                             <SelectItem value="qwen3-tts-flash">Qwen3 TTS Flash</SelectItem>
                                             <SelectItem value="qwen3-tts-vd">Qwen3 TTS VD</SelectItem>

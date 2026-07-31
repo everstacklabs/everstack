@@ -16,6 +16,4 @@ export * from './stores'
 // Lib utilities
 export * from './lib'
 
-// Authorization model + frontend PDP (canonical roles/permissions; mirror of Go pkg/authz)
 export * from './authz'
-

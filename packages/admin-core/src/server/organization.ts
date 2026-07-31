@@ -8,6 +8,10 @@ import type {
     MemberRole as ProtoMemberRole,
     WorkspaceEnvironment as ProtoWorkspaceEnv,
 } from '@everstack/proto/everstack/org/v1/org_pb'
+import {
+    OrganizationAccessDecision as ProtoOrganizationAccessDecision,
+    OrganizationIdentityEnforcementMode as ProtoOrganizationIdentityEnforcementMode,
+} from '@everstack/proto/everstack/org/v1/org_pb'
 import type { Timestamp } from '@everstack/client'
 
 /**
@@ -67,6 +71,37 @@ export interface Workspace {
     gatewayUrl: string
     createdAt: Date
     updatedAt: Date
+}
+
+export type OrganizationAccessDecision = 'allow' | 'require_sso' | 'deny'
+
+export interface OrganizationAccess {
+    decision: OrganizationAccessDecision
+    reason: string
+    organizationId: string
+    organizationSlug: string
+}
+
+export type OrganizationIdentityEnforcementMode = 'optional' | 'required'
+
+export interface OrganizationIdentityPolicy {
+    organizationId: string
+    enforcementMode: OrganizationIdentityEnforcementMode
+    connectionId?: string
+    createdAt?: Date
+    updatedAt?: Date
+}
+
+export interface OrganizationIdentityConnection {
+    id: string
+    displayName: string
+    domains: string[]
+    enabled: boolean
+}
+
+export interface OrganizationIdentitySettings {
+    policy: OrganizationIdentityPolicy
+    connections: OrganizationIdentityConnection[]
 }
 
 /**
@@ -232,6 +267,91 @@ export async function listOrganizations(
 ): Promise<OrganizationWithRole[]> {
     const response = await client.listOrganizations({})
     return response.organizations.map(protoToOrganizationWithRole)
+}
+
+/**
+ * Evaluate organization membership and the authentication assurance used by
+ * the current browser session before loading any organization-scoped data.
+ */
+export async function checkOrganizationAccess(
+    client: OrganizationClient,
+    identifier: { organizationId: string } | { organizationSlug: string },
+): Promise<OrganizationAccess> {
+    const response = await client.checkOrganizationAccess({
+        identifier: 'organizationId' in identifier
+            ? { case: 'organizationId', value: identifier.organizationId }
+            : { case: 'organizationSlug', value: identifier.organizationSlug },
+    })
+    let decision: OrganizationAccessDecision = 'deny'
+    if (response.decision === ProtoOrganizationAccessDecision.ALLOW) {
+        decision = 'allow'
+    } else if (response.decision === ProtoOrganizationAccessDecision.REQUIRE_SSO) {
+        decision = 'require_sso'
+    }
+    return {
+        decision,
+        reason: response.reason,
+        organizationId: response.organizationId,
+        organizationSlug: response.organizationSlug,
+    }
+}
+
+export async function getOrganizationIdentitySettings(
+    client: OrganizationClient,
+    organizationId: string,
+): Promise<OrganizationIdentitySettings> {
+    const response = await client.getOrganizationIdentitySettings({
+        organizationId,
+    })
+    const policy = response.policy
+    return {
+        policy: {
+            organizationId: policy?.organizationId ?? organizationId,
+            enforcementMode:
+                policy?.enforcementMode === ProtoOrganizationIdentityEnforcementMode.REQUIRED
+                    ? 'required'
+                    : 'optional',
+            connectionId: policy?.connectionId,
+            createdAt: policy?.createdAt ? safeTimestampToDate(policy.createdAt) : undefined,
+            updatedAt: policy?.updatedAt ? safeTimestampToDate(policy.updatedAt) : undefined,
+        },
+        connections: response.connections.map((connection) => ({
+            id: connection.id,
+            displayName: connection.displayName,
+            domains: [...connection.domains],
+            enabled: connection.enabled,
+        })),
+    }
+}
+
+export async function updateOrganizationIdentityPolicy(
+    client: OrganizationClient,
+    organizationId: string,
+    enforcementMode: OrganizationIdentityEnforcementMode,
+    connectionId?: string,
+): Promise<OrganizationIdentityPolicy> {
+    const response = await client.updateOrganizationIdentityPolicy({
+        organizationId,
+        enforcementMode:
+            enforcementMode === 'required'
+                ? ProtoOrganizationIdentityEnforcementMode.REQUIRED
+                : ProtoOrganizationIdentityEnforcementMode.OPTIONAL,
+        connectionId: enforcementMode === 'required' ? connectionId : undefined,
+    })
+    const policy = response.policy
+    if (!policy) {
+        throw new Error('Organization identity policy was not returned.')
+    }
+    return {
+        organizationId: policy.organizationId,
+        enforcementMode:
+            policy.enforcementMode === ProtoOrganizationIdentityEnforcementMode.REQUIRED
+                ? 'required'
+                : 'optional',
+        connectionId: policy.connectionId,
+        createdAt: policy.createdAt ? safeTimestampToDate(policy.createdAt) : undefined,
+        updatedAt: policy.updatedAt ? safeTimestampToDate(policy.updatedAt) : undefined,
+    }
 }
 
 /**

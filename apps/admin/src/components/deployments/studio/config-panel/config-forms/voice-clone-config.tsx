@@ -5,7 +5,7 @@ import { useVoiceProfiles } from '@/hooks/deployments/use-voice'
 
 interface Props { config: VoiceCloneConfig; onChange: (config: VoiceCloneConfig) => void }
 
-const tabCls = "relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white transition-colors py-1 px-3"
+const tabCls = "relative flex items-center gap-2 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1 px-3"
 const sliderCls = "[&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-brand-main-700 [&_[data-slot=slider-range]]:bg-brand-secondary-500 [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-brand-secondary-500 [&_[data-slot=slider-thumb]]:bg-brand-secondary-400"
 
 export function VoiceCloneConfigForm({ config, onChange }: Props) {
@@ -26,7 +26,7 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                     <Textarea
                         value={config.inputText}
                         onChange={(e) => onChange({ ...config, inputText: e.target.value })}
-                        className="bg-brand-main-700/50 max-h-20 border-brand-main-500 text-white font-mono text-xs"
+                        className="bg-brand-main-700/50 max-h-20 border-brand-main-500 text-white light:text-brand-main-50 font-mono text-xs"
                         placeholder="Text to synthesize with the cloned voice. Empty = previous node output."
                         rows={3}
                     />
@@ -37,7 +37,7 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                 <div className="space-y-1.5">
                     <Label className="text-sm text-brand-main-200">Provider</Label>
                     <Select value={config.provider} onValueChange={(v) => onChange({ ...config, provider: v })}>
-                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -48,7 +48,7 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                 <div className="space-y-1.5">
                     <Label className="text-sm text-brand-main-200">Model</Label>
                     <Select value={config.model} onValueChange={(v) => onChange({ ...config, model: v })}>
-                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                        <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -63,7 +63,7 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                             value={config.voiceCloneProfileId || 'none'}
                             onValueChange={(v) => onChange({ ...config, voiceCloneProfileId: v === 'none' ? '' : v })}
                         >
-                            <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white w-full">
+                            <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
                                 <SelectValue placeholder="Select a profile" />
                             </SelectTrigger>
                             <SelectContent>
@@ -84,7 +84,7 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                     <Input
                         value={config.preferredName}
                         onChange={(e) => onChange({ ...config, preferredName: e.target.value })}
-                        className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                        className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                         placeholder="Name for the cloned voice"
                     />
                 </div>
@@ -116,7 +116,7 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                     <Textarea
                         value={config.instructions}
                         onChange={(e) => onChange({ ...config, instructions: e.target.value })}
-                        className="bg-brand-main-700/50 border-brand-main-500 text-white text-xs"
+                        className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 text-xs"
                         placeholder="Speak with a warm, friendly tone and moderate pace..."
                         rows={2}
                     />

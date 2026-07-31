@@ -44,7 +44,7 @@ export function ContextSelector({ value, onChange }: ContextSelectorProps) {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 transition-colors hover:text-white/90 hover:border-brand-main-600"
+        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 transition-colors hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600"
       >
         <Iconify.Icon icon={selected.icon} className="size-3.5" />
         {selected.label}

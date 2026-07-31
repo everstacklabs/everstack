@@ -127,7 +127,10 @@ func (h *Handler) readFlow(r *http.Request) (flowState, bool) {
 }
 
 func (h *Handler) clearFlow(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: flowCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	http.SetCookie(w, &http.Cookie{
+		Name: flowCookieName, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: h.cookieSecure, SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func randToken(n int) string {

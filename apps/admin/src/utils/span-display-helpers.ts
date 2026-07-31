@@ -3,7 +3,7 @@
  * Provides consistent icons and colors for each span category
  */
 
-import type { SpanCategory } from './traces-common'
+import { categoryFromSpanName, type SpanCategory } from './traces-common'
 
 /**
  * Iconify icon name for each span category. We use Phosphor's **duotone** weight
@@ -70,6 +70,30 @@ export const categoryChipSolid: Record<SpanCategory, { bg: string; icon: string;
     media: { bg: 'bg-gray-500', icon: 'text-gray-950', border: 'border-gray-600' },
 }
 
+const categoryNameBadgeColors: Record<SpanCategory, { bg: string; icon: string; border: string }> = {
+    gateway: { bg: 'bg-sky-500/10', icon: 'text-sky-300/85 light:text-sky-700/80', border: 'border-sky-500/20' },
+    provider: { bg: 'bg-indigo-500/10', icon: 'text-indigo-300/85 light:text-indigo-700/80', border: 'border-indigo-500/20' },
+    internal: { bg: 'bg-brand-secondary-500/10', icon: 'text-brand-secondary-200/85', border: 'border-brand-secondary-500/20' },
+    cache: { bg: 'bg-amber-500/10', icon: 'text-amber-300/85 light:text-amber-700/80', border: 'border-amber-500/20' },
+    function: { bg: 'bg-purple-500/10', icon: 'text-purple-300/85 light:text-purple-700/80', border: 'border-purple-500/20' },
+    tool_loop: { bg: 'bg-blue-500/10', icon: 'text-blue-300/85 light:text-blue-700/80', border: 'border-blue-500/20' },
+    agent: { bg: 'bg-emerald-500/10', icon: 'text-emerald-300/85 light:text-emerald-700/80', border: 'border-emerald-500/20' },
+    tool: { bg: 'bg-violet-500/10', icon: 'text-violet-300/85 light:text-violet-700/80', border: 'border-violet-500/20' },
+    retriever: { bg: 'bg-yellow-500/10', icon: 'text-yellow-300/85 light:text-yellow-700/80', border: 'border-yellow-500/20' },
+    embedding: { bg: 'bg-fuchsia-500/10', icon: 'text-fuchsia-300/85 light:text-fuchsia-700/80', border: 'border-fuchsia-500/20' },
+    sandbox: { bg: 'bg-orange-500/10', icon: 'text-orange-300/85 light:text-orange-700/80', border: 'border-orange-500/20' },
+    browser: { bg: 'bg-pink-500/10', icon: 'text-pink-300/85 light:text-pink-700/80', border: 'border-pink-500/20' },
+    computer: { bg: 'bg-lime-500/10', icon: 'text-lime-300/85 light:text-lime-700/80', border: 'border-lime-500/20' },
+    guardrail: { bg: 'bg-rose-500/10', icon: 'text-rose-300/85 light:text-rose-700/80', border: 'border-rose-500/20' },
+    scorer: { bg: 'bg-green-500/10', icon: 'text-green-300/85 light:text-green-700/80', border: 'border-green-500/20' },
+    workflow: { bg: 'bg-teal-500/10', icon: 'text-teal-300/85 light:text-teal-700/80', border: 'border-teal-500/20' },
+    control: { bg: 'bg-zinc-500/10', icon: 'text-zinc-300/85 light:text-zinc-700/80', border: 'border-zinc-500/20' },
+    http: { bg: 'bg-cyan-500/10', icon: 'text-cyan-300/85 light:text-cyan-700/80', border: 'border-cyan-500/20' },
+    integration: { bg: 'bg-red-500/10', icon: 'text-red-300/85 light:text-red-700/80', border: 'border-red-500/20' },
+    harness: { bg: 'bg-stone-500/10', icon: 'text-stone-300/85 light:text-stone-700/80', border: 'border-stone-500/20' },
+    media: { bg: 'bg-gray-500/10', icon: 'text-gray-300/85 light:text-gray-700/80', border: 'border-gray-500/20' },
+}
+
 /**
  * Color scheme for each span category (tree badges).
  *
@@ -84,28 +108,28 @@ export const categoryChipSolid: Record<SpanCategory, { bg: string; icon: string;
  */
 export const categoryColors: Record<SpanCategory, { bg: string; text: string; border: string }> = {
     // Gateway-centric (legacy) categories
-    gateway: { bg: 'bg-sky-500/15', text: 'text-sky-300', border: 'border-sky-500/25' },
-    provider: { bg: 'bg-indigo-500/15', text: 'text-indigo-300', border: 'border-indigo-500/25' },
+    gateway: { bg: 'bg-sky-500/15', text: 'text-sky-300 light:text-sky-700', border: 'border-sky-500/25' },
+    provider: { bg: 'bg-indigo-500/15', text: 'text-indigo-300 light:text-indigo-600', border: 'border-indigo-500/25' },
     internal: { bg: 'bg-brand-secondary-500/15', text: 'text-brand-secondary-200', border: 'border-brand-secondary-500/25' },
-    cache: { bg: 'bg-amber-500/15', text: 'text-amber-300', border: 'border-amber-500/25' },
-    function: { bg: 'bg-purple-500/15', text: 'text-purple-300', border: 'border-purple-500/25' },
-    tool_loop: { bg: 'bg-blue-500/15', text: 'text-blue-300', border: 'border-blue-500/25' },
+    cache: { bg: 'bg-amber-500/15', text: 'text-amber-300 light:text-amber-700', border: 'border-amber-500/25' },
+    function: { bg: 'bg-purple-500/15', text: 'text-purple-300 light:text-purple-600', border: 'border-purple-500/25' },
+    tool_loop: { bg: 'bg-blue-500/15', text: 'text-blue-300 light:text-blue-600', border: 'border-blue-500/25' },
     // Semantic taxonomy — one distinct hue each.
-    agent: { bg: 'bg-emerald-500/15', text: 'text-emerald-300', border: 'border-emerald-500/25' },
-    tool: { bg: 'bg-violet-500/15', text: 'text-violet-300', border: 'border-violet-500/25' },
-    retriever: { bg: 'bg-yellow-500/15', text: 'text-yellow-300', border: 'border-yellow-500/25' },
-    embedding: { bg: 'bg-fuchsia-500/15', text: 'text-fuchsia-300', border: 'border-fuchsia-500/25' },
-    sandbox: { bg: 'bg-orange-500/15', text: 'text-orange-300', border: 'border-orange-500/25' },
-    browser: { bg: 'bg-pink-500/15', text: 'text-pink-300', border: 'border-pink-500/25' },
-    computer: { bg: 'bg-lime-500/15', text: 'text-lime-300', border: 'border-lime-500/25' },
-    guardrail: { bg: 'bg-rose-500/15', text: 'text-rose-300', border: 'border-rose-500/25' },
-    scorer: { bg: 'bg-green-500/15', text: 'text-green-300', border: 'border-green-500/25' },
-    workflow: { bg: 'bg-teal-500/15', text: 'text-teal-300', border: 'border-teal-500/25' },
-    control: { bg: 'bg-zinc-500/15', text: 'text-zinc-300', border: 'border-zinc-500/25' },
-    http: { bg: 'bg-cyan-500/15', text: 'text-cyan-300', border: 'border-cyan-500/25' },
-    integration: { bg: 'bg-red-500/15', text: 'text-red-300', border: 'border-red-500/25' },
-    harness: { bg: 'bg-stone-500/15', text: 'text-stone-300', border: 'border-stone-500/25' },
-    media: { bg: 'bg-gray-500/15', text: 'text-gray-300', border: 'border-gray-500/25' },
+    agent: { bg: 'bg-emerald-500/15', text: 'text-emerald-300 light:text-emerald-600', border: 'border-emerald-500/25' },
+    tool: { bg: 'bg-violet-500/15', text: 'text-violet-300 light:text-violet-600', border: 'border-violet-500/25' },
+    retriever: { bg: 'bg-yellow-500/15', text: 'text-yellow-300 light:text-yellow-700', border: 'border-yellow-500/25' },
+    embedding: { bg: 'bg-fuchsia-500/15', text: 'text-fuchsia-300 light:text-fuchsia-600', border: 'border-fuchsia-500/25' },
+    sandbox: { bg: 'bg-orange-500/15', text: 'text-orange-300 light:text-orange-600', border: 'border-orange-500/25' },
+    browser: { bg: 'bg-pink-500/15', text: 'text-pink-300 light:text-pink-600', border: 'border-pink-500/25' },
+    computer: { bg: 'bg-lime-500/15', text: 'text-lime-300 light:text-lime-700', border: 'border-lime-500/25' },
+    guardrail: { bg: 'bg-rose-500/15', text: 'text-rose-300 light:text-rose-600', border: 'border-rose-500/25' },
+    scorer: { bg: 'bg-green-500/15', text: 'text-green-300 light:text-green-600', border: 'border-green-500/25' },
+    workflow: { bg: 'bg-teal-500/15', text: 'text-teal-300 light:text-teal-600', border: 'border-teal-500/25' },
+    control: { bg: 'bg-zinc-500/15', text: 'text-zinc-300 light:text-zinc-600', border: 'border-zinc-500/25' },
+    http: { bg: 'bg-cyan-500/15', text: 'text-cyan-300 light:text-cyan-700', border: 'border-cyan-500/25' },
+    integration: { bg: 'bg-red-500/15', text: 'text-red-300 light:text-red-600', border: 'border-red-500/25' },
+    harness: { bg: 'bg-stone-500/15', text: 'text-stone-300 light:text-stone-600', border: 'border-stone-500/25' },
+    media: { bg: 'bg-gray-500/15', text: 'text-gray-300 light:text-gray-600', border: 'border-gray-500/25' },
 }
 
 /**
@@ -162,4 +186,61 @@ export const categoryTimelineColors: Record<SpanCategory, { fill: string; border
     integration: { fill: '#c45050', border: '#db7070' }, // red
     harness: { fill: '#79716b', border: '#a8a29e' },     // stone
     media: { fill: '#6b7280', border: '#9ca3af' },       // gray
+}
+
+/**
+ * A colourful, boxed badge for a trace/root **name** (the Trace Name column and
+ * anywhere else a trace is listed by name). The chip keeps a category hue, but
+ * uses a restrained tint so the icon reads as metadata instead of dominating the
+ * trace row.
+ *
+ * We derive a semantic {@link SpanCategory} from the name via
+ * `categoryFromSpanName` and reuse the category glyph. When the name matches no
+ * category we still return a colour by hashing the name to a stable hue from a
+ * diverse subset, paired with an honest generic trace glyph rather than a
+ * misleading category one.
+ */
+// Identicon-style badges for trace names that match no semantic category: each
+// pairs a distinct decorative glyph with a distinct muted hue, so two
+// different trace names get two visibly different badges (varied icon AND colour)
+// instead of collapsing to one look. The glyphs are intentionally abstract
+// (shapes / cosmos / spark) rather than category icons so we never imply a false
+// semantic — a hashed name has no known kind. Keyed by a stable hash of the name.
+const FALLBACK_BADGES: Array<{ icon: string; chip: { bg: string; icon: string; border: string } }> = [
+    { icon: 'ph:sparkle-duotone', chip: categoryNameBadgeColors.provider },
+    { icon: 'ph:hexagon-duotone', chip: categoryNameBadgeColors.agent },
+    { icon: 'ph:diamond-duotone', chip: categoryNameBadgeColors.embedding },
+    { icon: 'ph:circles-three-duotone', chip: categoryNameBadgeColors.http },
+    { icon: 'ph:shapes-duotone', chip: categoryNameBadgeColors.tool },
+    { icon: 'ph:atom-duotone', chip: categoryNameBadgeColors.workflow },
+    { icon: 'ph:planet-duotone', chip: categoryNameBadgeColors.sandbox },
+    { icon: 'ph:compass-duotone', chip: categoryNameBadgeColors.retriever },
+    { icon: 'ph:cube-duotone', chip: categoryNameBadgeColors.browser },
+    { icon: 'ph:flower-lotus-duotone', chip: categoryNameBadgeColors.scorer },
+    { icon: 'ph:lightning-duotone', chip: categoryNameBadgeColors.cache },
+    { icon: 'ph:crosshair-duotone', chip: categoryNameBadgeColors.guardrail },
+]
+
+function hashName(name: string): number {
+    let h = 0
+    for (let i = 0; i < name.length; i++) {
+        h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0
+    }
+    return Math.abs(h)
+}
+
+export function getTraceNameBadge(name: string): {
+    icon: string
+    bg: string
+    iconColor: string
+    border: string
+} {
+    const category = categoryFromSpanName(name)
+    if (category) {
+        const chip = categoryNameBadgeColors[category]
+        return { icon: categoryIcons[category], bg: chip.bg, iconColor: chip.icon, border: chip.border }
+    }
+    // No semantic match: stable hashed (glyph + hue) pair so each name looks unique.
+    const fallback = FALLBACK_BADGES[hashName(name) % FALLBACK_BADGES.length]
+    return { icon: fallback.icon, bg: fallback.chip.bg, iconColor: fallback.chip.icon, border: fallback.chip.border }
 }

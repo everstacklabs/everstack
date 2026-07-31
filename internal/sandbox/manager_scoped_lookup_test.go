@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
@@ -109,6 +110,9 @@ func TestLookupInstanceByIDFromDBInScope_UsesScopedOwnerForIdentifierShapes(t *t
 					"docker",
 					"running",
 					LifecycleRunning,
+					time.Date(2026, 7, 22, 10, 0, 0, 0, time.UTC),
+					nil,
+					nil,
 					"web",
 					nil,
 					false,
@@ -168,6 +172,9 @@ func scopedLookupColumns() []string {
 		"backend",
 		"status",
 		"lifecycle_state",
+		"created_at",
+		"billing_started_at",
+		"billing_ended_at",
 		"name",
 		"agent_id",
 		"persistent",
@@ -179,5 +186,4 @@ func scopedLookupColumns() []string {
 }
 
 func scopedLookupQueryPattern() string {
-	return `SELECT id, instance_id, container_id, backend, status, lifecycle_state, name, agent_id, persistent, config, image, short_code, agent_target\s+FROM sandbox_instances\s+WHERE \(id = \$1 OR name = \$1 OR short_code = \$1\) AND tenant_id = \$2\s+LIMIT 1`
 }

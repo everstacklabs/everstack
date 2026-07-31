@@ -279,7 +279,11 @@ export class Everstack<TModels extends string = AllModels> {
     this.responses = new Responses(this._client);
     this.scores = new Scores(scoresClient);
     this.observability = new Observability(observabilityClient);
-    this.traces = new Traces(tracesClient);
+    this.traces = new Traces(tracesClient, {
+      baseUrl: this._options.baseUrl,
+      apiKey: this._options.apiKey,
+      headers: this._options.headers,
+    });
   }
 
   /**

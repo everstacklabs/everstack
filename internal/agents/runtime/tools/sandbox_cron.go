@@ -143,7 +143,7 @@ func (h *SandboxCronHandler) createCron(ctx context.Context, args map[string]int
 	err = db.GetContext(ctx, &id, q,
 		h.Ctx.TenantID, sandboxID, h.Ctx.SessionID,
 		name, schedule, command,
-		"/trooper", 300, true, []byte("{}"), nextRun,
+		"/workspace", 300, true, []byte("{}"), nextRun,
 		channelConfigID, channelRef, threadRef, notifyMsg,
 	)
 	if err != nil {

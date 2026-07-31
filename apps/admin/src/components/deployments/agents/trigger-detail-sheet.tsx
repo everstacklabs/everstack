@@ -74,19 +74,19 @@ export function TriggerDetailSheet({
             <div className="flex items-center justify-between gap-3">
               <TabsList className="h-auto w-fit gap-1 rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
                 <TabsTrigger
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
+                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
                   value="details"
                 >
                   Details
                 </TabsTrigger>
                 <TabsTrigger
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
+                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
                   value="circuit"
                 >
                   Circuit Breaker
                 </TabsTrigger>
                 <TabsTrigger
-                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white"
+                  className="relative flex items-center gap-2 py-1 text-brand-secondary-100 transition-colors data-[state=active]:border-brand-secondary-500/30 data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50"
                   value="executions"
                 >
                   Executions ({execData?.total ?? 0})
@@ -161,7 +161,7 @@ export function TriggerDetailSheet({
 
               {trigger.inputTemplate && (
                 <div className="space-y-2">
-                  <div className="text-[10px] uppercase tracking-wide text-white/40">
+                  <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
                     Input Template
                   </div>
                   <div className="whitespace-pre-wrap rounded border border-brand-main-600 bg-brand-main-900/50 p-3 font-mono text-xs text-brand-main-100">
@@ -184,7 +184,7 @@ export function TriggerDetailSheet({
                 >
                   {trigger.circuitState || 'closed'}
                 </span>
-                <span className="text-xs text-white/40">
+                <span className="text-xs text-white/40 light:text-black/40">
                   {trigger.consecutiveFailures} consecutive failures
                 </span>
                 {trigger.circuitState === 'open' && (
@@ -217,10 +217,10 @@ export function TriggerDetailSheet({
                       />
                     </div>
                   </div>
-                  <h3 className="mb-1 text-sm font-medium text-white">
+                  <h3 className="mb-1 text-sm font-medium text-white light:text-brand-main-50">
                     No executions yet
                   </h3>
-                  <p className="max-w-xs text-center text-xs leading-relaxed text-white/50">
+                  <p className="max-w-xs text-center text-xs leading-relaxed text-white/50 light:text-black/50">
                     Executions will appear here when this trigger fires.
                   </p>
                 </div>
@@ -237,9 +237,9 @@ export function TriggerDetailSheet({
                         >
                           {exec.status}
                         </span>
-                        <span className="text-white/50">#{exec.attempt}</span>
+                        <span className="text-white/50 light:text-black/50">#{exec.attempt}</span>
                       </div>
-                      <div className="flex items-center gap-3 text-white/40">
+                      <div className="flex items-center gap-3 text-white/40 light:text-black/40">
                         {exec.durationMs > 0 && (
                           <span>{exec.durationMs}ms</span>
                         )}
@@ -288,7 +288,7 @@ function ConfigField({
 }) {
   return (
     <div className="space-y-0.5">
-      <div className="text-[10px] uppercase tracking-wide text-white/40">
+      <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
         {label}
       </div>
       <div

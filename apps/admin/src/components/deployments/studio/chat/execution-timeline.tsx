@@ -26,7 +26,7 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                         <Icon icon="lucide:activity" className="size-6 text-brand-secondary-400" />
                     </div>
                 </div>
-                <p className="text-sm text-white/50">No execution events yet</p>
+                <p className="text-sm text-white/50 light:text-black/50">No execution events yet</p>
             </div>
         )
     }
@@ -50,12 +50,12 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                             )}
                             {isCompleted && (
                                 <div className="h-5 w-5 rounded-full bg-emerald-500/20 flex items-center justify-center">
-                                    <Icon icon="lucide:check" className="h-3 w-3 text-emerald-400" />
+                                    <Icon icon="lucide:check" className="h-3 w-3 text-emerald-400 light:text-emerald-600" />
                                 </div>
                             )}
                             {isError && (
                                 <div className="h-5 w-5 rounded-full bg-red-500/20 flex items-center justify-center">
-                                    <Icon icon="lucide:x" className="h-3 w-3 text-red-400" />
+                                    <Icon icon="lucide:x" className="h-3 w-3 text-red-400 light:text-red-600" />
                                 </div>
                             )}
                             {!isActive && !isCompleted && !isError && (
@@ -92,7 +92,7 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
 
                         {/* Error message */}
                         {isError && nodeEvt.error && (
-                            <span className="text-[10px] text-red-400 truncate max-w-[120px]" title={nodeEvt.error}>
+                            <span className="text-[10px] text-red-400 light:text-red-600 truncate max-w-[120px]" title={nodeEvt.error}>
                                 {nodeEvt.error}
                             </span>
                         )}

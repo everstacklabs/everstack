@@ -38,7 +38,7 @@ function SectionHeader({
       className="flex items-center justify-between w-full py-2.5 group"
     >
       <div className="text-left">
-        <h4 className="text-sm font-semibold text-white">{title}</h4>
+        <h4 className="text-sm font-semibold text-white light:text-brand-main-50">{title}</h4>
         <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
       </div>
       <Iconify.Icon
@@ -156,7 +156,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
       {/* Enable toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-sm text-white">Enable FastPath</Label>
+          <Label className="text-sm text-white light:text-brand-main-50">Enable FastPath</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Low-latency optimized request path
           </p>
@@ -188,7 +188,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         bloomFilterSize: parseInteger(e.target.value, 100000),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="False Positive Rate" hint="Acceptable bloom filter FP rate">
@@ -201,7 +201,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         bloomFalsePositiveRate: parseFloatValue(e.target.value, 0.001),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="Cache TTL" hint="Auth cache time-to-live (e.g. 60s)">
@@ -210,7 +210,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     onChange={(e) =>
                       updateFastpathNested('auth', { cacheTtl: e.target.value })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
               </div>
@@ -248,7 +248,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         maxEntries: parseInteger(e.target.value, 50000),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="TTL" hint="Cache time-to-live (e.g. 5m)">
@@ -257,7 +257,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     onChange={(e) =>
                       updateFastpathCache('exact', { ttl: e.target.value })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
               </div>
@@ -295,7 +295,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         maxEntries: parseInteger(e.target.value, 50000),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="TTL" hint="Cache time-to-live (e.g. 5m)">
@@ -304,7 +304,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     onChange={(e) =>
                       updateFastpathCache('semantic', { ttl: e.target.value })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
               </div>
@@ -319,7 +319,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         similarityThreshold: parseFloatValue(e.target.value, 0.35),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="Algorithm" hint="Hashing algorithm">
@@ -329,7 +329,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                       updateFastpathCache('semantic', { algorithm: value })
                     }
                   >
-                    <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white">
+                    <SelectTrigger className="w-full bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -347,7 +347,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         numHashes: parseInteger(e.target.value, 128),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="Shingle Size" hint="Token window size">
@@ -359,7 +359,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         shingleSize: parseInteger(e.target.value, 2),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
               </div>
@@ -389,7 +389,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         bufferSize: parseInteger(e.target.value, 32768),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="Pool Size" hint="Number of pooled buffers">
@@ -401,7 +401,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         poolSize: parseInteger(e.target.value, 1024),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
               </div>
@@ -431,7 +431,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         maxIdlePerHost: parseInteger(e.target.value, 256),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <Field label="Prewarm Connections" hint="Connections to open on start">
@@ -443,7 +443,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                         prewarmConnections: parseInteger(e.target.value, 10),
                       })
                     }
-                    className="bg-brand-main-700/50 border-brand-main-500 text-white"
+                    className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
                 <SwitchField

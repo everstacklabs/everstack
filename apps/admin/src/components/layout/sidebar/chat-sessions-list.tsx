@@ -60,7 +60,7 @@ export function ChatSessionsList() {
   return (
     <div className="flex flex-col h-full px-3 py-2.5">
       <div className="flex items-center justify-between mb-3">
-        <span className="text-xs font-medium text-white/50 uppercase tracking-wider">
+        <span className="text-xs font-medium text-white/50 light:text-black/50 uppercase tracking-wider">
           Chat history
         </span>
         <Button
@@ -73,11 +73,12 @@ export function ChatSessionsList() {
               }
             })
           }}
-          variant="ghost"
+          variant="outline"
+          size="icon"
           title="New chat"
-          className="h-6 w-6"
+          className="h-4"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-2.5 w-2.5" />
         </Button>
       </div>
 
@@ -89,7 +90,7 @@ export function ChatSessionsList() {
         )}
 
         {!isLoading && sessions.length === 0 && (
-          <p className="py-8 text-center text-xs text-white/25">
+          <p className="py-8 text-center text-xs text-white/25 light:text-black/25">
             No chats found
           </p>
         )}
@@ -154,8 +155,8 @@ function SessionItem({
         <div className="flex items-center justify-between gap-2">
           <p className={cn(
             'text-xs truncate leading-relaxed',
-            isActive ? 'text-brand-secondary-300' : 'text-white/55',
-            'group-hover:text-white/75',
+            isActive ? 'text-brand-secondary-300' : 'text-white/55 light:text-black/55',
+            'group-hover:text-white/75 light:group-hover:text-black/75',
             isActive && 'group-hover:text-brand-secondary-300',
           )}>
             {preview}
@@ -181,7 +182,7 @@ function SessionItem({
               <DropdownMenu onOpenChange={setMenuOpen}>
                 <DropdownMenuTrigger asChild>
                   <button
-                    className="flex items-center justify-center text-white/40 hover:text-white/70"
+                    className="flex items-center justify-center text-white/40 hover:text-white/70 light:text-black/40 light:hover:text-black/70"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <MoreHorizontal className="size-3.5" />
@@ -190,21 +191,21 @@ function SessionItem({
                 <DropdownMenuContent align="end" side="bottom" className="w-48 bg-brand-main-800 border-brand-main-600 text-brand-main-100 p-1">
                   <DropdownMenuItem
                     onClick={onOpenInNewTab}
-                    className="rounded text-white/70 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer"
+                    className="rounded text-white/70 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white light:text-black/70 light:hover:text-brand-main-50 light:focus:text-brand-main-50 cursor-pointer"
                   >
                     <ExternalLink className="size-3.5 mr-2" />
                     Open in new tab
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={onCopyLink}
-                    className="rounded text-white/70 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white cursor-pointer"
+                    className="rounded text-white/70 hover:bg-brand-main-700 hover:text-white focus:bg-brand-main-700 focus:text-white light:text-black/70 light:hover:text-brand-main-50 light:focus:text-brand-main-50 cursor-pointer"
                   >
                     <Link2 className="size-3.5 mr-2" />
                     Copy link
                   </DropdownMenuItem>
                   <DropdownMenuSeparator className="bg-brand-main-600" />
                   <DropdownMenuItem
-                    className="rounded text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:bg-red-500/10 focus:text-red-300 cursor-pointer"
+                    className="rounded text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:bg-red-500/10 focus:text-red-300 light:text-red-600 light:hover:text-red-700 light:focus:text-red-700 cursor-pointer"
                     onClick={() => {
                       // TODO: wire up delete session API
                     }}

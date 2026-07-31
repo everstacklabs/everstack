@@ -50,6 +50,7 @@ type Server struct {
 	providerHandler *providerHandler.Handler
 	configPath      string     // Path to YAML config file
 	reloadMu        sync.Mutex // Prevents concurrent reload operations
+	eventBus        events.Bus // Shared CQRS-backed bus; the gateway's refresh subscriber lives on the other end
 }
 
 // NewServerWithDB creates a new ProvidersService server with database access
@@ -60,6 +61,7 @@ func NewServerWithDB(
 	db *sqlx.DB,
 	providerHandler *providerHandler.Handler,
 	configPath string,
+	eventBus events.Bus,
 ) *Server {
 	return &Server{
 		catalog:         catalog,
@@ -68,7 +70,18 @@ func NewServerWithDB(
 		db:              db,
 		providerHandler: providerHandler,
 		configPath:      configPath,
+		eventBus:        eventBus,
 	}
+}
+
+// publishBus returns the bus reload/save operations must publish on. The
+// gateway's provider-refresh handler is subscribed to the shared CQRS bus,
+// so publishing anywhere else means the router never picks up the change.
+func (s *Server) publishBus() events.Bus {
+	if s.eventBus != nil {
+		return s.eventBus
+	}
+	return events.NewInMemoryBus()
 }
 
 // GetCatalog returns the provider catalog service
@@ -139,7 +152,7 @@ func CreateServerWithContext(ctx context.Context, configPath string) (*Server, e
 	subscriber := providerSubscriber.NewSyncSubscriber(syncWorker)
 	subscriber.Subscribe(eventBus)
 
-	return NewServerWithDB(catalog, configService, syncWorker, db, handler, configPath), nil
+	return NewServerWithDB(catalog, configService, syncWorker, db, handler, configPath, eventBus), nil
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
@@ -397,15 +410,29 @@ func (s *Server) SaveConfigYAML(ctx context.Context, req *connect.Request[provid
 		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to write YAML file: %w", err))
 	}
 
-	// Create reconciler to sync from YAML to DB
+	// Create reconciler to sync from YAML to DB. Publish on the shared bus:
+	// a locally constructed bus has no subscribers, so the gateway would keep
+	// serving its stale provider bundle after the save.
 	repo := provider_config.NewRepository(s.db)
-	eventBus := events.NewInMemoryBus()
+	eventBus := s.publishBus()
 
 	reconciler := config_sync.NewReconciler(repo, s.configPath, eventBus)
 
 	// Force sync from YAML to database
 	if err := reconciler.ForceSyncFromYAML(ctx); err != nil {
 		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to sync YAML to database: %w", err))
+	}
+
+	// Tell the gateway to rebuild its provider bundle from the freshly synced DB.
+	userID := contextkeys.ExtractUserID(ctx, "")
+	if userID == "anonymous" {
+		userID = "system"
+	}
+	if err := eventBus.Publish(ctx, providerEvents.ConfigReloadedEvent{
+		UserID:    userID,
+		Timestamp: time.Now(),
+	}); err != nil {
+		logger.Warnf("failed to publish ConfigReloadedEvent after SaveConfigYAML: %v", err)
 	}
 
 	return connect.NewResponse(&providerspb.SaveConfigYAMLResponse{
@@ -426,9 +453,12 @@ func (s *Server) ReloadConfig(ctx context.Context, req *connect.Request[provider
 		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to read YAML file: %w", err))
 	}
 
-	// Create reconciler to sync from YAML to DB
+	// Create reconciler to sync from YAML to DB. Publish on the shared bus:
+	// the gateway's refresh handler subscribes to provider.config.reloaded on
+	// the CQRS bus, so a locally constructed bus makes this RPC a silent no-op
+	// for routing — the "reload" would never reach the router.
 	repo := provider_config.NewRepository(s.db)
-	eventBus := events.NewInMemoryBus()
+	eventBus := s.publishBus()
 
 	reconciler := config_sync.NewReconciler(repo, s.configPath, eventBus)
 
@@ -558,6 +588,14 @@ func (a *eventBusAdapter) Publish(ctx context.Context, event interface{}) error 
 			CreatedAt: now,
 		}
 	case providerEvents.ConfigReloadedEvent:
+		dbEvent = database.Event{
+			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			Type:      e.Event(),
+			Stream:    "providers",
+			Payload:   toPayload(e),
+			CreatedAt: now,
+		}
+	case providerEvents.ProviderConfigAPIKeySyncedEvent:
 		dbEvent = database.Event{
 			ID:        fmt.Sprintf("%d", time.Now().UnixNano()),
 			Type:      e.Event(),

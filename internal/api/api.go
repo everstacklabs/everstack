@@ -28,9 +28,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
-	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -400,6 +400,16 @@ func (a *API) AddExternalServicePrefixes(prefixes ...string) {
 // GRPCGateway exposes the mounted grpc-gateway handler for wrapping.
 func (a *API) GRPCGateway() http.Handler { return a.grpcGateway }
 
+// MountGRPCGatewayPrefixes makes grpc-gateway routes outside the default /v1
+// namespace reachable through the main HTTP router. The registered gateway
+// keeps the full request path, matching google.api.http route annotations.
+func (a *API) MountGRPCGatewayPrefixes(prefixes ...string) {
+	if a.grpcGateway == nil {
+		return
+	}
+	a.RegisterHandlerPrefixes(a.grpcGateway, prefixes...)
+}
+
 // SetHealth sets the health checker used by /debug/ready and /debug/validate.
 func (a *API) SetHealth(h healthCheck) { a.health = h }
 
@@ -565,8 +575,20 @@ func (w *bufferingResponseWriter) Write(b []byte) (int, error) {
 // bridges that gap WITHOUT touching the existing /v1 surface (zero blast radius on
 // proto-JSON consumers): it translates Bearer -> x-mf-api-key, rewrites the path to
 // /v1/* so the request flows through the same authed + metered chain, then converts
-// the proto-JSON chat response back to OpenAI JSON. Streaming is disabled (forced
-// to a single JSON response) for now.
+// the proto-JSON response back to OpenAI JSON.
+//
+// Covered routes:
+//   - POST /openai/v1/chat/completions — unary and SSE streaming. Streaming
+//     rides the /v1 SSE middleware with X-SSE-Format: openai; when the
+//     instance has SSE disabled the response degrades to a single
+//     chat.completion JSON body (see sseSniffWriter).
+//   - GET  /openai/v1/models — rewritten to /v1/gateway/models and reshaped
+//     into the OpenAI model list.
+//   - POST /openai/v1/embeddings — stream-envelope unwrap (the inner frame is
+//     already OpenAI-shaped).
+//
+// Error bodies on all buffered paths are rewritten into the OpenAI error
+// envelope with a gRPC-code-derived HTTP status.
 func withOpenAIRoundTrip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inner := strings.TrimPrefix(r.URL.Path, "/openai")
@@ -585,24 +607,59 @@ func withOpenAIRoundTrip(next http.Handler) http.Handler {
 
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = inner
-		isChat := inner == "/v1/chat/completions"
 
-		// Force non-streaming so we get a single JSON response to convert.
+		// GET /openai/v1/models -> /v1/gateway/models, reshaped.
+		if inner == "/v1/models" && r.Method == http.MethodGet {
+			r2.URL.Path = "/v1/gateway/models"
+			rec := &bufferingResponseWriter{}
+			next.ServeHTTP(rec, r2)
+			body, status := rec.buf.Bytes(), rec.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			if status == http.StatusOK {
+				if conv, ok := gatewayModelsToOpenAI(body); ok {
+					body = conv
+				}
+			} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
+				body, status = conv, mapped
+			}
+			writeOpenAIBuffered(w, rec.Header(), status, body)
+			return
+		}
+
+		isChat := inner == "/v1/chat/completions"
+		isEmbeddings := inner == "/v1/embeddings"
+
+		// Read the body once to learn whether the caller wants a stream.
+		streamWanted := false
 		if isChat && r2.Body != nil {
 			if b, err := io.ReadAll(r2.Body); err == nil {
 				_ = r2.Body.Close()
 				var m map[string]interface{}
 				if json.Unmarshal(b, &m) == nil {
 					if s, ok := m["stream"].(bool); ok && s {
-						m["stream"] = false
-						if nb, e := json.Marshal(m); e == nil {
-							b = nb
-						}
+						streamWanted = true
 					}
 				}
 				r2.Body = io.NopCloser(bytes.NewReader(b))
 				r2.ContentLength = int64(len(b))
 			}
+		}
+
+		if streamWanted {
+			// Let the /v1 SSE middleware do the streaming; it reframes the
+			// grpc-gateway delta frames into OpenAI chat.completion.chunk
+			// events when the format is "openai" and closes with [DONE].
+			// No Accept override: the middleware engages on stream:true +
+			// this header and sets Accept downstream itself, so when SSE is
+			// disabled the chain stays on plain NDJSON and the sniff writer
+			// degrades to a single JSON body.
+			r2.Header.Set("X-SSE-Format", "openai")
+			sniff := &sseSniffWriter{w: w}
+			next.ServeHTTP(sniff, r2)
+			sniff.finishBuffered()
+			return
 		}
 
 		rec := &bufferingResponseWriter{}
@@ -613,23 +670,43 @@ func withOpenAIRoundTrip(next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK
 		}
-		if isChat && status == http.StatusOK {
-			if conv, ok := protoChatCompletionToOpenAI(body); ok {
-				body = conv
+		if status == http.StatusOK {
+			switch {
+			case isChat:
+				if conv, ok := protoChatCompletionToOpenAI(body); ok {
+					body = conv
+				} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
+					// Some error paths report 200 with an error body.
+					body, status = conv, mapped
+				}
+			case isEmbeddings:
+				if conv, ok := protoEmbeddingsToOpenAI(body); ok {
+					body = conv
+				} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
+					body, status = conv, mapped
+				}
 			}
+		} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
+			body, status = conv, mapped
 		}
-		for k, vs := range rec.Header() {
-			if strings.EqualFold(k, "Content-Length") {
-				continue
-			}
-			for _, v := range vs {
-				w.Header().Add(k, v)
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = w.Write(body)
+		writeOpenAIBuffered(w, rec.Header(), status, body)
 	})
+}
+
+// writeOpenAIBuffered sends a converted buffered response, dropping the stale
+// Content-Length from the inner response.
+func writeOpenAIBuffered(w http.ResponseWriter, hdr http.Header, status int, body []byte) {
+	for k, vs := range hdr {
+		if strings.EqualFold(k, "Content-Length") {
+			continue
+		}
+		for _, v := range vs {
+			w.Header().Add(k, v)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }
 
 // protoChatCompletionToOpenAI converts the gateway's proto-JSON chat completion

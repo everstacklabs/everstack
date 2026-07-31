@@ -63,8 +63,8 @@ export function HandleNodePicker() {
                                 className={`w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left transition-colors ${
                                     disabled
                                         ? 'text-brand-main-500 cursor-not-allowed'
-                                        : 'text-brand-main-200 hover:bg-brand-main-700 hover:text-white'
-                                }`}
+                                        : 'text-brand-main-200 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50'
+                                } light:hover:text-brand-main-50`}
                             >
                                 <span
                                     className="flex h-5 w-5 items-center justify-center rounded"

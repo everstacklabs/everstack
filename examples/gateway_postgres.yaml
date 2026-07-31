@@ -91,7 +91,7 @@ server:
     allow_credentials: true
 
   security:
-    api_key_hash_secret: "YOUR_VALUE"
+    api_key_hash_secret: "${EVS_API_KEY_HASH_SECRET}"
 
   custom_headers:
     enabled: false # EVS_CUSTOM_HEADERS_ENABLED

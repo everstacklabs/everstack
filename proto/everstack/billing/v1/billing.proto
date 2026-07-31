@@ -148,6 +148,8 @@ message ListInvoicesResponse {
 // GetUsageRequest - Get current usage for an organization
 message GetUsageRequest {
   string organization_id = 1;
+  // Optional instance filter. Empty = aggregate across all instances.
+  optional string instance_id = 2;
 }
 
 message UsageMetric {
@@ -173,6 +175,19 @@ message GetUsageResponse {
   // Sandbox network data transfer this period (bytes).
   int64 network_rx_bytes = 10;
   int64 network_tx_bytes = 11;
+  // second while the VM is allocated, including idle time; sleeping and
+  // stopped sandboxes do not accrue compute.
+  int64 sandbox_compute_seconds = 12;
+  int64 sandbox_compute_cost_micros = 13;
+  // excluded; the one-minute minimum and per-second increments are finalized
+  // by the browser serving plane before this cumulative meter is reported.
+  int64 browser_runtime_seconds = 14;
+  int64 browser_runtime_cost_micros = 15;
+  int64 sandbox_starter_credit_micros = 16;
+  int64 sandbox_starter_credit_used_micros = 17;
+  int64 sandbox_starter_credit_remaining_micros = 18;
+  bool sandbox_compute_allowed = 19;
+  bool sandbox_billing_active = 20;
 }
 
 // GetUsageHistoryRequest - Get time-series usage data for charts
@@ -252,6 +267,20 @@ message ReportInstanceSnapshotRequest {
   int64 cumulative_cache_misses = 19;
   int64 cumulative_network_rx_bytes = 20;
   int64 cumulative_network_tx_bytes = 21;
+
+  // Lifetime-monotonic meters. Billing applies only positive deltas against
+  // a durable per-instance watermark; these are deliberately not ordinary
+  // replace-on-write period flows.
+  int64 cumulative_sandbox_compute_seconds = 22;
+  int64 cumulative_sandbox_compute_cost_micros = 23;
+
+  // Current per-instance allocated sandbox gauge.
+  int64 concurrent_sandboxes_count = 24;
+
+  // Lifetime-monotonic hosted-browser lease meters. Billing applies only
+  // positive deltas against the source watermark.
+  int64 cumulative_browser_runtime_seconds = 25;
+  int64 cumulative_browser_runtime_cost_micros = 26;
 }
 
 message ReportInstanceSnapshotResponse {
@@ -260,7 +289,7 @@ message ReportInstanceSnapshotResponse {
 
 // SyncPlansRequest - Sync plans from config to Stripe
 message SyncPlansRequest {
-  optional string path = 1;
+  optional string path = 1; // Plans config path, defaults to "pkg/plans/plans.json"
 }
 
 message SyncPlansResponse {
@@ -273,6 +302,9 @@ message SyncedPlans {
   SyncedPlan basic = 1;
   SyncedPlan pro = 2;
   SyncedPlan enterprise = 3;
+  // Free has no license price; its synced plan contains the usage-only
+  // sandbox meter product managed by the billing service.
+  SyncedPlan free = 4;
 }
 
 message SyncedPlan {
@@ -508,5 +540,3 @@ message AdjustSeatsResponse {
   // ISO 4217 currency code (e.g. "usd").
   string currency = 3;
 }
-
-

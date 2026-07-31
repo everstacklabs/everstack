@@ -1,10 +1,40 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/favicon.ico" />
     <meta name="theme-color" content="#000000" />
+    <script>
+      // Set the theme before first paint so the app never flashes the wrong
+      // palette. Mirrors next-themes' storage: raw "light"/"dark"/"system"
+      // under the shared "everstack-theme" key.
+      ;(function () {
+        var theme = 'dark'
+        try {
+          var stored = localStorage.getItem('everstack-theme')
+          if (stored === 'light' || stored === 'dark') theme = stored
+          else if (stored === 'system')
+            theme = window.matchMedia('(prefers-color-scheme: light)').matches
+              ? 'light'
+              : 'dark'
+        } catch (e) {}
+        document.documentElement.setAttribute('data-theme', theme)
+        var density = 'compact'
+        try {
+          var storedDensity = localStorage.getItem('everstack-density')
+          if (storedDensity === 'comfortable' || storedDensity === 'compact')
+            density = storedDensity
+        } catch (e) {}
+        document.documentElement.setAttribute('data-density', density)
+        var meta = document.querySelector('meta[name="theme-color"]')
+        if (meta)
+          meta.setAttribute(
+            'content',
+            theme === 'light' ? '#fafafa' : '#000000',
+          )
+      })()
+    </script>
     <meta
       name="description"
       content="Web site created using create-tsrouter-app"

@@ -194,6 +194,16 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		args = append(args, listQuery.EndTime)
 	}
 
+	// Live tail: keep only traces touched since ActiveSince, but let each one
+	// aggregate over the whole range above. See ListTracesQuery.ActiveSince for
+	// why this is a TraceId subquery rather than a narrower StartTime.
+	if !listQuery.ActiveSince.IsZero() {
+		subTC, subTA := tenantBridgeFilter(tenantID)
+		whereConditions = append(whereConditions, fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND Timestamp >= ?)", subTC))
+		args = append(args, subTA...)
+		args = append(args, listQuery.ActiveSince)
+	}
+
 	if listQuery.Model != "" {
 		whereConditions = append(whereConditions, fmt.Sprintf("(SpanAttributes['model.requested'] = ? OR SpanAttributes['model.served'] = ? OR %s = ?)", modelFrag))
 		args = append(args, listQuery.Model, listQuery.Model, listQuery.Model)
@@ -293,6 +303,15 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		args = append(args, listQuery.StatusCode)
 	}
 
+	if len(listQuery.Clauses) > 0 {
+		clauseConds, clauseArgs, err := compileClauses(listQuery.Clauses, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		whereConditions = append(whereConditions, clauseConds...)
+		args = append(args, clauseArgs...)
+	}
+
 	// Build HAVING clauses for post-aggregation filters (cost, duration)
 	havingConditions := []string{}
 	havingArgs := []interface{}{}
@@ -353,30 +372,39 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
-			toInt64(maxIf(Duration, ParentSpanId = '')) as total_duration,
+			-- Root span's Duration is the canonical trace duration, but an
+			-- in-flight trace has no root yet (the root is emitted when the
+			-- work finishes), and maxIf over an empty set is 0. Falling back to
+			-- observed wall-clock keeps a live trace from rendering as 0s in
+			-- the list while its detail view shows the real elapsed time.
+			toInt64(if(
+				countIf(ParentSpanId = '') > 0,
+				maxIf(Duration, ParentSpanId = ''),
+				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
+			)) as total_duration,
 			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
-			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
-			anyIf(%s, %s != '') as llm_model,
-			anyIf(%s, %s != '') as provider,
+			argMaxIf(coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.resolved'], ''), ''), Timestamp, SpanAttributes['model.served'] != '' OR SpanAttributes['model.resolved'] != '') as served_model,
+			%s as llm_model,
+			%s as provider,
 			any(SpanAttributes['tenant.id']) as tenant_id,
 			count(*) as span_count,
 			argMinIf(%s, Timestamp, %s != '') as trace_input,
 			argMaxIf(%s, Timestamp, %s != '') as trace_output,
-			maxIf(%s, ParentSpanId = '') as user_id,
-			maxIf(%s, ParentSpanId = '') as session_id,
-			maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = '') as thread_id,
+			%s as user_id,
+			%s as session_id,
+			coalesce(nullIf(maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['trace.thread_id'], SpanAttributes['trace.thread_id'] != ''), ''), '') as thread_id,
 			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
-			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters,
+			coalesce(nullIf(maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['llm.request.model_parameters'], SpanAttributes['llm.request.model_parameters'] != ''), ''), '') as model_parameters,
 			sum(%s) as input_tokens,
 			sum(%s) as output_tokens,
 			sum(%s) as total_tokens,
 			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), nullIf(toInt64OrZero(SpanAttributes['cache_read_tokens']), 0), 0)) as cached_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
-			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
+			coalesce(nullIf(maxIf(SpanAttributes['trace.metadata'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['trace.metadata'], SpanAttributes['trace.metadata'] != ''), ''), '') as metadata,
 			arrayFilter(x -> x != '', [
 				if(max(SpanName LIKE 'workflow.%%'), 'workflow', ''),
 				if(max(SpanName LIKE 'agent.%%'), 'agent', ''),
@@ -395,12 +423,12 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		ORDER BY start_time DESC
 		LIMIT ?
 		OFFSET ?`,
-		modelFrag, modelFrag,
-		providerFrag, providerFrag,
+		latestSuccessfulGenExpr(modelFrag, providerFrag, modelFrag),
+		latestSuccessfulGenExpr(providerFrag, providerFrag, modelFrag),
 		inputFrag, inputFrag,
 		outputFrag, outputFrag,
-		userFrag,
-		sessionFrag,
+		rootPreferred(userFrag),
+		rootPreferred(sessionFrag),
 		costFrag,
 		inputTokensFrag, outputTokensFrag, totalTokensFrag,
 		classificationElements,
@@ -562,30 +590,39 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
-			toInt64(maxIf(Duration, ParentSpanId = '')) as total_duration,
+			-- Root span's Duration is the canonical trace duration, but an
+			-- in-flight trace has no root yet (the root is emitted when the
+			-- work finishes), and maxIf over an empty set is 0. Falling back to
+			-- observed wall-clock keeps a live trace from rendering as 0s in
+			-- the list while its detail view shows the real elapsed time.
+			toInt64(if(
+				countIf(ParentSpanId = '') > 0,
+				maxIf(Duration, ParentSpanId = ''),
+				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
+			)) as total_duration,
 			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
-			anyIf(SpanAttributes['model.resolved'], SpanAttributes['model.resolved'] != '') as served_model,
-			anyIf(%s, %s != '') as llm_model,
-			anyIf(%s, %s != '') as provider,
+			argMaxIf(coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.resolved'], ''), ''), Timestamp, SpanAttributes['model.served'] != '' OR SpanAttributes['model.resolved'] != '') as served_model,
+			%s as llm_model,
+			%s as provider,
 			anyIf(SpanAttributes['tenant.id'], SpanAttributes['tenant.id'] != '') as tenant_id,
 			count(*) as span_count,
 			argMinIf(%s, Timestamp, %s != '') as trace_input,
 			argMaxIf(%s, Timestamp, %s != '') as trace_output,
-			maxIf(%s, ParentSpanId = '') as user_id,
-			maxIf(%s, ParentSpanId = '') as session_id,
-			maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = '') as thread_id,
+			%s as user_id,
+			%s as session_id,
+			coalesce(nullIf(maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['trace.thread_id'], SpanAttributes['trace.thread_id'] != ''), ''), '') as thread_id,
 			sum(%s) as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
-			maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = '') as model_parameters,
+			coalesce(nullIf(maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['llm.request.model_parameters'], SpanAttributes['llm.request.model_parameters'] != ''), ''), '') as model_parameters,
 			sum(%s) as input_tokens,
 			sum(%s) as output_tokens,
 			sum(%s) as total_tokens,
 			sum(coalesce(nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cache_read']), 0), nullIf(toInt64OrZero(SpanAttributes['llm.tokens.cached']), 0), nullIf(toInt64OrZero(SpanAttributes['cache_read_tokens']), 0), 0)) as cached_tokens,
 			sum(toInt64OrZero(SpanAttributes['llm.tokens.reasoning'])) as reasoning_tokens,
-			maxIf(SpanAttributes['trace.metadata'], ParentSpanId = '') as metadata,
+			coalesce(nullIf(maxIf(SpanAttributes['trace.metadata'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['trace.metadata'], SpanAttributes['trace.metadata'] != ''), ''), '') as metadata,
 			arrayFilter(x -> x != '', [
 				if(max(SpanName LIKE 'workflow.%%'), 'workflow', ''),
 				if(max(SpanName LIKE 'agent.%%'), 'agent', ''),
@@ -597,12 +634,12 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		WHERE TraceId = ? AND %s
 		GROUP BY TraceId
 	`,
-		modelSQL(), modelSQL(),
-		providerSQL(), providerSQL(),
+		latestSuccessfulGenExpr(modelSQL(), providerSQL(), modelSQL()),
+		latestSuccessfulGenExpr(providerSQL(), providerSQL(), modelSQL()),
 		traceInputSQL(), traceInputSQL(),
 		traceOutputSQL(), traceOutputSQL(),
-		userSQL(),
-		sessionSQL(),
+		rootPreferred(userSQL()),
+		rootPreferred(sessionSQL()),
 		costSQL(),
 		inputTokensSQL(), outputTokensSQL(), totalTokensSQL(),
 		getTraceTenantClause)

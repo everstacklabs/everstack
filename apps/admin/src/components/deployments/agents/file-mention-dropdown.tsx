@@ -62,7 +62,7 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         )
 
         // ── Sandbox data sources (used when no repo is configured) ──
-        const [sandboxRoot, setSandboxRoot] = useState<'/repo' | '/trooper'>('/repo')
+        const [sandboxRoot, setSandboxRoot] = useState<'/repo' | '/workspace'>('/repo')
         const [triedTrooper, setTriedTrooper] = useState(false)
         const [sandboxAvailable, setSandboxAvailable] = useState<boolean | null>(null)
 
@@ -86,14 +86,14 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
             if (!useSandbox) return
             if (sbBrowseError && currentDir === '/repo' && !triedTrooper) {
                 setTriedTrooper(true)
-                setCurrentDir('/trooper')
-                setSandboxRoot('/trooper')
+                setCurrentDir('/workspace')
+                setSandboxRoot('/workspace')
             }
         }, [useSandbox, sbBrowseError, currentDir, triedTrooper])
 
         useEffect(() => {
             if (!useSandbox) return
-            if (sbBrowseError && triedTrooper && currentDir === '/trooper') {
+            if (sbBrowseError && triedTrooper && currentDir === '/workspace') {
                 setSandboxAvailable(false)
             }
         }, [useSandbox, sbBrowseError, triedTrooper, currentDir])
@@ -101,7 +101,7 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         useEffect(() => {
             if (!useSandbox) return
             if (sbSearchError && sandboxRoot === '/repo' && triedTrooper) {
-                setSandboxRoot('/trooper')
+                setSandboxRoot('/workspace')
             }
         }, [useSandbox, sbSearchError, sandboxRoot, triedTrooper])
 
@@ -139,16 +139,16 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         }, [selectedIndex])
 
         const navigateUp = useCallback(() => {
-            if (currentDir === '/repo' || currentDir === '/trooper') return
+            if (currentDir === '/repo' || currentDir === '/workspace') return
             const parent = currentDir.replace(/\/[^/]+$/, '') || '/'
-            if (parent.startsWith('/repo') || parent.startsWith('/trooper')) {
+            if (parent.startsWith('/repo') || parent.startsWith('/workspace')) {
                 setCurrentDir(parent)
             }
         }, [currentDir])
 
         const stripRoot = useCallback((p: string) => {
-            if (p.startsWith('/trooper/')) return p.slice('/trooper'.length)
-            if (p === '/trooper') return '/'
+            if (p.startsWith('/workspace/')) return p.slice('/workspace'.length)
+            if (p === '/workspace') return '/'
             if (p.startsWith('/repo/')) return p.slice('/repo'.length)
             if (p === '/repo') return '/'
             return p
@@ -223,9 +223,9 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
             return (
                 <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded-lg shadow-xl overflow-hidden">
                     <div className="px-3 py-2.5 space-y-2">
-                        <div className="flex items-center gap-2 text-[11px] text-white/50">
+                        <div className="flex items-center gap-2 text-[11px] text-white/50 light:text-black/50">
                             <FileText className="w-3.5 h-3.5 shrink-0" />
-                            <span>Type a file path and press <kbd className="px-1 py-0.5 rounded bg-white/10 text-[10px] font-mono">Enter</kbd></span>
+                            <span>Type a file path and press <kbd className="px-1 py-0.5 rounded bg-white/10 text-[10px] font-mono light:bg-black/10">Enter</kbd></span>
                         </div>
                         {filter && (
                             <button
@@ -233,9 +233,9 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                                 onClick={handleFreeformSubmit}
                                 className="flex items-center gap-2 w-full px-2 py-1.5 rounded-md bg-brand-main-700/50 hover:bg-brand-main-700/70 transition-colors text-left"
                             >
-                                <File className="w-3.5 h-3.5 text-white/40 shrink-0" />
-                                <span className="text-xs text-white/80 truncate font-mono">{filter}</span>
-                                <span className="ml-auto text-[10px] text-white/30 shrink-0">insert</span>
+                                <File className="w-3.5 h-3.5 text-white/40 shrink-0 light:text-black/40" />
+                                <span className="text-xs text-white/80 truncate font-mono light:text-black/80">{filter}</span>
+                                <span className="ml-auto text-[10px] text-white/30 shrink-0 light:text-black/30">insert</span>
                             </button>
                         )}
                     </div>
@@ -247,7 +247,7 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         if (!hasRepo && sandboxAvailable === null && isSbBrowseLoading) {
             return (
                 <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded-lg shadow-xl overflow-hidden">
-                    <div className="flex items-center justify-center gap-2 py-6 text-white/30">
+                    <div className="flex items-center justify-center gap-2 py-6 text-white/30 light:text-black/30">
                         <Loader2 className="w-4 h-4 animate-spin" />
                         <span className="text-xs">Loading files...</span>
                     </div>
@@ -256,14 +256,14 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
         }
 
         // ── File browser ──
-        const rootDir = hasRepo ? '/repo' : (triedTrooper ? '/trooper' : '/repo')
+        const rootDir = hasRepo ? '/repo' : (triedTrooper ? '/workspace' : '/repo')
         const allSegments = currentDir.split('/').filter(Boolean)
         const segments = allSegments[0] === 'trooper' || allSegments[0] === 'repo'
             ? allSegments.slice(1)
             : allSegments
 
         const getRelativePath = (fullPath: string) => {
-            // Strip /repo/ or /trooper/ prefix, or just leading /
+            // Strip /repo/ or /workspace/ prefix, or just leading /
             const stripped = fullPath.replace(/^\/(repo|trooper)\//, '/').replace(/^\//, '')
             const fileName = fullPath.split('/').pop() ?? ''
             return stripped.replace(new RegExp(`${fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), '')
@@ -277,17 +277,17 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
             <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded-lg shadow-xl overflow-hidden">
                 {/* Header */}
                 {isSearchMode ? (
-                    <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40">
+                    <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40 light:text-black/40">
                         <Search className="w-3 h-3" />
                         <span>Searching for &quot;{filter}&quot;</span>
                         {isLoading && <Loader2 className="w-3 h-3 animate-spin ml-auto" />}
                     </div>
                 ) : (
-                    <div className="flex items-center gap-1 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40 overflow-x-auto">
+                    <div className="flex items-center gap-1 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40 overflow-x-auto light:text-black/40">
                         <button
                             type="button"
                             onClick={() => setCurrentDir(rootDir)}
-                            className="hover:text-white/70 transition-colors shrink-0"
+                            className="hover:text-white/70 transition-colors shrink-0 light:hover:text-black/70"
                         >
                             {sourceLabel}
                         </button>
@@ -297,14 +297,14 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                             const isLast = i === segments.length - 1
                             return (
                                 <span key={segPath} className="flex items-center gap-1 shrink-0">
-                                    <ChevronRight className="w-3 h-3 text-white/20" />
+                                    <ChevronRight className="w-3 h-3 text-white/20 light:text-black/20" />
                                     {isLast ? (
-                                        <span className="text-white/60">{seg}</span>
+                                        <span className="text-white/60 light:text-black/60">{seg}</span>
                                     ) : (
                                         <button
                                             type="button"
                                             onClick={() => setCurrentDir(segPath)}
-                                            className="hover:text-white/70 transition-colors"
+                                            className="hover:text-white/70 transition-colors light:hover:text-black/70"
                                         >
                                             {seg}
                                         </button>
@@ -318,20 +318,20 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                 {/* File list */}
                 <div ref={listRef} className="max-h-[280px] overflow-y-auto">
                     {isLoading && displayFiles.length === 0 && (
-                        <div className="flex items-center justify-center gap-2 py-6 text-white/30">
+                        <div className="flex items-center justify-center gap-2 py-6 text-white/30 light:text-black/30">
                             <Loader2 className="w-4 h-4 animate-spin" />
                             <span className="text-xs">{isSearchMode ? 'Searching...' : 'Loading files...'}</span>
                         </div>
                     )}
 
                     {!isLoading && displayFiles.length === 0 && (
-                        <div className="px-3 py-4 text-xs text-white/30 text-center">
+                        <div className="px-3 py-4 text-xs text-white/30 text-center light:text-black/30">
                             {isSearchMode ? (
                                 filter ? (
                                     <button
                                         type="button"
                                         onClick={handleFreeformSubmit}
-                                        className="hover:text-white/50 transition-colors"
+                                        className="hover:text-white/50 transition-colors light:hover:text-black/50"
                                     >
                                         No matches — press Enter to insert &quot;{filter}&quot;
                                     </button>
@@ -353,18 +353,18 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                             {file.isDir ? (
                                 <Folder className="w-3.5 h-3.5 text-blue-400/70 shrink-0" />
                             ) : (
-                                <File className="w-3.5 h-3.5 text-white/30 shrink-0" />
+                                <File className="w-3.5 h-3.5 text-white/30 shrink-0 light:text-black/30" />
                             )}
                             {isSearchMode ? (
-                                <span className="text-white/80 truncate text-xs">
-                                    <span className="text-white/40">{getRelativePath(file.path)}</span>
+                                <span className="text-white/80 truncate text-xs light:text-black/80">
+                                    <span className="text-white/40 light:text-black/40">{getRelativePath(file.path)}</span>
                                     {file.name}
                                 </span>
                             ) : (
-                                <span className="text-white/80 truncate text-xs">{file.name}</span>
+                                <span className="text-white/80 truncate text-xs light:text-black/80">{file.name}</span>
                             )}
                             {file.isDir && !isSearchMode && (
-                                <ChevronRight className="w-3 h-3 text-white/20 ml-auto shrink-0" />
+                                <ChevronRight className="w-3 h-3 text-white/20 ml-auto shrink-0 light:text-black/20" />
                             )}
                         </button>
                     ))}

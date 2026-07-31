@@ -11,7 +11,7 @@ interface EventsControlsProps {
 }
 
 // Ordered from shortest to longest
-const RANGE_ORDER: TimeRangePreset[] = ['15m', '1h', '24h', '3d', '7d', '14d', '30d', '90d', 'custom']
+const RANGE_ORDER: TimeRangePreset[] = ['15m', '6h', '12h', '24h', '3d', '7d', '14d', '30d', '90d', 'custom']
 
 export function EventsControls({ isLoading, onRefresh, maxRange }: EventsControlsProps) {
     const search = Route.useSearch()

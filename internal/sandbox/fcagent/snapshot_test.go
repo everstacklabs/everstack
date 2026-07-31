@@ -141,7 +141,7 @@ func TestSnapshotRoundtrip(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := b.Snapshot(ctx, "sbx-test", "/trooper", dest); err != nil {
+	if err := b.Snapshot(ctx, "sbx-test", "/workspace", dest); err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
 
@@ -161,7 +161,7 @@ func TestSnapshotMissingRouteIsTyped(t *testing.T) {
 		discovery: &Discovery{},
 		routes:    make(map[string]string),
 	}
-	err := b.Snapshot(context.Background(), "sbx-not-here", "/trooper", filepath.Join(t.TempDir(), "x"))
+	err := b.Snapshot(context.Background(), "sbx-not-here", "/workspace", filepath.Join(t.TempDir(), "x"))
 	if err == nil {
 		t.Fatal("expected route-missing error")
 	}
@@ -191,15 +191,15 @@ func TestRestoreRoundtrip(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := b.Restore(ctx, "sbx-test", src, "/trooper"); err != nil {
+	if err := b.Restore(ctx, "sbx-test", src, "/workspace"); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 
 	if fake.lastRestoreSandbox != "sbx-test" {
 		t.Errorf("server saw sandbox_id=%q, want sbx-test", fake.lastRestoreSandbox)
 	}
-	if fake.lastRestoreDest != "/trooper" {
-		t.Errorf("server saw dest=%q, want /trooper", fake.lastRestoreDest)
+	if fake.lastRestoreDest != "/workspace" {
+		t.Errorf("server saw dest=%q, want /workspace", fake.lastRestoreDest)
 	}
 	if !bytes.Equal(fake.lastRestoreBytes, payload) {
 		t.Errorf("server received %d bytes, want %d (or content mismatch)", len(fake.lastRestoreBytes), len(payload))
@@ -225,7 +225,7 @@ func TestRestoreNonZeroTarExitsErrors(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err := b.Restore(ctx, "sbx-test", src, "/trooper")
+	err := b.Restore(ctx, "sbx-test", src, "/workspace")
 	if err == nil {
 		t.Fatal("expected error for non-zero tar exit code")
 	}

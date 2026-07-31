@@ -41,6 +41,15 @@ func (s *Server) CreateWorkflow(ctx context.Context, req *connect.Request[workfl
 	}
 	userID := contextkeys.GetUserID(ctx)
 
+	// CE limit: max workflows. WORKFLOWS has no plans.json usage type yet
+	// (Phase 1c of editions-and-billing.md), so this stays a CE-only gate —
+	// but tenant-scoped, like every other count.
+	if err := enterprise.CheckCELimit(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+		`SELECT COUNT(*) FROM workflows WHERE tenant_id = $1 AND deleted_at IS NULL`,
+		[]interface{}{tenantID}, enterprise.CEMaxWorkflows, "workflow"); err != nil {
+		return nil, connect.NewError(connect.CodeResourceExhausted, err)
+	}
+
 	// Serialize nodes, edges, viewport to JSON bytes
 	nodesJSON, _ := json.Marshal(nodesToMaps(req.Msg.GetNodes()))
 	edgesJSON, _ := json.Marshal(edgesToMaps(req.Msg.GetEdges()))
@@ -698,6 +707,9 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		MemoryEmbedder: s.memoryEmbedder,
 		MemoryModel:    s.memoryModel,
 		MemoryDim:      s.memoryDim,
+		SandboxManager: s.sandboxManager,
+		BrowserPool:    s.browserPool,
+		StorageServer:  s.storageServer,
 	})
 	if s.memoryStore != nil && s.memoryEmbedder != nil {
 		eng.RegisterExecutor(&executors.MemoryExecutor{

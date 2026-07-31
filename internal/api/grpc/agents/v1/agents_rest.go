@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -16,7 +17,6 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/agents/skills"
 	"github.com/everstacklabs/everstack/internal/cqrs"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
@@ -390,13 +390,10 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	if sessionID == "" {
 		sessionID = "manual_" + uuid.New().String()
 	}
-	// Tenant must come from the verified request context when present (set by
-	// the tenant middleware / API-key auth). The request body is only a
-	// fallback for single-tenant self-hosted callers and is never trusted over
-	// the authenticated context (audit finding H6: no client-controlled tenant).
-	tenantID := contextkeys.GetTenantID(r.Context())
-	if tenantID == "" {
-		tenantID = body.TenantID
+	tenantID, err := s.resolveTenantID(r.Context(), body.TenantID)
+	if err != nil || tenantID == "" {
+		http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
+		return
 	}
 
 	// Start from template config if provided, otherwise use defaults
@@ -449,7 +446,8 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("handleCreateSandbox: failed to create sandbox")
 		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
-		http.Error(w, string(errResp), http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		http.Error(w, string(errResp), status)
 		return
 	}
 
@@ -464,6 +462,121 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 		"image":        inst.Config.Image,
 		"created_at":   inst.CreatedAt.Format(time.RFC3339),
 		"expires_at":   inst.ExpiresAt.Format(time.RFC3339),
+	})
+}
+
+// handleCreateSandboxConnect handles CreateSandbox via ConnectRPC-style JSON.
+// Request body uses camelCase keys (ConnectRPC JSON convention).
+// Supports template_id: when set, template config is used as base; individual fields override.
+func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Request) {
+	if s.sandboxMgr == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"code": "unavailable", "message": "sandbox feature is not enabled"})
+		return
+	}
+
+	var body struct {
+		TenantID             string   `json:"tenantId"`
+		SessionID            string   `json:"sessionId"`
+		Image                string   `json:"image"`
+		CpuLimit             float64  `json:"cpuLimit"`
+		MemoryMb             float64  `json:"memoryMb"`
+		DiskMb               float64  `json:"diskMb"`
+		TimeoutSeconds       float64  `json:"timeoutSeconds"`
+		NetworkMode          string   `json:"networkMode"`
+		AllowedHosts         []string `json:"allowedHosts"`
+		IdleRetentionSeconds int      `json:"idleRetentionSeconds"`
+		TemplateID           string   `json:"templateId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"code": "invalid_argument", "message": "invalid JSON body"})
+		return
+	}
+
+	sessionID := body.SessionID
+	if sessionID == "" {
+		sessionID = "manual_" + uuid.New().String()
+	}
+	tenantID, err := s.resolveTenantID(r.Context(), body.TenantID)
+	if err != nil || tenantID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		json.NewEncoder(w).Encode(map[string]string{"code": "unauthenticated", "message": "authentication required"})
+		return
+	}
+
+	// Start from template config if provided, otherwise use defaults
+	var cfg sandbox.SandboxConfig
+	if body.TemplateID != "" {
+		t := sandbox.GetTemplate(body.TemplateID)
+		if t == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"code": "invalid_argument", "message": "unknown template: " + body.TemplateID})
+			return
+		}
+		cfg = sandbox.TemplateToSandboxConfig(t)
+	} else {
+		cfg = sandbox.DefaultSandboxConfig()
+		cfg.Enabled = true
+	}
+
+	// Override template defaults with any explicit request fields
+	if body.Image != "" {
+		cfg.Image = body.Image
+	}
+	if body.CpuLimit > 0 && body.CpuLimit <= 8 {
+		cfg.CPULimit = body.CpuLimit
+	}
+	if body.MemoryMb >= 64 && body.MemoryMb <= 8192 {
+		cfg.MemoryMB = int64(body.MemoryMb)
+	}
+	if body.DiskMb >= 64 && body.DiskMb <= sandbox.MaxSandboxDiskMB {
+		cfg.DiskMB = int64(body.DiskMb)
+	}
+	if body.TimeoutSeconds >= 30 && body.TimeoutSeconds <= 3600 {
+		cfg.TimeoutSeconds = int(body.TimeoutSeconds)
+	}
+	switch body.NetworkMode {
+	case "deny", "whitelist", "allow":
+		cfg.NetworkMode = body.NetworkMode
+	}
+	if len(body.AllowedHosts) > 0 {
+		cfg.AllowedHosts = body.AllowedHosts
+	}
+	if body.IdleRetentionSeconds != 0 {
+		cfg.IdleRetentionSeconds = body.IdleRetentionSeconds
+	}
+
+	s.injectPortExposureDomain(&cfg)
+
+	// Use a detached context so container creation completes even if the
+	// HTTP client disconnects (e.g. browser navigates away).
+	createCtx := context.WithoutCancel(r.Context())
+	inst, err := s.sandboxMgr.GetOrCreate(createCtx, sessionID, tenantID, cfg)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Error("handleCreateSandboxConnect: failed to create sandbox")
+		w.Header().Set("Content-Type", "application/json")
+		status, code := http.StatusInternalServerError, "internal"
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]string{"code": code, "message": err.Error()})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"id":          inst.ID,
+		"sessionId":   sessionID,
+		"tenantId":    tenantID,
+		"containerId": inst.ContainerID,
+		"status":      string(inst.Status),
+		"backend":     inst.Backend,
+		"image":       inst.Config.Image,
+		"createdAt":   inst.CreatedAt.Format(time.RFC3339),
+		"expiresAt":   inst.ExpiresAt.Format(time.RFC3339),
 	})
 }
 
@@ -482,6 +595,104 @@ func (s *Server) HandleSandboxStatsHTTP(w http.ResponseWriter, r *http.Request) 
 // handleMemorySetupGateway handles the memory setup endpoint via grpc-gateway.
 func (s *Server) handleMemorySetupGateway(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	s.handleSetupMemoryConnect(w, r)
+}
+
+// handleRecreateSandboxConnect recreates a sandbox from an expired instance's config.
+func (s *Server) handleRecreateSandboxConnect(w http.ResponseWriter, r *http.Request) {
+	if s.sandboxMgr == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"code": "unavailable", "message": "sandbox feature is not enabled"})
+		return
+	}
+
+	var body struct {
+		TenantID  string `json:"tenantId"`
+		SandboxID string `json:"sandboxId"`
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"code": "invalid_argument", "message": "invalid JSON body"})
+		return
+	}
+
+	if body.SandboxID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"code": "invalid_argument", "message": "sandboxId is required"})
+		return
+	}
+
+	// The authenticated context is the only trusted billing identity. Never
+	// accept a tenant ID from the body: that would let an unpaid tenant charge
+	// compute to another organization's Stripe subscription.
+	tenantID, err := s.resolveTenantID(r.Context(), body.TenantID)
+	if err != nil || tenantID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		json.NewEncoder(w).Encode(map[string]string{"code": "unauthenticated", "message": "authentication required"})
+		return
+	}
+	if !s.sandboxOwnedByTenant(r.Context(), body.SandboxID, tenantID) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"code": "not_found", "message": "sandbox not found"})
+		return
+	}
+
+	// Load the expired instance's config from DB
+	cfg, _, err := s.sandboxMgr.GetInstanceConfig(r.Context(), body.SandboxID)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"code": "not_found", "message": err.Error()})
+		return
+	}
+
+	// Generate a new session ID if not provided
+	sessionID := body.SessionID
+	if sessionID == "" {
+		sessionID = "manual_" + uuid.New().String()
+	}
+
+	// Build sandbox config from the stored instance config
+	sandboxCfg := sandbox.SandboxConfig{
+		Enabled:        true,
+		Image:          cfg.Image,
+		CPULimit:       cfg.CPULimit,
+		MemoryMB:       cfg.MemoryMB,
+		DiskMB:         cfg.DiskMB,
+		TimeoutSeconds: cfg.TimeoutSeconds,
+		NetworkMode:    string(cfg.NetworkMode),
+		AllowedHosts:   cfg.AllowedHosts,
+		EnvVars:        cfg.EnvVars,
+	}
+
+	recreateCtx := context.WithoutCancel(r.Context())
+	inst, err := s.sandboxMgr.GetOrCreate(recreateCtx, sessionID, tenantID, sandboxCfg)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Error("handleRecreateSandbox: failed to recreate sandbox")
+		w.Header().Set("Content-Type", "application/json")
+		status, code := http.StatusInternalServerError, "internal"
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]string{"code": code, "message": err.Error()})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"id":          inst.ID,
+		"sessionId":   sessionID,
+		"tenantId":    tenantID,
+		"containerId": inst.ContainerID,
+		"status":      string(inst.Status),
+		"backend":     inst.Backend,
+		"image":       inst.Config.Image,
+		"createdAt":   inst.CreatedAt.Format(time.RFC3339),
+		"expiresAt":   inst.ExpiresAt.Format(time.RFC3339),
+	})
 }
 
 // handleListSandboxTemplatesConnect returns the code-defined template catalog.
@@ -807,8 +1018,8 @@ func (s *Server) handleListSandboxFiles(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// Enforce root allowlist: only /repo, /trooper, or subpaths thereof
-	allowedRoots := []string{"/repo", "/trooper"}
+	// Enforce root allowlist: only /repo, /workspace, or subpaths thereof
+	allowedRoots := []string{"/repo", "/workspace"}
 	allowed := false
 	for _, root := range allowedRoots {
 		if path == root || strings.HasPrefix(path, root+"/") {
@@ -820,7 +1031,7 @@ func (s *Server) handleListSandboxFiles(w http.ResponseWriter, r *http.Request, 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": map[string]string{"code": "invalid_argument", "message": "path must be under /repo or /trooper"},
+			"error": map[string]string{"code": "invalid_argument", "message": "path must be under /repo or /workspace"},
 		})
 		return
 	}
@@ -1028,7 +1239,7 @@ func (s *Server) handleStopSessionTurn(w http.ResponseWriter, r *http.Request, p
 // handleAgentCapabilities returns feature availability flags for the agent UI.
 // GET /v1/agents/capabilities
 func (s *Server) handleAgentCapabilities(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-	webSearchAvailable := os.Getenv("EVS_BRAVE_SEARCH_API_KEY") != ""
+	webSearchAvailable := os.Getenv("EVS_SEARXNG_URL") != ""
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"web_search_available": webSearchAvailable,

@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	runtimesandbox "github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -52,12 +53,19 @@ type Row struct {
 	Config            []byte         `db:"config"` // serialized SandboxConfig JSON
 	Labels            []byte         `db:"labels"` // arbitrary k/v metadata, serialized as JSON object
 	// Auto-lifecycle fields (POR-72): auto-archive and auto-delete thresholds.
-	AutoArchiveAfterDays int            `db:"auto_archive_after_days"` // days before sleeping→archived; 0=disabled
-	AutoDeleteAfterDays  int            `db:"auto_delete_after_days"`  // days before →terminated; -1=never
-	ArchivedAt           sql.NullTime   `db:"archived_at"`
-	CreatedAt            time.Time      `db:"created_at"`
-	UpdatedAt            time.Time      `db:"updated_at"`
-	ShortCode            sql.NullString `db:"short_code"`
+	AutoArchiveAfterDays int          `db:"auto_archive_after_days"` // days before sleeping→archived; 0=disabled
+	AutoDeleteAfterDays  int          `db:"auto_delete_after_days"`  // days before →terminated; -1=never
+	ArchivedAt           sql.NullTime `db:"archived_at"`
+	CreatedAt            time.Time    `db:"created_at"`
+	// BillingStartedAt is the authoritative start of the current allocated-
+	// compute window. It is independent from CreatedAt, which is immutable
+	// across sleep/revive cycles.
+	BillingStartedAt sql.NullTime `db:"billing_started_at"`
+	// BillingEndedAt pins the backend-confirmed end while ledger persistence is
+	// pending, so reconciler retries cannot extend the charge.
+	BillingEndedAt sql.NullTime   `db:"billing_ended_at"`
+	UpdatedAt      time.Time      `db:"updated_at"`
+	ShortCode      sql.NullString `db:"short_code"`
 	// Workspace data refs threaded through stop/archive/revive so the
 	// reconciler-driven lifecycle is data-preserving.
 	WorkspaceSnapshotRef sql.NullString `db:"workspace_snapshot_ref"` // local tarball path written at stop
@@ -99,6 +107,23 @@ var ErrNotFound = errors.New("sandbox row not found")
 // should generate a fresh id rather than silently reuse the dead row.
 var ErrTerminalRow = errors.New("sandbox row exists in terminal state")
 
+const insertPendingQuery = `
+	INSERT INTO sandbox_instances (
+		id, session_id, tenant_id, backend, image, status, config,
+		lifecycle_state, desired_state, name, created_at, updated_at,
+		reconcile_after, reconcile_attempts, persistent, short_code, labels,
+		auto_archive_after_days, auto_delete_after_days,
+		auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
+	) VALUES (
+		$1, $2, $3, $4, $5, $6, $7,
+		$8, $9, $10, NOW(), NOW(),
+		NOW(), 0, $11, $12, $13,
+		$14, $15,
+		$16, $17, $18
+	)
+	ON CONFLICT (id) DO NOTHING
+	RETURNING id`
+
 // InsertPending writes a new pending row and returns it.
 //
 // Idempotency:
@@ -108,23 +133,6 @@ var ErrTerminalRow = errors.New("sandbox row exists in terminal state")
 //     ErrTerminalRow so the caller can generate a fresh id rather
 //     than handing back a dead row that will never run again.
 func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
-	const insertQ = `
-		INSERT INTO sandbox_instances (
-			id, session_id, tenant_id, backend, image, status, config,
-			lifecycle_state, desired_state, name, created_at, updated_at,
-			reconcile_after, reconcile_attempts, persistent, short_code, labels,
-			auto_archive_after_days, auto_delete_after_days,
-			auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7,
-			$8, $9, $10, NOW(), NOW(),
-			NOW(), 0, $11, $12, $13,
-			$14, $15,
-			$16, $17, $18
-		)
-		ON CONFLICT (id) DO NOTHING
-		RETURNING id`
-
 	// Generate a short_code if the caller didn't supply one. Retry on the
 	// (vanishingly rare) unique-violation against the existing index.
 	if !row.ShortCode.Valid || row.ShortCode.String == "" {
@@ -144,7 +152,7 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 	var insertedID string
 	var err error
 	for attempt := 0; attempt < 5; attempt++ {
-		err = r.db.QueryRowxContext(ctx, insertQ,
+		err = r.db.QueryRowxContext(ctx, insertPendingQuery,
 			row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
 			row.Status, row.Config, row.LifecycleState, row.DesiredState,
 			row.Name, row.Persistent, row.ShortCode, row.Labels,
@@ -179,6 +187,109 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 		return existing, ErrTerminalRow
 	}
 	return existing, nil
+}
+
+// InsertPendingWithLimit serializes plan-slot reservations per tenant across
+// gateway replicas. The advisory lock and pending-row insert share one
+// transaction, so two simultaneous requests for the final slot cannot both
+// pass the count.
+func (r *Repository) InsertPendingWithLimit(
+	ctx context.Context,
+	row Row,
+	limit int,
+) (Row, error) {
+	if limit == runtimesandbox.UnlimitedSandboxLimit {
+		return r.InsertPending(ctx, row)
+	}
+	if limit <= 0 {
+		return Row{}, fmt.Errorf("%w: no sandbox slots are available", runtimesandbox.ErrConcurrentSandboxLimit)
+	}
+	if !row.ShortCode.Valid || row.ShortCode.String == "" {
+		code, err := GenerateShortCode()
+		if err != nil {
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: generate short_code: %w", err)
+		}
+		row.ShortCode = sql.NullString{String: code, Valid: true}
+	}
+	if len(row.Labels) == 0 {
+		row.Labels = []byte("{}")
+	}
+
+	for attempt := 0; attempt < 5; attempt++ {
+		tx, err := r.db.BeginTxx(ctx, nil)
+		if err != nil {
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: begin: %w", err)
+		}
+		rollback := func() { _ = tx.Rollback() }
+
+		if _, err := tx.ExecContext(
+			ctx,
+			`SELECT pg_advisory_xact_lock(hashtext($1))`,
+			"sandbox-concurrency:"+row.TenantID,
+		); err != nil {
+			rollback()
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: lock tenant: %w", err)
+		}
+
+		var existing Row
+		err = tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, row.ID)
+		switch {
+		case err == nil:
+			if IsTerminal(existing.LifecycleState) {
+				rollback()
+				return existing, ErrTerminalRow
+			}
+			if err := tx.Commit(); err != nil {
+				return Row{}, fmt.Errorf("InsertPendingWithLimit: commit idempotent read: %w", err)
+			}
+			return existing, nil
+		case !errors.Is(err, sql.ErrNoRows):
+			rollback()
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: read existing: %w", err)
+		}
+
+		var used int
+		if used >= limit {
+			rollback()
+			return Row{}, fmt.Errorf(
+				"%w: %d of %d slots are allocated; stop or sleep a sandbox before starting another",
+				runtimesandbox.ErrConcurrentSandboxLimit,
+				used,
+				limit,
+			)
+		}
+
+		var insertedID string
+		err = tx.QueryRowxContext(ctx, insertPendingQuery,
+			row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
+			row.Status, row.Config, row.LifecycleState, row.DesiredState,
+			row.Name, row.Persistent, row.ShortCode, row.Labels,
+			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
+			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes,
+		).Scan(&insertedID)
+		if isShortCodeCollision(err) {
+			rollback()
+			code, genErr := GenerateShortCode()
+			if genErr != nil {
+				return Row{}, fmt.Errorf("InsertPendingWithLimit: regenerate short_code: %w", genErr)
+			}
+			row.ShortCode = sql.NullString{String: code, Valid: true}
+			continue
+		}
+		if err != nil {
+			rollback()
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: insert: %w", err)
+		}
+		if err := tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, insertedID); err != nil {
+			rollback()
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: read inserted: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: commit: %w", err)
+		}
+		return existing, nil
+	}
+	return Row{}, fmt.Errorf("InsertPendingWithLimit: could not allocate a unique short code")
 }
 
 // GetByID returns a row by id, or ErrNotFound.
@@ -374,6 +485,10 @@ func (r *Repository) ReleaseLease(ctx context.Context, id, leaderID string) erro
 // Resets reconcile_attempts, clears the lease and any error breadcrumbs,
 // and stamps the lifecycle timestamps:
 //   - stopped_at set when entering sleeping, cleared when running
+//   - billing_started_at set only when ENTERING running, preserved for a
+//     running→running maintenance write, and cleared after compute is gone
+//   - billing_ended_at cleared when a new window starts or a closed state lands;
+//     while a close is retrying it retains the first backend-confirmed end
 //   - last_used_at reset when entering running so the idle clock
 //     restarts after a revive
 //   - archived_at set when entering archived
@@ -388,44 +503,6 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	const q = `
-		UPDATE sandbox_instances
-		SET lifecycle_state     = $2::text,
-		    status              = $3,
-		    desired_state       = $4,
-		    container_id        = $5,
-		    agent_target        = $6,
-		    error               = $7,
-		    reconcile_after     = $8,
-		    workspace_snapshot_ref = $9,
-		    workspace_archive_ref  = $10,
-		    reconcile_attempts  = 0,
-		    -- Forward progress clears the auto-recovery counter: any
-		    -- successful transition (incl. error→reviving→running) means
-		    -- the row is healthy again, so a future death starts clean.
-		    recovery_attempts   = 0,
-		    reconcile_locked_by = NULL,
-		    reconcile_locked_at = NULL,
-		    error_reason        = NULL,
-		    error_at            = NULL,
-		    stopped_at          = CASE
-		        WHEN $2::text = 'sleeping' THEN NOW()
-		        WHEN $2::text = 'running'  THEN NULL
-		        ELSE stopped_at END,
-		    archived_at         = CASE
-		        WHEN $2::text = 'archived' THEN NOW()
-		        WHEN $2::text = 'running'  THEN NULL
-		        ELSE archived_at END,
-		    last_used_at        = CASE WHEN $2::text = 'running' THEN NOW() ELSE last_used_at END,
-		    updated_at          = NOW()
-		WHERE id = $1 AND ($11 = '' OR reconcile_locked_by = $11)`
-	res, err := tx.ExecContext(ctx, q,
-		next.ID, next.LifecycleState, next.Status, next.DesiredState,
-		next.ContainerID, next.AgentTarget, next.Error,
-		next.ReconcileAfter,
-		next.WorkspaceSnapshotRef, next.WorkspaceArchiveRef,
-		leaderID,
-	)
 	if err != nil {
 		return fmt.Errorf("ApplyTransition: %w", err)
 	}
@@ -697,8 +774,7 @@ func (r *Repository) MarkError(ctx context.Context, id, reason string) error {
 // Idempotent: calling Stop twice on the same row is fine — the
 // second call's CASE doesn't match (current is 'stopping', not
 // 'running') so lifecycle_state stays put.
-func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) error {
-	const q = `
+const setDesiredStateQuery = `
 		UPDATE sandbox_instances
 		SET desired_state = $2::text,
 		    lifecycle_state = CASE
@@ -718,13 +794,95 @@ func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) er
 		    reconcile_after = NOW(),
 		    updated_at = NOW()
 		WHERE id = $1`
-	res, err := r.db.ExecContext(ctx, q, id, desired)
+
+func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) error {
+	res, err := r.db.ExecContext(ctx, setDesiredStateQuery, id, desired)
 	if err != nil {
 		return fmt.Errorf("SetDesiredState: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// SetDesiredStateWithLimit applies a running/revive request under the same
+// cross-replica tenant lock used by creates. Non-running desired states do not
+// consume a new slot and use the ordinary path.
+func (r *Repository) SetDesiredStateWithLimit(
+	ctx context.Context,
+	id, desired string,
+	limit int,
+) error {
+	if desired != DesireRunning || limit == runtimesandbox.UnlimitedSandboxLimit {
+		return r.SetDesiredState(ctx, id, desired)
+	}
+	if limit <= 0 {
+		return fmt.Errorf("%w: no sandbox slots are available", runtimesandbox.ErrConcurrentSandboxLimit)
+	}
+
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("SetDesiredStateWithLimit: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var tenantID string
+	if err := tx.GetContext(ctx, &tenantID, `SELECT tenant_id FROM sandbox_instances WHERE id = $1`, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("SetDesiredStateWithLimit: resolve tenant: %w", err)
+	}
+	if _, err := tx.ExecContext(
+		ctx,
+		`SELECT pg_advisory_xact_lock(hashtext($1))`,
+		"sandbox-concurrency:"+tenantID,
+	); err != nil {
+		return fmt.Errorf("SetDesiredStateWithLimit: lock tenant: %w", err)
+	}
+
+	var lifecycleState string
+	if err := tx.GetContext(
+		ctx,
+		&lifecycleState,
+		`SELECT lifecycle_state FROM sandbox_instances WHERE id = $1 FOR UPDATE`,
+		id,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("SetDesiredStateWithLimit: lock sandbox: %w", err)
+	}
+
+	// An already-active or already-converging sandbox owns its existing slot;
+	// idempotent retries must not be rejected merely because the tenant is at
+	// capacity.
+	needsNewSlot := lifecycleState == StateSleeping ||
+		lifecycleState == "stopped" ||
+		lifecycleState == StateArchived
+	if needsNewSlot {
+		var used int
+		if used >= limit {
+			return fmt.Errorf(
+				"%w: %d of %d slots are allocated; stop or sleep a sandbox before starting another",
+				runtimesandbox.ErrConcurrentSandboxLimit,
+				used,
+				limit,
+			)
+		}
+	}
+
+	res, err := tx.ExecContext(ctx, setDesiredStateQuery, id, desired)
+	if err != nil {
+		return fmt.Errorf("SetDesiredStateWithLimit: update: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("SetDesiredStateWithLimit: commit: %w", err)
 	}
 	return nil
 }
@@ -814,27 +972,3 @@ func nextBackoffAt(attempts int) time.Time {
 
 // (pq.Array is used directly in ClaimDue's stampQ now — the local
 // shim was reinventing what lib/pq already does correctly.)
-
-// selectColumns is the canonical projection for Row scans. Kept as a
-// const so every read query stays in lockstep with the struct.
-const selectColumns = `
-	SELECT id, tenant_id, session_id, status, lifecycle_state,
-	       COALESCE(desired_state, 'running') AS desired_state,
-	       COALESCE(reconcile_after, NOW())   AS reconcile_after,
-	       COALESCE(reconcile_attempts, 0)    AS reconcile_attempts,
-	       reconcile_locked_by, reconcile_locked_at, agent_target,
-	       container_id, error, COALESCE(backend, '') AS backend,
-	       COALESCE(name, '') AS name, COALESCE(image, '') AS image,
-	       agent_id, COALESCE(persistent, false) AS persistent,
-	       COALESCE(config, '{}'::jsonb) AS config,
-	       COALESCE(labels, '{}'::jsonb) AS labels,
-	       COALESCE(auto_archive_after_days, 7)  AS auto_archive_after_days,
-	       COALESCE(auto_delete_after_days,  -1) AS auto_delete_after_days,
-	       archived_at,
-	       created_at, COALESCE(updated_at, created_at) AS updated_at,
-	       short_code,
-	       workspace_snapshot_ref, workspace_archive_ref,
-	       error_reason, error_at,
-	       COALESCE(recovery_attempts, 0) AS recovery_attempts,
-	       auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
-	FROM sandbox_instances`

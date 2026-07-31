@@ -86,7 +86,7 @@ export const EventsTable = ({
             width: 180,
             minWidth: 140,
             render: (row: typeof userEvents[0]) => (
-                <span className='break-words text-sm text-white/70'>{row.transformed.createdAt}</span>
+                <span className='break-words text-sm text-white/70 light:text-black/70'>{row.transformed.createdAt}</span>
             )
         },
         {
@@ -111,8 +111,8 @@ export const EventsTable = ({
                             <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
                                 <AlertCircle className='size-12 text-rose-400' />
                                 <div className='space-y-1'>
-                                    <div className='text-white/90 font-semibold'>Error Loading Events</div>
-                                    <div className='text-white/50 text-xs max-w-md'>
+                                    <div className='text-white/90 font-semibold light:text-black/90'>Error Loading Events</div>
+                                    <div className='text-white/50 text-xs max-w-md light:text-black/50'>
                                         {error.message || 'An unexpected error occurred while loading events.'}
                                     </div>
                                 </div>
@@ -130,8 +130,8 @@ export const EventsTable = ({
                                         <Iconify.Icon icon='solar:list-outline' className='size-8 text-brand-secondary-400' />
                                     </div>
                                 </div>
-                                <h3 className='text-base font-medium text-white mb-2'>No events found</h3>
-                                <p className='text-sm text-white/50 max-w-sm text-center leading-relaxed'>
+                                <h3 className='text-base font-medium text-white mb-2 light:text-brand-main-50'>No events found</h3>
+                                <p className='text-sm text-white/50 max-w-sm text-center leading-relaxed light:text-black/50'>
                                     No events found for the selected time range. Try adjusting your time range.
                                 </p>
                             </div>
@@ -142,7 +142,7 @@ export const EventsTable = ({
                     columns.map((column, colIdx) => (
                         <div
                             key={colIdx}
-                            className={`px-4 py-1 flex items-center text-sm text-white/90 min-w-0 ${column.className || ''}`}
+                            className={`px-4 py-1 flex items-center text-sm text-white/90 min-w-0 light:text-black/90${column.className || ''} light:text-black/90`}
                         >
                             {column.render ? column.render(row) : null}
                         </div>
@@ -158,7 +158,7 @@ export const EventsTable = ({
                                 return userEvent ? getEventTypeLabel(userEvent.original.type) : 'Event Details'
                             })()}
                         </div>
-                        <div className='text-xs text-white/70'>
+                        <div className='text-xs text-white/70 light:text-black/70'>
                             {(() => {
                                 const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
                                 return userEvent?.transformed.createdAt
@@ -167,7 +167,7 @@ export const EventsTable = ({
                         {(() => {
                             const userEvent = userEvents.find(({ original }) => original.id === currentRowId)
                             return userEvent?.transformed.message && (
-                                <div className='text-sm text-white/80 mt-2'>
+                                <div className='text-sm text-white/80 mt-2 light:text-black/80'>
                                     {userEvent.transformed.message}
                                 </div>
                             )

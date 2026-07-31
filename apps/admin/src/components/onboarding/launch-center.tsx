@@ -7,8 +7,14 @@ import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
 import { ApiKeyType } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
+import { InterfaceDensityCards } from '@/components/common/interface-density-cards'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { isCloudManaged } from '@/lib/cloud-mode'
+import {
+  type InterfaceDensity,
+  persistInterfaceDensity,
+  readStoredInterfaceDensity,
+} from '@/lib/interface-density'
 import { AgentFormDialog } from '@/components/deployments/agents'
 import type { AgentDefinition } from '@/server/agents'
 import { ConfigureProviderSheet } from '@/components/providers'
@@ -17,8 +23,14 @@ import { useCreateAgent, useUpdateAgent } from '@/hooks/deployments/use-agents'
 import { useCreateSandbox } from '@/hooks/deployments/use-sandbox'
 import { AgentLifecycleMode, type CreateAgentParams } from '@/server/agents'
 import type { SandboxTemplate } from '@/server/sandbox'
-import { useOnboarding, type OnboardingLaunchStep } from '@/hooks/use-onboarding'
-import { type OnboardingPath, useOnboardingStore } from '@/stores/onboarding-store'
+import {
+  useOnboarding,
+  type OnboardingLaunchStep,
+} from '@/hooks/use-onboarding'
+import {
+  type OnboardingPath,
+  useOnboardingStore,
+} from '@/stores/onboarding-store'
 
 const {
   Tabs,
@@ -34,7 +46,8 @@ const {
 
 // Brand sans (Geist, loaded via the Google Fonts link in index.html), applied
 // scoped to onboarding. No monospace anywhere, per design direction.
-const BRAND_SANS = '"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif'
+const BRAND_SANS =
+  '"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif'
 
 type LaunchPathConfig = {
   id: OnboardingPath
@@ -56,7 +69,8 @@ const LAUNCH_PATHS: LaunchPathConfig[] = [
     icon: 'ri:apps-ai-line',
     estimate: '~5 min',
     railHeadline: 'Ship your first agent.',
-    railSub: 'Connect a model, create an agent, then watch its first request land in your logs.',
+    railSub:
+      'Connect a model, create an agent, then watch its first request land in your logs.',
   },
   {
     id: 'gateway',
@@ -66,7 +80,8 @@ const LAUNCH_PATHS: LaunchPathConfig[] = [
     icon: 'mingcute:route-line',
     estimate: '~3 min',
     railHeadline: 'Route your first request.',
-    railSub: 'Point traffic at Everstack with the SDK and watch it appear in your logs.',
+    railSub:
+      'Point traffic at Everstack with the SDK and watch it appear in your logs.',
   },
   {
     id: 'production',
@@ -104,7 +119,9 @@ function gatewayBase(): string {
   } catch {
     // fall through to origin
   }
-  return typeof window !== 'undefined' ? window.location.origin : 'https://your-instance.everstack.ai'
+  return typeof window !== 'undefined'
+    ? window.location.origin
+    : 'https://your-instance.everstack.ai'
 }
 
 function defaultModel(hasOpenAI: boolean): string {
@@ -369,12 +386,18 @@ export function LaunchCenter() {
 
   const handleSelectPath = (path: OnboardingPath) => {
     selectPath(path)
-    navigate({ to: '/', search: (prev) => ({ ...prev, obPath: path, obStep: undefined }) })
+    navigate({
+      to: '/',
+      search: (prev) => ({ ...prev, obPath: path, obStep: undefined }),
+    })
   }
 
   const handleClearPath = () => {
     clearPath()
-    navigate({ to: '/', search: () => ({ obPath: undefined, obStep: undefined }) })
+    navigate({
+      to: '/',
+      search: () => ({ obPath: undefined, obStep: undefined }),
+    })
   }
 
   // Cloud-managed instances run on app.everstack.ai already, so the
@@ -405,7 +428,13 @@ export function LaunchCenter() {
   }
 
   if (selectedPath === null || (cloud && selectedPath === 'production')) {
-    return <PathChooser cloud={cloud} onSelect={handleSelectPath} onSkip={skipForNow} />
+    return (
+      <PathChooser
+        cloud={cloud}
+        onSelect={handleSelectPath}
+        onSkip={skipForNow}
+      />
+    )
   }
 
   if (selectedPath === 'production') {
@@ -427,7 +456,13 @@ export function LaunchCenter() {
 
 // ─── Frame + brand ──────────────────────────────────────────────────
 
-function OnboardingFrame({ left, right }: { left: ReactNode; right: ReactNode }) {
+function OnboardingFrame({
+  left,
+  right,
+}: {
+  left: ReactNode
+  right: ReactNode
+}) {
   return (
     <div
       className="relative h-full overflow-hidden bg-brand-main-950 text-brand-main-50"
@@ -464,24 +499,30 @@ function PathChooser({
   onSelect: (path: OnboardingPath) => void
   onSkip: () => void
 }) {
-  const paths = cloud ? LAUNCH_PATHS.filter((p) => p.id !== 'production') : LAUNCH_PATHS
+  const paths = cloud
+    ? LAUNCH_PATHS.filter((p) => p.id !== 'production')
+    : LAUNCH_PATHS
   return (
     <OnboardingFrame
       left={
         <div className="flex min-h-full flex-col">
           <div className="flex flex-1 flex-col justify-center py-10">
-            <p className="text-xs font-medium uppercase tracking-[0.2em] text-brand-secondary-300">First run</p>
+            <p className="text-xs font-medium uppercase tracking-[0.2em] text-brand-secondary-300">
+              First run
+            </p>
             <h1 className="mt-4 text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
               Let&apos;s get your first
               <br />
               request flowing.
             </h1>
             <p className="mt-4 max-w-sm text-sm leading-6 text-brand-main-200">
-              Pick how you want to start. Everstack walks you through it one step at a time, and you can switch
-              paths whenever you like.
+              Pick how you want to start. Everstack walks you through it one
+              step at a time, and you can switch paths whenever you like.
             </p>
           </div>
-          <div className="text-[11px] text-brand-main-300">everstack · self-hosted</div>
+          <div className="text-[11px] text-brand-main-300">
+            everstack · self-hosted
+          </div>
         </div>
       }
       right={
@@ -502,15 +543,21 @@ function PathChooser({
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-brand-main-50">{path.title}</span>
+                    <span className="text-sm font-medium text-brand-main-50">
+                      {path.title}
+                    </span>
                     <span className="rounded border border-brand-main-600 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-brand-main-200">
                       {path.eyebrow}
                     </span>
                   </span>
-                  <span className="mt-1 block text-xs leading-5 text-brand-main-200">{path.description}</span>
+                  <span className="mt-1 block text-xs leading-5 text-brand-main-200">
+                    {path.description}
+                  </span>
                 </span>
                 <span className="flex shrink-0 flex-col items-end gap-1.5">
-                  <span className="text-[11px] text-brand-main-300">{path.estimate}</span>
+                  <span className="text-[11px] text-brand-main-300">
+                    {path.estimate}
+                  </span>
                   <Iconify.Icon
                     icon="lucide:arrow-right"
                     className="size-4 text-brand-main-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-secondary-300"
@@ -564,9 +611,12 @@ function ConsoleWizard({
   // A step pinned in the URL wins (deep-link / spine click); otherwise show the
   // first incomplete step so the flow still auto-advances.
   const current =
-    steps.find((s) => s.id === search.obStep) ?? steps.find((s) => !s.complete) ?? steps[steps.length - 1]
+    steps.find((s) => s.id === search.obStep) ??
+    steps.find((s) => !s.complete) ??
+    steps[steps.length - 1]
   const isTest = current?.id === 'test'
-  const pathConfig = LAUNCH_PATHS.find((p) => p.id === activePath) ?? LAUNCH_PATHS[0]
+  const pathConfig =
+    LAUNCH_PATHS.find((p) => p.id === activePath) ?? LAUNCH_PATHS[0]
   const snippets = useMemo(
     () => buildSnippets(activePath, firstAgentId, hasOpenAI),
     [activePath, firstAgentId, hasOpenAI],
@@ -585,7 +635,10 @@ function ConsoleWizard({
 
   const openResult = () => {
     if (activePath === 'agent' && firstAgentId) {
-      navigate({ to: '/deployments/agents/$agentId/chat', params: { agentId: firstAgentId } })
+      navigate({
+        to: '/deployments/agents/$agentId/chat',
+        params: { agentId: firstAgentId },
+      })
       return
     }
     navigate({ to: '/observability/logs' })
@@ -619,11 +672,18 @@ function ConsoleWizard({
     // Agent, sandbox, and test actions all live in the right panel now (the
     // galleries and the StepNav "Open chat" finish button), so the spine
     // carries no inline action for them.
-    if (step.id === 'agent' || step.id === 'sandbox' || step.id === 'test') {
+    if (
+      step.id === 'density' ||
+      step.id === 'agent' ||
+      step.id === 'sandbox' ||
+      step.id === 'test'
+    ) {
       return null
     }
     // api-key step: generate inline and show the masked key pill.
-    return <ApiKeyAction testKey={testKey} onKey={setTestKey} onPin={pinCurrent} />
+    return (
+      <ApiKeyAction testKey={testKey} onKey={setTestKey} onPin={pinCurrent} />
+    )
   }
 
   return (
@@ -631,7 +691,7 @@ function ConsoleWizard({
       <OnboardingFrame
         left={
           <div className="flex min-h-full flex-col">
-              <div className="mt-12">
+            <div className="mt-12">
               <button
                 type="button"
                 onClick={onChangePath}
@@ -641,8 +701,12 @@ function ConsoleWizard({
                 <span className="text-brand-main-500">·</span>
                 <span className="text-brand-main-300">change</span>
               </button>
-              <h1 className="mt-3 text-2xl font-semibold tracking-tight md:text-[28px]">{pathConfig.railHeadline}</h1>
-              <p className="mt-2 max-w-sm text-sm leading-6 text-brand-main-200">{pathConfig.railSub}</p>
+              <h1 className="mt-3 text-2xl font-semibold tracking-tight md:text-[28px]">
+                {pathConfig.railHeadline}
+              </h1>
+              <p className="mt-2 max-w-sm text-sm leading-6 text-brand-main-200">
+                {pathConfig.railSub}
+              </p>
             </div>
             <div className="mt-9 flex-1">
               <Spine
@@ -650,7 +714,10 @@ function ConsoleWizard({
                 currentId={current?.id}
                 renderAction={renderAction}
                 onSelectStep={(id) =>
-                  navigate({ to: '/', search: (prev) => ({ ...prev, obStep: id }) })
+                  navigate({
+                    to: '/',
+                    search: (prev) => ({ ...prev, obStep: id }),
+                  })
                 }
               />
             </div>
@@ -664,7 +731,11 @@ function ConsoleWizard({
                 Different path
               </button>
               <span className="text-brand-main-600">·</span>
-              <button type="button" onClick={onSkip} className="transition-colors hover:text-brand-main-100">
+              <button
+                type="button"
+                onClick={onSkip}
+                className="transition-colors hover:text-brand-main-100"
+              >
                 Skip for now
               </button>
             </div>
@@ -676,7 +747,9 @@ function ConsoleWizard({
                 each step's content is built compact enough to fit it without
                 scrolling. */}
             <div className="flex min-h-[34rem] w-full flex-col justify-center">
-              {current?.id === 'agent' ? (
+              {current?.id === 'density' ? (
+                <DensityGallery onChoose={goToNextStep} />
+              ) : current?.id === 'agent' ? (
                 <AgentGallery
                   hasOpenAI={hasOpenAI}
                   firstAgent={firstAgent}
@@ -771,7 +844,10 @@ function Spine({
         const isLast = index === steps.length - 1
         const action = isCurrent && renderAction ? renderAction(step) : null
         return (
-          <li key={step.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5">
+          <li
+            key={step.id}
+            className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5"
+          >
             <div className="flex flex-col items-center">
               <motion.span
                 initial={false}
@@ -786,13 +862,19 @@ function Spine({
                       : 'border-brand-main-700 bg-brand-main-900 text-brand-main-300',
                 )}
               >
-                {step.complete ? <Iconify.Icon icon="lucide:check" className="size-3.5" /> : index + 1}
+                {step.complete ? (
+                  <Iconify.Icon icon="lucide:check" className="size-3.5" />
+                ) : (
+                  index + 1
+                )}
               </motion.span>
               {!isLast && (
                 <span
                   className={cn(
                     'my-1.5 w-px flex-1',
-                    step.complete ? 'bg-brand-secondary-500/40' : 'bg-brand-main-700',
+                    step.complete
+                      ? 'bg-brand-secondary-500/40'
+                      : 'bg-brand-main-700',
                   )}
                 />
               )}
@@ -814,7 +896,9 @@ function Spine({
                 {step.label}
               </button>
               {isCurrent && (
-                <p className="mt-1 max-w-xs text-xs leading-5 text-brand-main-200">{step.description}</p>
+                <p className="mt-1 max-w-xs text-xs leading-5 text-brand-main-200">
+                  {step.description}
+                </p>
               )}
               {action && <div className="mt-3">{action}</div>}
             </div>
@@ -825,7 +909,34 @@ function Spine({
   )
 }
 
-function ProviderQuickPick({ onSelect }: { onSelect: (provider: string) => void }) {
+function DensityGallery({ onChoose }: { onChoose: () => void }) {
+  const [density, setDensity] = useState<InterfaceDensity | null>(() =>
+    readStoredInterfaceDensity(),
+  )
+
+  const chooseDensity = (value: InterfaceDensity) => {
+    persistInterfaceDensity(value)
+    setDensity(value)
+    onChoose()
+  }
+
+  return (
+    <GalleryShell
+      eyebrow="Step · layout"
+      title="Choose your layout density"
+      subtitle="Pick the default feel before you start. You can change this later in Settings."
+      bodyClassName="space-y-2"
+    >
+      <InterfaceDensityCards value={density} onChange={chooseDensity} />
+    </GalleryShell>
+  )
+}
+
+function ProviderQuickPick({
+  onSelect,
+}: {
+  onSelect: (provider: string) => void
+}) {
   const navigate = useNavigate()
   return (
     <div className="space-y-2.5">
@@ -871,7 +982,10 @@ function ApiKeyAction({
   const generate = async () => {
     setError(null)
     try {
-      const res = await createApiKey.mutateAsync({ name: 'Onboarding key', type: ApiKeyType.USER })
+      const res = await createApiKey.mutateAsync({
+        name: 'Onboarding key',
+        type: ApiKeyType.USER,
+      })
       const key = res.apiKey?.hash
       if (!key) throw new Error('No key was returned')
       onKey(key)
@@ -886,15 +1000,24 @@ function ApiKeyAction({
   }
   return (
     <div className="space-y-2">
-      <Button onClick={generate} disabled={createApiKey.isPending} className="gap-2">
+      <Button
+        onClick={generate}
+        disabled={createApiKey.isPending}
+        className="gap-2"
+      >
         {createApiKey.isPending ? (
-          <Iconify.Icon icon="lucide:loader-2" className="size-4 animate-spin" />
+          <Iconify.Icon
+            icon="lucide:loader-2"
+            className="size-4 animate-spin"
+          />
         ) : (
           <Iconify.Icon icon="ph:key-bold" className="size-4" />
         )}
         Generate API key
       </Button>
-      {error && <p className="text-[11px] text-red-300">{error}</p>}
+      {error && (
+        <p className="text-[11px] text-red-300 light:text-red-600">{error}</p>
+      )}
     </div>
   )
 }
@@ -931,9 +1054,15 @@ function ApiKeyPill({ keyValue }: { keyValue: string }) {
         title="Click to reveal and copy"
         className="group flex w-full max-w-sm items-center gap-2 rounded border-2 border-dashed border-brand-main-600 bg-brand-main-900/60 px-3 py-2.5 text-left transition-colors hover:border-brand-secondary-500/60 hover:bg-brand-main-900"
       >
-        <Iconify.Icon icon="ph:key-bold" className="size-3.5 shrink-0 text-brand-secondary-300" />
+        <Iconify.Icon
+          icon="ph:key-bold"
+          className="size-3.5 shrink-0 text-brand-secondary-300"
+        />
         <span
-          className={cn('flex-1 text-xs text-brand-main-100', revealed && 'break-all')}
+          className={cn(
+            'flex-1 text-xs text-brand-main-100',
+            revealed && 'break-all',
+          )}
           style={{ fontFamily: BRAND_SANS }}
         >
           {revealed ? keyValue : maskApiKey(keyValue)}
@@ -942,12 +1071,13 @@ function ApiKeyPill({ keyValue }: { keyValue: string }) {
           icon={copied ? 'lucide:check' : 'lucide:copy'}
           className={cn(
             'size-3.5 shrink-0',
-            copied ? 'text-emerald-400' : 'text-brand-main-300 group-hover:text-brand-main-100',
           )}
         />
       </button>
       <p className="text-[11px] text-brand-main-300">
-        {copied ? 'Copied to clipboard.' : 'Click to reveal and copy, then paste it into the snippet.'}
+        {copied
+          ? 'Copied to clipboard.'
+          : 'Click to reveal and copy, then paste it into the snippet.'}
       </p>
     </div>
   )
@@ -981,7 +1111,9 @@ function GalleryShell({
         <span className="text-[11px] font-medium uppercase tracking-[0.16em] text-brand-secondary-300">
           {eyebrow}
         </span>
-        <h2 className="mt-1 text-lg font-semibold text-brand-main-50">{title}</h2>
+        <h2 className="mt-1 text-lg font-semibold text-brand-main-50">
+          {title}
+        </h2>
         <p className="mt-1 text-xs leading-5 text-brand-main-300">{subtitle}</p>
       </div>
       <div className={bodyClassName ?? 'space-y-2.5'}>{children}</div>
@@ -1027,7 +1159,9 @@ function AgentGallery({
   // Highlight the active template: the one just clicked, else inferred from the
   // existing agent's name (templates create with stable names).
   const activeId =
-    selectedId ?? AGENT_TEMPLATES.find((t) => t.build(model).name === firstAgent?.name)?.id ?? null
+    selectedId ??
+    AGENT_TEMPLATES.find((t) => t.build(model).name === firstAgent?.name)?.id ??
+    null
 
   const apply = (template: AgentTemplate) => {
     if (pendingId) return
@@ -1037,7 +1171,9 @@ function AgentGallery({
     onPin()
     const params = template.build(model)
     const onError = (err: unknown) => {
-      setError(err instanceof Error ? err.message : 'Could not apply the template')
+      setError(
+        err instanceof Error ? err.message : 'Could not apply the template',
+      )
     }
     if (targetId) {
       // Wholesale replace so the agent matches the new template exactly.
@@ -1078,7 +1214,7 @@ function AgentGallery({
       }
     >
       {error && (
-        <div className="flex items-center gap-1.5 rounded border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px] text-red-200">
+        <div className="flex items-center gap-1.5 rounded border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px] text-red-200 light:text-red-700">
           <Iconify.Icon icon="lucide:triangle-alert" className="size-3.5" />
           {error}
         </div>
@@ -1086,7 +1222,9 @@ function AgentGallery({
       {AGENT_TEMPLATES.map((template) => {
         const isPending = pendingId === template.id
         const isActive = activeId === template.id
-        const hasSandbox = !!(template.build(model).config as { sandbox?: unknown } | undefined)?.sandbox
+        const hasSandbox = !!(
+          template.build(model).config as { sandbox?: unknown } | undefined
+        )?.sandbox
         return (
           <button
             key={template.id}
@@ -1112,12 +1250,17 @@ function AgentGallery({
                 )}
               >
                 {isPending ? (
-                  <Iconify.Icon icon="lucide:loader-2" className="size-4 animate-spin" />
+                  <Iconify.Icon
+                    icon="lucide:loader-2"
+                    className="size-4 animate-spin"
+                  />
                 ) : (
                   <Iconify.Icon icon={template.icon} className="size-4" />
                 )}
               </span>
-              <span className="text-sm font-medium text-brand-main-50">{template.title}</span>
+              <span className="text-sm font-medium text-brand-main-50">
+                {template.title}
+              </span>
               {hasSandbox && (
                 <span className="inline-flex items-center gap-1 rounded bg-brand-main-800 px-1.5 py-0.5 text-[10px] text-brand-main-200">
                   <Iconify.Icon icon="lucide:box" className="size-3" />
@@ -1131,7 +1274,9 @@ function AgentGallery({
                 </span>
               )}
             </div>
-            <p className="text-xs leading-5 text-brand-main-200">{template.tagline}</p>
+            <p className="text-xs leading-5 text-brand-main-200">
+              {template.tagline}
+            </p>
             <div className="flex flex-wrap gap-1.5">
               {template.tags.map((tag) => (
                 <Chip key={tag}>{tag}</Chip>
@@ -1162,7 +1307,7 @@ const SANDBOX_PRESETS: SandboxTemplate[] = [
     diskMb: 1024,
     timeoutSeconds: 300,
     networkMode: 'whitelist',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
   {
     id: 'sb_perf',
@@ -1177,7 +1322,7 @@ const SANDBOX_PRESETS: SandboxTemplate[] = [
     diskMb: 2048,
     timeoutSeconds: 600,
     networkMode: 'whitelist',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
   {
     id: 'sb_ubuntu',
@@ -1192,7 +1337,7 @@ const SANDBOX_PRESETS: SandboxTemplate[] = [
     diskMb: 2048,
     timeoutSeconds: 300,
     networkMode: 'whitelist',
-    workDir: '/trooper',
+    workDir: '/workspace',
   },
 ]
 
@@ -1229,7 +1374,8 @@ function SandboxGallery({
     setPendingId(tpl.id)
     setAppliedId(tpl.id)
     onPin()
-    const existing = (firstAgent.config as Record<string, any> | undefined) ?? {}
+    const existing =
+      (firstAgent.config as Record<string, any> | undefined) ?? {}
     try {
       if (cloud) {
         // Eagerly provision a real sandbox, then link the agent to it. Order
@@ -1250,7 +1396,11 @@ function SandboxGallery({
           lifecycleMode: AgentLifecycleMode.PERSISTENT,
           config: {
             ...existing,
-            sandbox: { enabled: true, linked_session_id: sb.sessionId, persistent: true },
+            sandbox: {
+              enabled: true,
+              linked_session_id: sb.sessionId,
+              persistent: true,
+            },
           },
         })
       } else {
@@ -1276,7 +1426,9 @@ function SandboxGallery({
       }
       setProvisioned(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not provision the sandbox')
+      setError(
+        err instanceof Error ? err.message : 'Could not provision the sandbox',
+      )
     } finally {
       setPendingId(null)
     }
@@ -1303,15 +1455,17 @@ function SandboxGallery({
       bodyClassName="space-y-2"
     >
       {error && (
-        <div className="flex items-center gap-1.5 rounded border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px] text-red-200">
+        <div className="flex items-center gap-1.5 rounded border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px] text-red-200 light:text-red-700">
           <Iconify.Icon icon="lucide:triangle-alert" className="size-3.5" />
           {error}
         </div>
       )}
       {provisioned && !error && (
-        <div className="flex items-center gap-1.5 rounded border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+        <div className="flex items-center gap-1.5 rounded border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200 light:text-emerald-700">
           <Iconify.Icon icon="lucide:check" className="size-3.5" />
-          {cloud ? 'Sandbox provisioned and linked to your agent.' : 'Sandbox configured — it spins up on the first run.'}
+          {cloud
+            ? 'Sandbox provisioned and linked to your agent.'
+            : 'Sandbox configured — it spins up on the first run.'}
         </div>
       )}
       {SANDBOX_PRESETS.map((tpl) => {
@@ -1332,14 +1486,22 @@ function SandboxGallery({
           >
             <span className="flex size-8 shrink-0 items-center justify-center rounded bg-brand-main-800 text-brand-main-100">
               {isPending ? (
-                <Iconify.Icon icon="lucide:loader-2" className="size-4 animate-spin" />
+                <Iconify.Icon
+                  icon="lucide:loader-2"
+                  className="size-4 animate-spin"
+                />
               ) : (
-                <Iconify.Icon icon={tpl.icon || 'lucide:box'} className="size-4" />
+                <Iconify.Icon
+                  icon={tpl.icon || 'lucide:box'}
+                  className="size-4"
+                />
               )}
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <span className="text-sm font-medium text-brand-main-50">{tpl.name}</span>
+                <span className="text-sm font-medium text-brand-main-50">
+                  {tpl.name}
+                </span>
                 {isPending && (
                   <span className="inline-flex items-center gap-1 rounded bg-brand-main-800 px-1.5 py-0.5 text-[10px] text-brand-main-200">
                     {cloud ? 'Provisioning…' : 'Saving…'}
@@ -1352,7 +1514,9 @@ function SandboxGallery({
                   </span>
                 )}
               </div>
-              <p className="text-xs leading-5 text-brand-main-200">{tpl.description}</p>
+              <p className="text-xs leading-5 text-brand-main-200">
+                {tpl.description}
+              </p>
             </div>
             <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
               <Chip>{tpl.cpuLimit} vCPU</Chip>
@@ -1410,7 +1574,12 @@ function StepNav({
   const next = idx < steps.length - 1 ? steps[idx + 1] : null
   return (
     <div className="mx-auto mt-5 flex w-full max-w-2xl items-center justify-between">
-      <Button variant="outline" onClick={() => prev && onGo(prev.id)} disabled={!prev} className="gap-2">
+      <Button
+        variant="outline"
+        onClick={() => prev && onGo(prev.id)}
+        disabled={!prev}
+        className="gap-2"
+      >
         <Iconify.Icon icon="lucide:arrow-left" className="size-4" />
         Back
       </Button>
@@ -1465,7 +1634,8 @@ function ConsoleTerminal({
           <span className="size-2.5 rounded-full bg-brand-main-600" />
           <span className="size-2.5 rounded-full bg-brand-main-600" />
           <span className="ml-2 text-[11px] text-brand-main-200">
-            everstack · first {activePath === 'gateway' ? 'gateway ' : ''}request
+            everstack · first {activePath === 'gateway' ? 'gateway ' : ''}
+            request
           </span>
           <span className="ml-auto inline-flex items-center gap-1.5 rounded border border-brand-main-700 px-2 py-0.5 text-[10px] text-brand-main-200">
             {mode === 'received' ? (
@@ -1529,13 +1699,28 @@ function CodeHero({ snippets }: { snippets: LangSnippets }) {
 }
 
 function CodeView({ code, language }: { code: string; language: string }) {
-  const ext = language === 'typescript' ? 'ts' : language === 'go' ? 'go' : language === 'bash' ? 'sh' : 'py'
+  const ext =
+    language === 'typescript'
+      ? 'ts'
+      : language === 'go'
+        ? 'go'
+        : language === 'bash'
+          ? 'sh'
+          : 'py'
   const data = [{ language, filename: `example.${ext}`, code }]
   return (
-    <CodeBlock data={data} defaultValue={language} className="rounded border-brand-main-800 bg-brand-main-950">
+    <CodeBlock
+      data={data}
+      defaultValue={language}
+      className="rounded border-brand-main-800 bg-brand-main-950"
+    >
       <CodeBlockBody>
         {(item) => (
-          <CodeBlockItem key={item.language} value={item.language} className="relative">
+          <CodeBlockItem
+            key={item.language}
+            value={item.language}
+            className="relative"
+          >
             {/* Fixed height with a dark fill: every language tab is the exact
                 same height. The horizontal scrollbar lives on THIS box (pinned
                 at the panel's bottom edge) rather than the inner <code>, which
@@ -1563,7 +1748,13 @@ function CodeView({ code, language }: { code: string; language: string }) {
   )
 }
 
-function TerminalOutput({ mode, steps }: { mode: TerminalMode; steps: OnboardingLaunchStep[] }) {
+function TerminalOutput({
+  mode,
+  steps,
+}: {
+  mode: TerminalMode
+  steps: OnboardingLaunchStep[]
+}) {
   const prereqs = steps.filter((s) => s.id !== 'test')
   const prereqLabel = (id: string, fallback: string) => {
     if (id === 'provider') return 'provider connected'
@@ -1578,9 +1769,15 @@ function TerminalOutput({ mode, steps }: { mode: TerminalMode; steps: Onboarding
         <div key={step.id} className="flex items-center gap-2">
           <Iconify.Icon
             icon={step.complete ? 'lucide:check' : 'lucide:circle-dashed'}
-            className={cn('size-3.5', step.complete ? 'text-emerald-400' : 'text-brand-main-400')}
+            className={cn(
+              'size-3.5',
+            )}
           />
-          <span className={step.complete ? 'text-brand-main-100' : 'text-brand-main-300'}>
+          <span
+            className={
+              step.complete ? 'text-brand-main-100' : 'text-brand-main-300'
+            }
+          >
             {prereqLabel(step.id, step.label)}
           </span>
         </div>
@@ -1588,17 +1785,27 @@ function TerminalOutput({ mode, steps }: { mode: TerminalMode; steps: Onboarding
       <div className="flex items-center gap-2 pt-1">
         {mode === 'received' ? (
           <>
-            <Iconify.Icon icon="lucide:check" className="size-3.5 text-emerald-400" />
-            <span className="text-emerald-300">first request received</span>
+            <Iconify.Icon
+              icon="lucide:check"
+              className="size-3.5 text-emerald-400 light:text-emerald-600"
+            />
+            <span className="text-emerald-300 light:text-emerald-600">
+              first request received
+            </span>
           </>
         ) : mode === 'listening' ? (
           <>
             <span className="size-1.5 animate-pulse rounded-full bg-brand-secondary-400" />
-            <span className="text-brand-secondary-200">listening for your first request</span>
+            <span className="text-brand-secondary-200">
+              listening for your first request
+            </span>
           </>
         ) : (
           <>
-            <Iconify.Icon icon="lucide:circle-dashed" className="size-3.5 text-brand-main-400" />
+            <Iconify.Icon
+              icon="lucide:circle-dashed"
+              className="size-3.5 text-brand-main-400"
+            />
             <span className="text-brand-main-300">awaiting first request</span>
           </>
         )}
@@ -1644,7 +1851,10 @@ function InlineFirstRequest({
     try {
       let key = testKey
       if (!key) {
-        const res = await createApiKey.mutateAsync({ name: 'Onboarding key', type: ApiKeyType.USER })
+        const res = await createApiKey.mutateAsync({
+          name: 'Onboarding key',
+          type: ApiKeyType.USER,
+        })
         key = res.apiKey?.hash ?? null
         if (key) onKey(key)
       }
@@ -1659,30 +1869,56 @@ function InlineFirstRequest({
         activePath === 'gateway'
           ? {
               model: defaultModel(hasOpenAI),
-              messages: [...history.map((t) => ({ role: t.role, content: t.content })), { role: 'user', content: text }],
+              messages: [
+                ...history.map((t) => ({ role: t.role, content: t.content })),
+                { role: 'user', content: text },
+              ],
             }
           : { message: text }
 
       const res = await fetch(url, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify(body),
       })
       const raw = await res.text()
       if (!res.ok) {
-        setTurns((prev) => [...prev, { role: 'error', content: `${res.status} ${res.statusText} ${raw.slice(0, 200)}`.trim() }])
+        setTurns((prev) => [
+          ...prev,
+          {
+            role: 'error',
+            content:
+              `${res.status} ${res.statusText} ${raw.slice(0, 200)}`.trim(),
+          },
+        ])
         return
       }
       let content = raw
       try {
         const json = JSON.parse(raw)
-        content = json?.choices?.[0]?.message?.content ?? json?.outputText ?? json?.message ?? JSON.stringify(json)
+        content =
+          json?.choices?.[0]?.message?.content ??
+          json?.outputText ??
+          json?.message ??
+          JSON.stringify(json)
       } catch {
         // keep raw text
       }
-      setTurns((prev) => [...prev, { role: 'assistant', content: String(content).slice(0, 600) }])
+      setTurns((prev) => [
+        ...prev,
+        { role: 'assistant', content: String(content).slice(0, 600) },
+      ])
     } catch (err) {
-      setTurns((prev) => [...prev, { role: 'error', content: err instanceof Error ? err.message : 'Request failed' }])
+      setTurns((prev) => [
+        ...prev,
+        {
+          role: 'error',
+          content: err instanceof Error ? err.message : 'Request failed',
+        },
+      ])
     } finally {
       setSending(false)
     }
@@ -1697,7 +1933,10 @@ function InlineFirstRequest({
           ))}
           {sending && (
             <div className="flex items-center gap-1.5 text-[11px] text-brand-main-300">
-              <Iconify.Icon icon="lucide:loader-2" className="size-3.5 animate-spin" />
+              <Iconify.Icon
+                icon="lucide:loader-2"
+                className="size-3.5 animate-spin"
+              />
               waiting for reply
             </div>
           )}
@@ -1714,13 +1953,24 @@ function InlineFirstRequest({
             }
           }}
           rows={1}
-          placeholder={activePath === 'gateway' ? 'Send a message to the gateway' : 'Send your agent a message'}
+          placeholder={
+            activePath === 'gateway'
+              ? 'Send a message to the gateway'
+              : 'Send your agent a message'
+          }
           className="min-h-9 flex-1 resize-none rounded border border-brand-main-700 bg-brand-main-900 px-3 py-2 text-xs text-brand-main-50 placeholder:text-brand-main-400 focus:border-brand-secondary-500/60 focus:outline-none"
           style={{ fontFamily: BRAND_SANS }}
         />
-        <Button onClick={() => void send()} disabled={sending || !draft.trim()} className="gap-2">
+        <Button
+          onClick={() => void send()}
+          disabled={sending || !draft.trim()}
+          className="gap-2"
+        >
           {sending ? (
-            <Iconify.Icon icon="lucide:loader-2" className="size-4 animate-spin" />
+            <Iconify.Icon
+              icon="lucide:loader-2"
+              className="size-4 animate-spin"
+            />
           ) : (
             <Iconify.Icon icon="lucide:send" className="size-4" />
           )}
@@ -1746,7 +1996,7 @@ function ChatBubble({ turn }: { turn: ChatTurn }) {
   }
   if (turn.role === 'error') {
     return (
-      <div className="max-w-[85%] rounded border border-red-500/25 bg-red-500/10 px-3 py-1.5 text-[11px] leading-5 text-red-200">
+      <div className="max-w-[85%] rounded border border-red-500/25 bg-red-500/10 px-3 py-1.5 text-[11px] leading-5 text-red-200 light:text-red-700">
         <span className="mr-1 inline-flex items-center align-[-2px]">
           <Iconify.Icon icon="lucide:triangle-alert" className="size-3.5" />
         </span>
@@ -1763,7 +2013,79 @@ function ChatBubble({ turn }: { turn: ChatTurn }) {
 
 // ─── Hosted instance ────────────────────────────────────────────────
 
-function HostedInstanceScreen({ onBack, onSkip }: { onBack: () => void; onSkip: () => void }) {
+function HostedInstanceScreen({
+  onBack,
+  onSkip,
+}: {
+  onBack: () => void
+  onSkip: () => void
+}) {
+  return (
+    <OnboardingFrame
+      left={
+        <div className="flex min-h-full flex-col">
+          <div className="flex flex-1 flex-col justify-center py-10">
+            <p className="text-xs font-medium uppercase tracking-[0.2em] text-brand-secondary-300">
+              Hosted
+            </p>
+            <h1 className="mt-4 text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
+              Production runs on
+              <br />
+              Everstack Cloud.
+            </h1>
+            <p className="mt-4 max-w-sm text-sm leading-6 text-brand-main-200">
+              This self-hosted admin runs agents and gateway traffic locally.
+              Move to Cloud for managed regions, hosted subdomains, billing, and
+              team access.
+            </p>
+            <div className="mt-7 flex items-center gap-4 text-xs text-brand-main-300">
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1 transition-colors hover:text-brand-main-100"
+              >
+                <Iconify.Icon icon="lucide:arrow-left" className="size-3" />
+                Choose a different path
+              </button>
+              <span className="text-brand-main-600">·</span>
+              <button
+                type="button"
+                onClick={onSkip}
+                className="transition-colors hover:text-brand-main-100"
+              >
+                Continue self-hosted
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+      right={
+        <motion.div
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: 'easeOut' }}
+          className="mx-auto w-full max-w-md rounded border border-brand-main-700 bg-brand-main-900/60 p-6 text-center"
+        >
+          <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded border border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-300">
+            <Iconify.Icon icon="lucide:cloud" className="size-7" />
+          </div>
+          <p className="text-sm leading-6 text-brand-main-100">
+            Spin up a managed Everstack instance in a click, then come back and
+            connect.
+          </p>
+          <a
+            href="https://app.everstack.ai"
+            target="_blank"
+            rel="noreferrer"
+            className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded bg-brand-secondary-500 px-5 py-2.5 text-sm font-medium text-brand-main-950 transition-colors hover:bg-brand-secondary-400"
+          >
+            Open Everstack Cloud
+            <Iconify.Icon icon="lucide:arrow-up-right" className="size-4" />
+          </a>
+        </motion.div>
+      }
+    />
+  )
 }
 
 // ─── Completion ─────────────────────────────────────────────────────
@@ -1790,7 +2112,10 @@ function CompletionScreen({
   const goResult = () => {
     markDone()
     if (activePath === 'agent' && firstAgentId) {
-      navigate({ to: '/deployments/agents/$agentId/chat', params: { agentId: firstAgentId } })
+      navigate({
+        to: '/deployments/agents/$agentId/chat',
+        params: { agentId: firstAgentId },
+      })
       return
     }
     navigate({ to: '/observability/logs' })
@@ -1814,14 +2139,18 @@ function CompletionScreen({
             >
               <Iconify.Icon icon="lucide:check" className="size-6" />
             </motion.div>
-            <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">You are live.</h1>
+            <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">
+              You are live.
+            </h1>
             <p className="mt-4 max-w-sm text-sm leading-6 text-brand-main-200">
-              Everstack detected your provider, authentication, and a real request. Logs, traces, and sessions are
-              flowing.
+              Everstack detected your provider, authentication, and a real
+              request. Logs, traces, and sessions are flowing.
             </p>
             <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-center">
               <Button onClick={goResult} className="gap-2">
-                {activePath === 'agent' ? 'Open agent chat' : 'View observability'}
+                {activePath === 'agent'
+                  ? 'Open agent chat'
+                  : 'View observability'}
                 <Iconify.Icon icon="lucide:arrow-right" className="size-4" />
               </Button>
               <button
@@ -1835,7 +2164,14 @@ function CompletionScreen({
           </div>
         </div>
       }
-      right={<ConsoleTerminal activePath={activePath} snippets={snippets} steps={steps} mode="received" />}
+      right={
+        <ConsoleTerminal
+          activePath={activePath}
+          snippets={snippets}
+          steps={steps}
+          mode="received"
+        />
+      }
     />
   )
 }

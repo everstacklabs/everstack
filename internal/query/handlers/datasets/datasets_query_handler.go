@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // --- Read Models ---
@@ -28,35 +28,44 @@ type DatasetReadModel struct {
 
 // DatasetItemReadModel maps to dataset_items table.
 type DatasetItemReadModel struct {
-	ID                  string         `db:"id" json:"id"`
-	DatasetID           string         `db:"dataset_id" json:"dataset_id"`
-	TenantID            string         `db:"tenant_id" json:"tenant_id"`
-	Input               []byte         `db:"input" json:"input"`
-	ExpectedOutput      []byte         `db:"expected_output" json:"expected_output"`
-	Metadata            []byte         `db:"metadata" json:"metadata"`
-	SourceTraceID       string         `db:"source_trace_id" json:"source_trace_id"`
-	SourceObservationID string         `db:"source_observation_id" json:"source_observation_id"`
-	Status              string         `db:"status" json:"status"`
-	CreatedAt           string         `db:"created_at" json:"created_at"`
-	UpdatedAt           string         `db:"updated_at" json:"updated_at"`
+	ID                  string `db:"id" json:"id"`
+	DatasetID           string `db:"dataset_id" json:"dataset_id"`
+	TenantID            string `db:"tenant_id" json:"tenant_id"`
+	Input               []byte `db:"input" json:"input"`
+	ExpectedOutput      []byte `db:"expected_output" json:"expected_output"`
+	Metadata            []byte `db:"metadata" json:"metadata"`
+	SourceTraceID       string `db:"source_trace_id" json:"source_trace_id"`
+	SourceObservationID string `db:"source_observation_id" json:"source_observation_id"`
+	Status              string `db:"status" json:"status"`
+	CreatedAt           string `db:"created_at" json:"created_at"`
+	UpdatedAt           string `db:"updated_at" json:"updated_at"`
 }
 
 // ScoreConfigReadModel maps to score_configs table.
 type ScoreConfigReadModel struct {
-	ID          string          `db:"id" json:"id"`
-	TenantID    string          `db:"tenant_id" json:"tenant_id"`
-	Name        string          `db:"name" json:"name"`
-	DataType    string          `db:"data_type" json:"data_type"`
-	Description string          `db:"description" json:"description"`
-	MinValue    sql.NullFloat64 `db:"min_value" json:"min_value"`
-	MaxValue    sql.NullFloat64 `db:"max_value" json:"max_value"`
-	Categories  []byte          `db:"categories" json:"categories"`
+	ID             string          `db:"id" json:"id"`
+	TenantID       string          `db:"tenant_id" json:"tenant_id"`
+	Name           string          `db:"name" json:"name"`
+	DataType       string          `db:"data_type" json:"data_type"`
+	Description    string          `db:"description" json:"description"`
+	MinValue       sql.NullFloat64 `db:"min_value" json:"min_value"`
+	MaxValue       sql.NullFloat64 `db:"max_value" json:"max_value"`
+	Categories     []byte          `db:"categories" json:"categories"`
 	EvalPrompt     string          `db:"eval_prompt" json:"eval_prompt"`
 	EvalModel      string          `db:"eval_model" json:"eval_model"`
 	IsArchived     bool            `db:"is_archived" json:"is_archived"`
 	ScorerCode     string          `db:"scorer_code" json:"scorer_code"`
 	ScorerLanguage string          `db:"scorer_language" json:"scorer_language"`
 	UseSandbox     bool            `db:"use_sandbox" json:"use_sandbox"`
+	Slug           string          `db:"slug" json:"slug"`
+	ScorerType     string          `db:"scorer_type" json:"scorer_type"`
+	OutputType     string          `db:"output_type" json:"output_type"`
+	Messages       []byte          `db:"messages" json:"messages"`
+	ModelParams    []byte          `db:"model_params" json:"model_params"`
+	ChoiceScores   []byte          `db:"choice_scores" json:"choice_scores"`
+	UseCot         bool            `db:"use_cot" json:"use_cot"`
+	PassThreshold  sql.NullFloat64 `db:"pass_threshold" json:"pass_threshold"`
+	DagDefinition  []byte          `db:"dag_definition" json:"dag_definition"`
 	CreatedAt      string          `db:"created_at" json:"created_at"`
 	UpdatedAt      string          `db:"updated_at" json:"updated_at"`
 }
@@ -66,6 +75,7 @@ type EvalRunReadModel struct {
 	ID               string         `db:"id" json:"id"`
 	TenantID         string         `db:"tenant_id" json:"tenant_id"`
 	DatasetID        string         `db:"dataset_id" json:"dataset_id"`
+	DatasetVersionID sql.NullString `db:"dataset_version_id" json:"dataset_version_id"`
 	Name             string         `db:"name" json:"name"`
 	Description      string         `db:"description" json:"description"`
 	Status           string         `db:"status" json:"status"`

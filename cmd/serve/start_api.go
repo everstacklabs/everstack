@@ -48,6 +48,7 @@ import (
 	mcpsvc "github.com/everstacklabs/everstack/internal/api/grpc/mcp/v1"
 	memorysvc "github.com/everstacklabs/everstack/internal/api/grpc/memory/v1"
 	model_discovery "github.com/everstacklabs/everstack/internal/api/grpc/model_discovery/v1"
+	modelmetricssvc "github.com/everstacklabs/everstack/internal/api/grpc/modelmetrics/v1"
 	observability "github.com/everstacklabs/everstack/internal/api/grpc/observability/v1"
 	onboardingsvc "github.com/everstacklabs/everstack/internal/api/grpc/onboarding/v1"
 	prompts "github.com/everstacklabs/everstack/internal/api/grpc/prompts/v1"
@@ -61,6 +62,7 @@ import (
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	otlphttp "github.com/everstacklabs/everstack/internal/api/http/otlp"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
@@ -96,12 +98,14 @@ import (
 	mcpserverauth "github.com/everstacklabs/everstack/internal/mcp/serverauth"
 	mcpserverprovider "github.com/everstacklabs/everstack/internal/mcp/serverprovider"
 	"github.com/everstacklabs/everstack/internal/memory"
+	"github.com/everstacklabs/everstack/internal/modelmetrics"
 	internalnet "github.com/everstacklabs/everstack/internal/net"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/query"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
@@ -284,6 +288,19 @@ func StartAPI(ctx context.Context, config *validator.Config, configPath string, 
 	return startAPI(ctx, config, configPath, embeddedDefaults, router)
 }
 
+// isManagedGateway reports whether this process is a managed/cloud gateway
+// serving other people's tenants, as opposed to a standalone self-hosted one.
+//
+// SharedDB is itself a managed-gateway signal, but it is not the only one: some
+// supported embedders inject that pool directly, and conversely a gateway can
+// be handed a platform DSN without a pre-opened shared pool — which is exactly
+// how the deployed cloud gateways run. Keying only off SharedDB there made them
+// look standalone, so LocalScopeResolver injected a single local tenant into
+// every request and OTLP ingest attributed all spans to it.
+func isManagedGateway(sharedMode bool) bool {
+	return sharedMode || strings.TrimSpace(os.Getenv("EVS_PLATFORM_DSN")) != ""
+}
+
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
@@ -294,6 +311,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if sharedMode {
 		ctx = context.WithValue(ctx, contextkeys.SharedGatewayMode, true)
 	}
+	managedGateway := isManagedGateway(sharedMode)
 
 	// Load services config early so bypass policies are available in global viper
 	// This must happen before any policy.FromGlobal() calls
@@ -375,15 +393,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		otelCfg := telemetry.Config{
-			ServiceName:    config.Server.Telemetry.OTEL.ServiceName,
-			ServiceVersion: "1.0.0",
-			Mode:           config.Server.Telemetry.OTEL.Mode,
-			CollectorURL:   config.Server.Telemetry.OTEL.CollectorURL,
-			TenantID:       "", // Dynamically populated from license context
-			TenantType:     config.Server.Telemetry.OTEL.TenantType,
-			InstanceOwner:  config.Server.Telemetry.OTEL.InstanceOwner,
-			TracingConfig:  convertTracingConfig(config.Server.Telemetry.OTEL.Tracing),
-			DirectExport:   directExportCfg,
+			ServiceName:           config.Server.Telemetry.OTEL.ServiceName,
+			ServiceVersion:        "1.0.0",
+			Mode:                  config.Server.Telemetry.OTEL.Mode,
+			CollectorURL:          config.Server.Telemetry.OTEL.CollectorURL,
+			TenantID:              "", // Dynamically populated from license context
+			TenantType:            config.Server.Telemetry.OTEL.TenantType,
+			InstanceOwner:         config.Server.Telemetry.OTEL.InstanceOwner,
+			DeploymentEnvironment: getEnvOrDefault("EVS_ENV", "production"),
+			TracingConfig:         convertTracingConfig(config.Server.Telemetry.OTEL.Tracing),
+			DirectExport:          directExportCfg,
 		}
 
 		tel, shutdown, err := telemetry.InitOTEL(otelCfg)
@@ -568,6 +587,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
 		}
 		if router != nil {
+			// isManagedGateway, not sharedMode: a cloud gateway that was handed
+			// a platform DSN rather than a pre-opened SharedDB still serves
+			// other people's tenants, and must not have a single local tenant
+			// injected into every request.
+			router.Use(middleware.NewLocalTenantMiddleware(initRes.Primary.RW, isManagedGateway(sharedMode)).Wrap)
 		}
 
 	}
@@ -1303,7 +1327,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	serviceRegistry := registry.New(registry.AuthPolicy{
 		JWTServices: []string{""},
 	})
-	serviceRegistry.SetSharedMode(sharedMode)
+	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
+	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
+	// still serves other people's tenants. Keying it off sharedMode alone left
+	// the Connect path injecting a local tenant into every unauthenticated
+	// request, which is how internal spans ended up stamped with an id that
+	// exists in no database. The HTTP router's equivalent was fixed in #449;
+	// this is the second injector.
+	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
 		// Wire the central ReBAC enforcement point. No-op (nil) unless
@@ -1600,10 +1631,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
-	// Register CLI gRPC service (ewt push/sandbox/whoami)
+	cliDeviceTokens := newCLIDeviceTokenManager(
+		config,
+		embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil,
+	)
+
+	// Register CLI gRPC service (evs push/sandbox/whoami)
 	var cliServer *clisvc.CLIServer
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-		cliServer = clisvc.NewCLIServer(initRes.Primary.RW)
+		cliServer = clisvc.NewCLIServer(initRes.Primary.RW, cliDeviceTokens)
 		if err := apis.RegisterService(ctx, cliServer); err != nil {
 			return nil, err
 		}
@@ -1727,6 +1763,71 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxCfg = &config.Features.Sandbox
 	}
 	sandboxMgr := initSandboxManager(sandboxCfg, sharedMode)
+	var browserPool *browserpool.Pool
+	var browserUsageMeter *browserpool.PostgresUsageMeter
+	browserPoolEnabled := os.Getenv("EVS_BROWSER_POOL_ENABLED")
+	if browserPoolEnabled == "1" || strings.EqualFold(browserPoolEnabled, "true") {
+		// Pod caps default low because browser pods share the sandboxes
+		// namespace ResourceQuota with sandbox pods. Raise these only after
+		// raising that quota, or browser pods will starve sandbox creation.
+		poolCfg := browserpool.Config{
+			Namespace: getEnvOrDefault("EVS_BROWSER_POOL_NAMESPACE", ""),
+			Image:     getEnvOrDefault("EVS_BROWSER_POOL_IMAGE", ""),
+		}
+		if v, err := strconv.Atoi(os.Getenv("EVS_BROWSER_POOL_MAX_PODS")); err == nil && v > 0 {
+			poolCfg.MaxPodsTotal = v
+		}
+		if v, err := strconv.Atoi(os.Getenv("EVS_BROWSER_POOL_MAX_IDLE_PER_TENANT")); err == nil && v >= 0 {
+			poolCfg.MaxIdlePerTenant = v
+		}
+		pool, err := browserpool.New(poolCfg)
+		if err != nil {
+			logger.WithFields("error", err.Error()).Warn("browser pool: failed to initialize; using sandbox sidecar")
+		} else {
+			browserPool = pool
+			logger.Info("browser pool: standalone Chromium pool enabled")
+		}
+	}
+	if browserPool != nil && agentsDB != nil {
+		pricing, err := loadBrowserUsagePricing(sandboxPlansConfigPath())
+		if err != nil {
+			logger.WithFields("error", err.Error()).
+				Warn("browser billing: failed to load pricing; managed allocations will fail closed")
+		} else {
+			meter, meterErr := browserpool.NewPostgresUsageMeter(agentsDB, pricing)
+			if meterErr != nil {
+				logger.WithFields("error", meterErr.Error()).
+					Warn("browser billing: failed to initialize usage meter; managed allocations will fail closed")
+			} else {
+				recoveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				recoveryErr := meter.RecoverStale(recoveryCtx, time.Now(), browserPool.LeaseTTL())
+				cancel()
+				if recoveryErr != nil {
+					logger.WithFields("error", recoveryErr.Error()).
+						Warn("browser billing: failed to recover stale lease windows")
+				}
+				browserUsageMeter = meter
+				logger.Info("browser billing: durable lease meter initialized")
+			}
+		}
+	}
+	if browserPool != nil {
+		if sharedMode {
+			// The shared wrapper below also verifies the tenant's active
+			// usage-billing subscription. Until that wrapper is installed,
+			// fail closed so a startup/configuration error cannot create
+			// unmetered hosted-browser time.
+			browserPool.SetUsageRecorder(nil, true)
+			browserPool.SetLimitsResolver(nil, true)
+		} else {
+			// Self-hosted installations can use the browser runtime without
+			// Everstack-operated billing. When a DB is present we still retain
+			// accurate usage for license telemetry and local visibility.
+			browserPool.SetUsageRecorder(browserUsageMeter, false)
+		}
+	}
+	agentsServer.SetBrowserPool(browserPool)
+	workflowsServer.SetBrowserPool(browserPool)
 	if sandboxMgr != nil {
 		if agentsDB != nil {
 			sandboxMgr.SetDB(agentsDB)
@@ -1768,8 +1869,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				var tier string
 				return tier
 			})
+
+			if sharedMode {
+				if embeddedDefaults != nil {
+				}
+				if browserPool != nil {
+				}
+
+			}
 		}
 		agentsServer.SetSandboxManager(sandboxMgr)
+		workflowsServer.SetSandboxManager(sandboxMgr)
 		if cliServer != nil {
 			cliServer.SetSandboxManager(sandboxMgr)
 		}
@@ -1865,7 +1975,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if reconcilerEnabled() && agentsDB != nil {
 			repo := sandboxlc.NewRepository(agentsDB)
 			// The reconciler drives the MANAGER's executor methods, not
-			// the raw backend: stop snapshots /trooper before destroy,
+			// the raw backend: stop snapshots /workspace before destroy,
 			// revive restores it, archive moves it to object storage.
 			// Wiring the raw backend here (the original phase-1 shape)
 			// silently lost workspace data on every reconciler-driven
@@ -2472,6 +2582,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if sandboxMgr != nil {
 			evalOpts.SandboxMgr = sandboxMgr
 		}
+		// Code scorers run user code: sandbox-only. When no sandbox manager
+		// exists, code scorers fail closed by design (no in-process fallback).
+		evalOpts.AllowUnsandboxedScorers = false
 		evalRunner = evalrunner.Start(ctx, evalOpts)
 		logger.Info("Eval runner started")
 
@@ -2624,6 +2737,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if sandboxMgr != nil {
 				_ = sandboxMgr.DestroyAll(shutdownCtx)
 			}
+			if browserPool != nil {
+				if closeErr := browserPool.Close(); closeErr != nil {
+					logger.WithFields("error", closeErr.Error()).Warn("browser pool: failed to close")
+				}
+			}
 			return err
 		}
 	}
@@ -2731,17 +2849,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			agentsServer.SetInteropStore(interopStore)
 
 			mcpToolProvider := mcpserverprovider.New(mcpserverprovider.Deps{
-				MemStore:        memStore,
-				MemEmbedder:     memEmbedder,
-				MemModel:        memDefaultModel,
-				MemDim:          memDefaultDim,
-				HTTPClient:      http.DefaultClient,
-				WebSearchAPIKey: os.Getenv("EVS_BRAVE_SEARCH_API_KEY"),
-				JinaAPIKey:      os.Getenv("EVS_JINA_API_KEY"),
-				AgentsDB:        agentsDB,
-				Runner:          agentRunner,
-				ADK:             adkRuntime,
-				ToolSettings:    interopStore,
+				MemStore:     memStore,
+				MemEmbedder:  memEmbedder,
+				MemModel:     memDefaultModel,
+				MemDim:       memDefaultDim,
+				HTTPClient:   http.DefaultClient,
+				WebSearchURL: os.Getenv("EVS_SEARXNG_URL"),
+				JinaAPIKey:   os.Getenv("EVS_JINA_API_KEY"),
+				AgentsDB:     agentsDB,
+				Runner:       agentRunner,
+				ADK:          adkRuntime,
+				ToolSettings: interopStore,
 				// ADKEnabled deliberately unset: ADK is ungated (universal), so the
 				// provider exposes run_adk_agent whenever the runtime exists.
 			})
@@ -2828,6 +2946,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				SessionSecure:     sessionSecure,
 				SessionHTTPOnly:   true,
 				SessionSameSite:   sessionSameSite,
+				ExternalURL:       authExternalURL(config.Server),
+				DeviceTokens:      cliDeviceTokens,
 			}
 			seatLimit := builtinCfg.SeatLimit
 			authServer, err := selfhostedauth.CreateServer(initRes.Primary.RW, authConfig, seatLimit)
@@ -2922,6 +3042,30 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
+	// Public model activity is a managed-cloud surface backed by the durable
+	// hourly ClickHouse aggregate. Never register it for self-hosted gateways:
+	// those deployments do not have the cross-tenant population required for
+	// privacy-safe public reporting.
+	if publicModelMetricsEnabled(managedGateway) && evalClickHouseConn != nil {
+		publicMetricsConfig := publicModelMetricsConfig(time.Now().UTC())
+		if !publicMetricsConfig.TestingThresholdsUntil.IsZero() {
+			logger.WithFields(
+				"minimum_tenants", publicMetricsConfig.MinimumTenants,
+				"minimum_requests", publicMetricsConfig.MinimumRequests,
+				"testing_until", publicMetricsConfig.TestingThresholdsUntil.Format(time.RFC3339),
+			).Warn("time-bound public model metrics testing thresholds enabled")
+		}
+		publicMetricsService := modelmetrics.NewService(
+			modelmetrics.NewClickHouseRepository(evalClickHouseConn),
+			publicMetricsConfig,
+		)
+		if err := apis.RegisterService(ctx, modelmetricssvc.NewServer(publicMetricsService)); err != nil {
+			return nil, err
+		}
+		apis.MountGRPCGatewayPrefixes("/api/model-metrics/v1")
+		logger.Info("public model metrics API enabled")
+	}
+
 	// Register Storage gRPC service (Connect) - object storage management
 	// (storageServer was created earlier for voice + workflows injection)
 	if err := apis.RegisterService(ctx, storageServer); err != nil {
@@ -2960,6 +3104,22 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		evalServer.SetSamplingRunner(evalRunner)
 	}
 	if err := apis.RegisterService(ctx, evalServer); err != nil {
+		return nil, err
+	}
+
+	// Register Playground gRPC service (Connect) - persists playground documents
+	// via direct SQL, gated by the evaluations feature.
+	playgroundServer := datasets.CreatePlaygroundServerWithContext(ctx)
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		playgroundServer.SetDB(initRes.Primary.RW)
+	}
+	playgroundServer.WithInterceptors(grpcmw.NewFeatureGateInterceptor(
+		enterprise.LicenseMonitorFromContext(ctx),
+		"evaluations",
+		"Evaluations",
+		enterprise.Edition(),
+	))
+	if err := apis.RegisterService(ctx, playgroundServer); err != nil {
 		return nil, err
 	}
 
@@ -3109,8 +3269,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Auth Service proxy for managed (cloud) instances.
-	// Proxies /api/auth/* and /everstack.auth.v1.AuthService/ to the auth service
-	// so OAuth callbacks set cookies on the instance's domain.
+	// Proxies browser auth, OAuth PKCE, and AuthService RPCs to the auth service.
+	// OAuth callbacks therefore set cookies on the instance's domain.
 	if authServiceURL := os.Getenv("EVS_AUTH_SERVICE_URL"); authServiceURL != "" {
 		authTarget, err := url.Parse(authServiceURL)
 		if err != nil {
@@ -3152,6 +3312,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				authProxy.ServeHTTP(w, r)
 			})
 			router.PathPrefix("/api/auth/").Handler(authHTTPHandler)
+			router.PathPrefix("/oauth/").Handler(authHTTPHandler)
+			router.Handle("/.well-known/oauth-authorization-server", authHTTPHandler)
 
 			// Proxy AuthService ConnectRPC endpoints
 			apis.RegisterHandlerPrefixes(authHTTPHandler, "/everstack.auth.v1.AuthService/")
@@ -3188,6 +3350,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			return false
 		}
 		if strings.HasPrefix(p, "/api/auth/") {
+			return false
+		}
+		if strings.HasPrefix(p, "/oauth/") || p == "/.well-known/oauth-authorization-server" {
 			return false
 		}
 		return true
@@ -3287,6 +3452,58 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 	return nil
 }
 
+func newCLIDeviceTokenManager(config *validator.Config, cloudAuthProvider bool) *deviceauth.TokenManager {
+	var masterKey []byte
+
+	// Hosted gateways already receive this key from everstack-secrets. Use it
+	// first so device tokens do not depend on the chart's cookie/session value.
+	if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
+		encodedKey := strings.TrimSpace(svcCfg.Security.M2M.Simple.SigningKey)
+		if encodedKey != "" {
+			decoded, decodeErr := base64.StdEncoding.DecodeString(encodedKey)
+			if decodeErr != nil {
+				logger.WithError(decodeErr).Warn("cli: could not decode the M2M signing key")
+			} else {
+				masterKey = decoded
+			}
+		}
+	}
+
+	if len(masterKey) == 0 && !cloudAuthProvider && config != nil && config.Auth != nil && config.Auth.Mode == "builtin" {
+		masterKey = []byte(config.Auth.Builtin.SessionSecret)
+	}
+	if len(masterKey) == 0 {
+		return nil
+	}
+
+	manager, err := deviceauth.NewTokenManager(masterKey, 90*24*time.Hour)
+	if err != nil {
+		logger.WithError(err).Warn("cli: device token signing and validation are not configured")
+		return nil
+	}
+	return manager
+}
+
+func authExternalURL(server *validator.ServerConfig) string {
+	if server == nil {
+		return ""
+	}
+	domain := strings.TrimSpace(server.Config.ExternalDomain)
+	if domain == "" {
+		return ""
+	}
+	scheme := "http"
+	if server.Config.ExternalSecure || server.TLS.Enabled {
+		scheme = "https"
+	}
+	parsed := &url.URL{Scheme: scheme, Host: domain}
+	port := server.Config.ExternalPort
+	if port > 0 && parsed.Port() == "" && !((scheme == "https" && port == 443) || (scheme == "http" && port == 80)) {
+		parsed.Host = net.JoinHostPort(parsed.Hostname(), strconv.Itoa(port))
+	}
+	return strings.TrimRight(parsed.String(), "/")
+}
+
 // getEnvOrDefault returns the environment variable value or the default.
 func getEnvOrDefault(key, defaultVal string) string {
 	if v := os.Getenv(key); v != "" {
@@ -3308,6 +3525,91 @@ func envBoolValue(key string) (bool, bool) {
 	default:
 		return false, false
 	}
+}
+
+func publicModelMetricsEnabled(managedGateway bool) bool {
+	if !managedGateway {
+		return false
+	}
+	enabled, configured := envBoolValue("EVS_PUBLIC_MODEL_METRICS_ENABLED")
+	return !configured || enabled
+}
+
+func publicModelMetricsConfig(now time.Time) modelmetrics.Config {
+	testingUntil := publicModelMetricsTestingUntil(now.UTC())
+	thresholdValue := envUint64AtLeast
+	if !testingUntil.IsZero() {
+		thresholdValue = positiveEnvUint64
+	}
+	return modelmetrics.Config{
+		MinimumTenants: thresholdValue(
+			"EVS_PUBLIC_MODEL_METRICS_MIN_TENANTS",
+			modelmetrics.MinimumPublicTenants,
+		),
+		MinimumRequests: thresholdValue(
+			"EVS_PUBLIC_MODEL_METRICS_MIN_REQUESTS",
+			modelmetrics.MinimumPublicRequests,
+		),
+		TestingThresholdsUntil: testingUntil,
+	}
+}
+
+func publicModelMetricsTestingUntil(now time.Time) time.Time {
+	raw := strings.TrimSpace(os.Getenv("EVS_PUBLIC_MODEL_METRICS_TESTING_UNTIL"))
+	if raw == "" {
+		return time.Time{}
+	}
+	testingUntil, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		logger.WithFields(
+			"key", "EVS_PUBLIC_MODEL_METRICS_TESTING_UNTIL",
+			"value", raw,
+		).Warn("invalid RFC3339 model metrics testing expiry; using public privacy floors")
+		return time.Time{}
+	}
+	testingUntil = testingUntil.UTC()
+	if !testingUntil.After(now) {
+		logger.WithFields(
+			"key", "EVS_PUBLIC_MODEL_METRICS_TESTING_UNTIL",
+			"value", raw,
+		).Warn("model metrics testing expiry is not in the future; using public privacy floors")
+		return time.Time{}
+	}
+	if testingUntil.Sub(now) > modelmetrics.MaximumTestingThresholdWindow {
+		logger.WithFields(
+			"key", "EVS_PUBLIC_MODEL_METRICS_TESTING_UNTIL",
+			"value", raw,
+			"maximum_window", modelmetrics.MaximumTestingThresholdWindow.String(),
+		).Warn("model metrics testing window is too long; using public privacy floors")
+		return time.Time{}
+	}
+	return testingUntil
+}
+
+func positiveEnvUint64(key string, fallback uint64) uint64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || value == 0 {
+		logger.WithFields("key", key, "value", raw).Warn("invalid positive integer environment value; using fallback")
+		return fallback
+	}
+	return value
+}
+
+func envUint64AtLeast(key string, minimum uint64) uint64 {
+	value := positiveEnvUint64(key, minimum)
+	if value < minimum {
+		logger.WithFields(
+			"key", key,
+			"value", value,
+			"minimum", minimum,
+		).Warn("environment value is below the public privacy floor; using minimum")
+		return minimum
+	}
+	return value
 }
 
 // reconcilerEnabled reports whether the async sandbox lifecycle
@@ -3850,7 +4152,15 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 		if cfg.MaxConcurrentCreates > 0 {
 			globalCfg.MaxConcurrentCreates = cfg.MaxConcurrentCreates
 		}
-		applySandboxPricingOverrides(&globalCfg.Pricing, cfg.Pricing)
+		if !sharedMode {
+			applySandboxPricingOverrides(&globalCfg.Pricing, cfg.Pricing)
+		}
+	}
+	if sharedMode {
+		// Hosted sandboxes are never a free resource, including for tenants on
+		// the Free platform plan. Deployment-level pricing overrides are ignored;
+		// rates come only from the centrally shipped plans contract.
+		globalCfg.Pricing.Enabled = true
 	}
 
 	mgr := sandbox.NewManager(backend, globalCfg)
@@ -3874,11 +4184,16 @@ func sandboxPlansConfigPath() string {
 	if path := strings.TrimSpace(os.Getenv("EVS_PLANS_CONFIG_PATH")); path != "" {
 		return path
 	}
-	for _, path := range []string{} {
+	for _, path := range []string{
+		internalcfg.DefaultPlansPath,
+		filepath.Join("..", internalcfg.DefaultPlansPath),
+		filepath.Join("..", "..", internalcfg.DefaultPlansPath),
+	} {
 		if _, err := os.Stat(path); err == nil {
 			return path
 		}
 	}
+	return internalcfg.DefaultPlansPath
 }
 
 func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath string) error {
@@ -3893,6 +4208,9 @@ func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath s
 	if pricing == nil {
 		return fmt.Errorf("sandbox_compute_pricing missing from %s", plansPath)
 	}
+	if pricing.CPUPerVCPUHour <= 0 || pricing.MemoryPerGiBHour <= 0 {
+		return fmt.Errorf("sandbox_compute_pricing in %s must define positive CPU and memory rates", plansPath)
+	}
 
 	dst.Enabled = true
 	if currency := strings.TrimSpace(pricing.Currency); currency != "" {
@@ -3905,7 +4223,8 @@ func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath s
 	// Storage allowance + tiering. Guarded with >0 so a plans.json that
 	// omits these can't silently zero the included allowance (which would
 	// bill the full root disk from the first GiB); the DefaultGlobalSandboxConfig
-	// seed (20 GiB free, 50 GiB tier-2 threshold, 1.25x) stays in effect.
+	// seed (20 GiB included in the machine rate, 50 GiB tier-2 threshold,
+	// 1.25x) stays in effect.
 	if pricing.IncludedDiskGiB > 0 {
 		dst.IncludedDiskGiB = pricing.IncludedDiskGiB
 	}
@@ -3916,6 +4235,73 @@ func applySandboxPricingFromPlans(dst *sandbox.SandboxPricingConfig, plansPath s
 		dst.DiskTier2Multiplier = pricing.DiskTier2Multiplier
 	}
 	return nil
+}
+
+func loadBrowserUsagePricing(plansPath string) (browserpool.UsagePricing, error) {
+	plans, err := internalcfg.LoadPlansConfig(plansPath)
+	if err != nil {
+		return browserpool.UsagePricing{}, err
+	}
+	pricing := plans.BrowserRuntimePricing
+	if pricing == nil {
+		return browserpool.UsagePricing{}, fmt.Errorf("browser_runtime_pricing missing from %s", plansPath)
+	}
+	if pricing.IdlePoolBilling {
+		return browserpool.UsagePricing{}, fmt.Errorf("browser_runtime_pricing in %s must not bill idle pool capacity", plansPath)
+	}
+	if currency := strings.TrimSpace(pricing.Currency); !strings.EqualFold(currency, "USD") {
+		return browserpool.UsagePricing{}, fmt.Errorf("browser_runtime_pricing in %s must use USD", plansPath)
+	}
+	return browserpool.NewUsagePricing(
+		pricing.BrowserHour,
+		pricing.BillingIncrementSeconds,
+		pricing.MinimumSessionSeconds,
+	)
+}
+
+func loadBrowserTenantLimits(plansPath string) (map[string]browserpool.TenantLimits, error) {
+	plans, err := internalcfg.LoadPlansConfig(plansPath)
+	if err != nil {
+		return nil, err
+	}
+	limitsByTier := make(map[string]browserpool.TenantLimits, len(plans.Plans))
+	for tier, plan := range plans.Plans {
+		var (
+			concurrent    int64
+			sessionSecs   int64
+			hasConcurrent bool
+			hasSession    bool
+		)
+		for _, limit := range plan.UsageLimits {
+			switch strings.ToUpper(strings.TrimSpace(limit.Type)) {
+			case "CONCURRENT_BROWSERS":
+				concurrent = limit.Value
+				hasConcurrent = true
+			case "BROWSER_SESSION_MAX_SECONDS":
+				sessionSecs = limit.Value
+				hasSession = true
+			}
+		}
+		if !hasConcurrent || !hasSession {
+			return nil, fmt.Errorf("browser limits missing for plan %q in %s", tier, plansPath)
+		}
+		if sessionSecs < -1 {
+			return nil, fmt.Errorf("browser session limit for plan %q must be -1 or non-negative", tier)
+		}
+		maxSession := time.Duration(-1)
+		if sessionSecs >= 0 {
+			maxSession = time.Duration(sessionSecs) * time.Second
+		}
+		limits := browserpool.TenantLimits{
+			MaxConcurrent: int(concurrent),
+			MaxSession:    maxSession,
+		}
+		if err := limits.Validate(); err != nil {
+			return nil, fmt.Errorf("invalid browser limits for plan %q: %w", tier, err)
+		}
+		limitsByTier[strings.ToLower(strings.TrimSpace(tier))] = limits
+	}
+	return limitsByTier, nil
 }
 
 func applySandboxPricingOverrides(dst *sandbox.SandboxPricingConfig, src validator.SandboxPricingConfig) {
