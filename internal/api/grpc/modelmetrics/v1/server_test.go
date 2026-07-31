@@ -11,11 +11,19 @@ import (
 )
 
 type reportRepository struct {
-	raw modelmetrics.RawReport
+	raw       modelmetrics.RawReport
+	breakdown modelmetrics.RawBreakdown
 }
 
 func (r reportRepository) LoadReport(context.Context, modelmetrics.Query) (modelmetrics.RawReport, error) {
 	return r.raw, nil
+}
+
+func (r reportRepository) LoadBreakdown(
+	context.Context,
+	modelmetrics.BreakdownQuery,
+) (modelmetrics.RawBreakdown, error) {
+	return r.breakdown, nil
 }
 
 func TestGetReportMapsPublicContract(t *testing.T) {
@@ -106,6 +114,56 @@ func TestGetReportMapsTimeBoundTestingThresholds(t *testing.T) {
 	}
 	if got := response.Msg.GetCoverage().GetMinimumRequests(); got != 1 {
 		t.Fatalf("coverage minimum requests = %d, want 1", got)
+	}
+}
+
+func TestGetProviderModelBreakdownMapsRankedSeries(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC)
+	server := NewServer(modelmetrics.NewService(reportRepository{
+		breakdown: modelmetrics.RawBreakdown{
+			Buckets: []modelmetrics.BreakdownBucket{
+				{
+					Period:      now.Add(-24 * time.Hour),
+					Key:         "openai/gpt-5.5",
+					TenantCount: modelmetrics.MinimumPublicTenants,
+					Metrics: modelmetrics.Metrics{
+						Requests:     modelmetrics.MinimumPublicRequests,
+						InputTokens:  2_000,
+						OutputTokens: 500,
+					},
+				},
+			},
+		},
+	}, modelmetrics.Config{Now: func() time.Time { return now }}))
+
+	response, err := server.GetProviderModelBreakdown(
+		context.Background(),
+		connect.NewRequest(
+			&modelmetricspb.GetPublicProviderModelBreakdownRequest{
+				Provider: "openai",
+				Metric:   "tokens",
+				Window:   "30d",
+				Interval: "day",
+				Limit:    10,
+			},
+		),
+	)
+	if err != nil {
+		t.Fatalf("GetProviderModelBreakdown() error = %v", err)
+	}
+	if response.Msg.GetStatus() != "available" {
+		t.Fatalf("status = %q, want available", response.Msg.GetStatus())
+	}
+	if got := len(response.Msg.GetSeries()); got != 1 {
+		t.Fatalf("len(series) = %d, want 1", got)
+	}
+	if got := response.Msg.GetSeries()[0].GetKey(); got != "openai/gpt-5.5" {
+		t.Fatalf("series key = %q, want openai/gpt-5.5", got)
+	}
+	if got := response.Msg.GetSeries()[0].GetTotal(); got != 2_500 {
+		t.Fatalf("series total = %v, want 2500", got)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/authzresource"
 	datasetscmd "github.com/everstacklabs/everstack/internal/commands/handlers/datasets"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -109,6 +110,11 @@ func (s *DatasetServer) CreateDataset(ctx context.Context, req *connect.Request[
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+
+	// Record the resource -> instance parent link (+ a manager grant for the
+	// creator) so the ReBAC engine can resolve inherited per-resource access.
+	// No-op unless authz is enabled.
+	authzresource.OnResourceCreated(ctx, "dataset", cmd.ID, userID)
 
 	resp := &datasetspb.CreateDatasetResponse{
 		Dataset: &datasetspb.Dataset{
@@ -225,6 +231,9 @@ func (s *DatasetServer) DeleteDataset(ctx context.Context, req *connect.Request[
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+
+	// Remove the resource's authz parent link. No-op unless authz is enabled.
+	authzresource.OnResourceDeleted(ctx, "dataset", req.Msg.GetId())
 
 	return connect.NewResponse(&datasetspb.DeleteDatasetResponse{
 		Success: true,

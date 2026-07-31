@@ -12,6 +12,7 @@ export const DeploymentsStudioActions: ActionGroup[] = [
             {
                 type: 'custom',
                 key: 'create-workflow',
+                requiredPermission: 'resource:create',
                 label: 'Create Workflow',
                 component: CreateWorkflowButton,
             },

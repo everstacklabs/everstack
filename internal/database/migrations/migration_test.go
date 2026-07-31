@@ -97,3 +97,45 @@ func TestLegacyModelMetricsBackfillKeepsManagedCloudBoundary(t *testing.T) {
 		t.Fatalf("legacy backfill split into %d statements, want 1", len(statements))
 	}
 }
+
+func TestModelMetricsTokenAliasesStayManagedAndBackfillOnlyTokenDeltas(t *testing.T) {
+	t.Parallel()
+
+	sqlBytes, err := os.ReadFile(
+		"sql/clickhouse/model_metrics_token_aliases_20260730230000/up.sql",
+	)
+	if err != nil {
+		t.Fatalf("read model metrics token alias migration: %v", err)
+	}
+	sql := string(sqlBytes)
+
+	for _, required := range []string{
+		"SpanAttributes['llm.tokens.input']",
+		"SpanAttributes['gen_ai.usage.input_tokens']",
+		"SpanAttributes['gen_ai.usage.prompt_tokens']",
+		"SpanAttributes['response.prompt_tokens']",
+		"SpanAttributes['llm.tokens.output']",
+		"SpanAttributes['gen_ai.usage.completion_tokens']",
+		"SpanAttributes['response.completion_tokens']",
+		"SpanAttributes['llm.tokens.reasoning']",
+		"ResourceAttributes['tenant.type'] = 'cloud'",
+		"ResourceAttributes['instance.owner'] = 'everstack'",
+		"SpanAttributes['tenant.id'] != ''",
+		"Timestamp >= now() - INTERVAL 30 DAY",
+		"toUInt64(0) AS request_count",
+		"raw.input_tokens - coalesce(existing.input_tokens, 0)",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("token alias migration lost required clause %q", required)
+		}
+	}
+	if strings.Contains(
+		sql,
+		"ResourceAttributes['deployment.environment'] != 'production'",
+	) {
+		t.Fatal("token alias migration accepts explicit non-production environments")
+	}
+	if statements := splitStatements(stripSQLComments(sql)); len(statements) != 3 {
+		t.Fatalf("token alias migration split into %d statements, want 3", len(statements))
+	}
+}

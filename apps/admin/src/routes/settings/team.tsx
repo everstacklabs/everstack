@@ -8,7 +8,8 @@ import {
   useRemoveTeamMember,
   useRevokeInvitation,
   getRoleName,
-  useSession
+  useSession,
+  usePermissions,
 } from '@/hooks/auth'
 
 const {
@@ -60,6 +61,8 @@ export function TeamSettingsPage() {
 function TeamSettingsPageContent() {
   const { data: team, isLoading } = useTeamMembers()
   const { data: session } = useSession()
+  const { can } = usePermissions()
+  const canManageMembers = can('org:manage_members')
   const removeMutation = useRemoveTeamMember()
   const revokeMutation = useRevokeInvitation()
 

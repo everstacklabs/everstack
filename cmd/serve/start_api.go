@@ -131,6 +131,7 @@ import (
 	sechttp "github.com/everstacklabs/everstack/internal/tls"
 	"github.com/everstacklabs/everstack/internal/traceviews"
 	"github.com/everstacklabs/everstack/internal/trooper"
+	"github.com/everstacklabs/everstack/internal/usage"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
 
@@ -537,7 +538,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// the Bearer token (see isOTLPIngestPath bypass).
 					otlpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
 
+					// Per-tenant processed-bytes meter: buffers decompressed
+					// OTLP ingest bytes and flushes them to billing_usage_records
+					// once a minute. It records raw bytes per request tenant_id
+					// only; the billing side resolves tenant_id -> organization_id
+					// and applies the rate card (the gateway DB cannot map a
+					// managed-instance tenant to its org).
+					otlpMeter := usage.NewProcessedBytesMeter(initRes.Primary.RW, time.Minute)
+					go otlpMeter.Run(ctx)
+					logger.Info("OTLP processed-bytes meter started (1m flush)")
+
 					otlpHandler := otlphttp.NewTracesHandler(chConn)
+					otlpHandler.SetByteRecorder(otlpMeter.AddIngestBytes)
 					router.Handle(
 						"/api/public/otel/v1/traces",
 						otlphttp.WithTenantAuth(otlpHandler, otlpAuth),
@@ -557,6 +569,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// API-key-authenticated, tenant-isolated endpoint family.
 					// Same tenant-stamping isolation as traces.
 					otlpLogsHandler := otlphttp.NewLogsHandler(chConn)
+					otlpLogsHandler.SetByteRecorder(otlpMeter.AddIngestBytes)
 					router.Handle(
 						"/api/public/otel/v1/logs",
 						otlphttp.WithTenantAuth(otlpLogsHandler, otlpAuth),
@@ -567,6 +580,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					).Methods(http.MethodPost, http.MethodOptions)
 
 					otlpMetricsHandler := otlphttp.NewMetricsHandler(chConn)
+					otlpMetricsHandler.SetByteRecorder(otlpMeter.AddIngestBytes)
 					router.Handle(
 						"/api/public/otel/v1/metrics",
 						otlphttp.WithTenantAuth(otlpMetricsHandler, otlpAuth),
@@ -1337,6 +1351,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
+		// Wire the central ReBAC enforcement point. No-op (nil) unless
+		// EVS_AUTHZ_ENABLED=true; defaults to shadow mode (log-only) so it can
+		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
+		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
 	}
 	apis.SetRegistry(serviceRegistry)
 

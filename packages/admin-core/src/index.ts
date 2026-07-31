@@ -16,5 +16,4 @@ export * from './stores'
 // Lib utilities
 export * from './lib'
 
-
-
+export * from './authz'

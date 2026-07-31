@@ -1,10 +1,12 @@
 import { type Icon } from '@everstack/ui/icons'
+import { type Permission } from '@everstack/admin-core'
 
 // Base interface for all topbar actions
 export interface TopbarActionBase {
     key: string
     label: string
     className?: string
+    requiredPermission?: Permission
 }
 
 // Button action - simple onClick handlers

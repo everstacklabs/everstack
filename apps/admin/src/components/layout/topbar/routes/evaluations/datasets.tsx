@@ -140,6 +140,7 @@ export const EvaluationsDatasetsActions: ActionGroup[] = [
       {
         type: 'custom',
         key: 'new-dataset',
+        requiredPermission: 'resource:create',
         label: 'New Dataset',
         component: NewDatasetButton,
       },

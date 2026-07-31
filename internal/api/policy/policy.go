@@ -176,8 +176,10 @@ func isPublicModelMetricsPath(path string) bool {
 	switch path {
 	case "/api/model-metrics/v1/report",
 		"/api/model-metrics/v1/compare",
+		"/api/model-metrics/v1/provider-models",
 		"/everstack.modelmetrics.v1.PublicModelMetricsService/GetReport",
-		"/everstack.modelmetrics.v1.PublicModelMetricsService/Compare":
+		"/everstack.modelmetrics.v1.PublicModelMetricsService/Compare",
+		"/everstack.modelmetrics.v1.PublicModelMetricsService/GetProviderModelBreakdown":
 		return true
 	default:
 		return false

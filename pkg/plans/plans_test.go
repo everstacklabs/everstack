@@ -119,3 +119,44 @@ func TestGetAllPlansKeepsStableTierOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestCreditRateCardIsMachineReadable(t *testing.T) {
+	config, err := plans.Embedded()
+	if err != nil {
+		t.Fatalf("Embedded() error = %v", err)
+	}
+
+	rc := config.GetCreditPricing()
+	if rc == nil {
+		t.Fatalf("GetCreditPricing() = nil; want the credit rate card")
+	}
+	if rc.RetentionPerGiBMonth != 0.5 {
+		t.Errorf("RetentionPerGiBMonth = %v; want 0.5", rc.RetentionPerGiBMonth)
+	}
+	if rc.ProcessedDataPerGiB != 3.0 || rc.ProcessedDataPerGiBFree != 4.0 {
+		t.Errorf("ProcessedDataPerGiB = %v/%v; want 3.0/4.0 (paid/free)", rc.ProcessedDataPerGiB, rc.ProcessedDataPerGiBFree)
+	}
+	if rc.ScoresPer1k != 1.5 || rc.ScoresPer1kFree != 2.5 {
+		t.Errorf("ScoresPer1k = %v/%v; want 1.5/2.5 (paid/free)", rc.ScoresPer1k, rc.ScoresPer1kFree)
+	}
+
+	// Per-plan grants: recurring credit starts at Basic; Free's grant is the
+	// one-time StarterCreditUSD, not a recurring grant.
+	wantGrant := map[string]float64{"free": 0, "basic": 20, "pro": 50}
+	wantCap := map[string]float64{"free": 5, "basic": 10, "pro": 25}
+	for tier, grant := range wantGrant {
+		plan, ok := config.GetPlan(tier)
+		if !ok {
+			t.Fatalf("GetPlan(%q) missing", tier)
+		}
+		if plan.CreditGrantUSD != grant {
+			t.Errorf("%s CreditGrantUSD = %v; want %v", tier, plan.CreditGrantUSD, grant)
+		}
+		if plan.InferenceCapUSD != wantCap[tier] {
+			t.Errorf("%s InferenceCapUSD = %v; want %v", tier, plan.InferenceCapUSD, wantCap[tier])
+		}
+		if plan.InferenceCapUSD > 0 && grant > 0 && plan.InferenceCapUSD > grant {
+			t.Errorf("%s inference cap %v exceeds grant %v", tier, plan.InferenceCapUSD, grant)
+		}
+	}
+}
