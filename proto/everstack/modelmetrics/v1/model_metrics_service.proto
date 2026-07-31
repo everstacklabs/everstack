@@ -21,4 +21,10 @@ service PublicModelMetricsService {
       get: "/api/model-metrics/v1/compare"
     };
   }
+
+  rpc GetProviderModelBreakdown(GetPublicProviderModelBreakdownRequest) returns (GetPublicProviderModelBreakdownResponse) {
+    option (google.api.http) = {
+      get: "/api/model-metrics/v1/provider-models"
+    };
+  }
 }
