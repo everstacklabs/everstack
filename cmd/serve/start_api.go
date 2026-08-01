@@ -2580,6 +2580,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
+	// evs.run hosting (SitesService). The service and its libraries have been
+	// on master for a while with nothing constructing them, so the route was
+	// never registered and /v1/sites answered 404 everywhere. Registration is
+	// unconditional: when EVS_HOSTING_R2_* is unset, buildHostingServer returns
+	// a server that answers Unavailable rather than nothing at all, which is a
+	// far better signal than a 404 for a service that is supposed to exist.
+	hostingServer, hostingEnabled := buildHostingServer(ctx, initRes)
+	if err := apis.RegisterService(ctx, hostingServer); err != nil {
+		return nil, err
+	}
+	if !hostingEnabled {
+	}
+
 	// ─── Eval Runner (started after memory + sandbox init) ──────────
 	var evalRunner *evalrunner.Runner
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
