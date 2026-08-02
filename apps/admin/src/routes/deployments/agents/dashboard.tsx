@@ -1,10 +1,10 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { MultiSessionDashboard } from '@/components/deployments/agents/multi-session-dashboard'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/deployments/agents/dashboard')({
-    component: DashboardPage,
+  beforeLoad: () => {
+    throw redirect({
+      to: '/deployments/agents',
+      search: { tab: 'runtime', mode: 'all' },
+    })
+  },
 })
-
-function DashboardPage() {
-    return <MultiSessionDashboard />
-}

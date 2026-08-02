@@ -102,6 +102,8 @@ export function TopbarActions() {
         return normalize(baseRouteConfig[wildcardKey])
     }
 
+    if (baseRouteConfig['/*']) return normalize(baseRouteConfig['/*'])
+
     return []
   }, [pathname])
 
