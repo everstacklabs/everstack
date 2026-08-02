@@ -83,6 +83,7 @@ func (s *Server) bootstrapFromConfig() {
 						KeyEncrypted: key, // Plaintext key (field name is legacy)
 						Weight:       yamlKey.Weight,
 						IsActive:     true,
+						Source:       "config",
 					}
 				}
 			} else {
@@ -320,6 +321,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 					KeyEncrypted: key.KeyEncrypted, // Actually plaintext (field name is legacy)
 					Weight:       key.Weight,
 					IsActive:     key.IsActive,
+					Source:       key.Source,
 				})
 			}
 		}
@@ -641,6 +643,7 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 			KeyEncrypted: k.KeyEncrypted, // Plaintext now
 			Weight:       k.Weight,
 			IsActive:     k.IsActive,
+			Source:       k.Source,
 		})
 	}
 

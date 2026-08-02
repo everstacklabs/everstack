@@ -52,6 +52,7 @@ type APIKeyInput struct {
 	KeyEncrypted string
 	Weight       int
 	IsActive     bool
+	Source       string
 }
 
 type ProviderFactory func(in AggregatedInput) (gw.Provider, error)
