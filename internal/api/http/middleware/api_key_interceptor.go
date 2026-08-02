@@ -89,13 +89,28 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Add correlation ID to response headers
 		w.Header().Set(correlation.CorrelationIDHeader, correlationID)
 
-		if i.policy != nil && i.policy.ShouldBypassPath(path) {
-			logger.WithFields(map[string]interface{}{
-				"path":           path,
-				"correlation_id": correlationID,
-			}).Debug("Bypassing API key validation per policy")
-			next.ServeHTTP(w, r)
-			return
+		// Check policy-based bypass (configured in services/config/config.yaml).
+		// The evs.run hosting surface (isAnonymousHostingPath) is auth-OPTIONAL
+		// rather than bypassed outright: with a credential present we fall
+		// through to normal validation so the handler sees the caller's tenant,
+		// which is required to republish a slug they already own; with no
+		// credential the request proceeds anonymously and the handler rate
+		// limits by IP.
+		policyBypass := i.policy != nil && i.policy.ShouldBypassPath(path)
+		anonHosting := isAnonymousHostingPath(path)
+		if policyBypass || anonHosting {
+			// For hosting, only bypass when the caller presented NO credential
+			// at all. An API key or a Bearer (device-auth JWT) must fall
+			// through to normal validation so the publish is attributed to the
+			// caller's tenant rather than treated as anonymous.
+			if !anonHosting || (extractAPIKeyFromHeaders(r.Header) == "" && !hasAuthBearer(r.Header)) {
+				logger.WithFields(map[string]interface{}{
+					"path":           path,
+					"correlation_id": correlationID,
+				}).Debug("Bypassing API key validation per policy")
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 
 		// Skip API key validation for Vite dev server assets (HMR, client, etc.)
@@ -441,6 +456,30 @@ func isOTLPIngestPath(path string) bool {
 	case "/v1/traces", "/v1/logs", "/v1/metrics",
 		"/api/public/otel/v1/traces", "/api/public/otel/v1/logs", "/api/public/otel/v1/metrics":
 		return true
+	}
+	return false
+}
+
+// isAnonymousHostingPath reports whether the path belongs to the evs.run
+// hosting anonymous surface (publish/finalize/claim/request-code/verify-code,
+// REST and Connect forms). These are auth-optional: see the policy-bypass block
+// above. The authenticated site CRUD (/v1/sites, GetSite/ListSites/UpdateSite/
+// DeleteSite) is deliberately NOT matched — only the exact
+// "/v1/sites/{slug}/claim" shape, which prefix matching in the policy cannot
+// express.
+func isAnonymousHostingPath(path string) bool {
+	switch {
+	case path == "/v1/hosting/request-code", path == "/v1/hosting/verify-code":
+		return true
+	case path == "/v1/publish", strings.HasPrefix(path, "/v1/publish/"):
+		return true
+	case strings.HasPrefix(path, "/v1/sites/") && strings.HasSuffix(path, "/claim"):
+		return true
+	case strings.HasPrefix(path, "/everstack.hosting.v1.SitesService/"):
+		switch strings.TrimPrefix(path, "/everstack.hosting.v1.SitesService/") {
+		case "PublishSite", "FinalizeSite", "ClaimSite", "RequestCode", "VerifyCode":
+			return true
+		}
 	}
 	return false
 }
