@@ -91,14 +91,6 @@ export const SitesActions: ActionGroup[] = [
   },
 ]
 
-export const SitesOperationsActions: ActionGroup[] = [
-  { title: 'Everstack / Hosting operations', actions: [] },
-]
-
-export const SitesReportsActions: ActionGroup[] = [
-  { title: 'Everstack / Hosting abuse reports', actions: [] },
-]
-
 export const SitesDetailTopbarActions: ActionGroup[] = [
   { title: <SiteDetailBreadcrumb />, actions: [] },
   {
