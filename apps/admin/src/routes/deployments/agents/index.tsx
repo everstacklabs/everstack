@@ -6,7 +6,7 @@ import {
   AgentFormDialog,
   SessionsList,
   HitlReviewQueue,
-  MultiSessionDashboard,
+  AgentWorkspace,
 } from '@/components/deployments/agents'
 import { Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -120,7 +120,7 @@ function AgentsPage() {
             value="runtime"
             className="h-full overflow-hidden flex flex-col"
           >
-            <MultiSessionDashboard />
+            <AgentWorkspace />
           </TabsContent>
           <TabsContent
             value="sessions"
