@@ -134,4 +134,26 @@ function EventsContent({ maxRange, gate }: { maxRange?: string; gate: ReturnType
 
     const showLoading = events.length === 0 && !error
 
+    return (
+        <div className="flex flex-col h-screen w-full overflow-hidden">
+            {gate.tier === 'pro' && (
+                <FeatureGateInfoBanner
+                    message="Scale shows the last 24 hours of events. Upgrade to Enterprise for full history."
+                    upgradeUrl={gate.upgradeUrl}
+                />
+            )}
+            <EventsControls
+                isLoading={showLoading}
+                onRefresh={() => { refetch({ cancelRefetch: false }) }}
+                maxRange={maxRange}
+            />
+            <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                <EventsTable
+                    pageEvents={sortedEvents}
+                    isLoading={showLoading}
+                    error={error}
+                />
+            </div>
+        </div>
+    )
 }
