@@ -1357,7 +1357,9 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		argIndex++
 	}
 	if toolsRaw, ok := payload["tools"].([]interface{}); ok {
-		var tools []string
+		// Preserve an explicit empty JSON array as an empty PostgreSQL array.
+		// A nil slice may otherwise be encoded as SQL NULL.
+		tools := make([]string, 0, len(toolsRaw))
 		for _, t := range toolsRaw {
 			if ts, ok := t.(string); ok {
 				tools = append(tools, ts)

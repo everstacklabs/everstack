@@ -46,5 +46,42 @@ test("agents maps connect not found to NotFoundError", async () => {
 
   await assert.rejects(async () => {
     await agents.definitions.get({} as never);
-  }, NotFoundError);
+}, NotFoundError);
+});
+
+test("agents.update explicitly clears an empty tool list", async () => {
+  let captured: { tools?: string[]; clearTools?: boolean } | undefined;
+  const raw = {
+    updateAgent: async (request: { tools?: string[]; clearTools?: boolean }) => {
+      captured = request;
+      return {
+        agent: {
+          id: "agent-1",
+          tenantId: "tenant-1",
+          name: "support",
+          description: "",
+          model: "model",
+          systemPrompt: "",
+          tools: [],
+          maxTurns: 0,
+          maxToolCallsPerTurn: 0,
+          enabled: true,
+          mode: 0,
+          maxSteps: 0,
+          taskPermissionMode: 0,
+          hidden: false,
+          lifecycleMode: 0,
+          lifecycleStatus: 0,
+          sandboxId: "",
+          primarySessionId: "",
+        },
+      };
+    },
+  } as unknown as ConstructorParameters<typeof Agents>[0];
+
+  const agents = new Agents(raw);
+  await agents.update({ id: "agent-1", tools: [] });
+
+  assert.deepEqual(captured?.tools, []);
+  assert.equal(captured?.clearTools, true);
 });

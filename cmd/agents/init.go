@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/spf13/cobra"
 )
@@ -58,7 +59,7 @@ and an example skill. Deploy it with:
 }
 
 func initAgentYAML(name string) string {
-	return `name: ` + name + `
+	return `name: ` + strconv.Quote(name) + `
 description: Describe what this agent does
 model: claude-sonnet-5
 
@@ -77,10 +78,9 @@ config:
   temperature: 0.3
 
 # Builtin tool names, or ./tools/*.ts|js|py files deployed as sandboxed
-# platform functions. publish_site ships work to a live evs.run URL.
+# platform functions.
 tools:
   - web_search
-  - publish_site
   - ./tools/get_time.ts
 
 # Markdown playbooks loaded lazily via use_skill.
@@ -111,8 +111,7 @@ You are a helpful agent. Explain what you can do when greeted.
 # Guidelines
 
 - Prefer tools over guessing.
-- When your output is a report or anything web-shaped, publish it with
-  publish_site and share the URL.
+- Say when you do not have enough context to answer safely.
 `
 
 const initTool = `// get_time returns the current server time. Tools are plain files: the

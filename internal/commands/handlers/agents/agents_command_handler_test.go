@@ -72,3 +72,25 @@ func TestHandleCreateAgentUsesCommandIDInCreatedEvent(t *testing.T) {
 		t.Fatalf("payload lifecycle_mode = %v, want ephemeral", got)
 	}
 }
+
+func TestHandleUpdateAgentPreservesExplicitEmptyTools(t *testing.T) {
+	handler := NewAgentsCommandHandler()
+	cmd := NewUpdateAgentCommand("agent-1", "tenant-1", "user-1", "")
+	cmd.Tools = []string{}
+
+	events, err := handler.handleUpdateAgent(context.Background(), cmd)
+	if err != nil {
+		t.Fatalf("handleUpdateAgent() error = %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("handleUpdateAgent() emitted %d events, want 1", len(events))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(events[0].Payload, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	tools, ok := payload["tools"].([]any)
+	if !ok || len(tools) != 0 {
+		t.Fatalf("payload tools = %#v, want explicit empty list", payload["tools"])
+	}
+}

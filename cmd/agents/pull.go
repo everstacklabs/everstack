@@ -2,13 +2,15 @@ package agents
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	functionsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
@@ -16,7 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func newPullCmd() *cobra.Command {
+func newPullCmd(options *connectionOptions) *cobra.Command {
 	var dir string
 	cmd := &cobra.Command{
 		Use:   "pull <name>",
@@ -30,9 +32,12 @@ reconcile dashboard edits into a project before the next ` + "`evs deploy`" + `.
 			name := args[0]
 			target := dir
 			if target == "" {
+				if err := validateRemotePathSegment(name, "agent name used as the default output directory"); err != nil {
+					return err
+				}
 				target = name
 			}
-			return runPull(cmd, name, target)
+			return runPull(cmd, name, target, *options)
 		},
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "d", "", "target directory (default: the agent name)")
@@ -46,8 +51,8 @@ type pullSummary struct {
 	subagents int
 }
 
-func runPull(cmd *cobra.Command, name, dir string) error {
-	f, err := requireFactory()
+func runPull(cmd *cobra.Command, name, dir string, options connectionOptions) error {
+	f, err := requireFactory(options)
 	if err != nil {
 		return err
 	}
@@ -73,11 +78,9 @@ func runPull(cmd *cobra.Command, name, dir string) error {
 	return nil
 }
 
-// pullAgentInto writes one agent into dir in the project format. When
-// withSubagents is set, subordinate-linked agents are written under
-// subagents/<name>/ and referenced from agent.yaml. Nested projects are
-// pulled without their own subagents, matching the one-level limit the
-// loader enforces.
+// pullAgentInto fetches and validates the complete remote graph before it
+// writes the first destination file. This prevents a late RPC or validation
+// failure from leaving an existing project half replaced.
 func pullAgentInto(
 	ctx context.Context,
 	f *client.Factory,
@@ -85,64 +88,191 @@ func pullAgentInto(
 	agent *agentsv1.AgentDefinition,
 	withSubagents bool,
 ) (pullSummary, error) {
-	var sum pullSummary
-
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return sum, err
+	if withSubagents && agent.GetMode() == agentsv1.AgentMode_AGENT_MODE_SUBAGENT {
+		return pullSummary{}, fmt.Errorf("agent %q is a subagent; pull its primary parent to preserve the subordinate relationship", agent.GetName())
+	}
+	bundle := &pullBundle{files: map[string][]byte{}, materializedFunctions: map[string]struct{}{}}
+	if err := collectPulledAgent(ctx, f, agent, withSubagents, "", bundle); err != nil {
+		return pullSummary{}, err
 	}
 
-	// instructions.md
-	if err := os.WriteFile(filepath.Join(dir, "instructions.md"), []byte(agent.GetSystemPrompt()+"\n"), 0o644); err != nil {
-		return sum, err
+	stage, err := os.MkdirTemp("", "evs-pull-validate-*")
+	if err != nil {
+		return pullSummary{}, err
+	}
+	defer os.RemoveAll(stage)
+	if err := writePullBundle(stage, bundle); err != nil {
+		return pullSummary{}, err
+	}
+	if _, err := agentproject.Load(stage); err != nil {
+		return pullSummary{}, fmt.Errorf("remote agent cannot be represented as a deployable project: %w", err)
+	}
+
+	root, err := canonicalOutputRoot(dir)
+	if err != nil {
+		return pullSummary{}, err
+	}
+	if err := writePullBundle(root, bundle); err != nil {
+		return pullSummary{}, err
+	}
+	return bundle.summary, nil
+}
+
+type pullBundle struct {
+	files                 map[string][]byte
+	materializedFunctions map[string]struct{}
+	summary               pullSummary
+}
+
+func (b *pullBundle) add(path string, data []byte) error {
+	path = filepath.ToSlash(filepath.Clean(filepath.FromSlash(path)))
+	if _, exists := b.files[path]; exists {
+		return fmt.Errorf("remote graph maps more than one resource to %s", path)
+	}
+	b.files[path] = append([]byte(nil), data...)
+	return nil
+}
+
+func collectPulledAgent(
+	ctx context.Context,
+	f *client.Factory,
+	agent *agentsv1.AgentDefinition,
+	withSubagents bool,
+	prefix string,
+	bundle *pullBundle,
+) error {
+	if strings.TrimSpace(agent.GetName()) == "" {
+		return fmt.Errorf("remote agent has an empty name")
+	}
+	if err := bundle.add(filepath.Join(prefix, "instructions.md"), []byte(agent.GetSystemPrompt()+"\n")); err != nil {
+		return err
 	}
 
 	cfg := agent.GetConfig().AsMap()
-
-	// skills/ from inline config skills.
 	skillPaths := []string{}
 	if rawSkills, ok := cfg["skills"].([]any); ok {
-		for _, rs := range rawSkills {
-			m, ok := rs.(map[string]any)
+		for _, raw := range rawSkills {
+			skill, ok := raw.(map[string]any)
 			if !ok {
 				continue
 			}
-			sName, _ := m["name"].(string)
-			content, _ := m["content"].(string)
-			if sName == "" || content == "" {
+			name, _ := skill["name"].(string)
+			description, _ := skill["description"].(string)
+			content, _ := skill["content"].(string)
+			if name == "" || content == "" {
 				continue
 			}
-			sDir := filepath.Join(dir, "skills", sName)
-			if err := os.MkdirAll(sDir, 0o755); err != nil {
-				return sum, err
+			if err := validateRemotePathSegment(name, "skill name"); err != nil {
+				return err
 			}
-			if err := os.WriteFile(filepath.Join(sDir, "SKILL.md"), []byte(content), 0o644); err != nil {
-				return sum, err
+			document, err := renderPulledSkill(name, description, content)
+			if err != nil {
+				return fmt.Errorf("skill %s: %w", name, err)
 			}
-			skillPaths = append(skillPaths, "./skills/"+sName)
+			if err := bundle.add(filepath.Join(prefix, "skills", name, "SKILL.md"), document); err != nil {
+				return err
+			}
+			skillPaths = append(skillPaths, "./skills/"+name)
+			bundle.summary.skills++
 		}
 	}
-	sum.skills = len(skillPaths)
 
-	// tools/: function-backed tools get their source pulled; the rest are
-	// builtin names and stay plain entries.
 	toolEntries := []string{}
 	for _, tool := range agent.GetTools() {
-		path, pulled, err := pullToolSource(ctx, f, dir, tool)
+		entry, files, pulled, err := fetchPulledTool(ctx, f, tool)
 		if err != nil {
-			return sum, err
+			return err
 		}
-		if pulled {
-			toolEntries = append(toolEntries, path)
-		} else {
+		if !pulled {
 			toolEntries = append(toolEntries, tool)
+			continue
+		}
+		if _, exists := bundle.materializedFunctions[tool]; exists {
+			// Functions are tenant-global. One project owns the source file and
+			// every other graph node references that same Function by name.
+			toolEntries = append(toolEntries, tool)
+			continue
+		}
+		bundle.materializedFunctions[tool] = struct{}{}
+		toolEntries = append(toolEntries, entry)
+		for path, data := range files {
+			if err := bundle.add(filepath.Join(prefix, filepath.FromSlash(path)), data); err != nil {
+				return err
+			}
 		}
 	}
-	sum.tools = len(toolEntries)
+	bundle.summary.tools += len(toolEntries)
+
+	triggerResponse, err := f.Agents().ListAgentTriggers(ctx, connect.NewRequest(&agentsv1.ListAgentTriggersRequest{AgentId: agent.GetId()}))
+	if err != nil {
+		return client.MapError(err)
+	}
+	triggers := make([]map[string]any, 0, len(triggerResponse.Msg.GetTriggers()))
+	for _, trigger := range triggerResponse.Msg.GetTriggers() {
+		entry := map[string]any{"type": trigger.GetTriggerType(), "name": trigger.GetName()}
+		if !trigger.GetEnabled() {
+			entry["enabled"] = false
+		}
+		if trigger.GetCronExpression() != "" {
+			entry["schedule"] = trigger.GetCronExpression()
+		}
+		if trigger.GetCronTimezone() != "" {
+			entry["timezone"] = trigger.GetCronTimezone()
+		}
+		if trigger.GetEventSourceAgentId() != "" {
+			entry["source_agent_id"] = trigger.GetEventSourceAgentId()
+		}
+		if trigger.GetEventType() != "" {
+			entry["event"] = trigger.GetEventType()
+		}
+		if trigger.GetInputTemplate() != "" {
+			entry["input"] = trigger.GetInputTemplate()
+		}
+		triggers = append(triggers, entry)
+	}
+
+	subPaths := []string{}
+	if withSubagents {
+		linkResponse, err := f.Agents().ListAgentLinks(ctx, connect.NewRequest(&agentsv1.ListAgentLinksRequest{AgentId: agent.GetId()}))
+		if err != nil {
+			return client.MapError(err)
+		}
+		for _, link := range linkResponse.Msg.GetLinks() {
+			if link.GetLinkType() != agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE || link.GetTargetType() != agentLinkTargetAgent {
+				continue
+			}
+			response, err := f.Agents().GetAgent(ctx, connect.NewRequest(&agentsv1.GetAgentRequest{Id: link.GetTargetId()}))
+			if err != nil {
+				if connectErrorHasCode(err, connect.CodeNotFound) {
+					return fmt.Errorf("subordinate link %q targets missing agent %q", link.GetId(), link.GetTargetId())
+				}
+				return client.MapError(err)
+			}
+			subagent := response.Msg.GetAgent()
+			if subagent == nil {
+				return fmt.Errorf("subordinate link %q returned an empty agent for target %q", link.GetId(), link.GetTargetId())
+			}
+			if subagent.GetMode() != agentsv1.AgentMode_AGENT_MODE_SUBAGENT {
+				return fmt.Errorf("subordinate link %q targets agent %q without subagent mode", link.GetId(), link.GetTargetId())
+			}
+			if strings.TrimSpace(subagent.GetName()) == "" {
+				return fmt.Errorf("subordinate link %q targets an agent with an empty name", link.GetId())
+			}
+			if err := validateRemotePathSegment(subagent.GetName(), "subagent name"); err != nil {
+				return err
+			}
+			subPrefix := filepath.Join(prefix, "subagents", subagent.GetName())
+			if err := collectPulledAgent(ctx, f, subagent, false, subPrefix, bundle); err != nil {
+				return fmt.Errorf("subagent %s: %w", subagent.GetName(), err)
+			}
+			subPaths = append(subPaths, "./subagents/"+subagent.GetName())
+			bundle.summary.subagents++
+		}
+	}
 
 	delete(cfg, "skills")
 	delete(cfg, projectMetaKey)
-
-	y := map[string]any{
+	document := map[string]any{
 		"name":         agent.GetName(),
 		"description":  agent.GetDescription(),
 		"model":        agent.GetModel(),
@@ -154,142 +284,233 @@ func pullAgentInto(
 		"tools": toolEntries,
 	}
 	if mode := taskModeFromProto(agent.GetTaskPermissionMode()); mode != "" {
-		y["permissions"] = map[string]any{"task_mode": mode}
+		document["permissions"] = map[string]any{"task_mode": mode}
 	}
 	if agent.GetMaxSteps() > 0 {
-		y["limits"].(map[string]any)["max_steps"] = agent.GetMaxSteps()
+		document["limits"].(map[string]any)["max_steps"] = agent.GetMaxSteps()
 	}
 	if len(cfg) > 0 {
-		y["config"] = cfg
+		document["config"] = cfg
 	}
 	if len(skillPaths) > 0 {
-		y["skills"] = skillPaths
+		document["skills"] = skillPaths
 	}
-
-	// subagents/ from subordinate links.
-	if withSubagents {
-		subPaths, err := pullSubagents(ctx, f, dir, agent)
-		if err != nil {
-			return sum, err
-		}
-		if len(subPaths) > 0 {
-			y["subagents"] = subPaths
-		}
-		sum.subagents = len(subPaths)
+	if len(subPaths) > 0 {
+		document["subagents"] = subPaths
 	}
-
-	// Triggers.
-	trigResp, err := f.Agents().ListAgentTriggers(ctx, connect.NewRequest(&agentsv1.ListAgentTriggersRequest{AgentId: agent.GetId()}))
-	if err == nil && len(trigResp.Msg.GetTriggers()) > 0 {
-		triggers := []map[string]any{}
-		for _, t := range trigResp.Msg.GetTriggers() {
-			entry := map[string]any{"type": t.GetTriggerType(), "name": t.GetName()}
-			if t.GetCronExpression() != "" {
-				entry["schedule"] = t.GetCronExpression()
-			}
-			if t.GetCronTimezone() != "" {
-				entry["timezone"] = t.GetCronTimezone()
-			}
-			if t.GetInputTemplate() != "" {
-				entry["input"] = t.GetInputTemplate()
-			}
-			if t.GetEventType() != "" {
-				entry["event"] = t.GetEventType()
-			}
-			triggers = append(triggers, entry)
-		}
-		y["triggers"] = triggers
+	if len(triggers) > 0 {
+		document["triggers"] = triggers
 	}
-
-	data, err := yaml.Marshal(y)
+	data, err := yaml.Marshal(document)
 	if err != nil {
-		return sum, err
+		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), data, 0o644); err != nil {
-		return sum, err
-	}
-	return sum, nil
+	return bundle.add(filepath.Join(prefix, "agent.yaml"), data)
 }
 
-// pullSubagents writes every subordinate-linked agent under subagents/ and
-// returns the agent.yaml entries pointing at them. Links whose target no
-// longer exists are skipped rather than failing the whole pull.
-func pullSubagents(
-	ctx context.Context,
-	f *client.Factory,
-	dir string,
-	agent *agentsv1.AgentDefinition,
-) ([]string, error) {
-	resp, err := f.Agents().ListAgentLinks(ctx, connect.NewRequest(&agentsv1.ListAgentLinksRequest{AgentId: agent.GetId()}))
-	if err != nil {
-		return nil, client.MapError(err)
-	}
-
-	paths := []string{}
-	for _, link := range resp.Msg.GetLinks() {
-		if link.GetLinkType() != agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE {
-			continue
-		}
-		if link.GetTargetType() != agentLinkTargetAgent {
-			continue
-		}
-
-		subResp, err := f.Agents().GetAgent(ctx, connect.NewRequest(&agentsv1.GetAgentRequest{Id: link.GetTargetId()}))
-		if err != nil {
-			var cerr *connect.Error
-			if errors.As(err, &cerr) && cerr.Code() == connect.CodeNotFound {
-				continue // the link outlived the agent it pointed at
-			}
-			return nil, client.MapError(err)
-		}
-		sub := subResp.Msg.GetAgent()
-		if sub == nil || strings.TrimSpace(sub.GetName()) == "" {
-			continue
-		}
-
-		subDir := filepath.Join(dir, "subagents", sub.GetName())
-		if _, err := pullAgentInto(ctx, f, subDir, sub, false); err != nil {
-			return nil, fmt.Errorf("subagent %s: %w", sub.GetName(), err)
-		}
-		paths = append(paths, "./subagents/"+sub.GetName())
-	}
-	return paths, nil
-}
-
-// pullToolSource writes the source of a function-backed tool under tools/
-// and returns its agent.yaml entry. Builtin tools (no function with that
-// name) return pulled=false.
-func pullToolSource(ctx context.Context, f *client.Factory, dir, tool string) (string, bool, error) {
+func fetchPulledTool(ctx context.Context, f *client.Factory, tool string) (string, map[string][]byte, bool, error) {
 	resp, err := f.Functions().GetFunctionByName(ctx, connect.NewRequest(&functionsv1.GetFunctionByNameRequest{Name: tool}))
 	if err != nil {
-		var cerr *connect.Error
-		if errors.As(err, &cerr) && cerr.Code() == connect.CodeNotFound {
-			return "", false, nil
+		if connectErrorHasCode(err, connect.CodeNotFound) {
+			return "", nil, false, nil
 		}
-		return "", false, client.MapError(err)
+		return "", nil, false, client.MapError(err)
 	}
 	fn := resp.Msg.GetFunction()
-	iso := fn.GetIsolated()
-	if fn.GetMode() != functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED || iso.GetCode() == "" {
-		return "", false, nil
+	isolated := fn.GetIsolated()
+	if fn.GetMode() != functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED || isolated.GetCode() == "" {
+		return "", nil, false, nil
+	}
+	if err := agentproject.ValidateToolName(tool); err != nil {
+		return "", nil, false, fmt.Errorf("function %q cannot be represented as a local tool: %w", tool, err)
 	}
 
-	ext := ".js"
-	switch {
-	case iso.GetRuntime() == "deno":
-		ext = ".ts"
-	case iso.GetRuntime() == "python3":
-		ext = ".py"
-	case strings.HasPrefix(iso.GetRuntime(), "nodejs"):
-		ext = ".js"
+	var extension string
+	switch isolated.GetRuntime() {
+	case "deno":
+		extension = ".ts"
+	case "python3":
+		extension = ".py"
+	case "nodejs20":
+		extension = ".js"
+	default:
+		return "", nil, false, fmt.Errorf("function %q uses unsupported runtime %q; pull supports deno, python3 and nodejs20", tool, isolated.GetRuntime())
 	}
 
-	if err := os.MkdirAll(filepath.Join(dir, "tools"), 0o755); err != nil {
-		return "", false, err
+	filename := tool + extension
+	files := map[string][]byte{filepath.ToSlash(filepath.Join("tools", filename)): []byte(isolated.GetCode())}
+	if parameters := fn.GetParameters(); parameters != nil && len(parameters.GetFields()) > 0 {
+		data, err := json.MarshalIndent(parameters.AsMap(), "", "  ")
+		if err != nil {
+			return "", nil, false, fmt.Errorf("function %q parameters: %w", tool, err)
+		}
+		files[filepath.ToSlash(filepath.Join("tools", tool+".params.json"))] = append(data, '\n')
 	}
-	rel := "./tools/" + tool + ext
-	if err := os.WriteFile(filepath.Join(dir, "tools", tool+ext), []byte(iso.GetCode()), 0o644); err != nil {
-		return "", false, err
+	return "./tools/" + filename, files, true, nil
+}
+
+func renderPulledSkill(name, description, content string) ([]byte, error) {
+	frontmatter, err := yaml.Marshal(struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description,omitempty"`
+	}{Name: name, Description: description})
+	if err != nil {
+		return nil, err
 	}
-	return rel, true, nil
+	body := stripSkillFrontmatter(content)
+	return []byte("---\n" + string(frontmatter) + "---\n\n" + strings.TrimLeft(body, "\r\n")), nil
+}
+
+func stripSkillFrontmatter(content string) string {
+	if !strings.HasPrefix(content, "---\n") {
+		return content
+	}
+	rest := content[4:]
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return content
+	}
+	bodyStart := 4 + end + len("\n---")
+	if bodyStart < len(content) && content[bodyStart] == '\r' {
+		bodyStart++
+	}
+	if bodyStart < len(content) && content[bodyStart] == '\n' {
+		bodyStart++
+	}
+	return content[bodyStart:]
+}
+
+func writePullBundle(root string, bundle *pullBundle) error {
+	paths := make([]string, 0, len(bundle.files))
+	for path := range bundle.files {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
+		if err := writeProjectFile(root, bundle.files[path], strings.Split(filepath.ToSlash(path), "/")...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateRemotePathSegment(value, label string) error {
+	if value == "" || strings.TrimSpace(value) != value || value == "." || value == ".." ||
+		strings.ContainsAny(value, `/\\`) || filepath.IsAbs(value) || filepath.VolumeName(value) != "" ||
+		filepath.Base(value) != value {
+		return fmt.Errorf("unsafe %s %q: expected a single path-safe name", label, value)
+	}
+	return nil
+}
+
+func canonicalOutputRoot(dir string) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	root, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", dir)
+	}
+	return root, nil
+}
+
+func secureProjectPath(root string, elems ...string) (string, error) {
+	candidate := filepath.Join(append([]string{root}, elems...)...)
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("output path must stay within %s", root)
+	}
+
+	current := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, statErr := os.Lstat(current)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			return "", statErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing output path through symlink %s", current)
+		}
+	}
+	return candidate, nil
+}
+
+func secureMkdirAll(root string, elems ...string) (string, error) {
+	current := root
+	for _, elem := range elems {
+		if err := validateRemotePathSegment(elem, "output path segment"); err != nil {
+			return "", err
+		}
+		next, err := secureProjectPath(root, append(strings.Split(strings.TrimPrefix(current, root), string(filepath.Separator)), elem)...)
+		if err != nil {
+			return "", err
+		}
+		if err := os.Mkdir(next, 0o755); err != nil && !os.IsExist(err) {
+			return "", err
+		}
+		info, err := os.Lstat(next)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing non-directory output path %s", next)
+		}
+		current = next
+	}
+	return current, nil
+}
+
+func writeProjectFile(root string, data []byte, elems ...string) error {
+	if len(elems) == 0 {
+		return fmt.Errorf("output file path is empty")
+	}
+	parent, err := secureMkdirAll(root, elems[:len(elems)-1]...)
+	if err != nil {
+		return err
+	}
+	target, err := secureProjectPath(root, elems...)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to overwrite symlink %s", target)
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	tmp, err := os.CreateTemp(parent, ".evs-pull-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, target)
 }

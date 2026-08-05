@@ -802,7 +802,9 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 	if req.Msg.SystemPrompt != nil {
 		cmd.SystemPrompt = req.Msg.SystemPrompt
 	}
-	if req.Msg.Tools != nil {
+	if req.Msg.GetClearTools() {
+		cmd.Tools = []string{}
+	} else if req.Msg.Tools != nil {
 		cmd.Tools = req.Msg.GetTools()
 	}
 	if req.Msg.GetConfig() != nil {

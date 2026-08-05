@@ -17,6 +17,7 @@ package agentproject
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,12 +55,20 @@ type Permissions struct {
 }
 
 type Trigger struct {
-	Type     string `yaml:"type"` // cron | webhook | event
-	Name     string `yaml:"name"`
-	Schedule string `yaml:"schedule"` // cron expression
-	Timezone string `yaml:"timezone"`
-	Input    string `yaml:"input"` // input template
-	Event    string `yaml:"event"` // for type: event
+	Type          string `yaml:"type" json:"type"` // cron | webhook | event
+	Name          string `yaml:"name" json:"name"`
+	Schedule      string `yaml:"schedule" json:"schedule,omitempty"` // cron expression
+	Timezone      string `yaml:"timezone" json:"timezone,omitempty"`
+	Input         string `yaml:"input" json:"input,omitempty"` // input template
+	Event         string `yaml:"event" json:"event,omitempty"` // for type: event
+	SourceAgentID string `yaml:"source_agent_id,omitempty" json:"source_agent_id,omitempty"`
+	Enabled       *bool  `yaml:"enabled,omitempty" json:"enabled"`
+}
+
+// IsEnabled returns the effective trigger state. Trigger creation defaults to
+// enabled, so an omitted enabled field in agent.yaml means true.
+func (t Trigger) IsEnabled() bool {
+	return t.Enabled == nil || *t.Enabled
 }
 
 // ToolFile is a local custom tool destined for the functions runtime.
@@ -101,9 +110,29 @@ const maxSubagentDepth = 1
 
 var toolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 
+// ValidateToolName validates the tenant-global Function name emitted for a
+// local tool. Pull uses the same contract so it never exports a project that
+// deploy cannot load again.
+func ValidateToolName(name string) error {
+	if !toolNameRe.MatchString(name) {
+		return fmt.Errorf("name %q must match %s (lowercase snake_case)", name, toolNameRe)
+	}
+	return nil
+}
+
 // Load reads and validates the agent project rooted at dir.
 func Load(dir string) (*Project, error) {
-	return load(dir, 0)
+	p, err := load(dir, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateDeploymentAgentNames(p); err != nil {
+		return nil, err
+	}
+	if err := validateDeploymentToolNames(p); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func load(dir string, depth int) (*Project, error) {
@@ -111,12 +140,35 @@ func load(dir string, depth int) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	raw, err := os.ReadFile(filepath.Join(abs, "agent.yaml"))
+	abs, err = filepath.EvalSymlinks(abs)
 	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", dir)
+	}
+
+	p := &Project{Dir: abs}
+	agentYAML, err := lexicalProjectPath(abs, "agent.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("agent.yaml: %w", err)
+	}
+	if _, err := os.Lstat(agentYAML); err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("no agent.yaml in %s (run `evs init` to scaffold a project)", dir)
 		}
+		return nil, err
+	}
+	agentYAML, err = p.resolve("agent.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("agent.yaml: %w", err)
+	}
+	raw, err := os.ReadFile(agentYAML)
+	if err != nil {
 		return nil, err
 	}
 
@@ -134,19 +186,40 @@ func load(dir string, depth int) (*Project, error) {
 		return nil, fmt.Errorf("agent.yaml: model is required")
 	}
 	switch cfg.Permissions.TaskMode {
-	case "", "ask", "always", "deny":
+	case "":
+		cfg.Permissions.TaskMode = "ask"
+	case "ask", "always", "deny":
 	default:
 		return nil, fmt.Errorf("agent.yaml: permissions.task_mode must be ask, always or deny")
 	}
+	if _, reserved := cfg.Config[projectMetaKey]; reserved {
+		return nil, fmt.Errorf("agent.yaml: config.%s is reserved for deployment metadata", projectMetaKey)
+	}
+	if _, err := json.Marshal(cfg.Config); err != nil {
+		return nil, fmt.Errorf("agent.yaml: config must be JSON-compatible: %w", err)
+	}
+	for name, value := range map[string]int{
+		"max_turns":               cfg.Limits.MaxTurns,
+		"max_tool_calls_per_turn": cfg.Limits.MaxToolCallsPerTurn,
+		"max_steps":               cfg.Limits.MaxSteps,
+	} {
+		if value < 0 || int64(value) > int64(1<<31-1) {
+			return nil, fmt.Errorf("agent.yaml: limits.%s must be between 0 and %d", name, int64(1<<31-1))
+		}
+	}
 
-	p := &Project{Dir: abs, Config: cfg}
+	p.Config = cfg
 
 	// Instructions markdown -> system prompt.
 	insPath := cfg.Instructions
 	if insPath == "" {
 		insPath = "instructions.md"
 	}
-	insBytes, err := os.ReadFile(p.resolve(insPath))
+	resolvedInstructions, err := p.resolve(insPath)
+	if err != nil {
+		return nil, fmt.Errorf("instructions file %s: %w", insPath, err)
+	}
+	insBytes, err := os.ReadFile(resolvedInstructions)
 	if err != nil {
 		return nil, fmt.Errorf("instructions file %s: %w", insPath, err)
 	}
@@ -163,6 +236,10 @@ func load(dir string, depth int) (*Project, error) {
 			continue
 		}
 		if !strings.HasPrefix(entry, "./") && !strings.HasPrefix(entry, "tools/") {
+			if _, dup := seen[entry]; dup {
+				return nil, fmt.Errorf("duplicate tool name %q", entry)
+			}
+			seen[entry] = struct{}{}
 			p.BuiltinTools = append(p.BuiltinTools, entry)
 			continue
 		}
@@ -178,11 +255,16 @@ func load(dir string, depth int) (*Project, error) {
 	}
 
 	// Skills directories.
+	seenSkills := map[string]struct{}{}
 	for _, entry := range cfg.Skills {
 		skill, err := p.loadSkill(entry)
 		if err != nil {
 			return nil, err
 		}
+		if _, dup := seenSkills[skill.Name]; dup {
+			return nil, fmt.Errorf("duplicate skill name %q", skill.Name)
+		}
+		seenSkills[skill.Name] = struct{}{}
 		p.Skills = append(p.Skills, *skill)
 	}
 
@@ -196,7 +278,11 @@ func load(dir string, depth int) (*Project, error) {
 		if entry == "" {
 			continue
 		}
-		sub, err := load(p.resolve(entry), depth+1)
+		subDir, err := p.resolve(entry)
+		if err != nil {
+			return nil, fmt.Errorf("subagent %s: %w", entry, err)
+		}
+		sub, err := load(subDir, depth+1)
 		if err != nil {
 			return nil, fmt.Errorf("subagent %s: %w", entry, err)
 		}
@@ -211,27 +297,138 @@ func load(dir string, depth int) (*Project, error) {
 	}
 
 	// Triggers.
+	seenTriggers := map[string]struct{}{}
 	for i, t := range cfg.Triggers {
 		switch t.Type {
 		case "cron":
 			if strings.TrimSpace(t.Schedule) == "" {
 				return nil, fmt.Errorf("triggers[%d]: cron trigger needs schedule", i)
 			}
-		case "webhook", "event":
+		case "webhook":
+		case "event":
+			if strings.TrimSpace(t.Event) == "" || strings.TrimSpace(t.SourceAgentID) == "" {
+				return nil, fmt.Errorf("triggers[%d]: event trigger needs event and source_agent_id", i)
+			}
 		default:
 			return nil, fmt.Errorf("triggers[%d]: type must be cron, webhook or event", i)
 		}
+		name := strings.TrimSpace(t.Name)
+		if name == "" {
+			name = fmt.Sprintf("%s-%s-%d", cfg.Name, t.Type, i+1)
+		}
+		if _, dup := seenTriggers[name]; dup {
+			return nil, fmt.Errorf("triggers[%d]: duplicate effective trigger name %q", i, name)
+		}
+		seenTriggers[name] = struct{}{}
+		cfg.Triggers[i].Name = name
+		// CreateAgentTrigger normalizes an omitted timezone to UTC. Normalize
+		// before hashing and comparison so an unchanged redeploy is a no-op.
+		if strings.TrimSpace(t.Timezone) == "" {
+			cfg.Triggers[i].Timezone = "UTC"
+		}
+		if t.Enabled == nil {
+			enabled := true
+			cfg.Triggers[i].Enabled = &enabled
+		}
 	}
+	p.Config = cfg
 
 	return p, nil
 }
 
-func (p *Project) resolve(rel string) string {
-	return filepath.Join(p.Dir, filepath.FromSlash(strings.TrimPrefix(rel, "./")))
+// validateDeploymentAgentNames protects the tenant-global agent namespace.
+// Duplicate graph names must fail before the deployment preflight can mutate
+// the first of two definitions with the same name.
+func validateDeploymentAgentNames(root *Project) error {
+	owners := map[string]string{}
+	var walk func(*Project) error
+	walk = func(p *Project) error {
+		if owner := owners[p.Config.Name]; owner != "" {
+			return fmt.Errorf("agent name %q is declared by both %s and %s", p.Config.Name, owner, p.Dir)
+		}
+		owners[p.Config.Name] = p.Dir
+		for _, sub := range p.Subagents {
+			if err := walk(sub); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(root)
+}
+
+// validateDeploymentToolNames protects the tenant-global functions namespace.
+// A local tool file compiles to a Function by basename, so two projects in the
+// same parent/subagent graph cannot safely define the same name twice. Plain
+// name references may intentionally point at the one graph-owned Function,
+// which is how shared parent/subagent tools round-trip.
+func validateDeploymentToolNames(root *Project) error {
+	localOwners := map[string]string{}
+	var walk func(*Project) error
+	walk = func(p *Project) error {
+		for _, tool := range p.ToolFiles {
+			if owner := localOwners[tool.Name]; owner != "" {
+				return fmt.Errorf("tool name %q is a local function in both agent %q and agent %q", tool.Name, owner, p.Config.Name)
+			}
+			localOwners[tool.Name] = p.Config.Name
+		}
+		for _, sub := range p.Subagents {
+			if err := walk(sub); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(root)
+}
+
+const projectMetaKey = "agentproject"
+
+func (p *Project) resolve(rel string) (string, error) {
+	candidate, err := lexicalProjectPath(p.Dir, rel)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", err
+	}
+	if !pathWithin(p.Dir, resolved) {
+		return "", fmt.Errorf("path %q must stay within its project directory", rel)
+	}
+	return resolved, nil
+}
+
+func lexicalProjectPath(root, rel string) (string, error) {
+	if strings.TrimSpace(rel) == "" {
+		return "", fmt.Errorf("project path is empty")
+	}
+	native := filepath.FromSlash(rel)
+	if filepath.IsAbs(native) || filepath.VolumeName(native) != "" {
+		return "", fmt.Errorf("path %q must stay within its project directory", rel)
+	}
+	for _, part := range strings.Split(native, string(filepath.Separator)) {
+		if part == ".." {
+			return "", fmt.Errorf("path %q must stay within its project directory", rel)
+		}
+	}
+	candidate := filepath.Join(root, filepath.Clean(native))
+	if !pathWithin(root, candidate) {
+		return "", fmt.Errorf("path %q must stay within its project directory", rel)
+	}
+	return candidate, nil
+}
+
+func pathWithin(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func (p *Project) loadToolFile(entry string) (*ToolFile, error) {
-	path := p.resolve(entry)
+	path, err := p.resolve(entry)
+	if err != nil {
+		return nil, fmt.Errorf("tool %s: %w", entry, err)
+	}
 	code, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("tool %s: %w", entry, err)
@@ -240,8 +437,8 @@ func (p *Project) loadToolFile(entry string) (*ToolFile, error) {
 	base := filepath.Base(path)
 	ext := filepath.Ext(base)
 	name := strings.TrimSuffix(base, ext)
-	if !toolNameRe.MatchString(name) {
-		return nil, fmt.Errorf("tool file %s: name %q must match %s (lowercase snake_case)", entry, name, toolNameRe)
+	if err := ValidateToolName(name); err != nil {
+		return nil, fmt.Errorf("tool file %s: %w", entry, err)
 	}
 
 	var runtime string
@@ -259,8 +456,24 @@ func (p *Project) loadToolFile(entry string) (*ToolFile, error) {
 	tf := &ToolFile{Name: name, Path: entry, Runtime: runtime, Code: string(code)}
 
 	// Optional JSON-schema sidecar: tools/<name>.params.json
-	sidecar := strings.TrimSuffix(path, ext) + ".params.json"
-	if data, err := os.ReadFile(sidecar); err == nil {
+	sidecarEntry := strings.TrimSuffix(entry, filepath.Ext(entry)) + ".params.json"
+	sidecar, err := lexicalProjectPath(p.Dir, sidecarEntry)
+	if err != nil {
+		return nil, fmt.Errorf("tool %s: params sidecar: %w", entry, err)
+	}
+	if _, err := os.Lstat(sidecar); err != nil {
+		if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("tool %s: params sidecar: %w", entry, err)
+		}
+	} else {
+		sidecar, err = p.resolve(sidecarEntry)
+		if err != nil {
+			return nil, fmt.Errorf("tool %s: params sidecar: %w", entry, err)
+		}
+		data, err := os.ReadFile(sidecar)
+		if err != nil {
+			return nil, fmt.Errorf("tool %s: params sidecar: %w", entry, err)
+		}
 		var params map[string]any
 		if err := unmarshalJSON(data, &params); err != nil {
 			return nil, fmt.Errorf("tool %s: invalid params sidecar %s: %w", entry, filepath.Base(sidecar), err)
@@ -271,8 +484,15 @@ func (p *Project) loadToolFile(entry string) (*ToolFile, error) {
 }
 
 func (p *Project) loadSkill(entry string) (*Skill, error) {
-	dir := p.resolve(entry)
-	content, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	dir, err := p.resolve(entry)
+	if err != nil {
+		return nil, fmt.Errorf("skill %s: %w", entry, err)
+	}
+	skillFile, err := p.resolve(filepath.ToSlash(filepath.Join(entry, "SKILL.md")))
+	if err != nil {
+		return nil, fmt.Errorf("skill %s: %w", entry, err)
+	}
+	content, err := os.ReadFile(skillFile)
 	if err != nil {
 		return nil, fmt.Errorf("skill %s: %w", entry, err)
 	}
@@ -301,35 +521,87 @@ func (p *Project) loadSkill(entry string) (*Skill, error) {
 }
 
 // Hash returns a stable digest of the compiled desired state; stored in the
-// deployed agent's config so `evs deploy` can detect dashboard drift.
+// deployed agent's config so `evs deploy` can identify the exact local state
+// that produced a deployment stamp. Raw source paths and channels are omitted:
+// paths do not reach the API, and channels are not compiled by the CLI beta.
 func (p *Project) Hash() string {
-	h := sha256.New()
-	write := func(parts ...string) {
-		for _, s := range parts {
-			h.Write([]byte(s))
-			h.Write([]byte{0})
-		}
-	}
-	write(p.Config.Name, p.Config.Description, p.Config.Model, p.Instructions,
-		p.Config.Permissions.TaskMode,
-		fmt.Sprint(p.Config.Limits.MaxTurns, p.Config.Limits.MaxToolCallsPerTurn, p.Config.Limits.MaxSteps))
-
 	builtins := append([]string(nil), p.BuiltinTools...)
 	sort.Strings(builtins)
-	write(builtins...)
+
+	type toolState struct {
+		Name       string         `json:"name"`
+		Runtime    string         `json:"runtime"`
+		Code       string         `json:"code"`
+		Parameters map[string]any `json:"parameters,omitempty"`
+	}
+	tools := make([]toolState, 0, len(p.ToolFiles))
 	for _, tf := range p.ToolFiles {
-		write(tf.Name, tf.Runtime, tf.Code)
+		tool := toolState{Name: tf.Name, Runtime: tf.Runtime, Code: tf.Code}
+		if len(tf.Parameters) > 0 {
+			tool.Parameters = tf.Parameters
+		}
+		tools = append(tools, tool)
 	}
+	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
+
+	type skillState struct {
+		Name        string `json:"name"`
+		Description string `json:"description,omitempty"`
+		Content     string `json:"content"`
+	}
+	skills := make([]skillState, 0, len(p.Skills))
 	for _, s := range p.Skills {
-		write(s.Name, s.Content)
+		skills = append(skills, skillState{Name: s.Name, Description: s.Description, Content: s.Content})
 	}
-	for _, t := range p.Config.Triggers {
-		write(t.Type, t.Name, t.Schedule, t.Timezone, t.Input, t.Event)
+	sort.Slice(skills, func(i, j int) bool { return skills[i].Name < skills[j].Name })
+
+	type subagentState struct {
+		Name string `json:"name"`
+		Hash string `json:"hash"`
 	}
-	// Fold each subagent's own digest in so a change inside a nested project
-	// drifts the parent too.
+	subagents := make([]subagentState, 0, len(p.Subagents))
 	for _, s := range p.Subagents {
-		write(s.Config.Name, s.Hash())
+		subagents = append(subagents, subagentState{Name: s.Config.Name, Hash: s.Hash()})
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	sort.Slice(subagents, func(i, j int) bool { return subagents[i].Name < subagents[j].Name })
+
+	triggers := append([]Trigger(nil), p.Config.Triggers...)
+	sort.Slice(triggers, func(i, j int) bool { return triggers[i].Name < triggers[j].Name })
+
+	state := struct {
+		Name         string          `json:"name"`
+		Description  string          `json:"description,omitempty"`
+		Model        string          `json:"model"`
+		Instructions string          `json:"instructions"`
+		Limits       Limits          `json:"limits"`
+		Permissions  Permissions     `json:"permissions"`
+		Config       map[string]any  `json:"config,omitempty"`
+		BuiltinTools []string        `json:"builtin_tools,omitempty"`
+		Tools        []toolState     `json:"tools,omitempty"`
+		Skills       []skillState    `json:"skills,omitempty"`
+		Triggers     []Trigger       `json:"triggers,omitempty"`
+		Subagents    []subagentState `json:"subagents,omitempty"`
+	}{
+		Name:         p.Config.Name,
+		Description:  p.Config.Description,
+		Model:        p.Config.Model,
+		Instructions: p.Instructions,
+		Limits:       p.Config.Limits,
+		Permissions:  p.Config.Permissions,
+		Config:       p.Config.Config,
+		BuiltinTools: builtins,
+		Tools:        tools,
+		Skills:       skills,
+		Triggers:     triggers,
+		Subagents:    subagents,
+	}
+	encoded, err := json.Marshal(state)
+	if err != nil {
+		// Loaded projects are validated as JSON-compatible, and tool sidecars
+		// originate as JSON. Keep Hash total for programmatically constructed
+		// Projects while still producing a deterministic failure digest.
+		encoded = []byte("invalid-project-state:" + err.Error())
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
 }

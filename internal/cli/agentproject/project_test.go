@@ -3,6 +3,7 @@ package agentproject
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -84,6 +85,25 @@ func TestLoadValidProject(t *testing.T) {
 	if len(p.Config.Triggers) != 2 {
 		t.Errorf("triggers = %+v", p.Config.Triggers)
 	}
+	for _, trigger := range p.Config.Triggers {
+		if trigger.Timezone != "UTC" || !trigger.IsEnabled() {
+			t.Errorf("trigger defaults = %+v, want timezone UTC and enabled", trigger)
+		}
+	}
+}
+
+func TestLoadPreservesDisabledTrigger(t *testing.T) {
+	dir := scaffold(t, map[string]string{
+		"agent.yaml":      "name: a\nmodel: m\ntriggers:\n  - type: webhook\n    name: paused\n    enabled: false\n",
+		"instructions.md": "x",
+	})
+	p, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Config.Triggers) != 1 || p.Config.Triggers[0].IsEnabled() {
+		t.Fatalf("triggers = %+v, want one disabled trigger", p.Config.Triggers)
+	}
 }
 
 func TestHashStability(t *testing.T) {
@@ -113,6 +133,83 @@ func TestHashStability(t *testing.T) {
 	}
 }
 
+func TestHashIncludesCompiledConfigAndToolParameters(t *testing.T) {
+	dir := validProject(t)
+	paramsPath := filepath.Join(dir, "tools", "lookup.params.json")
+	if err := os.WriteFile(paramsPath, []byte(`{"type":"object","properties":{"query":{"type":"string"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	baseline, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updatedYAML := strings.Replace(validYAML, "temperature: 0.2", "temperature: 0.7", 1)
+	if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), []byte(updatedYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	configChanged, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if baseline.Hash() == configChanged.Hash() {
+		t.Error("hash did not change when compiled agent config changed")
+	}
+
+	if err := os.WriteFile(paramsPath, []byte(`{"type":"object","required":["query"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	parametersChanged, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if configChanged.Hash() == parametersChanged.Hash() {
+		t.Error("hash did not change when a tool parameter schema changed")
+	}
+}
+
+func TestHashUsesUnambiguousCanonicalState(t *testing.T) {
+	base := Project{Config: Config{Name: "agent", Model: "model"}, Instructions: "instructions"}
+	first := base
+	first.Config.Limits = Limits{MaxTurns: 1, MaxToolCallsPerTurn: 23, MaxSteps: 4}
+	second := base
+	second.Config.Limits = Limits{MaxTurns: 12, MaxToolCallsPerTurn: 3, MaxSteps: 4}
+
+	if first.Hash() == second.Hash() {
+		t.Error("different limit tuples produced the same hash")
+	}
+
+	left := base
+	left.Config.Config = map[string]any{
+		"temperature": 0.2,
+		"nested":      map[string]any{"enabled": true, "limit": 3},
+	}
+	right := base
+	right.Config.Config = map[string]any{
+		"nested":      map[string]any{"limit": 3, "enabled": true},
+		"temperature": 0.2,
+	}
+	if left.Hash() != right.Hash() {
+		t.Error("map insertion order changed the canonical hash")
+	}
+}
+
+func TestHashIgnoresTriggerDeclarationOrder(t *testing.T) {
+	enabled := true
+	base := Project{Config: Config{Name: "agent", Model: "model"}, Instructions: "instructions"}
+	base.Config.Triggers = []Trigger{
+		{Name: "z-last", Type: "webhook", Timezone: "UTC", Enabled: &enabled},
+		{Name: "a-first", Type: "cron", Schedule: "0 9 * * *", Timezone: "UTC", Enabled: &enabled},
+	}
+	reordered := base
+	reordered.Config.Triggers = append([]Trigger(nil), base.Config.Triggers...)
+	reordered.Config.Triggers[0], reordered.Config.Triggers[1] = reordered.Config.Triggers[1], reordered.Config.Triggers[0]
+	if base.Hash() != reordered.Hash() {
+		t.Fatal("trigger declaration order changed the project hash")
+	}
+}
+
 func TestLoadRejectsInvalid(t *testing.T) {
 	cases := map[string]map[string]string{
 		"missing name": {
@@ -138,16 +235,85 @@ func TestLoadRejectsInvalid(t *testing.T) {
 			"agent.yaml":      "name: a\nmodel: m\ntriggers:\n  - type: cron\n",
 			"instructions.md": "x",
 		},
+		"event without source": {
+			"agent.yaml":      "name: a\nmodel: m\ntriggers:\n  - type: event\n    name: completed\n    event: completed\n",
+			"instructions.md": "x",
+		},
 		"bad tool extension": {
 			"agent.yaml":      "name: a\nmodel: m\ntools:\n  - ./tools/x.rb\n",
 			"instructions.md": "x",
 			"tools/x.rb":      "puts 1",
+		},
+		"config is not JSON compatible": {
+			"agent.yaml":      "name: a\nmodel: m\nconfig:\n  temperature: .nan\n",
+			"instructions.md": "x",
+		},
+		"negative limit": {
+			"agent.yaml":      "name: a\nmodel: m\nlimits:\n  max_turns: -1\n",
+			"instructions.md": "x",
+		},
+		"limit exceeds API range": {
+			"agent.yaml":      "name: a\nmodel: m\nlimits:\n  max_steps: 2147483648\n",
+			"instructions.md": "x",
+		},
+		"duplicate builtin tool": {
+			"agent.yaml":      "name: a\nmodel: m\ntools:\n  - web_search\n  - web_search\n",
+			"instructions.md": "x",
+		},
+		"builtin and local tool collide": {
+			"agent.yaml":      "name: a\nmodel: m\ntools:\n  - lookup\n  - ./tools/lookup.ts\n",
+			"instructions.md": "x",
+			"tools/lookup.ts": "export default () => null",
+		},
+		"duplicate skill name": {
+			"agent.yaml":          "name: a\nmodel: m\nskills:\n  - ./skills/one\n  - ./skills/two\n",
+			"instructions.md":     "x",
+			"skills/one/SKILL.md": "---\nname: shared\n---\nOne",
+			"skills/two/SKILL.md": "---\nname: shared\n---\nTwo",
+		},
+		"duplicate effective trigger name": {
+			"agent.yaml":      "name: a\nmodel: m\ntriggers:\n  - type: webhook\n    name: duplicate\n  - type: event\n    name: duplicate\n    event: completed\n    source_agent_id: source-id\n",
+			"instructions.md": "x",
 		},
 	}
 	for label, files := range cases {
 		if _, err := Load(scaffold(t, files)); err == nil {
 			t.Errorf("%s: expected error", label)
 		}
+	}
+}
+
+func TestLoadRejectsFunctionNameCollisionsAcrossSubagents(t *testing.T) {
+	cases := map[string]map[string]string{
+		"two local tools share a global function name": {
+			"agent.yaml":                      "name: parent\nmodel: m\ntools:\n  - ./tools/shared.ts\nsubagents:\n  - ./subagents/child\n",
+			"instructions.md":                 "x",
+			"tools/shared.ts":                 "export default () => 'parent'",
+			"subagents/child/agent.yaml":      "name: child\nmodel: m\ntools:\n  - ./tools/shared.py\n",
+			"subagents/child/instructions.md": "x",
+			"subagents/child/tools/shared.py": "def handler(args):\n    return 'child'\n",
+		},
+	}
+
+	for name, files := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(scaffold(t, files)); err == nil || !strings.Contains(err.Error(), "tool name") {
+				t.Fatalf("Load() error = %v, want tool name collision", err)
+			}
+		})
+	}
+}
+
+func TestLoadAllowsOneSharedFunctionOwnerWithGraphReferences(t *testing.T) {
+	dir := scaffold(t, map[string]string{
+		"agent.yaml":                      "name: parent\nmodel: m\ntools:\n  - ./tools/shared.ts\nsubagents:\n  - ./subagents/child\n",
+		"instructions.md":                 "x",
+		"tools/shared.ts":                 "export default () => 'shared'",
+		"subagents/child/agent.yaml":      "name: child\nmodel: m\ntools:\n  - shared\n",
+		"subagents/child/instructions.md": "x",
+	})
+	if _, err := Load(dir); err != nil {
+		t.Fatalf("Load() rejected shared Function reference: %v", err)
 	}
 }
 
@@ -248,6 +414,97 @@ func TestLoadRejectsBadSubagents(t *testing.T) {
 		if _, err := Load(scaffold(t, files)); err == nil {
 			t.Errorf("%s: expected error", label)
 		}
+	}
+}
+
+func TestValidateDeploymentAgentNamesRejectsDuplicateGraphNames(t *testing.T) {
+	root := &Project{Dir: "/root", Config: Config{Name: "shared"}}
+	root.Subagents = []*Project{{Dir: "/root/subagents/shared", Config: Config{Name: "shared"}}}
+	if err := validateDeploymentAgentNames(root); err == nil || !strings.Contains(err.Error(), "agent name") {
+		t.Fatalf("validateDeploymentAgentNames() error = %v, want duplicate agent name", err)
+	}
+}
+
+func TestLoadRejectsPathsOutsideProject(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]string{
+		"instructions": "name: a\nmodel: m\ninstructions: ../outside.md\n",
+		"tool":         "name: a\nmodel: m\ntools:\n  - ./tools/../../outside.ts\n",
+		"skill":        "name: a\nmodel: m\nskills:\n  - ../outside-skill\n",
+		"subagent":     "name: a\nmodel: m\nsubagents:\n  - ../outside-agent\n",
+	}
+	for name, config := range cases {
+		name, config := name, config
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parent := t.TempDir()
+			project := filepath.Join(parent, "project")
+			if err := os.MkdirAll(filepath.Join(project, "tools"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for path, content := range map[string]string{
+				filepath.Join(project, "agent.yaml"):                      config,
+				filepath.Join(project, "instructions.md"):                 "inside",
+				filepath.Join(parent, "outside.md"):                       "outside",
+				filepath.Join(parent, "outside.ts"):                       "export default () => null",
+				filepath.Join(parent, "outside-skill", "SKILL.md"):        "outside",
+				filepath.Join(parent, "outside-agent", "agent.yaml"):      "name: child\nmodel: m\n",
+				filepath.Join(parent, "outside-agent", "instructions.md"): "outside",
+			} {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if _, err := Load(project); err == nil || !strings.Contains(err.Error(), "must stay within its project directory") {
+				t.Fatalf("Load() error = %v, want project containment error", err)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
+
+	parent := t.TempDir()
+	project := filepath.Join(parent, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(parent, "outside.md")
+	if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "agent.yaml"), []byte("name: a\nmodel: m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, "instructions.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	if _, err := Load(project); err == nil || !strings.Contains(err.Error(), "must stay within its project directory") {
+		t.Fatalf("Load() error = %v, want symlink containment error", err)
+	}
+}
+
+func TestLoadReportsUnreadableToolParameterSidecar(t *testing.T) {
+	t.Parallel()
+
+	dir := scaffold(t, map[string]string{
+		"agent.yaml":      "name: a\nmodel: m\ntools:\n  - ./tools/lookup.ts\n",
+		"instructions.md": "inside",
+		"tools/lookup.ts": "export default () => null",
+	})
+	if err := os.Mkdir(filepath.Join(dir, "tools", "lookup.params.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "params sidecar") {
+		t.Fatalf("Load() error = %v, want params sidecar read error", err)
 	}
 }
 

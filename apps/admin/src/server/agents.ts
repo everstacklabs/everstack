@@ -312,6 +312,7 @@ export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgen
         model: params.model,
         systemPrompt: params.systemPrompt,
         tools: params.tools ?? [],
+        clearTools: params.tools !== undefined && params.tools.length === 0,
         config: params.config,
         maxTurns: params.maxTurns,
         maxToolCallsPerTurn: params.maxToolCallsPerTurn,

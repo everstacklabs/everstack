@@ -2,9 +2,8 @@ package agents
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
+	"reflect"
 	"time"
 
 	"connectrpc.com/connect"
@@ -13,7 +12,6 @@ import (
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	functionsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // projectMetaKey is the agent-config key `evs deploy` uses to stamp the
@@ -24,7 +22,7 @@ const projectMetaKey = "agentproject"
 // the link are agent definitions.
 const agentLinkTargetAgent = "agent"
 
-func newDeployCmd() *cobra.Command {
+func newDeployCmd(options *connectionOptions) *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "deploy [dir]",
@@ -32,25 +30,26 @@ func newDeployCmd() *cobra.Command {
 		Long: `Deploy a directory-based agent project (agent.yaml, instructions.md,
 tools/, skills/, subagents/) to the platform.
 
-Deploy is an idempotent upsert keyed by the agent name: tools/* files become
+Deploy is an idempotent sync keyed by the agent name: tools/* files become
 sandboxed platform functions, skills become inline skills, triggers are
-synced, and the agent shows up in the dashboard like any other. If the agent
-was edited in the dashboard since the last deploy, deploy refuses to
-overwrite it; reconcile with ` + "`evs agents pull`" + ` or pass --force.`,
+synced, and the agent shows up in the dashboard like any other. An exact
+redeploy is a no-op. Changing any existing managed state requires --force;
+use ` + "`evs agents pull`" + ` first when dashboard state should be preserved.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := "."
 			if len(args) == 1 {
 				dir = args[0]
 			}
-			return runDeploy(cmd, dir, force)
+			return runDeploy(cmd, dir, force, *options)
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "overwrite even if the agent changed in the dashboard since the last deploy")
+	cmd.Flags().BoolVar(&force, "force", false, "converge existing agent resources to this project, overwriting conflicting state")
+	addConnectionFlags(cmd, false, options)
 	return cmd
 }
 
-func runDeploy(cmd *cobra.Command, dir string, force bool) error {
+func runDeploy(cmd *cobra.Command, dir string, force bool, options connectionOptions) error {
 	out := cmd.OutOrStdout()
 	ctx := cmd.Context()
 
@@ -58,35 +57,12 @@ func runDeploy(cmd *cobra.Command, dir string, force bool) error {
 	if err != nil {
 		return err
 	}
-	f, err := requireFactory()
+	f, err := requireFactory(options)
 	if err != nil {
 		return err
 	}
-
-	agent, err := deployProject(ctx, f, out, p, agentsv1.AgentMode_AGENT_MODE_PRIMARY, force)
-	if err != nil {
+	if err := deployGraph(ctx, f, out, p, force); err != nil {
 		return err
-	}
-
-	// Triggers declared in agent.yaml (create or update by name; triggers
-	// that exist only on the platform are reported, never deleted).
-	if err := syncTriggers(ctx, f, cmd, agent.GetId(), p); err != nil {
-		return err
-	}
-
-	// Subagents deploy as their own definitions in subagent mode and are
-	// linked back to the parent as subordinates.
-	for _, sub := range p.Subagents {
-		subAgent, err := deployProject(ctx, f, out, sub, agentsv1.AgentMode_AGENT_MODE_SUBAGENT, force)
-		if err != nil {
-			return fmt.Errorf("subagent %s: %w", sub.Config.Name, err)
-		}
-		if err := syncTriggers(ctx, f, cmd, subAgent.GetId(), sub); err != nil {
-			return fmt.Errorf("subagent %s: %w", sub.Config.Name, err)
-		}
-		if err := linkSubagent(ctx, f, out, agent.GetId(), subAgent); err != nil {
-			return fmt.Errorf("subagent %s: %w", sub.Config.Name, err)
-		}
 	}
 
 	if len(p.Config.Channels) > 0 {
@@ -97,262 +73,227 @@ func runDeploy(cmd *cobra.Command, dir string, force bool) error {
 	return nil
 }
 
-// deployProject upserts one project as a single agent definition together
-// with its tool functions. Subagents reuse it, so a nested project gets the
-// same drift protection and deploy stamp as a root one.
-func deployProject(
-	ctx context.Context,
-	f *client.Factory,
-	out io.Writer,
-	p *agentproject.Project,
-	mode agentsv1.AgentMode,
-	force bool,
-) (*agentsv1.AgentDefinition, error) {
-	// 1. Upsert each local tool file as an isolated platform function.
-	toolNames := append([]string(nil), p.BuiltinTools...)
-	for _, tf := range p.ToolFiles {
-		if err := upsertFunction(ctx, f, &tf); err != nil {
-			return nil, fmt.Errorf("tool %s: %w", tf.Name, err)
-		}
-		toolNames = append(toolNames, tf.Name)
-		fmt.Fprintf(out, "  tool %-24s -> functions runtime (%s)\n", tf.Name, tf.Runtime)
-	}
-
-	// 2. Resolve the target agent and check for dashboard drift.
-	existing, err := findAgentByName(ctx, f, p.Config.Name)
-	if err != nil {
-		return nil, err
-	}
-	if existing != nil && !force {
-		if err := checkDrift(existing, p.Config.Name); err != nil {
-			return nil, err
-		}
-	}
-
-	// 3. Compile config: user config + inline skills + deploy stamp.
-	cfgMap := map[string]any{}
-	for k, v := range p.Config.Config {
-		cfgMap[k] = v
-	}
-	if len(p.Skills) > 0 {
-		skills := make([]any, 0, len(p.Skills))
-		for _, s := range p.Skills {
-			skills = append(skills, map[string]any{
-				"name":        s.Name,
-				"description": s.Description,
-				"content":     s.Content,
-				"source":      "local",
-			})
-		}
-		cfgMap["skills"] = skills
-	}
-	cfgMap[projectMetaKey] = map[string]any{
-		"hash":        p.Hash(),
-		"deployed_at": time.Now().UTC().Format(time.RFC3339),
-		"source":      "evs deploy",
-	}
-	cfgStruct, err := structpb.NewStruct(cfgMap)
-	if err != nil {
-		return nil, fmt.Errorf("agent config is not JSON-compatible: %w", err)
-	}
-
-	// 4. Create or update the agent definition.
-	label := "agent"
-	if mode == agentsv1.AgentMode_AGENT_MODE_SUBAGENT {
-		label = "subagent"
-	}
-	var agent *agentsv1.AgentDefinition
-	if existing == nil {
-		req := &agentsv1.CreateAgentRequest{
-			Name:               p.Config.Name,
-			Model:              p.Config.Model,
-			SystemPrompt:       &p.Instructions,
-			Tools:              toolNames,
-			Config:             cfgStruct,
-			Mode:               mode,
-			TaskPermissionMode: taskModeToProto(p.Config.Permissions.TaskMode),
-		}
-		if p.Config.Description != "" {
-			req.Description = &p.Config.Description
-		}
-		applyLimitsCreate(req, p.Config.Limits)
-		resp, err := f.Agents().CreateAgent(ctx, connect.NewRequest(req))
-		if err != nil {
-			return nil, client.MapError(err)
-		}
-		agent = resp.Msg.GetAgent()
-		fmt.Fprintf(out, "  %s %-*s -> created (%s)\n", label, 29-len(label), p.Config.Name, agent.GetId())
-	} else {
-		req := &agentsv1.UpdateAgentRequest{
-			Id:           existing.GetId(),
-			Model:        &p.Config.Model,
-			SystemPrompt: &p.Instructions,
-			Tools:        toolNames,
-			Config:       cfgStruct,
-			Mode:         &mode,
-		}
-		if p.Config.Description != "" {
-			req.Description = &p.Config.Description
-		}
-		if tm := taskModeToProto(p.Config.Permissions.TaskMode); tm != agentsv1.TaskPermissionMode_TASK_PERMISSION_MODE_UNSPECIFIED {
-			req.TaskPermissionMode = &tm
-		}
-		applyLimitsUpdate(req, p.Config.Limits)
-		resp, err := f.Agents().UpdateAgent(ctx, connect.NewRequest(req))
-		if err != nil {
-			return nil, client.MapError(err)
-		}
-		agent = resp.Msg.GetAgent()
-		fmt.Fprintf(out, "  %s %-*s -> updated (%s)\n", label, 29-len(label), p.Config.Name, agent.GetId())
-	}
-
-	return agent, nil
-}
-
-// linkSubagent attaches a deployed subagent to its parent as a subordinate.
-// Links are matched on target id, so re-deploying an unchanged project does
-// not accumulate duplicates.
-func linkSubagent(
-	ctx context.Context,
-	f *client.Factory,
-	out io.Writer,
-	parentID string,
-	sub *agentsv1.AgentDefinition,
-) error {
-	resp, err := f.Agents().ListAgentLinks(ctx, connect.NewRequest(&agentsv1.ListAgentLinksRequest{AgentId: parentID}))
-	if err != nil {
-		return client.MapError(err)
-	}
-	for _, link := range resp.Msg.GetLinks() {
-		if link.GetTargetId() == sub.GetId() &&
-			link.GetLinkType() == agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE {
-			return nil
-		}
-	}
-
-	name := sub.GetName()
-	if _, err := f.Agents().CreateAgentLink(ctx, connect.NewRequest(&agentsv1.CreateAgentLinkRequest{
-		SourceAgentId: parentID,
-		TargetType:    agentLinkTargetAgent,
-		TargetId:      sub.GetId(),
-		TargetName:    &name,
-		LinkType:      agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE,
-		Protocol:      agentsv1.AgentLinkProtocol_AGENT_LINK_PROTOCOL_INTERNAL,
-	})); err != nil {
-		return client.MapError(err)
-	}
-	fmt.Fprintf(out, "  link %-24s -> subordinate of parent\n", name)
-	return nil
-}
-
-// checkDrift refuses to overwrite dashboard edits made since the last
-// `evs deploy` stamp. A missing stamp on an existing agent means the name
-// collides with an agent this project does not manage.
+// checkDrift validates the structural deployment stamp. Exact desired-state
+// comparison is performed separately, so the stamp alone never authorizes an
+// overwrite. A missing stamp means the name collides with unmanaged state.
 func checkDrift(existing *agentsv1.AgentDefinition, name string) error {
 	meta := existing.GetConfig().GetFields()[projectMetaKey]
 	if meta == nil {
 		return fmt.Errorf("an agent named %q already exists but was not created by `evs deploy`; pass --force to take it over, or rename this project", name)
 	}
-	deployedAtRaw := meta.GetStructValue().GetFields()["deployed_at"].GetStringValue()
-	deployedAt, err := time.Parse(time.RFC3339, deployedAtRaw)
-	if err != nil {
-		return nil // unreadable stamp: do not block
+	metaStruct := meta.GetStructValue()
+	if metaStruct == nil {
+		return invalidDeploymentStampError(name)
 	}
-	// Small grace window: the update that wrote the stamp itself bumps
-	// updated_at fractionally after the stamp time.
-	if existing.GetUpdatedAt().AsTime().After(deployedAt.Add(5 * time.Second)) {
-		return fmt.Errorf("agent %q was modified in the dashboard after the last deploy (%s); run `evs agents pull %s` to reconcile, or pass --force to overwrite", name, existing.GetUpdatedAt().AsTime().Format(time.RFC3339), name)
+	fields := metaStruct.GetFields()
+	if fields["source"].GetStringValue() != "evs deploy" || fields["hash"].GetStringValue() == "" {
+		return invalidDeploymentStampError(name)
+	}
+	if fields["format"].GetNumberValue() != deploymentStampFormat {
+		return invalidDeploymentStampError(name)
+	}
+	if _, err := time.Parse(time.RFC3339, fields["deployed_at"].GetStringValue()); err != nil {
+		return invalidDeploymentStampError(name)
+	}
+	manifest := fields["managed_triggers"].GetListValue()
+	if manifest == nil {
+		return invalidDeploymentStampError(name)
+	}
+	seenIDs := map[string]struct{}{}
+	seenNames := map[string]struct{}{}
+	for _, entry := range manifest.GetValues() {
+		record := entry.GetStructValue()
+		id := record.GetFields()["id"].GetStringValue()
+		triggerName := record.GetFields()["name"].GetStringValue()
+		if id == "" || triggerName == "" {
+			return invalidDeploymentStampError(name)
+		}
+		if _, duplicate := seenIDs[id]; duplicate {
+			return invalidDeploymentStampError(name)
+		}
+		if _, duplicate := seenNames[triggerName]; duplicate {
+			return invalidDeploymentStampError(name)
+		}
+		seenIDs[id] = struct{}{}
+		seenNames[triggerName] = struct{}{}
 	}
 	return nil
 }
 
-func upsertFunction(ctx context.Context, f *client.Factory, tf *agentproject.ToolFile) error {
-	iso := &functionsv1.IsolatedConfig{Runtime: tf.Runtime, Code: tf.Code}
-	var params *structpb.Struct
-	if tf.Parameters != nil {
-		s, err := structpb.NewStruct(tf.Parameters)
-		if err != nil {
-			return fmt.Errorf("params sidecar is not JSON-compatible: %w", err)
-		}
-		params = s
-	}
-
-	existing, err := f.Functions().GetFunctionByName(ctx, connect.NewRequest(&functionsv1.GetFunctionByNameRequest{Name: tf.Name}))
-	if err != nil {
-		var cerr *connect.Error
-		if !errors.As(err, &cerr) || cerr.Code() != connect.CodeNotFound {
-			return client.MapError(err)
-		}
-		_, err = f.Functions().CreateFunction(ctx, connect.NewRequest(&functionsv1.CreateFunctionRequest{
-			Name:       tf.Name,
-			Mode:       functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED,
-			Isolated:   iso,
-			Parameters: params,
-		}))
-		return client.MapError(err)
-	}
-
-	mode := functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED
-	_, err = f.Functions().UpdateFunction(ctx, connect.NewRequest(&functionsv1.UpdateFunctionRequest{
-		Id:         existing.Msg.GetFunction().GetId(),
-		Mode:       &mode,
-		Isolated:   iso,
-		Parameters: params,
-	}))
-	return client.MapError(err)
+func invalidDeploymentStampError(name string) error {
+	return fmt.Errorf("agent %q has an invalid deployment stamp; run `evs agents pull %s` to inspect it, or pass --force to overwrite", name, name)
 }
 
-func syncTriggers(ctx context.Context, f *client.Factory, cmd *cobra.Command, agentID string, p *agentproject.Project) error {
-	out := cmd.OutOrStdout()
-	if len(p.Config.Triggers) == 0 {
+func managedFunctionDescription(agentName string) string {
+	return fmt.Sprintf("Managed by evs deploy for agent %s", agentName)
+}
+
+func checkFunctionOwnership(existing *functionsv1.Function, tf *agentproject.ToolFile, agentName string, force bool) error {
+	if existing == nil || force {
 		return nil
 	}
+	if functionMatchesTool(existing, tf) {
+		// Functions created by the pre-ownership CLI beta had no marker. An
+		// exact payload match is safe to adopt without forcing a takeover.
+		return nil
+	}
+	return fmt.Errorf("function %q already exists and is not managed by agent %q; rename the local tool or pass --force to take it over", tf.Name, agentName)
+}
 
+func functionMatchesTool(existing *functionsv1.Function, tf *agentproject.ToolFile) bool {
+	if !existing.GetEnabled() ||
+		existing.GetMode() != functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED ||
+		existing.GetIsolated().GetRuntime() != tf.Runtime ||
+		existing.GetIsolated().GetCode() != tf.Code {
+		return false
+	}
+	var existingParameters map[string]any
+	if existing.GetParameters() != nil {
+		existingParameters = existing.GetParameters().AsMap()
+	}
+	wantedParameters := tf.Parameters
+	if len(existingParameters) == 0 {
+		existingParameters = nil
+	}
+	if len(wantedParameters) == 0 {
+		wantedParameters = nil
+	}
+	return reflect.DeepEqual(existingParameters, wantedParameters)
+}
+
+func syncTriggers(
+	ctx context.Context,
+	f *client.Factory,
+	cmd *cobra.Command,
+	agentID string,
+	p *agentproject.Project,
+	previousManaged map[string]string,
+	force bool,
+) error {
+	out := cmd.OutOrStdout()
 	listResp, err := f.Agents().ListAgentTriggers(ctx, connect.NewRequest(&agentsv1.ListAgentTriggersRequest{AgentId: agentID}))
 	if err != nil {
 		return client.MapError(err)
 	}
-	byName := map[string]*agentsv1.AgentTrigger{}
+	byName := map[string][]*agentsv1.AgentTrigger{}
 	for _, t := range listResp.Msg.GetTriggers() {
-		byName[t.GetName()] = t
+		byName[t.GetName()] = append(byName[t.GetName()], t)
 	}
 	declared := map[string]struct{}{}
+	for _, trigger := range p.Config.Triggers {
+		declared[trigger.Name] = struct{}{}
+	}
 
-	for i, t := range p.Config.Triggers {
-		name := t.Name
-		if name == "" {
-			name = fmt.Sprintf("%s-%s-%d", p.Config.Name, t.Type, i+1)
+	// Reconcile prior ownership by stable ID before matching by name. A
+	// dashboard rename of a managed trigger must not escape ownership and keep
+	// firing as an apparently platform-only trigger.
+	remoteByID := map[string]*agentsv1.AgentTrigger{}
+	for _, triggers := range byName {
+		for _, trigger := range triggers {
+			remoteByID[trigger.GetId()] = trigger
 		}
-		declared[name] = struct{}{}
-
-		if existing := byName[name]; existing != nil {
-			_, err := f.Agents().UpdateAgentTrigger(ctx, connect.NewRequest(&agentsv1.UpdateAgentTriggerRequest{
-				Id:             existing.GetId(),
-				Name:           name,
-				Enabled:        true,
-				CronExpression: t.Schedule,
-				CronTimezone:   t.Timezone,
-				EventType:      t.Event,
-				InputTemplate:  t.Input,
-			}))
-			if err != nil {
-				return fmt.Errorf("trigger %s: %w", name, client.MapError(err))
+	}
+	for id, previousName := range previousManaged {
+		actual := remoteByID[id]
+		if actual == nil {
+			continue
+		}
+		if _, stillDeclared := declared[previousName]; !stillDeclared {
+			if !force {
+				return fmt.Errorf("managed trigger %q was removed from agent.yaml; retry with --force to remove it", previousName)
 			}
-			fmt.Fprintf(out, "  trigger %-21s -> updated (%s)\n", name, t.Type)
+			if err := deleteAgentTrigger(ctx, f, id); err != nil {
+				return fmt.Errorf("trigger %s: remove stale managed trigger: %w", previousName, err)
+			}
+			removeTriggerFromGroups(byName, id)
+			fmt.Fprintf(out, "  trigger %-21s -> removed from managed project\n", previousName)
+			continue
+		}
+		if actual.GetName() != previousName {
+			if !force {
+				return fmt.Errorf("managed trigger %q was renamed to %q during deployment; retry with --force", previousName, actual.GetName())
+			}
+			removeTriggerFromGroups(byName, id)
+			byName[previousName] = append(byName[previousName], actual)
+		}
+	}
+
+	for _, t := range p.Config.Triggers {
+		name := t.Name
+
+		candidates := byName[name]
+		var existing *agentsv1.AgentTrigger
+		for _, candidate := range candidates {
+			if previousManaged[candidate.GetId()] == name {
+				existing = candidate
+				break
+			}
+		}
+		for _, candidate := range candidates {
+			if existing == nil || (previousManaged[existing.GetId()] == "" && triggerMatches(candidate, t)) {
+				existing = candidate
+			}
+			if previousManaged[existing.GetId()] != "" || triggerMatches(candidate, t) {
+				break
+			}
+		}
+		if len(candidates) > 1 {
+			if !force {
+				return fmt.Errorf("trigger %q was duplicated during deployment; retry with --force to remove the extras", name)
+			}
+			for _, candidate := range candidates {
+				if candidate.GetId() == existing.GetId() {
+					continue
+				}
+				if err := deleteAgentTrigger(ctx, f, candidate.GetId()); err != nil {
+					return fmt.Errorf("trigger %s: remove duplicate: %w", name, err)
+				}
+				fmt.Fprintf(out, "  trigger %-21s -> removed duplicate\n", name)
+			}
+		}
+
+		previouslyManaged := false
+		for _, managedName := range previousManaged {
+			if managedName == name {
+				previouslyManaged = true
+				break
+			}
+		}
+		if existing != nil && !triggerMatches(existing, t) {
+			if !force && previouslyManaged {
+				return fmt.Errorf("trigger %q changed during deployment; retry with --force", name)
+			}
+			if triggerNeedsRecreate(existing, t) {
+				if err := deleteAgentTrigger(ctx, f, existing.GetId()); err != nil {
+					return fmt.Errorf("trigger %s: replace old trigger: %w", name, err)
+				}
+				fmt.Fprintf(out, "  trigger %-21s -> recreating to clear or change fields\n", name)
+				existing = nil
+			} else {
+				if _, err := f.Agents().UpdateAgentTrigger(ctx, connect.NewRequest(buildUpdateTriggerRequest(existing.GetId(), t))); err != nil {
+					return fmt.Errorf("trigger %s: %w", name, client.MapError(err))
+				}
+				fmt.Fprintf(out, "  trigger %-21s -> updated (%s)\n", name, t.Type)
+				continue
+			}
+		}
+		if existing != nil {
+			fmt.Fprintf(out, "  trigger %-21s -> already converged (%s)\n", name, t.Type)
 			continue
 		}
 
-		resp, err := f.Agents().CreateAgentTrigger(ctx, connect.NewRequest(&agentsv1.CreateAgentTriggerRequest{
-			AgentId:        agentID,
-			Name:           name,
-			TriggerType:    t.Type,
-			CronExpression: t.Schedule,
-			CronTimezone:   t.Timezone,
-			EventType:      t.Event,
-			InputTemplate:  t.Input,
-		}))
+		resp, err := f.Agents().CreateAgentTrigger(ctx, connect.NewRequest(buildCreateTriggerRequest(agentID, t)))
 		if err != nil {
 			return fmt.Errorf("trigger %s: %w", name, client.MapError(err))
+		}
+		created := resp.Msg.GetTrigger()
+		if !t.IsEnabled() {
+			if created.GetId() == "" {
+				return fmt.Errorf("trigger %s: create returned an empty trigger ID", name)
+			}
+			if _, err := f.Agents().UpdateAgentTrigger(ctx, connect.NewRequest(buildUpdateTriggerRequest(created.GetId(), t))); err != nil {
+				return fmt.Errorf("trigger %s: disable after create: %w", name, client.MapError(err))
+			}
 		}
 		fmt.Fprintf(out, "  trigger %-21s -> created (%s)\n", name, t.Type)
 		if url := resp.Msg.GetWebhookUrl(); url != "" {
@@ -364,29 +305,73 @@ func syncTriggers(ctx context.Context, f *client.Factory, cmd *cobra.Command, ag
 	}
 
 	for name := range byName {
-		if _, ok := declared[name]; !ok {
-			fmt.Fprintf(out, "  trigger %-21s -> exists on the platform but not in agent.yaml (left untouched)\n", name)
+		if _, ok := declared[name]; ok {
+			continue
 		}
+		fmt.Fprintf(out, "  trigger %-21s -> platform-only trigger left untouched\n", name)
 	}
 	return nil
 }
 
-func applyLimitsCreate(req *agentsv1.CreateAgentRequest, l agentproject.Limits) {
-	if l.MaxTurns > 0 {
-		v := int32(l.MaxTurns)
-		req.MaxTurns = &v
-	}
-	if l.MaxToolCallsPerTurn > 0 {
-		v := int32(l.MaxToolCallsPerTurn)
-		req.MaxToolCallsPerTurn = &v
-	}
-	if l.MaxSteps > 0 {
-		v := int32(l.MaxSteps)
-		req.MaxSteps = &v
+func buildCreateTriggerRequest(agentID string, trigger agentproject.Trigger) *agentsv1.CreateAgentTriggerRequest {
+	return &agentsv1.CreateAgentTriggerRequest{
+		AgentId:            agentID,
+		Name:               trigger.Name,
+		TriggerType:        trigger.Type,
+		CronExpression:     trigger.Schedule,
+		CronTimezone:       trigger.Timezone,
+		EventType:          trigger.Event,
+		EventSourceAgentId: trigger.SourceAgentID,
+		InputTemplate:      trigger.Input,
 	}
 }
 
-func applyLimitsUpdate(req *agentsv1.UpdateAgentRequest, l agentproject.Limits) {
+func buildUpdateTriggerRequest(id string, trigger agentproject.Trigger) *agentsv1.UpdateAgentTriggerRequest {
+	return &agentsv1.UpdateAgentTriggerRequest{
+		Id:                 id,
+		Name:               trigger.Name,
+		Enabled:            trigger.IsEnabled(),
+		CronExpression:     trigger.Schedule,
+		CronTimezone:       trigger.Timezone,
+		EventType:          trigger.Event,
+		EventSourceAgentId: trigger.SourceAgentID,
+		InputTemplate:      trigger.Input,
+	}
+}
+
+func triggerNeedsRecreate(existing *agentsv1.AgentTrigger, desired agentproject.Trigger) bool {
+	return existing.GetTriggerType() != desired.Type ||
+		(desired.Schedule == "" && existing.GetCronExpression() != "") ||
+		(desired.Timezone == "" && existing.GetCronTimezone() != "") ||
+		(desired.SourceAgentID == "" && existing.GetEventSourceAgentId() != "") ||
+		(desired.Event == "" && existing.GetEventType() != "") ||
+		(desired.Input == "" && existing.GetInputTemplate() != "")
+}
+
+func deleteAgentTrigger(ctx context.Context, f *client.Factory, id string) error {
+	if _, err := f.Agents().DeleteAgentTrigger(ctx, connect.NewRequest(&agentsv1.DeleteAgentTriggerRequest{Id: id})); err != nil {
+		return client.MapError(err)
+	}
+	return nil
+}
+
+func removeTriggerFromGroups(groups map[string][]*agentsv1.AgentTrigger, id string) {
+	for name, triggers := range groups {
+		kept := triggers[:0]
+		for _, trigger := range triggers {
+			if trigger.GetId() != id {
+				kept = append(kept, trigger)
+			}
+		}
+		if len(kept) == 0 {
+			delete(groups, name)
+		} else {
+			groups[name] = kept
+		}
+	}
+}
+
+func applyLimitsCreate(req *agentsv1.CreateAgentRequest, l agentproject.Limits) {
 	if l.MaxTurns > 0 {
 		v := int32(l.MaxTurns)
 		req.MaxTurns = &v

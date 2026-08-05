@@ -3,7 +3,6 @@ package agents
 import (
 	"bufio"
 	"fmt"
-	"os"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -12,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newRunCmd() *cobra.Command {
+func newRunCmd(options *connectionOptions) *cobra.Command {
 	return &cobra.Command{
 		Use:   "run <name> [input]",
 		Short: "Run a turn against a deployed agent and stream the reply",
@@ -27,7 +26,7 @@ generated and prints tool calls as they happen.`,
 				input = args[1]
 			} else {
 				fmt.Fprint(cmd.ErrOrStderr(), "> ")
-				reader := bufio.NewReader(os.Stdin)
+				reader := bufio.NewReader(cmd.InOrStdin())
 				line, err := reader.ReadString('\n')
 				if err != nil {
 					return err
@@ -38,7 +37,7 @@ generated and prints tool calls as they happen.`,
 				return fmt.Errorf("input is required")
 			}
 
-			f, err := requireFactory()
+			f, err := requireFactory(*options)
 			if err != nil {
 				return err
 			}

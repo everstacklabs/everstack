@@ -3,26 +3,28 @@
 // platform (agent definition + isolated function tools + inline skills +
 // triggers), `evs agents run` chats with a deployed agent, and
 // `evs agents pull` exports a platform agent back into the directory
-// format. See docs/design/evs-run-hosting.md (Track B).
+// format. See docs/design/agent-sites-extension-plan.md.
 package agents
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/client"
-	clicfg "github.com/everstacklabs/everstack/internal/cli/config"
-	"github.com/everstacklabs/everstack/internal/cli/credentials"
+	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/spf13/cobra"
 )
 
-var apiURL string
+type connectionOptions struct {
+	apiURL   string
+	apiKey   string
+	tenantID string
+}
 
 // New creates the `evs agents` command group.
 func New() *cobra.Command {
+	options := &connectionOptions{}
 	cmd := &cobra.Command{
 		Use:   "agents",
 		Short: "Run and sync directory-based agents",
@@ -32,16 +34,26 @@ An agent project is a folder with agent.yaml, instructions.md, tools/ and
 skills/. Deploy it with ` + "`evs deploy`" + `; it becomes a regular platform agent
 (visible in the dashboard, running on the platform agent runtime).`,
 	}
-	cmd.PersistentFlags().StringVar(&apiURL, "api-url", "", "API base URL (env: EVS_API_URL)")
+	addConnectionFlags(cmd, true, options)
 
-	cmd.AddCommand(newRunCmd())
-	cmd.AddCommand(newPullCmd())
+	cmd.AddCommand(newRunCmd(options))
+	cmd.AddCommand(newPullCmd(options))
 
 	for _, sub := range cmd.Commands() {
 		sub.SilenceUsage = true
 		sub.SilenceErrors = true
 	}
 	return cmd
+}
+
+func addConnectionFlags(cmd *cobra.Command, persistent bool, options *connectionOptions) {
+	flags := cmd.Flags()
+	if persistent {
+		flags = cmd.PersistentFlags()
+	}
+	flags.StringVar(&options.apiURL, "api-url", "", "API base URL (env: EVS_API_URL; default: active context)")
+	flags.StringVar(&options.apiKey, "api-key", "", "API key override (env: EVS_API_KEY; default: active login)")
+	flags.StringVar(&options.tenantID, "tenant-id", "", "tenant ID override (env: EVS_TENANT_ID)")
 }
 
 // NewInit exposes `evs init` at the top level.
@@ -54,7 +66,7 @@ func NewInit() *cobra.Command {
 
 // NewDeploy exposes `evs deploy` at the top level.
 func NewDeploy() *cobra.Command {
-	c := newDeployCmd()
+	c := newDeployCmd(&connectionOptions{})
 	c.SilenceUsage = true
 	c.SilenceErrors = true
 	return c
@@ -62,24 +74,22 @@ func NewDeploy() *cobra.Command {
 
 // requireFactory builds an authenticated client factory. Unlike `evs sites`,
 // every command here needs credentials.
-func requireFactory() (*client.Factory, error) {
-	cfg, err := clicfg.Load()
+func requireFactory(options connectionOptions) (*client.Factory, error) {
+	resolved, err := cliruntime.Resolve(cliruntime.Overrides{
+		APIURL:   options.apiURL,
+		APIKey:   options.apiKey,
+		TenantID: options.tenantID,
+	})
 	if err != nil {
 		return nil, err
 	}
-	tok, err := credentials.Load(cfg.ActiveContext)
-	if err != nil {
-		return nil, fmt.Errorf("could not read stored credentials: %w", err)
-	}
-	if tok.IsEmpty() {
-		return nil, errors.New("not authenticated; run `evs login` first")
-	}
-	resolved := clicfg.Resolve(cfg, apiURL, "", "", "", "")
 	return client.New(client.Options{
-		APIURL:      resolved.APIURL,
-		AccessToken: tok.AccessToken,
-		APIKey:      tok.APIKey,
-		OrgID:       tok.OrgID,
+		APIURL:            resolved.APIURL,
+		AccessToken:       resolved.AccessToken,
+		AccessTokenSource: resolved.AccessTokenSource,
+		APIKey:            resolved.APIKey,
+		OrgID:             resolved.OrgID,
+		TenantID:          resolved.TenantID,
 	}), nil
 }
 
@@ -87,19 +97,25 @@ func requireFactory() (*client.Factory, error) {
 // name matches exactly, or nil.
 func findAgentByName(ctx context.Context, f *client.Factory, name string) (*agentsv1.AgentDefinition, error) {
 	limit := int32(500)
-	resp, err := f.Agents().ListAgents(ctx, connect.NewRequest(&agentsv1.ListAgentsRequest{
-		Limit:         &limit,
-		IncludeHidden: true,
-	}))
-	if err != nil {
-		return nil, client.MapError(err)
-	}
-	for _, a := range resp.Msg.GetAgents() {
-		if a.GetName() == name {
-			return a, nil
+	for offset := int32(0); ; offset += limit {
+		resp, err := f.Agents().ListAgents(ctx, connect.NewRequest(&agentsv1.ListAgentsRequest{
+			Limit:         &limit,
+			Offset:        &offset,
+			IncludeHidden: true,
+		}))
+		if err != nil {
+			return nil, client.MapError(err)
+		}
+		page := resp.Msg.GetAgents()
+		for _, a := range page {
+			if a.GetName() == name {
+				return a, nil
+			}
+		}
+		if len(page) < int(limit) {
+			return nil, nil
 		}
 	}
-	return nil, nil
 }
 
 func taskModeToProto(mode string) agentsv1.TaskPermissionMode {

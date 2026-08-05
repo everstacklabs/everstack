@@ -336,6 +336,9 @@ message UpdateAgentRequest {
   AgentWorkersConfig workers_config = 24;
   optional string icon = 25;
   optional AgentLifecycleMode lifecycle_mode = 26;
+  // Explicitly clears tools. Repeated fields do not preserve presence when
+  // encoded empty, so clients cannot otherwise distinguish clear from omit.
+  optional bool clear_tools = 27;
 }
 
 message UpdateAgentResponse {
