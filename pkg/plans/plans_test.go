@@ -196,3 +196,48 @@ func TestCreditRateCardIsMachineReadable(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelLimitsPerTier(t *testing.T) {
+	config, err := plans.Embedded()
+	if err != nil {
+		t.Fatalf("Embedded() error = %v", err)
+	}
+
+	for tier, expect := range want {
+		limits := config.GetPlanLimits(tier)
+		if limits == nil {
+			t.Fatalf("GetPlanLimits(%q) = nil", tier)
+		}
+		for limitType, wantValue := range map[string]int64{
+			"CHANNELS":         expect.channels,
+			"CHANNEL_BINDINGS": expect.bindings,
+		} {
+			got, ok := limits.GetUsageLimit(limitType)
+			if !ok {
+				t.Errorf("%s tier is missing %s", tier, limitType)
+				continue
+			}
+			if got != wantValue {
+				t.Errorf("%s %s = %d; want %d", tier, limitType, got, wantValue)
+			}
+		}
+	}
+
+	// A tier that sells channels must also advertise the feature, or the
+	// pricing table and the in-product plan card disagree with the gate.
+	for _, tier := range []string{"free", "basic", "pro", "enterprise"} {
+		plan, ok := config.GetPlan(tier)
+		if !ok {
+			t.Fatalf("GetPlan(%q) missing", tier)
+		}
+		enabled := false
+		for _, f := range plan.Features {
+			if f.Name == "channel_bindings" {
+				enabled = f.Enabled
+			}
+		}
+		if !enabled {
+			t.Errorf("%s tier grants channels but does not enable the channel_bindings feature", tier)
+		}
+	}
+}

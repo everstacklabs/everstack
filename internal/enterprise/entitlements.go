@@ -130,6 +130,10 @@ func CheckResourceLimit(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor
 	return nil
 }
 
+// ResourceUnavailable reports whether a usage type is entirely unavailable
+// (limit 0) under the current entitlements, without running a count query.
+// For handlers that gate creation of a resource whose own cap lives on a
+// different limit type, and that therefore have nothing to count here.
 func ResourceUnavailable(ctx context.Context, monitor LicenseMonitor, limitType UsageType) bool {
 	limit, capped := ResolveEntitlements(ctx, monitor).Limit(limitType)
 	return capped && limit == 0

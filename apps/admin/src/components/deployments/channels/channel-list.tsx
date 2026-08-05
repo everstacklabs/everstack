@@ -9,6 +9,7 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { ChannelStatusBadge, platformLabel, sessionModeLabel } from './channel-status-badge'
 import { ChannelConfigSheet } from './channel-config-sheet'
 import { ChannelStatus, type ChannelConfig } from '@/server/channels'
+import { usePlanLimit } from '@/hooks/license/use-license-status'
 
 const CHANNEL_STATUS_NAMES: Record<number, string> = {
     [ChannelStatus.CONNECTED]: 'CHANNEL_STATUS_CONNECTED',
@@ -26,14 +27,14 @@ const {
     Switch,
 } = ui
 
-const CE_MAX_CHANNEL_BINDINGS = 1
 
 export function ChannelList() {
     const { data: channels } = useChannels()
     const { data: statuses } = useChannelStatuses()
     const { data: agents } = useAgents()
     const deleteMutation = useDeleteChannel()
-    const isCE = useIsCommunityEdition()
+    const channelCount = channels?.length ?? 0
+    const showChannelLimitBanner = channelLimit !== null && channelCount >= channelLimit
 
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
