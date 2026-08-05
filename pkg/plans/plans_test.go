@@ -120,6 +120,42 @@ func TestGetAllPlansKeepsStableTierOrder(t *testing.T) {
 	}
 }
 
+func TestEmbeddedPlanNamesAndPrices(t *testing.T) {
+	config, err := plans.Embedded()
+	if err != nil {
+		t.Fatalf("Embedded() error = %v", err)
+	}
+
+	tests := []struct {
+		tier    string
+		name    string
+		monthly string
+		yearly  string
+	}{
+		{tier: "free", name: "Starter", monthly: "$0", yearly: "$0"},
+	}
+
+	for _, test := range tests {
+		plan, ok := config.GetPlan(test.tier)
+		if !ok {
+			t.Fatalf("embedded plans have no %s tier", test.tier)
+		}
+		if plan.Name != test.name {
+			t.Errorf("%s name = %q; want %q", test.tier, plan.Name, test.name)
+		}
+		if plan.Pricing.Monthly != test.monthly || plan.Pricing.Yearly != test.yearly {
+			t.Errorf(
+				"%s pricing = %s monthly, %s yearly; want %s monthly, %s yearly",
+				test.tier,
+				plan.Pricing.Monthly,
+				plan.Pricing.Yearly,
+				test.monthly,
+				test.yearly,
+			)
+		}
+	}
+}
+
 func TestCreditRateCardIsMachineReadable(t *testing.T) {
 	config, err := plans.Embedded()
 	if err != nil {
