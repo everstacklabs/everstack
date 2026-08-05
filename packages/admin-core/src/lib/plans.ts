@@ -194,6 +194,10 @@ const LIMIT_LABELS: Record<string, { label: string; tooltip: string }> = {
     label: "Channel messages/month",
     tooltip: "Channel messages per billing period",
   },
+  CHANNELS: {
+    label: "Connected channels",
+    tooltip: "Configured platform connections (a Slack workspace, a Discord bot, …)",
+  },
   CHANNEL_BINDINGS: {
     label: "Agent channel connections",
     tooltip: "Active channel integrations (Slack, Discord, etc.)",

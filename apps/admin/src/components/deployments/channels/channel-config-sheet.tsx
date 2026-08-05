@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { toast } from '@everstack/ui/components'
 import { useAgents } from '@/hooks/deployments/use-agents'
-import { useCreateChannel, useUpdateChannel, useChannel, usePlatformChannels } from '@/hooks/deployments/use-channels'
+import { useChannels, useCreateChannel, useUpdateChannel, useChannel, usePlatformChannels } from '@/hooks/deployments/use-channels'
 import { Platform, SessionMode } from '@/server/channels'
 import type { JsonObject } from '@everstack/client'
 
@@ -27,6 +27,7 @@ const PLATFORM_OPTIONS = [
     { value: String(Platform.SLACK), label: 'Slack', icon: 'simple-icons:slack' },
     { value: String(Platform.TELEGRAM), label: 'Telegram', icon: 'simple-icons:telegram' },
 ]
+
 
 const SESSION_MODE_OPTIONS = [
     { value: String(SessionMode.THREAD), label: 'Thread', description: 'Shared in main channel, per-user in threads' },
@@ -119,6 +120,14 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
             }
         }
     }, [open, mode])
+
+    // Platform diversity is capped per plan (free: one platform). Platforms
+    // already in use stay selectable, since the cap is on distinct platforms
+    // and not on channels, so only unused ones lock once the cap is reached. The
+    // server gate in CreateChannel is the authority; this just avoids
+    // offering a choice that will be rejected.
+    const { data: allChannels } = useChannels()
+
 
     useEffect(() => {
         if (!open || mode !== 'create') return
@@ -241,28 +250,6 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                         />
                                     </div>
 
-                                    {mode === 'create' && (
-                                        <div className="space-y-2">
-                                            <Label className="text-white light:text-brand-main-50 font-medium">
-                                                Platform <span className="text-red-400 light:text-red-600">*</span>
-                                            </Label>
-                                            <Select value={platform} onValueChange={setPlatform}>
-                                                <SelectTrigger className="w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800">
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent className="bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800">
-                                                    {PLATFORM_OPTIONS.map((opt) => (
-                                                        <SelectItem key={opt.value} value={opt.value}>
-                                                            <span className="inline-flex items-center gap-2">
-                                                                <Iconify.Icon icon={opt.icon} className="h-4 w-4" />
-                                                                {opt.label}
-                                                            </span>
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                    )}
 
                                     <div className="space-y-2">
                                         <Label className="text-white light:text-brand-main-50 font-medium">Agent</Label>

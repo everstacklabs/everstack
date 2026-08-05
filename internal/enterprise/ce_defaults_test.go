@@ -82,6 +82,9 @@ func TestCEDefaultsMatchPlansJSON(t *testing.T) {
 	if int64(CEMaxChannelBindings) != CEUsageLimits[UsageTypeChannelBindings] {
 		t.Errorf("CEMaxChannelBindings (%d) != CEUsageLimits[CHANNEL_BINDINGS] (%d)", CEMaxChannelBindings, CEUsageLimits[UsageTypeChannelBindings])
 	}
+	if int64(CEMaxChannels) != CEUsageLimits[UsageTypeChannels] {
+		t.Errorf("CEMaxChannels (%d) != CEUsageLimits[CHANNELS] (%d)", CEMaxChannels, CEUsageLimits[UsageTypeChannels])
+	}
 	if int64(CESandboxMemoryMB) != CEUsageLimits[UsageTypeSandboxMemoryMB] {
 		t.Errorf("CESandboxMemoryMB (%d) != CEUsageLimits[SANDBOX_MEMORY_MB] (%d)", CESandboxMemoryMB, CEUsageLimits[UsageTypeSandboxMemoryMB])
 	}

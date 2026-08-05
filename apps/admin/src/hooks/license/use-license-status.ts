@@ -325,6 +325,7 @@ export function useIsCommunityEdition(): boolean {
   return data?.gateway?.edition === 'ce'
 }
 
+
 /**
  * Hook that returns a formatted, human-readable license summary
  */

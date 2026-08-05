@@ -9,6 +9,8 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/jmoiron/sqlx"
+
 	"github.com/everstacklabs/everstack/internal/channels"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -41,11 +43,14 @@ type Server struct {
 	ctx     context.Context
 	store   channels.ChannelStore
 	manager *channels.ChannelManager
+	db      *sqlx.DB
 }
 
-// CreateServer creates a new channels Server.
-func CreateServer(ctx context.Context, store channels.ChannelStore, manager *channels.ChannelManager) *Server {
-	return &Server{ctx: ctx, store: store, manager: manager}
+// CreateServer creates a new channels Server. db is the read model the plan
+// gates count against; a nil db disables the count-based gates (the
+// availability gate still applies).
+func CreateServer(ctx context.Context, store channels.ChannelStore, manager *channels.ChannelManager, db *sqlx.DB) *Server {
+	return &Server{ctx: ctx, store: store, manager: manager, db: db}
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
@@ -67,6 +72,17 @@ func (s *Server) CreateChannel(ctx context.Context, req *connect.Request[channel
 		return nil, err
 	}
 	msg := req.Msg
+
+	platform := platformToString(msg.Platform)
+	monitor := enterprise.LicenseMonitorFromContext(ctx)
+
+	if err != nil {
+		ent := enterprise.ResolveEntitlements(ctx, monitor)
+		logger.WithFields("tier", ent.Tier, "source", ent.Source, "platform", platform).
+			WithError(err).Info("channels: create blocked by channel limit")
+		return nil, connect.NewError(connect.CodeResourceExhausted, err)
+	}
+	defer slot.Release()
 
 	var credsEncrypted []byte
 	if msg.Credentials != nil {
@@ -90,7 +106,7 @@ func (s *Server) CreateChannel(ctx context.Context, req *connect.Request[channel
 		ID:                    uuid.New().String(),
 		TenantID:              tenantID,
 		AgentID:               optionalStringToNullString(msg.AgentId),
-		Platform:              platformToString(msg.Platform),
+		Platform:              platform,
 		Name:                  msg.Name,
 		Enabled:               true,
 		SessionMode:           sessionModeToString(msg.SessionMode),
@@ -112,6 +128,10 @@ func (s *Server) CreateChannel(ctx context.Context, req *connect.Request[channel
 	if err := s.store.CreateChannelConfig(ctx, record); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("create channel: %w", err))
 	}
+
+	// Hold the reservation until the row is countable so a concurrent
+	// creator on the same tenant sees it.
+	slot.Confirm(ctx)
 
 	logger.WithFields("channel", record.Name, "platform", record.Platform).Info("channels: created channel config")
 

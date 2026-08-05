@@ -2641,7 +2641,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}()
 
 		// Register gRPC service
-		channelsServer := channelssvc.CreateServer(ctx, channelStore, channelMgr)
+		channelsServer := channelssvc.CreateServer(ctx, channelStore, channelMgr, agentsDB)
 		if err := apis.RegisterService(ctx, channelsServer); err != nil {
 			logger.WithError(err).Warn("channels: failed to register channels service")
 		}

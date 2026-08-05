@@ -273,6 +273,7 @@ const (
 	UsageTypeBrowserSessionMax   UsageType = "BROWSER_SESSION_MAX_SECONDS"
 	UsageTypeSandboxMemoryMB     UsageType = "SANDBOX_MEMORY_MB"
 	UsageTypeMessagesMonthly     UsageType = "MESSAGES_MONTHLY"
+	UsageTypeChannels            UsageType = "CHANNELS"
 	UsageTypeChannelBindings     UsageType = "CHANNEL_BINDINGS"
 	UsageTypeSpawnDepth          UsageType = "SPAWN_DEPTH"
 	UsageTypeSessionRetention    UsageType = "SESSION_RETENTION_DAYS"

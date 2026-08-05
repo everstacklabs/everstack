@@ -36,7 +36,16 @@ func TestReserveResourceSlotNoOpPaths(t *testing.T) {
 
 	// Limit 0: unavailable, error without any DB. (Dev builds resolve all
 	// entitlements as unlimited, so the gate cannot fire there.)
+	//
+	// No shipped tier grants 0 channel bindings any more, and an untagged
+	// (CE) test binary resolves through CEUsageLimits rather than the stub
+	// license state, so seed both sources to keep the assertion about the
+	// limit-0 branch itself, in either edition.
 	if !IsDev() {
+		saved := CEUsageLimits[UsageTypeChannelBindings]
+		CEUsageLimits[UsageTypeChannelBindings] = 0
+		t.Cleanup(func() { CEUsageLimits[UsageTypeChannelBindings] = saved })
+
 		mon = stubMonitor{state: &LicenseState{
 			Active: true, Status: "active", Tier: "basic",
 			UsageLimits: []UsageLimit{{Type: UsageTypeChannelBindings, Limit: 0}},
