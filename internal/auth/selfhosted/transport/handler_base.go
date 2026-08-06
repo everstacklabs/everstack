@@ -44,6 +44,19 @@ func (h *AuthHandler) getSessionToken(header http.Header) string {
 	return cookie.Value
 }
 
+// instanceSignedOut reports whether this browser explicitly signed out of this
+// instance. Read from the raw Cookie header so it works for ConnectRPC calls,
+// which hand us headers rather than an *http.Request.
+func instanceSignedOut(header http.Header) bool {
+	cookies := header.Get("Cookie")
+	if cookies == "" {
+		return false
+	}
+	req := &http.Request{Header: http.Header{"Cookie": []string{cookies}}}
+	cookie, err := req.Cookie(domain.InstanceSignedOutCookie)
+	return err == nil && cookie.Value != ""
+}
+
 func (h *AuthHandler) buildSessionCookie(session *domain.Session) string {
 	cookie := &http.Cookie{
 		Name: h.cfg.Session.CookieName,

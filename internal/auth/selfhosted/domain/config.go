@@ -17,6 +17,20 @@ type SessionConfig struct {
 	Domain string `yaml:"domain"`
 }
 
+// InstanceSignedOutCookie marks a browser that explicitly signed out of *this*
+// instance. It is host-only (never parent-domain) so it says nothing about the
+// cloud or any sibling instance.
+//
+// It exists because the browser keeps the cloud's parent-domain session cookie
+// after an instance sign-out, and the instance's auth fallbacks accept that
+// cookie as proof of identity. Without a marker the very next request
+// re-authenticates the user and sign-out reads as a no-op. While the marker is
+// present the instance refuses those fallbacks and the SPA bounces the user to
+// the cloud, where re-entering the instance goes through the relay. Every path
+// that mints an instance session clears the marker (see setSessionCookie), so
+// a successful re-entry always wins.
+const InstanceSignedOutCookie = "evs_instance_signed_out"
+
 // InternalConfig holds the internal auth service configuration (self-hosted only)
 type InternalConfig struct {
 	Session SessionConfig `yaml:"session"`
