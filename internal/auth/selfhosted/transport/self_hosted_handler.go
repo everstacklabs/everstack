@@ -169,6 +169,17 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 		}
 	}
 
+	// 1b. Explicit instance sign-out short-circuits every fallback below.
+	//     The browser still holds the cloud's parent-domain cookie, so
+	//     without this the cloud-relay paths re-authenticate the user on the
+	//     very next request and sign-out reads as a no-op. Returning nil here
+	//     makes the SPA's AuthGuard bounce to the cloud, which is where a
+	//     signed-out user belongs; re-entering through the relay mints a
+	//     fresh session and clears the marker.
+	if user == nil && instanceSignedOut(header) {
+		return nil
+	}
+
 	// 2. Cloud-relay path: tenant middleware already validated the cloud
 	//    session and pushed the cloud user id + tenant org id into context.
 	cloudUID := ctxkeys.CloudUserIDFromContext(ctx)
@@ -657,6 +668,13 @@ func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 	// and mint our own builtin session. Replaces the older legacy
 	// "?token=<long-lived JWT>" flow which leaked a real token in the URL.
 	router.HandleFunc("/auth/cloud-callback", h.handleCloudCallback).Methods("GET")
+
+	// Instance-side sign-out. The counterpart of cloud-callback above: that
+	// route mints this instance's session, so this is the only process that
+	// can end it. (internal/controlplane has a same-named endpoint for the
+	// cloud-cookie-as-source-of-truth model, but instance hosts route to the
+	// gateway, not the control plane, so it never sees these requests.)
+	router.HandleFunc("/auth/instance-signout", h.handleInstanceSignout).Methods("POST")
 
 	// OIDC relying-party routes (standard authorization_code + PKCE against the
 	// cloud OpenID Provider). Flag-gated; dual-run with the launch-code flow.

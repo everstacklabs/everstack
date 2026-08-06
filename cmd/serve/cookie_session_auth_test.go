@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
 )
@@ -44,6 +45,34 @@ func TestCookieSessionAuth_NoCookieIsNoOp(t *testing.T) {
 	}))
 	req := httptest.NewRequest("GET", "/", nil)
 	h.ServeHTTP(httptest.NewRecorder(), req)
+}
+
+// TestCookieSessionAuth_SignedOutMarkerSkipsEnrichment covers the half of
+// instance sign-out that the SPA can't do for itself: with the cloud's
+// parent-domain cookie still in the jar, a signed-out browser must get no
+// identity at all, or the RPCs behind the redirect keep succeeding and the
+// sign-out is skin deep. The panicking DB closure proves we never even look
+// the cookie up.
+func TestCookieSessionAuth_SignedOutMarkerSkipsEnrichment(t *testing.T) {
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB {
+		t.Fatal("middleware reached DB closure despite signed-out marker")
+		return nil
+	})
+	called := false
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		if uid := contextkeys.CloudUserIDFromContext(r.Context()); uid != "" {
+			t.Errorf("signed-out request was enriched with user_id %q", uid)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "cloud-tok"})
+	req.AddCookie(&http.Cookie{Name: authdomain.InstanceSignedOutCookie, Value: "1"})
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if !called {
+		t.Fatal("downstream handler should still be invoked")
+	}
 }
 
 // TestCookieSessionAuth_AlreadySetIsNoOp confirms we don't overwrite an

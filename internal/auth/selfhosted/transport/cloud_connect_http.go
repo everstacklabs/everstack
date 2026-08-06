@@ -295,6 +295,74 @@ func (h *SelfHostedAuthHandler) handleCloudCallback(w http.ResponseWriter, r *ht
 	http.Redirect(w, r, next, http.StatusFound)
 }
 
+// handleInstanceSignout ends the browser's session on *this instance only*.
+// It deletes the instance-local session row minted by /auth/cloud-callback and
+// expires the instance session cookie. The cloud session is deliberately left
+// alone: instance and cloud lifecycles are decoupled (signing out of an app
+// does not sign you out of the IdP), and the cloud cookie lives at the parent
+// domain where an instance has no business issuing deletes. "Sign out
+// everywhere" is the cloud's own sign-out button, which cascades.
+//
+// The response carries `redirect_to` pointing at the cloud's instances picker.
+// The FE follows it rather than navigating to this instance's /login, because
+// that page hands straight back to the cloud relay — which, still holding a
+// valid cloud session, signs the user right back in and makes signout look
+// like a no-op. Landing on the cloud breaks that loop.
+//
+// Contract with the FE (apps/admin/src/hooks/auth/use-auth.ts): any non-2xx is
+// surfaced as "could not sign out" and client state is kept, so a failed
+// session delete MUST be a 500 here. A silent success that leaves the session
+// row alive is the exact bug this endpoint exists to avoid.
+func (h *SelfHostedAuthHandler) handleInstanceSignout(w http.ResponseWriter, r *http.Request) {
+	token := h.getSessionToken(r.Header)
+	if token != "" {
+		if err := h.selfHostedSvc.SignOut(r.Context(), token); err != nil {
+			logger.WithError(err).Error("auth: instance-signout - failed to delete session")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "signout failed"})
+			return
+		}
+	}
+
+	// Expire the cookie even when no session row was found. A stale cookie
+	// left in the jar keeps the SPA re-checking a session that no longer
+	// exists, which reads as "sign out did nothing".
+	h.selfHostedSvc.ClearSessionCookieForRequest(w, r)
+
+	// Deleting the instance session is not enough on its own: the browser
+	// still carries the cloud's parent-domain cookie, which this instance's
+	// auth fallbacks accept. The marker makes the instance refuse it, so the
+	// user lands on the cloud and stays there until they deliberately
+	// re-enter through the relay.
+	h.selfHostedSvc.SetInstanceSignedOutMarker(w, r)
+
+	logger.WithFields(
+		"audit_event", true,
+		"event_type", "session.instance.signout",
+		"host", instanceHost(r),
+		"had_session", token != "",
+	).Info("auth: instance signout")
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{})
+}
+
+// instanceSignoutRedirect builds the cloud URL to land on after an instance
+// sign-out: the owning org's instances picker when we know the slug, the cloud
+// root when we don't. Returns "" when no cloud is configured (pure self-hosted)
+// — the FE falls back to its own /login, which has no relay to loop through.
+func instanceSignoutRedirect(orgSlug string) string {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv("EVS_CLOUD_URL")), "/")
+	if base == "" {
+		return ""
+	}
+	if orgSlug != "" {
+		return base + "/" + orgSlug + "/instances"
+	}
+	return base
+}
+
 // exchangeLaunchCode POSTs the code to the auth service back-channel and
 // returns the user identity bound to it. Single-use is enforced server-side;
 // the cloud rejects duplicate redemptions with 4xx.

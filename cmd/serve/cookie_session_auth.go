@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -74,6 +75,17 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			// Cheap short-circuits first so we never call dbFn() (or
 			// hit the DB) on requests that don't need enrichment.
 			if uid := contextkeys.CloudUserIDFromContext(r.Context()); uid != "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			// A browser that signed out of this instance gets no identity
+			// from any cookie until it re-enters through the cloud relay
+			// (which mints a fresh session and clears the marker). Without
+			// this the parent-domain cloud cookie keeps authenticating API
+			// calls after sign-out, so the SPA bounces to the cloud while
+			// the RPCs behind it still succeed — a sign-out that is only
+			// skin deep.
+			if _, err := r.Cookie(authdomain.InstanceSignedOutCookie); err == nil {
 				next.ServeHTTP(w, r)
 				return
 			}

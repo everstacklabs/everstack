@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
@@ -246,6 +247,25 @@ func (s *SelfHostedAuthService) SetCloudManaged(ctx context.Context, organizatio
 		return nil
 	}
 	return s.authConfigRepo.SetCloudManaged(ctx, organizationID, organizationSlug, workspaceID, workspaceSlug, gatewayURL)
+}
+
+// CloudOrganizationSlug returns the cloud organization slug recorded when this
+// instance was connected to the cloud, or "" when it isn't known. Callers use
+// it to build cloud-side URLs (e.g. the instances picker to land on after an
+// instance sign-out); "" means "fall back to the cloud root".
+func (s *SelfHostedAuthService) CloudOrganizationSlug(ctx context.Context) string {
+	if s.authConfigRepo == nil {
+		return ""
+	}
+	cfg, err := s.authConfigRepo.Get(ctx)
+	if err != nil {
+		logger.WithError(err).Warn("auth: failed to read cloud organization slug")
+		return ""
+	}
+	if cfg == nil || cfg.CloudOrganizationSlug == nil {
+		return ""
+	}
+	return strings.TrimSpace(*cfg.CloudOrganizationSlug)
 }
 
 // RequestMagicLink creates and "sends" a magic link for passwordless login

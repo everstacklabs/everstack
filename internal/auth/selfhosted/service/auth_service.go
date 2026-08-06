@@ -225,6 +225,61 @@ func (s *AuthService) setSessionCookie(w http.ResponseWriter, r *http.Request, s
 	logger.Debugf("auth: Setting session cookie: Name=%s, Domain=%s, Secure=%v, HttpOnly=%v, SameSite=%d, Path=%s, Expires=%v",
 		cookie.Name, cookie.Domain, cookie.Secure, cookie.HttpOnly, cookie.SameSite, cookie.Path, cookie.Expires)
 	http.SetCookie(w, cookie)
+
+	// Minting a session is the definitive "this browser is signed in here"
+	// event, so it always retires the signed-out marker. Doing it here rather
+	// than at each call site means a future login path can't forget to, and
+	// leave the user stuck bouncing to the cloud with a valid session.
+	http.SetCookie(w, s.instanceSignedOutCookie(r, false))
+}
+
+// SetInstanceSignedOutMarker records that this browser explicitly signed out of
+// this instance, so the instance stops honoring the cloud's parent-domain
+// cookie as instance auth. See domain.InstanceSignedOutCookie.
+func (s *AuthService) SetInstanceSignedOutMarker(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, s.instanceSignedOutCookie(r, true))
+}
+
+// instanceSignedOutCookie builds the marker cookie in set or delete form. It
+// mirrors the session cookie's transport policy so it survives the same
+// deployments, but is deliberately host-only: Domain is never set, because a
+// parent-domain marker would leak one instance's sign-out onto the cloud and
+// every sibling instance.
+func (s *AuthService) instanceSignedOutCookie(r *http.Request, signedOut bool) *http.Cookie {
+	secure := s.config.Session.Secure
+	sameSite := parseSameSite(s.config.Session.SameSite)
+	if shouldRelaxSecureCookie(r) {
+		secure = false
+		if sameSite == http.SameSiteNoneMode {
+			sameSite = http.SameSiteLaxMode
+		}
+	}
+
+	cookie := &http.Cookie{
+		Name:     domain.InstanceSignedOutCookie,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: sameSite,
+	}
+	if !signedOut {
+		cookie.Value = ""
+		cookie.Expires = time.Unix(0, 0)
+		cookie.MaxAge = -1
+		return cookie
+	}
+
+	// The marker must outlive the session it replaces: if it lapsed first,
+	// the cloud cookie would quietly sign the user back in and the sign-out
+	// they performed would expire on a timer.
+	ttl := s.config.Session.MaxAge
+	if ttl <= 0 {
+		ttl = 7 * 24 * time.Hour
+	}
+	cookie.Value = "1"
+	cookie.Expires = time.Now().Add(ttl)
+	cookie.MaxAge = int(ttl.Seconds())
+	return cookie
 }
 
 // ClearSessionCookie clears the session cookie
