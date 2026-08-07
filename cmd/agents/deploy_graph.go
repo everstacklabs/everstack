@@ -5,15 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
+	agentprojectruntime "github.com/everstacklabs/everstack/internal/agents/projectruntime"
+	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
 	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
-	functionsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -27,8 +30,9 @@ const (
 type projectDeployPlan struct {
 	project                 *agentproject.Project
 	mode                    agentsv1.AgentMode
+	desiredUnstampedConfig  *structpb.Struct
 	existing                *agentsv1.AgentDefinition
-	functions               map[string]*functionsv1.Function
+	revision                *agentsv1.AgentRevision
 	triggers                map[string][]*agentsv1.AgentTrigger
 	previousManagedTriggers map[string]string // trigger ID -> last managed name
 	managedTriggers         map[string]string // trigger ID -> current managed name
@@ -43,13 +47,34 @@ type graphDeployPlan struct {
 }
 
 // deployGraph performs every remote conflict check before its first write.
-// Any mutating deployment removes the old stamp first, converges functions,
-// definitions, triggers, and subagent links, then stamps subagents followed by
-// the root. A failed partial deployment therefore cannot claim success.
+// Any mutating deployment removes the old stamp first, converges definitions,
+// immutable source revisions, triggers, and subagent links, then stamps
+// subagents followed by the root. A failed partial deployment therefore cannot
+// claim success.
 func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *agentproject.Project, force bool) error {
+	projects := append([]*agentproject.Project{root}, root.Subagents...)
+	compiledConfigs := make(map[*agentproject.Project]*structpb.Struct, len(projects))
+	for _, project := range projects {
+		if err := project.EnsureRevisionManifest(); err != nil {
+			return fmt.Errorf("compile agent %s revision: %w", project.Config.Name, err)
+		}
+		config, err := desiredAgentConfig(project, false)
+		if err != nil {
+			return fmt.Errorf("compile agent %s config: %w", project.Config.Name, err)
+		}
+		// Validate the stamped form too. It includes graph-relative paths and
+		// must be known-good before the first remote mutation.
+		if _, err := desiredAgentConfig(project, true); err != nil {
+			return fmt.Errorf("compile agent %s deployment stamp: %w", project.Config.Name, err)
+		}
+		compiledConfigs[project] = config
+	}
 	plan, err := preflightDeployGraph(ctx, f, root, force)
 	if err != nil {
 		return err
+	}
+	for _, project := range plan.projects {
+		project.desiredUnstampedConfig = compiledConfigs[project.project]
 	}
 
 	mutating := false
@@ -71,24 +96,11 @@ func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *ag
 		if project.existing == nil || !project.needsMutation {
 			continue
 		}
-		config, err := desiredAgentConfig(project.project, false)
-		if err != nil {
-			return err
-		}
 		if _, err := f.Agents().UpdateAgent(ctx, connect.NewRequest(&agentsv1.UpdateAgentRequest{
 			Id:     project.existing.GetId(),
-			Config: config,
+			Config: project.desiredUnstampedConfig,
 		})); err != nil {
 			return fmt.Errorf("invalidate deployment stamp for %s: %w", project.project.Config.Name, client.MapError(err))
-		}
-	}
-
-	for _, project := range plan.projects {
-		for i := range project.project.ToolFiles {
-			tool := &project.project.ToolFiles[i]
-			if err := applyFunction(ctx, f, tool, project.project.Config.Name, project.functions[tool.Name], force, out); err != nil {
-				return fmt.Errorf("tool %s: %w", tool.Name, err)
-			}
 		}
 	}
 
@@ -97,16 +109,12 @@ func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *ag
 			project.agent = project.existing
 			continue
 		}
-		config, err := desiredAgentConfig(project.project, false)
-		if err != nil {
-			return err
-		}
 		label := "agent"
 		if project.mode == agentsv1.AgentMode_AGENT_MODE_SUBAGENT {
 			label = "subagent"
 		}
 		if project.existing == nil {
-			resp, err := f.Agents().CreateAgent(ctx, connect.NewRequest(buildCreateAgentRequest(project.project, project.mode, config)))
+			resp, err := f.Agents().CreateAgent(ctx, connect.NewRequest(buildCreateAgentRequest(project.project, project.mode, project.desiredUnstampedConfig)))
 			if err != nil {
 				return fmt.Errorf("create %s %s: %w", label, project.project.Config.Name, client.MapError(err))
 			}
@@ -121,7 +129,7 @@ func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *ag
 			fmt.Fprintf(out, "  %s %-*s -> created (%s)\n", label, 29-len(label), project.project.Config.Name, id)
 		} else {
 			id := project.existing.GetId()
-			_, err := f.Agents().UpdateAgent(ctx, connect.NewRequest(buildUpdateAgentRequest(id, project.project, project.mode, config)))
+			_, err := f.Agents().UpdateAgent(ctx, connect.NewRequest(buildUpdateAgentRequest(id, project.project, project.mode, project.desiredUnstampedConfig)))
 			if err != nil {
 				return fmt.Errorf("update %s %s: %w", label, project.project.Config.Name, client.MapError(err))
 			}
@@ -131,6 +139,22 @@ func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *ag
 			}
 			fmt.Fprintf(out, "  %s %-*s -> updated (%s)\n", label, 29-len(label), project.project.Config.Name, id)
 		}
+	}
+
+	for _, project := range plan.projects {
+		if !project.needsMutation {
+			continue
+		}
+		rev, created, err := applyRevision(ctx, f, project.agent.GetId(), project.project.RevisionManifest)
+		if err != nil {
+			return fmt.Errorf("agent %s revision: %w", project.project.Config.Name, err)
+		}
+		project.revision = rev
+		action := "activated"
+		if created {
+			action = "created"
+		}
+		fmt.Fprintf(out, "  revision %-21s -> %s (v%d, %s)\n", project.project.Config.Name, action, rev.GetNumber(), shortDigest(rev.GetDigest()))
 	}
 
 	command := &cobra.Command{}
@@ -194,7 +218,6 @@ func preflightDeployGraph(ctx context.Context, f *client.Factory, root *agentpro
 		entry := &projectDeployPlan{
 			project:                 project,
 			mode:                    mode,
-			functions:               map[string]*functionsv1.Function{},
 			triggers:                map[string][]*agentsv1.AgentTrigger{},
 			previousManagedTriggers: map[string]string{},
 			managedTriggers:         map[string]string{},
@@ -205,24 +228,14 @@ func preflightDeployGraph(ctx context.Context, f *client.Factory, root *agentpro
 			return nil, err
 		}
 
-		functionsMatch := true
-		for j := range project.ToolFiles {
-			tool := &project.ToolFiles[j]
-			function, err := lookupFunction(ctx, f, tool.Name)
-			if err != nil {
-				return nil, fmt.Errorf("tool %s: %w", tool.Name, err)
-			}
-			entry.functions[tool.Name] = function
-			if function == nil || !functionMatchesTool(function, tool) {
-				functionsMatch = false
-			}
-			if err := checkFunctionOwnership(function, tool, project.Config.Name, force); err != nil {
-				return nil, fmt.Errorf("agent %s: %w", project.Config.Name, err)
-			}
-		}
-
 		triggersMatch := entry.existing == nil
 		if entry.existing != nil {
+			entry.revision, err = lookupActiveRevision(ctx, f, entry.existing.GetId())
+			if err != nil {
+				return nil, fmt.Errorf("agent %s revision: %w", project.Config.Name, err)
+			}
+			revisionMatches := entry.revision != nil && project.RevisionManifest != nil &&
+				entry.revision.GetDigest() == project.RevisionManifest.Digest
 			entry.previousManagedTriggers = deploymentStampManagedTriggers(entry.existing)
 			resp, err := f.Agents().ListAgentTriggers(ctx, connect.NewRequest(&agentsv1.ListAgentTriggersRequest{AgentId: entry.existing.GetId()}))
 			if err != nil {
@@ -238,11 +251,11 @@ func preflightDeployGraph(ctx context.Context, f *client.Factory, root *agentpro
 				if err := checkDrift(entry.existing, project.Config.Name); err != nil {
 					return nil, err
 				}
-				if deploymentStampHash(entry.existing) != project.Hash() || !definitionMatches || !functionsMatch || !triggersMatch {
+				if deploymentStampHash(entry.existing) != project.Hash() || !definitionMatches || !revisionMatches || !triggersMatch {
 					return nil, fmt.Errorf("agent %q differs from this project or one of its managed resources; run `evs agents pull %s` to inspect it, or pass --force to converge", project.Config.Name, project.Config.Name)
 				}
 			}
-			entry.needsMutation = !definitionMatches || !functionsMatch || !triggersMatch
+			entry.needsMutation = !definitionMatches || !revisionMatches || !triggersMatch
 		} else {
 			entry.needsMutation = true
 		}
@@ -270,11 +283,12 @@ func preflightDeployGraph(ctx context.Context, f *client.Factory, root *agentpro
 
 func verifyGraphResources(ctx context.Context, f *client.Factory, plan *graphDeployPlan) error {
 	for _, project := range plan.projects {
-		for i := range project.project.ToolFiles {
-			tool := &project.project.ToolFiles[i]
-			if _, err := waitForFunctionState(ctx, f, tool); err != nil {
-				return fmt.Errorf("verify tool %s: %w", tool.Name, err)
-			}
+		active, err := lookupActiveRevision(ctx, f, project.agent.GetId())
+		if err != nil {
+			return fmt.Errorf("verify agent %s revision: %w", project.project.Config.Name, err)
+		}
+		if active == nil || project.project.RevisionManifest == nil || active.GetDigest() != project.project.RevisionManifest.Digest {
+			return fmt.Errorf("agent %q active revision changed before deployment completed; deployment remains unstamped", project.project.Config.Name)
 		}
 		triggerResponse, err := f.Agents().ListAgentTriggers(ctx, connect.NewRequest(&agentsv1.ListAgentTriggersRequest{AgentId: project.agent.GetId()}))
 		if err != nil {
@@ -317,6 +331,29 @@ func desiredAgentConfig(project *agentproject.Project, stamped bool, managed ...
 		config[key] = value
 	}
 	delete(config, projectMetaKey)
+	if project.RevisionManifest != nil && len(project.RevisionManifest.Functions) > 0 {
+		sandboxConfig := map[string]any{}
+		if raw, ok := config["sandbox"]; ok {
+			configured, ok := raw.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("agent config sandbox must be an object when project functions are declared")
+			}
+			for key, value := range configured {
+				sandboxConfig[key] = value
+			}
+			if enabled, explicit := configured["enabled"].(bool); explicit && !enabled {
+				return nil, fmt.Errorf("agent config sandbox.enabled cannot be false when project functions are declared")
+			}
+		}
+		sandboxConfig["enabled"] = true
+		if _, configured := sandboxConfig["network_mode"]; !configured {
+			sandboxConfig["network_mode"] = "deny"
+		}
+		config["sandbox"] = sandboxConfig
+		if err := agentprojectruntime.ValidateFunctionSandboxPolicy(config); err != nil {
+			return nil, fmt.Errorf("agent config: %w", err)
+		}
+	}
 	if len(project.Skills) > 0 {
 		skills := make([]any, 0, len(project.Skills))
 		for _, skill := range project.Skills {
@@ -340,6 +377,17 @@ func desiredAgentConfig(project *agentproject.Project, stamped bool, managed ...
 			"format":           deploymentStampFormat,
 			"deployed_at":      time.Now().UTC().Format(time.RFC3339),
 			"managed_triggers": managedTriggerManifest(project, triggerIDs),
+		}
+		if len(project.Subagents) > 0 {
+			subagentPaths := make(map[string]any, len(project.Subagents))
+			for _, subagent := range project.Subagents {
+				relative, err := filepath.Rel(project.Dir, subagent.Dir)
+				if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+					return nil, fmt.Errorf("subagent %q is outside the root project", subagent.Config.Name)
+				}
+				subagentPaths[subagent.Config.Name] = "./" + filepath.ToSlash(relative)
+			}
+			config[projectMetaKey].(map[string]any)["subagent_paths"] = subagentPaths
 		}
 	}
 	result, err := structpb.NewStruct(config)
@@ -468,6 +516,72 @@ func comparableAgentConfig(config map[string]any) map[string]any {
 	return result
 }
 
+func lookupActiveRevision(ctx context.Context, f *client.Factory, agentID string) (*agentsv1.AgentRevision, error) {
+	resp, err := f.Agents().GetActiveAgentRevision(ctx, connect.NewRequest(&agentsv1.GetActiveAgentRevisionRequest{AgentId: agentID}))
+	if err != nil {
+		if connectErrorHasCode(err, connect.CodeNotFound) {
+			return nil, nil
+		}
+		if connectErrorHasCode(err, connect.CodeUnimplemented) {
+			return nil, fmt.Errorf("server does not support immutable agent revisions; upgrade the Everstack gateway before deploying this project")
+		}
+		return nil, client.MapError(err)
+	}
+	if resp.Msg.GetRevision() == nil {
+		return nil, fmt.Errorf("active revision lookup returned an empty revision")
+	}
+	return resp.Msg.GetRevision(), nil
+}
+
+func applyRevision(
+	ctx context.Context,
+	f *client.Factory,
+	agentID string,
+	manifest *agentrevision.Manifest,
+) (*agentsv1.AgentRevision, bool, error) {
+	if manifest == nil {
+		return nil, false, fmt.Errorf("compiled revision manifest is missing")
+	}
+	request := &agentsv1.CreateAgentRevisionRequest{AgentId: agentID}
+	for _, file := range manifest.Files {
+		request.Files = append(request.Files, &agentsv1.AgentRevisionFile{
+			Path: file.Path, Content: append([]byte(nil), file.Content...), Mode: file.Mode,
+		})
+	}
+	for _, function := range manifest.Functions {
+		var parameters *structpb.Struct
+		if len(function.Parameters) > 0 {
+			var err error
+			parameters, err = structpb.NewStruct(function.Parameters)
+			if err != nil {
+				return nil, false, fmt.Errorf("function %s parameters: %w", function.Name, err)
+			}
+		}
+		request.Functions = append(request.Functions, &agentsv1.AgentProjectFunction{
+			Name: function.Name, Description: function.Description, Path: function.Path,
+			ExportName: function.Export, Runtime: string(function.Runtime), Parameters: parameters,
+		})
+	}
+	resp, err := f.Agents().CreateAgentRevision(ctx, connect.NewRequest(request))
+	if err != nil {
+		return nil, false, client.MapError(err)
+	}
+	if resp.Msg.GetRevision() == nil || resp.Msg.GetRevision().GetId() == "" {
+		return nil, false, fmt.Errorf("create revision returned an empty revision")
+	}
+	if resp.Msg.GetRevision().GetDigest() != manifest.Digest {
+		return nil, false, fmt.Errorf("server returned revision digest %s, want %s", resp.Msg.GetRevision().GetDigest(), manifest.Digest)
+	}
+	return resp.Msg.GetRevision(), resp.Msg.GetCreated(), nil
+}
+
+func shortDigest(digest string) string {
+	if len(digest) <= 12 {
+		return digest
+	}
+	return digest[:12]
+}
+
 func managedTriggerManifest(project *agentproject.Project, ids map[string]string) []any {
 	entries := make([]map[string]any, 0, len(project.Config.Triggers))
 	for _, trigger := range project.Config.Triggers {
@@ -504,21 +618,6 @@ func deploymentStampManagedTriggers(agent *agentsv1.AgentDefinition) map[string]
 	return managed
 }
 
-func lookupFunction(ctx context.Context, f *client.Factory, name string) (*functionsv1.Function, error) {
-	resp, err := f.Functions().GetFunctionByName(ctx, connect.NewRequest(&functionsv1.GetFunctionByNameRequest{Name: name}))
-	if err != nil {
-		var connectErr *connect.Error
-		if errors.As(err, &connectErr) && connectErr.Code() == connect.CodeNotFound {
-			return nil, nil
-		}
-		return nil, client.MapError(err)
-	}
-	if resp.Msg.GetFunction() == nil {
-		return nil, fmt.Errorf("function lookup for %q returned an empty function", name)
-	}
-	return resp.Msg.GetFunction(), nil
-}
-
 func waitForAgentState(
 	ctx context.Context,
 	f *client.Factory,
@@ -545,83 +644,9 @@ func waitForAgentState(
 	}
 }
 
-func waitForFunctionState(ctx context.Context, f *client.Factory, tool *agentproject.ToolFile) (*functionsv1.Function, error) {
-	waitCtx, cancel := context.WithTimeout(ctx, projectionWaitTimeout)
-	defer cancel()
-	for {
-		function, err := lookupFunction(waitCtx, f, tool.Name)
-		if err == nil && function != nil && functionMatchesTool(function, tool) {
-			return function, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		select {
-		case <-waitCtx.Done():
-			return nil, fmt.Errorf("function %q did not reach the requested projected state before timeout; deployment remains unstamped", tool.Name)
-		case <-time.After(projectionPollInterval):
-		}
-	}
-}
-
 func connectErrorHasCode(err error, code connect.Code) bool {
 	var connectErr *connect.Error
 	return errors.As(err, &connectErr) && connectErr.Code() == code
-}
-
-func applyFunction(ctx context.Context, f *client.Factory, tool *agentproject.ToolFile, agentName string, existing *functionsv1.Function, force bool, out io.Writer) error {
-	if existing != nil && functionMatchesTool(existing, tool) {
-		fmt.Fprintf(out, "  tool %-24s -> already converged (%s)\n", tool.Name, tool.Runtime)
-		return nil
-	}
-	if err := checkFunctionOwnership(existing, tool, agentName, force); err != nil {
-		return err
-	}
-	parameters, err := structpb.NewStruct(tool.Parameters)
-	if err != nil {
-		return fmt.Errorf("params sidecar is not JSON-compatible: %w", err)
-	}
-	isolated := &functionsv1.IsolatedConfig{Runtime: tool.Runtime, Code: tool.Code}
-	if existing != nil && existing.GetIsolated() != nil {
-		isolated.Packages = append([]string(nil), existing.GetIsolated().GetPackages()...)
-		isolated.DockerHost = existing.GetIsolated().GetDockerHost()
-	}
-	description := managedFunctionDescription(agentName)
-	if existing == nil {
-		_, err := f.Functions().CreateFunction(ctx, connect.NewRequest(&functionsv1.CreateFunctionRequest{
-			Name:        tool.Name,
-			Description: &description,
-			Mode:        functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED,
-			Isolated:    isolated,
-			Parameters:  parameters,
-		}))
-		if err != nil {
-			return client.MapError(err)
-		}
-		if _, err := waitForFunctionState(ctx, f, tool); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "  tool %-24s -> created (%s)\n", tool.Name, tool.Runtime)
-		return nil
-	}
-	mode := functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED
-	enabled := true
-	_, err = f.Functions().UpdateFunction(ctx, connect.NewRequest(&functionsv1.UpdateFunctionRequest{
-		Id:          existing.GetId(),
-		Description: &description,
-		Mode:        &mode,
-		Isolated:    isolated,
-		Parameters:  parameters,
-		Enabled:     &enabled,
-	}))
-	if err != nil {
-		return client.MapError(err)
-	}
-	if _, err := waitForFunctionState(ctx, f, tool); err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "  tool %-24s -> updated (%s)\n", tool.Name, tool.Runtime)
-	return nil
 }
 
 func declaredTriggersMatch(

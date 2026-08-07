@@ -26,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/agents/agentrun"
 	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
+	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
 	alertpkg "github.com/everstacklabs/everstack/internal/alerts"
@@ -1804,6 +1805,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Initialize agent deployment store, invoker, and HTTP invoke handlers
 	if agentsDB != nil {
+		revisionStore := agentrevision.NewPostgresStore(agentsDB)
+		agentsServer.SetRevisionStore(revisionStore)
+		logger.Info("agent revisions: immutable project store initialized")
+
 		deployStore := agentdeploy.NewPostgresStore(agentsDB)
 		agentsServer.SetDeploymentStore(deployStore)
 		var cmdBus commands.CommandBus

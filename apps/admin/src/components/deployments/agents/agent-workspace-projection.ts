@@ -28,6 +28,7 @@ export type WorkspaceLanguage =
   | 'javascript'
   | 'python'
   | 'json'
+  | 'plaintext'
 
 export interface WorkspaceFile {
   /** POSIX path relative to the workspace root, e.g. tools/get_time.ts */
@@ -45,6 +46,7 @@ export interface AgentWorkspace {
   name: string
   files: WorkspaceFile[]
   sync: SyncState
+  revision?: { id: string; number: number; digest: string }
 }
 
 /** The subset of an agent definition the projection reads. */
@@ -70,6 +72,13 @@ export interface ProjectedFunction {
   code?: string
 }
 
+export interface ProjectedRevision {
+  id: string
+  number: number
+  digest: string
+  files: Array<{ path: string; content: Uint8Array }>
+}
+
 /** The subset of an agent trigger the projection reads. */
 export interface ProjectedTrigger {
   triggerType?: string
@@ -82,10 +91,15 @@ export interface ProjectedTrigger {
 
 export interface WorkspaceInput {
   agent: ProjectedAgent
+  revision?: ProjectedRevision
   /** Function-backed tools, keyed by tool name. */
   functions: Map<string, ProjectedFunction>
   triggers: ProjectedTrigger[]
-  subagents: Array<{ agent: ProjectedAgent; triggers: ProjectedTrigger[] }>
+  subagents: Array<{
+    agent: ProjectedAgent
+    revision?: ProjectedRevision
+    triggers: ProjectedTrigger[]
+  }>
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -101,6 +115,74 @@ function extensionFor(runtime?: string): {
   if (runtime === 'deno') return { ext: '.ts', language: 'typescript' }
   if (runtime === 'python3') return { ext: '.py', language: 'python' }
   return { ext: '.js', language: 'javascript' }
+}
+
+function languageForPath(path: string): WorkspaceLanguage {
+  const extension = path.split('.').pop()?.toLowerCase()
+  if (extension === 'yaml' || extension === 'yml') return 'yaml'
+  if (extension === 'md' || extension === 'mdx') return 'markdown'
+  if (extension === 'ts' || extension === 'tsx') return 'typescript'
+  if (extension === 'js' || extension === 'mjs' || extension === 'jsx')
+    return 'javascript'
+  if (extension === 'py') return 'python'
+  if (extension === 'json') return 'json'
+  return 'plaintext'
+}
+
+const decoder = new TextDecoder('utf-8', { fatal: true })
+
+function revisionFiles(
+  revision: ProjectedRevision,
+  prefix = '',
+): WorkspaceFile[] {
+  return revision.files.map((file) => {
+    let content: string
+    try {
+      content = decoder.decode(file.content)
+    } catch {
+      content = `Binary file (${file.content.byteLength} bytes)`
+    }
+    return {
+      path: `${prefix}${file.path}`,
+      language: languageForPath(file.path),
+      content,
+    }
+  })
+}
+
+function revisionSubagentPath(
+  root: ProjectedAgent,
+  revision: ProjectedRevision,
+  subagentName: string,
+): string {
+  const meta = asRecord(asRecord(root.config)[PROJECT_META_KEY])
+  const stampedPaths = asRecord(meta.subagent_paths)
+  const stamped = stampedPaths[subagentName]
+  if (typeof stamped === 'string' && stamped.trim()) {
+    return stamped.replace(/^\.\//, '').replace(/\/$/, '')
+  }
+
+  const source = revision.files.find((file) => file.path === 'agent.yaml')
+  if (source) {
+    try {
+      const doc = asRecord(yaml.load(decoder.decode(source.content)))
+      const declared = Array.isArray(doc.subagents) ? doc.subagents : []
+      const matched = declared.find((path) => {
+        if (typeof path !== 'string') return false
+        return (
+          path.replace(/^\.\//, '').replace(/\/$/, '').split('/').pop() ===
+          subagentName
+        )
+      })
+      if (typeof matched === 'string') {
+        return matched.replace(/^\.\//, '').replace(/\/$/, '')
+      }
+    } catch {
+      // The server and CLI validate revision YAML. The workspace can still
+      // display it if an older deployment contains malformed source.
+    }
+  }
+  return `subagents/${subagentName}`
 }
 
 const TASK_MODE_NAMES: Record<number, string> = {
@@ -241,6 +323,37 @@ export function syncStateFor(agent: ProjectedAgent): SyncState {
 
 /** Builds the full workspace for one agent, including its subagents. */
 export function buildAgentWorkspace(input: WorkspaceInput): AgentWorkspace {
+  if (input.revision) {
+    const files = revisionFiles(input.revision)
+    for (const sub of input.subagents) {
+      if (!sub.agent.name) continue
+      const prefix = `${revisionSubagentPath(input.agent, input.revision, sub.agent.name)}/`
+      if (sub.revision) {
+        files.push(...revisionFiles(sub.revision, prefix))
+        continue
+      }
+      const legacy = buildAgentWorkspace({
+        agent: sub.agent,
+        functions: input.functions,
+        triggers: sub.triggers,
+        subagents: [],
+      })
+      files.push(
+        ...legacy.files.map((file) => ({ ...file, path: `${prefix}${file.path}` })),
+      )
+    }
+    return {
+      name: input.agent.name,
+      files,
+      sync: syncStateFor(input.agent),
+      revision: {
+        id: input.revision.id,
+        number: input.revision.number,
+        digest: input.revision.digest,
+      },
+    }
+  }
+
   const subagentPaths: string[] = []
   const subagentFiles: WorkspaceFile[] = []
 

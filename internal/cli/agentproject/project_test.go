@@ -92,6 +92,24 @@ func TestLoadValidProject(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsProjectFunctionThatShadowsRuntimeTool(t *testing.T) {
+	dir := scaffold(t, map[string]string{
+		"agent.yaml": `name: collision
+model: model
+functions:
+  sandbox_execute:
+    file: ./run.py
+`,
+		"instructions.md": "Run safely.",
+		"run.py":          "def handler(args):\n    return args\n",
+	})
+
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "reserved by Agent Runtime") {
+		t.Fatalf("Load() error = %v, want reserved runtime tool error", err)
+	}
+}
+
 func TestLoadPreservesDisabledTrigger(t *testing.T) {
 	dir := scaffold(t, map[string]string{
 		"agent.yaml":      "name: a\nmodel: m\ntriggers:\n  - type: webhook\n    name: paused\n    enabled: false\n",
@@ -283,24 +301,155 @@ func TestLoadRejectsInvalid(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsFunctionNameCollisionsAcrossSubagents(t *testing.T) {
-	cases := map[string]map[string]string{
-		"two local tools share a global function name": {
-			"agent.yaml":                      "name: parent\nmodel: m\ntools:\n  - ./tools/shared.ts\nsubagents:\n  - ./subagents/child\n",
-			"instructions.md":                 "x",
-			"tools/shared.ts":                 "export default () => 'parent'",
-			"subagents/child/agent.yaml":      "name: child\nmodel: m\ntools:\n  - ./tools/shared.py\n",
-			"subagents/child/instructions.md": "x",
-			"subagents/child/tools/shared.py": "def handler(args):\n    return 'child'\n",
-		},
+func TestLoadScopesFunctionNamesToEachAgentRevision(t *testing.T) {
+	dir := scaffold(t, map[string]string{
+		"agent.yaml":                      "name: parent\nmodel: m\ntools:\n  - ./tools/shared.ts\nsubagents:\n  - ./subagents/child\n",
+		"instructions.md":                 "x",
+		"tools/shared.ts":                 "export default () => 'parent'",
+		"subagents/child/agent.yaml":      "name: child\nmodel: m\ntools:\n  - ./tools/shared.py\n",
+		"subagents/child/instructions.md": "x",
+		"subagents/child/tools/shared.py": "def handler(args):\n    return 'child'\n",
+	})
+	project, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load() rejected revision-scoped function names: %v", err)
 	}
+	if len(project.ToolFiles) != 1 || len(project.Subagents) != 1 || len(project.Subagents[0].ToolFiles) != 1 {
+		t.Fatalf("unexpected project graph: %+v", project)
+	}
+	if project.RevisionManifest.Digest == project.Subagents[0].RevisionManifest.Digest {
+		t.Fatal("parent and subagent revisions unexpectedly share a digest")
+	}
+}
 
-	for name, files := range cases {
-		t.Run(name, func(t *testing.T) {
-			if _, err := Load(scaffold(t, files)); err == nil || !strings.Contains(err.Error(), "tool name") {
-				t.Fatalf("Load() error = %v, want tool name collision", err)
-			}
-		})
+func TestLoadExplicitProjectFunctionsAndSourceBundle(t *testing.T) {
+	dir := scaffold(t, map[string]string{
+		"agent.yaml": `name: code-agent
+model: model
+functions:
+  lookup_customer:
+    file: ./abc.ts
+    export: lookupCustomer
+    description: Find a customer
+    parameters:
+      type: object
+      required: [email]
+  score_risk:
+    file: ./lib/risk.py
+    export: score
+files:
+  - ./lib
+  - ./README.md
+  - ./.env.example
+`,
+		"instructions.md":         "Run project functions.",
+		"abc.ts":                  "import { normalize } from './lib/customer.ts';\nexport const lookupCustomer = ({email}) => normalize(email);\n",
+		"lib/customer.ts":         "export const normalize = (value) => value.trim().toLowerCase();\n",
+		"lib/risk.py":             "def score(args):\n    return {'risk': args.get('value', 0)}\n",
+		"README.md":               "# Code agent\n",
+		".env":                    "DO_NOT_UPLOAD=secret\n",
+		".env.production":         "DO_NOT_UPLOAD=secret\n",
+		".env.example":            "API_KEY=replace-me\n",
+		".npmrc":                  "//registry.npmjs.org/:_authToken=secret\n",
+		"credentials.json":        `{"token":"secret"}`,
+		"identity.KEY":            "secret",
+		".everstack/args.json":    `{"token":"runtime-secret"}`,
+		".ssh/id_ed25519":         "secret",
+		"node_modules/x/index.js": "throw new Error('do not bundle dependencies')\n",
+	})
+
+	project, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if len(project.ToolFiles) != 2 {
+		t.Fatalf("project functions = %+v, want two", project.ToolFiles)
+	}
+	if project.ToolFiles[0].Name != "lookup_customer" || project.ToolFiles[0].Export != "lookupCustomer" {
+		t.Fatalf("lookup function = %+v", project.ToolFiles[0])
+	}
+	if project.RevisionManifest == nil || len(project.RevisionManifest.Digest) != 64 {
+		t.Fatalf("revision manifest = %+v", project.RevisionManifest)
+	}
+	paths := map[string]bool{}
+	for _, file := range project.RevisionManifest.Files {
+		paths[file.Path] = true
+	}
+	for _, required := range []string{"agent.yaml", "instructions.md", "abc.ts", "lib/customer.ts", "lib/risk.py", "README.md", ".env.example"} {
+		if !paths[required] {
+			t.Errorf("revision is missing %s", required)
+		}
+	}
+	for _, excluded := range []string{
+		".env", ".env.production", ".npmrc", "credentials.json", "identity.KEY",
+		".everstack/args.json", ".ssh/id_ed25519", "node_modules/x/index.js",
+	} {
+		if paths[excluded] {
+			t.Fatalf("revision included excluded file %q: %+v", excluded, paths)
+		}
+	}
+}
+
+func TestHashChangesWhenImportedProjectSourceChanges(t *testing.T) {
+	dir := scaffold(t, map[string]string{
+		"agent.yaml":      "name: code-agent\nmodel: model\nfunctions:\n  calculate:\n    file: ./main.ts\n    export: calculate\nfiles:\n  - ./value.ts\n",
+		"instructions.md": "x",
+		"main.ts":         "import { value } from './value.ts'; export const calculate = () => value;\n",
+		"value.ts":        "export const value = 1;\n",
+	})
+	before, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "value.ts"), []byte("export const value = 2;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	after, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Hash() == after.Hash() || before.RevisionManifest.Digest == after.RevisionManifest.Digest {
+		t.Fatal("imported source change did not change the agent revision")
+	}
+}
+
+func TestLoadOnlyBundlesRequiredAndExplicitSource(t *testing.T) {
+	dir := scaffold(t, map[string]string{
+		"agent.yaml":        "name: code-agent\nmodel: model\nfunctions:\n  calculate:\n    file: ./src/main.ts\n    export: calculate\nfiles:\n  - ./src\n",
+		"instructions.md":   "x",
+		"src/main.ts":       "import { value } from './value.ts'; export const calculate = () => value;\n",
+		"src/value.ts":      "export const value = 1;\n",
+		"README.md":         "not explicitly bundled\n",
+		"secrets.yaml":      "token: do-not-upload\n",
+		"terraform.tfstate": `{"token":"do-not-upload"}`,
+		"src/.env":          "TOKEN=do-not-upload\n",
+		"src/secrets.json":  `{"token":"do-not-upload"}`,
+		"src/secrets.yaml":  "token: do-not-upload\n",
+		"src/app.tfstate":   `{"token":"do-not-upload"}`,
+		"src/kubeconfig":    "token: do-not-upload\n",
+		"src/.config/gcloud/application_default_credentials.json": `{"token":"do-not-upload"}`,
+	})
+	project, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	paths := make(map[string]bool)
+	for _, file := range project.RevisionManifest.Files {
+		paths[file.Path] = true
+	}
+	for _, required := range []string{"agent.yaml", "instructions.md", "src/main.ts", "src/value.ts"} {
+		if !paths[required] {
+			t.Errorf("revision is missing %q", required)
+		}
+	}
+	for _, excluded := range []string{
+		"README.md", "secrets.yaml", "terraform.tfstate", "src/.env", "src/secrets.json",
+		"src/secrets.yaml", "src/app.tfstate", "src/kubeconfig",
+		"src/.config/gcloud/application_default_credentials.json",
+	} {
+		if paths[excluded] {
+			t.Errorf("revision unexpectedly included %q", excluded)
+		}
 	}
 }
 

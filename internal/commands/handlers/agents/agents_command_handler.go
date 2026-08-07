@@ -2,22 +2,32 @@ package agents
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 // AgentsCommandHandler handles agent CRUD and session lifecycle commands.
-type AgentsCommandHandler struct{}
+type AgentsCommandHandler struct {
+	db *sqlx.DB
+}
 
-func NewAgentsCommandHandler() *AgentsCommandHandler { return &AgentsCommandHandler{} }
+func NewAgentsCommandHandler(databases ...*sqlx.DB) *AgentsCommandHandler {
+	var db *sqlx.DB
+	if len(databases) > 0 {
+		db = databases[0]
+	}
+	return &AgentsCommandHandler{db: db}
+}
 
 func (h *AgentsCommandHandler) CommandType() string {
 	return "CreateAgent|UpdateAgent|DeleteAgent|CreateAgentSession|RunAgentTurn|CancelAgentSession|CompleteAgentSession|CompleteAgentTurn|RequestApproval|ProvisionAgent|SleepAgent|WakeAgent|CreateAgentLink|DeleteAgentLink|BindAgentChannel|UnbindAgentChannel"
@@ -408,6 +418,20 @@ func (h *AgentsCommandHandler) handleCreateSession(ctx context.Context, cmd *Cre
 		"created_at":     now.Format(time.RFC3339),
 		"updated_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
+	}
+	if cmd.AgentID != "" && h.db != nil {
+		var revisionID sql.NullString
+		err := h.db.GetContext(ctx, &revisionID, `
+			SELECT active_revision_id
+			FROM agent_definitions
+			WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+		`, cmd.AgentID, tenantID)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, fmt.Errorf("capture active agent revision: %w", err)
+		}
+		if revisionID.Valid && revisionID.String != "" {
+			payload["revision_id"] = revisionID.String
+		}
 	}
 	if cmd.TrooperID != "" {
 		payload["trooper_id"] = cmd.TrooperID

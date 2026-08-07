@@ -186,6 +186,7 @@ message AgentDefinition {
   AgentWorkersConfig workers_config = 29;
   string sandbox_id = 30;
   string primary_session_id = 31;
+  string active_revision_id = 32;
 }
 
 // AgentSession is an execution instance of an agent.
@@ -203,6 +204,7 @@ message AgentSession {
   repeated AgentSessionTurn turns = 11;
   // Short summary derived from the first user message in this session.
   string summary = 12;
+  string revision_id = 13;
 }
 
 // AgentSessionTurn is a single conversation turn within a session.
@@ -2611,4 +2613,69 @@ message ListTrooperChannelBindingsRequest {
 message ListTrooperChannelBindingsResponse {
   repeated TrooperChannelBinding bindings = 1;
   int32 total = 2;
+}
+
+// --- Immutable agent source revisions ---
+
+// AgentRevisionFile is one immutable source file stored with a revision.
+message AgentRevisionFile {
+  string path = 1;
+  bytes content = 2;
+  string sha256 = 3;
+  int32 mode = 4;
+  int64 size_bytes = 5;
+}
+
+// AgentProjectFunction exposes one source file export as an agent tool.
+message AgentProjectFunction {
+  string name = 1;
+  string description = 2;
+  string path = 3;
+  string export_name = 4;
+  string runtime = 5;
+  google.protobuf.Struct parameters = 6;
+}
+
+// AgentRevision is an immutable, content-addressed agent source project.
+message AgentRevision {
+  string id = 1;
+  string tenant_id = 2;
+  string agent_id = 3;
+  int32 number = 4;
+  string digest = 5;
+  int32 format = 6;
+  repeated AgentRevisionFile files = 7;
+  repeated AgentProjectFunction functions = 8;
+  string created_by = 9;
+  google.protobuf.Timestamp created_at = 10;
+}
+
+message CreateAgentRevisionRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+  repeated AgentRevisionFile files = 3;
+  repeated AgentProjectFunction functions = 4;
+}
+
+message CreateAgentRevisionResponse {
+  AgentRevision revision = 1;
+  bool created = 2;
+}
+
+message GetActiveAgentRevisionRequest {
+  string tenant_id = 1;
+  string agent_id = 2;
+}
+
+message GetActiveAgentRevisionResponse {
+  AgentRevision revision = 1;
+}
+
+message GetAgentRevisionRequest {
+  string tenant_id = 1;
+  string revision_id = 2;
+}
+
+message GetAgentRevisionResponse {
+  AgentRevision revision = 1;
 }

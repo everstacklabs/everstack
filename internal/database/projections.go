@@ -1659,14 +1659,26 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 		agentID = aid
 	}
 
+	// revision_id is captured when the create-session command is handled. Do
+	// not resolve the active revision here: projections are asynchronous and a
+	// deploy between command handling and projection would pin the wrong code.
+	var revisionID interface{}
+	if rid, ok := payload["revision_id"].(string); ok && rid != "" {
+		revisionID = rid
+	}
+
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO agent_sessions (
-			id, tenant_id, agent_id, trooper_id, status, turn_count, total_tokens, metadata, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $10::timestamptz)
+			id, tenant_id, agent_id, trooper_id, revision_id,
+			status, turn_count, total_tokens, metadata, created_at, updated_at
+		) VALUES (
+			$1, $2, $3, $4, $5,
+			$6, $7, $8, $9, $10::timestamptz, $11::timestamptz
+		)
 		ON CONFLICT (id) DO UPDATE SET
 			status=EXCLUDED.status, updated_at=EXCLUDED.updated_at
 	`,
-		payload["id"], payload["tenant_id"], agentID, trooperID, payload["status"],
+		payload["id"], payload["tenant_id"], agentID, trooperID, revisionID, payload["status"],
 		payload["turn_count"], payload["total_tokens"], metadataJSON,
 		payload["created_at"], payload["updated_at"],
 	)

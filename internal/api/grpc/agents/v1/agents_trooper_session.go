@@ -757,6 +757,10 @@ func (s *Server) buildTrooperLoopInput(
 			DB:                 s.db,
 			TaskPermissionMode: taskPermissionMode,
 			ParentMode:         agentMode,
+			RevisionStore:      s.revisionStore,
+			ProjectRuntime:     s.projectRuntime,
+			SandboxManager:     s.sandboxMgr,
+			BrowserPool:        s.browserPool,
 		}
 		interceptor.RegisterHandler(spawnHandler)
 		loopInput.Tools = appendUnique(loopInput.Tools, "spawn_agent")

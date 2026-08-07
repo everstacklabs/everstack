@@ -1752,13 +1752,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	}
 
 	// Parse agent config
-	var agentConfig map[string]interface{}
-	if len(agent.Config) > 0 {
-		_ = json.Unmarshal(agent.Config, &agentConfig)
-	}
-	if agentConfig == nil {
-		agentConfig = make(map[string]interface{})
-	}
+	agentConfig := agenttools.AgentRuntimeConfig(agent)
 	agentMode := strings.ToLower(strings.TrimSpace(agent.Mode))
 	if agentMode == "" {
 		agentMode = "primary"
@@ -2548,6 +2542,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				TaskPermissionMode: taskPermissionMode,
 				ParentMode:         agentMode,
 				BranchStore:        s.branchStore,
+				RevisionStore:      s.revisionStore,
+				ProjectRuntime:     s.projectRuntime,
+				SandboxManager:     s.sandboxMgr,
+				BrowserPool:        s.browserPool,
 			}
 			if isRuntimeToolEnabled("spawn_agent") {
 				interceptor.RegisterHandler(spawnHandler)
@@ -2881,6 +2879,12 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 					loopInput.Tools = appendUnique(loopInput.Tools, "use_skill")
 				}
 			}
+		}
+
+		if err := s.registerProjectFunctions(
+			ctx, interceptor, sandboxCtx, tenantID, agent.ID, swt.Session.ID, agentConfig, &loopInput.Tools,
+		); err != nil {
+			return connect.NewError(connect.CodeFailedPrecondition, err)
 		}
 
 		loopInput.Interceptor = interceptor
@@ -3960,6 +3964,9 @@ func agentReadModelToProto(rm *agentsquery.AgentDefinitionReadModel) *agentspb.A
 	if rm.PrimarySessionID.Valid && strings.TrimSpace(rm.PrimarySessionID.String) != "" {
 		agent.PrimarySessionId = rm.PrimarySessionID.String
 	}
+	if rm.ActiveRevisionID.Valid && strings.TrimSpace(rm.ActiveRevisionID.String) != "" {
+		agent.ActiveRevisionId = rm.ActiveRevisionID.String
+	}
 
 	// Identity (only populated for persistent agents)
 	if rm.LifecycleMode == "persistent" {
@@ -4064,6 +4071,9 @@ func sessionReadModelToProto(rm *agentsquery.AgentSessionReadModel) *agentspb.Ag
 
 	if rm.Summary.Valid && rm.Summary.String != "" {
 		session.Summary = rm.Summary.String
+	}
+	if rm.RevisionID.Valid {
+		session.RevisionId = rm.RevisionID.String
 	}
 
 	return session

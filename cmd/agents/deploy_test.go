@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
 	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
+	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	functionsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
@@ -97,6 +99,30 @@ func TestDeploymentStampRecordsManagedTriggerIDs(t *testing.T) {
 	}
 }
 
+func TestDesiredAgentConfigRejectsInvalidProjectNetworkMode(t *testing.T) {
+	t.Parallel()
+
+	project := &agentproject.Project{
+		Config: agentproject.Config{
+			Name:  "support",
+			Model: "model",
+			Config: map[string]any{
+				"sandbox": map[string]any{"network_mode": "denyy"},
+			},
+		},
+		Instructions: "help",
+		ToolFiles:    []agentproject.ToolFile{toolFixture()},
+	}
+	if err := project.EnsureRevisionManifest(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := desiredAgentConfig(project, false)
+	if err == nil || !strings.Contains(err.Error(), "network_mode must be deny, whitelist or allow") {
+		t.Fatalf("desiredAgentConfig() error = %v, want invalid network mode error", err)
+	}
+}
+
 func TestAgentStateMatchDoesNotTrustStampAlone(t *testing.T) {
 	project := &agentproject.Project{
 		Config: agentproject.Config{
@@ -123,136 +149,6 @@ func TestAgentStateMatchDoesNotTrustStampAlone(t *testing.T) {
 
 	if agentMatchesProject(existing, project, agentsv1.AgentMode_AGENT_MODE_PRIMARY, true) {
 		t.Fatal("agentMatchesProject() trusted a valid stamp despite dashboard state drift")
-	}
-}
-
-func TestFunctionOwnershipRequiresExplicitTakeover(t *testing.T) {
-	tool := toolFixture()
-
-	cases := []struct {
-		name     string
-		function *functionsv1.Function
-		force    bool
-		wantErr  bool
-	}{
-		{
-			name: "description marker alone does not authorize overwrite",
-			function: &functionsv1.Function{
-				Name:        tool.Name,
-				Description: managedFunctionDescription("support"),
-			},
-			wantErr: true,
-		},
-		{
-			name: "identical legacy function is adopted",
-			function: &functionsv1.Function{
-				Name:       tool.Name,
-				Mode:       functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED,
-				Isolated:   &functionsv1.IsolatedConfig{Runtime: tool.Runtime, Code: tool.Code},
-				Parameters: mustStruct(t, tool.Parameters),
-				Enabled:    true,
-			},
-		},
-		{
-			name: "unrelated function is protected",
-			function: &functionsv1.Function{
-				Name:        tool.Name,
-				Description: "Created in the dashboard",
-				Mode:        functionsv1.ExecutionMode_EXECUTION_MODE_WEBHOOK,
-			},
-			wantErr: true,
-		},
-		{
-			name: "force allows explicit takeover",
-			function: &functionsv1.Function{
-				Name:        tool.Name,
-				Description: "Created in the dashboard",
-				Mode:        functionsv1.ExecutionMode_EXECUTION_MODE_WEBHOOK,
-			},
-			force: true,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := checkFunctionOwnership(tc.function, &tool, "support", tc.force)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("checkFunctionOwnership() error = %v, wantErr %v", err, tc.wantErr)
-			}
-		})
-	}
-}
-
-func TestFunctionMatchesToolRequiresEnabledFunction(t *testing.T) {
-	tool := toolFixture()
-	function := &functionsv1.Function{
-		Name: tool.Name, Mode: functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED,
-		Isolated:   &functionsv1.IsolatedConfig{Runtime: tool.Runtime, Code: tool.Code},
-		Parameters: mustStruct(t, tool.Parameters), Enabled: false,
-	}
-	if functionMatchesTool(function, &tool) {
-		t.Fatal("disabled function was reported as converged")
-	}
-}
-
-type functionUpdateHandler struct {
-	functionsconnect.UnimplementedFunctionsServiceHandler
-	request  *functionsv1.UpdateFunctionRequest
-	function *functionsv1.Function
-}
-
-func (h *functionUpdateHandler) UpdateFunction(
-	_ context.Context,
-	req *connect.Request[functionsv1.UpdateFunctionRequest],
-) (*connect.Response[functionsv1.UpdateFunctionResponse], error) {
-	h.request = req.Msg
-	h.function = &functionsv1.Function{
-		Id: req.Msg.GetId(), Name: "lookup", Mode: req.Msg.GetMode(), Isolated: req.Msg.GetIsolated(),
-		Parameters: req.Msg.GetParameters(), Enabled: req.Msg.GetEnabled(),
-	}
-	return connect.NewResponse(&functionsv1.UpdateFunctionResponse{}), nil
-}
-
-func (h *functionUpdateHandler) GetFunctionByName(
-	_ context.Context,
-	_ *connect.Request[functionsv1.GetFunctionByNameRequest],
-) (*connect.Response[functionsv1.GetFunctionByNameResponse], error) {
-	if h.function == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("not found"))
-	}
-	return connect.NewResponse(&functionsv1.GetFunctionByNameResponse{Function: h.function}), nil
-}
-
-func TestApplyFunctionExplicitlyClearsRemovedParameterSidecar(t *testing.T) {
-	handler := &functionUpdateHandler{}
-	mux := http.NewServeMux()
-	path, connectHandler := functionsconnect.NewFunctionsServiceHandler(handler)
-	mux.Handle(path, connectHandler)
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
-
-	tool := toolFixture()
-	tool.Parameters = nil
-	existing := &functionsv1.Function{
-		Id:   "function-1",
-		Name: tool.Name,
-		Mode: functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED,
-		Isolated: &functionsv1.IsolatedConfig{
-			Runtime: tool.Runtime, Code: tool.Code,
-			Packages: []string{"zod"}, DockerHost: "tcp://sandbox:2375",
-		},
-		Parameters: mustStruct(t, map[string]any{"type": "object"}),
-		Enabled:    true,
-	}
-	err := applyFunction(context.Background(), client.New(client.Options{APIURL: server.URL}), &tool, "support", existing, true, &bytes.Buffer{})
-	if err != nil {
-		t.Fatalf("applyFunction() error = %v", err)
-	}
-	if handler.request == nil || handler.request.GetParameters() == nil || len(handler.request.GetParameters().GetFields()) != 0 {
-		t.Fatalf("UpdateFunction parameters = %v, want present empty struct", handler.request.GetParameters())
-	}
-	if !handler.request.GetEnabled() || !reflect.DeepEqual(handler.request.GetIsolated().GetPackages(), []string{"zod"}) || handler.request.GetIsolated().GetDockerHost() != "tcp://sandbox:2375" {
-		t.Fatalf("UpdateFunction executable settings = %+v, want enabled with preserved isolated metadata", handler.request)
 	}
 }
 
@@ -314,6 +210,36 @@ type deployAgentsHandler struct {
 	createdTriggers []*agentsv1.CreateAgentTriggerRequest
 	updatedTriggers []*agentsv1.UpdateAgentTriggerRequest
 	getAgentMisses  int
+	revision        *agentsv1.AgentRevision
+	revisionRequest *agentsv1.CreateAgentRevisionRequest
+}
+
+func (h *deployAgentsHandler) CreateAgentRevision(
+	_ context.Context,
+	req *connect.Request[agentsv1.CreateAgentRevisionRequest],
+) (*connect.Response[agentsv1.CreateAgentRevisionResponse], error) {
+	h.checkAuth(req.Header())
+	h.revisionRequest = req.Msg
+	rev, err := testRevisionFromRequest(req.Msg.GetAgentId(), req.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	created := h.revision == nil || h.revision.GetDigest() != rev.GetDigest()
+	if created {
+		h.revision = rev
+	}
+	return connect.NewResponse(&agentsv1.CreateAgentRevisionResponse{Revision: h.revision, Created: created}), nil
+}
+
+func (h *deployAgentsHandler) GetActiveAgentRevision(
+	_ context.Context,
+	req *connect.Request[agentsv1.GetActiveAgentRevisionRequest],
+) (*connect.Response[agentsv1.GetActiveAgentRevisionResponse], error) {
+	h.checkAuth(req.Header())
+	if h.revision == nil || h.revision.GetAgentId() != req.Msg.GetAgentId() {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("revision not found"))
+	}
+	return connect.NewResponse(&agentsv1.GetActiveAgentRevisionResponse{Revision: h.revision}), nil
 }
 
 func (h *deployAgentsHandler) DeleteAgentTrigger(
@@ -537,11 +463,14 @@ func TestDeployGraphUsesGeneratedClientsAndStampsManagedState(t *testing.T) {
 		t.Fatalf("deployGraph() error = %v", err)
 	}
 
-	if functionsHandler.created == nil {
-		t.Fatal("CreateFunction was not called")
+	if functionsHandler.created != nil {
+		t.Fatal("project function was written to the tenant-global Functions service")
 	}
-	if got := functionsHandler.created.GetDescription(); got != managedFunctionDescription("support") {
-		t.Errorf("function description = %q", got)
+	if agentsHandler.revisionRequest == nil || agentsHandler.revision == nil {
+		t.Fatal("CreateAgentRevision was not called")
+	}
+	if len(agentsHandler.revisionRequest.GetFunctions()) != 1 || agentsHandler.revisionRequest.GetFunctions()[0].GetName() != "lookup" {
+		t.Fatalf("revision functions = %+v", agentsHandler.revisionRequest.GetFunctions())
 	}
 	if agentsHandler.created == nil {
 		t.Fatal("CreateAgent was not called")
@@ -764,6 +693,41 @@ type graphAgentsHandler struct {
 	updateRequests    []*agentsv1.UpdateAgentRequest
 	failTriggerCreate bool
 	getAgentMisses    int
+	revisions         map[string]*agentsv1.AgentRevision
+	revisionRequests  []*agentsv1.CreateAgentRevisionRequest
+}
+
+func (h *graphAgentsHandler) CreateAgentRevision(
+	_ context.Context,
+	req *connect.Request[agentsv1.CreateAgentRevisionRequest],
+) (*connect.Response[agentsv1.CreateAgentRevisionResponse], error) {
+	rev, err := testRevisionFromRequest(req.Msg.GetAgentId(), req.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if h.revisions == nil {
+		h.revisions = map[string]*agentsv1.AgentRevision{}
+	}
+	h.revisionRequests = append(h.revisionRequests, req.Msg)
+	existing := h.revisions[req.Msg.GetAgentId()]
+	created := existing == nil || existing.GetDigest() != rev.GetDigest()
+	if created {
+		h.revisions[req.Msg.GetAgentId()] = rev
+	} else {
+		rev = existing
+	}
+	return connect.NewResponse(&agentsv1.CreateAgentRevisionResponse{Revision: rev, Created: created}), nil
+}
+
+func (h *graphAgentsHandler) GetActiveAgentRevision(
+	_ context.Context,
+	req *connect.Request[agentsv1.GetActiveAgentRevisionRequest],
+) (*connect.Response[agentsv1.GetActiveAgentRevisionResponse], error) {
+	rev := h.revisions[req.Msg.GetAgentId()]
+	if rev == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("revision not found"))
+	}
+	return connect.NewResponse(&agentsv1.GetActiveAgentRevisionResponse{Revision: rev}), nil
 }
 
 func (h *graphAgentsHandler) ListAgents(
@@ -888,6 +852,32 @@ func agentFromCreateRequest(id string, req *agentsv1.CreateAgentRequest) *agents
 	}
 }
 
+func testRevisionFromRequest(agentID string, req *agentsv1.CreateAgentRevisionRequest) (*agentsv1.AgentRevision, error) {
+	files := make([]agentrevision.File, 0, len(req.GetFiles()))
+	for _, file := range req.GetFiles() {
+		files = append(files, agentrevision.File{Path: file.GetPath(), Mode: file.GetMode(), Content: file.GetContent()})
+	}
+	functions := make([]agentrevision.Function, 0, len(req.GetFunctions()))
+	for _, function := range req.GetFunctions() {
+		var parameters map[string]interface{}
+		if function.GetParameters() != nil {
+			parameters = function.GetParameters().AsMap()
+		}
+		functions = append(functions, agentrevision.Function{
+			Name: function.GetName(), Description: function.GetDescription(), Path: function.GetPath(),
+			Export: function.GetExportName(), Runtime: isolation.Runtime(function.GetRuntime()), Parameters: parameters,
+		})
+	}
+	manifest, err := agentrevision.NewManifest(files, functions)
+	if err != nil {
+		return nil, err
+	}
+	return &agentsv1.AgentRevision{
+		Id: "revision-" + agentID, AgentId: agentID, Number: 1,
+		Digest: manifest.Digest, Format: int32(manifest.Format),
+	}, nil
+}
+
 type graphFunctionsHandler struct {
 	functionsconnect.UnimplementedFunctionsServiceHandler
 	createRequests []*functionsv1.CreateFunctionRequest
@@ -961,6 +951,40 @@ func TestDeployGraphPreflightsEveryProjectBeforeMutation(t *testing.T) {
 	}
 	if len(functionsHandler.createRequests) != 0 || len(agentsHandler.createRequests) != 0 || len(agentsHandler.updateRequests) != 0 {
 		t.Fatalf("remote mutations occurred before preflight completed: functions=%d creates=%d updates=%d", len(functionsHandler.createRequests), len(agentsHandler.createRequests), len(agentsHandler.updateRequests))
+	}
+}
+
+func TestDeployGraphValidatesEveryProjectConfigBeforeMutation(t *testing.T) {
+	agentsHandler := &graphAgentsHandler{agents: []*agentsv1.AgentDefinition{{
+		Id:     "parent-id",
+		Name:   "parent",
+		Config: &structpb.Struct{},
+	}}}
+	functionsHandler := &graphFunctionsHandler{}
+	factory := newDeployGraphFactory(t, agentsHandler, functionsHandler)
+	project := &agentproject.Project{
+		Config:       agentproject.Config{Name: "parent", Model: "model", Permissions: agentproject.Permissions{TaskMode: "ask"}},
+		Instructions: "parent",
+		Subagents: []*agentproject.Project{{
+			Config: agentproject.Config{
+				Name:        "child",
+				Model:       "model",
+				Permissions: agentproject.Permissions{TaskMode: "ask"},
+				Config: map[string]any{
+					"sandbox": map[string]any{"network_mode": "unrestricted"},
+				},
+			},
+			Instructions: "child",
+			ToolFiles:    []agentproject.ToolFile{toolFixture()},
+		}},
+	}
+
+	err := deployGraph(context.Background(), factory, &bytes.Buffer{}, project, true)
+	if err == nil || !strings.Contains(err.Error(), "child") || !strings.Contains(err.Error(), "network_mode") {
+		t.Fatalf("deployGraph() error = %v, want child network mode validation error", err)
+	}
+	if len(functionsHandler.createRequests) != 0 || len(agentsHandler.createRequests) != 0 || len(agentsHandler.updateRequests) != 0 {
+		t.Fatalf("remote mutations occurred before config validation completed: functions=%d creates=%d updates=%d", len(functionsHandler.createRequests), len(agentsHandler.createRequests), len(agentsHandler.updateRequests))
 	}
 }
 

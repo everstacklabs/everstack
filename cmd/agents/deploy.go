@@ -3,14 +3,12 @@ package agents
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
-	functionsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 	"github.com/spf13/cobra"
 )
 
@@ -30,11 +28,12 @@ func newDeployCmd(options *connectionOptions) *cobra.Command {
 		Long: `Deploy a directory-based agent project (agent.yaml, instructions.md,
 tools/, skills/, subagents/) to the platform.
 
-Deploy is an idempotent sync keyed by the agent name: tools/* files become
-sandboxed platform functions, skills become inline skills, triggers are
-synced, and the agent shows up in the dashboard like any other. An exact
-redeploy is a no-op. Changing any existing managed state requires --force;
-use ` + "`evs agents pull`" + ` first when dashboard state should be preserved.`,
+Deploy is an idempotent sync keyed by the agent name. Project files and
+callable TypeScript, JavaScript, or Python exports become an immutable agent
+revision, skills become inline skills, triggers are synced, and every new
+session is pinned to the revision it starts with. An exact redeploy is a
+no-op. Changing any existing managed state requires --force; use
+` + "`evs agents pull`" + ` first when dashboard state should be preserved.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := "."
@@ -122,43 +121,6 @@ func checkDrift(existing *agentsv1.AgentDefinition, name string) error {
 
 func invalidDeploymentStampError(name string) error {
 	return fmt.Errorf("agent %q has an invalid deployment stamp; run `evs agents pull %s` to inspect it, or pass --force to overwrite", name, name)
-}
-
-func managedFunctionDescription(agentName string) string {
-	return fmt.Sprintf("Managed by evs deploy for agent %s", agentName)
-}
-
-func checkFunctionOwnership(existing *functionsv1.Function, tf *agentproject.ToolFile, agentName string, force bool) error {
-	if existing == nil || force {
-		return nil
-	}
-	if functionMatchesTool(existing, tf) {
-		// Functions created by the pre-ownership CLI beta had no marker. An
-		// exact payload match is safe to adopt without forcing a takeover.
-		return nil
-	}
-	return fmt.Errorf("function %q already exists and is not managed by agent %q; rename the local tool or pass --force to take it over", tf.Name, agentName)
-}
-
-func functionMatchesTool(existing *functionsv1.Function, tf *agentproject.ToolFile) bool {
-	if !existing.GetEnabled() ||
-		existing.GetMode() != functionsv1.ExecutionMode_EXECUTION_MODE_ISOLATED ||
-		existing.GetIsolated().GetRuntime() != tf.Runtime ||
-		existing.GetIsolated().GetCode() != tf.Code {
-		return false
-	}
-	var existingParameters map[string]any
-	if existing.GetParameters() != nil {
-		existingParameters = existing.GetParameters().AsMap()
-	}
-	wantedParameters := tf.Parameters
-	if len(existingParameters) == 0 {
-		existingParameters = nil
-	}
-	if len(wantedParameters) == 0 {
-		wantedParameters = nil
-	}
-	return reflect.DeepEqual(existingParameters, wantedParameters)
 }
 
 func syncTriggers(

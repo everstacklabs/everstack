@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
 	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
+	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	functionsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
@@ -39,9 +41,21 @@ func TestValidateRemotePathSegment(t *testing.T) {
 
 type pullGraphAgentsHandler struct {
 	agentsconnect.UnimplementedAgentsServiceHandler
-	triggers map[string][]*agentsv1.AgentTrigger
-	links    map[string][]*agentsv1.AgentLink
-	agents   map[string]*agentsv1.AgentDefinition
+	triggers  map[string][]*agentsv1.AgentTrigger
+	links     map[string][]*agentsv1.AgentLink
+	agents    map[string]*agentsv1.AgentDefinition
+	revisions map[string]*agentsv1.AgentRevision
+}
+
+func (h *pullGraphAgentsHandler) GetActiveAgentRevision(
+	_ context.Context,
+	req *connect.Request[agentsv1.GetActiveAgentRevisionRequest],
+) (*connect.Response[agentsv1.GetActiveAgentRevisionResponse], error) {
+	revision := h.revisions[req.Msg.GetAgentId()]
+	if revision == nil {
+		return nil, connect.NewError(connect.CodeNotFound, nil)
+	}
+	return connect.NewResponse(&agentsv1.GetActiveAgentRevisionResponse{Revision: revision}), nil
 }
 
 func (h *pullGraphAgentsHandler) ListAgentTriggers(
@@ -83,17 +97,152 @@ func (h *pullGraphAgentsHandler) ListAgents(
 type pullGraphFunctionsHandler struct {
 	functionsconnect.UnimplementedFunctionsServiceHandler
 	functions map[string]*functionsv1.Function
+	getCalls  int
 }
 
 func (h *pullGraphFunctionsHandler) GetFunctionByName(
 	_ context.Context,
 	req *connect.Request[functionsv1.GetFunctionByNameRequest],
 ) (*connect.Response[functionsv1.GetFunctionByNameResponse], error) {
+	h.getCalls++
 	function := h.functions[req.Msg.GetName()]
 	if function == nil {
 		return nil, connect.NewError(connect.CodeNotFound, nil)
 	}
 	return connect.NewResponse(&functionsv1.GetFunctionByNameResponse{Function: function}), nil
+}
+
+func TestPullRestoresRevisionFilesWithoutReadingGlobalFunctions(t *testing.T) {
+	manifest, err := agentrevision.NewManifest([]agentrevision.File{
+		{Path: "agent.yaml", Content: []byte("name: support\nmodel: model\ninstructions: ./prompts/system.md\nfiles:\n  - ./src\nfunctions:\n  lookup_customer:\n    file: ./src/lookup.ts\n    export: lookupCustomer\n    description: Find a customer\n    parameters:\n      type: object\n      required: [email]\n")},
+		{Path: "prompts/system.md", Content: []byte("Help users.\n")},
+		{Path: "src/lookup.ts", Mode: 0o755, Content: []byte("import { normalize } from './normalize.ts';\nexport const lookupCustomer = ({ email }) => normalize(email);\n")},
+		{Path: "src/normalize.ts", Content: []byte("export const normalize = (value: string) => value.trim().toLowerCase();\n")},
+	}, []agentrevision.Function{{
+		Name: "lookup_customer", Description: "Find a customer", Path: "src/lookup.ts",
+		Export: "lookupCustomer", Runtime: isolation.RuntimeDeno,
+		Parameters: map[string]any{"type": "object", "required": []any{"email"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteRevision := revisionProtoForPullTest(manifest, "revision-1", "agent-1")
+	agent := &agentsv1.AgentDefinition{
+		Id: "agent-1", Name: "support", Model: "model", SystemPrompt: "Help users.",
+		Tools: []string{"lookup_customer"}, Mode: agentsv1.AgentMode_AGENT_MODE_PRIMARY,
+	}
+	agentsHandler := &pullGraphAgentsHandler{
+		triggers: map[string][]*agentsv1.AgentTrigger{}, links: map[string][]*agentsv1.AgentLink{},
+		revisions: map[string]*agentsv1.AgentRevision{"agent-1": remoteRevision},
+	}
+	functionsHandler := &pullGraphFunctionsHandler{}
+	target := t.TempDir()
+
+	summary, err := pullAgentInto(context.Background(), newPullGraphFactory(t, agentsHandler, functionsHandler), target, agent, true)
+	if err != nil {
+		t.Fatalf("pullAgentInto() error = %v", err)
+	}
+	if functionsHandler.getCalls != 0 {
+		t.Fatalf("global Function lookups = %d, want 0", functionsHandler.getCalls)
+	}
+	if summary.tools != 1 {
+		t.Fatalf("tool summary = %d, want 1", summary.tools)
+	}
+	for path, want := range map[string]string{
+		"src/lookup.ts":    "import { normalize } from './normalize.ts';\nexport const lookupCustomer = ({ email }) => normalize(email);\n",
+		"src/normalize.ts": "export const normalize = (value: string) => value.trim().toLowerCase();\n",
+	} {
+		got, readErr := os.ReadFile(filepath.Join(target, filepath.FromSlash(path)))
+		if readErr != nil || string(got) != want {
+			t.Fatalf("pulled %s = %q, error = %v", path, got, readErr)
+		}
+	}
+	info, err := os.Stat(filepath.Join(target, "src", "lookup.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Fatalf("lookup.ts mode = %#o, want %#o", info.Mode().Perm(), os.FileMode(0o755))
+	}
+	project, err := agentproject.Load(target)
+	if err != nil {
+		t.Fatalf("Load(pulled revision) error = %v", err)
+	}
+	if project.RevisionManifest.Digest != manifest.Digest {
+		t.Fatalf("round-trip digest = %s, want %s", project.RevisionManifest.Digest, manifest.Digest)
+	}
+}
+
+func TestPullRestoresRevisionSubagentAtStampedProjectPath(t *testing.T) {
+	rootManifest, err := agentrevision.NewManifest([]agentrevision.File{
+		{Path: "agent.yaml", Content: []byte("name: root\nmodel: model\nsubagents:\n  - ./workers/risk\n")},
+		{Path: "instructions.md", Content: []byte("Coordinate.\n")},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childManifest, err := agentrevision.NewManifest([]agentrevision.File{
+		{Path: "agent.yaml", Content: []byte("name: risk-reviewer\nmodel: model\n")},
+		{Path: "instructions.md", Content: []byte("Review risk.\n")},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &agentsv1.AgentDefinition{
+		Id: "root-id", Name: "root", Model: "model", SystemPrompt: "Coordinate.",
+		Mode: agentsv1.AgentMode_AGENT_MODE_PRIMARY,
+		Config: mustStruct(t, map[string]any{projectMetaKey: map[string]any{
+			"subagent_paths": map[string]any{"risk-reviewer": "./workers/risk"},
+		}}),
+	}
+	child := &agentsv1.AgentDefinition{
+		Id: "child-id", Name: "risk-reviewer", Model: "model", SystemPrompt: "Review risk.",
+		Mode: agentsv1.AgentMode_AGENT_MODE_SUBAGENT,
+	}
+	agentsHandler := &pullGraphAgentsHandler{
+		triggers: map[string][]*agentsv1.AgentTrigger{},
+		links: map[string][]*agentsv1.AgentLink{"root-id": {{
+			Id: "link-1", TargetId: "child-id", TargetType: agentLinkTargetAgent,
+			LinkType: agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE,
+		}}},
+		agents: map[string]*agentsv1.AgentDefinition{"child-id": child},
+		revisions: map[string]*agentsv1.AgentRevision{
+			"root-id":  revisionProtoForPullTest(rootManifest, "root-revision", "root-id"),
+			"child-id": revisionProtoForPullTest(childManifest, "child-revision", "child-id"),
+		},
+	}
+	target := t.TempDir()
+	summary, err := pullAgentInto(context.Background(), newPullGraphFactory(t, agentsHandler, &pullGraphFunctionsHandler{}), target, root, true)
+	if err != nil {
+		t.Fatalf("pullAgentInto() error = %v", err)
+	}
+	if summary.subagents != 1 {
+		t.Fatalf("subagent summary = %d, want 1", summary.subagents)
+	}
+	content, err := os.ReadFile(filepath.Join(target, "workers", "risk", "instructions.md"))
+	if err != nil || string(content) != "Review risk.\n" {
+		t.Fatalf("custom-path subagent instructions = %q, error = %v", content, err)
+	}
+}
+
+func revisionProtoForPullTest(manifest *agentrevision.Manifest, revisionID, agentID string) *agentsv1.AgentRevision {
+	result := &agentsv1.AgentRevision{
+		Id: revisionID, AgentId: agentID, Number: 1, Digest: manifest.Digest, Format: int32(manifest.Format),
+	}
+	for _, file := range manifest.Files {
+		result.Files = append(result.Files, &agentsv1.AgentRevisionFile{
+			Path: file.Path, Content: append([]byte(nil), file.Content...), Sha256: file.SHA256,
+			Mode: file.Mode, SizeBytes: file.Size,
+		})
+	}
+	for _, function := range manifest.Functions {
+		parameters, _ := structpb.NewStruct(function.Parameters)
+		result.Functions = append(result.Functions, &agentsv1.AgentProjectFunction{
+			Name: function.Name, Description: function.Description, Path: function.Path,
+			ExportName: function.Export, Runtime: string(function.Runtime), Parameters: parameters,
+		})
+	}
+	return result
 }
 
 func newPullGraphFactory(
@@ -305,6 +454,38 @@ func TestSecureProjectPathRejectsSymlinkParent(t *testing.T) {
 	}
 	if _, err := secureProjectPath(root, "skills", "billing", "SKILL.md"); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("secureProjectPath() error = %v, want symlink rejection", err)
+	}
+}
+
+func TestReconcileStaleProjectFilesRequiresExplicitForce(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	for path, content := range map[string]string{
+		"agent.yaml":      "name: local-agent\nmodel: model\nfiles:\n  - ./stale.ts\n",
+		"instructions.md": "instructions\n",
+		"stale.ts":        "export const stale = true\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bundle := &pullBundle{files: map[string]pullFile{
+		"agent.yaml":      {data: []byte("name: remote-agent\nmodel: model\n"), mode: 0o644},
+		"instructions.md": {data: []byte("remote instructions\n"), mode: 0o644},
+	}}
+
+	if err := reconcileStaleProjectFiles(root, bundle, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("reconcileStaleProjectFiles() error = %v, want force requirement", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "stale.ts")); err != nil {
+		t.Fatalf("stale file changed without force: %v", err)
+	}
+	if err := reconcileStaleProjectFiles(root, bundle, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "stale.ts")); !os.IsNotExist(err) {
+		t.Fatalf("stale file still exists after force: %v", err)
 	}
 }
 

@@ -1,14 +1,62 @@
 package fnexec
 
 import (
+	"bytes"
 	"context"
+	"os"
+	"os/exec"
 	"path"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 )
+
+// hostExecer exercises the same materialization and wrapper path that a
+// sandbox backend uses, but against a test-owned temporary directory. It is
+// intentionally limited to tests that do not install packages or use the
+// network.
+type hostExecer struct{}
+
+func (hostExecer) Exec(ctx context.Context, call ExecCall) (*ExecOutcome, error) {
+	runCtx := ctx
+	cancel := func() {}
+	if call.TimeoutMS > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, time.Duration(call.TimeoutMS)*time.Millisecond)
+	}
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, call.Command[0], call.Command[1:]...)
+	cmd.Dir = call.WorkDir
+	cmd.Env = os.Environ()
+	for key, value := range call.Env {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	outcome := &ExecOutcome{
+		Stdout:   stdout.String(),
+		Stderr:   stderr.String(),
+		ExitCode: 0,
+		TimedOut: runCtx.Err() == context.DeadlineExceeded,
+	}
+	if err == nil {
+		return outcome, nil
+	}
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		outcome.ExitCode = exitErr.ExitCode()
+		return outcome, nil
+	}
+	return nil, err
+}
+
+func (hostExecer) WriteFile(_ context.Context, filePath string, content []byte) error {
+	return os.WriteFile(filePath, content, 0o600)
+}
 
 func TestParseExecutionResult_SuccessJSON(t *testing.T) {
 	res := ParseExecutionResult(`{"__result__":{"ok":true}}`, "", 0, false)
@@ -89,6 +137,7 @@ type scriptExecer struct {
 	writes    map[string][]byte
 	runStdout string
 	execCmds  [][]string
+	execCalls []ExecCall
 }
 
 func newScriptExecer(runStdout string) *scriptExecer {
@@ -99,6 +148,7 @@ func (e *scriptExecer) Exec(_ context.Context, cmd ExecCall) (*ExecOutcome, erro
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.execCmds = append(e.execCmds, cmd.Command)
+	e.execCalls = append(e.execCalls, cmd)
 	// The runtime command is the one that carries the wrapper path.
 	joined := strings.Join(cmd.Command, " ")
 	if strings.Contains(joined, "wrapper.") {
@@ -146,6 +196,214 @@ func TestDispatch_NodeHappyPath(t *testing.T) {
 	if !ex.wroteSuffix("wrapper.mjs") {
 		t.Fatalf("expected wrapper written")
 	}
+}
+
+func TestDispatch_ProjectFilesAndNamedExport(t *testing.T) {
+	ex := newScriptExecer(`{"__result__":5}`)
+	req := isolation.ExecutionRequest{
+		RequestID: "project-1",
+		Runtime:   isolation.RuntimeDeno,
+		Files: []isolation.SourceFile{
+			{Path: "src/math.ts", Content: []byte("export const add = (a, b) => a + b;\n")},
+			{Path: "src/main.ts", Content: []byte("import { add } from './math.ts';\nexport const calculate = ({a, b}) => add(a, b);\n"), Mode: 0o755},
+		},
+		Entrypoint: "src/main.ts",
+		Export:     "calculate",
+		Arguments:  map[string]interface{}{"a": 2, "b": 3},
+		TimeoutMS:  5000,
+	}
+	res := Dispatch(context.Background(), ex, "/workspace/.everstack/invocations", false, req)
+	if !res.Success || res.Result != float64(5) {
+		t.Fatalf("Dispatch() = %+v, want result 5", res)
+	}
+	if !ex.wroteSuffix("src/math.ts") || !ex.wroteSuffix("src/main.ts") {
+		t.Fatalf("project files were not materialized: %+v", ex.writes)
+	}
+
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	var runtimeCall *ExecCall
+	for i := range ex.execCalls {
+		if strings.Contains(strings.Join(ex.execCalls[i].Command, " "), "wrapper.ts") {
+			runtimeCall = &ex.execCalls[i]
+			break
+		}
+	}
+	if runtimeCall == nil {
+		t.Fatal("runtime command was not executed")
+	}
+	joined := strings.Join(runtimeCall.Command, " ")
+	if !strings.Contains(joined, "src/main.ts") || !strings.Contains(joined, "calculate") {
+		t.Fatalf("runtime command = %q, want entrypoint and named export", joined)
+	}
+	if !strings.Contains(joined, "--allow-read="+runtimeCall.WorkDir) {
+		t.Fatalf("runtime command = %q, want Deno read scope confined to workdir %q", joined, runtimeCall.WorkDir)
+	}
+	foundExecutableMode := false
+	for _, call := range ex.execCalls {
+		if len(call.Command) >= 3 && call.Command[0] == "chmod" && call.Command[1] == "755" && strings.HasSuffix(call.Command[2], "src/main.ts") {
+			foundExecutableMode = true
+		}
+	}
+	if !foundExecutableMode {
+		t.Fatalf("project file mode was not materialized: %+v", ex.execCmds)
+	}
+}
+
+func TestDispatch_ExecutesMultiFileProjects(t *testing.T) {
+	tests := []struct {
+		name       string
+		binary     string
+		runtime    isolation.Runtime
+		files      []isolation.SourceFile
+		entrypoint string
+		export     string
+	}{
+		{
+			name:    "node",
+			binary:  "node",
+			runtime: isolation.RuntimeNodeJS20,
+			files: []isolation.SourceFile{
+				{Path: "src/math.js", Content: []byte("export const add = (a, b) => a + b;\n")},
+				{Path: "src/main.js", Content: []byte("import { add } from './math.js';\nexport const calculate = ({ a, b }) => add(a, b);\n")},
+			},
+			entrypoint: "src/main.js",
+			export:     "calculate",
+		},
+		{
+			name:    "python",
+			binary:  "python3",
+			runtime: isolation.RuntimePython3,
+			files: []isolation.SourceFile{
+				{Path: "src/math_helper.py", Content: []byte("def add(a, b):\n    return a + b\n")},
+				{Path: "src/main.py", Content: []byte("from math_helper import add\n\ndef calculate(args):\n    return add(args['a'], args['b'])\n")},
+			},
+			entrypoint: "src/main.py",
+			export:     "calculate",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := exec.LookPath(tt.binary); err != nil {
+				t.Skipf("%s is not installed", tt.binary)
+			}
+			res := Dispatch(context.Background(), hostExecer{}, t.TempDir(), true, isolation.ExecutionRequest{
+				RequestID:  "integration",
+				Runtime:    tt.runtime,
+				Files:      tt.files,
+				Entrypoint: tt.entrypoint,
+				Export:     tt.export,
+				Arguments:  map[string]interface{}{"a": 2, "b": 3},
+				TimeoutMS:  5000,
+			})
+			if !res.Success || res.Result != float64(5) {
+				t.Fatalf("Dispatch() = %+v, want result 5", res)
+			}
+		})
+	}
+}
+
+func TestDispatch_KeepsArgumentsOutOfProcessArguments(t *testing.T) {
+	ex := newScriptExecer(`{"__result__":"ok"}`)
+	secret := "sensitive-api-token"
+	res := Dispatch(context.Background(), ex, "/tmp/function", false, isolation.ExecutionRequest{
+		RequestID: "private-args", Runtime: isolation.RuntimePython3,
+		Code: "def handler(args): return 'ok'", Export: "handler",
+		Arguments: map[string]interface{}{"token": secret}, TimeoutMS: 1000,
+	})
+	if !res.Success {
+		t.Fatalf("Dispatch() = %+v", res)
+	}
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	for _, call := range ex.execCalls {
+		if strings.Contains(strings.Join(call.Command, " "), secret) {
+			t.Fatalf("function arguments leaked into process argv: %q", call.Command)
+		}
+	}
+	foundProtectedArgs := false
+	for filePath, content := range ex.writes {
+		if strings.HasSuffix(filePath, "/.everstack/args.json") && strings.Contains(string(content), secret) {
+			foundProtectedArgs = true
+		}
+	}
+	if !foundProtectedArgs {
+		t.Fatalf("arguments were not written to the protected invocation file: %+v", ex.writes)
+	}
+}
+
+func TestDispatch_ProjectRejectsUnsafeEntrypoint(t *testing.T) {
+	ex := newScriptExecer("")
+	res := Dispatch(context.Background(), ex, "/tmp/function", false, isolation.ExecutionRequest{
+		RequestID:  "unsafe",
+		Runtime:    isolation.RuntimePython3,
+		Files:      []isolation.SourceFile{{Path: "main.py", Content: []byte("def handler(args): return args")}},
+		Entrypoint: "../main.py",
+		TimeoutMS:  1000,
+	})
+	if res.Success || !strings.Contains(res.Error, "entrypoint") {
+		t.Fatalf("Dispatch() = %+v, want unsafe entrypoint failure", res)
+	}
+}
+
+func TestDispatch_ProjectRejectsReservedRuntimeFiles(t *testing.T) {
+	ex := newScriptExecer("")
+	res := Dispatch(context.Background(), ex, "/tmp/function", false, isolation.ExecutionRequest{
+		RequestID: "reserved", Runtime: isolation.RuntimePython3,
+		Files: []isolation.SourceFile{
+			{Path: "main.py", Content: []byte("def handler(args): return args")},
+			{Path: ".everstack/args.json", Content: []byte(`{"token":"overwrite"}`)},
+		},
+		Entrypoint: "main.py", TimeoutMS: 1000,
+	})
+	if res.Success || !strings.Contains(res.Error, "reserved .everstack runtime directory") {
+		t.Fatalf("Dispatch() = %+v, want reserved runtime path failure", res)
+	}
+}
+
+func TestDispatch_NodeProjectDefaultsToESModules(t *testing.T) {
+	ex := newScriptExecer(`{"__result__":"ok"}`)
+	res := Dispatch(context.Background(), ex, "/tmp/function", false, isolation.ExecutionRequest{
+		RequestID: "node-project", Runtime: isolation.RuntimeNodeJS20,
+		Files: []isolation.SourceFile{
+			{Path: "src/helper.js", Content: []byte("export const value = 'ok';\n")},
+			{Path: "src/main.js", Content: []byte("import { value } from './helper.js';\nexport default () => value;\n")},
+		},
+		Entrypoint: "src/main.js", Export: "default", TimeoutMS: 1000,
+	})
+	if !res.Success {
+		t.Fatalf("Dispatch() = %+v", res)
+	}
+	if !ex.wroteSuffix("package.json") {
+		t.Fatal("Node project did not receive an ESM package.json")
+	}
+}
+
+func TestDispatch_PythonProjectAddsEntrypointDirectoryToPythonPath(t *testing.T) {
+	ex := newScriptExecer(`{"__result__":"ok"}`)
+	res := Dispatch(context.Background(), ex, "/tmp/function", false, isolation.ExecutionRequest{
+		RequestID: "python-project", Runtime: isolation.RuntimePython3,
+		Files: []isolation.SourceFile{
+			{Path: "src/helper.py", Content: []byte("value = 'ok'\n")},
+			{Path: "src/main.py", Content: []byte("from helper import value\ndef handler(args): return value\n")},
+		},
+		Entrypoint: "src/main.py", Export: "handler", TimeoutMS: 1000,
+	})
+	if !res.Success {
+		t.Fatalf("Dispatch() = %+v", res)
+	}
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	for _, call := range ex.execCalls {
+		if strings.Contains(strings.Join(call.Command, " "), "wrapper.py") {
+			if got := call.Env["PYTHONPATH"]; !strings.HasPrefix(got, path.Join(call.WorkDir, "src")+":") {
+				t.Fatalf("PYTHONPATH = %q, want entrypoint directory first", got)
+			}
+			return
+		}
+	}
+	t.Fatal("Python runtime command was not executed")
 }
 
 func TestParseExecutionResult_ObjectWithoutResultKey(t *testing.T) {

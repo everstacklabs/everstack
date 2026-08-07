@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jmoiron/sqlx"
 )
 
 func TestHandleCreateAgentUsesCommandIDInCreatedEvent(t *testing.T) {
@@ -92,5 +95,37 @@ func TestHandleUpdateAgentPreservesExplicitEmptyTools(t *testing.T) {
 	tools, ok := payload["tools"].([]any)
 	if !ok || len(tools) != 0 {
 		t.Fatalf("payload tools = %#v, want explicit empty list", payload["tools"])
+	}
+}
+
+func TestHandleCreateSessionCapturesActiveRevisionBeforeProjection(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+
+	mock.ExpectQuery(`SELECT active_revision_id`).
+		WithArgs("agent-1", "tenant-1").
+		WillReturnRows(sqlmock.NewRows([]string{"active_revision_id"}).AddRow("revision-7"))
+
+	handler := NewAgentsCommandHandler(sqlx.NewDb(rawDB, "sqlmock"))
+	cmd := NewCreateSessionCommand("tenant-1", "agent-1", nil, "user-1", "")
+	events, err := handler.handleCreateSession(context.Background(), cmd)
+	if err != nil {
+		t.Fatalf("handleCreateSession() error = %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("handleCreateSession() emitted %d events, want 1", len(events))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(events[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["revision_id"] != "revision-7" {
+		t.Fatalf("revision_id = %#v, want revision-7", payload["revision_id"])
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

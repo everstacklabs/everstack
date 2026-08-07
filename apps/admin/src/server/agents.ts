@@ -1,5 +1,5 @@
 import { createServerTransport } from '@/server'
-import { createClientFor, create } from '@everstack/client'
+import { Code, ConnectError, createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { AgentsService } from '@everstack/proto/everstack/agents/v1/agents_service_pb'
 import type {
@@ -14,6 +14,8 @@ import type {
     UpdateAgentResponse,
     DeleteAgentRequest,
     DeleteAgentResponse,
+    AgentRevision,
+    GetActiveAgentRevisionRequest,
     CreateSessionRequest,
     CreateSessionResponse,
     GetSessionRequest,
@@ -62,6 +64,7 @@ import {
     GetAgentRequestSchema,
     UpdateAgentRequestSchema,
     DeleteAgentRequestSchema,
+    GetActiveAgentRevisionRequestSchema,
     CreateSessionRequestSchema,
     GetSessionRequestSchema,
     ListSessionsRequestSchema,
@@ -208,6 +211,22 @@ export async function createAgent(params: CreateAgentParams): Promise<CreateAgen
 export async function getAgent(id: string, tenantId: string): Promise<GetAgentResponse> {
     const req: GetAgentRequest = create(GetAgentRequestSchema, { tenantId, id })
     return agentsClient.getAgent(req)
+}
+
+export async function getActiveAgentRevision(agentId: string, tenantId: string): Promise<AgentRevision | undefined> {
+    const req: GetActiveAgentRevisionRequest = create(GetActiveAgentRevisionRequestSchema, {
+        tenantId,
+        agentId,
+    })
+    try {
+        const response = await agentsClient.getActiveAgentRevision(req)
+        return response.revision
+    } catch (error) {
+        if (error instanceof ConnectError && (error.code === Code.NotFound || error.code === Code.Unimplemented)) {
+            return undefined
+        }
+        throw error
+    }
 }
 
 export type ListAgentsParams = {

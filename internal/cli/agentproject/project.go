@@ -1,9 +1,9 @@
 // Package agentproject loads and validates directory-based agent projects
 // (the `evs init` / `evs deploy` format). A project compiles onto existing
 // platform primitives: agent.yaml + instructions.md become an agent
-// definition, tools/* become isolated platform functions, skills/*/SKILL.md
-// become inline skills, triggers become agent triggers, and subagents/* become
-// their own subagent-mode definitions linked back to the parent.
+// definition, project functions become revision-scoped callable exports,
+// skills/*/SKILL.md become inline skills, triggers become agent triggers, and
+// subagents/* become their own subagent-mode definitions linked to the parent.
 //
 //	my-agent/
 //	  agent.yaml
@@ -19,29 +19,42 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/everstacklabs/everstack/internal/agents/revision"
+	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"gopkg.in/yaml.v3"
 )
 
 // Config is the parsed agent.yaml.
 type Config struct {
-	Name         string         `yaml:"name"`
-	Description  string         `yaml:"description"`
-	Model        string         `yaml:"model"`
-	Instructions string         `yaml:"instructions"` // path to markdown file, default ./instructions.md
-	Limits       Limits         `yaml:"limits"`
-	Permissions  Permissions    `yaml:"permissions"`
-	Config       map[string]any `yaml:"config"`    // merged into AgentDefinition.config
-	Tools        []string       `yaml:"tools"`     // builtin names or ./tools/*.ts|js|py paths
-	Skills       []string       `yaml:"skills"`    // ./skills/<name> directories
-	Subagents    []string       `yaml:"subagents"` // ./subagents/<name> directories
-	Triggers     []Trigger      `yaml:"triggers"`
-	Channels     []yaml.Node    `yaml:"channels"` // parsed but not synced in the beta
+	Name         string                         `yaml:"name"`
+	Description  string                         `yaml:"description"`
+	Model        string                         `yaml:"model"`
+	Instructions string                         `yaml:"instructions"` // path to markdown file, default ./instructions.md
+	Limits       Limits                         `yaml:"limits"`
+	Permissions  Permissions                    `yaml:"permissions"`
+	Config       map[string]any                 `yaml:"config"`    // merged into AgentDefinition.config
+	Tools        []string                       `yaml:"tools"`     // builtin names or ./tools/*.ts|js|py paths
+	Functions    map[string]FunctionDeclaration `yaml:"functions"` // revision-local exported functions
+	Files        []string                       `yaml:"files"`     // additional source files or directories bundled into the revision
+	Skills       []string                       `yaml:"skills"`    // ./skills/<name> directories
+	Subagents    []string                       `yaml:"subagents"` // ./subagents/<name> directories
+	Triggers     []Trigger                      `yaml:"triggers"`
+	Channels     []yaml.Node                    `yaml:"channels"` // parsed but not synced in the beta
+}
+
+// FunctionDeclaration exposes one source file export as an agent tool.
+type FunctionDeclaration struct {
+	File        string         `yaml:"file"`
+	Export      string         `yaml:"export"`
+	Description string         `yaml:"description"`
+	Parameters  map[string]any `yaml:"parameters"`
 }
 
 type Limits struct {
@@ -73,10 +86,12 @@ func (t Trigger) IsEnabled() bool {
 
 // ToolFile is a local custom tool destined for the functions runtime.
 type ToolFile struct {
-	Name    string // function/tool name, derived from the file basename
-	Path    string // path as written in agent.yaml
-	Runtime string // nodejs20 | deno | python3
-	Code    string
+	Name        string // function/tool name, derived from the file basename
+	Path        string // path as written in agent.yaml
+	Runtime     string // nodejs20 | deno | python3
+	Code        string
+	Export      string
+	Description string
 	// Parameters is the optional JSON-schema sidecar (<file>.params.json).
 	Parameters map[string]any
 }
@@ -96,10 +111,63 @@ type Project struct {
 	BuiltinTools []string
 	ToolFiles    []ToolFile
 	Skills       []Skill
+	// RevisionManifest is the authoritative immutable source bundle. It owns
+	// required project files, explicitly included source, and callable exports
+	// for this agent only. Generated directories and credential files are
+	// excluded.
+	RevisionManifest *revision.Manifest
 	// Subagents are nested projects declared via `subagents:`. Each deploys
 	// as its own agent definition in subagent mode, linked to this one as a
 	// subordinate. A subagent may not declare subagents of its own.
 	Subagents []*Project
+}
+
+// EnsureRevisionManifest supplies the immutable source contract for Projects
+// constructed programmatically. Projects loaded from disk already carry their
+// complete source tree; this fallback preserves internal callers and tests.
+func (p *Project) EnsureRevisionManifest() error {
+	if p == nil {
+		return fmt.Errorf("agent project is nil")
+	}
+	if p.RevisionManifest != nil {
+		return nil
+	}
+	files := []revision.File{{Path: "instructions.md", Content: []byte(p.Instructions)}}
+	functions := make([]revision.Function, 0, len(p.ToolFiles))
+	seenPaths := map[string]struct{}{"instructions.md": {}}
+	for _, tool := range p.ToolFiles {
+		filePath := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(filepath.FromSlash(tool.Path))), "./")
+		if filePath == "" || filePath == "." {
+			filePath = "tools/" + tool.Name + runtimeExtension(tool.Runtime)
+		}
+		if _, exists := seenPaths[filePath]; !exists {
+			files = append(files, revision.File{Path: filePath, Content: []byte(tool.Code)})
+			seenPaths[filePath] = struct{}{}
+		}
+		functions = append(functions, revision.Function{
+			Name: tool.Name, Description: tool.Description, Path: filePath,
+			Export: tool.Export, Runtime: isolation.Runtime(tool.Runtime), Parameters: tool.Parameters,
+		})
+	}
+	manifest, err := revision.NewManifest(files, functions)
+	if err != nil {
+		return err
+	}
+	p.RevisionManifest = manifest
+	return nil
+}
+
+func runtimeExtension(runtime string) string {
+	switch runtime {
+	case "deno":
+		return ".ts"
+	case "nodejs20":
+		return ".js"
+	case "python3":
+		return ".py"
+	default:
+		return ".txt"
+	}
 }
 
 // maxSubagentDepth allows exactly one level of nesting: a root project may
@@ -110,9 +178,8 @@ const maxSubagentDepth = 1
 
 var toolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 
-// ValidateToolName validates the tenant-global Function name emitted for a
-// local tool. Pull uses the same contract so it never exports a project that
-// deploy cannot load again.
+// ValidateToolName validates a project-local callable name. Pull uses the same
+// contract so it never exports a project that deploy cannot load again.
 func ValidateToolName(name string) error {
 	if !toolNameRe.MatchString(name) {
 		return fmt.Errorf("name %q must match %s (lowercase snake_case)", name, toolNameRe)
@@ -127,9 +194,6 @@ func Load(dir string) (*Project, error) {
 		return nil, err
 	}
 	if err := validateDeploymentAgentNames(p); err != nil {
-		return nil, err
-	}
-	if err := validateDeploymentToolNames(p); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -253,6 +317,41 @@ func load(dir string, depth int) (*Project, error) {
 		seen[tf.Name] = struct{}{}
 		p.ToolFiles = append(p.ToolFiles, *tf)
 	}
+	functionNames := make([]string, 0, len(cfg.Functions))
+	for name := range cfg.Functions {
+		functionNames = append(functionNames, name)
+	}
+	sort.Strings(functionNames)
+	for _, name := range functionNames {
+		if err := ValidateToolName(name); err != nil {
+			return nil, fmt.Errorf("function %s: %w", name, err)
+		}
+		declaration := cfg.Functions[name]
+		if strings.TrimSpace(declaration.File) == "" {
+			return nil, fmt.Errorf("function %s: file is required", name)
+		}
+		tf, err := p.loadToolFile(declaration.File)
+		if err != nil {
+			return nil, fmt.Errorf("function %s: %w", name, err)
+		}
+		tf.Name = name
+		tf.Export = strings.TrimSpace(declaration.Export)
+		tf.Description = strings.TrimSpace(declaration.Description)
+		if len(declaration.Parameters) > 0 {
+			if len(tf.Parameters) > 0 {
+				return nil, fmt.Errorf("function %s: parameters are declared both inline and in a sidecar", name)
+			}
+			if _, err := json.Marshal(declaration.Parameters); err != nil {
+				return nil, fmt.Errorf("function %s: parameters must be JSON-compatible: %w", name, err)
+			}
+			tf.Parameters = declaration.Parameters
+		}
+		if _, dup := seen[tf.Name]; dup {
+			return nil, fmt.Errorf("duplicate tool name %q", tf.Name)
+		}
+		seen[tf.Name] = struct{}{}
+		p.ToolFiles = append(p.ToolFiles, *tf)
+	}
 
 	// Skills directories.
 	seenSkills := map[string]struct{}{}
@@ -333,6 +432,12 @@ func load(dir string, depth int) (*Project, error) {
 	}
 	p.Config = cfg
 
+	manifest, err := p.buildRevisionManifest()
+	if err != nil {
+		return nil, fmt.Errorf("agent revision: %w", err)
+	}
+	p.RevisionManifest = manifest
+
 	return p, nil
 }
 
@@ -347,31 +452,6 @@ func validateDeploymentAgentNames(root *Project) error {
 			return fmt.Errorf("agent name %q is declared by both %s and %s", p.Config.Name, owner, p.Dir)
 		}
 		owners[p.Config.Name] = p.Dir
-		for _, sub := range p.Subagents {
-			if err := walk(sub); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return walk(root)
-}
-
-// validateDeploymentToolNames protects the tenant-global functions namespace.
-// A local tool file compiles to a Function by basename, so two projects in the
-// same parent/subagent graph cannot safely define the same name twice. Plain
-// name references may intentionally point at the one graph-owned Function,
-// which is how shared parent/subagent tools round-trip.
-func validateDeploymentToolNames(root *Project) error {
-	localOwners := map[string]string{}
-	var walk func(*Project) error
-	walk = func(p *Project) error {
-		for _, tool := range p.ToolFiles {
-			if owner := localOwners[tool.Name]; owner != "" {
-				return fmt.Errorf("tool name %q is a local function in both agent %q and agent %q", tool.Name, owner, p.Config.Name)
-			}
-			localOwners[tool.Name] = p.Config.Name
-		}
 		for _, sub := range p.Subagents {
 			if err := walk(sub); err != nil {
 				return err
@@ -453,7 +533,16 @@ func (p *Project) loadToolFile(entry string) (*ToolFile, error) {
 		return nil, fmt.Errorf("tool file %s: unsupported extension %q (use .ts, .js or .py)", entry, ext)
 	}
 
-	tf := &ToolFile{Name: name, Path: entry, Runtime: runtime, Code: string(code)}
+	rel, err := filepath.Rel(p.Dir, path)
+	if err != nil || !pathWithin(p.Dir, path) {
+		return nil, fmt.Errorf("tool %s: could not resolve project-relative path", entry)
+	}
+	tf := &ToolFile{
+		Name:    name,
+		Path:    filepath.ToSlash(rel),
+		Runtime: runtime,
+		Code:    string(code),
+	}
 
 	// Optional JSON-schema sidecar: tools/<name>.params.json
 	sidecarEntry := strings.TrimSuffix(entry, filepath.Ext(entry)) + ".params.json"
@@ -481,6 +570,250 @@ func (p *Project) loadToolFile(entry string) (*ToolFile, error) {
 		tf.Parameters = params
 	}
 	return tf, nil
+}
+
+func (p *Project) buildRevisionManifest() (*revision.Manifest, error) {
+	files, err := p.collectRevisionFiles()
+	if err != nil {
+		return nil, err
+	}
+	functions := make([]revision.Function, 0, len(p.ToolFiles))
+	for _, tool := range p.ToolFiles {
+		functions = append(functions, revision.Function{
+			Name:        tool.Name,
+			Description: tool.Description,
+			Path:        tool.Path,
+			Export:      tool.Export,
+			Runtime:     isolation.Runtime(tool.Runtime),
+			Parameters:  tool.Parameters,
+		})
+	}
+	return revision.NewManifest(files, functions)
+}
+
+func (p *Project) collectRevisionFiles() ([]revision.File, error) {
+	subagentRoots := make(map[string]struct{}, len(p.Config.Subagents))
+	for _, declared := range p.Config.Subagents {
+		normalized := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(filepath.FromSlash(declared))), "./")
+		if normalized != "" && normalized != "." {
+			subagentRoots[normalized] = struct{}{}
+		}
+	}
+	collector := revisionFileCollector{
+		root: p.Dir, subagentRoots: subagentRoots, files: make(map[string]revision.File),
+	}
+
+	instructionsPath := p.Config.Instructions
+	if instructionsPath == "" {
+		instructionsPath = "instructions.md"
+	}
+	required := []string{"agent.yaml", instructionsPath}
+	for _, tool := range p.ToolFiles {
+		required = append(required, tool.Path)
+		sidecar := strings.TrimSuffix(tool.Path, filepath.Ext(tool.Path)) + ".params.json"
+		candidate, err := lexicalProjectPath(p.Dir, sidecar)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Lstat(candidate); err == nil {
+			required = append(required, sidecar)
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	for _, skillPath := range p.Config.Skills {
+		required = append(required, filepath.ToSlash(filepath.Join(skillPath, "SKILL.md")))
+	}
+	for _, filePath := range required {
+		if err := collector.add(filePath, true); err != nil {
+			return nil, err
+		}
+	}
+	for _, filePath := range p.Config.Files {
+		if err := collector.add(filePath, false); err != nil {
+			return nil, fmt.Errorf("files entry %q: %w", filePath, err)
+		}
+	}
+
+	paths := make([]string, 0, len(collector.files))
+	for filePath := range collector.files {
+		paths = append(paths, filePath)
+	}
+	sort.Strings(paths)
+	files := make([]revision.File, 0, len(paths))
+	for _, filePath := range paths {
+		files = append(files, collector.files[filePath])
+	}
+	return files, nil
+}
+
+type revisionFileCollector struct {
+	root          string
+	subagentRoots map[string]struct{}
+	files         map[string]revision.File
+}
+
+func (c *revisionFileCollector) add(raw string, required bool) error {
+	if strings.TrimSpace(raw) == "" {
+		return fmt.Errorf("source path is empty")
+	}
+	candidate, relSlash, info, err := resolveProjectPathWithoutSymlinks(c.root, raw)
+	if err != nil {
+		return err
+	}
+	if c.inSubagent(relSlash) {
+		return fmt.Errorf("source path %q belongs to a separately versioned subagent", raw)
+	}
+	parts := strings.Split(relSlash, "/")
+	if relSlash != "." && (pathContainsExcludedProjectDirectory(parts) || excludedProjectFile(parts)) {
+		if required {
+			return fmt.Errorf("required source path %q is excluded because it may contain generated output or credentials", raw)
+		}
+		return fmt.Errorf("path is excluded because it may contain generated output or credentials")
+	}
+	if !info.IsDir() {
+		return c.addFile(candidate, relSlash, info)
+	}
+
+	return filepath.WalkDir(candidate, func(filePath string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(c.root, filePath)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		parts := strings.Split(relSlash, "/")
+		if entry.IsDir() && (c.inSubagent(relSlash) || excludedProjectDirectory(parts)) {
+			return filepath.SkipDir
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("source path %q is a symlink; revision files must be regular files", filepath.ToSlash(rel))
+		}
+		if entry.IsDir() || excludedProjectFile(parts) {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		return c.addFile(filePath, relSlash, info)
+	})
+}
+
+func (c *revisionFileCollector) addFile(filePath, relSlash string, info fs.FileInfo) error {
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("source path %q is not a regular file", relSlash)
+	}
+	content, err := os.ReadFile(filePath)
+	if err != nil {
+		return err
+	}
+	c.files[relSlash] = revision.File{
+		Path: relSlash, Mode: int32(info.Mode().Perm()), Content: content,
+	}
+	return nil
+}
+
+func (c *revisionFileCollector) inSubagent(relSlash string) bool {
+	for root := range c.subagentRoots {
+		if relSlash == root || strings.HasPrefix(relSlash, root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveProjectPathWithoutSymlinks(root, raw string) (string, string, fs.FileInfo, error) {
+	candidate, err := lexicalProjectPath(root, raw)
+	if err != nil {
+		return "", "", nil, err
+	}
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return "", "", nil, err
+	}
+	current := root
+	if rel != "." {
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			current = filepath.Join(current, part)
+			info, err := os.Lstat(current)
+			if err != nil {
+				return "", "", nil, err
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				return "", "", nil, fmt.Errorf("source path %q is a symlink; revision files must be regular files", raw)
+			}
+		}
+	}
+	info, err := os.Lstat(candidate)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return candidate, filepath.ToSlash(rel), info, nil
+}
+
+func pathContainsExcludedProjectDirectory(parts []string) bool {
+	for i := range parts {
+		if excludedProjectDirectory(parts[:i+1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func excludedProjectDirectory(parts []string) bool {
+	name := strings.ToLower(parts[len(parts)-1])
+	if len(parts) == 1 && name == "subagents" {
+		return true
+	}
+	if len(parts) >= 2 && strings.EqualFold(parts[len(parts)-2], ".config") && name == "gcloud" {
+		return true
+	}
+	switch name {
+	case ".git", ".hg", ".svn", ".everstack", "node_modules", ".venv", "venv", "__pycache__", ".next", ".turbo", ".terraform", "dist", "build",
+		".aws", ".azure", ".gnupg", ".kube", ".ssh":
+		return true
+	default:
+		return false
+	}
+}
+
+func excludedProjectFile(parts []string) bool {
+	name := strings.ToLower(parts[len(parts)-1])
+	if name == ".ds_store" {
+		return true
+	}
+	if name == ".env" || name == ".envrc" || strings.HasPrefix(name, ".env.") {
+		switch name {
+		case ".env.example", ".env.sample", ".env.template":
+			return false
+		default:
+			return true
+		}
+	}
+	switch name {
+	case ".npmrc", ".netrc", ".pypirc", ".git-credentials", ".dockerconfigjson",
+		"credentials", "credentials.json", "secret.json", "secrets.json",
+		"secret.yaml", "secret.yml", "secrets.yaml", "secrets.yml",
+		"terraform.tfstate", "terraform.tfstate.backup", "kubeconfig", "application_default_credentials.json",
+		"service-account.json", "service_account.json", "id_rsa", "id_dsa",
+		"id_ecdsa", "id_ed25519":
+		return true
+	}
+	if len(parts) >= 2 && strings.EqualFold(parts[len(parts)-2], ".docker") && name == "config.json" {
+		return true
+	}
+	for _, suffix := range []string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".tfvars", ".tfstate", ".tfstate.backup"} {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Project) loadSkill(entry string) (*Skill, error) {
@@ -581,6 +914,7 @@ func (p *Project) Hash() string {
 		Skills       []skillState    `json:"skills,omitempty"`
 		Triggers     []Trigger       `json:"triggers,omitempty"`
 		Subagents    []subagentState `json:"subagents,omitempty"`
+		Revision     string          `json:"revision,omitempty"`
 	}{
 		Name:         p.Config.Name,
 		Description:  p.Config.Description,
@@ -594,6 +928,9 @@ func (p *Project) Hash() string {
 		Skills:       skills,
 		Triggers:     triggers,
 		Subagents:    subagents,
+	}
+	if p.RevisionManifest != nil {
+		state.Revision = p.RevisionManifest.Digest
 	}
 	encoded, err := json.Marshal(state)
 	if err != nil {

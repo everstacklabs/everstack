@@ -12,6 +12,8 @@ import (
 	"connectrpc.com/connect"
 	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
+	agentprojectruntime "github.com/everstacklabs/everstack/internal/agents/projectruntime"
+	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
@@ -125,6 +127,10 @@ type Server struct {
 
 	// Agent deployment store (may be nil if not configured)
 	deploymentStore agentdeploy.Store
+
+	// Revision store and runner back immutable, project-local agent functions.
+	revisionStore  agentrevision.Store
+	projectRuntime agentprojectruntime.Runner
 
 	// Agent trigger store and executor (may be nil if not configured)
 	triggerStore    agenttrigger.Store
@@ -332,6 +338,20 @@ func (s *Server) SetAgentMemoryStore(store agentmem.Store) {
 // SetDeploymentStore sets the agent deployment store.
 func (s *Server) SetDeploymentStore(store agentdeploy.Store) {
 	s.deploymentStore = store
+}
+
+// SetRevisionStore enables immutable agent source revisions and project-local
+// function execution.
+func (s *Server) SetRevisionStore(store agentrevision.Store) {
+	s.revisionStore = store
+	if store != nil && s.projectRuntime == nil {
+		s.projectRuntime = agentprojectruntime.New(agentprojectruntime.Config{CleanupOnExit: true})
+	}
+}
+
+// SetProjectRuntime replaces the project runner, primarily for tests.
+func (s *Server) SetProjectRuntime(runner agentprojectruntime.Runner) {
+	s.projectRuntime = runner
 }
 
 // GetDeploymentStore returns the agent deployment store (may be nil).

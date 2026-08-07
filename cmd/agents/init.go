@@ -15,7 +15,7 @@ func newInitCmd() *cobra.Command {
 		Short: "Scaffold a new agent project directory",
 		Long: `Scaffold a directory-based agent project.
 
-Creates <name>/ with agent.yaml, instructions.md, an example sandboxed tool
+Creates <name>/ with agent.yaml, instructions.md, an example project function
 and an example skill. Deploy it with:
 
   cd <name> && evs deploy`,
@@ -32,7 +32,7 @@ and an example skill. Deploy it with:
 			files := map[string]string{
 				"agent.yaml":            initAgentYAML(name),
 				"instructions.md":       initInstructions,
-				"tools/get_time.ts":     initTool,
+				"src/get_time.ts":       initTool,
 				"skills/style/SKILL.md": initSkill,
 			}
 			for rel, content := range files {
@@ -49,7 +49,7 @@ and an example skill. Deploy it with:
 			fmt.Fprintf(out, "Created agent project %s/\n\n", name)
 			fmt.Fprintf(out, "  %s/agent.yaml        agent config (model, tools, triggers)\n", name)
 			fmt.Fprintf(out, "  %s/instructions.md   system prompt\n", name)
-			fmt.Fprintf(out, "  %s/tools/            sandboxed custom tools (.ts, .js, .py)\n", name)
+			fmt.Fprintf(out, "  %s/src/              project code executed in the agent sandbox\n", name)
 			fmt.Fprintf(out, "  %s/skills/           markdown playbooks, loaded on demand\n", name)
 			fmt.Fprintf(out, "  %s/subagents/        optional nested agent projects\n\n", name)
 			fmt.Fprintf(out, "Next: cd %s && evs deploy\n", name)
@@ -77,11 +77,28 @@ permissions:
 config:
   temperature: 0.3
 
-# Builtin tool names, or ./tools/*.ts|js|py files deployed as sandboxed
-# platform functions.
+# Builtin runtime tools.
 tools:
   - web_search
-  - ./tools/get_time.ts
+
+# Project-local TypeScript, JavaScript, or Python exports. Every call runs
+# from this immutable source revision inside the agent's sandbox.
+functions:
+  get_time:
+    file: ./src/get_time.ts
+    export: getTime
+    description: Return the current server time
+    parameters:
+      type: object
+      properties:
+        echo:
+          type: string
+
+# Additional source files or directories bundled with the immutable revision.
+# Function entrypoints, agent.yaml, instructions, and SKILL.md files are
+# included automatically.
+files:
+  - ./src
 
 # Markdown playbooks loaded lazily via use_skill.
 skills:
@@ -114,12 +131,10 @@ You are a helpful agent. Explain what you can do when greeted.
 - Say when you do not have enough context to answer safely.
 `
 
-const initTool = `// get_time returns the current server time. Tools are plain files: the
-// filename becomes the tool name and the code runs in an isolated sandbox
-// on the platform functions runtime. Export a default (or "handler")
-// function; it receives the tool-call arguments and its return value is
-// the tool result.
-export default async function getTime(args: { echo?: string }) {
+const initTool = `// Project functions can import other files in this directory. The named
+// export receives the tool-call arguments and its return value becomes the
+// tool result.
+export async function getTime(args: { echo?: string }) {
   return { now: new Date().toISOString(), echo: args?.echo ?? null };
 }
 `

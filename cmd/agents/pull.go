@@ -10,8 +10,10 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
+	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
 	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
+	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	functionsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1"
 	"github.com/spf13/cobra"
@@ -20,13 +22,16 @@ import (
 
 func newPullCmd(options *connectionOptions) *cobra.Command {
 	var dir string
+	var force bool
 	cmd := &cobra.Command{
 		Use:   "pull <name>",
 		Short: "Export a platform agent into the directory project format",
-		Long: `Export a deployed agent back into the directory format: agent.yaml,
-instructions.md, skills/ (from inline skills), tools/ (source of
-function-backed tools) and subagents/ (subordinate-linked agents). Use it to
-reconcile dashboard edits into a project before the next ` + "`evs deploy`" + `.`,
+		Long: `Export a deployed agent back into its directory project format.
+Revision-backed agents restore their exact source files; older agents are
+reconstructed as agent.yaml, instructions.md, skills/, tools/, and subagents/.
+Use it to reconcile dashboard edits before the next ` + "`evs deploy`" + `.
+If deployed source removed local project files, inspect them first and pass
+--force to remove only those stale source files.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
@@ -37,10 +42,11 @@ reconcile dashboard edits into a project before the next ` + "`evs deploy`" + `.
 				}
 				target = name
 			}
-			return runPull(cmd, name, target, *options)
+			return runPull(cmd, name, target, force, *options)
 		},
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "d", "", "target directory (default: the agent name)")
+	cmd.Flags().BoolVar(&force, "force", false, "remove stale local project files that are absent from the deployed revision")
 	return cmd
 }
 
@@ -51,7 +57,7 @@ type pullSummary struct {
 	subagents int
 }
 
-func runPull(cmd *cobra.Command, name, dir string, options connectionOptions) error {
+func runPull(cmd *cobra.Command, name, dir string, force bool, options connectionOptions) error {
 	f, err := requireFactory(options)
 	if err != nil {
 		return err
@@ -66,7 +72,7 @@ func runPull(cmd *cobra.Command, name, dir string, options connectionOptions) er
 		return fmt.Errorf("no agent named %q", name)
 	}
 
-	sum, err := pullAgentInto(ctx, f, dir, agent, true)
+	sum, err := pullAgentIntoWithForce(ctx, f, dir, agent, true, force)
 	if err != nil {
 		return err
 	}
@@ -88,10 +94,21 @@ func pullAgentInto(
 	agent *agentsv1.AgentDefinition,
 	withSubagents bool,
 ) (pullSummary, error) {
+	return pullAgentIntoWithForce(ctx, f, dir, agent, withSubagents, false)
+}
+
+func pullAgentIntoWithForce(
+	ctx context.Context,
+	f *client.Factory,
+	dir string,
+	agent *agentsv1.AgentDefinition,
+	withSubagents bool,
+	force bool,
+) (pullSummary, error) {
 	if withSubagents && agent.GetMode() == agentsv1.AgentMode_AGENT_MODE_SUBAGENT {
 		return pullSummary{}, fmt.Errorf("agent %q is a subagent; pull its primary parent to preserve the subordinate relationship", agent.GetName())
 	}
-	bundle := &pullBundle{files: map[string][]byte{}, materializedFunctions: map[string]struct{}{}}
+	bundle := &pullBundle{files: map[string]pullFile{}, materializedFunctions: map[string]struct{}{}}
 	if err := collectPulledAgent(ctx, f, agent, withSubagents, "", bundle); err != nil {
 		return pullSummary{}, err
 	}
@@ -112,28 +129,132 @@ func pullAgentInto(
 	if err != nil {
 		return pullSummary{}, err
 	}
+	if err := reconcileStaleProjectFiles(root, bundle, force); err != nil {
+		return pullSummary{}, err
+	}
 	if err := writePullBundle(root, bundle); err != nil {
 		return pullSummary{}, err
 	}
 	return bundle.summary, nil
 }
 
+func reconcileStaleProjectFiles(root string, bundle *pullBundle, force bool) error {
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	root = canonicalRoot
+	agentYAML := filepath.Join(root, "agent.yaml")
+	if _, err := os.Lstat(agentYAML); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	project, err := agentproject.Load(root)
+	if err != nil {
+		return fmt.Errorf("existing pull target is not a valid agent project: %w", err)
+	}
+	localFiles := make(map[string]struct{})
+	var collect func(*agentproject.Project) error
+	collect = func(current *agentproject.Project) error {
+		prefix, err := filepath.Rel(root, current.Dir)
+		if err != nil || prefix == ".." || strings.HasPrefix(prefix, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("existing subagent is outside the pull target")
+		}
+		if prefix == "." {
+			prefix = ""
+		}
+		for _, file := range current.RevisionManifest.Files {
+			localPath := filepath.Join(prefix, filepath.FromSlash(file.Path))
+			localFiles[filepath.ToSlash(filepath.Clean(localPath))] = struct{}{}
+		}
+		for _, subagent := range current.Subagents {
+			if err := collect(subagent); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := collect(project); err != nil {
+		return err
+	}
+	stale := make([]string, 0)
+	for filePath := range localFiles {
+		if _, exists := bundle.files[filePath]; !exists {
+			stale = append(stale, filePath)
+		}
+	}
+	sort.Strings(stale)
+	if len(stale) == 0 {
+		return nil
+	}
+	if !force {
+		return fmt.Errorf("pull would remove %d stale local project file(s), including %q; review them and rerun with --force", len(stale), filepath.ToSlash(stale[0]))
+	}
+	for _, filePath := range stale {
+		target, err := secureProjectPath(root, strings.Split(filepath.ToSlash(filePath), "/")...)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove stale project file %s: %w", filepath.ToSlash(filePath), err)
+		}
+	}
+	return nil
+}
+
 type pullBundle struct {
-	files                 map[string][]byte
+	files                 map[string]pullFile
 	materializedFunctions map[string]struct{}
 	summary               pullSummary
 }
 
+type pullFile struct {
+	data []byte
+	mode os.FileMode
+}
+
 func (b *pullBundle) add(path string, data []byte) error {
+	return b.addWithMode(path, data, 0o644)
+}
+
+func (b *pullBundle) addWithMode(path string, data []byte, mode os.FileMode) error {
 	path = filepath.ToSlash(filepath.Clean(filepath.FromSlash(path)))
 	if _, exists := b.files[path]; exists {
 		return fmt.Errorf("remote graph maps more than one resource to %s", path)
 	}
-	b.files[path] = append([]byte(nil), data...)
+	if mode == 0 {
+		mode = 0o644
+	}
+	if mode.Perm() != mode || mode > 0o777 {
+		return fmt.Errorf("remote file %s has invalid mode %#o", path, mode)
+	}
+	b.files[path] = pullFile{data: append([]byte(nil), data...), mode: mode}
 	return nil
 }
 
 func collectPulledAgent(
+	ctx context.Context,
+	f *client.Factory,
+	agent *agentsv1.AgentDefinition,
+	withSubagents bool,
+	prefix string,
+	bundle *pullBundle,
+) error {
+	if f != nil {
+		revision, err := fetchActiveRevisionForPull(ctx, f, agent.GetId())
+		if err != nil {
+			return err
+		}
+		if revision != nil {
+			return collectRevisionPulledAgent(ctx, f, agent, revision, withSubagents, prefix, bundle)
+		}
+	}
+	return collectLegacyPulledAgent(ctx, f, agent, withSubagents, prefix, bundle)
+}
+
+func collectLegacyPulledAgent(
 	ctx context.Context,
 	f *client.Factory,
 	agent *agentsv1.AgentDefinition,
@@ -308,6 +429,233 @@ func collectPulledAgent(
 	return bundle.add(filepath.Join(prefix, "agent.yaml"), data)
 }
 
+func fetchActiveRevisionForPull(ctx context.Context, f *client.Factory, agentID string) (*agentsv1.AgentRevision, error) {
+	resp, err := f.Agents().GetActiveAgentRevision(ctx, connect.NewRequest(&agentsv1.GetActiveAgentRevisionRequest{AgentId: agentID}))
+	if err != nil {
+		if connectErrorHasCode(err, connect.CodeNotFound) || connectErrorHasCode(err, connect.CodeUnimplemented) {
+			return nil, nil
+		}
+		return nil, client.MapError(err)
+	}
+	if resp.Msg.GetRevision() == nil {
+		return nil, fmt.Errorf("active revision lookup for agent %q returned an empty revision", agentID)
+	}
+	return resp.Msg.GetRevision(), nil
+}
+
+func collectRevisionPulledAgent(
+	ctx context.Context,
+	f *client.Factory,
+	agent *agentsv1.AgentDefinition,
+	remote *agentsv1.AgentRevision,
+	withSubagents bool,
+	prefix string,
+	bundle *pullBundle,
+) error {
+	manifest, err := validatePulledRevision(agent, remote)
+	if err != nil {
+		return err
+	}
+	for _, file := range manifest.Files {
+		if err := bundle.addWithMode(filepath.Join(prefix, filepath.FromSlash(file.Path)), file.Content, os.FileMode(file.Mode)); err != nil {
+			return err
+		}
+		if isPulledSkillFile(file.Path) {
+			bundle.summary.skills++
+		}
+	}
+	bundle.summary.tools += len(agent.GetTools())
+
+	if !withSubagents {
+		return nil
+	}
+	declaredPaths, err := pulledSubagentPaths(manifest)
+	if err != nil {
+		return err
+	}
+	linkResponse, err := f.Agents().ListAgentLinks(ctx, connect.NewRequest(&agentsv1.ListAgentLinksRequest{AgentId: agent.GetId()}))
+	if err != nil {
+		return client.MapError(err)
+	}
+	usedPaths := make(map[string]struct{}, len(declaredPaths))
+	for _, link := range linkResponse.Msg.GetLinks() {
+		if link.GetLinkType() != agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE || link.GetTargetType() != agentLinkTargetAgent {
+			continue
+		}
+		response, err := f.Agents().GetAgent(ctx, connect.NewRequest(&agentsv1.GetAgentRequest{Id: link.GetTargetId()}))
+		if err != nil {
+			if connectErrorHasCode(err, connect.CodeNotFound) {
+				return fmt.Errorf("subordinate link %q targets missing agent %q", link.GetId(), link.GetTargetId())
+			}
+			return client.MapError(err)
+		}
+		subagent := response.Msg.GetAgent()
+		if subagent == nil {
+			return fmt.Errorf("subordinate link %q returned an empty agent for target %q", link.GetId(), link.GetTargetId())
+		}
+		if subagent.GetMode() != agentsv1.AgentMode_AGENT_MODE_SUBAGENT {
+			return fmt.Errorf("subordinate link %q targets agent %q without subagent mode", link.GetId(), link.GetTargetId())
+		}
+		subPath, err := matchPulledSubagentPath(declaredPaths, usedPaths, subagent.GetName(), stampedSubagentPath(agent, subagent.GetName()))
+		if err != nil {
+			return fmt.Errorf("subagent %s: %w", subagent.GetName(), err)
+		}
+		usedPaths[subPath] = struct{}{}
+		if err := collectPulledAgent(ctx, f, subagent, false, filepath.Join(prefix, filepath.FromSlash(subPath)), bundle); err != nil {
+			return fmt.Errorf("subagent %s: %w", subagent.GetName(), err)
+		}
+		bundle.summary.subagents++
+	}
+	return nil
+}
+
+func validatePulledRevision(agent *agentsv1.AgentDefinition, remote *agentsv1.AgentRevision) (*agentrevision.Manifest, error) {
+	if remote.GetAgentId() != "" && remote.GetAgentId() != agent.GetId() {
+		return nil, fmt.Errorf("active revision %q belongs to agent %q, not %q", remote.GetId(), remote.GetAgentId(), agent.GetId())
+	}
+	if remote.GetFormat() != agentrevision.FormatV1 {
+		return nil, fmt.Errorf("active revision %q uses unsupported format %d", remote.GetId(), remote.GetFormat())
+	}
+	files := make([]agentrevision.File, 0, len(remote.GetFiles()))
+	for _, file := range remote.GetFiles() {
+		if file == nil {
+			continue
+		}
+		files = append(files, agentrevision.File{
+			Path: file.GetPath(), Content: append([]byte(nil), file.GetContent()...), Mode: file.GetMode(),
+		})
+	}
+	functions := make([]agentrevision.Function, 0, len(remote.GetFunctions()))
+	for _, function := range remote.GetFunctions() {
+		if function == nil {
+			continue
+		}
+		var parameters map[string]any
+		if function.GetParameters() != nil {
+			parameters = function.GetParameters().AsMap()
+		}
+		functions = append(functions, agentrevision.Function{
+			Name: function.GetName(), Description: function.GetDescription(), Path: function.GetPath(),
+			Export: function.GetExportName(), Runtime: isolation.Runtime(function.GetRuntime()), Parameters: parameters,
+		})
+	}
+	manifest, err := agentrevision.NewManifest(files, functions)
+	if err != nil {
+		return nil, fmt.Errorf("active revision %q is invalid: %w", remote.GetId(), err)
+	}
+	if manifest.Digest != remote.GetDigest() {
+		return nil, fmt.Errorf("active revision %q failed integrity validation: digest is %s, computed %s", remote.GetId(), remote.GetDigest(), manifest.Digest)
+	}
+	remoteFiles := make(map[string]*agentsv1.AgentRevisionFile, len(remote.GetFiles()))
+	for _, file := range remote.GetFiles() {
+		if file != nil {
+			remoteFiles[file.GetPath()] = file
+		}
+	}
+	if len(remoteFiles) != len(manifest.Files) {
+		return nil, fmt.Errorf("active revision %q file metadata failed integrity validation", remote.GetId())
+	}
+	for _, file := range manifest.Files {
+		remoteFile := remoteFiles[file.Path]
+		if remoteFile == nil {
+			return nil, fmt.Errorf("active revision %q file %q is missing metadata", remote.GetId(), file.Path)
+		}
+		if remoteFile.GetPath() != file.Path || remoteFile.GetSha256() != file.SHA256 || remoteFile.GetSizeBytes() != file.Size {
+			return nil, fmt.Errorf("active revision %q file metadata failed integrity validation", remote.GetId())
+		}
+	}
+	return manifest, nil
+}
+
+func pulledSubagentPaths(manifest *agentrevision.Manifest) ([]string, error) {
+	var agentYAML []byte
+	for _, file := range manifest.Files {
+		if file.Path == "agent.yaml" {
+			agentYAML = file.Content
+			break
+		}
+	}
+	if len(agentYAML) == 0 {
+		return nil, fmt.Errorf("active revision does not contain agent.yaml")
+	}
+	var source struct {
+		Subagents []string `yaml:"subagents"`
+	}
+	if err := yaml.Unmarshal(agentYAML, &source); err != nil {
+		return nil, fmt.Errorf("active revision agent.yaml: %w", err)
+	}
+	paths := make([]string, 0, len(source.Subagents))
+	for _, declared := range source.Subagents {
+		normalized, err := normalizePulledProjectPath(declared)
+		if err != nil {
+			return nil, fmt.Errorf("active revision subagent path %q: %w", declared, err)
+		}
+		paths = append(paths, normalized)
+	}
+	return paths, nil
+}
+
+func normalizePulledProjectPath(raw string) (string, error) {
+	raw = strings.TrimPrefix(strings.TrimSpace(raw), "./")
+	if raw == "" || strings.Contains(raw, `\\`) || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
+		return "", fmt.Errorf("must be a relative project path")
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(raw)))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("must stay within the project")
+	}
+	return clean, nil
+}
+
+func matchPulledSubagentPath(paths []string, used map[string]struct{}, name, stampedPath string) (string, error) {
+	if stampedPath != "" {
+		normalized, err := normalizePulledProjectPath(stampedPath)
+		if err != nil {
+			return "", fmt.Errorf("deployment stamp has invalid subagent path: %w", err)
+		}
+		for _, candidate := range paths {
+			if candidate == normalized {
+				if _, exists := used[candidate]; exists {
+					return "", fmt.Errorf("deployment stamp maps more than one agent to %q", candidate)
+				}
+				return candidate, nil
+			}
+		}
+		return "", fmt.Errorf("deployment stamp path %q is not declared by agent.yaml", stampedPath)
+	}
+	for _, candidate := range paths {
+		if _, exists := used[candidate]; !exists && filepath.Base(filepath.FromSlash(candidate)) == name {
+			return candidate, nil
+		}
+	}
+	var remaining []string
+	for _, candidate := range paths {
+		if _, exists := used[candidate]; !exists {
+			remaining = append(remaining, candidate)
+		}
+	}
+	if len(remaining) == 1 {
+		return remaining[0], nil
+	}
+	return "", fmt.Errorf("cannot map linked agent to a unique path declared by agent.yaml")
+}
+
+func stampedSubagentPath(agent *agentsv1.AgentDefinition, name string) string {
+	if agent == nil || agent.GetConfig() == nil {
+		return ""
+	}
+	config := agent.GetConfig().AsMap()
+	meta, _ := config[projectMetaKey].(map[string]any)
+	paths, _ := meta["subagent_paths"].(map[string]any)
+	value, _ := paths[name].(string)
+	return value
+}
+
+func isPulledSkillFile(filePath string) bool {
+	parts := strings.Split(filePath, "/")
+	return len(parts) == 3 && parts[0] == "skills" && parts[2] == "SKILL.md"
+}
+
 func fetchPulledTool(ctx context.Context, f *client.Factory, tool string) (string, map[string][]byte, bool, error) {
 	resp, err := f.Functions().GetFunctionByName(ctx, connect.NewRequest(&functionsv1.GetFunctionByNameRequest{Name: tool}))
 	if err != nil {
@@ -387,7 +735,8 @@ func writePullBundle(root string, bundle *pullBundle) error {
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		if err := writeProjectFile(root, bundle.files[path], strings.Split(filepath.ToSlash(path), "/")...); err != nil {
+		file := bundle.files[path]
+		if err := writeProjectFile(root, file.data, file.mode, strings.Split(filepath.ToSlash(path), "/")...); err != nil {
 			return err
 		}
 	}
@@ -477,7 +826,7 @@ func secureMkdirAll(root string, elems ...string) (string, error) {
 	return current, nil
 }
 
-func writeProjectFile(root string, data []byte, elems ...string) error {
+func writeProjectFile(root string, data []byte, mode os.FileMode, elems ...string) error {
 	if len(elems) == 0 {
 		return fmt.Errorf("output file path is empty")
 	}
@@ -501,7 +850,10 @@ func writeProjectFile(root string, data []byte, elems ...string) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o644); err != nil {
+	if mode == 0 {
+		mode = 0o644
+	}
+	if err := tmp.Chmod(mode.Perm()); err != nil {
 		tmp.Close()
 		return err
 	}

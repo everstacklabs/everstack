@@ -15,7 +15,7 @@ func TestInitScaffoldQuotesNameAndOnlyAdvertisesAvailableTools(t *testing.T) {
 	for path, content := range map[string]string{
 		"agent.yaml":            initAgentYAML(name),
 		"instructions.md":       initInstructions,
-		"tools/get_time.ts":     initTool,
+		"src/get_time.ts":       initTool,
 		"skills/style/SKILL.md": initSkill,
 	} {
 		target := filepath.Join(dir, filepath.FromSlash(path))
@@ -36,5 +36,8 @@ func TestInitScaffoldQuotesNameAndOnlyAdvertisesAvailableTools(t *testing.T) {
 	}
 	if !reflect.DeepEqual(project.BuiltinTools, []string{"web_search"}) {
 		t.Fatalf("scaffold builtin tools = %v, want only implemented web_search", project.BuiltinTools)
+	}
+	if len(project.ToolFiles) != 1 || project.ToolFiles[0].Name != "get_time" || project.ToolFiles[0].Export != "getTime" {
+		t.Fatalf("scaffold project functions = %+v", project.ToolFiles)
 	}
 }
