@@ -2627,6 +2627,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		agentLister := channelpkg.NewDBAgentLister(agentsDB)
 		dispatcher := channelpkg.NewAgentDispatcher(agentLister, agentsDB)
 		channelMgr = channelpkg.NewChannelManager(channelStore, agentsServer, agentsDB, hostName, nil, dispatcher, agentLister)
+		// Connector events carry no request context, so the manager resolves
+		// MESSAGES_MONTHLY from the monitor directly rather than from a tenant
+		// config it will never see.
+		channelMgr.SetLicenseMonitor(enterprise.LicenseMonitorFromContext(ctx))
 
 		// Register platform connector factories
 		channelMgr.RegisterFactory(channelpkg.PlatformDiscord, discordpkg.Factory)

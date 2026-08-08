@@ -18,6 +18,8 @@ const (
 	CEMaxAgents           = 3
 	CEMaxPersistentAgents = 1
 	CEMaxConcurrentAgents = 1
+	CEMaxChannels         = -1 // self-hosted pays for its own sockets (ceDivergesFromFree)
+	CEMaxChannelBindings  = -1
 	CEMaxWorkflows        = 5 // no plans.json equivalent yet (Phase 1c)
 	CEMaxSpendLimitRules  = 1 // no plans.json equivalent yet (Phase 1c)
 	CESandboxMemoryMB     = 512

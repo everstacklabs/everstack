@@ -124,6 +124,27 @@ The channel API supports the full lifecycle:
 
 All operations are available through both the dashboard UI and the REST API. See the [API Reference](/api-reference) for endpoint details.
 
+## Plans and limits
+
+Channels are metered by **messages, not connections**. Connecting another Slack workspace, Discord server, or Telegram group never changes what you pay, and every plan reaches every platform.
+
+| Plan | Channels | Platforms |
+| --- | --- | --- |
+| Self-hosted (Community Edition) | Unlimited | Slack, Discord, Telegram |
+| Starter (free, hosted) | 3 | Slack, Discord, Telegram |
+| Build | Unlimited | Slack, Discord, Telegram |
+| Scale | Unlimited | Slack, Discord, Telegram |
+| Enterprise | Unlimited | Slack, Discord, Telegram |
+
+Each hosted plan carries a monthly channel message allowance, which is the meter that actually prices channel usage. See [pricing](https://everstack.ai/pricing) for current allowances.
+
+A message counts when a user sends one to a connected channel. Agent replies, cron notifications, and messages refused by a limit are not counted. The meter stores no message content, only which tenant, channel, and platform the message arrived on.
+
+Creating a channel past the Starter count returns `resource_exhausted` with the current usage in the message. Channels already connected keep running; only the create is refused.
+
+Passing the monthly message allowance behaves differently by plan. On Starter, agent replies pause until the month rolls over. On paid plans nothing pauses and nothing extra is billed: the channel notes the overage once and it shows in your usage dashboard. Either way the channel says so at most once every few hours, not on every message.
+
+
 ## Tenant isolation
 
 Channel bindings are strictly scoped to the tenant that created them. A Slack workspace connected by one tenant is invisible to every other tenant. Connector credentials are stored encrypted and never shared.

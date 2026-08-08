@@ -325,6 +325,25 @@ export function useIsCommunityEdition(): boolean {
   return data?.gateway?.edition === 'ce'
 }
 
+/**
+ * Resolved plan cap for a usage limit type.
+ *
+ * `null` means uncapped: the plan grants unlimited (-1), the build is dev, or
+ * the gateway has not reported that limit. Callers must treat `null` as "do
+ * not block": the server-side gate is the authority, this is only for showing
+ * a ceiling before a user hits it. Deliberately does not guess a limit the
+ * gateway did not report, since a wrong ceiling reads as an upgrade prompt to
+ * users who may have nothing to upgrade to.
+ */
+export function usePlanLimit(type: string): number | null {
+  const { data } = useLicenseStatus()
+  if (!data) return null
+  if (data.gateway?.edition === 'dev') return null
+
+  const reported = data.license?.usage_limits?.find((l) => l.type === type)
+  if (!reported) return null
+  return reported.limit < 0 ? null : reported.limit
+}
 
 /**
  * Hook that returns a formatted, human-readable license summary

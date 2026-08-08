@@ -73,6 +73,16 @@ func (s *Server) CreateChannel(ctx context.Context, req *connect.Request[channel
 	}
 	msg := req.Msg
 
+	// One limit, one semantic: CHANNELS caps the platform connections a tenant
+	// may configure, CHANNEL_BINDINGS (enforced in BindAgentChannel) caps the
+	// agent↔channel wirings. Every plan reaches every platform; the volume
+	// meter is MESSAGES_MONTHLY, so channel count is only a free-tier ceiling
+	// (editions-and-billing.md, Phase 1c).
+	//
+	// Denials are ResourceExhausted, never PermissionDenied: the admin FE
+	// transport bounces the browser to /login on auth-shaped codes
+	// (apps/admin/src/lib/auth-redirect.ts), so an upgrade prompt returned as
+	// PermissionDenied logs the user out instead of showing the limit.
 	platform := platformToString(msg.Platform)
 	monitor := enterprise.LicenseMonitorFromContext(ctx)
 

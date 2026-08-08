@@ -220,3 +220,31 @@ func (s *PostgresStore) DeleteExpiredMappings(ctx context.Context, olderThan tim
 	}
 	return result.RowsAffected()
 }
+
+// RecordChannelMessage appends one metered inbound message.
+func (s *PostgresStore) RecordChannelMessage(ctx context.Context, msg *ChannelMessageRecord) error {
+	if msg == nil || msg.TenantID == "" || msg.ChannelConfigID == "" {
+		// A row with no tenant cannot be metered or isolated, so drop it
+		// rather than write an unattributable message into the meter.
+		return fmt.Errorf("channel message requires tenant and channel config")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO channel_messages (tenant_id, channel_config_id, platform, platform_user_id)
+		VALUES ($1, $2, $3, $4)`,
+		msg.TenantID, msg.ChannelConfigID, msg.Platform, msg.PlatformUserID)
+	return err
+}
+
+// CountChannelMessagesThisMonth returns the tenant's inbound message count for
+// the current calendar month. Tenant-scoped: an unscoped count would aggregate
+// every tenant's traffic in the cloud's shared schema.
+func (s *PostgresStore) CountChannelMessagesThisMonth(ctx context.Context, tenantID string) (int64, error) {
+	if tenantID == "" {
+		return 0, fmt.Errorf("tenant id required")
+	}
+	var n int64
+	err := s.db.GetContext(ctx, &n, `
+		SELECT COUNT(*) FROM channel_messages
+		WHERE tenant_id = $1 AND created_at >= date_trunc('month', NOW())`, tenantID)
+	return n, err
+}

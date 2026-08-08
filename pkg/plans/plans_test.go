@@ -197,10 +197,24 @@ func TestCreditRateCardIsMachineReadable(t *testing.T) {
 	}
 }
 
+// TestChannelLimitsPerTier pins the channel entitlement matrix: every tier
+// reaches every platform, Free connects three channels, and paid tiers are
+// unlimited because MESSAGES_MONTHLY is the meter that actually prices
+// channel usage. These limits are read by the CreateChannel gate
+// (internal/api/grpc/channels/v1) and mirrored in
+// internal/enterprise/ce_defaults.go, so a silent edit here changes what
+// paying users can do.
 func TestChannelLimitsPerTier(t *testing.T) {
 	config, err := plans.Embedded()
 	if err != nil {
 		t.Fatalf("Embedded() error = %v", err)
+	}
+
+	want := map[string]struct{ channels, bindings int64 }{
+		"free":       {3, 3},
+		"basic":      {-1, -1},
+		"pro":        {-1, -1},
+		"enterprise": {-1, -1},
 	}
 
 	for tier, expect := range want {

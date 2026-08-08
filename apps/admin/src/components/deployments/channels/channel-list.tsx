@@ -27,12 +27,15 @@ const {
     Switch,
 } = ui
 
-
 export function ChannelList() {
     const { data: channels } = useChannels()
     const { data: statuses } = useChannelStatuses()
     const { data: agents } = useAgents()
     const deleteMutation = useDeleteChannel()
+    // No local ceiling to fall back on: self-hosted instances have no channel
+    // cap, so guessing one here would show an upgrade banner to someone who
+    // has nothing to upgrade to. Show a cap only when the gateway reports one.
+    const channelLimit = usePlanLimit('CHANNELS')
     const channelCount = channels?.length ?? 0
     const showChannelLimitBanner = channelLimit !== null && channelCount >= channelLimit
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/jmoiron/sqlx"
 )
@@ -49,7 +50,7 @@ type CreateChannelSessionParams struct {
 
 // CreateTrooperChannelSessionParams holds parameters for creating a trooper session from a channel.
 type CreateTrooperChannelSessionParams struct {
-	TrooperID      string
+	TrooperID        string
 	TenantID         string
 	InitialMessage   string
 	Source           string // discord, slack, telegram
@@ -99,7 +100,39 @@ type ChannelManager struct {
 
 	// Credentials encryption key (AES-256)
 	encryptionKey []byte
+
+	// License monitor for MESSAGES_MONTHLY. Connector events arrive on a
+	// background context with no tenant config, so entitlements cannot be
+	// resolved from the request the way an RPC handler does; the monitor is
+	// held directly instead. Nil disables the ceiling.
+	licenseMonitor enterprise.LicenseMonitor
+
+	// Last over-quota notice per channel config, so a channel at its cap
+	// posts one upgrade notice per window instead of one per message.
+	quotaNoticeMu sync.Mutex
+	quotaNoticeAt map[string]time.Time
+
+	// Short-lived monthly message counts per tenant, so the allowance check
+	// does not run a COUNT over the tenant's month on every inbound message.
+	messageCountMu sync.Mutex
+	messageCounts  map[string]*cachedMessageCount
 }
+
+// cachedMessageCount is one tenant's month-to-date message count. month is the
+// UTC "2006-01" the count belongs to, so a month rollover invalidates it
+// rather than carrying last month's total into the new period.
+type cachedMessageCount struct {
+	count     int64
+	month     string
+	fetchedAt time.Time
+}
+
+// quotaNoticeInterval bounds how often one channel tells its users it is over
+// the monthly message allowance.
+const quotaNoticeInterval = 6 * time.Hour
+
+// messageCountTTL bounds how stale the cached monthly count may be.
+const messageCountTTL = time.Minute
 
 type activeConnector struct {
 	connector   Connector
@@ -124,10 +157,18 @@ func NewChannelManager(store ChannelStore, sessionCreator SessionCreator, db *sq
 		factories:      make(map[Platform]ConnectorFactory),
 		connectors:     make(map[string]*activeConnector),
 		pendingInputs:  make(map[string]string),
+		quotaNoticeAt:  make(map[string]time.Time),
+		messageCounts:  make(map[string]*cachedMessageCount),
 		ctx:            ctx,
 		cancel:         cancel,
 		encryptionKey:  encryptionKey,
 	}
+}
+
+// SetLicenseMonitor wires the monitor used to resolve MESSAGES_MONTHLY.
+// Without it the manager meters messages but enforces no ceiling.
+func (m *ChannelManager) SetLicenseMonitor(monitor enterprise.LicenseMonitor) {
+	m.licenseMonitor = monitor
 }
 
 // RegisterFactory registers a connector factory for a platform.
@@ -373,6 +414,10 @@ func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) 
 		return fmt.Errorf("connector not found for channel: %s", msg.ChannelConfigID)
 	}
 
+	if !m.meterMessage(ctx, msg) {
+		return nil
+	}
+
 	intent := DetectWebSearchIntent(msg.Text)
 	if intent.Text != "" {
 		msg.Text = intent.Text
@@ -414,7 +459,7 @@ func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) 
 		// If routed to a trooper, create a trooper session
 		if msg.TrooperID != "" {
 			wsParams := CreateTrooperChannelSessionParams{
-				TrooperID:      msg.TrooperID,
+				TrooperID:        msg.TrooperID,
 				TenantID:         msg.TenantID,
 				InitialMessage:   msg.Text,
 				Source:           string(msg.Platform),
@@ -783,4 +828,169 @@ func (m *ChannelManager) SendRichNotification(ctx context.Context, channelConfig
 
 	_, err := ac.connector.Send(ctx, channelRef, "", msg)
 	return err
+}
+
+// overageAction is what happens to a message once the tenant is past its
+// monthly allowance.
+type overageAction int
+
+const (
+	// meterOff: no allowance applies (self-hosted, dev, or an unlimited plan).
+	meterOff overageAction = iota
+	// meterWarn: past the allowance, keep delivering. Say so once and let the
+	// usage dashboard carry the number.
+	meterWarn
+	// meterBlock: past the allowance, stop delivering until the month rolls.
+	meterBlock
+)
+
+// meterMessage records one inbound message against the tenant's monthly
+// allowance and reports whether it may be processed.
+//
+// MESSAGES_MONTHLY is the meter the channel pricing story rests on: channels
+// are sold by messages, not by how many are connected. Counting is
+// unconditional; what happens past the allowance is not.
+//
+// Anything the resolver cannot answer fails open: limits are nudges, and
+// availability beats exactness here (creation_slot.go).
+func (m *ChannelManager) meterMessage(ctx context.Context, msg InboundMessage) bool {
+	if m.store == nil || msg.TenantID == "" {
+		return true // nothing to meter against
+	}
+
+	ent := enterprise.ResolveEntitlements(ctx, m.licenseMonitor)
+	limit, onExceeded := messageCeiling(ent)
+	if onExceeded != meterOff {
+		count, err := m.monthlyMessageCount(ctx, msg.TenantID)
+		switch {
+		case err != nil:
+			logger.WithFields("tenant", msg.TenantID).WithError(err).
+				Warn("channels: message meter unavailable, allowing message")
+		case count >= limit:
+			logger.WithFields("tenant", msg.TenantID, "count", count, "limit", limit,
+				"tier", ent.Tier, "blocked", onExceeded == meterBlock).
+				Info("channels: monthly message allowance exceeded")
+			m.notifyOverQuota(ctx, msg, limit, onExceeded)
+			if onExceeded == meterBlock {
+				// A refused message is not metered: nobody should be counted
+				// for traffic that never reached an agent.
+				return false
+			}
+		}
+	}
+
+	if err := m.store.RecordChannelMessage(ctx, &ChannelMessageRecord{
+		TenantID:        msg.TenantID,
+		ChannelConfigID: msg.ChannelConfigID,
+		Platform:        string(msg.Platform),
+		PlatformUserID:  msg.PlatformUserID,
+	}); err != nil {
+		// Metering must never drop a message: an unbilled message is a far
+		// smaller problem than a channel that stops answering.
+		logger.WithFields("tenant", msg.TenantID).WithError(err).
+			Warn("channels: failed to record message for metering")
+		return true
+	}
+	m.bumpMessageCount(msg.TenantID)
+	return true
+}
+
+// messageCeiling reports the monthly allowance that applies to a resolved
+// entitlement set, and what to do with messages past it.
+//
+// Split out from meterMessage so the policy is testable without an edition
+// build tag: ResolveEntitlements short-circuits to CE in an untagged binary,
+// which would make every enforcement case unreachable from a plain go test.
+func messageCeiling(ent enterprise.Entitlements) (limit int64, onExceeded overageAction) {
+	limit, capped := ent.Limit(enterprise.UsageTypeMessagesMonthly)
+	if !capped || limit <= 0 {
+		return 0, meterOff
+	}
+	// Source "ce" is excluded explicitly rather than by relying on the CE
+	// limit being unlimited. A self-hosted operator carries their own message
+	// traffic, and that must not become enforceable through a one-line edit to
+	// a defaults map.
+	if ent.Source == "ce" {
+		return limit, meterOff
+	}
+	if ent.Tier != "free" {
+		return limit, meterWarn
+	}
+	return limit, meterBlock
+}
+
+// monthlyMessageCount returns the tenant's message count for the month, cached
+// briefly. Without the cache every inbound message would run a COUNT over the
+// tenant's month, which at the top of the paid tiers is a 100k-row scan per
+// message to answer a question that changes by one.
+//
+// The cache trades exactness for load in the direction this codebase already
+// chose for limits: a tenant can cross the allowance by up to a TTL's worth of
+// traffic before the meter notices. That matters for a notice, not for
+// billing, which counts rows rather than this number.
+func (m *ChannelManager) monthlyMessageCount(ctx context.Context, tenantID string) (int64, error) {
+	month := time.Now().UTC().Format("2006-01")
+
+	m.messageCountMu.Lock()
+	if c, ok := m.messageCounts[tenantID]; ok && c.month == month && time.Since(c.fetchedAt) < messageCountTTL {
+		count := c.count
+		m.messageCountMu.Unlock()
+		return count, nil
+	}
+	m.messageCountMu.Unlock()
+
+	count, err := m.store.CountChannelMessagesThisMonth(ctx, tenantID)
+	if err != nil {
+		return 0, err
+	}
+
+	m.messageCountMu.Lock()
+	m.messageCounts[tenantID] = &cachedMessageCount{count: count, month: month, fetchedAt: time.Now()}
+	m.messageCountMu.Unlock()
+	return count, nil
+}
+
+func (m *ChannelManager) bumpMessageCount(tenantID string) {
+	month := time.Now().UTC().Format("2006-01")
+	m.messageCountMu.Lock()
+	defer m.messageCountMu.Unlock()
+	if c, ok := m.messageCounts[tenantID]; ok && c.month == month {
+		c.count++
+	}
+}
+
+// notifyOverQuota tells the channel it is past its monthly messages, at most
+// once per quotaNoticeInterval per channel. Without the throttle a busy
+// channel would answer every single message with the same notice, which reads
+// as the bot spamming rather than the plan being full.
+func (m *ChannelManager) notifyOverQuota(ctx context.Context, msg InboundMessage, limit int64, action overageAction) {
+	m.quotaNoticeMu.Lock()
+	last, seen := m.quotaNoticeAt[msg.ChannelConfigID]
+	if seen && time.Since(last) < quotaNoticeInterval {
+		m.quotaNoticeMu.Unlock()
+		return
+	}
+	m.quotaNoticeAt[msg.ChannelConfigID] = time.Now()
+	m.quotaNoticeMu.Unlock()
+
+	var text string
+	if action == meterBlock {
+		text = fmt.Sprintf(
+			"This workspace has used all %d channel messages included this month. "+
+				"Messages resume when the month rolls over, or upgrade at https://everstack.ai/pricing to continue now.",
+			limit,
+		)
+	} else {
+		// Deliberately does not threaten a charge: messages have no overage
+		// rate, so the only true statement is that nothing changes.
+		text = fmt.Sprintf(
+			"This workspace has passed the %d channel messages included this month. "+
+				"Nothing is paused and your bill is unchanged; the overage shows in your usage dashboard.",
+			limit,
+		)
+	}
+	if err := m.SendCronNotification(ctx, msg.ChannelConfigID, msg.PlatformChannelRef, msg.PlatformThreadRef, text); err != nil {
+		logger.WithFields("channel", msg.ChannelConfigID).WithError(err).
+			Debug("channels: could not deliver over-quota notice")
+	}
 }

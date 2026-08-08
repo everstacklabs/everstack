@@ -47,12 +47,30 @@ func TestCEDefaultsMatchPlansJSON(t *testing.T) {
 			t.Errorf("plans.json free tier defines %s but CEUsageLimits does not", ul.Type)
 			continue
 		}
+		// A declared divergence must hold its declared value; everything
+		// else must match the free plan exactly. Diverging without declaring
+		// it (or declaring one value and shipping another) fails here.
+		if want, diverges := ceDivergesFromFree[ut]; diverges {
+			if got != want {
+				t.Errorf("CEUsageLimits[%s] = %d, ceDivergesFromFree declares %d", ul.Type, got, want)
+			}
+			if want == ul.Value {
+				t.Errorf("ceDivergesFromFree lists %s but it matches the free plan (%d); drop the entry", ul.Type, ul.Value)
+			}
+			continue
+		}
 		if got != ul.Value {
+			t.Errorf("CEUsageLimits[%s] = %d, plans.json free tier says %d (declare it in ceDivergesFromFree if intended)", ul.Type, got, ul.Value)
 		}
 	}
 	for ut := range CEUsageLimits {
 		if !seen[ut] {
 			t.Errorf("CEUsageLimits defines %s but plans.json free tier does not", ut)
+		}
+	}
+	for ut := range ceDivergesFromFree {
+		if !seen[ut] {
+			t.Errorf("ceDivergesFromFree declares %s but plans.json free tier does not define it", ut)
 		}
 	}
 
