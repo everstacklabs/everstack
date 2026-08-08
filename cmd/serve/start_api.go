@@ -313,6 +313,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		ctx = context.WithValue(ctx, contextkeys.SharedGatewayMode, true)
 	}
 	managedGateway := isManagedGateway(sharedMode)
+	// Entitlement resolution runs on request contexts that do not always
+	// descend from this one, so the managed flag is process state rather than
+	// a context value.
+	enterprise.SetManagedGateway(managedGateway)
 
 	// Load services config early so bypass policies are available in global viper
 	// This must happen before any policy.FromGlobal() calls
