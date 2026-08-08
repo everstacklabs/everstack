@@ -6,24 +6,25 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/storageauth"
+	"github.com/jmoiron/sqlx"
 )
 
 // --- Read Models ---
 
 type StorageConfigReadModel struct {
-	ID             string    `db:"id" json:"id"`
-	TenantID       string    `db:"tenant_id" json:"tenant_id"`
-	Provider       string    `db:"provider" json:"provider"`
-	Endpoint       string    `db:"endpoint" json:"endpoint"`
-	Region         string    `db:"region" json:"region"`
-	Bucket         string    `db:"bucket" json:"bucket"`
-	PathPrefix     string    `db:"path_prefix" json:"path_prefix"`
-	IsDefault      bool      `db:"is_default" json:"is_default"`
-	Enabled        bool      `db:"enabled" json:"enabled"`
-	CreatedAt      time.Time `db:"created_at" json:"created_at"`
-	UpdatedAt      time.Time `db:"updated_at" json:"updated_at"`
+	ID         string    `db:"id" json:"id"`
+	TenantID   string    `db:"tenant_id" json:"tenant_id"`
+	Provider   string    `db:"provider" json:"provider"`
+	Endpoint   string    `db:"endpoint" json:"endpoint"`
+	Region     string    `db:"region" json:"region"`
+	Bucket     string    `db:"bucket" json:"bucket"`
+	PathPrefix string    `db:"path_prefix" json:"path_prefix"`
+	IsDefault  bool      `db:"is_default" json:"is_default"`
+	Enabled    bool      `db:"enabled" json:"enabled"`
+	CreatedAt  time.Time `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time `db:"updated_at" json:"updated_at"`
 }
 
 type StorageObjectReadModel struct {
@@ -65,6 +66,9 @@ func NewGetStorageConfigQuery(configID, tenantID string) *GetStorageConfigQuery 
 
 func (q GetStorageConfigQuery) QueryType() string { return "GetStorageConfig" }
 func (q GetStorageConfigQuery) Validate() error {
+	if q.TenantID == "" {
+		return fmt.Errorf("tenant_id is required")
+	}
 	if q.ConfigID == "" {
 		return fmt.Errorf("config_id is required")
 	}
@@ -82,7 +86,12 @@ func NewListStorageConfigsQuery(tenantID string) *ListStorageConfigsQuery {
 }
 
 func (q ListStorageConfigsQuery) QueryType() string { return "ListStorageConfigs" }
-func (q ListStorageConfigsQuery) Validate() error    { return nil }
+func (q ListStorageConfigsQuery) Validate() error {
+	if q.TenantID == "" {
+		return fmt.Errorf("tenant_id is required")
+	}
+	return nil
+}
 
 // ListObjectsQuery lists objects filtered by purpose and reference.
 type ListObjectsQuery struct {
@@ -107,7 +116,12 @@ func NewListObjectsQuery(tenantID, purpose, referenceID, referenceType string, p
 }
 
 func (q ListObjectsQuery) QueryType() string { return "ListStorageObjects" }
-func (q ListObjectsQuery) Validate() error    { return nil }
+func (q ListObjectsQuery) Validate() error {
+	if q.TenantID == "" {
+		return fmt.Errorf("tenant_id is required")
+	}
+	return nil
+}
 
 // GetStorageUsageQuery retrieves usage for a tenant.
 type GetStorageUsageQuery struct {
@@ -120,7 +134,12 @@ func NewGetStorageUsageQuery(tenantID string) *GetStorageUsageQuery {
 }
 
 func (q GetStorageUsageQuery) QueryType() string { return "GetStorageUsage" }
-func (q GetStorageUsageQuery) Validate() error    { return nil }
+func (q GetStorageUsageQuery) Validate() error {
+	if q.TenantID == "" {
+		return fmt.Errorf("tenant_id is required")
+	}
+	return nil
+}
 
 // --- Handlers ---
 
@@ -139,6 +158,12 @@ func (h *GetStorageConfigHandler) Handle(ctx context.Context, q query.Query) (in
 	qry, ok := q.(*GetStorageConfigQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type")
+	}
+	if err := qry.Validate(); err != nil {
+		return nil, err
+	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionConnectionRead, qry.TenantID); err != nil {
+		return nil, err
 	}
 
 	var out StorageConfigReadModel
@@ -170,6 +195,12 @@ func (h *ListStorageConfigsHandler) Handle(ctx context.Context, q query.Query) (
 	if !ok {
 		return nil, fmt.Errorf("invalid query type")
 	}
+	if err := qry.Validate(); err != nil {
+		return nil, err
+	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionConnectionRead, qry.TenantID); err != nil {
+		return nil, err
+	}
 
 	var out []StorageConfigReadModel
 	err := h.db.SelectContext(ctx, &out,
@@ -196,6 +227,12 @@ func (h *ListStorageObjectsHandler) Handle(ctx context.Context, q query.Query) (
 	qry, ok := q.(*ListObjectsQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type")
+	}
+	if err := qry.Validate(); err != nil {
+		return nil, err
+	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionObjectList, qry.TenantID); err != nil {
+		return nil, err
 	}
 
 	baseQuery := `SELECT id, tenant_id, config_id, key, filename, content_type, size_bytes, checksum_sha256,
@@ -251,6 +288,12 @@ func (h *GetStorageUsageHandler) Handle(ctx context.Context, q query.Query) (int
 	qry, ok := q.(*GetStorageUsageQuery)
 	if !ok {
 		return nil, fmt.Errorf("invalid query type")
+	}
+	if err := qry.Validate(); err != nil {
+		return nil, err
+	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUsageRead, qry.TenantID); err != nil {
+		return nil, err
 	}
 
 	var out StorageUsageReadModel

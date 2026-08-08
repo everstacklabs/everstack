@@ -33,7 +33,10 @@ export type Permission =
   | "resource:view"
   | "resource:create"
   | "resource:edit"
-  | "resource:delete";
+  | "resource:delete"
+  | "storage:read"
+  | "storage:write"
+  | "storage:manage";
 
 export const ALL_PERMISSIONS: Permission[] = [
   "org:view",
@@ -46,6 +49,9 @@ export const ALL_PERMISSIONS: Permission[] = [
   "resource:create",
   "resource:edit",
   "resource:delete",
+  "storage:read",
+  "storage:write",
+  "storage:manage",
 ];
 
 // Coarse role -> permissions matrix. Mirrors coarseMatrix in pkg/authz/model.go.
@@ -61,6 +67,9 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "resource:create",
     "resource:edit",
     "resource:delete",
+    "storage:read",
+    "storage:write",
+    "storage:manage",
   ]),
   admin: new Set<Permission>([
     "org:view",
@@ -71,14 +80,19 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "resource:create",
     "resource:edit",
     "resource:delete",
+    "storage:read",
+    "storage:write",
+    "storage:manage",
   ]),
   member: new Set<Permission>([
     "org:view",
     "resource:view",
     "resource:create",
     "resource:edit",
+    "storage:read",
+    "storage:write",
   ]),
-  viewer: new Set<Permission>(["org:view", "resource:view"]),
+  viewer: new Set<Permission>(["org:view", "resource:view", "storage:read"]),
 };
 
 /**

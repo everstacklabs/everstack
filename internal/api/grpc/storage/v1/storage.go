@@ -16,6 +16,7 @@ import (
 	storagequery "github.com/everstacklabs/everstack/internal/query/handlers/storage"
 	storagepkg "github.com/everstacklabs/everstack/internal/storage"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
+	"github.com/everstacklabs/everstack/internal/storageauth"
 	storagepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -34,19 +35,10 @@ func (s *Server) getSys(ctx context.Context) (*cqrs.System, error) {
 	return sys, nil
 }
 
-// getTenantID returns the tenant id from request context only. The
-// reqTenantID argument is intentionally ignored — accepting it would let any
-// caller read or write another tenant's storage by putting an org id in the
-// request body. That's the same body-trust shape behind the 2026-05-06
-// cross-tenant incident, already closed in datasets/annotations/api_keys.
-// The argument is kept on the signature so existing call sites compile.
-// Empty result means "request is unauthenticated"; callers must reject with
-// a clean error rather than fall through and query unscoped.
-func (s *Server) getTenantID(ctx context.Context, _ string) string {
-	return contextkeys.GetTenantID(ctx)
-}
-
 func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID string) (storagepkg.ObjectStore, *storagequery.StorageConfigReadModel, error) {
+	if _, err := s.authorizeStorageTenant(ctx, storageauth.ActionConnectionRead, tenantID); err != nil {
+		return nil, nil, err
+	}
 	if s.store != nil && configID == "" {
 		// Use pre-configured store (cloud mode)
 		return s.store, nil, nil
@@ -156,12 +148,16 @@ func storageRegionForProvider(provider, region string) string {
 }
 
 func (s *Server) ConfigureStorage(ctx context.Context, req *connect.Request[storagepb.ConfigureStorageRequest]) (*connect.Response[storagepb.ConfigureStorageResponse], error) {
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionConnectionConfigure)
+	if err != nil {
+		return nil, err
+	}
+
 	sys, err := s.getSys(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := storagecmd.NewConfigureStorageCommand(
@@ -200,12 +196,15 @@ func (s *Server) ConfigureStorage(ctx context.Context, req *connect.Request[stor
 }
 
 func (s *Server) GetStorageConfig(ctx context.Context, req *connect.Request[storagepb.GetStorageConfigRequest]) (*connect.Response[storagepb.GetStorageConfigResponse], error) {
-	sys, err := s.getSys(ctx)
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionConnectionRead)
 	if err != nil {
 		return nil, err
 	}
 
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
+	sys, err := s.getSys(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	q := storagequery.NewGetStorageConfigQuery(req.Msg.GetConfigId(), tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
@@ -228,12 +227,15 @@ func (s *Server) GetStorageConfig(ctx context.Context, req *connect.Request[stor
 }
 
 func (s *Server) ListStorageConfigs(ctx context.Context, req *connect.Request[storagepb.ListStorageConfigsRequest]) (*connect.Response[storagepb.ListStorageConfigsResponse], error) {
-	sys, err := s.getSys(ctx)
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionConnectionRead)
 	if err != nil {
 		return nil, err
 	}
 
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
+	sys, err := s.getSys(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	q := storagequery.NewListStorageConfigsQuery(tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)
@@ -258,12 +260,16 @@ func (s *Server) ListStorageConfigs(ctx context.Context, req *connect.Request[st
 }
 
 func (s *Server) UpdateStorageConfig(ctx context.Context, req *connect.Request[storagepb.UpdateStorageConfigRequest]) (*connect.Response[storagepb.UpdateStorageConfigResponse], error) {
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionConnectionUpdate)
+	if err != nil {
+		return nil, err
+	}
+
 	sys, err := s.getSys(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := storagecmd.NewUpdateStorageConfigCommand(req.Msg.GetConfigId(), tenantID, userID, "")
@@ -302,12 +308,16 @@ func (s *Server) UpdateStorageConfig(ctx context.Context, req *connect.Request[s
 }
 
 func (s *Server) DeleteStorageConfig(ctx context.Context, req *connect.Request[storagepb.DeleteStorageConfigRequest]) (*connect.Response[storagepb.DeleteStorageConfigResponse], error) {
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionConnectionDelete)
+	if err != nil {
+		return nil, err
+	}
+
 	sys, err := s.getSys(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := storagecmd.NewDeleteStorageConfigCommand(req.Msg.GetConfigId(), tenantID, userID, "")
@@ -319,7 +329,10 @@ func (s *Server) DeleteStorageConfig(ctx context.Context, req *connect.Request[s
 }
 
 func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request[storagepb.GetPresignedUploadURLRequest]) (*connect.Response[storagepb.GetPresignedUploadURLResponse], error) {
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionUploadInitiate)
+	if err != nil {
+		return nil, err
+	}
 
 	store, cfg, err := s.getStoreForConfig(ctx, req.Msg.GetConfigId(), tenantID)
 	if err != nil {
@@ -366,12 +379,16 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 }
 
 func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storagepb.CompleteUploadRequest]) (*connect.Response[storagepb.CompleteUploadResponse], error) {
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionUploadComplete)
+	if err != nil {
+		return nil, err
+	}
+
 	sys, err := s.getSys(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
 	userID := contextkeys.GetUserID(ctx)
 
 	var metadata map[string]interface{}
@@ -403,7 +420,10 @@ func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storag
 }
 
 func (s *Server) GetPresignedDownloadURL(ctx context.Context, req *connect.Request[storagepb.GetPresignedDownloadURLRequest]) (*connect.Response[storagepb.GetPresignedDownloadURLResponse], error) {
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionObjectDownload)
+	if err != nil {
+		return nil, err
+	}
 
 	// Look up the object to get its key and config
 	if s.db == nil {
@@ -414,7 +434,7 @@ func (s *Server) GetPresignedDownloadURL(ctx context.Context, req *connect.Reque
 		Key      string `db:"key"`
 		ConfigID string `db:"config_id"`
 	}
-	err := s.db.GetContext(ctx, &obj,
+	err = s.db.GetContext(ctx, &obj,
 		`SELECT key, config_id FROM object_storage_objects WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
 		req.Msg.GetObjectId(), tenantID)
 	if err != nil {
@@ -443,12 +463,16 @@ func (s *Server) GetPresignedDownloadURL(ctx context.Context, req *connect.Reque
 }
 
 func (s *Server) DeleteObject(ctx context.Context, req *connect.Request[storagepb.DeleteObjectRequest]) (*connect.Response[storagepb.DeleteObjectResponse], error) {
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionObjectDelete)
+	if err != nil {
+		return nil, err
+	}
+
 	sys, err := s.getSys(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
 	userID := contextkeys.GetUserID(ctx)
 
 	// Look up object for key and size
@@ -487,12 +511,15 @@ func (s *Server) DeleteObject(ctx context.Context, req *connect.Request[storagep
 }
 
 func (s *Server) ListObjects(ctx context.Context, req *connect.Request[storagepb.ListObjectsRequest]) (*connect.Response[storagepb.ListObjectsResponse], error) {
-	sys, err := s.getSys(ctx)
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionObjectList)
 	if err != nil {
 		return nil, err
 	}
 
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
+	sys, err := s.getSys(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	q := storagequery.NewListObjectsQuery(
 		tenantID,
@@ -528,12 +555,15 @@ func (s *Server) ListObjects(ctx context.Context, req *connect.Request[storagepb
 }
 
 func (s *Server) GetStorageUsage(ctx context.Context, req *connect.Request[storagepb.GetStorageUsageRequest]) (*connect.Response[storagepb.GetStorageUsageResponse], error) {
-	sys, err := s.getSys(ctx)
+	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionUsageRead)
 	if err != nil {
 		return nil, err
 	}
 
-	tenantID := s.getTenantID(ctx, req.Msg.GetTenantId())
+	sys, err := s.getSys(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	q := storagequery.NewGetStorageUsageQuery(tenantID)
 	res, err := sys.QueryBus.Execute(ctx, q)

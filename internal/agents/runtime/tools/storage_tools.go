@@ -14,6 +14,7 @@ import (
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/storage"
+	"github.com/everstacklabs/everstack/internal/storageauth"
 )
 
 // StorageToolContext holds shared dependencies for the storage artifact tools.
@@ -77,6 +78,9 @@ func (h *uploadArtifactHandler) Definition() gw.ToolDefinition {
 }
 
 func (h *uploadArtifactHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionArtifactPromote, h.ctx.TenantID); err != nil {
+		return "", err
+	}
 	filename, _ := args["filename"].(string)
 	content, _ := args["content"].(string)
 	if filename == "" || content == "" {
@@ -161,6 +165,9 @@ func (h *downloadArtifactHandler) Definition() gw.ToolDefinition {
 }
 
 func (h *downloadArtifactHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionObjectDownload, h.ctx.TenantID); err != nil {
+		return "", err
+	}
 	objectID, _ := args["object_id"].(string)
 	if objectID == "" {
 		return "", fmt.Errorf("object_id is required")
@@ -229,6 +236,9 @@ func (h *listArtifactsHandler) Definition() gw.ToolDefinition {
 }
 
 func (h *listArtifactsHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionObjectList, h.ctx.TenantID); err != nil {
+		return "", err
+	}
 	if h.ctx.DB == nil {
 		return "", fmt.Errorf("database not available")
 	}

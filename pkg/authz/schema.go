@@ -104,28 +104,31 @@ func EverstackSchema() *Schema {
 			"can_delete":            {Union: []Userset{{Computed: "owner"}}},
 			"can_manage_members":    {Union: []Userset{{Computed: "admin"}}},
 			"can_manage_workspaces": {Union: []Userset{{Computed: "admin"}}},
+			"can_manage_storage":    {Union: []Userset{{Computed: "admin"}}},
 			"can_view":              {Union: []Userset{{Computed: "viewer"}}},
 			"can_edit":              {Union: []Userset{{Computed: "member"}}},
 		}},
 
 		"workspace": {Name: "workspace", Relations: map[string]Rewrite{
-			"parent": direct(), // subject: organization:<id>
-			"admin":  fromParent("parent", "admin"),
-			"member": fromParent("parent", "member", "admin"),
-			"viewer": fromParent("parent", "viewer", "member"),
+			"parent":             direct(), // subject: organization:<id>
+			"admin":              fromParent("parent", "admin"),
+			"member":             fromParent("parent", "member", "admin"),
+			"viewer":             fromParent("parent", "viewer", "member"),
 			"can_manage_members": {Union: []Userset{{Computed: "admin"}}},
+			"can_manage_storage": {Union: []Userset{{Computed: "admin"}}},
 			"can_view":           {Union: []Userset{{Computed: "viewer"}}},
 			"can_edit":           {Union: []Userset{{Computed: "member"}}},
 			"can_delete":         {Union: []Userset{{Computed: "admin"}}},
 		}},
 
 		"instance": {Name: "instance", Relations: map[string]Rewrite{
-			"parent":   direct(), // subject: workspace:<id>
-			"admin":    fromParent("parent", "admin"),
-			"member":   fromParent("parent", "member", "admin"),
-			"viewer":   fromParent("parent", "viewer", "member"),
-			"can_view": {Union: []Userset{{Computed: "viewer"}}},
-			"can_edit": {Union: []Userset{{Computed: "member"}}},
+			"parent":             direct(), // subject: workspace:<id>
+			"admin":              fromParent("parent", "admin"),
+			"member":             fromParent("parent", "member", "admin"),
+			"viewer":             fromParent("parent", "viewer", "member"),
+			"can_manage_storage": {Union: []Userset{{Computed: "admin"}}},
+			"can_view":           {Union: []Userset{{Computed: "viewer"}}},
+			"can_edit":           {Union: []Userset{{Computed: "member"}}},
 		}},
 
 		// Generic leaf resource type. Real resource types (dataset, agent,
@@ -148,8 +151,8 @@ func resourceTypeDef(name string) TypeDef {
 		// explicit manager grant (e.g. the creator).
 		"manager": fromParent("parent", "admin"),
 		// Read-write: managers, the parent instance's members, or an explicit grant.
-		"editor": fromParent("parent", "member", "manager"),
-		"viewer": fromParent("parent", "viewer", "editor"),
+		"editor":     fromParent("parent", "member", "manager"),
+		"viewer":     fromParent("parent", "viewer", "editor"),
 		"can_view":   {Union: []Userset{{Computed: "viewer"}}},
 		"can_edit":   {Union: []Userset{{Computed: "editor"}}},
 		"can_delete": {Union: []Userset{{Computed: "manager"}}},

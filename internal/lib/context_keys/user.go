@@ -105,6 +105,18 @@ func WithAPIKeyHash(ctx context.Context, hash string) context.Context {
 	return context.WithValue(ctx, APIKeyHashKey, hash)
 }
 
+// WithAuthenticatedAPIKey installs the identity derived from a successfully
+// validated tenant API key. Call this only after key verification succeeds.
+func WithAuthenticatedAPIKey(ctx context.Context, tenantID, hash string) context.Context {
+	if tenantID != "" {
+		ctx = WithTenantID(ctx, tenantID)
+	}
+	if hash != "" {
+		ctx = WithAPIKeyHash(ctx, hash)
+	}
+	return WithTenantAuthenticated(ctx)
+}
+
 // WithTenantID returns a new context with the tenant ID stored.
 // Delegates to pkg/ctxkeys for cross-module compatibility.
 func WithTenantID(ctx context.Context, tenantID string) context.Context {

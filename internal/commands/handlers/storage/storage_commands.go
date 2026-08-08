@@ -4,22 +4,22 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/google/uuid"
 )
 
 // ConfigureStorageCommand creates or updates a storage backend config.
 type ConfigureStorageCommand struct {
 	commands.BaseCommand
-	TenantID       string `json:"tenant_id"`
-	Provider       string `json:"provider"` // s3, r2, minio, gcs
-	Endpoint       string `json:"endpoint"`
-	Region         string `json:"region"`
-	Bucket         string `json:"bucket"`
-	AccessKeyID    string `json:"access_key_id"`
+	TenantID        string `json:"tenant_id"`
+	Provider        string `json:"provider"` // s3, r2, minio, gcs
+	Endpoint        string `json:"endpoint"`
+	Region          string `json:"region"`
+	Bucket          string `json:"bucket"`
+	AccessKeyID     string `json:"access_key_id"`
 	SecretAccessKey string `json:"secret_access_key"`
-	PathPrefix     string `json:"path_prefix"`
-	IsDefault      bool   `json:"is_default"`
+	PathPrefix      string `json:"path_prefix"`
+	IsDefault       bool   `json:"is_default"`
 }
 
 func NewConfigureStorageCommand(tenantID, provider, endpoint, region, bucket, accessKeyID, secretAccessKey, pathPrefix string, isDefault bool, userID, traceID string) *ConfigureStorageCommand {
@@ -30,21 +30,24 @@ func NewConfigureStorageCommand(tenantID, provider, endpoint, region, bucket, ac
 			UserID:    userID,
 			TraceID:   traceID,
 		},
-		TenantID:       tenantID,
-		Provider:       provider,
-		Endpoint:       endpoint,
-		Region:         region,
-		Bucket:         bucket,
-		AccessKeyID:    accessKeyID,
+		TenantID:        tenantID,
+		Provider:        provider,
+		Endpoint:        endpoint,
+		Region:          region,
+		Bucket:          bucket,
+		AccessKeyID:     accessKeyID,
 		SecretAccessKey: secretAccessKey,
-		PathPrefix:     pathPrefix,
-		IsDefault:      isDefault,
+		PathPrefix:      pathPrefix,
+		IsDefault:       isDefault,
 	}
 }
 
 func (c ConfigureStorageCommand) AggregateID() string { return c.ID }
-func (c ConfigureStorageCommand) CommandType() string  { return "ConfigureStorage" }
+func (c ConfigureStorageCommand) CommandType() string { return "ConfigureStorage" }
 func (c ConfigureStorageCommand) Validate() error {
+	if c.TenantID == "" {
+		return fmt.Errorf("tenant_id cannot be empty")
+	}
 	if c.Provider == "" {
 		return fmt.Errorf("provider cannot be empty")
 	}
@@ -61,15 +64,15 @@ func (c ConfigureStorageCommand) Validate() error {
 // UpdateStorageConfigCommand updates an existing storage config.
 type UpdateStorageConfigCommand struct {
 	commands.BaseCommand
-	ConfigID       string  `json:"config_id"`
-	TenantID       string  `json:"tenant_id"`
-	Endpoint       *string `json:"endpoint,omitempty"`
-	Region         *string `json:"region,omitempty"`
-	Bucket         *string `json:"bucket,omitempty"`
-	AccessKeyID    *string `json:"access_key_id,omitempty"`
+	ConfigID        string  `json:"config_id"`
+	TenantID        string  `json:"tenant_id"`
+	Endpoint        *string `json:"endpoint,omitempty"`
+	Region          *string `json:"region,omitempty"`
+	Bucket          *string `json:"bucket,omitempty"`
+	AccessKeyID     *string `json:"access_key_id,omitempty"`
 	SecretAccessKey *string `json:"secret_access_key,omitempty"`
-	PathPrefix     *string `json:"path_prefix,omitempty"`
-	Enabled        *bool   `json:"enabled,omitempty"`
+	PathPrefix      *string `json:"path_prefix,omitempty"`
+	Enabled         *bool   `json:"enabled,omitempty"`
 }
 
 func NewUpdateStorageConfigCommand(configID, tenantID, userID, traceID string) *UpdateStorageConfigCommand {
@@ -86,8 +89,11 @@ func NewUpdateStorageConfigCommand(configID, tenantID, userID, traceID string) *
 }
 
 func (c UpdateStorageConfigCommand) AggregateID() string { return c.ConfigID }
-func (c UpdateStorageConfigCommand) CommandType() string  { return "UpdateStorageConfig" }
+func (c UpdateStorageConfigCommand) CommandType() string { return "UpdateStorageConfig" }
 func (c UpdateStorageConfigCommand) Validate() error {
+	if c.TenantID == "" {
+		return fmt.Errorf("tenant_id cannot be empty")
+	}
 	if c.ConfigID == "" {
 		return fmt.Errorf("config_id cannot be empty")
 	}
@@ -115,8 +121,11 @@ func NewDeleteStorageConfigCommand(configID, tenantID, userID, traceID string) *
 }
 
 func (c DeleteStorageConfigCommand) AggregateID() string { return c.ConfigID }
-func (c DeleteStorageConfigCommand) CommandType() string  { return "DeleteStorageConfig" }
+func (c DeleteStorageConfigCommand) CommandType() string { return "DeleteStorageConfig" }
 func (c DeleteStorageConfigCommand) Validate() error {
+	if c.TenantID == "" {
+		return fmt.Errorf("tenant_id cannot be empty")
+	}
 	if c.ConfigID == "" {
 		return fmt.Errorf("config_id cannot be empty")
 	}
@@ -150,8 +159,11 @@ func NewCompleteUploadCommand(tenantID, objectID, checksumSHA256 string, sizeByt
 }
 
 func (c CompleteUploadCommand) AggregateID() string { return c.ObjectID }
-func (c CompleteUploadCommand) CommandType() string  { return "CompleteUpload" }
+func (c CompleteUploadCommand) CommandType() string { return "CompleteUpload" }
 func (c CompleteUploadCommand) Validate() error {
+	if c.TenantID == "" {
+		return fmt.Errorf("tenant_id cannot be empty")
+	}
 	if c.ObjectID == "" {
 		return fmt.Errorf("object_id cannot be empty")
 	}
@@ -179,8 +191,11 @@ func NewDeleteObjectCommand(tenantID, objectID, userID, traceID string) *DeleteO
 }
 
 func (c DeleteObjectCommand) AggregateID() string { return c.ObjectID }
-func (c DeleteObjectCommand) CommandType() string  { return "DeleteObject" }
+func (c DeleteObjectCommand) CommandType() string { return "DeleteObject" }
 func (c DeleteObjectCommand) Validate() error {
+	if c.TenantID == "" {
+		return fmt.Errorf("tenant_id cannot be empty")
+	}
 	if c.ObjectID == "" {
 		return fmt.Errorf("object_id cannot be empty")
 	}

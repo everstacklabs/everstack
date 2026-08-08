@@ -70,6 +70,7 @@ type sessionAuth struct {
 	valid     bool
 	userID    string
 	tenantID  string
+	role      string
 	expiresAt time.Time
 }
 
@@ -274,11 +275,11 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"total_duration_us":    totalDuration.Microseconds(),
 					"cache_hit":            true,
 				}).Debug("API key validation profiling (cache hit)")
+				authCtx := contextkeys.WithAuthenticatedAPIKey(r.Context(), orgID, hash)
 				if orgID != "" {
-					ctx := contextkeys.WithTenantID(r.Context(), orgID)
-					ctx = database.WithTenantSchema(ctx, orgID)
-					r = r.WithContext(ctx)
+					authCtx = database.WithTenantSchema(authCtx, orgID)
 				}
+				r = r.WithContext(authCtx)
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -324,11 +325,11 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 		dbDuration := time.Since(dbStart)
+		authCtx := contextkeys.WithAuthenticatedAPIKey(r.Context(), resolvedOrgID, hash)
 		if resolvedOrgID != "" {
-			ctx := contextkeys.WithTenantID(r.Context(), resolvedOrgID)
-			ctx = database.WithTenantSchema(ctx, resolvedOrgID)
-			r = r.WithContext(ctx)
+			authCtx = database.WithTenantSchema(authCtx, resolvedOrgID)
 		}
+		r = r.WithContext(authCtx)
 
 		totalDuration := time.Since(start)
 		logger.WithFields(map[string]interface{}{
@@ -577,20 +578,21 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 		return sessionAuth{}
 	}
 
-	var tenantID string
+	var tenantID, role string
 	if err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT tc.instance_id::text
+		`SELECT tc.instance_id::text, COALESCE(om.role, '')
 		 FROM everstack.tenant_config tc
 		 JOIN everstack.organization_members om ON om.organization_id = tc.organization_id
 		 WHERE om.user_id = $1 AND tc.status = 'active'
 		 LIMIT 1`, userID,
-	).Scan(&tenantID); err != nil {
+	).Scan(&tenantID, &role); err != nil {
+		tenantID, role = "", ""
 		if err := i.sessionDB.QueryRowContext(queryCtx,
-			`SELECT organization_id::text FROM everstack.organization_members
+			`SELECT organization_id::text, COALESCE(role, '') FROM everstack.organization_members
 			 WHERE user_id = $1
 			 ORDER BY joined_at ASC
 			 LIMIT 1`, userID,
-		).Scan(&tenantID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		).Scan(&tenantID, &role); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			logger.WithFields(map[string]interface{}{
 				"error":   err.Error(),
 				"user_id": userID,
@@ -602,6 +604,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 		valid:     true,
 		userID:    userID,
 		tenantID:  tenantID,
+		role:      role,
 		expiresAt: time.Now().Add(i.cacheTTL),
 	}
 	i.sessionCache.Store(token, auth)
@@ -622,6 +625,9 @@ func applySessionAuth(r *http.Request, auth sessionAuth) *http.Request {
 	if auth.tenantID != "" {
 		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
 		ctx = database.WithTenantSchema(ctx, auth.tenantID)
+	}
+	if auth.role != "" {
+		ctx = contextkeys.WithUserRole(ctx, auth.role)
 	}
 	ctx = contextkeys.WithTenantAuthenticated(ctx)
 	return r.WithContext(ctx)

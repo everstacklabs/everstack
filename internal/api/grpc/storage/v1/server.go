@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/storage"
+	"github.com/everstacklabs/everstack/internal/storageauth"
 	storagepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
 	"github.com/google/uuid"
@@ -175,6 +176,9 @@ func (g *GrpcServer) GetStorageUsage(ctx context.Context, req *storagepb.GetStor
 
 // HasStorageConfig returns true if the tenant has at least one storage config.
 func (s *Server) HasStorageConfig(ctx context.Context, tenantID string) bool {
+	if _, err := s.authorizeStorageTenant(ctx, storageauth.ActionConnectionRead, tenantID); err != nil {
+		return false
+	}
 	if s.store != nil {
 		return true // cloud mode — pre-configured store
 	}
@@ -185,6 +189,9 @@ func (s *Server) HasStorageConfig(ctx context.Context, tenantID string) bool {
 // UploadObject uploads data to object storage and registers the object in the DB.
 // It replicates the upload_proxy.go pattern for use by other internal services.
 func (s *Server) UploadObject(ctx context.Context, tenantID, purpose, filename, contentType string, data io.Reader, size int64, refType, refID string) (objectID string, err error) {
+	if _, err := s.authorizeStorageTenant(ctx, storageauth.ActionUploadInternal, tenantID); err != nil {
+		return "", err
+	}
 	store, cfg, err := s.getStoreForConfig(ctx, "", tenantID)
 	if err != nil {
 		return "", fmt.Errorf("storage not configured: %w", err)
@@ -226,6 +233,9 @@ func (s *Server) UploadObject(ctx context.Context, tenantID, purpose, filename, 
 
 // GetPresignedDownloadURLForObject returns a presigned download URL for the given object ID.
 func (s *Server) GetPresignedDownloadURLForObject(ctx context.Context, tenantID, objectID string) (string, error) {
+	if _, err := s.authorizeStorageTenant(ctx, storageauth.ActionObjectDownload, tenantID); err != nil {
+		return "", err
+	}
 	if s.db == nil {
 		return "", fmt.Errorf("database not available")
 	}

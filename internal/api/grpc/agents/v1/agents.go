@@ -29,6 +29,7 @@ import (
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
+	"github.com/everstacklabs/everstack/internal/storageauth"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
@@ -2747,7 +2748,15 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		}
 
 		// Register storage artifact tools (available when tenant has storage configured)
-		if storageCtx := s.resolveStorageContext(ctx, tenantID, swt.Session.ID); storageCtx != nil {
+		storageCtx, storageErr := s.resolveStorageContext(ctx, tenantID, swt.Session.ID)
+		if storageErr != nil {
+			code := connect.CodePermissionDenied
+			if errors.Is(storageErr, storageauth.ErrUnauthenticated) {
+				code = connect.CodeUnauthenticated
+			}
+			return connect.NewError(code, storageErr)
+		}
+		if storageCtx != nil {
 			for _, h := range agenttools.NewStorageHandlers(storageCtx) {
 				interceptor.RegisterHandler(h)
 			}

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/google/uuid"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	storagepkg "github.com/everstacklabs/everstack/internal/storage"
+	"github.com/everstacklabs/everstack/internal/storageauth"
+	"github.com/google/uuid"
 )
 
 const maxUploadSize = 100 << 20 // 100 MB
@@ -28,6 +28,12 @@ func (s *Server) UploadProxyHandler() http.HandlerFunc {
 			return
 		}
 
+		tenantID, err := s.authorizeStorage(r.Context(), storageauth.ActionUploadProxy)
+		if err != nil {
+			writeStorageAuthorizationError(w, err)
+			return
+		}
+
 		r.Body = http.MaxBytesReader(w, r.Body, maxUploadSize)
 		if err := r.ParseMultipartForm(maxUploadSize); err != nil {
 			http.Error(w, "file too large or bad request", http.StatusBadRequest)
@@ -40,15 +46,6 @@ func (s *Server) UploadProxyHandler() http.HandlerFunc {
 			return
 		}
 		defer file.Close()
-
-		tenantID := s.getTenantID(r.Context(), r.FormValue("tenant_id"))
-		if tenantID == "" {
-			tenantID = contextkeys.GetTenantID(r.Context())
-		}
-		if tenantID == "" {
-			http.Error(w, "tenant_id required", http.StatusBadRequest)
-			return
-		}
 
 		purpose := r.FormValue("purpose")
 		if purpose == "" {

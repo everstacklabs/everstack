@@ -37,6 +37,7 @@ import (
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	"github.com/everstacklabs/everstack/internal/storage"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
+	"github.com/everstacklabs/everstack/internal/storageauth"
 	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
@@ -1637,9 +1638,12 @@ func (g *GrpcServer) ListTrooperChannelBindings(ctx context.Context, req *agents
 // resolveStorageContext attempts to build a StorageToolContext for the given
 // tenant. Returns nil if the tenant has no storage configuration or if the
 // database is unavailable.
-func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID string) *agenttools.StorageToolContext {
+func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID string) (*agenttools.StorageToolContext, error) {
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionConnectionRead, tenantID); err != nil {
+		return nil, err
+	}
 	if s.db == nil {
-		return nil
+		return nil, nil
 	}
 
 	var cfg struct {
@@ -1659,7 +1663,7 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 		 ORDER BY is_default DESC
 		 LIMIT 1`, tenantID)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 
 	region := cfg.Region
@@ -1680,7 +1684,7 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 	})
 	if err != nil {
 		logger.WithFields("error", err.Error(), "tenant_id", tenantID).Warn("agents: failed to create storage client for artifacts")
-		return nil
+		return nil, nil
 	}
 
 	return &agenttools.StorageToolContext{
@@ -1690,7 +1694,7 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 		SessionID: sessionID,
 		Bucket:    cfg.Bucket,
 		ConfigID:  cfg.ID,
-	}
+	}, nil
 }
 
 // resolveRepoContext builds a RepoToolContext from the agent's sandbox git config.

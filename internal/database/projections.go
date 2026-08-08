@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -2595,16 +2596,32 @@ func (pm *ProjectionManager) handleAnnotationItemSkipped(ctx context.Context, ev
 // Storage Config Projections
 // ============================================================================
 
+func storageProjectionIdentity(payload map[string]interface{}) (string, string, error) {
+	id := strings.TrimSpace(payloadString(payload["id"]))
+	if id == "" {
+		return "", "", fmt.Errorf("storage projection payload is missing id")
+	}
+	tenantID := strings.TrimSpace(payloadString(payload["tenant_id"]))
+	if tenantID == "" {
+		return "", "", fmt.Errorf("storage projection payload is missing tenant_id")
+	}
+	return id, tenantID, nil
+}
+
 func (pm *ProjectionManager) handleStorageConfigCreated(ctx context.Context, event Event) error {
 	var payload map[string]interface{}
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return fmt.Errorf("failed to unmarshal storage_config.created: %w", err)
 	}
+	id, tenantID, err := storageProjectionIdentity(payload)
+	if err != nil {
+		return err
+	}
 	if pm.db == nil {
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, `
+	result, err := pm.db.ExecContext(ctx, `
 		INSERT INTO object_storage_configs (
 			id, tenant_id, provider, endpoint, region, bucket,
 			access_key_id, secret_access_key, path_prefix,
@@ -2615,8 +2632,9 @@ func (pm *ProjectionManager) handleStorageConfigCreated(ctx context.Context, eve
 			bucket=EXCLUDED.bucket, access_key_id=EXCLUDED.access_key_id,
 			secret_access_key=EXCLUDED.secret_access_key, path_prefix=EXCLUDED.path_prefix,
 			is_default=EXCLUDED.is_default, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at
+		WHERE object_storage_configs.tenant_id = EXCLUDED.tenant_id
 	`,
-		payload["id"], payload["tenant_id"], payload["provider"],
+		id, tenantID, payload["provider"],
 		payloadString(payload["endpoint"]),
 		payloadString(payload["region"]),
 		payloadString(payload["bucket"]),
@@ -2627,7 +2645,17 @@ func (pm *ProjectionManager) handleStorageConfigCreated(ctx context.Context, eve
 		payloadBool(payload["enabled"]),
 		payload["created_at"], payload["updated_at"],
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to verify storage_config.created projection: %w", err)
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("storage_config.created projection affected no rows for tenant %s", tenantID)
+	}
+	return nil
 }
 
 func (pm *ProjectionManager) handleStorageConfigUpdated(ctx context.Context, event Event) error {
@@ -2635,12 +2663,16 @@ func (pm *ProjectionManager) handleStorageConfigUpdated(ctx context.Context, eve
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return fmt.Errorf("failed to unmarshal storage_config.updated: %w", err)
 	}
+	id, tenantID, err := storageProjectionIdentity(payload)
+	if err != nil {
+		return err
+	}
 	if pm.db == nil {
 		return nil
 	}
 
 	setClauses := []string{"updated_at = $2::timestamptz"}
-	args := []interface{}{payload["id"], payload["updated_at"]}
+	args := []interface{}{id, payload["updated_at"]}
 	argIndex := 3
 
 	for _, field := range []string{"endpoint", "region", "bucket", "access_key_id", "secret_access_key", "path_prefix"} {
@@ -2656,9 +2688,20 @@ func (pm *ProjectionManager) handleStorageConfigUpdated(ctx context.Context, eve
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE object_storage_configs SET %s WHERE id = $1", joinSetClauses(setClauses))
-	_, err := pm.db.ExecContext(ctx, query, args...)
-	return err
+	args = append(args, tenantID)
+	query := fmt.Sprintf("UPDATE object_storage_configs SET %s WHERE id = $1 AND tenant_id = $%d", joinSetClauses(setClauses), argIndex)
+	result, err := pm.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to verify storage_config.updated projection: %w", err)
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("storage_config.updated projection affected no rows for tenant %s", tenantID)
+	}
+	return nil
 }
 
 func (pm *ProjectionManager) handleStorageConfigDeleted(ctx context.Context, event Event) error {
@@ -2666,12 +2709,41 @@ func (pm *ProjectionManager) handleStorageConfigDeleted(ctx context.Context, eve
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return fmt.Errorf("failed to unmarshal storage_config.deleted: %w", err)
 	}
+	id, tenantID, err := storageProjectionIdentity(payload)
+	if err != nil {
+		return err
+	}
 	if pm.db == nil {
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, "DELETE FROM object_storage_configs WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
-	return err
+	var storedTenantID string
+	err = pm.db.GetContext(ctx, &storedTenantID, "SELECT tenant_id FROM object_storage_configs WHERE id = $1", id)
+	if err == sql.ErrNoRows {
+		// Projection replays may see an event that has already been applied.
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to resolve storage_config.deleted projection tenant: %w", err)
+	}
+	if storedTenantID != tenantID {
+		return fmt.Errorf("storage_config.deleted projection tenant mismatch for config %s", id)
+	}
+
+	result, err := pm.db.ExecContext(ctx, "DELETE FROM object_storage_configs WHERE id = $1 AND tenant_id = $2", id, tenantID)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to verify storage_config.deleted projection: %w", err)
+	}
+	if rowsAffected == 0 {
+		// A concurrent replay may have deleted the same owned row after the
+		// tenant check. The desired state is already reached.
+		return nil
+	}
+	return nil
 }
 
 // ─── Trooper Projections ─────────────────────────────────────────────────────

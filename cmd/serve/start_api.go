@@ -3098,8 +3098,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if err := apis.RegisterService(ctx, storageServer); err != nil {
 		return nil, err
 	}
+	var withStorageHTTPAuth func(http.Handler) http.Handler
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		storageAPIKeyInterceptor := middleware.NewAPIKeyInterceptorWithSessionDB(false, initRes.Primary.RW)
+		withStorageHTTPAuth = storageAPIKeyInterceptor.WithAPIKeyValidation
+	} else {
+		withStorageHTTPAuth = func(handler http.Handler) http.Handler {
+			return middleware.WithAPIKeyValidation(handler, false)
+		}
+	}
 	// HTTP upload proxy — bypasses presigned URLs to avoid browser CORS issues with R2/S3
-	apis.HandleFunc("/api/v1/storage/upload", storageServer.UploadProxyHandler())
+	apis.HandleFunc("/api/v1/storage/upload", withStorageHTTPAuth(storageServer.UploadProxyHandler()).ServeHTTP)
 
 	// Register Datasets gRPC service (Connect) - gated by evaluations feature
 	datasetServer := datasets.CreateDatasetServerWithContext(ctx)

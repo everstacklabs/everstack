@@ -287,7 +287,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	}
 
 	// Hash the key
-	hash, ok := apikeylib.Hash(key)
+	hash, ok := apikeylib.HashFromContext(ctx, key)
 	if !ok || strings.TrimSpace(hash) == "" {
 		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
@@ -314,7 +314,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		ctx = contextkeys.WithTenantID(ctx, orgID)
 		ctx = database.WithTenantSchema(ctx, orgID)
 	}
-	return contextkeys.WithTenantAuthenticated(ctx), nil
+	return contextkeys.WithAuthenticatedAPIKey(ctx, orgID, hash), nil
 }
 
 // applySessionContext validates a session cookie and, on success, returns a

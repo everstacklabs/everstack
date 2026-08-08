@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
+	"github.com/everstacklabs/everstack/internal/storageauth"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -26,20 +28,28 @@ type Usage struct {
 
 // GetUsage returns the current storage usage for a tenant.
 func (q *QuotaEnforcer) GetUsage(ctx context.Context, tenantID string) (*Usage, error) {
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUsageRead, tenantID); err != nil {
+		return nil, err
+	}
 	var usage Usage
 	err := q.db.GetContext(ctx, &usage,
 		`SELECT tenant_id, total_bytes, object_count FROM object_storage_usage WHERE tenant_id = $1`,
 		tenantID,
 	)
-	if err != nil {
-		// No usage record yet — return zeros
+	if err == sql.ErrNoRows {
 		return &Usage{TenantID: tenantID}, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &usage, nil
 }
 
 // CheckQuota checks if a tenant can store additional bytes.
 func (q *QuotaEnforcer) CheckQuota(ctx context.Context, tenantID string, additionalBytes int64, quotaBytes int64) error {
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUploadInitiate, tenantID); err != nil {
+		return err
+	}
 	if quotaBytes <= 0 {
 		// Unlimited or not configured
 		return nil
@@ -60,6 +70,9 @@ func (q *QuotaEnforcer) CheckQuota(ctx context.Context, tenantID string, additio
 
 // IncrementUsage atomically increments the storage usage for a tenant.
 func (q *QuotaEnforcer) IncrementUsage(ctx context.Context, tenantID string, sizeBytes int64) error {
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUsageUpdate, tenantID); err != nil {
+		return err
+	}
 	_, err := q.db.ExecContext(ctx, `
 		INSERT INTO object_storage_usage (tenant_id, total_bytes, object_count, updated_at)
 		VALUES ($1, $2, 1, NOW())
@@ -73,6 +86,9 @@ func (q *QuotaEnforcer) IncrementUsage(ctx context.Context, tenantID string, siz
 
 // DecrementUsage atomically decrements the storage usage for a tenant.
 func (q *QuotaEnforcer) DecrementUsage(ctx context.Context, tenantID string, sizeBytes int64) error {
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUsageUpdate, tenantID); err != nil {
+		return err
+	}
 	_, err := q.db.ExecContext(ctx, `
 		UPDATE object_storage_usage SET
 			total_bytes = GREATEST(0, total_bytes - $2),

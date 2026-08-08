@@ -207,7 +207,48 @@ func TestModelCoarseMatrix(t *testing.T) {
 	if Can(RoleViewer, PermResourceEdit) {
 		t.Error("viewer must NOT edit resources")
 	}
+	if !Can(RoleAdmin, PermStorageManage) {
+		t.Error("admin should manage tenant storage")
+	}
+	if Can(RoleMember, PermStorageManage) {
+		t.Error("member must NOT manage storage connections")
+	}
+	if !Can(RoleMember, PermStorageWrite) {
+		t.Error("member should write storage objects")
+	}
+	if !Can(RoleViewer, PermStorageRead) || Can(RoleViewer, PermStorageWrite) {
+		t.Error("viewer storage permissions should be read-only")
+	}
 	if !RoleOwner.AtLeast(RoleAdmin) || RoleViewer.AtLeast(RoleAdmin) {
 		t.Error("role ranking incorrect")
+	}
+}
+
+func TestStoragePermissionsResolveAgainstTenantContainers(t *testing.T) {
+	e := buildWorld(t)
+	tests := []struct {
+		name       string
+		user       string
+		permission Permission
+		object     Object
+		want       bool
+	}{
+		{name: "owner manages organization storage", user: "alice", permission: PermStorageManage, object: Org("acme"), want: true},
+		{name: "member cannot manage organization storage", user: "bob", permission: PermStorageManage, object: Org("acme"), want: false},
+		{name: "member writes instance storage", user: "bob", permission: PermStorageWrite, object: Instance("inst1"), want: true},
+		{name: "viewer reads instance storage", user: "carol", permission: PermStorageRead, object: Instance("inst1"), want: true},
+		{name: "viewer cannot write instance storage", user: "carol", permission: PermStorageWrite, object: Instance("inst1"), want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := e.CheckPermission(context.Background(), tt.user, tt.permission, tt.object)
+			if err != nil {
+				t.Fatalf("CheckPermission() error = %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("CheckPermission() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/storageauth"
+	"github.com/google/uuid"
 )
 
 // StorageCommandHandler handles storage config and object commands.
@@ -43,13 +44,13 @@ func (h *StorageCommandHandler) handleConfigure(ctx context.Context, cmd *Config
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionConnectionConfigure, cmd.TenantID); err != nil {
+		return nil, err
+	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 
 	tenantID := cmd.TenantID
-	if tenantID == "" {
-		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
-	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -60,20 +61,20 @@ func (h *StorageCommandHandler) handleConfigure(ctx context.Context, cmd *Config
 	).Debug("processing storage configure command")
 
 	payload := map[string]interface{}{
-		"id":               uuid.New().String(),
-		"tenant_id":        tenantID,
-		"provider":         cmd.Provider,
-		"endpoint":         cmd.Endpoint,
-		"region":           cmd.Region,
-		"bucket":           cmd.Bucket,
-		"access_key_id":    cmd.AccessKeyID,
+		"id":                uuid.New().String(),
+		"tenant_id":         tenantID,
+		"provider":          cmd.Provider,
+		"endpoint":          cmd.Endpoint,
+		"region":            cmd.Region,
+		"bucket":            cmd.Bucket,
+		"access_key_id":     cmd.AccessKeyID,
 		"secret_access_key": cmd.SecretAccessKey,
-		"path_prefix":      cmd.PathPrefix,
-		"is_default":       cmd.IsDefault,
-		"enabled":          true,
-		"created_at":       now.Format(time.RFC3339),
-		"updated_at":       now.Format(time.RFC3339),
-		"correlation_id":   correlationID,
+		"path_prefix":       cmd.PathPrefix,
+		"is_default":        cmd.IsDefault,
+		"enabled":           true,
+		"created_at":        now.Format(time.RFC3339),
+		"updated_at":        now.Format(time.RFC3339),
+		"correlation_id":    correlationID,
 	}
 
 	data, _ := json.Marshal(payload)
@@ -90,13 +91,13 @@ func (h *StorageCommandHandler) handleUpdateConfig(ctx context.Context, cmd *Upd
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionConnectionUpdate, cmd.TenantID); err != nil {
+		return nil, err
+	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 
 	tenantID := cmd.TenantID
-	if tenantID == "" {
-		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
-	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -148,13 +149,13 @@ func (h *StorageCommandHandler) handleDeleteConfig(ctx context.Context, cmd *Del
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionConnectionDelete, cmd.TenantID); err != nil {
+		return nil, err
+	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 
 	tenantID := cmd.TenantID
-	if tenantID == "" {
-		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
-	}
 
 	payload := map[string]interface{}{
 		"id":             cmd.ConfigID,
@@ -177,13 +178,13 @@ func (h *StorageCommandHandler) handleCompleteUpload(ctx context.Context, cmd *C
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUploadComplete, cmd.TenantID); err != nil {
+		return nil, err
+	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 
 	tenantID := cmd.TenantID
-	if tenantID == "" {
-		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
-	}
 
 	payload := map[string]interface{}{
 		"id":              cmd.ObjectID,
@@ -209,13 +210,13 @@ func (h *StorageCommandHandler) handleDeleteObject(ctx context.Context, cmd *Del
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionObjectDelete, cmd.TenantID); err != nil {
+		return nil, err
+	}
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 
 	tenantID := cmd.TenantID
-	if tenantID == "" {
-		tenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
-	}
 
 	payload := map[string]interface{}{
 		"id":             cmd.ObjectID,

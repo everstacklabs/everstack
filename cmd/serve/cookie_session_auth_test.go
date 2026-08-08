@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
@@ -129,6 +130,48 @@ func TestCookieSessionAuth_SetsTenantAuthenticatedFlag(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	if !called {
 		t.Fatal("downstream handler should be invoked")
+	}
+}
+
+func TestCookieSessionAuth_PreservesVerifiedMembershipRole(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	xdb := sqlx.NewDb(db, "sqlmock")
+
+	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+		WithArgs("session-token").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("user-1"))
+	mock.ExpectQuery(`SELECT organization_id::text AS organization_id, COALESCE\(role, ''\) AS role[\s\S]*FROM everstack\.organization_members`).
+		WithArgs("user-1").
+		WillReturnRows(sqlmock.NewRows([]string{"organization_id", "role"}).AddRow("tenant-1", "admin"))
+
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := contextkeys.CloudUserIDFromContext(r.Context()); got != "user-1" {
+			t.Errorf("cloud user id = %q, want user-1", got)
+		}
+		if got := contextkeys.GetTenantID(r.Context()); got != "tenant-1" {
+			t.Errorf("tenant id = %q, want tenant-1", got)
+		}
+		if got := contextkeys.GetUserRole(r.Context()); got != "admin" {
+			t.Errorf("user role = %q, want admin", got)
+		}
+		if !contextkeys.IsTenantAuthenticated(r.Context()) {
+			t.Error("tenant-authenticated marker was not set")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "" // Exercise self-hosted membership resolution, not tenant_config.
+	req.AddCookie(&http.Cookie{Name: "es_tenant_session", Value: "session-token"})
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

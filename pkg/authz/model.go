@@ -58,11 +58,11 @@ type Permission string
 
 const (
 	// Organization-scoped.
-	PermOrgView         Permission = "org:view"
-	PermOrgManageMembers Permission = "org:manage_members"
-	PermOrgManageBilling Permission = "org:manage_billing"
+	PermOrgView             Permission = "org:view"
+	PermOrgManageMembers    Permission = "org:manage_members"
+	PermOrgManageBilling    Permission = "org:manage_billing"
 	PermOrgManageWorkspaces Permission = "org:manage_workspaces"
-	PermOrgDelete       Permission = "org:delete"
+	PermOrgDelete           Permission = "org:delete"
 
 	// Workspace-scoped management (create/update/delete a workspace and manage
 	// its members). Resolves to workspace admin (which org owners/admins inherit).
@@ -75,6 +75,13 @@ const (
 	PermResourceCreate Permission = "resource:create"
 	PermResourceEdit   Permission = "resource:edit"
 	PermResourceDelete Permission = "resource:delete"
+
+	// Tenant-scoped object storage. Storage connection management is kept
+	// separate from object writes so a member can use storage without gaining
+	// access to customer-managed credentials or administrative reconciliation.
+	PermStorageRead   Permission = "storage:read"
+	PermStorageWrite  Permission = "storage:write"
+	PermStorageManage Permission = "storage:manage"
 )
 
 // AllPermissions lists every permission in the catalog. Used to generate the
@@ -83,6 +90,7 @@ var AllPermissions = []Permission{
 	PermOrgView, PermOrgManageMembers, PermOrgManageBilling, PermOrgManageWorkspaces, PermOrgDelete,
 	PermWorkspaceManage,
 	PermResourceView, PermResourceCreate, PermResourceEdit, PermResourceDelete,
+	PermStorageRead, PermStorageWrite, PermStorageManage,
 }
 
 // coarseMatrix is the role -> permissions mapping for the coarse layer. It is
@@ -94,18 +102,22 @@ var coarseMatrix = map[Role]map[Permission]bool{
 		PermOrgView: true, PermOrgManageMembers: true, PermOrgManageBilling: true,
 		PermOrgManageWorkspaces: true, PermOrgDelete: true, PermWorkspaceManage: true,
 		PermResourceView: true, PermResourceCreate: true, PermResourceEdit: true, PermResourceDelete: true,
+		PermStorageRead: true, PermStorageWrite: true, PermStorageManage: true,
 	},
 	RoleAdmin: {
 		PermOrgView: true, PermOrgManageMembers: true, PermOrgManageWorkspaces: true, PermWorkspaceManage: true,
 		PermResourceView: true, PermResourceCreate: true, PermResourceEdit: true, PermResourceDelete: true,
+		PermStorageRead: true, PermStorageWrite: true, PermStorageManage: true,
 	},
 	RoleMember: {
-		PermOrgView: true,
+		PermOrgView:      true,
 		PermResourceView: true, PermResourceCreate: true, PermResourceEdit: true,
+		PermStorageRead: true, PermStorageWrite: true,
 	},
 	RoleViewer: {
 		PermOrgView:      true,
 		PermResourceView: true,
+		PermStorageRead:  true,
 	},
 }
 

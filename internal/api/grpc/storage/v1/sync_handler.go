@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/google/uuid"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	storagepkg "github.com/everstacklabs/everstack/internal/storage"
+	"github.com/everstacklabs/everstack/internal/storageauth"
+	"github.com/google/uuid"
 )
 
 // SyncHandler returns an http.HandlerFunc that lists objects directly from the
@@ -30,26 +30,22 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 			return
 		}
 
+		tenantID, err := s.authorizeStorage(r.Context(), storageauth.ActionAdminSync)
+		if err != nil {
+			writeStorageAuthorizationError(w, err)
+			return
+		}
+
 		if s.db == nil {
 			http.Error(w, "database not available", http.StatusInternalServerError)
 			return
 		}
 
 		var body struct {
-			TenantID string `json:"tenant_id"`
 			ConfigID string `json:"config_id"`
 		}
 		if r.Body != nil && r.ContentLength > 0 {
 			_ = json.NewDecoder(r.Body).Decode(&body)
-		}
-
-		tenantID := s.getTenantID(r.Context(), body.TenantID)
-		if tenantID == "" {
-			tenantID = contextkeys.GetTenantID(r.Context())
-		}
-		if tenantID == "" {
-			http.Error(w, "tenant_id required", http.StatusBadRequest)
-			return
 		}
 
 		// If a specific config_id is provided, sync only that one.

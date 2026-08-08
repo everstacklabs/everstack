@@ -30,6 +30,11 @@ var cookieSessionCookieAliases = []string{
 	"everstack_session",
 }
 
+type cookieOrganizationMembership struct {
+	OrganizationID string `db:"organization_id"`
+	Role           string `db:"role"`
+}
+
 // cookieSessionAuthMiddleware enriches the request context with the cloud
 // user's UUID, the tenant-authenticated flag, and the resolved tenant
 // ID when a valid session cookie is present.
@@ -56,7 +61,7 @@ var cookieSessionCookieAliases = []string{
 // (fail closed).
 //
 // Scope: this middleware sets CloudUserID + TenantAuthenticated +
-// TenantID. It does NOT redirect on missing cookie, NOT mirror
+// TenantID + the verified membership role. It does NOT redirect on missing cookie, NOT mirror
 // cookies, NOT touch shadow sessions — those belong to the full
 // TenantMiddleware. We just stop the "cookie present but ignored" leak.
 //
@@ -128,6 +133,7 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			// org membership for self-hosted (no tenant_config table)
 			// or non-instance hosts.
 			var tenantID string
+			var userRole string
 			var tenantOK bool
 
 			if host := r.Host; host != "" {
@@ -135,9 +141,14 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 				if err == nil && instanceID != "" {
 					// Verify the authenticated user belongs to this
 					// instance's org before trusting the hostname.
-					var isMember bool
-					if isMember {
+					var role string
+					membershipErr := db.GetContext(lookupCtx, &role,
+						`SELECT COALESCE(role, '') FROM everstack.organization_members
+						 WHERE user_id = $1 AND organization_id = $2::uuid
+						 LIMIT 1`, userID, orgID)
+					if membershipErr == nil {
 						tenantID = instanceID
+						userRole = strings.TrimSpace(role)
 						tenantOK = true
 					}
 				}
@@ -146,16 +157,29 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			if !tenantOK {
 				// Fallback: org membership resolution for self-hosted
 				// deployments that don't have tenant_config.
-				var memberships []string
+				var memberships []cookieOrganizationMembership
 				if err := db.SelectContext(lookupCtx, &memberships,
-					`SELECT organization_id::text FROM everstack.organization_members
+					`SELECT organization_id::text AS organization_id, COALESCE(role, '') AS role
+					 FROM everstack.organization_members
 					 WHERE user_id = $1`, userID); err != nil {
 					logger.WithError(err).SetFields(
 						"cloud_user_id", userID,
 					).Warn("cookie_session_auth: membership lookup failed — request will land without tenant context")
 				}
+				membershipIDs := make([]string, 0, len(memberships))
+				for _, membership := range memberships {
+					membershipIDs = append(membershipIDs, membership.OrganizationID)
+				}
 				headerOrg := r.Header.Get(activeOrgHeader)
-				tenantID, tenantOK = pickActiveOrg(memberships, headerOrg)
+				tenantID, tenantOK = pickActiveOrg(membershipIDs, headerOrg)
+				if tenantOK {
+					for _, membership := range memberships {
+						if membership.OrganizationID == tenantID {
+							userRole = strings.TrimSpace(membership.Role)
+							break
+						}
+					}
+				}
 				if !tenantOK {
 					logger.WithFields(
 						"cloud_user_id", userID,
@@ -169,6 +193,9 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			if tenantID != "" {
 				ctx = contextkeys.WithTenantID(ctx, tenantID)
 				ctx = database.WithTenantSchema(ctx, tenantID)
+			}
+			if userRole != "" {
+				ctx = contextkeys.WithUserRole(ctx, userRole)
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
