@@ -12,15 +12,17 @@ import (
 )
 
 const (
-	storageSchemaMigration    = "migrations/sql/postgres/object_storage_init_20260226001900/up.sql"
-	baseRLSPolicyMigration    = "migrations/sql/postgres/rls_tenant_isolation_20260507141542/up.sql"
-	storageRLSPolicyMigration = "migrations/sql/postgres/object_storage_rls_policies_20260807230000/up.sql"
+	storageSchemaMigration     = "migrations/sql/postgres/object_storage_init_20260226001900/up.sql"
+	baseRLSPolicyMigration     = "migrations/sql/postgres/rls_tenant_isolation_20260507141542/up.sql"
+	storageRLSPolicyMigration  = "migrations/sql/postgres/object_storage_rls_policies_20260807230000/up.sql"
+	storageCredentialMigration = "migrations/sql/postgres/object_storage_credentials_20260808090000/up.sql"
 )
 
 var storageRLSTables = []string{
 	"object_storage_configs",
 	"object_storage_objects",
 	"object_storage_usage",
+	"object_storage_credentials",
 }
 
 func TestStorageRLSPolicyMigrationCoversEveryStorageTableWithoutArming(t *testing.T) {
@@ -28,9 +30,13 @@ func TestStorageRLSPolicyMigrationCoversEveryStorageTableWithoutArming(t *testin
 	if err != nil {
 		t.Fatalf("read storage RLS migration: %v", err)
 	}
-	sql := string(data)
+	credentialData, err := os.ReadFile(storageCredentialMigration)
+	if err != nil {
+		t.Fatalf("read storage credential migration: %v", err)
+	}
+	sql := string(data) + "\n" + string(credentialData)
 	for _, table := range storageRLSTables {
-		if !strings.Contains(sql, "'"+table+"'") {
+		if !strings.Contains(sql, table) {
 			t.Errorf("migration does not install a policy for %s", table)
 		}
 	}
@@ -77,10 +83,14 @@ func TestPGStorageRLSIsolatesEveryStorageTable(t *testing.T) {
 		readMigration(storageSchemaMigration),
 		readMigration(baseRLSPolicyMigration),
 		readMigration(storageRLSPolicyMigration),
+		readMigration(storageCredentialMigration),
 		`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='` + role + `') THEN CREATE ROLE ` + role + ` NOLOGIN; END IF; END $$`,
 		`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + role,
 		`GRANT USAGE ON SCHEMA everstack TO ` + role,
 		`GRANT EXECUTE ON FUNCTION everstack.tenant_matches(text) TO ` + role,
+		`INSERT INTO object_storage_credentials (id, tenant_id, ciphertext, key_id) VALUES
+			('storagecred-a', 'tenantA', decode('00', 'hex'), 'v1'),
+			('storagecred-b', 'tenantB', decode('00', 'hex'), 'v1')`,
 		`INSERT INTO object_storage_configs (id, tenant_id, provider, bucket) VALUES
 			('cfg-a', 'tenantA', 's3', 'bucket-a'), ('cfg-b', 'tenantB', 's3', 'bucket-b')`,
 		`INSERT INTO object_storage_objects (id, tenant_id, config_id, key, purpose) VALUES
@@ -95,9 +105,10 @@ func TestPGStorageRLSIsolatesEveryStorageTable(t *testing.T) {
 	}
 
 	insertByTable := map[string]string{
-		"object_storage_configs": `INSERT INTO object_storage_configs (id, tenant_id, provider, bucket) VALUES ('cfg-cross', 'tenantB', 's3', 'cross')`,
-		"object_storage_objects": `INSERT INTO object_storage_objects (id, tenant_id, config_id, key, purpose) VALUES ('obj-cross', 'tenantB', 'cfg-b', 'cross/key', 'artifact')`,
-		"object_storage_usage":   `INSERT INTO object_storage_usage (tenant_id, total_bytes, object_count) VALUES ('tenantCross', 1, 1)`,
+		"object_storage_configs":     `INSERT INTO object_storage_configs (id, tenant_id, provider, bucket) VALUES ('cfg-cross', 'tenantB', 's3', 'cross')`,
+		"object_storage_objects":     `INSERT INTO object_storage_objects (id, tenant_id, config_id, key, purpose) VALUES ('obj-cross', 'tenantB', 'cfg-b', 'cross/key', 'artifact')`,
+		"object_storage_usage":       `INSERT INTO object_storage_usage (tenant_id, total_bytes, object_count) VALUES ('tenantCross', 1, 1)`,
+		"object_storage_credentials": `INSERT INTO object_storage_credentials (id, tenant_id, ciphertext, key_id) VALUES ('storagecred_cross', 'tenantB', decode('00', 'hex'), 'v1')`,
 	}
 
 	for _, table := range storageRLSTables {

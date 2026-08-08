@@ -21,6 +21,7 @@ type EventSubscription struct {
 	EventStream string
 	Handler     EventHandler
 	Active      bool
+	Critical    bool
 }
 
 // InMemoryEventBus implements the Bus interface for in-process event publishing.
@@ -40,6 +41,16 @@ func NewInMemoryEventBus() *InMemoryEventBus {
 
 // Subscribe registers an event handler for specific event types.
 func (bus *InMemoryEventBus) Subscribe(subscriptionID, eventType, eventStream string, handler EventHandler) error {
+	return bus.subscribe(subscriptionID, eventType, eventStream, handler, false)
+}
+
+// SubscribeCritical registers a handler that must complete successfully before
+// Publish returns.
+func (bus *InMemoryEventBus) SubscribeCritical(subscriptionID, eventType, eventStream string, handler EventHandler) error {
+	return bus.subscribe(subscriptionID, eventType, eventStream, handler, true)
+}
+
+func (bus *InMemoryEventBus) subscribe(subscriptionID, eventType, eventStream string, handler EventHandler, critical bool) error {
 	bus.mu.Lock()
 	defer bus.mu.Unlock()
 
@@ -49,6 +60,7 @@ func (bus *InMemoryEventBus) Subscribe(subscriptionID, eventType, eventStream st
 		EventStream: eventStream,
 		Handler:     handler,
 		Active:      true,
+		Critical:    critical,
 	}
 
 	bus.subscriptions[subscriptionID] = subscription
@@ -117,13 +129,9 @@ func (bus *InMemoryEventBus) Publish(ctx context.Context, events ...Event) error
 		"correlation_id", correlationID,
 	).Debug("publishing events to bus")
 
-	bus.mu.RLock()
-	defer bus.mu.RUnlock()
-
 	for _, event := range events {
-		// Find subscribers for this event type
-		subscriberIDs, exists := bus.subscribers[event.Type]
-		if !exists || len(subscriberIDs) == 0 {
+		subscriptions := bus.subscriptionsFor(event)
+		if len(subscriptions) == 0 {
 			logger.WithFields(
 				"event_type", event.Type,
 				"event_id", event.ID,
@@ -132,18 +140,15 @@ func (bus *InMemoryEventBus) Publish(ctx context.Context, events ...Event) error
 			continue
 		}
 
-		// Publish to each subscriber
-		for _, subID := range subscriberIDs {
-			subscription, exists := bus.subscriptions[subID]
-			if !exists || !subscription.Active {
+		for _, subscription := range subscriptions {
+			subscription := subscription
+			if subscription.Critical {
+				if err := bus.handle(ctx, correlationID, &subscription, event); err != nil {
+					return fmt.Errorf("critical event handler %s failed: %w", subscription.ID, err)
+				}
 				continue
 			}
-
-			// Filter by stream if specified
-			if subscription.EventStream != "" && subscription.EventStream != event.Stream {
-				continue
-			}
-
+			go func() { _ = bus.handle(ctx, correlationID, &subscription, event) }()
 		}
 	}
 
@@ -165,6 +170,79 @@ func (bus *InMemoryEventBus) Publish(ctx context.Context, events ...Event) error
 	return nil
 }
 
+func (bus *InMemoryEventBus) subscriptionsFor(event Event) []EventSubscription {
+	bus.mu.RLock()
+	defer bus.mu.RUnlock()
+
+	subscriberIDs := bus.subscribers[event.Type]
+	result := make([]EventSubscription, 0, len(subscriberIDs))
+	for _, subID := range subscriberIDs {
+		subscription, exists := bus.subscriptions[subID]
+		if !exists || !subscription.Active {
+			continue
+		}
+		if subscription.EventStream != "" && subscription.EventStream != event.Stream {
+			continue
+		}
+		result = append(result, *subscription)
+	}
+	return result
+}
+
+func (bus *InMemoryEventBus) handle(ctx context.Context, correlationID string, sub *EventSubscription, evt Event) error {
+	start := time.Now()
+	logger.WithFields(
+		"subscription_id", sub.ID,
+		"event_type", evt.Type,
+		"event_id", evt.ID,
+		"correlation_id", correlationID,
+	).Debug("handling event")
+
+	// Event persistence has already committed. Decouple from request
+	// cancellation while carrying the authenticated tenant identity.
+	bg := correlation.WithCorrelationID(context.Background(), correlationID)
+	if tenantID := contextkeys.GetTenantID(ctx); tenantID != "" {
+		bg = contextkeys.WithTenantID(bg, tenantID)
+	}
+	if schema := TenantSchemaFromContext(ctx); schema != "" {
+		bg = WithTenantSchema(bg, schema)
+	}
+	ctxEvt, cancel := context.WithTimeout(bg, 10*time.Second)
+	defer cancel()
+
+	err := sub.Handler(ctxEvt, evt)
+	elapsed := time.Since(start).Milliseconds()
+	if err != nil {
+		logger.WithFields(
+			"subscription_id", sub.ID,
+			"event_type", evt.Type,
+			"event_id", evt.ID,
+			"correlation_id", correlationID,
+			"error", err.Error(),
+			"elapsed_ms", elapsed,
+		).Error("event handler failed")
+		return err
+	}
+	if elapsed > 2000 {
+		logger.WithFields(
+			"subscription_id", sub.ID,
+			"event_type", evt.Type,
+			"event_id", evt.ID,
+			"correlation_id", correlationID,
+			"elapsed_ms", elapsed,
+		).Warn("event handler slow (possible pool pressure)")
+	} else {
+		logger.WithFields(
+			"subscription_id", sub.ID,
+			"event_type", evt.Type,
+			"event_id", evt.ID,
+			"correlation_id", correlationID,
+			"elapsed_ms", elapsed,
+		).Debug("event handled successfully")
+	}
+	return nil
+}
+
 // GetSubscriptions returns information about active subscriptions.
 func (bus *InMemoryEventBus) GetSubscriptions() map[string]*EventSubscription {
 	bus.mu.RLock()
@@ -178,6 +256,7 @@ func (bus *InMemoryEventBus) GetSubscriptions() map[string]*EventSubscription {
 			EventType:   sub.EventType,
 			EventStream: sub.EventStream,
 			Active:      sub.Active,
+			Critical:    sub.Critical,
 			Handler:     nil, // Don't expose the handler function
 		}
 	}

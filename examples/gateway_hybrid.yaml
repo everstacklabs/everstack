@@ -199,6 +199,14 @@ secret_manager:
   type: gcp # EVS_SECRET_MANAGER_TYPE (vault, gcp, azure, aws, infisical)
   refresh_interval: 5m # EVS_SECRET_MANAGER_REFRESH_INTERVAL
   cache_ttl: 10m # EVS_SECRET_MANAGER_CACHE_TTL
+  storage_credentials:
+    backend: postgres # EVS_STORAGE_CREDENTIAL_BACKEND (postgres or vault)
+    key_id: v1 # EVS_STORAGE_CREDENTIAL_KEY_ID
+    # Required before storage credential cutover. Inject from a deployment
+    # secret; never commit the value to this file.
+    master_key: "" # EVS_STORAGE_CREDENTIAL_MASTER_KEY
+    previous_keys: "" # EVS_STORAGE_CREDENTIAL_PREVIOUS_KEYS (JSON map during rotation)
+    path_prefix: "everstack/storage-credentials" # EVS_STORAGE_CREDENTIAL_PATH_PREFIX
   retry:
     max_attempts: 3 # EVS_SECRET_MANAGER_RETRY_MAX_ATTEMPTS
     backoff_duration: 1s # EVS_SECRET_MANAGER_RETRY_BACKOFF_DURATION

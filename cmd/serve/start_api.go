@@ -122,6 +122,7 @@ import (
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	evalrunner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
+	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	s3pkg "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/internal/telemetry/aggregator"
@@ -169,6 +170,68 @@ var cookieSessionAuthDB *sqlx.DB
 type dbHealth struct{ check func(context.Context) error }
 
 func (d dbHealth) Health(c context.Context) error { return d.check(c) }
+
+func newStorageCredentialStore(db *sqlx.DB, config *validator.Config) (storagecredentials.Store, error) {
+	if db == nil {
+		return nil, storagecredentials.ErrStoreNotConfigured
+	}
+	if config == nil || config.SecretManager == nil || config.SecretManager.StorageCredentials == nil {
+		return storagecredentials.NewConfiguredPostgresStore(db)
+	}
+	configured := config.SecretManager.StorageCredentials
+	backend := strings.ToLower(strings.TrimSpace(configured.Backend))
+	if backend == "" || backend == "inherit" {
+		if strings.EqualFold(strings.TrimSpace(config.SecretManager.Type), "vault") {
+			backend = "vault"
+		} else {
+			backend = "postgres"
+		}
+	}
+	if backend == "vault" {
+		if config.SecretManager.Vault == nil {
+			return nil, fmt.Errorf("vault storage credential backend is missing vault configuration")
+		}
+		vault := config.SecretManager.Vault
+		vaultStore, err := storagecredentials.NewVaultStore(db, storagecredentials.VaultConfig{
+			Address: vault.Address, Token: vault.Token, Namespace: vault.Namespace,
+			MountPath: vault.MountPath, PathPrefix: configured.PathPrefix,
+		}, nil)
+		if err != nil {
+			return nil, err
+		}
+		// Keep previously backfilled PostgreSQL references readable while new
+		// writes move to Vault. Once those connections are rotated, operators
+		// can remove the local keyring.
+		if strings.TrimSpace(configured.MasterKey) != "" {
+			keyring, err := storagecredentials.NewKeyringConfig(configured.KeyID, configured.MasterKey, configured.PreviousKeys)
+			if err != nil {
+				return nil, err
+			}
+			cipher, err := storagecredentials.NewEnvelopeCipherFromConfig(keyring)
+			if err != nil {
+				return nil, err
+			}
+			fallback, err := storagecredentials.NewPostgresStore(db, cipher)
+			if err != nil {
+				return nil, err
+			}
+			vaultStore.SetFallback(fallback)
+		}
+		return vaultStore, nil
+	}
+	if backend != "postgres" {
+		return nil, fmt.Errorf("unsupported storage credential backend %q", backend)
+	}
+	keyring, err := storagecredentials.NewKeyringConfig(configured.KeyID, configured.MasterKey, configured.PreviousKeys)
+	if err != nil {
+		return nil, err
+	}
+	cipher, err := storagecredentials.NewEnvelopeCipherFromConfig(keyring)
+	if err != nil {
+		return nil, err
+	}
+	return storagecredentials.NewPostgresStore(db, cipher)
+}
 
 // statusRecorder captures status code and response size
 type statusRecorder struct {
@@ -1686,6 +1749,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		agentsDB = initRes.Primary.RW
 	}
+	var storageCredentialStore storagecredentials.Store
+	if agentsDB != nil {
+		configured, credentialErr := newStorageCredentialStore(agentsDB, config)
+		if credentialErr != nil {
+			logger.WithError(credentialErr).Warn("storage credential backend unavailable")
+		} else {
+			storageCredentialStore = configured
+		}
+	}
+	if agentsCqrsSystem != nil && agentsCqrsSystem.ProjectionManager != nil {
+		agentsCqrsSystem.ProjectionManager.SetStorageCredentialStore(storageCredentialStore)
+	}
 	// Pass the shared Redis client (if available) to enable cross-instance
 	// session routing and approval delivery.
 	var agentsRedis *redis.Client
@@ -1693,6 +1768,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		agentsRedis = redisClient.Client()
 	}
 	agentsServer := agents.CreateServerWithDeps(ctx, gwServer.GetRegistry(ctx), gwServer.GetRouter(ctx), gwServer.GetToolLoopManager(), agentsCqrsSystem, agentsDB, agentsRedis)
+	agentsServer.SetStorageCredentialStore(storageCredentialStore)
 	agentsServer.SetProviderRefresher(gwServer)
 
 	// Sandbox ownership enforcement: reject (instead of audit-logging)
@@ -1971,7 +2047,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					if prov := volstore.New(agentsDB, volstore.Config{
 						AccountID: os.Getenv("EVS_SANDBOX_R2_ACCOUNT_ID"),
 						APIToken:  os.Getenv("EVS_SANDBOX_R2_CF_API_TOKEN"),
-					}); prov != nil {
+					}, storageCredentialStore); prov != nil {
 						agentsServer.SetVolumeProvisioner(prov)
 						logger.Info("sandbox: volume bucket provisioner enabled")
 					}
@@ -2728,7 +2804,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// ─── Storage service (created early so voice + workflows can use it) ──
-	storageServer := storagesvc.CreateServerWithDeps(ctx, nil, initRes.Primary.RW)
+	storageServer := storagesvc.CreateServerWithSecurityDeps(ctx, nil, initRes.Primary.RW, storageCredentialStore, nil)
 
 	// ─── Voice Clone Profiles ────────────────────────────────────────
 	if agentsDB != nil {

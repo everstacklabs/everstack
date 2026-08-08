@@ -165,12 +165,13 @@ func MustNewConfig(v *viper.Viper, embeddedDefaults *EmbeddedDefaults) *validato
 	}
 
 	config := &validator.Config{
-		Server:   serverConfig,
-		Gateway:  gatewayConfig,
-		Features: userConfig.Features,
-		Database: userConfig.Database,
-		Cache:    userConfig.Cache, // Load cache configuration from user config
-		Auth:     userConfig.Auth,  // Load auth configuration from user config
+		Server:        serverConfig,
+		Gateway:       gatewayConfig,
+		SecretManager: userConfig.SecretManager,
+		Features:      userConfig.Features,
+		Database:      userConfig.Database,
+		Cache:         userConfig.Cache, // Load cache configuration from user config
+		Auth:          userConfig.Auth,  // Load auth configuration from user config
 		// Other components will be loaded as you implement them
 	}
 

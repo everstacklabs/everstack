@@ -144,6 +144,16 @@ secret_manager:
   type: "env" # env, vault, gcp, azure, aws, infisical
   refresh_interval: "5m"
   cache_ttl: "10m"
+
+  # External object-storage credential envelope encryption. Prefer injecting
+  # the master key through EVS_STORAGE_CREDENTIAL_MASTER_KEY.
+  storage_credentials:
+    backend: "inherit" # inherit, postgres, or vault
+    key_id: "v1"
+    master_key: ""
+    previous_keys: ""
+    path_prefix: "everstack/storage-credentials"
+
   retry:
     max_attempts: 3
     backoff_duration: "1s"

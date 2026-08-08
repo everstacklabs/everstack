@@ -107,6 +107,7 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(serve.New(server, embeddedDefaults))
 	rootCmd.AddCommand(migrate.New())
 	rootCmd.AddCommand(backfill.New())
+	rootCmd.AddCommand(backfill.NewStorageCredentialBackfillCommand())
 	rootCmd.AddCommand(version.New())
 	rootCmd.AddCommand(otel.New())
 	rootCmd.AddCommand(memory.New())

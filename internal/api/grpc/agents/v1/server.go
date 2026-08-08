@@ -36,6 +36,7 @@ import (
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	"github.com/everstacklabs/everstack/internal/storage"
+	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/storageauth"
 	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
@@ -70,6 +71,7 @@ type Server struct {
 	engine                   *agentrt.Engine          // Agent runtime engine
 	sessionMgr               *agentrt.SessionManager  // Process-level session registry
 	db                       *sqlx.DB                 // Database for direct queries (approvals, etc.)
+	storageCredentialStore   storagecredentials.Store // Encrypted external storage credentials (may be nil)
 	sandboxMgr               *sandbox.SandboxManager  // Sandbox environment manager (may be nil)
 	browserPool              *browserpool.Pool        // Standalone browser pool (may be nil)
 	sandboxOwnershipEnforce  bool                     // When true, the sandbox-ownership interceptor rejects cross-tenant access; when false it audit-logs only.
@@ -221,6 +223,12 @@ func CreateServerWithDeps(ctx context.Context, registry *gw.Registry, router *gw
 		sandboxOwnershipEnforce: true,
 		lifecycleBus:            agentrt.NewLocalLifecycleBus(),
 	}
+}
+
+// SetStorageCredentialStore injects the shared, layered-config credential
+// backend used by external connections and sandbox-volume artifacts.
+func (s *Server) SetStorageCredentialStore(store storagecredentials.Store) {
+	s.storageCredentialStore = store
 }
 
 // SetLifecycleBus replaces the default no-op lifecycle bus with a
@@ -1647,17 +1655,16 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 	}
 
 	var cfg struct {
-		ID              string `db:"id"`
-		Bucket          string `db:"bucket"`
-		Endpoint        string `db:"endpoint"`
-		Region          string `db:"region"`
-		Provider        string `db:"provider"`
-		PathPrefix      string `db:"path_prefix"`
-		AccessKeyID     string `db:"access_key_id"`
-		SecretAccessKey string `db:"secret_access_key"`
+		ID            string `db:"id"`
+		Bucket        string `db:"bucket"`
+		Endpoint      string `db:"endpoint"`
+		Region        string `db:"region"`
+		Provider      string `db:"provider"`
+		PathPrefix    string `db:"path_prefix"`
+		CredentialRef string `db:"credential_ref"`
 	}
 	err := s.db.GetContext(ctx, &cfg,
-		`SELECT id, bucket, endpoint, region, provider, path_prefix, access_key_id, secret_access_key
+		`SELECT id, bucket, endpoint, region, provider, path_prefix, COALESCE(credential_ref, '') AS credential_ref
 		 FROM object_storage_configs
 		 WHERE tenant_id = $1 AND enabled = true
 		 ORDER BY is_default DESC
@@ -1665,6 +1672,18 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 	if err != nil {
 		return nil, nil
 	}
+	if s.storageCredentialStore == nil {
+		logger.WithFields("tenant_id", tenantID).Warn("agents: storage credential backend is unavailable")
+		return nil, nil
+	}
+	credentials, reference, err := storagecredentials.ResolveConfigCredentials(
+		ctx, s.storageCredentialStore, tenantID, cfg.ID, cfg.CredentialRef,
+	)
+	if err != nil {
+		logger.WithFields("tenant_id", tenantID).Warn("agents: failed to resolve storage credentials")
+		return nil, nil
+	}
+	cfg.CredentialRef = reference
 
 	region := cfg.Region
 	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
@@ -1677,8 +1696,8 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 		Endpoint:        cfg.Endpoint,
 		Region:          region,
 		Bucket:          cfg.Bucket,
-		AccessKeyID:     cfg.AccessKeyID,
-		SecretAccessKey: cfg.SecretAccessKey,
+		AccessKeyID:     credentials.AccessKeyID,
+		SecretAccessKey: credentials.SecretAccessKey,
 		PathPrefix:      cfg.PathPrefix,
 		ForcePathStyle:  forcePathStyle,
 	})

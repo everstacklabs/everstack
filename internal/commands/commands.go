@@ -2,10 +2,27 @@ package commands
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/database"
 )
+
+// PostCommitError reports a failure after domain events were durably written.
+// Callers must not destroy resources referenced by those events because a
+// repair or replay still needs them.
+type PostCommitError struct{ Err error }
+
+func (e *PostCommitError) Error() string {
+	return fmt.Sprintf("post-commit event handling failed: %v", e.Err)
+}
+func (e *PostCommitError) Unwrap() error { return e.Err }
+
+func EventWasPersisted(err error) bool {
+	var postCommit *PostCommitError
+	return errors.As(err, &postCommit)
+}
 
 // Command represents a write operation intent.
 type Command interface {

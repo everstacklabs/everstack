@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/commands"
 	storagecmd "github.com/everstacklabs/everstack/internal/commands/handlers/storage"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/query"
 	storagequery "github.com/everstacklabs/everstack/internal/query/handlers/storage"
 	storagepkg "github.com/everstacklabs/everstack/internal/storage"
+	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/storageauth"
 	storagepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1"
@@ -33,6 +35,52 @@ func (s *Server) getSys(ctx context.Context) (*cqrs.System, error) {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
 	}
 	return sys, nil
+}
+
+func getStorageConfigReadModel(ctx context.Context, sys *cqrs.System, configID, tenantID string) (*storagequery.StorageConfigReadModel, error) {
+	res, err := sys.QueryBus.Execute(ctx, storagequery.NewGetStorageConfigQuery(configID, tenantID))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get storage config"))
+	}
+
+	var data interface{} = res
+	if response, ok := res.(*query.Response); ok {
+		data = response.Data
+	}
+	if data == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("storage config not found"))
+	}
+	config, ok := data.(*storagequery.StorageConfigReadModel)
+	if !ok || config == nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("invalid storage config response"))
+	}
+	return config, nil
+}
+
+func (s *Server) requireStorageCredentialCutover(ctx context.Context) error {
+	if s.credentialStore == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("storage credential backend is not configured"))
+	}
+	enabled, err := storagecredentials.CredentialCutoverEnabled(ctx, s.credentialStore)
+	if err != nil {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("storage credential cutover state is unavailable"))
+	}
+	if !enabled {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("storage credential cutover is not enabled"))
+	}
+	return nil
+}
+
+func (s *Server) resolveStorageConfigCredentials(ctx context.Context, tenantID string, config *storagequery.StorageConfigReadModel) (storagecredentials.ProviderCredentials, error) {
+	if s.credentialStore == nil {
+		return storagecredentials.ProviderCredentials{}, connect.NewError(connect.CodeFailedPrecondition, errors.New("storage credential backend is not configured"))
+	}
+	credentials, reference, err := storagecredentials.ResolveConfigCredentials(ctx, s.credentialStore, tenantID, config.ID, config.CredentialRef)
+	if err != nil {
+		return storagecredentials.ProviderCredentials{}, connect.NewError(connect.CodeInternal, errors.New("failed to resolve storage credentials"))
+	}
+	config.CredentialRef = reference
+	return credentials, nil
 }
 
 func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID string) (storagepkg.ObjectStore, *storagequery.StorageConfigReadModel, error) {
@@ -60,7 +108,7 @@ func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID strin
 
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
-		return nil, nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get storage config: %w", err))
+		return nil, nil, connect.NewError(connect.CodeInternal, errors.New("failed to get storage config"))
 	}
 
 	var cfg *storagequery.StorageConfigReadModel
@@ -94,30 +142,22 @@ func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID strin
 		}
 	}
 
-	// We need the secret keys from the DB to create the client.
-	// The read model doesn't include secrets. We need a direct DB query.
-	var accessKeyID, secretAccessKey string
-	if s.db != nil {
-		err := s.db.QueryRowContext(ctx,
-			`SELECT access_key_id, secret_access_key FROM object_storage_configs WHERE id = $1 AND tenant_id = $2`,
-			cfg.ID, tenantID,
-		).Scan(&accessKeyID, &secretAccessKey)
-		if err != nil {
-			return nil, nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get storage credentials: %w", err))
-		}
+	credentials, err := s.resolveStorageConfigCredentials(ctx, tenantID, cfg)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	store, err := s3store.New(ctx, s3store.Config{
 		Endpoint:        cfg.Endpoint,
 		Region:          storageRegionForProvider(cfg.Provider, cfg.Region),
 		Bucket:          cfg.Bucket,
-		AccessKeyID:     accessKeyID,
-		SecretAccessKey: secretAccessKey,
+		AccessKeyID:     credentials.AccessKeyID,
+		SecretAccessKey: credentials.SecretAccessKey,
 		PathPrefix:      cfg.PathPrefix,
 		ForcePathStyle:  shouldUsePathStyle(cfg.Provider),
 	})
 	if err != nil {
-		return nil, nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create storage client: %w", err))
+		return nil, nil, connect.NewError(connect.CodeInternal, errors.New("failed to create storage client"))
 	}
 
 	return store, cfg, nil
@@ -159,6 +199,31 @@ func (s *Server) ConfigureStorage(ctx context.Context, req *connect.Request[stor
 	}
 
 	userID := contextkeys.GetUserID(ctx)
+	credentials := storagecredentials.ProviderCredentials{
+		AccessKeyID: req.Msg.GetAccessKeyId(), SecretAccessKey: req.Msg.GetSecretAccessKey(),
+	}
+	if err := credentials.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if s.credentialStore == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("storage credential backend is not configured"))
+	}
+	if err := s.requireStorageCredentialCutover(ctx); err != nil {
+		return nil, err
+	}
+	connection := storagepkg.ConnectionConfig{
+		Provider: providerToString(req.Msg.GetProvider()), Endpoint: req.Msg.GetEndpoint(),
+		Region: storageRegionForProvider(providerToString(req.Msg.GetProvider()), req.Msg.GetRegion()),
+		Bucket: req.Msg.GetBucket(), PathPrefix: req.Msg.GetPathPrefix(),
+		ForcePathStyle: shouldUsePathStyle(providerToString(req.Msg.GetProvider())),
+	}
+	if err := s.connectionVerifier.Verify(ctx, connection, credentials); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("storage connection verification failed"))
+	}
+	credentialRef, err := s.credentialStore.Put(ctx, tenantID, credentials)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to store storage credentials"))
+	}
 
 	cmd := storagecmd.NewConfigureStorageCommand(
 		tenantID,
@@ -166,8 +231,7 @@ func (s *Server) ConfigureStorage(ctx context.Context, req *connect.Request[stor
 		req.Msg.GetEndpoint(),
 		req.Msg.GetRegion(),
 		req.Msg.GetBucket(),
-		req.Msg.GetAccessKeyId(),
-		req.Msg.GetSecretAccessKey(),
+		credentialRef,
 		req.Msg.GetPathPrefix(),
 		req.Msg.GetIsDefault(),
 		userID,
@@ -175,7 +239,10 @@ func (s *Server) ConfigureStorage(ctx context.Context, req *connect.Request[stor
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		if !commands.EventWasPersisted(err) {
+			_ = s.credentialStore.Revoke(ctx, tenantID, credentialRef)
+		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to configure storage connection"))
 	}
 
 	return connect.NewResponse(&storagepb.ConfigureStorageResponse{
@@ -269,7 +336,10 @@ func (s *Server) UpdateStorageConfig(ctx context.Context, req *connect.Request[s
 	if err != nil {
 		return nil, err
 	}
-
+	current, err := getStorageConfigReadModel(ctx, sys, req.Msg.GetConfigId(), tenantID)
+	if err != nil {
+		return nil, err
+	}
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := storagecmd.NewUpdateStorageConfigCommand(req.Msg.GetConfigId(), tenantID, userID, "")
@@ -282,11 +352,58 @@ func (s *Server) UpdateStorageConfig(ctx context.Context, req *connect.Request[s
 	if req.Msg.Bucket != nil {
 		cmd.Bucket = req.Msg.Bucket
 	}
-	if req.Msg.AccessKeyId != nil {
-		cmd.AccessKeyID = req.Msg.AccessKeyId
+
+	connection := storagepkg.ConnectionConfig{
+		Provider:       current.Provider,
+		Endpoint:       current.Endpoint,
+		Region:         storageRegionForProvider(current.Provider, current.Region),
+		Bucket:         current.Bucket,
+		PathPrefix:     current.PathPrefix,
+		ForcePathStyle: shouldUsePathStyle(current.Provider),
 	}
-	if req.Msg.SecretAccessKey != nil {
-		cmd.SecretAccessKey = req.Msg.SecretAccessKey
+	if req.Msg.Endpoint != nil {
+		connection.Endpoint = *req.Msg.Endpoint
+	}
+	if req.Msg.Region != nil {
+		connection.Region = storageRegionForProvider(current.Provider, *req.Msg.Region)
+	}
+	if req.Msg.Bucket != nil {
+		connection.Bucket = *req.Msg.Bucket
+	}
+	if req.Msg.PathPrefix != nil {
+		connection.PathPrefix = *req.Msg.PathPrefix
+	}
+
+	connectionChanged := req.Msg.Endpoint != nil || req.Msg.Region != nil || req.Msg.Bucket != nil || req.Msg.PathPrefix != nil
+	var newCredentialRef string
+	if req.Msg.AccessKeyId != nil || req.Msg.SecretAccessKey != nil {
+		if req.Msg.AccessKeyId == nil || req.Msg.SecretAccessKey == nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("both access key id and secret access key are required"))
+		}
+		credentials := storagecredentials.ProviderCredentials{AccessKeyID: *req.Msg.AccessKeyId, SecretAccessKey: *req.Msg.SecretAccessKey}
+		if err := credentials.Validate(); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		if err := s.requireStorageCredentialCutover(ctx); err != nil {
+			return nil, err
+		}
+		if err := s.connectionVerifier.Verify(ctx, connection, credentials); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("storage connection verification failed"))
+		}
+		newCredentialRef, err = s.credentialStore.Put(ctx, tenantID, credentials)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to store storage credentials"))
+		}
+		cmd.CredentialRef = &newCredentialRef
+		cmd.PreviousCredentialRef = current.CredentialRef
+	} else if connectionChanged {
+		credentials, err := s.resolveStorageConfigCredentials(ctx, tenantID, current)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.connectionVerifier.Verify(ctx, connection, credentials); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("storage connection verification failed"))
+		}
 	}
 	if req.Msg.PathPrefix != nil {
 		cmd.PathPrefix = req.Msg.PathPrefix
@@ -296,14 +413,23 @@ func (s *Server) UpdateStorageConfig(ctx context.Context, req *connect.Request[s
 	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		if newCredentialRef != "" && !commands.EventWasPersisted(err) {
+			_ = s.credentialStore.Revoke(ctx, tenantID, newCredentialRef)
+		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to update storage connection"))
+	}
+
+	updated := *current
+	updated.Endpoint = connection.Endpoint
+	updated.Region = connection.Region
+	updated.Bucket = connection.Bucket
+	updated.PathPrefix = connection.PathPrefix
+	if req.Msg.Enabled != nil {
+		updated.Enabled = *req.Msg.Enabled
 	}
 
 	return connect.NewResponse(&storagepb.UpdateStorageConfigResponse{
-		Config: &storagepb.StorageConfig{
-			Id:       req.Msg.GetConfigId(),
-			TenantId: tenantID,
-		},
+		Config: configReadModelToProto(&updated),
 	}), nil
 }
 
@@ -317,12 +443,17 @@ func (s *Server) DeleteStorageConfig(ctx context.Context, req *connect.Request[s
 	if err != nil {
 		return nil, err
 	}
+	current, err := getStorageConfigReadModel(ctx, sys, req.Msg.GetConfigId(), tenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := storagecmd.NewDeleteStorageConfigCommand(req.Msg.GetConfigId(), tenantID, userID, "")
+	cmd.CredentialRef = current.CredentialRef
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to delete storage connection"))
 	}
 
 	return connect.NewResponse(&storagepb.DeleteStorageConfigResponse{}), nil
@@ -351,7 +482,7 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 
 	url, headers, err := store.PutPresignedURL(ctx, bucket, key, req.Msg.GetContentType(), req.Msg.GetSizeBytes(), presignExpiry)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to generate upload URL: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to generate upload URL"))
 	}
 
 	// Pre-register the object in pending state
@@ -453,7 +584,7 @@ func (s *Server) GetPresignedDownloadURL(ctx context.Context, req *connect.Reque
 
 	url, err := store.GetPresignedURL(ctx, bucket, obj.Key, presignExpiry)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to generate download URL: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to generate download URL"))
 	}
 
 	return connect.NewResponse(&storagepb.GetPresignedDownloadURLResponse{
