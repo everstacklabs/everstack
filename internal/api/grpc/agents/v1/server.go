@@ -1691,15 +1691,21 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 		region = "auto"
 	}
 	forcePathStyle := provider == "minio" || provider == "r2"
+	wireChecksum := s3store.WireChecksumSHA256
+	if provider == "r2" {
+		wireChecksum = s3store.WireChecksumContentMD5
+	}
 
 	store, err := s3store.New(ctx, s3store.Config{
-		Endpoint:        cfg.Endpoint,
-		Region:          region,
-		Bucket:          cfg.Bucket,
-		AccessKeyID:     credentials.AccessKeyID,
-		SecretAccessKey: credentials.SecretAccessKey,
-		PathPrefix:      cfg.PathPrefix,
-		ForcePathStyle:  forcePathStyle,
+		Endpoint:          cfg.Endpoint,
+		Region:            region,
+		Bucket:            cfg.Bucket,
+		AccessKeyID:       credentials.AccessKeyID,
+		SecretAccessKey:   credentials.SecretAccessKey,
+		PathPrefix:        cfg.PathPrefix,
+		ForcePathStyle:    forcePathStyle,
+		DisableNativeCopy: provider == "minio" || provider == "r2",
+		WireChecksum:      wireChecksum,
 	})
 	if err != nil {
 		logger.WithFields("error", err.Error(), "tenant_id", tenantID).Warn("agents: failed to create storage client for artifacts")

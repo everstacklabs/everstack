@@ -148,13 +148,15 @@ func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID strin
 	}
 
 	store, err := s3store.New(ctx, s3store.Config{
-		Endpoint:        cfg.Endpoint,
-		Region:          storageRegionForProvider(cfg.Provider, cfg.Region),
-		Bucket:          cfg.Bucket,
-		AccessKeyID:     credentials.AccessKeyID,
-		SecretAccessKey: credentials.SecretAccessKey,
-		PathPrefix:      cfg.PathPrefix,
-		ForcePathStyle:  shouldUsePathStyle(cfg.Provider),
+		Endpoint:          cfg.Endpoint,
+		Region:            storageRegionForProvider(cfg.Provider, cfg.Region),
+		Bucket:            cfg.Bucket,
+		AccessKeyID:       credentials.AccessKeyID,
+		SecretAccessKey:   credentials.SecretAccessKey,
+		PathPrefix:        cfg.PathPrefix,
+		ForcePathStyle:    shouldUsePathStyle(cfg.Provider),
+		DisableNativeCopy: shouldDisableNativeCopy(cfg.Provider),
+		WireChecksum:      storageWireChecksumForProvider(cfg.Provider),
 	})
 	if err != nil {
 		return nil, nil, connect.NewError(connect.CodeInternal, errors.New("failed to create storage client"))
@@ -170,6 +172,26 @@ func shouldUsePathStyle(provider string) bool {
 	default:
 		return false
 	}
+}
+
+func shouldDisableNativeCopy(provider string) bool {
+	// MinIO does not consistently enforce destination If-None-Match, while R2
+	// uses a provider-specific beta header for destination copy conditions.
+	// Blob Plane V2 uses the portable direct-read plus conditional-create
+	// fallback so copy remains no-overwrite safe on both providers.
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "minio", "r2":
+		return true
+	default:
+		return false
+	}
+}
+
+func storageWireChecksumForProvider(provider string) s3store.WireChecksumMode {
+	if strings.EqualFold(strings.TrimSpace(provider), "r2") {
+		return s3store.WireChecksumContentMD5
+	}
+	return s3store.WireChecksumSHA256
 }
 
 func storageRegionForProvider(provider, region string) string {
