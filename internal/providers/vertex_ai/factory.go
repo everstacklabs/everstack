@@ -17,11 +17,11 @@ import (
 func init() {
 	factory.Default.Register("vertex-ai", func(in factory.AggregatedInput) (gw.Provider, error) {
 		var credentials string
-		var selectedKeyID, selectedKeyName string
+		var selectedKeyID, selectedKeyName, selectedKeySource string
 		if len(in.APIKeys) > 0 {
 			domainKeys := make([]*provider_api_keys.ProviderAPIKey, len(in.APIKeys))
 			for i, k := range in.APIKeys {
-				domainKeys[i] = &provider_api_keys.ProviderAPIKey{ID: k.ID, KeyName: k.KeyName, KeyEncrypted: k.KeyEncrypted, Weight: k.Weight, IsActive: k.IsActive}
+				domainKeys[i] = &provider_api_keys.ProviderAPIKey{ID: k.ID, KeyName: k.KeyName, KeyEncrypted: k.KeyEncrypted, Weight: k.Weight, IsActive: k.IsActive, Source: k.Source}
 			}
 			selector := api_key_selector.New(ratelimit.GlobalMonitor)
 			selectedKey, err := selector.SelectAPIKey(context.Background(), domainKeys, in.StickyKey, "vertex-ai")
@@ -30,6 +30,7 @@ func init() {
 			}
 			selectedKeyID = selectedKey.ID
 			selectedKeyName = selectedKey.KeyName
+			selectedKeySource = selectedKey.Source
 			credentials = selectedKey.KeyEncrypted
 		} else {
 			credentials = in.APIKey
@@ -44,7 +45,7 @@ func init() {
 			return nil, err
 		}
 
-		tracedProvider := tracing.NewMiddlewareWithKey(baseProvider, in.CatalogCache, selectedKeyID, selectedKeyName)
+		tracedProvider := tracing.NewMiddlewareWithKey(baseProvider, in.CatalogCache, selectedKeyID, selectedKeyName, selectedKeySource)
 
 		return logging.NewMiddleware(tracedProvider, logging.SelectExtractor(baseProvider.Name())), nil
 	})

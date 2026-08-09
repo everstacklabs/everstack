@@ -25,11 +25,12 @@ var globalTokenEstimator = tokens.NewEstimator()
 
 // TracingMiddleware wraps a provider with distributed tracing
 type TracingMiddleware struct {
-	provider        gw.Provider
-	catalogCache    *catalog.Cache
-	costCalculator  *cost.Calculator
-	selectedKeyID   string
-	selectedKeyName string
+	provider          gw.Provider
+	catalogCache      *catalog.Cache
+	costCalculator    *cost.Calculator
+	selectedKeyID     string
+	selectedKeyName   string
+	selectedKeySource string
 }
 
 // SetCostCalculator sets the cost calculator for the middleware
@@ -55,9 +56,15 @@ func NewMiddlewareWithCatalog(provider gw.Provider, catalogCache *catalog.Cache)
 
 // NewMiddlewareWithKey creates tracing middleware that also stamps the
 // upstream provider API key that served the call. catalogCache may be nil
-// (no cost calculation). keyID/keyName may be empty (legacy single-key path).
-func NewMiddlewareWithKey(provider gw.Provider, catalogCache *catalog.Cache, keyID, keyName string) gw.Provider {
-	m := &TracingMiddleware{provider: provider, catalogCache: catalogCache, selectedKeyID: keyID, selectedKeyName: keyName}
+// (no cost calculation). keyID/keyName/keySource may be empty (legacy single-key path).
+func NewMiddlewareWithKey(provider gw.Provider, catalogCache *catalog.Cache, keyID, keyName, keySource string) gw.Provider {
+	m := &TracingMiddleware{
+		provider:          provider,
+		catalogCache:      catalogCache,
+		selectedKeyID:     keyID,
+		selectedKeyName:   keyName,
+		selectedKeySource: keySource,
+	}
 	if catalogCache != nil {
 		m.costCalculator = cost.NewCalculator(catalogCache)
 	}
@@ -85,7 +92,11 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 	config := telemetry.GetGlobalTracingConfig()
 	if config == nil || !config.TraceProviderCalls {
 		// Tracing disabled, call provider directly
-		return m.provider.Chat(ctx, req)
+		resp, err := m.provider.Chat(ctx, req)
+		if err == nil && m.selectedKeySource != "" {
+			resp.KeySource = m.selectedKeySource
+		}
+		return resp, err
 	}
 
 	// Start child span for provider call
@@ -101,6 +112,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 		span.SetAttributes(
 			attribute.String(attrs.ProviderAPIKeyID, m.selectedKeyID),
 			attribute.String(attrs.ProviderAPIKeyName, m.selectedKeyName),
+			attribute.String(attrs.ProviderAPIKeySource, m.selectedKeySource),
 		)
 	}
 
@@ -149,6 +161,9 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 		telemetry.RecordError(span, err)
 		telemetry.SetObservationLevel(span, telemetry.ObservationLevelError)
 		return gw.ChatCompletionResponse{}, err
+	}
+	if m.selectedKeySource != "" {
+		resp.KeySource = m.selectedKeySource
 	}
 
 	// Use centralized setters for response attributes
@@ -260,11 +275,18 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 // ChatStream wraps the provider's ChatStream method with tracing
 func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	withKeySource := func(chunk gw.ChatResponseChunk) error {
+		if chunk.Usage != nil && m.selectedKeySource != "" {
+			chunk.Usage.KeySource = m.selectedKeySource
+		}
+		return onChunk(chunk)
+	}
+
 	// Check if provider tracing is enabled
 	config := telemetry.GetGlobalTracingConfig()
 	if config == nil || !config.TraceProviderCalls {
 		// Tracing disabled, call provider directly
-		return m.provider.ChatStream(ctx, req, onChunk)
+		return m.provider.ChatStream(ctx, req, withKeySource)
 	}
 
 	// Start child span for provider stream call
@@ -280,6 +302,7 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		span.SetAttributes(
 			attribute.String(attrs.ProviderAPIKeyID, m.selectedKeyID),
 			attribute.String(attrs.ProviderAPIKeyName, m.selectedKeyName),
+			attribute.String(attrs.ProviderAPIKeySource, m.selectedKeySource),
 		)
 	}
 
@@ -379,7 +402,7 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			chunkSpan.End()
 		}
 
-		return onChunk(chunk)
+		return withKeySource(chunk)
 	}
 
 	// Add stream start event
@@ -511,6 +534,7 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 		span.SetAttributes(
 			attribute.String(attrs.ProviderAPIKeyID, m.selectedKeyID),
 			attribute.String(attrs.ProviderAPIKeyName, m.selectedKeyName),
+			attribute.String(attrs.ProviderAPIKeySource, m.selectedKeySource),
 		)
 	}
 

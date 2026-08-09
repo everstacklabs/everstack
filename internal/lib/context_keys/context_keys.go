@@ -59,6 +59,12 @@ const (
 	// New code should use WithTenantAuthenticated/IsTenantAuthenticated
 	// which delegate to pkg/ctxkeys for cross-module compatibility.
 	TenantAuthenticated
+	// BillingDB stores the *sqlx.DB that owns the billing.* schema: the platform
+	// DB on cloud, the single collapsed DB on CE. This is DISTINCT from PrimaryDB,
+	// which on cloud is the per-tenant gateway DB and does NOT have billing.* .
+	// Wallet and sandbox-entitlement lookups from the gateway handler must use
+	// this key, not PrimaryDB, or they hit relation-not-found and fail closed.
+	BillingDB
 )
 
 // WithCloudUserID stores the cloud-authenticated user ID in context.

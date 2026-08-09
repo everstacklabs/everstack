@@ -1374,6 +1374,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 		// Add PrimaryDB to context for toolloop/functions to use
 		ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
+
+		// Expose the billing/platform DB to the gateway handler. cookieSessionAuthDB
+		// is already resolved to the platform pool (EVS_PLATFORM_DSN) when set, else
+		// the primary pool for CE — exactly the DB that owns the billing.* schema.
+		// Gateway-side wallet / sandbox-entitlement lookups must use this, not the
+		// tenant gateway PrimaryDB, which lacks billing.* .
+		if cookieSessionAuthDB != nil {
+			ctx = context.WithValue(ctx, contextkeys.BillingDB, cookieSessionAuthDB)
+		}
 	}
 
 	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
