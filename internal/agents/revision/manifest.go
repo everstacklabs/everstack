@@ -4,10 +4,12 @@
 package revision
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"path"
 	"regexp"
 	"sort"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/agents/toolnames"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
+	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
 const (
@@ -23,9 +26,10 @@ const (
 	FormatV1 = 1
 
 	// Upload limits bound database growth and sandbox materialization work.
-	MaxFiles      = 512
-	MaxFileBytes  = 2 << 20
-	MaxTotalBytes = 8 << 20
+	MaxFiles       = 512
+	MaxFileBytes   = 2 << 20
+	MaxTotalBytes  = 8 << 20
+	MaxSchemaBytes = 64 << 10
 )
 
 var functionNameRE = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
@@ -149,8 +153,8 @@ func NewManifest(files []File, functions []Function) (*Manifest, error) {
 
 		function.Path = clean
 		function.Export = strings.TrimSpace(function.Export)
-		if _, err := json.Marshal(function.Parameters); err != nil {
-			return nil, fmt.Errorf("function %q parameters must be JSON-compatible: %w", function.Name, err)
+		if err := validateParameterSchema(function.Parameters); err != nil {
+			return nil, fmt.Errorf("function %q parameters: %w", function.Name, err)
 		}
 		if len(function.Parameters) > 0 {
 			function.Parameters = cloneMap(function.Parameters)
@@ -170,6 +174,32 @@ func NewManifest(files []File, functions []Function) (*Manifest, error) {
 	}
 	manifest.Digest = digest
 	return manifest, nil
+}
+
+func validateParameterSchema(parameters map[string]interface{}) error {
+	if len(parameters) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(parameters)
+	if err != nil {
+		return fmt.Errorf("must be JSON-compatible: %w", err)
+	}
+	if len(encoded) > MaxSchemaBytes {
+		return fmt.Errorf("JSON Schema is %d bytes; maximum is %d", len(encoded), MaxSchemaBytes)
+	}
+
+	const resourceURL = "mem://everstack/function-parameters.json"
+	compiler := jsonschema.NewCompiler()
+	compiler.LoadURL = func(url string) (io.ReadCloser, error) {
+		return nil, fmt.Errorf("external references are not allowed: %s", url)
+	}
+	if err := compiler.AddResource(resourceURL, bytes.NewReader(encoded)); err != nil {
+		return fmt.Errorf("must be valid JSON Schema: %w", err)
+	}
+	if _, err := compiler.Compile(resourceURL); err != nil {
+		return fmt.Errorf("must be valid JSON Schema: %w", err)
+	}
+	return nil
 }
 
 // FunctionByName resolves a project-scoped function without consulting the

@@ -159,3 +159,48 @@ func TestNewManifestDigestChangesWithSourceOrExport(t *testing.T) {
 		t.Fatal("export change did not change revision digest")
 	}
 }
+
+func TestNewManifestValidatesFunctionParameterSchemas(t *testing.T) {
+	t.Parallel()
+
+	files := []File{{Path: "code.py", Content: []byte("def run(args): return args")}}
+	valid := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"email": map[string]any{"type": "string", "format": "email"},
+		},
+		"required":             []any{"email"},
+		"additionalProperties": false,
+	}
+	if _, err := NewManifest(files, []Function{{
+		Name: "run_code", Path: "code.py", Runtime: isolation.RuntimePython3, Parameters: valid,
+	}}); err != nil {
+		t.Fatalf("valid JSON Schema rejected: %v", err)
+	}
+
+	tests := map[string]struct {
+		parameters map[string]any
+		want       string
+	}{
+		"invalid keyword value": {
+			parameters: map[string]any{"type": "not-a-json-schema-type"},
+			want:       "valid JSON Schema",
+		},
+		"external reference": {
+			parameters: map[string]any{"$ref": "https://schemas.example.com/arguments.json"},
+			want:       "external references are not allowed",
+		},
+	}
+	for name, test := range tests {
+		name, test := name, test
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := NewManifest(files, []Function{{
+				Name: "run_code", Path: "code.py", Runtime: isolation.RuntimePython3, Parameters: test.parameters,
+			}})
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("NewManifest() error = %v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
