@@ -663,17 +663,21 @@ func declaredTriggersMatch(
 	}
 	for _, desired := range project.Config.Triggers {
 		declared[desired.Name] = struct{}{}
-		actual := remote[desired.Name]
-		if len(actual) != 1 || !triggerMatches(actual[0], desired) {
+		managedID := ""
+		for id, name := range previousManaged {
+			if name == desired.Name {
+				managedID = id
+				break
+			}
+		}
+		actual := remoteByID[managedID]
+		byName := remote[desired.Name]
+		if managedID == "" || actual == nil || len(byName) != 1 || byName[0].GetId() != managedID || !triggerMatches(actual, desired) {
 			return false
 		}
 	}
-	for id, name := range previousManaged {
-		actual := remoteByID[id]
-		if actual != nil && actual.GetName() != name {
-			return false
-		}
-		if _, stillDeclared := declared[name]; !stillDeclared && actual != nil {
+	for _, name := range previousManaged {
+		if _, stillDeclared := declared[name]; !stillDeclared {
 			return false
 		}
 	}

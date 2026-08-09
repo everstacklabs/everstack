@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -457,7 +458,23 @@ func collectRevisionPulledAgent(
 	if err != nil {
 		return err
 	}
-	files, err := overlayRevisionDefinition(manifest, agent)
+	source, err := pulledRevisionConfig(manifest)
+	if err != nil {
+		return err
+	}
+	triggers, err := currentManagedTriggersForPull(ctx, f, agent, source.Triggers)
+	if err != nil {
+		return err
+	}
+	subagents := []revisionPulledSubagent{}
+	subagentDeclarations := append([]string(nil), source.Subagents...)
+	if withSubagents {
+		subagents, subagentDeclarations, err = currentRevisionSubagentsForPull(ctx, f, agent, manifest)
+		if err != nil {
+			return err
+		}
+	}
+	files, err := overlayRevisionDefinition(manifest, source, agent, triggers, subagentDeclarations)
 	if err != nil {
 		return err
 	}
@@ -471,18 +488,165 @@ func collectRevisionPulledAgent(
 	}
 	bundle.summary.tools += len(agent.GetTools())
 
-	if !withSubagents {
-		return nil
+	for _, subagent := range subagents {
+		if err := collectPulledAgent(ctx, f, subagent.agent, false, filepath.Join(prefix, filepath.FromSlash(subagent.path)), bundle); err != nil {
+			return fmt.Errorf("subagent %s: %w", subagent.agent.GetName(), err)
+		}
+		bundle.summary.subagents++
 	}
+	return nil
+}
+
+type revisionPulledSubagent struct {
+	agent *agentsv1.AgentDefinition
+	path  string
+}
+
+func pulledRevisionConfig(manifest *agentrevision.Manifest) (agentproject.Config, error) {
+	for _, file := range manifest.Files {
+		if file.Path != "agent.yaml" {
+			continue
+		}
+		var config agentproject.Config
+		if err := yaml.Unmarshal(file.Content, &config); err != nil {
+			return agentproject.Config{}, fmt.Errorf("active revision agent.yaml: %w", err)
+		}
+		return config, nil
+	}
+	return agentproject.Config{}, fmt.Errorf("active revision does not contain agent.yaml")
+}
+
+func currentManagedTriggersForPull(
+	ctx context.Context,
+	f *client.Factory,
+	agent *agentsv1.AgentDefinition,
+	source []agentproject.Trigger,
+) ([]agentproject.Trigger, error) {
+	managed := deploymentStampManagedTriggers(agent)
+	if len(managed) == 0 {
+		return append([]agentproject.Trigger(nil), source...), nil
+	}
+	response, err := f.Agents().ListAgentTriggers(ctx, connect.NewRequest(&agentsv1.ListAgentTriggersRequest{AgentId: agent.GetId()}))
+	if err != nil {
+		return nil, client.MapError(err)
+	}
+	remoteByID := make(map[string]*agentsv1.AgentTrigger, len(response.Msg.GetTriggers()))
+	for _, trigger := range response.Msg.GetTriggers() {
+		remoteByID[trigger.GetId()] = trigger
+	}
+	managedByName := make(map[string]string, len(managed))
+	for id, name := range managed {
+		managedByName[name] = id
+	}
+
+	result := make([]agentproject.Trigger, 0, len(managed))
+	seen := make(map[string]struct{}, len(managed))
+	for index, trigger := range source {
+		effective := effectivePulledTrigger(trigger, agent.GetName(), index)
+		id := managedByName[effective.Name]
+		actual := remoteByID[id]
+		if actual == nil {
+			continue
+		}
+		result = append(result, pulledTrigger(actual, &trigger, agent.GetName(), index))
+		seen[id] = struct{}{}
+	}
+	extraIDs := make([]string, 0)
+	for id := range managed {
+		if _, ok := seen[id]; ok || remoteByID[id] == nil {
+			continue
+		}
+		extraIDs = append(extraIDs, id)
+	}
+	sort.Slice(extraIDs, func(i, j int) bool {
+		return remoteByID[extraIDs[i]].GetName() < remoteByID[extraIDs[j]].GetName()
+	})
+	for _, id := range extraIDs {
+		result = append(result, pulledTrigger(remoteByID[id], nil, agent.GetName(), len(result)))
+	}
+	return result, nil
+}
+
+func effectivePulledTrigger(trigger agentproject.Trigger, agentName string, index int) agentproject.Trigger {
+	trigger.Name = strings.TrimSpace(trigger.Name)
+	if trigger.Name == "" {
+		trigger.Name = fmt.Sprintf("%s-%s-%d", agentName, trigger.Type, index+1)
+	}
+	if strings.TrimSpace(trigger.Timezone) == "" {
+		trigger.Timezone = "UTC"
+	}
+	if trigger.Enabled == nil {
+		enabled := true
+		trigger.Enabled = &enabled
+	}
+	return trigger
+}
+
+func pulledTrigger(
+	current *agentsv1.AgentTrigger,
+	source *agentproject.Trigger,
+	agentName string,
+	index int,
+) agentproject.Trigger {
+	if source == nil {
+		result := agentproject.Trigger{
+			Type: current.GetTriggerType(), Name: current.GetName(), Schedule: current.GetCronExpression(),
+			Timezone: current.GetCronTimezone(), Input: current.GetInputTemplate(), Event: current.GetEventType(),
+			SourceAgentID: current.GetEventSourceAgentId(),
+		}
+		if !current.GetEnabled() {
+			enabled := false
+			result.Enabled = &enabled
+		}
+		return result
+	}
+
+	result := *source
+	effective := effectivePulledTrigger(*source, agentName, index)
+	if current.GetName() != effective.Name {
+		result.Name = current.GetName()
+	}
+	if current.GetTriggerType() != effective.Type {
+		result.Type = current.GetTriggerType()
+	}
+	if current.GetCronExpression() != effective.Schedule {
+		result.Schedule = current.GetCronExpression()
+	}
+	if current.GetCronTimezone() != effective.Timezone {
+		result.Timezone = current.GetCronTimezone()
+	}
+	if current.GetInputTemplate() != effective.Input {
+		result.Input = current.GetInputTemplate()
+	}
+	if current.GetEventType() != effective.Event {
+		result.Event = current.GetEventType()
+	}
+	if current.GetEventSourceAgentId() != effective.SourceAgentID {
+		result.SourceAgentID = current.GetEventSourceAgentId()
+	}
+	if current.GetEnabled() != effective.IsEnabled() {
+		enabled := current.GetEnabled()
+		result.Enabled = &enabled
+	}
+	return result
+}
+
+func currentRevisionSubagentsForPull(
+	ctx context.Context,
+	f *client.Factory,
+	agent *agentsv1.AgentDefinition,
+	manifest *agentrevision.Manifest,
+) ([]revisionPulledSubagent, []string, error) {
 	declaredPaths, err := pulledSubagentPaths(manifest)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	linkResponse, err := f.Agents().ListAgentLinks(ctx, connect.NewRequest(&agentsv1.ListAgentLinksRequest{AgentId: agent.GetId()}))
 	if err != nil {
-		return client.MapError(err)
+		return nil, nil, client.MapError(err)
 	}
 	usedPaths := make(map[string]struct{}, len(declaredPaths))
+	result := make([]revisionPulledSubagent, 0)
 	for _, link := range linkResponse.Msg.GetLinks() {
 		if link.GetLinkType() != agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE || link.GetTargetType() != agentLinkTargetAgent {
 			continue
@@ -490,35 +654,57 @@ func collectRevisionPulledAgent(
 		response, err := f.Agents().GetAgent(ctx, connect.NewRequest(&agentsv1.GetAgentRequest{Id: link.GetTargetId()}))
 		if err != nil {
 			if connectErrorHasCode(err, connect.CodeNotFound) {
-				return fmt.Errorf("subordinate link %q targets missing agent %q", link.GetId(), link.GetTargetId())
+				return nil, nil, fmt.Errorf("subordinate link %q targets missing agent %q", link.GetId(), link.GetTargetId())
 			}
-			return client.MapError(err)
+			return nil, nil, client.MapError(err)
 		}
 		subagent := response.Msg.GetAgent()
 		if subagent == nil {
-			return fmt.Errorf("subordinate link %q returned an empty agent for target %q", link.GetId(), link.GetTargetId())
+			return nil, nil, fmt.Errorf("subordinate link %q returned an empty agent for target %q", link.GetId(), link.GetTargetId())
 		}
 		if subagent.GetMode() != agentsv1.AgentMode_AGENT_MODE_SUBAGENT {
-			return fmt.Errorf("subordinate link %q targets agent %q without subagent mode", link.GetId(), link.GetTargetId())
+			return nil, nil, fmt.Errorf("subordinate link %q targets agent %q without subagent mode", link.GetId(), link.GetTargetId())
 		}
 		subPath, err := matchPulledSubagentPath(declaredPaths, usedPaths, subagent.GetName(), stampedSubagentPath(agent, subagent.GetName()))
 		if err != nil {
-			return fmt.Errorf("subagent %s: %w", subagent.GetName(), err)
+			return nil, nil, fmt.Errorf("subagent %s: %w", subagent.GetName(), err)
 		}
 		usedPaths[subPath] = struct{}{}
-		if err := collectPulledAgent(ctx, f, subagent, false, filepath.Join(prefix, filepath.FromSlash(subPath)), bundle); err != nil {
-			return fmt.Errorf("subagent %s: %w", subagent.GetName(), err)
-		}
-		bundle.summary.subagents++
+		result = append(result, revisionPulledSubagent{agent: subagent, path: subPath})
 	}
-	return nil
+	order := make(map[string]int, len(declaredPaths))
+	for i, path := range declaredPaths {
+		order[path] = i
+	}
+	sort.SliceStable(result, func(i, j int) bool {
+		left, leftKnown := order[result[i].path]
+		right, rightKnown := order[result[j].path]
+		if leftKnown != rightKnown {
+			return leftKnown
+		}
+		if leftKnown {
+			return left < right
+		}
+		return result[i].path < result[j].path
+	})
+	declarations := make([]string, len(result))
+	for i, subagent := range result {
+		declarations[i] = "./" + subagent.path
+	}
+	return result, declarations, nil
 }
 
 // overlayRevisionDefinition keeps the revision-owned source tree intact while
 // projecting fields that can be edited in the dashboard back into agent.yaml
 // and its instructions file. Pull therefore gives the user a deployable view
 // of the current agent instead of silently restoring stale definition values.
-func overlayRevisionDefinition(manifest *agentrevision.Manifest, agent *agentsv1.AgentDefinition) ([]agentrevision.File, error) {
+func overlayRevisionDefinition(
+	manifest *agentrevision.Manifest,
+	source agentproject.Config,
+	agent *agentsv1.AgentDefinition,
+	triggers []agentproject.Trigger,
+	subagents []string,
+) ([]agentrevision.File, error) {
 	files := make([]agentrevision.File, len(manifest.Files))
 	agentYAMLIndex := -1
 	for i, file := range manifest.Files {
@@ -558,35 +744,161 @@ func overlayRevisionDefinition(manifest *agentrevision.Manifest, agent *agentsv1
 		return nil, fmt.Errorf("active revision instructions file %q is missing", instructionsPath)
 	}
 
+	agentYAMLChanged := false
+	setField := func(name string, value any) {
+		document[name] = value
+		agentYAMLChanged = true
+	}
+	deleteField := func(name string) {
+		delete(document, name)
+		agentYAMLChanged = true
+	}
+	if source.Name != agent.GetName() {
+		setField("name", agent.GetName())
+	}
+	if source.Description != agent.GetDescription() {
+		setField("description", agent.GetDescription())
+	}
+	if source.Model != agent.GetModel() {
+		setField("model", agent.GetModel())
+	}
+	limits := agentproject.Limits{
+		MaxTurns: int(agent.GetMaxTurns()), MaxToolCallsPerTurn: int(agent.GetMaxToolCallsPerTurn()), MaxSteps: int(agent.GetMaxSteps()),
+	}
+	if source.Limits != limits {
+		if limits == (agentproject.Limits{}) {
+			deleteField("limits")
+		} else {
+			setField("limits", limits)
+		}
+	}
+	sourceTaskMode := source.Permissions.TaskMode
+	if sourceTaskMode == "" {
+		sourceTaskMode = "ask"
+	}
+	currentTaskMode := taskModeFromProto(agent.GetTaskPermissionMode())
+	if currentTaskMode == "" {
+		currentTaskMode = "ask"
+	}
+	if sourceTaskMode != currentTaskMode {
+		setField("permissions", agentproject.Permissions{TaskMode: currentTaskMode})
+	}
+
+	config := pulledUserConfig(agent, source.Config, len(manifest.Functions) > 0)
+	if !pulledConfigsEqual(source.Config, config) {
+		if len(config) == 0 {
+			deleteField("config")
+		} else {
+			setField("config", config)
+		}
+	}
+	tools := pulledTools(source.Tools, manifest, agent.GetTools())
+	if !reflect.DeepEqual(source.Tools, tools) {
+		if len(tools) == 0 {
+			deleteField("tools")
+		} else {
+			setField("tools", tools)
+		}
+	}
+	if !reflect.DeepEqual(source.Triggers, triggers) {
+		if len(triggers) == 0 {
+			deleteField("triggers")
+		} else {
+			setField("triggers", triggers)
+		}
+	}
+	if !pulledProjectPathsEqual(source.Subagents, subagents) {
+		if len(subagents) == 0 {
+			deleteField("subagents")
+		} else {
+			setField("subagents", subagents)
+		}
+	}
+
+	if agentYAMLChanged {
+		agentYAML, err := yaml.Marshal(document)
+		if err != nil {
+			return nil, fmt.Errorf("render dashboard agent definition: %w", err)
+		}
+		files[agentYAMLIndex].Content = agentYAML
+	}
+	if strings.TrimSpace(string(files[instructionsIndex].Content)) != agent.GetSystemPrompt() {
+		files[instructionsIndex].Content = []byte(agent.GetSystemPrompt() + "\n")
+	}
+	return files, nil
+}
+
+func pulledUserConfig(agent *agentsv1.AgentDefinition, source map[string]any, hasFunctions bool) map[string]any {
 	config := agent.GetConfig().AsMap()
 	delete(config, "skills")
 	delete(config, projectMetaKey)
-	document["name"] = agent.GetName()
-	document["description"] = agent.GetDescription()
-	document["model"] = agent.GetModel()
-	document["limits"] = map[string]any{
-		"max_turns":               agent.GetMaxTurns(),
-		"max_tool_calls_per_turn": agent.GetMaxToolCallsPerTurn(),
-		"max_steps":               agent.GetMaxSteps(),
+	if hasFunctions {
+		currentSandbox, currentOK := config["sandbox"].(map[string]any)
+		sourceSandbox, _ := source["sandbox"].(map[string]any)
+		if currentOK {
+			sandbox := make(map[string]any, len(currentSandbox))
+			for key, value := range currentSandbox {
+				sandbox[key] = value
+			}
+			if _, explicit := sourceSandbox["enabled"]; !explicit && sandbox["enabled"] == true {
+				delete(sandbox, "enabled")
+			}
+			if _, explicit := sourceSandbox["network_mode"]; !explicit && sandbox["network_mode"] == "deny" {
+				delete(sandbox, "network_mode")
+			}
+			if len(sandbox) == 0 {
+				delete(config, "sandbox")
+			} else {
+				config["sandbox"] = sandbox
+			}
+		}
 	}
-	if mode := taskModeFromProto(agent.GetTaskPermissionMode()); mode != "" {
-		document["permissions"] = map[string]any{"task_mode": mode}
-	} else {
-		delete(document, "permissions")
+	if len(config) == 0 {
+		return nil
 	}
-	if len(config) > 0 {
-		document["config"] = config
-	} else {
-		delete(document, "config")
-	}
+	return config
+}
 
-	agentYAML, err := yaml.Marshal(document)
-	if err != nil {
-		return nil, fmt.Errorf("render dashboard agent definition: %w", err)
+func pulledConfigsEqual(left, right map[string]any) bool {
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	return leftErr == nil && rightErr == nil && string(leftJSON) == string(rightJSON)
+}
+
+func pulledTools(source []string, manifest *agentrevision.Manifest, current []string) []string {
+	localFunctions := make(map[string]struct{}, len(manifest.Functions))
+	for _, function := range manifest.Functions {
+		localFunctions[function.Name] = struct{}{}
 	}
-	files[agentYAMLIndex].Content = agentYAML
-	files[instructionsIndex].Content = []byte(agent.GetSystemPrompt() + "\n")
-	return files, nil
+	result := make([]string, 0, len(source)+len(current))
+	for _, tool := range current {
+		if _, local := localFunctions[tool]; !local {
+			result = append(result, tool)
+		}
+	}
+	for _, tool := range source {
+		if strings.HasPrefix(tool, "./") || strings.HasPrefix(tool, "tools/") {
+			result = append(result, tool)
+		}
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
+func pulledProjectPathsEqual(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		leftPath, leftErr := normalizePulledProjectPath(left[i])
+		rightPath, rightErr := normalizePulledProjectPath(right[i])
+		if leftErr != nil || rightErr != nil || leftPath != rightPath {
+			return false
+		}
+	}
+	return true
 }
 
 func validatePulledRevision(agent *agentsv1.AgentDefinition, remote *agentsv1.AgentRevision) (*agentrevision.Manifest, error) {
@@ -701,7 +1013,10 @@ func matchPulledSubagentPath(paths []string, used map[string]struct{}, name, sta
 				return candidate, nil
 			}
 		}
-		return "", fmt.Errorf("deployment stamp path %q is not declared by agent.yaml", stampedPath)
+		if _, exists := used[normalized]; exists {
+			return "", fmt.Errorf("deployment stamp maps more than one agent to %q", normalized)
+		}
+		return normalized, nil
 	}
 	for _, candidate := range paths {
 		if _, exists := used[candidate]; !exists && filepath.Base(filepath.FromSlash(candidate)) == name {
@@ -716,6 +1031,16 @@ func matchPulledSubagentPath(paths []string, used map[string]struct{}, name, sta
 	}
 	if len(remaining) == 1 {
 		return remaining[0], nil
+	}
+	if len(remaining) == 0 {
+		if err := validateRemotePathSegment(name, "subagent name"); err != nil {
+			return "", err
+		}
+		candidate := "subagents/" + name
+		if _, exists := used[candidate]; exists {
+			return "", fmt.Errorf("cannot assign unique project path for linked agent %q", name)
+		}
+		return candidate, nil
 	}
 	return "", fmt.Errorf("cannot map linked agent to a unique path declared by agent.yaml")
 }

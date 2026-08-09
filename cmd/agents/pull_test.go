@@ -114,7 +114,7 @@ func (h *pullGraphFunctionsHandler) GetFunctionByName(
 
 func TestPullRestoresRevisionFilesWithoutReadingGlobalFunctions(t *testing.T) {
 	manifest, err := agentrevision.NewManifest([]agentrevision.File{
-		{Path: "agent.yaml", Content: []byte("name: support\ndescription: Source description\nmodel: model-old\ninstructions: ./prompts/system.md\nlimits:\n  max_turns: 2\npermissions:\n  task_mode: ask\nconfig:\n  temperature: 0.1\nfiles:\n  - ./src\nfunctions:\n  lookup_customer:\n    file: ./src/lookup.ts\n    export: lookupCustomer\n    description: Find a customer\n    parameters:\n      type: object\n      required: [email]\n")},
+		{Path: "agent.yaml", Content: []byte("name: support\ndescription: Source description\nmodel: model-old\ninstructions: ./prompts/system.md\nlimits:\n  max_turns: 2\npermissions:\n  task_mode: ask\nconfig:\n  temperature: 0.1\ntools:\n  - web_search\ntriggers:\n  - name: daily\n    type: cron\n    schedule: 0 9 * * *\nfiles:\n  - ./src\nfunctions:\n  lookup_customer:\n    file: ./src/lookup.ts\n    export: lookupCustomer\n    description: Find a customer\n    parameters:\n      type: object\n      required: [email]\n")},
 		{Path: "prompts/system.md", Content: []byte("Help users.\n")},
 		{Path: "src/lookup.ts", Mode: 0o755, Content: []byte("import { normalize } from './normalize.ts';\nexport const lookupCustomer = ({ email }) => normalize(email);\n")},
 		{Path: "src/normalize.ts", Content: []byte("export const normalize = (value: string) => value.trim().toLowerCase();\n")},
@@ -130,17 +130,23 @@ func TestPullRestoresRevisionFilesWithoutReadingGlobalFunctions(t *testing.T) {
 	maxSteps := int32(12)
 	agent := &agentsv1.AgentDefinition{
 		Id: "agent-1", Name: "support", Description: "Dashboard description", Model: "model-dashboard",
-		SystemPrompt: "Use the dashboard instructions.", Tools: []string{"lookup_customer"},
+		SystemPrompt: "Use the dashboard instructions.", Tools: []string{"browser", "lookup_customer"},
 		Mode: agentsv1.AgentMode_AGENT_MODE_PRIMARY, MaxTurns: 8, MaxToolCallsPerTurn: 3,
 		MaxSteps: &maxSteps, TaskPermissionMode: agentsv1.TaskPermissionMode_TASK_PERMISSION_MODE_ALWAYS,
 		Config: mustStruct(t, map[string]any{
-			"temperature":  0.7,
-			"skills":       []any{map[string]any{"name": "generated"}},
-			projectMetaKey: map[string]any{"source": "evs deploy", "hash": manifest.Digest},
+			"temperature": 0.7,
+			"sandbox":     map[string]any{"enabled": true, "network_mode": "deny"},
+			"skills":      []any{map[string]any{"name": "generated"}},
+			projectMetaKey: map[string]any{
+				"source": "evs deploy", "hash": manifest.Digest,
+				"managed_triggers": []any{map[string]any{"id": "trigger-1", "name": "daily"}},
+			},
 		}),
 	}
 	agentsHandler := &pullGraphAgentsHandler{
-		triggers: map[string][]*agentsv1.AgentTrigger{}, links: map[string][]*agentsv1.AgentLink{},
+		triggers: map[string][]*agentsv1.AgentTrigger{"agent-1": {{
+			Id: "trigger-1", Name: "daily", TriggerType: "cron", CronExpression: "0 10 * * *", Enabled: true,
+		}}}, links: map[string][]*agentsv1.AgentLink{},
 		revisions: map[string]*agentsv1.AgentRevision{"agent-1": remoteRevision},
 	}
 	functionsHandler := &pullGraphFunctionsHandler{}
@@ -153,8 +159,8 @@ func TestPullRestoresRevisionFilesWithoutReadingGlobalFunctions(t *testing.T) {
 	if functionsHandler.getCalls != 0 {
 		t.Fatalf("global Function lookups = %d, want 0", functionsHandler.getCalls)
 	}
-	if summary.tools != 1 {
-		t.Fatalf("tool summary = %d, want 1", summary.tools)
+	if summary.tools != 2 {
+		t.Fatalf("tool summary = %d, want 2", summary.tools)
 	}
 	for path, want := range map[string]string{
 		"src/lookup.ts":    "import { normalize } from './normalize.ts';\nexport const lookupCustomer = ({ email }) => normalize(email);\n",
@@ -188,14 +194,68 @@ func TestPullRestoresRevisionFilesWithoutReadingGlobalFunctions(t *testing.T) {
 		t.Fatalf("pulled dashboard limits or permissions = %+v, %+v", project.Config.Limits, project.Config.Permissions)
 	}
 	if project.Config.Config["temperature"] != 0.7 || project.Config.Config["skills"] != nil ||
-		project.Config.Config[projectMetaKey] != nil {
+		project.Config.Config["sandbox"] != nil || project.Config.Config[projectMetaKey] != nil {
 		t.Fatalf("pulled dashboard config = %#v", project.Config.Config)
+	}
+	if !reflect.DeepEqual(project.BuiltinTools, []string{"browser"}) || len(project.ToolFiles) != 1 || project.ToolFiles[0].Name != "lookup_customer" {
+		t.Fatalf("pulled dashboard tools = builtins %v, project functions %+v", project.BuiltinTools, project.ToolFiles)
+	}
+	if len(project.Config.Triggers) != 1 || project.Config.Triggers[0].Schedule != "0 10 * * *" {
+		t.Fatalf("pulled dashboard triggers = %+v", project.Config.Triggers)
+	}
+}
+
+func TestPullRevisionWithoutDashboardEditsPreservesDigest(t *testing.T) {
+	agentYAML := []byte("# keep this comment and ordering\nname: support\nmodel: model\ninstructions: ./prompts/system.md\ntools:\n  - web_search\ntriggers:\n  - type: cron\n    schedule: 0 9 * * *\nfunctions:\n  lookup_customer:\n    file: ./src/lookup.ts\n    export: lookupCustomer\n    parameters:\n      type: object\n")
+	manifest, err := agentrevision.NewManifest([]agentrevision.File{
+		{Path: "agent.yaml", Content: agentYAML},
+		{Path: "prompts/system.md", Content: []byte("Help users.\n")},
+		{Path: "src/lookup.ts", Content: []byte("export const lookupCustomer = (args) => args;\n")},
+	}, []agentrevision.Function{{
+		Name: "lookup_customer", Path: "src/lookup.ts", Export: "lookupCustomer", Runtime: isolation.RuntimeDeno,
+		Parameters: map[string]any{"type": "object"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := &agentsv1.AgentDefinition{
+		Id: "agent-1", Name: "support", Model: "model", SystemPrompt: "Help users.",
+		Tools: []string{"web_search", "lookup_customer"}, Mode: agentsv1.AgentMode_AGENT_MODE_PRIMARY,
+		TaskPermissionMode: agentsv1.TaskPermissionMode_TASK_PERMISSION_MODE_ASK,
+		Config: mustStruct(t, map[string]any{
+			"sandbox": map[string]any{"enabled": true, "network_mode": "deny"},
+			projectMetaKey: map[string]any{
+				"source": "evs deploy", "hash": manifest.Digest,
+				"managed_triggers": []any{map[string]any{"id": "trigger-1", "name": "support-cron-1"}},
+			},
+		}),
+	}
+	handler := &pullGraphAgentsHandler{
+		triggers: map[string][]*agentsv1.AgentTrigger{"agent-1": {{
+			Id: "trigger-1", Name: "support-cron-1", TriggerType: "cron", CronExpression: "0 9 * * *", CronTimezone: "UTC", Enabled: true,
+		}}}, links: map[string][]*agentsv1.AgentLink{},
+		revisions: map[string]*agentsv1.AgentRevision{"agent-1": revisionProtoForPullTest(manifest, "revision-1", "agent-1")},
+	}
+	target := t.TempDir()
+	if _, err := pullAgentInto(context.Background(), newPullGraphFactory(t, handler, &pullGraphFunctionsHandler{}), target, agent, true); err != nil {
+		t.Fatalf("pullAgentInto() error = %v", err)
+	}
+	project, err := agentproject.Load(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project.RevisionManifest.Digest != manifest.Digest {
+		t.Fatalf("unchanged pull digest = %s, want %s", project.RevisionManifest.Digest, manifest.Digest)
+	}
+	pulledYAML, err := os.ReadFile(filepath.Join(target, "agent.yaml"))
+	if err != nil || !reflect.DeepEqual(pulledYAML, agentYAML) {
+		t.Fatalf("unchanged agent.yaml = %q, error = %v", pulledYAML, err)
 	}
 }
 
 func TestPullRestoresRevisionSubagentAtStampedProjectPath(t *testing.T) {
 	rootManifest, err := agentrevision.NewManifest([]agentrevision.File{
-		{Path: "agent.yaml", Content: []byte("name: root\nmodel: model\nsubagents:\n  - ./workers/risk\n")},
+		{Path: "agent.yaml", Content: []byte("name: root\nmodel: model\nsubagents:\n  - ./workers/risk\n  - ./workers/obsolete\n")},
 		{Path: "instructions.md", Content: []byte("Coordinate.\n")},
 	}, nil)
 	if err != nil {
@@ -239,9 +299,62 @@ func TestPullRestoresRevisionSubagentAtStampedProjectPath(t *testing.T) {
 	if summary.subagents != 1 {
 		t.Fatalf("subagent summary = %d, want 1", summary.subagents)
 	}
+	project, err := agentproject.Load(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(project.Config.Subagents, []string{"./workers/risk"}) {
+		t.Fatalf("pulled current subordinate links = %v", project.Config.Subagents)
+	}
 	content, err := os.ReadFile(filepath.Join(target, "workers", "risk", "instructions.md"))
 	if err != nil || string(content) != "Review risk.\n" {
 		t.Fatalf("custom-path subagent instructions = %q, error = %v", content, err)
+	}
+}
+
+func TestPullRevisionAddsDashboardLinkedSubagentAtSafeDefaultPath(t *testing.T) {
+	rootManifest, err := agentrevision.NewManifest([]agentrevision.File{
+		{Path: "agent.yaml", Content: []byte("name: root\nmodel: model\n")},
+		{Path: "instructions.md", Content: []byte("Coordinate.\n")},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childManifest, err := agentrevision.NewManifest([]agentrevision.File{
+		{Path: "agent.yaml", Content: []byte("name: new-worker\nmodel: model\n")},
+		{Path: "instructions.md", Content: []byte("Do the work.\n")},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &agentsv1.AgentDefinition{
+		Id: "root-id", Name: "root", Model: "model", SystemPrompt: "Coordinate.", Mode: agentsv1.AgentMode_AGENT_MODE_PRIMARY,
+	}
+	child := &agentsv1.AgentDefinition{
+		Id: "child-id", Name: "new-worker", Model: "model", SystemPrompt: "Do the work.", Mode: agentsv1.AgentMode_AGENT_MODE_SUBAGENT,
+	}
+	handler := &pullGraphAgentsHandler{
+		triggers: map[string][]*agentsv1.AgentTrigger{},
+		links: map[string][]*agentsv1.AgentLink{"root-id": {{
+			Id: "link-1", TargetId: "child-id", TargetType: agentLinkTargetAgent,
+			LinkType: agentsv1.AgentLinkType_AGENT_LINK_TYPE_SUBORDINATE,
+		}}},
+		agents: map[string]*agentsv1.AgentDefinition{"child-id": child},
+		revisions: map[string]*agentsv1.AgentRevision{
+			"root-id":  revisionProtoForPullTest(rootManifest, "root-revision", "root-id"),
+			"child-id": revisionProtoForPullTest(childManifest, "child-revision", "child-id"),
+		},
+	}
+	target := t.TempDir()
+	if _, err := pullAgentInto(context.Background(), newPullGraphFactory(t, handler, &pullGraphFunctionsHandler{}), target, root, true); err != nil {
+		t.Fatal(err)
+	}
+	project, err := agentproject.Load(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(project.Config.Subagents, []string{"./subagents/new-worker"}) || len(project.Subagents) != 1 {
+		t.Fatalf("pulled added subordinate = paths %v projects %d", project.Config.Subagents, len(project.Subagents))
 	}
 }
 

@@ -540,6 +540,27 @@ func TestSyncTriggersRefusesPlatformOnlyNameCollision(t *testing.T) {
 	}
 }
 
+func TestDeclaredTriggersMatchRequiresStableManagedID(t *testing.T) {
+	project := &agentproject.Project{Config: agentproject.Config{Triggers: []agentproject.Trigger{{
+		Name: "incoming", Type: "webhook",
+	}}}}
+	matching := &agentsv1.AgentTrigger{
+		Id: "dashboard-1", Name: "incoming", TriggerType: "webhook", Enabled: true,
+	}
+	remote := map[string][]*agentsv1.AgentTrigger{"incoming": {matching}}
+
+	if declaredTriggersMatch(project, remote, map[string]string{"managed-1": "incoming"}) {
+		t.Fatal("same-name platform-only trigger satisfied a stale managed trigger ID")
+	}
+	matching.Id = "managed-1"
+	if !declaredTriggersMatch(project, remote, map[string]string{"managed-1": "incoming"}) {
+		t.Fatal("exact trigger with the managed stable ID did not match")
+	}
+	if declaredTriggersMatch(&agentproject.Project{}, map[string][]*agentsv1.AgentTrigger{}, map[string]string{"managed-1": "old"}) {
+		t.Fatal("stale managed trigger stamp was treated as converged")
+	}
+}
+
 func TestSyncTriggersRecreatesTriggerWhenTypeChanges(t *testing.T) {
 	handler := &deployAgentsHandler{t: t, triggers: []*agentsv1.AgentTrigger{{
 		Id:          "trigger-1",
