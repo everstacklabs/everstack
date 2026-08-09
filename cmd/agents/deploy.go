@@ -185,44 +185,23 @@ func syncTriggers(
 
 		candidates := byName[name]
 		var existing *agentsv1.AgentTrigger
+		var platformOnly []*agentsv1.AgentTrigger
 		for _, candidate := range candidates {
 			if previousManaged[candidate.GetId()] == name {
 				existing = candidate
-				break
+				continue
 			}
+			platformOnly = append(platformOnly, candidate)
 		}
-		for _, candidate := range candidates {
-			if existing == nil || (previousManaged[existing.GetId()] == "" && triggerMatches(candidate, t)) {
-				existing = candidate
-			}
-			if previousManaged[existing.GetId()] != "" || triggerMatches(candidate, t) {
-				break
-			}
-		}
-		if len(candidates) > 1 {
-			if !force {
-				return fmt.Errorf("trigger %q was duplicated during deployment; retry with --force to remove the extras", name)
-			}
-			for _, candidate := range candidates {
-				if candidate.GetId() == existing.GetId() {
-					continue
-				}
-				if err := deleteAgentTrigger(ctx, f, candidate.GetId()); err != nil {
-					return fmt.Errorf("trigger %s: remove duplicate: %w", name, err)
-				}
-				fmt.Fprintf(out, "  trigger %-21s -> removed duplicate\n", name)
-			}
+		if len(platformOnly) > 0 {
+			return fmt.Errorf(
+				"trigger %q conflicts with a platform-only trigger; rename it in agent.yaml or remove the dashboard trigger",
+				name,
+			)
 		}
 
-		previouslyManaged := false
-		for _, managedName := range previousManaged {
-			if managedName == name {
-				previouslyManaged = true
-				break
-			}
-		}
 		if existing != nil && !triggerMatches(existing, t) {
-			if !force && previouslyManaged {
+			if !force {
 				return fmt.Errorf("trigger %q changed during deployment; retry with --force", name)
 			}
 			if triggerNeedsRecreate(existing, t) {

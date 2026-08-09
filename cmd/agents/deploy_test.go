@@ -517,6 +517,29 @@ func TestSyncTriggersReportsRemoteOnlyTriggersWhenProjectDeclaresNone(t *testing
 	}
 }
 
+func TestSyncTriggersRefusesPlatformOnlyNameCollision(t *testing.T) {
+	handler := &deployAgentsHandler{t: t, triggers: []*agentsv1.AgentTrigger{{
+		Id: "dashboard-1", Name: "incoming", TriggerType: "webhook", Enabled: true,
+	}}}
+	factory := newDeployAgentsTestFactory(t, handler)
+	project := &agentproject.Project{Config: agentproject.Config{Triggers: []agentproject.Trigger{{
+		Name: "incoming", Type: "webhook",
+	}}}}
+	cmd := &cobra.Command{}
+	cmd.SetOut(&bytes.Buffer{})
+
+	err := syncTriggers(context.Background(), factory, cmd, "agent-1", project, map[string]string{}, true)
+	if err == nil || !strings.Contains(err.Error(), "platform-only trigger") {
+		t.Fatalf("syncTriggers() error = %v, want platform-only collision", err)
+	}
+	if len(handler.createdTriggers) != 0 || len(handler.updatedTriggers) != 0 || len(handler.deletedTriggers) != 0 {
+		t.Fatalf(
+			"platform-only trigger was mutated: creates=%d updates=%d deletes=%v",
+			len(handler.createdTriggers), len(handler.updatedTriggers), handler.deletedTriggers,
+		)
+	}
+}
+
 func TestSyncTriggersRecreatesTriggerWhenTypeChanges(t *testing.T) {
 	handler := &deployAgentsHandler{t: t, triggers: []*agentsv1.AgentTrigger{{
 		Id:          "trigger-1",
