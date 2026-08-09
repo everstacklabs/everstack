@@ -8,23 +8,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
 )
 
-// bgCtxForTenant creates a background context with the tenant schema injected
-// so that DB operations route to the correct Postgres schema.
+// bgCtxForTenant creates a background context with both tenant keys injected
+// so DB operations and request-scoped provider resolution use the same tenant.
 func bgCtxForTenant(tenantID string) context.Context {
-	ctx := context.Background()
-	if tenantID != "" {
-		ctx = database.WithTenantSchema(ctx, tenantID)
-	}
-	return ctx
+	return ContextWithTenantIdentity(context.Background(), tenantID)
 }
 
 // approvalGate tracks an in-memory approval wait for a single review.
@@ -76,7 +72,7 @@ type SessionManager struct {
 
 	// Phase 5: Agent session registry — tracks agentID → active sessionID
 	// for cross-agent message delivery on this instance.
-	agentSessions map[string]string          // agentID → sessionID
+	agentSessions map[string]string           // agentID → sessionID
 	peerChannels  map[string]chan PeerMessage // sessionID → peer message channel
 }
 
@@ -88,10 +84,10 @@ func NewSessionManager(engine *Engine, toolLoop *toolloop.LoopManager, sys *cqrs
 	instID := InstanceID()
 
 	m := &SessionManager{
-		runners:    make(map[string]*SessionRunner),
-		approvals:  make(map[string]*approvalGate),
-		userInputs: make(map[string]*userInputGate),
-		jobQueues:  make(map[string]*LocalJobQueue),
+		runners:       make(map[string]*SessionRunner),
+		approvals:     make(map[string]*approvalGate),
+		userInputs:    make(map[string]*userInputGate),
+		jobQueues:     make(map[string]*LocalJobQueue),
 		engine:        engine,
 		toolLoop:      toolLoop,
 		sys:           sys,

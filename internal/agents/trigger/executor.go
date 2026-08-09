@@ -53,6 +53,27 @@ func (e *Executor) SetWorkflowRunner(runner WorkflowRunner) {
 // Execute fires a trigger, creating an agent session with the rendered input.
 // payload is the webhook body or event data (nil for cron triggers).
 func (e *Executor) Execute(ctx context.Context, t *Trigger, payload json.RawMessage) {
+	if t == nil {
+		logger.Warn("trigger: skipped nil trigger")
+		return
+	}
+	if t.TenantID == "" {
+		logger.WithFields("trigger_id", t.ID, "name", t.Name).
+			Warn("trigger: skipped because stored tenant identity is missing")
+		return
+	}
+
+	// Trigger records come from tenant-scoped persistence and are the trusted
+	// identity for background execution. Detach from short-lived request/tick
+	// cancellation while preserving correlation values, then overwrite both
+	// tenant keys so provider resolution and DB access use the stored tenant.
+	if ctx == nil {
+		ctx = context.Background()
+	} else {
+		ctx = context.WithoutCancel(ctx)
+	}
+	ctx = agentrt.ContextWithTenantIdentity(ctx, t.TenantID)
+
 	// Check circuit breaker
 	if !e.cb.ShouldExecute(t) {
 		logger.WithFields("trigger_id", t.ID, "name", t.Name, "circuit", t.CircuitState).
