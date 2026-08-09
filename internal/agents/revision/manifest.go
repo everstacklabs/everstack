@@ -180,6 +180,9 @@ func validateParameterSchema(parameters map[string]interface{}) error {
 	if len(parameters) == 0 {
 		return nil
 	}
+	if rootType, ok := parameters["type"].(string); !ok || rootType != "object" {
+		return fmt.Errorf("JSON Schema root must describe an object")
+	}
 	encoded, err := json.Marshal(parameters)
 	if err != nil {
 		return fmt.Errorf("must be JSON-compatible: %w", err)

@@ -183,11 +183,15 @@ func TestNewManifestValidatesFunctionParameterSchemas(t *testing.T) {
 		want       string
 	}{
 		"invalid keyword value": {
-			parameters: map[string]any{"type": "not-a-json-schema-type"},
+			parameters: map[string]any{"type": "object", "required": "email"},
 			want:       "valid JSON Schema",
 		},
+		"non-object root": {
+			parameters: map[string]any{"type": "string"},
+			want:       "root must describe an object",
+		},
 		"external reference": {
-			parameters: map[string]any{"$ref": "https://schemas.example.com/arguments.json"},
+			parameters: map[string]any{"type": "object", "$ref": "https://schemas.example.com/arguments.json"},
 			want:       "external references are not allowed",
 		},
 	}

@@ -59,6 +59,11 @@ var (
 	ErrSSHNotConfigured     = errors.New("SSH feature is not configured")
 )
 
+// A revision may contain up to 8 MiB of source plus bounded paths, function
+// metadata, and parameter schemas. Cap the decoded protobuf message before the
+// handler allocates the much larger per-file maximum across all 512 files.
+const maxCreateAgentRevisionReadBytes = 20 << 20
+
 var _ agentspb.AgentsServiceServer = (*GrpcServer)(nil)
 
 // Ensure Server implements ConnectServer contract from internal/api/grpc/server
