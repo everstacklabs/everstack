@@ -12,10 +12,23 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsretry "github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/everstacklabs/everstack/internal/storage"
+)
+
+// WireChecksumMode selects the provider-supported transport checksum. The
+// Blob Plane contract remains SHA-256 regardless of this wire encoding.
+type WireChecksumMode string
+
+const (
+	WireChecksumSHA256     WireChecksumMode = "sha256"
+	WireChecksumContentMD5 WireChecksumMode = "content-md5"
+
+	defaultMaxStagingBytes int64 = 512 << 20
+	maximumStagingBytes    int64 = 5 << 30
 )
 
 // Config holds the configuration for an S3-compatible storage backend.
@@ -29,16 +42,36 @@ type Config struct {
 	ForcePathStyle  bool // true for MinIO
 	HTTPClient      *http.Client
 	DebugHTTP       bool
+	// RetryMaxAttempts and RetryMaxBackoff tune the SDK's standard retryer.
+	// Zero retains the SDK default. They exist primarily for bounded service
+	// policy and deterministic failure-injection tests.
+	RetryMaxAttempts int
+	RetryMaxBackoff  time.Duration
+	// DisableNativeCopy uses the direct-read plus conditional-create fallback.
+	// It is useful for S3-compatible providers that reject CopyObject.
+	DisableNativeCopy bool
+	// WireChecksum defaults to SHA-256. R2's S3 API currently supports
+	// Content-MD5 for PutObject and UploadPart, while Everstack retains and
+	// verifies SHA-256 in object metadata.
+	WireChecksum WireChecksumMode
+	// MaxStagingBytes bounds local temporary disk use for each replayable V2
+	// write. Zero defaults to 512 MiB. Values above the S3 5 GiB single-request
+	// limit are rejected; larger objects must use multipart uploads.
+	MaxStagingBytes int64
 }
 
 // Store implements storage.ObjectStore using AWS SDK v2.
 // Compatible with S3, R2, MinIO, and any S3-compatible backend.
 type Store struct {
-	client     *s3.Client
-	presigner  *s3.PresignClient
-	bucket     string
-	pathPrefix string
-	redactor   *secretRedactor
+	client            *s3.Client
+	presigner         *s3.PresignClient
+	bucket            string
+	pathPrefix        string
+	redactor          *secretRedactor
+	disableNativeCopy bool
+	wireChecksum      WireChecksumMode
+	maxStagingBytes   int64
+	retriesEnabled    bool
 }
 
 // debugTransport logs only redacted request metadata. It is installed solely
@@ -152,6 +185,23 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 		region = "auto" // R2 uses "auto"
 	}
 	endpoint := normalizeBaseEndpoint(cfg.Endpoint, cfg.Bucket)
+	wireChecksum := cfg.WireChecksum
+	if wireChecksum == "" {
+		wireChecksum = WireChecksumSHA256
+	}
+	if wireChecksum != WireChecksumSHA256 && wireChecksum != WireChecksumContentMD5 {
+		return nil, errors.New("unsupported S3 wire checksum mode")
+	}
+	maxStagingBytes := cfg.MaxStagingBytes
+	if maxStagingBytes == 0 {
+		maxStagingBytes = defaultMaxStagingBytes
+	}
+	if maxStagingBytes < 0 || maxStagingBytes > maximumStagingBytes {
+		return nil, errors.New("S3 staging limit must be between 1 byte and 5 GiB")
+	}
+	if cfg.RetryMaxAttempts < 0 {
+		return nil, errors.New("S3 retry attempts cannot be negative")
+	}
 	if endpoint != cfg.Endpoint {
 		slog.Warn("s3.New: normalized base endpoint that included the bucket for path-style requests",
 			"bucket", cfg.Bucket,
@@ -180,6 +230,16 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 			cfg.AccessKeyID, cfg.SecretAccessKey, "",
 		)),
 		config.WithHTTPClient(httpClient),
+		config.WithRetryer(func() aws.Retryer {
+			return awsretry.NewStandard(func(options *awsretry.StandardOptions) {
+				if cfg.RetryMaxAttempts > 0 {
+					options.MaxAttempts = cfg.RetryMaxAttempts
+				}
+				if cfg.RetryMaxBackoff > 0 {
+					options.MaxBackoff = cfg.RetryMaxBackoff
+				}
+			})
+		}),
 	)
 	if err != nil {
 		return nil, errors.New("failed to load AWS config: " + redactor.Redact(err.Error()))
@@ -195,11 +255,15 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 	})
 
 	return &Store{
-		client:     client,
-		presigner:  s3.NewPresignClient(client),
-		bucket:     cfg.Bucket,
-		pathPrefix: cfg.PathPrefix,
-		redactor:   redactor,
+		client:            client,
+		presigner:         s3.NewPresignClient(client),
+		bucket:            cfg.Bucket,
+		pathPrefix:        cfg.PathPrefix,
+		redactor:          redactor,
+		disableNativeCopy: cfg.DisableNativeCopy,
+		wireChecksum:      wireChecksum,
+		maxStagingBytes:   maxStagingBytes,
+		retriesEnabled:    cfg.RetryMaxAttempts != 1,
 	}, nil
 }
 
@@ -215,7 +279,7 @@ func (s *Store) providerError(operation string, err error) error {
 	if err == nil {
 		return nil
 	}
-	return errors.New(operation + ": " + s.redactor.Redact(err.Error()))
+	return classifyProviderError(operation, err, s.redactor)
 }
 
 // Verify proves that the configured credentials can access the target bucket
