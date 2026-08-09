@@ -114,7 +114,7 @@ func (h *pullGraphFunctionsHandler) GetFunctionByName(
 
 func TestPullRestoresRevisionFilesWithoutReadingGlobalFunctions(t *testing.T) {
 	manifest, err := agentrevision.NewManifest([]agentrevision.File{
-		{Path: "agent.yaml", Content: []byte("name: support\nmodel: model\ninstructions: ./prompts/system.md\nfiles:\n  - ./src\nfunctions:\n  lookup_customer:\n    file: ./src/lookup.ts\n    export: lookupCustomer\n    description: Find a customer\n    parameters:\n      type: object\n      required: [email]\n")},
+		{Path: "agent.yaml", Content: []byte("name: support\ndescription: Source description\nmodel: model-old\ninstructions: ./prompts/system.md\nlimits:\n  max_turns: 2\npermissions:\n  task_mode: ask\nconfig:\n  temperature: 0.1\nfiles:\n  - ./src\nfunctions:\n  lookup_customer:\n    file: ./src/lookup.ts\n    export: lookupCustomer\n    description: Find a customer\n    parameters:\n      type: object\n      required: [email]\n")},
 		{Path: "prompts/system.md", Content: []byte("Help users.\n")},
 		{Path: "src/lookup.ts", Mode: 0o755, Content: []byte("import { normalize } from './normalize.ts';\nexport const lookupCustomer = ({ email }) => normalize(email);\n")},
 		{Path: "src/normalize.ts", Content: []byte("export const normalize = (value: string) => value.trim().toLowerCase();\n")},
@@ -127,9 +127,17 @@ func TestPullRestoresRevisionFilesWithoutReadingGlobalFunctions(t *testing.T) {
 		t.Fatal(err)
 	}
 	remoteRevision := revisionProtoForPullTest(manifest, "revision-1", "agent-1")
+	maxSteps := int32(12)
 	agent := &agentsv1.AgentDefinition{
-		Id: "agent-1", Name: "support", Model: "model", SystemPrompt: "Help users.",
-		Tools: []string{"lookup_customer"}, Mode: agentsv1.AgentMode_AGENT_MODE_PRIMARY,
+		Id: "agent-1", Name: "support", Description: "Dashboard description", Model: "model-dashboard",
+		SystemPrompt: "Use the dashboard instructions.", Tools: []string{"lookup_customer"},
+		Mode: agentsv1.AgentMode_AGENT_MODE_PRIMARY, MaxTurns: 8, MaxToolCallsPerTurn: 3,
+		MaxSteps: &maxSteps, TaskPermissionMode: agentsv1.TaskPermissionMode_TASK_PERMISSION_MODE_ALWAYS,
+		Config: mustStruct(t, map[string]any{
+			"temperature":  0.7,
+			"skills":       []any{map[string]any{"name": "generated"}},
+			projectMetaKey: map[string]any{"source": "evs deploy", "hash": manifest.Digest},
+		}),
 	}
 	agentsHandler := &pullGraphAgentsHandler{
 		triggers: map[string][]*agentsv1.AgentTrigger{}, links: map[string][]*agentsv1.AgentLink{},
@@ -168,8 +176,20 @@ func TestPullRestoresRevisionFilesWithoutReadingGlobalFunctions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load(pulled revision) error = %v", err)
 	}
-	if project.RevisionManifest.Digest != manifest.Digest {
-		t.Fatalf("round-trip digest = %s, want %s", project.RevisionManifest.Digest, manifest.Digest)
+	if project.RevisionManifest.Digest == manifest.Digest {
+		t.Fatal("dashboard definition edits did not produce a new desired revision")
+	}
+	if project.Config.Description != "Dashboard description" || project.Config.Model != "model-dashboard" ||
+		project.Instructions != "Use the dashboard instructions." {
+		t.Fatalf("pulled dashboard definition = %+v, instructions = %q", project.Config, project.Instructions)
+	}
+	if project.Config.Limits.MaxTurns != 8 || project.Config.Limits.MaxToolCallsPerTurn != 3 ||
+		project.Config.Limits.MaxSteps != 12 || project.Config.Permissions.TaskMode != "always" {
+		t.Fatalf("pulled dashboard limits or permissions = %+v, %+v", project.Config.Limits, project.Config.Permissions)
+	}
+	if project.Config.Config["temperature"] != 0.7 || project.Config.Config["skills"] != nil ||
+		project.Config.Config[projectMetaKey] != nil {
+		t.Fatalf("pulled dashboard config = %#v", project.Config.Config)
 	}
 }
 

@@ -27,8 +27,9 @@ func newPullCmd(options *connectionOptions) *cobra.Command {
 		Use:   "pull <name>",
 		Short: "Export a platform agent into the directory project format",
 		Long: `Export a deployed agent back into its directory project format.
-Revision-backed agents restore their exact source files; older agents are
-reconstructed as agent.yaml, instructions.md, skills/, tools/, and subagents/.
+Revision-backed agents restore their source tree and overlay the current
+dashboard-editable definition; older agents are reconstructed as agent.yaml,
+instructions.md, skills/, tools/, and subagents/.
 Use it to reconcile dashboard edits before the next ` + "`evs deploy`" + `.
 If deployed source removed local project files, inspect them first and pass
 --force to remove only those stale source files.`,
@@ -456,7 +457,11 @@ func collectRevisionPulledAgent(
 	if err != nil {
 		return err
 	}
-	for _, file := range manifest.Files {
+	files, err := overlayRevisionDefinition(manifest, agent)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
 		if err := bundle.addWithMode(filepath.Join(prefix, filepath.FromSlash(file.Path)), file.Content, os.FileMode(file.Mode)); err != nil {
 			return err
 		}
@@ -507,6 +512,81 @@ func collectRevisionPulledAgent(
 		bundle.summary.subagents++
 	}
 	return nil
+}
+
+// overlayRevisionDefinition keeps the revision-owned source tree intact while
+// projecting fields that can be edited in the dashboard back into agent.yaml
+// and its instructions file. Pull therefore gives the user a deployable view
+// of the current agent instead of silently restoring stale definition values.
+func overlayRevisionDefinition(manifest *agentrevision.Manifest, agent *agentsv1.AgentDefinition) ([]agentrevision.File, error) {
+	files := make([]agentrevision.File, len(manifest.Files))
+	agentYAMLIndex := -1
+	for i, file := range manifest.Files {
+		files[i] = file
+		files[i].Content = append([]byte(nil), file.Content...)
+		if file.Path == "agent.yaml" {
+			agentYAMLIndex = i
+		}
+	}
+	if agentYAMLIndex < 0 {
+		return nil, fmt.Errorf("active revision does not contain agent.yaml")
+	}
+
+	var document map[string]any
+	if err := yaml.Unmarshal(files[agentYAMLIndex].Content, &document); err != nil {
+		return nil, fmt.Errorf("active revision agent.yaml: %w", err)
+	}
+	if document == nil {
+		return nil, fmt.Errorf("active revision agent.yaml must be a YAML mapping")
+	}
+	instructionsPath, _ := document["instructions"].(string)
+	if instructionsPath == "" {
+		instructionsPath = "instructions.md"
+	}
+	instructionsPath, err := normalizePulledProjectPath(instructionsPath)
+	if err != nil {
+		return nil, fmt.Errorf("active revision instructions path: %w", err)
+	}
+	instructionsIndex := -1
+	for i := range files {
+		if files[i].Path == instructionsPath {
+			instructionsIndex = i
+			break
+		}
+	}
+	if instructionsIndex < 0 {
+		return nil, fmt.Errorf("active revision instructions file %q is missing", instructionsPath)
+	}
+
+	config := agent.GetConfig().AsMap()
+	delete(config, "skills")
+	delete(config, projectMetaKey)
+	document["name"] = agent.GetName()
+	document["description"] = agent.GetDescription()
+	document["model"] = agent.GetModel()
+	document["limits"] = map[string]any{
+		"max_turns":               agent.GetMaxTurns(),
+		"max_tool_calls_per_turn": agent.GetMaxToolCallsPerTurn(),
+		"max_steps":               agent.GetMaxSteps(),
+	}
+	if mode := taskModeFromProto(agent.GetTaskPermissionMode()); mode != "" {
+		document["permissions"] = map[string]any{"task_mode": mode}
+	} else {
+		delete(document, "permissions")
+	}
+	if len(config) > 0 {
+		document["config"] = config
+	} else {
+		delete(document, "config")
+	}
+
+	agentYAML, err := yaml.Marshal(document)
+	if err != nil {
+		return nil, fmt.Errorf("render dashboard agent definition: %w", err)
+	}
+	files[agentYAMLIndex].Content = agentYAML
+	files[instructionsIndex].Content = []byte(agent.GetSystemPrompt() + "\n")
+	return files, nil
 }
 
 func validatePulledRevision(agent *agentsv1.AgentDefinition, remote *agentsv1.AgentRevision) (*agentrevision.Manifest, error) {
@@ -597,7 +677,7 @@ func pulledSubagentPaths(manifest *agentrevision.Manifest) ([]string, error) {
 
 func normalizePulledProjectPath(raw string) (string, error) {
 	raw = strings.TrimPrefix(strings.TrimSpace(raw), "./")
-	if raw == "" || strings.Contains(raw, `\\`) || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
+	if raw == "" || strings.Contains(raw, `\`) || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
 		return "", fmt.Errorf("must be a relative project path")
 	}
 	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(raw)))
