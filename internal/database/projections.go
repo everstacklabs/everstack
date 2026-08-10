@@ -813,41 +813,6 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 		args = append(args, enabled)
 		argIndex++
 	}
-	if mode, ok := payload["mode"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("mode = $%d", argIndex))
-		args = append(args, mode)
-		argIndex++
-	}
-	if maxSteps, ok := payload["max_steps"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("max_steps = $%d", argIndex))
-		args = append(args, maxSteps)
-		argIndex++
-	}
-	if taskPermissionMode, ok := payload["task_permission_mode"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("task_permission_mode = $%d", argIndex))
-		args = append(args, taskPermissionMode)
-		argIndex++
-	}
-	if hidden, ok := payload["hidden"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("hidden = $%d", argIndex))
-		args = append(args, hidden)
-		argIndex++
-	}
-	if color, ok := payload["color"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("color = $%d", argIndex))
-		args = append(args, color)
-		argIndex++
-	}
-	if workingDirectory, ok := payload["working_directory"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("working_directory = $%d", argIndex))
-		args = append(args, workingDirectory)
-		argIndex++
-	}
-	if mentionAlias, ok := payload["mention_alias"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("mention_alias = $%d", argIndex))
-		args = append(args, mentionAlias)
-		argIndex++
-	}
 	if timeoutMs, ok := payload["timeout_ms"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("timeout_ms = $%d", argIndex))
 		args = append(args, timeoutMs)
@@ -1388,6 +1353,41 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 	if enabled, ok := payload["enabled"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("enabled = $%d", argIndex))
 		args = append(args, enabled)
+		argIndex++
+	}
+	if mode, ok := payload["mode"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("mode = $%d", argIndex))
+		args = append(args, mode)
+		argIndex++
+	}
+	if maxSteps, ok := payload["max_steps"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("max_steps = $%d", argIndex))
+		args = append(args, maxSteps)
+		argIndex++
+	}
+	if taskPermissionMode, ok := payload["task_permission_mode"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("task_permission_mode = $%d", argIndex))
+		args = append(args, taskPermissionMode)
+		argIndex++
+	}
+	if hidden, ok := payload["hidden"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("hidden = $%d", argIndex))
+		args = append(args, hidden)
+		argIndex++
+	}
+	if color, ok := payload["color"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("color = $%d", argIndex))
+		args = append(args, color)
+		argIndex++
+	}
+	if workingDirectory, ok := payload["working_directory"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("working_directory = $%d", argIndex))
+		args = append(args, workingDirectory)
+		argIndex++
+	}
+	if mentionAlias, ok := payload["mention_alias"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("mention_alias = $%d", argIndex))
+		args = append(args, mentionAlias)
 		argIndex++
 	}
 	if v, ok := payload["lifecycle_mode"]; ok {
