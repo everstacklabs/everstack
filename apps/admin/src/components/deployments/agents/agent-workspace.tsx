@@ -262,7 +262,7 @@ export function AgentWorkspace() {
 
     const revisionFor = (id: string): ProjectedRevision | undefined => {
       const index = triggerAgentIds.indexOf(id)
-      return index >= 0 ? revisionQueries[index]?.data : undefined
+      return index >= 0 ? (revisionQueries[index]?.data ?? undefined) : undefined
     }
 
     return buildAgentWorkspace({

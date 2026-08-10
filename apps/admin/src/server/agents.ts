@@ -213,17 +213,17 @@ export async function getAgent(id: string, tenantId: string): Promise<GetAgentRe
     return agentsClient.getAgent(req)
 }
 
-export async function getActiveAgentRevision(agentId: string, tenantId: string): Promise<AgentRevision | undefined> {
+export async function getActiveAgentRevision(agentId: string, tenantId: string): Promise<AgentRevision | null> {
     const req: GetActiveAgentRevisionRequest = create(GetActiveAgentRevisionRequestSchema, {
         tenantId,
         agentId,
     })
     try {
         const response = await agentsClient.getActiveAgentRevision(req)
-        return response.revision
+        return response.revision ?? null
     } catch (error) {
         if (error instanceof ConnectError && (error.code === Code.NotFound || error.code === Code.Unimplemented)) {
-            return undefined
+            return null
         }
         throw error
     }
