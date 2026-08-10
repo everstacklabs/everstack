@@ -193,6 +193,7 @@ export { Memory, Collections } from "./resources/memory.js";
 export { Models } from "./resources/models.js";
 export { Audio, Speech, Transcriptions, Translations } from "./resources/audio.js";
 export { Images } from "./resources/images.js";
+export { Identity, type IdentityInfo } from "./resources/identity.js";
 export { Moderations } from "./resources/moderations.js";
 export { Rerank } from "./resources/rerank.js";
 export { Responses } from "./resources/responses.js";

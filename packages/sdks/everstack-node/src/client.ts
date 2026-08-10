@@ -24,6 +24,7 @@
 import { createClient, type Client } from "@connectrpc/connect";
 import { AgentsService } from "@everstack/proto/everstack/agents/v1/agents_service_pb.js";
 import { ChannelsService } from "@everstack/proto/everstack/channels/v1/channels_service_pb.js";
+import { CLIService } from "@everstack/proto/everstack/cli/v1/cli_service_pb.js";
 import {
   DatasetService,
   EvalService,
@@ -40,6 +41,7 @@ import { Chat } from "./resources/chat.js";
 import { Datasets, Evaluations } from "./resources/datasets.js";
 import { Embeddings } from "./resources/embeddings.js";
 import { Images } from "./resources/images.js";
+import { Identity } from "./resources/identity.js";
 import { Memory } from "./resources/memory.js";
 import { Models } from "./resources/models.js";
 import { Moderations } from "./resources/moderations.js";
@@ -130,6 +132,9 @@ export class Everstack<TModels extends string = AllModels> {
    * Agents resource
    */
   readonly agents: Agents;
+
+  /** Authenticated user and organization resolution. */
+  readonly identity: Identity;
 
   /**
    * Datasets resource
@@ -246,6 +251,7 @@ export class Everstack<TModels extends string = AllModels> {
     this._client = createClient(GatewayService, transport);
 
     const agentsClient = createClient(AgentsService, transport);
+    const identityClient = createClient(CLIService, transport);
     const channelsClient = createClient(ChannelsService, transport);
     const datasetsClient = createClient(DatasetService, transport);
     const evaluationsClient = createClient(EvalService, transport);
@@ -263,6 +269,7 @@ export class Everstack<TModels extends string = AllModels> {
       tenantId: this._options.orgId,
       headers: this._options.headers,
     });
+    this.identity = new Identity(identityClient);
     this.channels = new Channels(channelsClient);
     this.datasets = new Datasets(datasetsClient);
     this.evaluations = new Evaluations(evaluationsClient);

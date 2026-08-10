@@ -107,7 +107,7 @@ func NewAPI(
 		api.grpcDialOpts = grpcserver.GatewayDialOpts()
 		// Mount the gateway under /v1; streaming is controlled by request body and config only.
 		cfg := apiConfigFromCtx(ctx)
-		handler := gw
+		handler := middleware.TraceContextHTTPHandler(gw)
 
 		// Apply OpenAI compatibility transformation FIRST before grpc-gateway processes the request
 		// This converts OpenAI format (content as string) to proto format (content as array of ContentPart)
@@ -294,7 +294,7 @@ func (a *API) RegisterService(ctx context.Context, srv grpcserver.Server) error 
 }
 
 func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
-	var interceptors []connect.Interceptor
+	interceptors := []connect.Interceptor{middleware.NewTraceContextInterceptor()}
 	// Always inject CQRS system first so downstream interceptors (API key) can use it
 	if sys, err := cqrs.GetSystemFromContext(a.baseCtx); err == nil && sys != nil {
 		interceptors = append(interceptors, middleware.NewSystemContextInjector(sys))

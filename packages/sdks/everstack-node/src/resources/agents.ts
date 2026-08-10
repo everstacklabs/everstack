@@ -14,6 +14,7 @@
  */
 
 import type { Client } from "@connectrpc/connect";
+import type { JsonObject } from "@bufbuild/protobuf";
 import { AgentsService } from "@everstack/proto/everstack/agents/v1/agents_service_pb.js";
 import {
   AgentMode as ProtoAgentMode,
@@ -259,7 +260,17 @@ function structToRecord(s: unknown): Record<string, unknown> | null {
     }
     return result;
   }
+  if (typeof s === "object" && s !== null) {
+    return s as Record<string, unknown>;
+  }
   return null;
+}
+
+function recordToJsonObject(
+  value: Record<string, unknown> | undefined,
+): JsonObject | undefined {
+  if (value === undefined) return undefined;
+  return value as JsonObject;
 }
 
 // ---------------------------------------------------------------------------
@@ -444,7 +455,7 @@ function classifyEvent(raw: ProtoAgentEvent): AgentStreamEvent {
     return {
       ...base,
       type: "turn.end" as const,
-      turn: raw.turn ? fromProtoTurn(raw.turn) : (undefined as unknown as Turn),
+      turn: raw.turn ? fromProtoTurn(raw.turn) : undefined,
       finish_reason: raw.finishReason,
       prompt_tokens: raw.promptTokens,
       completion_tokens: raw.completionTokens,
@@ -481,8 +492,13 @@ function classifyEvent(raw: ProtoAgentEvent): AgentStreamEvent {
       user_input_id: raw.userInputId,
     };
   }
-  if (t === "error") {
-    return { ...base, type: "error" as const, error: raw.error };
+  if (t === "error" || t.endsWith(".error")) {
+    return {
+      ...base,
+      type: "error" as const,
+      error: raw.error,
+      source_type: t,
+    };
   }
   return { ...base, type: t } as AgentStreamEvent;
 }
@@ -513,6 +529,7 @@ export class AgentStream implements AsyncIterable<AgentStreamEvent> {
   private _finalTurnReject?: (err: unknown) => void;
   private _finalTurnPromise: Promise<Turn>;
   private _consumed = false;
+  private _finalTurnSettled = false;
 
   /** @internal */
   constructor(raw: AsyncIterable<ProtoAgentEvent>) {
@@ -521,6 +538,9 @@ export class AgentStream implements AsyncIterable<AgentStreamEvent> {
       this._finalTurnResolve = resolve;
       this._finalTurnReject = reject;
     });
+    // Suppress unhandled-rejection warnings when callers only iterate events.
+    // The original promise still rejects for callers of finalTurn().
+    void this._finalTurnPromise.catch(() => undefined);
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<AgentStreamEvent> {
@@ -533,14 +553,24 @@ export class AgentStream implements AsyncIterable<AgentStreamEvent> {
       for await (const raw of this._raw) {
         const evt = classifyEvent(raw);
         this._buffer.push(evt);
-        if (evt.type === "turn.end") {
-          this._finalTurnResolve?.((evt as TurnEndEvent).turn);
+        if (evt.type === "turn.end" && (evt as TurnEndEvent).turn) {
+          this._finalTurnSettled = true;
+          this._finalTurnResolve?.((evt as TurnEndEvent).turn!);
         }
         yield evt;
       }
       this._done = true;
+      if (!this._finalTurnSettled) {
+        this._finalTurnSettled = true;
+        this._finalTurnReject?.(
+          new Error("Agent stream ended without an embedded final turn."),
+        );
+      }
     } catch (err) {
-      this._finalTurnReject?.(err);
+      if (!this._finalTurnSettled) {
+        this._finalTurnSettled = true;
+        this._finalTurnReject?.(err);
+      }
       throw fromConnectError(err);
     }
   }
@@ -1246,6 +1276,7 @@ export class Agents {
       description: params.description,
       systemPrompt: params.system_prompt,
       tools: params.tools ?? [],
+      config: recordToJsonObject(params.config),
       maxTurns: params.max_turns,
       maxToolCallsPerTurn: params.max_tool_calls_per_turn,
       mode: toProtoAgentMode(params.mode),
@@ -1350,6 +1381,7 @@ export class Agents {
       systemPrompt: params.system_prompt,
       tools: params.tools ?? [],
       clearTools: params.tools !== undefined && params.tools.length === 0,
+      config: recordToJsonObject(params.config),
       maxTurns: params.max_turns,
       maxToolCallsPerTurn: params.max_tool_calls_per_turn,
       enabled: params.enabled,
