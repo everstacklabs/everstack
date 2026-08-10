@@ -2,8 +2,11 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -106,3 +109,53 @@ func TestStorageQueryHandlersAuthorizeTenantBeforeDatabaseAccess(t *testing.T) {
 }
 
 var _ query.Query = (*GetStorageConfigQuery)(nil)
+
+func TestStorageConfigReadModelCarriesInternalCredentialReferenceWithoutSerializingIt(t *testing.T) {
+	rm := StorageConfigReadModel{ID: "config-1", TenantID: "tenant-1", CredentialRef: "storagecred_opaque"}
+	encoded, err := json.Marshal(rm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) == "" || string(encoded) == "null" {
+		t.Fatal("read model did not serialize")
+	}
+	if strings.Contains(string(encoded), "storagecred_opaque") {
+		t.Fatalf("serialized read model exposes credential reference: %s", encoded)
+	}
+	if json.Valid(encoded) && string(encoded) != "" {
+		var body map[string]interface{}
+		if err := json.Unmarshal(encoded, &body); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := body["credential_ref"]; exists {
+			t.Fatalf("serialized read model exposes credential_ref: %s", encoded)
+		}
+	}
+
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	now := time.Now()
+	mock.ExpectQuery("SELECT id, tenant_id, provider, endpoint, region, bucket, COALESCE\\(credential_ref, ''\\) AS credential_ref").
+		WithArgs("config-1", "tenant-1").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "tenant_id", "provider", "endpoint", "region", "bucket", "credential_ref",
+			"path_prefix", "is_default", "enabled", "created_at", "updated_at",
+		}).AddRow("config-1", "tenant-1", "s3", "https://storage.example", "us-east-1", "bucket", "storagecred_opaque", "", true, true, now, now))
+
+	ctx := contextkeys.WithAuthenticatedAPIKey(context.Background(), "tenant-1", "verified-key-hash")
+	result, err := NewGetStorageConfigHandler(db).Handle(ctx, NewGetStorageConfigQuery("config-1", "tenant-1"))
+	if err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	got := result.(*StorageConfigReadModel)
+	if got.CredentialRef != "storagecred_opaque" {
+		t.Fatalf("CredentialRef = %q, want storagecred_opaque", got.CredentialRef)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

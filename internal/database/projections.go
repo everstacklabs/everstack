@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/usage"
 	"github.com/jmoiron/sqlx"
@@ -16,11 +18,16 @@ import (
 
 // ProjectionManager manages read model projections from events.
 type ProjectionManager struct {
-	db  *sqlx.DB
-	bus *InMemoryEventBus
+	db                     *sqlx.DB
+	bus                    *InMemoryEventBus
+	storageCredentialStore storagecredentials.Store
 }
 
 func (pm *ProjectionManager) DB() *sqlx.DB { return pm.db }
+
+func (pm *ProjectionManager) SetStorageCredentialStore(store storagecredentials.Store) {
+	pm.storageCredentialStore = store
+}
 
 // NewProjectionManager creates a new projection manager.
 func NewProjectionManager(db *sqlx.DB, bus *InMemoryEventBus) *ProjectionManager {
@@ -425,13 +432,13 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Storage config projections
-	if err := pm.bus.Subscribe("storage-config-created-projection", "storage_config.created", "storage_configs", pm.handleStorageConfigCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("storage-config-created-projection", "storage_config.created", "storage_configs", pm.handleStorageConfigCreated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("storage-config-updated-projection", "storage_config.updated", "storage_configs", pm.handleStorageConfigUpdated); err != nil {
+	if err := pm.bus.SubscribeCritical("storage-config-updated-projection", "storage_config.updated", "storage_configs", pm.handleStorageConfigUpdated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("storage-config-deleted-projection", "storage_config.deleted", "storage_configs", pm.handleStorageConfigDeleted); err != nil {
+	if err := pm.bus.SubscribeCritical("storage-config-deleted-projection", "storage_config.deleted", "storage_configs", pm.handleStorageConfigDeleted); err != nil {
 		return err
 	}
 
@@ -2608,6 +2615,24 @@ func storageProjectionIdentity(payload map[string]interface{}) (string, string, 
 	return id, tenantID, nil
 }
 
+func (pm *ProjectionManager) rejectLegacyStorageCredentialEventAfterCutover(ctx context.Context, payload map[string]interface{}) error {
+	_, hasAccessKey := payload["access_key_id"]
+	_, hasSecretKey := payload["secret_access_key"]
+	if !hasAccessKey && !hasSecretKey {
+		return nil
+	}
+	var enabled bool
+	if err := pm.db.GetContext(ctx, &enabled,
+		"SELECT cutover_enabled FROM object_storage_credential_state WHERE singleton = TRUE",
+	); err != nil {
+		return fmt.Errorf("read storage credential cutover state: %w", err)
+	}
+	if enabled {
+		return fmt.Errorf("legacy plaintext storage credential event rejected after cutover")
+	}
+	return nil
+}
+
 func (pm *ProjectionManager) handleStorageConfigCreated(ctx context.Context, event Event) error {
 	var payload map[string]interface{}
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
@@ -2620,17 +2645,22 @@ func (pm *ProjectionManager) handleStorageConfigCreated(ctx context.Context, eve
 	if pm.db == nil {
 		return nil
 	}
+	if err := pm.rejectLegacyStorageCredentialEventAfterCutover(ctx, payload); err != nil {
+		return err
+	}
 
 	result, err := pm.db.ExecContext(ctx, `
 		INSERT INTO object_storage_configs (
 			id, tenant_id, provider, endpoint, region, bucket,
-			access_key_id, secret_access_key, path_prefix,
+			credential_ref, access_key_id, secret_access_key, path_prefix,
 			is_default, enabled, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $13::timestamptz)
+		) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9, $10, $11, $12, $13::timestamptz, $14::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
 			provider=EXCLUDED.provider, endpoint=EXCLUDED.endpoint, region=EXCLUDED.region,
-			bucket=EXCLUDED.bucket, access_key_id=EXCLUDED.access_key_id,
-			secret_access_key=EXCLUDED.secret_access_key, path_prefix=EXCLUDED.path_prefix,
+			bucket=EXCLUDED.bucket, credential_ref=EXCLUDED.credential_ref,
+			access_key_id=CASE WHEN EXCLUDED.credential_ref IS NULL THEN EXCLUDED.access_key_id ELSE '' END,
+			secret_access_key=CASE WHEN EXCLUDED.credential_ref IS NULL THEN EXCLUDED.secret_access_key ELSE '' END,
+			path_prefix=EXCLUDED.path_prefix,
 			is_default=EXCLUDED.is_default, enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at
 		WHERE object_storage_configs.tenant_id = EXCLUDED.tenant_id
 	`,
@@ -2638,6 +2668,7 @@ func (pm *ProjectionManager) handleStorageConfigCreated(ctx context.Context, eve
 		payloadString(payload["endpoint"]),
 		payloadString(payload["region"]),
 		payloadString(payload["bucket"]),
+		payloadString(payload["credential_ref"]),
 		payloadString(payload["access_key_id"]),
 		payloadString(payload["secret_access_key"]),
 		payloadString(payload["path_prefix"]),
@@ -2670,12 +2701,41 @@ func (pm *ProjectionManager) handleStorageConfigUpdated(ctx context.Context, eve
 	if pm.db == nil {
 		return nil
 	}
+	if err := pm.rejectLegacyStorageCredentialEventAfterCutover(ctx, payload); err != nil {
+		return err
+	}
 
 	setClauses := []string{"updated_at = $2::timestamptz"}
 	args := []interface{}{id, payload["updated_at"]}
 	argIndex := 3
 
-	for _, field := range []string{"endpoint", "region", "bucket", "access_key_id", "secret_access_key", "path_prefix"} {
+	if v, ok := payload["credential_ref"]; ok {
+		setClauses = append(setClauses,
+			fmt.Sprintf("credential_ref = $%d", argIndex),
+			"access_key_id = ''",
+			"secret_access_key = ''",
+		)
+		args = append(args, v)
+		argIndex++
+	} else {
+		legacyCredentialUpdate := false
+		if accessKey, ok := payload["access_key_id"]; ok {
+			legacyCredentialUpdate = true
+			setClauses = append(setClauses, fmt.Sprintf("access_key_id = $%d", argIndex))
+			args = append(args, accessKey)
+			argIndex++
+		}
+		if secretKey, ok := payload["secret_access_key"]; ok {
+			legacyCredentialUpdate = true
+			setClauses = append(setClauses, fmt.Sprintf("secret_access_key = $%d", argIndex))
+			args = append(args, secretKey)
+			argIndex++
+		}
+		if legacyCredentialUpdate {
+			setClauses = append(setClauses, "credential_ref = NULL")
+		}
+	}
+	for _, field := range []string{"endpoint", "region", "bucket", "path_prefix"} {
 		if v, ok := payload[field]; ok {
 			setClauses = append(setClauses, fmt.Sprintf("%s = $%d", field, argIndex))
 			args = append(args, v)
@@ -2690,6 +2750,11 @@ func (pm *ProjectionManager) handleStorageConfigUpdated(ctx context.Context, eve
 
 	args = append(args, tenantID)
 	query := fmt.Sprintf("UPDATE object_storage_configs SET %s WHERE id = $1 AND tenant_id = $%d", joinSetClauses(setClauses), argIndex)
+	if reference, ok := payload["credential_ref"]; ok {
+		return pm.applyStorageCredentialReferenceUpdate(
+			ctx, query, args, id, tenantID, payloadString(reference), payloadString(payload["previous_credential_ref"]),
+		)
+	}
 	result, err := pm.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -2700,6 +2765,128 @@ func (pm *ProjectionManager) handleStorageConfigUpdated(ctx context.Context, eve
 	}
 	if rowsAffected == 0 {
 		return fmt.Errorf("storage_config.updated projection affected no rows for tenant %s", tenantID)
+	}
+	return nil
+}
+
+var errStaleStorageCredentialProjection = errors.New("storage credential rotation was superseded by a newer rotation")
+
+func (pm *ProjectionManager) applyStorageCredentialReferenceUpdate(ctx context.Context, query string, args []interface{}, id, tenantID, newReference, eventPreviousReference string) error {
+	tx, err := pm.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin storage credential projection: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var previous struct {
+		Reference  string `db:"credential_ref"`
+		Backend    string `db:"backend"`
+		Generation int64  `db:"generation"`
+	}
+	if err := tx.GetContext(ctx, &previous, `
+		SELECT COALESCE(c.credential_ref, '') AS credential_ref,
+		       COALESCE(credentials.backend, '') AS backend,
+		       COALESCE(credentials.generation, 0) AS generation
+		FROM object_storage_configs c
+		LEFT JOIN object_storage_credentials credentials
+		  ON credentials.id = c.credential_ref AND credentials.tenant_id = c.tenant_id
+		WHERE c.id = $1 AND c.tenant_id = $2
+		FOR UPDATE OF c
+	`,
+		id, tenantID,
+	); errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("storage_config.updated projection affected no rows for tenant %s", tenantID)
+	} else if err != nil {
+		return fmt.Errorf("resolve previous storage credential reference: %w", err)
+	}
+	var next struct {
+		Backend    string `db:"backend"`
+		Generation int64  `db:"generation"`
+	}
+	if err := tx.GetContext(ctx, &next, `
+		SELECT backend, generation
+		FROM object_storage_credentials
+		WHERE id = $1 AND tenant_id = $2 AND revoked_at IS NULL
+	`, newReference, tenantID); errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("new storage credential reference is unavailable")
+	} else if err != nil {
+		return fmt.Errorf("resolve new storage credential reference: %w", err)
+	}
+
+	if previous.Generation > next.Generation {
+		if next.Backend == "postgres" {
+			if err := revokePostgresCredentialReferenceTx(ctx, tx, newReference, tenantID); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit stale storage credential projection: %w", err)
+		}
+		if next.Backend != "postgres" {
+			if err := pm.revokeStorageCredentialAfterProjection(ctx, tenantID, newReference); err != nil {
+				return err
+			}
+		}
+		return errStaleStorageCredentialProjection
+	}
+
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to verify storage_config.updated projection: %w", err)
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("storage_config.updated projection affected no rows for tenant %s", tenantID)
+	}
+
+	oldReference := strings.TrimSpace(previous.Reference)
+	externalReference := ""
+	if oldReference != "" && oldReference != newReference {
+		if previous.Backend == "postgres" {
+			if err := revokePostgresCredentialReferenceTx(ctx, tx, oldReference, tenantID); err != nil {
+				return err
+			}
+		} else {
+			externalReference = oldReference
+		}
+	}
+	if eventPreviousReference = strings.TrimSpace(eventPreviousReference); oldReference == newReference && eventPreviousReference != "" && eventPreviousReference != newReference {
+		externalReference = eventPreviousReference
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit storage credential projection: %w", err)
+	}
+	if externalReference != "" {
+		if err := pm.revokeStorageCredentialAfterProjection(ctx, tenantID, externalReference); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func revokePostgresCredentialReferenceTx(ctx context.Context, tx *sqlx.Tx, reference, tenantID string) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE object_storage_credentials
+		 SET revoked_at = COALESCE(revoked_at, NOW()), ciphertext = '\x'::bytea, key_id = 'revoked'
+		 WHERE id = $1 AND tenant_id = $2 AND backend = 'postgres'
+		   AND NOT EXISTS (SELECT 1 FROM object_storage_configs WHERE credential_ref = $1 AND tenant_id = $2)
+		   AND NOT EXISTS (SELECT 1 FROM tenant_volume_buckets WHERE credential_ref = $1 AND tenant_id = $2)`,
+		reference, tenantID,
+	); err != nil {
+		return fmt.Errorf("revoke replaced storage credential reference: %w", err)
+	}
+	return nil
+}
+
+func (pm *ProjectionManager) revokeStorageCredentialAfterProjection(ctx context.Context, tenantID, reference string) error {
+	if pm.storageCredentialStore == nil {
+		return fmt.Errorf("storage credential revoker is not configured")
+	}
+	if err := pm.storageCredentialStore.Revoke(ctx, tenantID, reference); err != nil && !errors.Is(err, storagecredentials.ErrCredentialNotFound) {
+		return fmt.Errorf("revoke storage credential reference: %w", err)
 	}
 	return nil
 }
@@ -2717,20 +2904,45 @@ func (pm *ProjectionManager) handleStorageConfigDeleted(ctx context.Context, eve
 		return nil
 	}
 
-	var storedTenantID string
-	err = pm.db.GetContext(ctx, &storedTenantID, "SELECT tenant_id FROM object_storage_configs WHERE id = $1", id)
+	tx, err := pm.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin storage config deletion projection: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var stored struct {
+		TenantID      string `db:"tenant_id"`
+		CredentialRef string `db:"credential_ref"`
+		Backend       string `db:"backend"`
+	}
+	err = tx.GetContext(ctx, &stored,
+		`SELECT c.tenant_id, COALESCE(c.credential_ref, '') AS credential_ref,
+		        COALESCE(credentials.backend, '') AS backend
+		 FROM object_storage_configs c
+		 LEFT JOIN object_storage_credentials credentials
+		   ON credentials.id = c.credential_ref AND credentials.tenant_id = c.tenant_id
+		 WHERE c.id = $1
+		 FOR UPDATE OF c`,
+		id,
+	)
 	if err == sql.ErrNoRows {
 		// Projection replays may see an event that has already been applied.
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			return fmt.Errorf("rollback replayed storage config deletion: %w", rollbackErr)
+		}
+		if reference := strings.TrimSpace(payloadString(payload["credential_ref"])); reference != "" {
+			return pm.revokeStorageCredentialAfterProjection(ctx, tenantID, reference)
+		}
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("failed to resolve storage_config.deleted projection tenant: %w", err)
 	}
-	if storedTenantID != tenantID {
+	if stored.TenantID != tenantID {
 		return fmt.Errorf("storage_config.deleted projection tenant mismatch for config %s", id)
 	}
 
-	result, err := pm.db.ExecContext(ctx, "DELETE FROM object_storage_configs WHERE id = $1 AND tenant_id = $2", id, tenantID)
+	result, err := tx.ExecContext(ctx, "DELETE FROM object_storage_configs WHERE id = $1 AND tenant_id = $2", id, tenantID)
 	if err != nil {
 		return err
 	}
@@ -2741,7 +2953,25 @@ func (pm *ProjectionManager) handleStorageConfigDeleted(ctx context.Context, eve
 	if rowsAffected == 0 {
 		// A concurrent replay may have deleted the same owned row after the
 		// tenant check. The desired state is already reached.
-		return nil
+		return tx.Commit()
+	}
+	externalReference := ""
+	if stored.CredentialRef != "" {
+		if stored.Backend == "postgres" {
+			if err := revokePostgresCredentialReferenceTx(ctx, tx, stored.CredentialRef, tenantID); err != nil {
+				return err
+			}
+		} else {
+			externalReference = stored.CredentialRef
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit storage config deletion projection: %w", err)
+	}
+	if externalReference != "" {
+		if err := pm.revokeStorageCredentialAfterProjection(ctx, tenantID, externalReference); err != nil {
+			return err
+		}
 	}
 	return nil
 }

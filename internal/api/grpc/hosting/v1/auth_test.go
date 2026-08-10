@@ -398,7 +398,7 @@ func TestAmbiguousClaimManifestWriteRestoresAfterRequestCancellation(t *testing.
 		t.Fatalf("code = %v, error = %v; want Internal", connect.CodeOf(err), err)
 	}
 	if len(store.putBody) != 2 {
-		t.Fatalf("manifest writes = %d, want ambiguous permanent write then anonymous restore", len(store.putBody))
+		t.Fatalf("manifest writes = %d, want ambiguous permanent write then anonymous restore: %v", len(store.putBody), err)
 	}
 	var restored hosting.Manifest
 	if err := json.Unmarshal(store.putBody[1], &restored); err != nil {

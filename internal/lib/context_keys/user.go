@@ -170,6 +170,22 @@ func GetTenantID(ctx context.Context) string {
 	return ctxkeys.TenantIDFromContext(ctx)
 }
 
+// HasVerifiedTenantPrincipal reports whether the context carries a tenant
+// identity bound to authentication evidence produced by Everstack middleware.
+//
+// TenantAuthenticated alone is not sufficient evidence: the legacy
+// same-origin compatibility path sets that flag and may copy x-tenant-id from
+// the request. Requiring either a validated API-key hash or a validated user
+// identity keeps callers from turning a bare tenant header into entitlement
+// authority.
+func HasVerifiedTenantPrincipal(ctx context.Context) bool {
+	if !IsTenantAuthenticated(ctx) || GetTenantID(ctx) == "" {
+		return false
+	}
+
+	return GetAPIKeyHash(ctx) != "" || GetAuthenticatedUserID(ctx) != ""
+}
+
 // hashString creates a SHA256 hash of the input string.
 func hashString(s string) string {
 	h := sha256.Sum256([]byte(s))

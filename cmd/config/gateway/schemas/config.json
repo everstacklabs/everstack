@@ -195,6 +195,33 @@
             }
           }
         },
+        "storage_credentials": {
+          "type": "object",
+          "description": "Secret backend and envelope encryption for external object-storage credentials",
+          "properties": {
+            "backend": {
+              "type": "string",
+              "enum": ["inherit", "postgres", "vault"],
+              "description": "Backend that owns external object-storage credential values"
+            },
+            "key_id": {
+              "type": "string",
+              "description": "Active storage credential encryption key ID"
+            },
+            "master_key": {
+              "type": "string",
+              "description": "Active storage credential master key"
+            },
+            "previous_keys": {
+              "type": "string",
+              "description": "JSON object mapping previous key IDs to master keys during rotation"
+            },
+            "path_prefix": {
+              "type": "string",
+              "description": "Backend path prefix for dynamically stored credentials"
+            }
+          }
+        },
         "vault": {
           "type": "object",
           "properties": {
@@ -205,6 +232,10 @@
             "token": {
               "type": "string",
               "description": "Vault authentication token"
+            },
+            "namespace": {
+              "type": "string",
+              "description": "Optional Vault Enterprise namespace"
             },
             "mount_path": {
               "type": "string",

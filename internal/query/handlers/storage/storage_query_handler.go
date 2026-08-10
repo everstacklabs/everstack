@@ -14,17 +14,18 @@ import (
 // --- Read Models ---
 
 type StorageConfigReadModel struct {
-	ID         string    `db:"id" json:"id"`
-	TenantID   string    `db:"tenant_id" json:"tenant_id"`
-	Provider   string    `db:"provider" json:"provider"`
-	Endpoint   string    `db:"endpoint" json:"endpoint"`
-	Region     string    `db:"region" json:"region"`
-	Bucket     string    `db:"bucket" json:"bucket"`
-	PathPrefix string    `db:"path_prefix" json:"path_prefix"`
-	IsDefault  bool      `db:"is_default" json:"is_default"`
-	Enabled    bool      `db:"enabled" json:"enabled"`
-	CreatedAt  time.Time `db:"created_at" json:"created_at"`
-	UpdatedAt  time.Time `db:"updated_at" json:"updated_at"`
+	ID            string    `db:"id" json:"id"`
+	TenantID      string    `db:"tenant_id" json:"tenant_id"`
+	Provider      string    `db:"provider" json:"provider"`
+	Endpoint      string    `db:"endpoint" json:"endpoint"`
+	Region        string    `db:"region" json:"region"`
+	Bucket        string    `db:"bucket" json:"bucket"`
+	CredentialRef string    `db:"credential_ref" json:"-"`
+	PathPrefix    string    `db:"path_prefix" json:"path_prefix"`
+	IsDefault     bool      `db:"is_default" json:"is_default"`
+	Enabled       bool      `db:"enabled" json:"enabled"`
+	CreatedAt     time.Time `db:"created_at" json:"created_at"`
+	UpdatedAt     time.Time `db:"updated_at" json:"updated_at"`
 }
 
 type StorageObjectReadModel struct {
@@ -168,7 +169,7 @@ func (h *GetStorageConfigHandler) Handle(ctx context.Context, q query.Query) (in
 
 	var out StorageConfigReadModel
 	err := h.db.GetContext(ctx, &out,
-		`SELECT id, tenant_id, provider, endpoint, region, bucket, path_prefix, is_default, enabled, created_at, updated_at
+		`SELECT id, tenant_id, provider, endpoint, region, bucket, COALESCE(credential_ref, '') AS credential_ref, path_prefix, is_default, enabled, created_at, updated_at
 		 FROM object_storage_configs WHERE id = $1 AND tenant_id = $2`, qry.ConfigID, qry.TenantID)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -204,7 +205,7 @@ func (h *ListStorageConfigsHandler) Handle(ctx context.Context, q query.Query) (
 
 	var out []StorageConfigReadModel
 	err := h.db.SelectContext(ctx, &out,
-		`SELECT id, tenant_id, provider, endpoint, region, bucket, path_prefix, is_default, enabled, created_at, updated_at
+		`SELECT id, tenant_id, provider, endpoint, region, bucket, COALESCE(credential_ref, '') AS credential_ref, path_prefix, is_default, enabled, created_at, updated_at
 		 FROM object_storage_configs WHERE tenant_id = $1 ORDER BY created_at DESC`, qry.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list storage configs: %w", err)
