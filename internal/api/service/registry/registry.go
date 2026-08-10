@@ -7,6 +7,7 @@ import (
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/jmoiron/sqlx"
 )
@@ -17,11 +18,12 @@ type AuthPolicy struct {
 }
 
 type Registry struct {
-	m2m    map[string]struct{}
-	jwt    map[string]struct{}
-	DBConn *database.Conn
-	Writer database.Writer
-	LP     *apilic.Policy
+	m2m             map[string]struct{}
+	jwt             map[string]struct{}
+	DBConn          *database.Conn
+	Writer          database.Writer
+	LP              *apilic.Policy
+	cliDeviceTokens *deviceauth.TokenManager
 
 	// Managed reports whether this gateway serves other people's tenants. Its
 	// only consumer is LocalTenantInterceptor, which must inject nothing on a
@@ -75,14 +77,23 @@ func (r *Registry) SetManagedMode(managed bool) {
 	r.Managed = managed
 }
 
+// SetCLIDeviceTokenManager enables signed human CLI sessions on the bounded
+// management RPC surface enforced by APIKeyConnectInterceptor.
+func (r *Registry) SetCLIDeviceTokenManager(manager *deviceauth.TokenManager) {
+	r.cliDeviceTokens = manager
+}
+
 func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect.Interceptor {
 	// Use DB-backed session interceptor for self-hosted (validates session cookies
 	// directly against the sessions table), or standard policy-only interceptor
-	var apiKeyInterceptor connect.Interceptor
+	var apiKeyInterceptor *middleware.APIKeyConnectInterceptor
 	if r.DBConn != nil && r.DBConn.RW != nil {
 		apiKeyInterceptor = middleware.NewAPIKeyInterceptorWithSessionDB(false, r.LP, r.DBConn.RW)
 	} else {
 		apiKeyInterceptor = middleware.NewAPIKeyInterceptorWithPolicy(false, r.LP)
+	}
+	if r.cliDeviceTokens != nil {
+		apiKeyInterceptor.SetCLIDeviceTokenManager(r.cliDeviceTokens)
 	}
 	db := dbFromConn(r.DBConn)
 	base := []connect.Interceptor{

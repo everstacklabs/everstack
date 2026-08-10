@@ -1722,6 +1722,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		config,
 		embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil,
 	)
+	serviceRegistry.SetCLIDeviceTokenManager(cliDeviceTokens)
 
 	// Register CLI gRPC service (evs push/sandbox/whoami)
 	var cliServer *clisvc.CLIServer

@@ -6,10 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/api/common"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/database"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/pkg/tenant"
+	"github.com/jmoiron/sqlx"
 )
 
 func TestValidateAPIKey_BypassesForTenantContext(t *testing.T) {
@@ -63,5 +68,105 @@ func TestValidateAPIKeyInstallsVerifiedTenantPrincipal(t *testing.T) {
 	}
 	if got := contextkeys.GetAPIKeyHash(ctx); got != hash {
 		t.Fatalf("API key hash = %q, want %q", got, hash)
+	}
+}
+
+func TestValidateAPIKeyAcceptsVerifiedCLIBearerForEnabledService(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+
+	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID: "user-1", OrganizationID: "org-1", InstanceID: "instance-1", ClientID: "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
+	interceptor.SetCLIDeviceTokenManager(manager)
+	header := http.Header{}
+	header.Set(common.Authorization, "Bearer "+token)
+	header.Set(common.EverstackOrgId, "org-1")
+	header.Set("x-mf-tenant-id", "org-1") // Current CLI sends its org; the signed instance claim remains authoritative.
+
+	ctx, err := interceptor.validateAPIKey(context.Background(), header, "/everstack.agents.v1.AgentsService/ListAgents", "corr-test")
+	if err != nil {
+		t.Fatalf("validateAPIKey() error = %v", err)
+	}
+	if !contextkeys.IsTenantAuthenticated(ctx) {
+		t.Fatal("CLI bearer context is not marked authenticated")
+	}
+	if got := contextkeys.GetUserID(ctx); got != "user-1" {
+		t.Fatalf("user ID = %q, want user-1", got)
+	}
+	if got := contextkeys.GetTenantID(ctx); got != "instance-1" {
+		t.Fatalf("tenant ID = %q, want signed instance-1", got)
+	}
+	if got := database.TenantSchemaFromContext(ctx); got != "instance-1" {
+		t.Fatalf("database tenant = %q, want signed instance-1", got)
+	}
+	if got := contextkeys.GetUserRole(ctx); got != "admin" {
+		t.Fatalf("role = %q, want admin", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateAPIKeyRejectsCLIBearerOutsideEnabledService(t *testing.T) {
+	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID: "user-1", OrganizationID: "org-1", InstanceID: "instance-1", ClientID: "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	interceptor := NewAPIKeyInterceptorWithPolicy(false, nil)
+	interceptor.SetCLIDeviceTokenManager(manager)
+	header := http.Header{}
+	header.Set(common.Authorization, "Bearer "+token)
+
+	_, err = interceptor.validateAPIKey(context.Background(), header, "/everstack.gateway.v1.GatewayService/ListModels", "corr-test")
+	if connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("error code = %v, want unauthenticated (err=%v)", connect.CodeOf(err), err)
+	}
+}
+
+func TestValidateAPIKeyRejectsCLIBearerHeaderOutsideSignedIdentity(t *testing.T) {
+	rawDB, _, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID: "user-1", OrganizationID: "org-1", InstanceID: "instance-1", ClientID: "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(rawDB, "sqlmock"))
+	interceptor.SetCLIDeviceTokenManager(manager)
+	header := http.Header{}
+	header.Set(common.Authorization, "Bearer "+token)
+	header.Set("x-mf-tenant-id", "instance-2")
+
+	_, err = interceptor.validateAPIKey(context.Background(), header, "/everstack.agents.v1.AgentsService/ListAgents", "corr-test")
+	if connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("error code = %v, want unauthenticated (err=%v)", connect.CodeOf(err), err)
 	}
 }
