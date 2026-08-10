@@ -6,15 +6,11 @@ import {
   transformerNotationWordHighlight,
 } from '@shikijs/transformers';
 import type { HTMLAttributes } from 'react';
-import {
-  type BundledLanguage,
-  type CodeOptionsMultipleThemes,
-  codeToHtml,
-} from 'shiki';
+import { highlightClientCode } from './client-highlighter.js';
 
 export type CodeBlockContentProps = HTMLAttributes<HTMLDivElement> & {
-  themes?: CodeOptionsMultipleThemes['themes'];
-  language?: BundledLanguage;
+  themes?: { light: string; dark: string };
+  language?: string;
   children: string;
   syntaxHighlighting?: boolean;
 };
@@ -27,31 +23,42 @@ export const CodeBlockContent = async ({
   ...props
 }: CodeBlockContentProps) => {
   const html = syntaxHighlighting
-    ? await codeToHtml(children as string, {
-      lang: language ?? 'typescript',
-      themes: themes ?? {
-        light: 'vitesse-light',
-        dark: 'vitesse-dark',
-      },
-      transformers: [
-        transformerNotationDiff({
-          matchAlgorithm: 'v3',
-        }),
-        transformerNotationHighlight({
-          matchAlgorithm: 'v3',
-        }),
-        transformerNotationWordHighlight({
-          matchAlgorithm: 'v3',
-        }),
-        transformerNotationFocus({
-          matchAlgorithm: 'v3',
-        }),
-        transformerNotationErrorLevel({
-          matchAlgorithm: 'v3',
-        }),
-      ],
-    })
-    : children;
+    ? await highlightClientCode(
+        children,
+        language ?? 'typescript',
+        themes ?? {
+          light: 'vitesse-light',
+          dark: 'vitesse-dark',
+        },
+        [
+          transformerNotationDiff({
+            matchAlgorithm: 'v3',
+          }),
+          transformerNotationHighlight({
+            matchAlgorithm: 'v3',
+          }),
+          transformerNotationWordHighlight({
+            matchAlgorithm: 'v3',
+          }),
+          transformerNotationFocus({
+            matchAlgorithm: 'v3',
+          }),
+          transformerNotationErrorLevel({
+            matchAlgorithm: 'v3',
+          }),
+        ]
+      )
+    : null;
+
+  if (!html) {
+    return (
+      <div {...props}>
+        <pre>
+          <code>{children}</code>
+        </pre>
+      </div>
+    );
+  }
 
   return (
     <div
