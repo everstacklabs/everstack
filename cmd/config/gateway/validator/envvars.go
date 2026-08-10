@@ -25,6 +25,64 @@ type EnvVar struct {
 // All env vars use the EVS_ prefix.
 var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
+	// Secret Manager Configuration
+	// ==========================================================================
+	{
+		ConfigKey:   "secret_manager.type",
+		EnvName:     "EVS_SECRET_MANAGER_TYPE",
+		Description: "General secret manager type",
+	},
+	{
+		ConfigKey:    "secret_manager.storage_credentials.backend",
+		EnvName:      "EVS_STORAGE_CREDENTIAL_BACKEND",
+		Description:  "External storage credential backend: inherit, postgres, or vault",
+		DefaultValue: "inherit",
+	},
+	{
+		ConfigKey:    "secret_manager.storage_credentials.key_id",
+		EnvName:      "EVS_STORAGE_CREDENTIAL_KEY_ID",
+		Description:  "Active external storage credential encryption key ID",
+		DefaultValue: "v1",
+	},
+	{
+		ConfigKey:   "secret_manager.storage_credentials.master_key",
+		EnvName:     "EVS_STORAGE_CREDENTIAL_MASTER_KEY",
+		Description: "Dedicated external storage credential master key",
+	},
+	{
+		ConfigKey:   "secret_manager.storage_credentials.previous_keys",
+		EnvName:     "EVS_STORAGE_CREDENTIAL_PREVIOUS_KEYS",
+		Description: "JSON map of previous storage credential keys retained during rotation",
+	},
+	{
+		ConfigKey:    "secret_manager.storage_credentials.path_prefix",
+		EnvName:      "EVS_STORAGE_CREDENTIAL_PATH_PREFIX",
+		Description:  "Path prefix used by the external storage credential backend",
+		DefaultValue: "everstack/storage-credentials",
+	},
+	{
+		ConfigKey:   "secret_manager.vault.address",
+		EnvName:     "EVS_SECRET_MANAGER_VAULT_ADDRESS",
+		Description: "HashiCorp Vault address",
+	},
+	{
+		ConfigKey:   "secret_manager.vault.token",
+		EnvName:     "EVS_SECRET_MANAGER_VAULT_TOKEN",
+		Description: "HashiCorp Vault authentication token",
+	},
+	{
+		ConfigKey:   "secret_manager.vault.namespace",
+		EnvName:     "EVS_SECRET_MANAGER_VAULT_NAMESPACE",
+		Description: "HashiCorp Vault Enterprise namespace",
+	},
+	{
+		ConfigKey:    "secret_manager.vault.mount_path",
+		EnvName:      "EVS_SECRET_MANAGER_VAULT_MOUNT_PATH",
+		Description:  "HashiCorp Vault KV v2 mount path",
+		DefaultValue: "secret",
+	},
+
+	// ==========================================================================
 	// Database Configuration
 	// ==========================================================================
 	{

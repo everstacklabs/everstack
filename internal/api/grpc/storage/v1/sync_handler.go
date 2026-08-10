@@ -2,7 +2,6 @@ package v1
 
 import (
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -64,7 +63,7 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 				`SELECT id FROM object_storage_configs WHERE tenant_id = $1 AND enabled = true`,
 				tenantID)
 			if cfgErr != nil {
-				http.Error(w, fmt.Sprintf("failed to list storage configs: %v", cfgErr), http.StatusInternalServerError)
+				http.Error(w, "failed to list storage configs", http.StatusInternalServerError)
 				return
 			}
 			defer cfgRows.Close()
@@ -86,26 +85,23 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 		for _, t := range targets {
 			store, cfg, err := s.getStoreForConfig(r.Context(), t.configID, tenantID)
 			if err != nil {
-				slog.Error("storage sync: failed to get store for config", "configID", t.configID, "error", err)
+				slog.Error("storage sync: failed to get store for config", "configID", t.configID)
 				continue
 			}
 
 			bucket := ""
 			configID := ""
-			endpoint := ""
 			provider := ""
 			pathPrefix := ""
 			if cfg != nil {
 				bucket = cfg.Bucket
 				configID = cfg.ID
-				endpoint = cfg.Endpoint
 				provider = cfg.Provider
 				pathPrefix = cfg.PathPrefix
 			}
 
 			slog.Info("storage sync: listing bucket",
 				"bucket", bucket,
-				"endpoint", endpoint,
 				"provider", provider,
 				"pathPrefix", pathPrefix,
 				"configID", configID,
@@ -115,7 +111,7 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 			// List all objects from the bucket
 			bucketObjects, err := store.List(r.Context(), bucket, "")
 			if err != nil {
-				slog.Error("storage sync: failed to list bucket objects", "bucket", bucket, "configID", configID, "error", err)
+				slog.Error("storage sync: failed to list bucket objects", "bucket", bucket, "configID", configID)
 				continue
 			}
 

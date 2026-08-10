@@ -56,7 +56,7 @@ func (s *Server) UploadProxyHandler() http.HandlerFunc {
 
 		store, cfg, err := s.getStoreForConfig(r.Context(), "", tenantID)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("storage not configured: %v", err), http.StatusInternalServerError)
+			http.Error(w, "storage not configured", http.StatusInternalServerError)
 			return
 		}
 
@@ -76,7 +76,7 @@ func (s *Server) UploadProxyHandler() http.HandlerFunc {
 
 		etag, err := store.Put(r.Context(), bucket, key, contentType, file)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("upload failed: %v", err), http.StatusInternalServerError)
+			http.Error(w, "upload failed", http.StatusInternalServerError)
 			return
 		}
 
@@ -91,7 +91,7 @@ func (s *Server) UploadProxyHandler() http.HandlerFunc {
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
 			`, objectID, tenantID, configID, key, filename, contentType, header.Size, purpose, referenceId, referenceType)
 			if dbErr != nil {
-				http.Error(w, fmt.Sprintf("failed to register object: %v", dbErr), http.StatusInternalServerError)
+				http.Error(w, "failed to register object", http.StatusInternalServerError)
 				return
 			}
 
