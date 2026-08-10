@@ -45,11 +45,9 @@ func makeFakeTools(t *testing.T, systemdRunScript, systemctlScript string) super
 	opts := defaultSupervisorOpts()
 	opts.systemdRunPath = srPath
 	opts.systemctlPath = scPath
-	// Tighten timeouts so failing tests fail fast instead of
-	// running 10-15s out.
-	opts.spawnTimeout = 2 * 1_000_000_000 // 2s in ns; avoid time import alias
-	opts.stopTimeout = 2 * 1_000_000_000
-	opts.queryTimeout = 1 * 1_000_000_000
+	// Keep the production command budgets. These tests cover HTTP behavior,
+	// not timeout handling, and short process deadlines make scheduler latency
+	// part of otherwise deterministic assertions on loaded CI runners.
 	return opts
 }
 
@@ -210,4 +208,3 @@ func TestListEmpty(t *testing.T) {
 		t.Errorf("expected empty list, got %+v", got.VMs)
 	}
 }
-
