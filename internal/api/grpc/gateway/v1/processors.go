@@ -91,6 +91,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	)
 	defer span.End()
 
+	meter := newInferenceMeter(ctx, base, correlationID)
+	defer meter.settle(ctx)
+
 	// Tag trace span with tenant_id for cloud instance isolation
 	if tid := database.TenantSchemaFromContext(ctx); tid != "" {
 		span.SetAttributes(attribute.String(attrs.TenantID, tid))
@@ -430,6 +433,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					int64(streamUsage.TotalTokens),
 				)
 				attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
+
+				meter.record(streamUsage.KeySource, costDetails.EstimatedUSD)
 
 				base.recordUsageMetrics(
 					int64(streamUsage.PromptTokens),
@@ -982,6 +987,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// Calculate and set cost details using the resolved provider (respProvider resolved above)
 		costDetails := metrics.CalculateCost(respProvider, resp.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, 0)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
+
+		meter.record(resp.KeySource, costDetails.EstimatedUSD)
 
 		// Record Prometheus metrics for tokens and cost
 		fpmetrics.RecordTokens(int64(resp.Usage.PromptTokens), int64(resp.Usage.CompletionTokens))

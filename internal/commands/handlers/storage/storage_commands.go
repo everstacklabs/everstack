@@ -11,18 +11,17 @@ import (
 // ConfigureStorageCommand creates or updates a storage backend config.
 type ConfigureStorageCommand struct {
 	commands.BaseCommand
-	TenantID        string `json:"tenant_id"`
-	Provider        string `json:"provider"` // s3, r2, minio, gcs
-	Endpoint        string `json:"endpoint"`
-	Region          string `json:"region"`
-	Bucket          string `json:"bucket"`
-	AccessKeyID     string `json:"access_key_id"`
-	SecretAccessKey string `json:"secret_access_key"`
-	PathPrefix      string `json:"path_prefix"`
-	IsDefault       bool   `json:"is_default"`
+	TenantID      string `json:"tenant_id"`
+	Provider      string `json:"provider"` // s3, r2, minio, gcs
+	Endpoint      string `json:"endpoint"`
+	Region        string `json:"region"`
+	Bucket        string `json:"bucket"`
+	CredentialRef string `json:"credential_ref"`
+	PathPrefix    string `json:"path_prefix"`
+	IsDefault     bool   `json:"is_default"`
 }
 
-func NewConfigureStorageCommand(tenantID, provider, endpoint, region, bucket, accessKeyID, secretAccessKey, pathPrefix string, isDefault bool, userID, traceID string) *ConfigureStorageCommand {
+func NewConfigureStorageCommand(tenantID, provider, endpoint, region, bucket, credentialRef, pathPrefix string, isDefault bool, userID, traceID string) *ConfigureStorageCommand {
 	return &ConfigureStorageCommand{
 		BaseCommand: commands.BaseCommand{
 			ID:        uuid.New().String(),
@@ -30,15 +29,14 @@ func NewConfigureStorageCommand(tenantID, provider, endpoint, region, bucket, ac
 			UserID:    userID,
 			TraceID:   traceID,
 		},
-		TenantID:        tenantID,
-		Provider:        provider,
-		Endpoint:        endpoint,
-		Region:          region,
-		Bucket:          bucket,
-		AccessKeyID:     accessKeyID,
-		SecretAccessKey: secretAccessKey,
-		PathPrefix:      pathPrefix,
-		IsDefault:       isDefault,
+		TenantID:      tenantID,
+		Provider:      provider,
+		Endpoint:      endpoint,
+		Region:        region,
+		Bucket:        bucket,
+		CredentialRef: credentialRef,
+		PathPrefix:    pathPrefix,
+		IsDefault:     isDefault,
 	}
 }
 
@@ -58,21 +56,24 @@ func (c ConfigureStorageCommand) Validate() error {
 	if c.Bucket == "" {
 		return fmt.Errorf("bucket cannot be empty")
 	}
+	if c.CredentialRef == "" {
+		return fmt.Errorf("credential_ref cannot be empty")
+	}
 	return nil
 }
 
 // UpdateStorageConfigCommand updates an existing storage config.
 type UpdateStorageConfigCommand struct {
 	commands.BaseCommand
-	ConfigID        string  `json:"config_id"`
-	TenantID        string  `json:"tenant_id"`
-	Endpoint        *string `json:"endpoint,omitempty"`
-	Region          *string `json:"region,omitempty"`
-	Bucket          *string `json:"bucket,omitempty"`
-	AccessKeyID     *string `json:"access_key_id,omitempty"`
-	SecretAccessKey *string `json:"secret_access_key,omitempty"`
-	PathPrefix      *string `json:"path_prefix,omitempty"`
-	Enabled         *bool   `json:"enabled,omitempty"`
+	ConfigID              string  `json:"config_id"`
+	TenantID              string  `json:"tenant_id"`
+	Endpoint              *string `json:"endpoint,omitempty"`
+	Region                *string `json:"region,omitempty"`
+	Bucket                *string `json:"bucket,omitempty"`
+	CredentialRef         *string `json:"credential_ref,omitempty"`
+	PreviousCredentialRef string  `json:"previous_credential_ref,omitempty"`
+	PathPrefix            *string `json:"path_prefix,omitempty"`
+	Enabled               *bool   `json:"enabled,omitempty"`
 }
 
 func NewUpdateStorageConfigCommand(configID, tenantID, userID, traceID string) *UpdateStorageConfigCommand {
@@ -103,8 +104,9 @@ func (c UpdateStorageConfigCommand) Validate() error {
 // DeleteStorageConfigCommand deletes a storage config.
 type DeleteStorageConfigCommand struct {
 	commands.BaseCommand
-	ConfigID string `json:"config_id"`
-	TenantID string `json:"tenant_id"`
+	ConfigID      string `json:"config_id"`
+	TenantID      string `json:"tenant_id"`
+	CredentialRef string `json:"credential_ref,omitempty"`
 }
 
 func NewDeleteStorageConfigCommand(configID, tenantID, userID, traceID string) *DeleteStorageConfigCommand {

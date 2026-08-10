@@ -22,7 +22,7 @@ func TestStorageCommandsRequireTenant(t *testing.T) {
 	}{
 		{
 			name: "configure storage",
-			cmd:  NewConfigureStorageCommand("", "s3", "", "us-east-1", "bucket", "", "", "", true, "user-1", ""),
+			cmd:  NewConfigureStorageCommand("", "s3", "", "us-east-1", "bucket", "storagecred_ref", "", true, "user-1", ""),
 		},
 		{
 			name: "update storage config",
@@ -61,7 +61,7 @@ func TestStorageCommandEventsPreserveExplicitTenant(t *testing.T) {
 	}{
 		{
 			name: "configure storage",
-			cmd:  NewConfigureStorageCommand("tenant-1", "s3", "", "us-east-1", "bucket", "", "", "", true, "user-1", ""),
+			cmd:  NewConfigureStorageCommand("tenant-1", "s3", "", "us-east-1", "bucket", "storagecred_ref", "", true, "user-1", ""),
 		},
 		{
 			name: "update storage config",
@@ -106,7 +106,7 @@ func TestStorageCommandHandlersRejectUnverifiedAndCrossTenantCalls(t *testing.T)
 		name string
 		cmd  commands.Command
 	}{
-		{name: "configure", cmd: NewConfigureStorageCommand("tenant-1", "s3", "", "us-east-1", "bucket", "", "", "", true, "user-1", "")},
+		{name: "configure", cmd: NewConfigureStorageCommand("tenant-1", "s3", "", "us-east-1", "bucket", "storagecred_ref", "", true, "user-1", "")},
 		{name: "update config", cmd: NewUpdateStorageConfigCommand("config-1", "tenant-1", "user-1", "")},
 		{name: "delete config", cmd: NewDeleteStorageConfigCommand("config-1", "tenant-1", "user-1", "")},
 		{name: "complete upload", cmd: NewCompleteUploadCommand("tenant-1", "object-1", "", 1, nil, "user-1", "")},
@@ -124,5 +124,32 @@ func TestStorageCommandHandlersRejectUnverifiedAndCrossTenantCalls(t *testing.T)
 				t.Fatalf("Handle() error = %v, want permission denied", err)
 			}
 		})
+	}
+}
+
+func TestStorageConfigEventsContainOnlyOpaqueCredentialReferences(t *testing.T) {
+	cmd := NewConfigureStorageCommand(
+		"tenant-1", "s3", "https://storage.example", "us-east-1", "bucket",
+		"storagecred_opaque", "prefix", true, "user-1", "trace-1",
+	)
+	events, err := NewStorageCommandHandler().Handle(authenticatedCommandContext("tenant-1"), cmd)
+	if err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("Handle() returned %d events, want 1", len(events))
+	}
+
+	var payload map[string]interface{}
+	if err := json.Unmarshal(events[0].Payload, &payload); err != nil {
+		t.Fatalf("unmarshal event: %v", err)
+	}
+	if got := payload["credential_ref"]; got != "storagecred_opaque" {
+		t.Fatalf("credential_ref = %v, want storagecred_opaque", got)
+	}
+	for _, forbidden := range []string{"access_key_id", "secret_access_key", "authorization", "signed_url"} {
+		if _, exists := payload[forbidden]; exists {
+			t.Errorf("event contains forbidden credential field %q", forbidden)
+		}
 	}
 }

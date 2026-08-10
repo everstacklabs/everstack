@@ -18,7 +18,7 @@ import (
 func init() {
 	factory.Default.Register("anthropic", func(in factory.AggregatedInput) (gw.Provider, error) {
 		var apiKey string
-		var selectedKeyID, selectedKeyName string
+		var selectedKeyID, selectedKeyName, selectedKeySource string
 
 		// New path: Select from multiple keys
 		if len(in.APIKeys) > 0 {
@@ -31,6 +31,7 @@ func init() {
 					KeyEncrypted: k.KeyEncrypted,
 					Weight:       k.Weight,
 					IsActive:     k.IsActive,
+					Source:       k.Source,
 				}
 			}
 
@@ -47,6 +48,7 @@ func init() {
 			}
 			selectedKeyID = selectedKey.ID
 			selectedKeyName = selectedKey.KeyName
+			selectedKeySource = selectedKey.Source
 			apiKey = selectedKey.KeyEncrypted
 		} else {
 			// Legacy path: Use single key
@@ -62,7 +64,7 @@ func init() {
 		baseProvider := NewProvider(cfg)
 
 		// Wrap with tracing middleware (innermost) - with cost calculation if catalog available
-		tracedProvider := tracing.NewMiddlewareWithKey(baseProvider, in.CatalogCache, selectedKeyID, selectedKeyName)
+		tracedProvider := tracing.NewMiddlewareWithKey(baseProvider, in.CatalogCache, selectedKeyID, selectedKeyName, selectedKeySource)
 
 		// Wrap with compact middleware (between tracing and logging)
 		// so the logging layer sees the post-compaction view sent to

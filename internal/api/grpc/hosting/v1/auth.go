@@ -285,7 +285,11 @@ func (s *Server) bindClaimedSiteLocked(ctx context.Context, slug, claimToken, or
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err)
 	}
-	tx, err := s.db.BeginTxx(ctx, nil)
+	// Keep the transaction lifetime independent from request cancellation. The
+	// individual queries still use ctx, so cancellation stops active work, but
+	// database/sql cannot race its automatic rollback against failClaim's
+	// synchronous rollback and manifest compensation below.
+	tx, err := s.db.BeginTxx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to begin site claim: %w", err))
 	}

@@ -2,12 +2,16 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/storage"
+	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
+	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/storageauth"
 	storagepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/storage/v1/storageconnect"
@@ -26,9 +30,11 @@ var _ interface {
 } = (*Server)(nil)
 
 type Server struct {
-	ctx   context.Context
-	store storage.ObjectStore
-	db    *sqlx.DB
+	ctx                context.Context
+	store              storage.ObjectStore
+	db                 *sqlx.DB
+	credentialStore    storagecredentials.Store
+	connectionVerifier storage.ConnectionVerifier
 }
 
 type GrpcServer struct {
@@ -37,15 +43,51 @@ type GrpcServer struct {
 }
 
 func CreateServer() *Server {
-	return &Server{}
+	return &Server{connectionVerifier: s3ConnectionVerifier{}}
 }
 
 func CreateServerWithContext(ctx context.Context) *Server {
-	return &Server{ctx: ctx}
+	return &Server{ctx: ctx, connectionVerifier: s3ConnectionVerifier{}}
 }
 
 func CreateServerWithDeps(ctx context.Context, store storage.ObjectStore, db *sqlx.DB) *Server {
-	return &Server{ctx: ctx, store: store, db: db}
+	var credentialStore storagecredentials.Store
+	if db != nil {
+		configured, err := storagecredentials.NewConfiguredPostgresStore(db)
+		if err != nil {
+			slog.Warn("storage credential backend unavailable", "error", err.Error())
+		} else {
+			credentialStore = configured
+		}
+	}
+	return CreateServerWithSecurityDeps(ctx, store, db, credentialStore, s3ConnectionVerifier{})
+}
+
+func CreateServerWithSecurityDeps(ctx context.Context, store storage.ObjectStore, db *sqlx.DB, credentialStore storagecredentials.Store, verifier storage.ConnectionVerifier) *Server {
+	if verifier == nil {
+		verifier = s3ConnectionVerifier{}
+	}
+	return &Server{
+		ctx:                ctx,
+		store:              store,
+		db:                 db,
+		credentialStore:    credentialStore,
+		connectionVerifier: verifier,
+	}
+}
+
+type s3ConnectionVerifier struct{}
+
+func (s3ConnectionVerifier) Verify(ctx context.Context, cfg storage.ConnectionConfig, credentials storagecredentials.ProviderCredentials) error {
+	store, err := s3store.New(ctx, s3store.Config{
+		Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket,
+		AccessKeyID: credentials.AccessKeyID, SecretAccessKey: credentials.SecretAccessKey,
+		PathPrefix: cfg.PathPrefix, ForcePathStyle: cfg.ForcePathStyle,
+	})
+	if err != nil {
+		return err
+	}
+	return store.Verify(ctx, cfg.Bucket)
 }
 
 func CreateClassicServer() storagepb.ObjectStorageServiceServer {
@@ -194,7 +236,7 @@ func (s *Server) UploadObject(ctx context.Context, tenantID, purpose, filename, 
 	}
 	store, cfg, err := s.getStoreForConfig(ctx, "", tenantID)
 	if err != nil {
-		return "", fmt.Errorf("storage not configured: %w", err)
+		return "", errors.New("storage not configured")
 	}
 
 	objectID = uuid.New().String()
@@ -207,7 +249,7 @@ func (s *Server) UploadObject(ctx context.Context, tenantID, purpose, filename, 
 
 	_, err = store.Put(ctx, bucket, key, contentType, data)
 	if err != nil {
-		return "", fmt.Errorf("upload failed: %w", err)
+		return "", errors.New("upload failed")
 	}
 
 	// Register in DB
@@ -263,7 +305,7 @@ func (s *Server) GetPresignedDownloadURLForObject(ctx context.Context, tenantID,
 
 	url, err := store.GetPresignedURL(ctx, bucket, obj.Key, presignExpiry)
 	if err != nil {
-		return "", fmt.Errorf("failed to generate download URL: %w", err)
+		return "", errors.New("failed to generate download URL")
 	}
 
 	return url, nil

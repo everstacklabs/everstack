@@ -106,14 +106,17 @@ func (cb *DefaultCommandBus) Dispatch(ctx context.Context, cmd Command) error {
 	// Publish events to bus (optional)
 	if len(events) > 0 && cb.bus != nil {
 		if err := cb.bus.Publish(ctx, events...); err != nil {
-			// Log but don't fail the command - event publishing is best-effort
 			logger.WithFields(
 				"command_type", cmd.CommandType(),
 				"aggregate_id", cmd.AggregateID(),
 				"correlation_id", correlationID,
 				"event_count", len(events),
 				"error", err.Error(),
-			).Warn("event publishing failed")
+			).Error("required event handling failed after persistence")
+			if cb.writer != nil {
+				return &PostCommitError{Err: err}
+			}
+			return fmt.Errorf("event handling failed: %w", err)
 		}
 	}
 

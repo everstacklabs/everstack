@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +24,12 @@ import (
 )
 
 type inertObjectStore struct{}
+
+type leakingObjectStore struct{ inertObjectStore }
+
+func (leakingObjectStore) Put(context.Context, string, string, string, io.Reader) (string, error) {
+	return "", errors.New("Authorization: raw-secret X-Amz-Signature=signed-query-value")
+}
 
 func (inertObjectStore) PutPresignedURL(context.Context, string, string, string, int64, time.Duration) (string, map[string]string, error) {
 	return "https://upload.example", nil, nil
@@ -43,6 +51,21 @@ func (inertObjectStore) Head(context.Context, string, string) (int64, string, er
 
 func (inertObjectStore) List(context.Context, string, string) ([]storagepkg.BucketObject, error) {
 	return nil, nil
+}
+
+func TestInternalUploadResponseDoesNotExposeProviderTraffic(t *testing.T) {
+	server := CreateServerWithSecurityDeps(context.Background(), leakingObjectStore{}, nil, nil, nil)
+	ctx := authenticatedStorageContext(string(authz.RoleOwner))
+
+	_, err := server.UploadObject(ctx, "tenant-1", "artifact", "file.txt", "text/plain", strings.NewReader("data"), 4, "", "")
+	if err == nil {
+		t.Fatal("UploadObject() error = nil")
+	}
+	for _, forbidden := range []string{"raw-secret", "signed-query-value", "Authorization:", "X-Amz-Signature="} {
+		if strings.Contains(err.Error(), forbidden) {
+			t.Fatalf("UploadObject() error exposes %q: %v", forbidden, err)
+		}
+	}
 }
 
 type emptyStorageConfigListHandler struct{}

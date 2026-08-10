@@ -41,7 +41,7 @@ type ToolCallFunction struct {
 type Message struct {
 	Role       MessageRole   `json:"role"`
 	Content    []ContentPart `json:"content"`
-	ToolCalls  []ToolCall    `json:"tool_calls,omitempty"`  // Tool calls from assistant
+	ToolCalls  []ToolCall    `json:"tool_calls,omitempty"`   // Tool calls from assistant
 	ToolCallID string        `json:"tool_call_id,omitempty"` // For tool response messages
 }
 
@@ -85,9 +85,10 @@ type TokenDetails struct {
 
 // Usage describes token usage for a request.
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens     int    `json:"prompt_tokens"`
+	CompletionTokens int    `json:"completion_tokens"`
+	TotalTokens      int    `json:"total_tokens"`
+	KeySource        string `json:"-"`
 	// Detailed breakdown (optional, provider-specific)
 	PromptDetails     *TokenDetails `json:"prompt_tokens_details,omitempty"`
 	CompletionDetails *TokenDetails `json:"completion_tokens_details,omitempty"`
@@ -109,8 +110,8 @@ type ChoiceDelta struct {
 
 // ToolDefinition defines a tool that the model can use.
 type ToolDefinition struct {
-	Type     string               `json:"type"` // "function"
-	Function ToolFunctionDef      `json:"function"`
+	Type     string          `json:"type"` // "function"
+	Function ToolFunctionDef `json:"function"`
 }
 
 // ToolFunctionDef defines a function that can be called.
@@ -134,11 +135,12 @@ type ChatCompletionRequest struct {
 
 // ChatCompletionResponse is the normalized non-streaming response shape.
 type ChatCompletionResponse struct {
-	ID      string    `json:"id"`
-	Created time.Time `json:"created"`
-	Model   string    `json:"model"`
-	Choices []Choice  `json:"choices"`
-	Usage   Usage     `json:"usage"`
+	ID        string    `json:"id"`
+	Created   time.Time `json:"created"`
+	Model     string    `json:"model"`
+	Choices   []Choice  `json:"choices"`
+	Usage     Usage     `json:"usage"`
+	KeySource string    `json:"-"`
 }
 
 // ChatResponseChunk is the normalized streaming chunk shape.
@@ -294,9 +296,9 @@ type ImageData struct {
 
 // ImageUsage represents token usage for image generation.
 type ImageUsage struct {
-	InputTokens         int              `json:"input_tokens,omitempty"`
-	OutputTokens        int              `json:"output_tokens,omitempty"`
-	TotalTokens         int              `json:"total_tokens,omitempty"`
+	InputTokens         int                `json:"input_tokens,omitempty"`
+	OutputTokens        int                `json:"output_tokens,omitempty"`
+	TotalTokens         int                `json:"total_tokens,omitempty"`
 	InputTokensDetails  *ImageTokenDetails `json:"input_tokens_details,omitempty"`
 	OutputTokensDetails *ImageTokenDetails `json:"output_tokens_details,omitempty"`
 }
@@ -361,8 +363,8 @@ type ImageVariationResponse struct {
 
 // ModerationInput represents content for moderation.
 type ModerationInput struct {
-	Type     string             `json:"type"` // "text" or "image_url"
-	Text     string             `json:"text,omitempty"`
+	Type     string              `json:"type"` // "text" or "image_url"
+	Text     string              `json:"text,omitempty"`
 	ImageURL *ModerationImageURL `json:"image_url,omitempty"`
 }
 
@@ -415,9 +417,9 @@ type ModerationCategoryScores struct {
 
 // ModerationResult represents a single moderation result.
 type ModerationResult struct {
-	Flagged        bool                      `json:"flagged"`
-	Categories     ModerationCategories      `json:"categories"`
-	CategoryScores ModerationCategoryScores  `json:"category_scores"`
+	Flagged        bool                     `json:"flagged"`
+	Categories     ModerationCategories     `json:"categories"`
+	CategoryScores ModerationCategoryScores `json:"category_scores"`
 }
 
 // ModerationResponse represents the moderation response.
@@ -470,8 +472,8 @@ type RerankTokens struct {
 
 // RerankMeta represents API metadata.
 type RerankMeta struct {
-	Version     string            `json:"version,omitempty"`
-	IsBillable  bool              `json:"is_billable,omitempty"`
+	Version     string             `json:"version,omitempty"`
+	IsBillable  bool               `json:"is_billable,omitempty"`
 	BilledUnits *RerankBilledUnits `json:"billed_units,omitempty"`
 	Tokens      *RerankTokens      `json:"tokens,omitempty"`
 }
@@ -498,19 +500,19 @@ type ResponseInput struct {
 
 // BuiltInToolConfig represents configuration for built-in tools.
 type BuiltInToolConfig struct {
-	Type            string                `json:"type"` // web_search, file_search, code_interpreter, computer_use, mcp
-	WebSearch       *WebSearchConfig      `json:"web_search,omitempty"`
-	FileSearch      *FileSearchConfig     `json:"file_search,omitempty"`
+	Type            string                 `json:"type"` // web_search, file_search, code_interpreter, computer_use, mcp
+	WebSearch       *WebSearchConfig       `json:"web_search,omitempty"`
+	FileSearch      *FileSearchConfig      `json:"file_search,omitempty"`
 	CodeInterpreter *CodeInterpreterConfig `json:"code_interpreter,omitempty"`
-	ComputerUse     *ComputerUseConfig    `json:"computer_use,omitempty"`
-	MCP             *McpServerConfig      `json:"mcp,omitempty"`
+	ComputerUse     *ComputerUseConfig     `json:"computer_use,omitempty"`
+	MCP             *McpServerConfig       `json:"mcp,omitempty"`
 }
 
 // WebSearchConfig configures web search.
 type WebSearchConfig struct {
-	MaxResults        int                 `json:"max_results,omitempty"`
-	SearchContextSize string              `json:"search_context_size,omitempty"`
-	UserLocation      *WebSearchLocation  `json:"user_location,omitempty"`
+	MaxResults        int                `json:"max_results,omitempty"`
+	SearchContextSize string             `json:"search_context_size,omitempty"`
+	UserLocation      *WebSearchLocation `json:"user_location,omitempty"`
 }
 
 // WebSearchLocation represents user location for localized search.
@@ -524,8 +526,8 @@ type WebSearchLocation struct {
 
 // FileSearchConfig configures file search.
 type FileSearchConfig struct {
-	VectorStoreIDs []string                 `json:"vector_store_ids,omitempty"`
-	MaxNumResults  int                      `json:"max_num_results,omitempty"`
+	VectorStoreIDs []string                  `json:"vector_store_ids,omitempty"`
+	MaxNumResults  int                       `json:"max_num_results,omitempty"`
 	RankingOptions *FileSearchRankingOptions `json:"ranking_options,omitempty"`
 }
 
@@ -594,38 +596,38 @@ type TruncationStrategy struct {
 
 // CreateResponseRequest represents a Responses API request.
 type CreateResponseRequest struct {
-	Model              string               `json:"model"`
-	Instructions       string               `json:"instructions,omitempty"`
-	Input              []ResponseInput      `json:"input,omitempty"`
-	Tools              []ToolDefinition     `json:"tools,omitempty"`
-	BuiltinTools       []BuiltInToolConfig  `json:"builtin_tools,omitempty"`
-	ToolChoice         interface{}          `json:"tool_choice,omitempty"`
-	ParallelToolCalls  bool                 `json:"parallel_tool_calls,omitempty"`
-	Text               *ResponseTextConfig  `json:"text,omitempty"`
-	Reasoning          *ReasoningConfig     `json:"reasoning,omitempty"`
-	MaxOutputTokens    int                  `json:"max_output_tokens,omitempty"`
-	Temperature        float64              `json:"temperature,omitempty"`
-	TopP               float64              `json:"top_p,omitempty"`
-	Truncation         *TruncationStrategy  `json:"truncation,omitempty"`
-	Store              bool                 `json:"store,omitempty"`
-	PreviousResponseID string               `json:"previous_response_id,omitempty"`
-	Stream             bool                 `json:"stream,omitempty"`
-	Metadata           map[string]string    `json:"metadata,omitempty"`
+	Model              string              `json:"model"`
+	Instructions       string              `json:"instructions,omitempty"`
+	Input              []ResponseInput     `json:"input,omitempty"`
+	Tools              []ToolDefinition    `json:"tools,omitempty"`
+	BuiltinTools       []BuiltInToolConfig `json:"builtin_tools,omitempty"`
+	ToolChoice         interface{}         `json:"tool_choice,omitempty"`
+	ParallelToolCalls  bool                `json:"parallel_tool_calls,omitempty"`
+	Text               *ResponseTextConfig `json:"text,omitempty"`
+	Reasoning          *ReasoningConfig    `json:"reasoning,omitempty"`
+	MaxOutputTokens    int                 `json:"max_output_tokens,omitempty"`
+	Temperature        float64             `json:"temperature,omitempty"`
+	TopP               float64             `json:"top_p,omitempty"`
+	Truncation         *TruncationStrategy `json:"truncation,omitempty"`
+	Store              bool                `json:"store,omitempty"`
+	PreviousResponseID string              `json:"previous_response_id,omitempty"`
+	Stream             bool                `json:"stream,omitempty"`
+	Metadata           map[string]string   `json:"metadata,omitempty"`
 }
 
 // ResponseOutputItem represents an output item from a response.
 type ResponseOutputItem struct {
-	ID          string        `json:"id"`
-	Type        string        `json:"type"` // message, function_call, function_call_output, web_search_call, etc.
-	Status      string        `json:"status,omitempty"`
-	Role        MessageRole   `json:"role,omitempty"`
-	Content     []ContentPart `json:"content,omitempty"`
-	CallID      string        `json:"call_id,omitempty"`
-	Name        string        `json:"name,omitempty"`
-	Arguments   string        `json:"arguments,omitempty"`
-	Output      string        `json:"output,omitempty"`
-	WebSearch   *WebSearchResults  `json:"web_search_results,omitempty"`
-	FileSearch  *FileSearchResults `json:"file_search_results,omitempty"`
+	ID         string             `json:"id"`
+	Type       string             `json:"type"` // message, function_call, function_call_output, web_search_call, etc.
+	Status     string             `json:"status,omitempty"`
+	Role       MessageRole        `json:"role,omitempty"`
+	Content    []ContentPart      `json:"content,omitempty"`
+	CallID     string             `json:"call_id,omitempty"`
+	Name       string             `json:"name,omitempty"`
+	Arguments  string             `json:"arguments,omitempty"`
+	Output     string             `json:"output,omitempty"`
+	WebSearch  *WebSearchResults  `json:"web_search_results,omitempty"`
+	FileSearch *FileSearchResults `json:"file_search_results,omitempty"`
 }
 
 // WebSearchResults represents web search results.
@@ -657,11 +659,11 @@ type FileSearchResult struct {
 
 // ResponseUsage represents token usage for responses.
 type ResponseUsage struct {
-	InputTokens          int                   `json:"input_tokens"`
-	OutputTokens         int                   `json:"output_tokens"`
-	TotalTokens          int                   `json:"total_tokens"`
-	InputTokensDetails   *ResponseUsageDetails `json:"input_tokens_details,omitempty"`
-	OutputTokensDetails  *ResponseUsageDetails `json:"output_tokens_details,omitempty"`
+	InputTokens         int                   `json:"input_tokens"`
+	OutputTokens        int                   `json:"output_tokens"`
+	TotalTokens         int                   `json:"total_tokens"`
+	InputTokensDetails  *ResponseUsageDetails `json:"input_tokens_details,omitempty"`
+	OutputTokensDetails *ResponseUsageDetails `json:"output_tokens_details,omitempty"`
 }
 
 // ResponseUsageDetails represents detailed token breakdown.

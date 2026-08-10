@@ -6,7 +6,8 @@
 // tenant is scoped to that one bucket, so a token leaked from a (root) sandbox
 // reaches only that tenant's own data. Long-lived (no TTL) to avoid the FUSE
 // credential-refresh problem (s3fs/mount-s3 don't re-mint; temp creds 403
-// mid-session).
+// mid-session). Persistent rows contain only an opaque reference to the
+// tenant-bound encrypted credential payload.
 //
 // Cloudflare API contract (verified against developers.cloudflare.com):
 //   - create bucket:  POST /accounts/{acct}/r2/buckets
@@ -21,8 +22,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,6 +33,7 @@ import (
 	"sync"
 	"time"
 
+	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -43,6 +47,7 @@ type TenantBucket struct {
 	AccessKeyID     string `db:"access_key_id"`
 	SecretAccessKey string `db:"secret_access_key"`
 	CFTokenID       string `db:"cf_token_id"`
+	CredentialRef   string `db:"credential_ref"`
 }
 
 // Config holds the Cloudflare account + parent credentials used to provision.
@@ -55,9 +60,10 @@ type Config struct {
 
 // Provisioner lazily provisions + caches per-tenant R2 buckets and tokens.
 type Provisioner struct {
-	db   *sqlx.DB
-	http *http.Client
-	cfg  Config
+	db          *sqlx.DB
+	http        *http.Client
+	cfg         Config
+	credentials storagecredentials.Store
 
 	mu        sync.Mutex
 	readPGID  string
@@ -65,19 +71,33 @@ type Provisioner struct {
 }
 
 // New returns a Provisioner, or nil when Cloudflare config is incomplete
-// (self-hosted / R2 not configured) — callers treat nil as "volumes not
+// (self-hosted / R2 not configured). Callers treat nil as "volumes not
 // mountable" and skip the everstack-volume rewrite.
-func New(db *sqlx.DB, cfg Config) *Provisioner {
+func New(db *sqlx.DB, cfg Config, credentialStores ...storagecredentials.Store) *Provisioner {
 	if db == nil || cfg.AccountID == "" || cfg.APIToken == "" {
+		return nil
+	}
+	var credentialStore storagecredentials.Store
+	if len(credentialStores) > 0 {
+		credentialStore = credentialStores[0]
+	} else {
+		configured, err := storagecredentials.NewConfiguredPostgresStore(db)
+		if err != nil {
+			return nil
+		}
+		credentialStore = configured
+	}
+	if credentialStore == nil {
 		return nil
 	}
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = fmt.Sprintf("https://%s.r2.cloudflarestorage.com", cfg.AccountID)
 	}
 	return &Provisioner{
-		db:   db,
-		http: &http.Client{Timeout: 30 * time.Second},
-		cfg:  cfg,
+		db:          db,
+		http:        &http.Client{Timeout: 30 * time.Second},
+		cfg:         cfg,
+		credentials: credentialStore,
 	}
 }
 
@@ -95,6 +115,13 @@ func (p *Provisioner) Resolve(ctx context.Context, tenantID string) (*TenantBuck
 		return nil, err
 	} else if existing != nil {
 		return existing, nil
+	}
+	enabled, err := storagecredentials.CredentialCutoverEnabled(ctx, p.credentials)
+	if err != nil {
+		return nil, fmt.Errorf("volstore: read credential cutover: %w", err)
+	}
+	if !enabled {
+		return nil, fmt.Errorf("volstore: storage credential cutover is not enabled")
 	}
 
 	bucket := BucketName(tenantID)
@@ -115,6 +142,9 @@ func (p *Provisioner) Resolve(ctx context.Context, tenantID string) (*TenantBuck
 		CFTokenID:       tokenID,
 	}
 	if err := p.store(ctx, tb); err != nil {
+		// The token was minted before the database write. Revoke it on every
+		// failed persistence path so retries cannot accumulate live orphans.
+		_ = p.DeleteToken(ctx, tokenID)
 		// Row may have been created concurrently; prefer the stored copy.
 		if existing, lerr := p.lookup(ctx, tenantID); lerr == nil && existing != nil {
 			return existing, nil
@@ -127,22 +157,52 @@ func (p *Provisioner) Resolve(ctx context.Context, tenantID string) (*TenantBuck
 func (p *Provisioner) lookup(ctx context.Context, tenantID string) (*TenantBucket, error) {
 	var tb TenantBucket
 	err := p.db.GetContext(ctx, &tb,
-		`SELECT tenant_id, bucket_name, endpoint, access_key_id, secret_access_key, cf_token_id
+		`SELECT tenant_id, bucket_name, endpoint, COALESCE(credential_ref, '') AS credential_ref
 		   FROM tenant_volume_buckets WHERE tenant_id = $1`, tenantID)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
 		return nil, err
+	}
+	credentials, reference, err := storagecredentials.ResolveVolumeCredentials(ctx, p.credentials, tenantID, tb.CredentialRef)
+	if err != nil {
+		return nil, fmt.Errorf("volstore: resolve credentials: %w", err)
+	}
+	tb.CredentialRef = reference
+	tb.AccessKeyID = credentials.AccessKeyID
+	tb.SecretAccessKey = credentials.SecretAccessKey
+	tb.CFTokenID = credentials.ProviderTokenID
+	if tb.CFTokenID == "" {
+		tb.CFTokenID = tb.AccessKeyID
 	}
 	return &tb, nil
 }
 
 func (p *Provisioner) store(ctx context.Context, tb *TenantBucket) error {
-	_, err := p.db.ExecContext(ctx,
+	reference, err := p.credentials.Put(ctx, tb.TenantID, storagecredentials.ProviderCredentials{
+		AccessKeyID: tb.AccessKeyID, SecretAccessKey: tb.SecretAccessKey, ProviderTokenID: tb.CFTokenID,
+	})
+	if err != nil {
+		return fmt.Errorf("store encrypted credentials: %w", err)
+	}
+	tb.CredentialRef = reference
+	result, err := p.db.ExecContext(ctx,
 		`INSERT INTO tenant_volume_buckets
-		   (tenant_id, bucket_name, endpoint, access_key_id, secret_access_key, cf_token_id, created_at, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,NOW(),NOW())
+		   (tenant_id, bucket_name, endpoint, access_key_id, secret_access_key, cf_token_id, credential_ref, created_at, updated_at)
+		 VALUES ($1,$2,$3,'','','',$4,NOW(),NOW())
 		 ON CONFLICT (tenant_id) DO NOTHING`,
-		tb.TenantID, tb.BucketName, tb.Endpoint, tb.AccessKeyID, tb.SecretAccessKey, tb.CFTokenID)
-	return err
+		tb.TenantID, tb.BucketName, tb.Endpoint, reference)
+	if err != nil {
+		_ = p.credentials.Revoke(ctx, tb.TenantID, reference)
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil || rows != 1 {
+		_ = p.credentials.Revoke(ctx, tb.TenantID, reference)
+		return fmt.Errorf("tenant bucket already exists")
+	}
+	return nil
 }
 
 // BucketName derives a deterministic, R2-valid bucket name from a tenant id

@@ -61,20 +61,19 @@ func (h *StorageCommandHandler) handleConfigure(ctx context.Context, cmd *Config
 	).Debug("processing storage configure command")
 
 	payload := map[string]interface{}{
-		"id":                uuid.New().String(),
-		"tenant_id":         tenantID,
-		"provider":          cmd.Provider,
-		"endpoint":          cmd.Endpoint,
-		"region":            cmd.Region,
-		"bucket":            cmd.Bucket,
-		"access_key_id":     cmd.AccessKeyID,
-		"secret_access_key": cmd.SecretAccessKey,
-		"path_prefix":       cmd.PathPrefix,
-		"is_default":        cmd.IsDefault,
-		"enabled":           true,
-		"created_at":        now.Format(time.RFC3339),
-		"updated_at":        now.Format(time.RFC3339),
-		"correlation_id":    correlationID,
+		"id":             cmd.ID,
+		"tenant_id":      tenantID,
+		"provider":       cmd.Provider,
+		"endpoint":       cmd.Endpoint,
+		"region":         cmd.Region,
+		"bucket":         cmd.Bucket,
+		"credential_ref": cmd.CredentialRef,
+		"path_prefix":    cmd.PathPrefix,
+		"is_default":     cmd.IsDefault,
+		"enabled":        true,
+		"created_at":     now.Format(time.RFC3339),
+		"updated_at":     now.Format(time.RFC3339),
+		"correlation_id": correlationID,
 	}
 
 	data, _ := json.Marshal(payload)
@@ -122,11 +121,11 @@ func (h *StorageCommandHandler) handleUpdateConfig(ctx context.Context, cmd *Upd
 	if cmd.Bucket != nil {
 		payload["bucket"] = *cmd.Bucket
 	}
-	if cmd.AccessKeyID != nil {
-		payload["access_key_id"] = *cmd.AccessKeyID
-	}
-	if cmd.SecretAccessKey != nil {
-		payload["secret_access_key"] = *cmd.SecretAccessKey
+	if cmd.CredentialRef != nil {
+		payload["credential_ref"] = *cmd.CredentialRef
+		if cmd.PreviousCredentialRef != "" {
+			payload["previous_credential_ref"] = cmd.PreviousCredentialRef
+		}
 	}
 	if cmd.PathPrefix != nil {
 		payload["path_prefix"] = *cmd.PathPrefix
@@ -162,6 +161,9 @@ func (h *StorageCommandHandler) handleDeleteConfig(ctx context.Context, cmd *Del
 		"tenant_id":      tenantID,
 		"deleted_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
+	}
+	if cmd.CredentialRef != "" {
+		payload["credential_ref"] = cmd.CredentialRef
 	}
 
 	data, _ := json.Marshal(payload)

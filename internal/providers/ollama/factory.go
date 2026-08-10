@@ -56,12 +56,7 @@ func init() {
 		})
 
 		// Wrap with tracing middleware (innermost) - with cost calculation if catalog available
-		var tracedProvider gw.Provider
-		if in.CatalogCache != nil {
-			tracedProvider = tracing.NewMiddlewareWithCatalog(baseProvider, in.CatalogCache)
-		} else {
-			tracedProvider = tracing.NewMiddleware(baseProvider)
-		}
+		tracedProvider := tracing.NewMiddlewareWithKey(baseProvider, in.CatalogCache, "", "", "")
 
 		// Wrap with logging middleware (outermost)
 		return logging.NewMiddleware(

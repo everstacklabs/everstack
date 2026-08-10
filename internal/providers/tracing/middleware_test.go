@@ -12,20 +12,23 @@ import (
 )
 
 // fakeStreamProvider streams two text deltas plus a final finish/usage chunk.
-type fakeStreamProvider struct{}
+type fakeStreamProvider struct {
+	chatKeySource   string
+	streamKeySource string
+}
 
 func (fakeStreamProvider) Name() string                    { return "openai" }
 func (fakeStreamProvider) SupportsModel(model string) bool { return true }
 
-func (fakeStreamProvider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	return gw.ChatCompletionResponse{}, nil
+func (p fakeStreamProvider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	return gw.ChatCompletionResponse{KeySource: p.chatKeySource}, nil
 }
 
 func (fakeStreamProvider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
 	return gw.EmbeddingsResponse{}, nil
 }
 
-func (fakeStreamProvider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+func (p fakeStreamProvider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	for _, p := range []string{"Hello", " world"} {
 		text := p
 		if err := onChunk(gw.ChatResponseChunk{
@@ -45,6 +48,7 @@ func (fakeStreamProvider) ChatStream(ctx context.Context, req gw.ChatCompletionR
 			PromptTokens:     5,
 			CompletionTokens: 2,
 			TotalTokens:      7,
+			KeySource:        p.streamKeySource,
 			PromptDetails: &gw.TokenDetails{
 				CachedTokens:    2,
 				CacheReadTokens: 2,
@@ -71,7 +75,7 @@ func TestChatStreamCapturesIOPayload(t *testing.T) {
 	telemetry.SetGlobalTracerProvider(tp)
 	defer telemetry.SetGlobalTracerProvider(prevTP)
 
-	mw := NewMiddleware(fakeStreamProvider{})
+	mw := NewMiddlewareWithKey(fakeStreamProvider{}, nil, "key-id", "platform", "config")
 
 	prompt := "What is 2+2?"
 	req := gw.ChatCompletionRequest{
@@ -83,7 +87,11 @@ func TestChatStreamCapturesIOPayload(t *testing.T) {
 	}
 
 	var received strings.Builder
+	var finalKeySource string
 	err := mw.ChatStream(context.Background(), req, func(chunk gw.ChatResponseChunk) error {
+		if chunk.Usage != nil {
+			finalKeySource = chunk.Usage.KeySource
+		}
 		for _, c := range chunk.Choices {
 			for _, part := range c.Delta.Content {
 				if part.Text != nil {
@@ -99,6 +107,9 @@ func TestChatStreamCapturesIOPayload(t *testing.T) {
 	// The wrapped callback must still deliver every chunk to the caller.
 	if received.String() != "Hello world" {
 		t.Fatalf("caller callback got %q, want %q", received.String(), "Hello world")
+	}
+	if finalKeySource != "config" {
+		t.Fatalf("final stream key source = %q, want %q", finalKeySource, "config")
 	}
 
 	spans := exporter.GetSpans()
@@ -148,5 +159,67 @@ func TestChatStreamCapturesIOPayload(t *testing.T) {
 	}
 	if got := attributes["llm.tokens.reasoning"]; got != int64(1) {
 		t.Errorf("llm.tokens.reasoning = %#v, want 1", got)
+	}
+	if got := attributes["provider.api_key_source"]; got != "config" {
+		t.Errorf("provider.api_key_source = %#v, want config", got)
+	}
+}
+
+func TestKeySourceThreadingWhenProviderTracingDisabled(t *testing.T) {
+	prevCfg := telemetry.GetGlobalTracingConfig()
+	telemetry.SetGlobalTracingConfig(nil)
+	defer telemetry.SetGlobalTracingConfig(prevCfg)
+
+	mw := NewMiddlewareWithKey(fakeStreamProvider{}, nil, "key-id", "tenant", "manual")
+	resp, err := mw.Chat(context.Background(), gw.ChatCompletionRequest{})
+	if err != nil {
+		t.Fatalf("Chat returned error: %v", err)
+	}
+	if resp.KeySource != "manual" {
+		t.Errorf("Chat key source = %q, want manual", resp.KeySource)
+	}
+
+	var finalKeySource string
+	err = mw.ChatStream(context.Background(), gw.ChatCompletionRequest{}, func(chunk gw.ChatResponseChunk) error {
+		if chunk.Usage != nil {
+			finalKeySource = chunk.Usage.KeySource
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ChatStream returned error: %v", err)
+	}
+	if finalKeySource != "manual" {
+		t.Errorf("final stream key source = %q, want manual", finalKeySource)
+	}
+}
+
+func TestEmptySelectedKeySourceDoesNotOverwriteProviderSource(t *testing.T) {
+	prevCfg := telemetry.GetGlobalTracingConfig()
+	telemetry.SetGlobalTracingConfig(nil)
+	defer telemetry.SetGlobalTracingConfig(prevCfg)
+
+	provider := fakeStreamProvider{chatKeySource: "manual", streamKeySource: "manual"}
+	mw := NewMiddlewareWithKey(provider, nil, "key-id", "tenant", "")
+	resp, err := mw.Chat(context.Background(), gw.ChatCompletionRequest{})
+	if err != nil {
+		t.Fatalf("Chat returned error: %v", err)
+	}
+	if resp.KeySource != "manual" {
+		t.Errorf("Chat key source = %q, want preserved manual", resp.KeySource)
+	}
+
+	var finalKeySource string
+	err = mw.ChatStream(context.Background(), gw.ChatCompletionRequest{}, func(chunk gw.ChatResponseChunk) error {
+		if chunk.Usage != nil {
+			finalKeySource = chunk.Usage.KeySource
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ChatStream returned error: %v", err)
+	}
+	if finalKeySource != "manual" {
+		t.Errorf("final stream key source = %q, want preserved manual", finalKeySource)
 	}
 }
