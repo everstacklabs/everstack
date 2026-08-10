@@ -171,7 +171,12 @@ func (f *Factory) Agents() agentsconnect.AgentsServiceClient {
 // AgentsStreaming returns an authenticated AgentsService client without a
 // request timeout so RunTurnStream can remain open for long-running turns.
 func (f *Factory) AgentsStreaming() agentsconnect.AgentsServiceClient {
-	return agentsconnect.NewAgentsServiceClient(&http.Client{}, f.opts.APIURL, f.connectOptions()...)
+	return agentsconnect.NewAgentsServiceClient(&http.Client{
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
 }
 
 // Functions returns a Connect client for the FunctionsService.

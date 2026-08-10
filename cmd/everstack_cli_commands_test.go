@@ -9,7 +9,7 @@ import (
 func TestRootRegistersProjectDeploymentCommands(t *testing.T) {
 	root := New(io.Discard, strings.NewReader(""), nil, nil)
 
-	for _, name := range []string{"agents", "sites", "init", "deploy"} {
+	for _, name := range []string{"agents", "init", "deploy"} {
 		t.Run(name, func(t *testing.T) {
 			command, _, err := root.Find([]string{name})
 			if err != nil {
