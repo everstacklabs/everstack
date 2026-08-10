@@ -14,6 +14,7 @@ import {
   type TabsProps,
 } from '../tabs/index.js';
 import { CopyButton } from '../copy-button/index.js';
+import { highlightClientCode } from '../code-block/client-highlighter.js';
 
 type CodeTabsProps = {
   codes: Record<string, string>;
@@ -53,20 +54,12 @@ function CodeTabsContent({
   React.useEffect(() => {
     async function loadHighlightedCode() {
       try {
-        const { codeToHtml } = await import('shiki');
         const newHighlightedCodes: Record<string, string> = {};
 
         for (const [command, val] of Object.entries(codes)) {
-          const highlighted = await codeToHtml(val, {
-            lang,
-            themes: {
-              light: themes.light,
-              dark: themes.dark,
-            },
-            defaultColor: resolvedTheme === 'dark' ? 'dark' : 'light',
-          });
+          const highlighted = await highlightClientCode(val, lang, themes);
 
-          newHighlightedCodes[command] = highlighted;
+          newHighlightedCodes[command] = highlighted ?? val;
         }
 
         setHighlightedCodes(newHighlightedCodes);
@@ -149,8 +142,8 @@ function CodeTabs({
 
   // Handle controlled vs uncontrolled properly
   const tabsProps = value !== undefined
-    ? { value, onValueChange }
-    : { defaultValue: defaultValue ?? firstKey };
+      ? { value, onValueChange }
+      : { defaultValue: defaultValue ?? firstKey };
 
   return (
     <Tabs
