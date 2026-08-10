@@ -89,6 +89,9 @@ func TestValidateAPIKeyAcceptsVerifiedCLIBearerForEnabledService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mock.ExpectQuery(`SELECT COALESCE\(om\.role, ''\)[\s\S]*om\.user_id::text[\s\S]*FROM everstack\.organization_members om[\s\S]*JOIN everstack\.tenant_config tc`).
+		WithArgs("user-1", "org-1", "instance-1").
+		WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("admin", "user-1"))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
 	interceptor.SetCLIDeviceTokenManager(manager)
@@ -140,6 +143,9 @@ func TestValidateAPIKeyBindsLegacyCLIBearerToVerifiedRequestInstance(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	mock.ExpectQuery(`SELECT COALESCE\(om\.role, ''\)[\s\S]*om\.user_id::text[\s\S]*FROM everstack\.organization_members om[\s\S]*JOIN everstack\.tenant_config tc`).
+		WithArgs("user-1", "org-1", "instance-1").
+		WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("admin", "user-1"))
 
 	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
 	interceptor.SetCLIDeviceTokenManager(manager)
@@ -160,6 +166,60 @@ func TestValidateAPIKeyBindsLegacyCLIBearerToVerifiedRequestInstance(t *testing.
 	}
 	if got := database.TenantSchemaFromContext(ctx); got != "instance-1" {
 		t.Fatalf("database tenant = %q, want verified request instance-1", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateAPIKeyResolvesPlatformUserByVerifiedCLIEmail(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+
+	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID:         "identity-user-1",
+		Email:          "verified@example.com",
+		OrganizationID: "org-1",
+		InstanceID:     "instance-1",
+		ClientID:       "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectQuery(`SELECT COALESCE\(om\.role, ''\)[\s\S]*om\.user_id::text[\s\S]*FROM everstack\.organization_members om[\s\S]*JOIN everstack\.tenant_config tc`).
+		WithArgs("identity-user-1", "org-1", "instance-1").
+		WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}))
+	mock.ExpectQuery(`SELECT COALESCE\(om\.role, ''\)[\s\S]*om\.user_id::text[\s\S]*FROM everstack\.organization_members om[\s\S]*JOIN everstack\.identity_links il[\s\S]*JOIN everstack\.tenant_config tc[\s\S]*il\.email_verified = TRUE`).
+		WithArgs("org-1", "instance-1", "verified@example.com").
+		WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("owner", "platform-user-1"))
+
+	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
+	interceptor.SetCLIDeviceTokenManager(manager)
+	header := http.Header{}
+	header.Set(common.Authorization, "Bearer "+token)
+
+	ctx, err := interceptor.validateAPIKey(
+		context.Background(),
+		header,
+		"/everstack.agents.v1.AgentsService/ListAgents",
+		"corr-test",
+	)
+	if err != nil {
+		t.Fatalf("validateAPIKey() error = %v", err)
+	}
+	if got := contextkeys.GetUserID(ctx); got != "platform-user-1" {
+		t.Fatalf("user ID = %q, want canonical platform-user-1", got)
+	}
+	if got := contextkeys.GetTenantID(ctx); got != "instance-1" {
+		t.Fatalf("tenant ID = %q, want instance-1", got)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

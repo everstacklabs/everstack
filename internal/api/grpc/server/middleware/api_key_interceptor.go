@@ -387,20 +387,52 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	var role string
+	type cliMembership struct {
+		Role   string `db:"role"`
+		UserID string `db:"user_id"`
+	}
+	var membership cliMembership
 	if tenantID != identity.OrganizationID {
-		err = i.sessionDB.GetContext(queryCtx, &role,
-			`SELECT COALESCE(om.role, '')
+		err = i.sessionDB.GetContext(queryCtx, &membership,
+			`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
 			 FROM everstack.organization_members om
 			 JOIN everstack.tenant_config tc ON tc.organization_id = om.organization_id
 			 WHERE om.user_id::text = $1 AND om.organization_id::text = $2
 			   AND tc.instance_id::text = $3 AND tc.status = 'active'
 			 LIMIT 1`, identity.UserID, identity.OrganizationID, tenantID)
 	} else {
-		err = i.sessionDB.GetContext(queryCtx, &role,
-			`SELECT COALESCE(role, '') FROM everstack.organization_members
-			 WHERE user_id::text = $1 AND organization_id::text = $2
+		err = i.sessionDB.GetContext(queryCtx, &membership,
+			`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
+			 FROM everstack.organization_members om
+			 WHERE om.user_id::text = $1 AND om.organization_id::text = $2
 			 LIMIT 1`, identity.UserID, identity.OrganizationID)
+	}
+	if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(identity.Email) != "" {
+		// Managed identity and product authorization deliberately use different
+		// identifiers. Older device tokens can therefore carry the authenticated
+		// identity user ID while organization_members references the stable
+		// Everstack user. Resolve that boundary through an authoritative identity
+		// link, accepting an email match only when the link itself is verified.
+		membership = cliMembership{}
+		if tenantID != identity.OrganizationID {
+			err = i.sessionDB.GetContext(queryCtx, &membership,
+				`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
+				 FROM everstack.organization_members om
+				 JOIN everstack.identity_links il ON il.user_id = om.user_id
+				 JOIN everstack.tenant_config tc ON tc.organization_id = om.organization_id
+				 WHERE il.email_verified = TRUE AND lower(il.email_at_link) = lower($3::text)
+				   AND om.organization_id::text = $1
+				   AND tc.instance_id::text = $2 AND tc.status = 'active'
+				 LIMIT 1`, identity.OrganizationID, tenantID, strings.TrimSpace(identity.Email))
+		} else {
+			err = i.sessionDB.GetContext(queryCtx, &membership,
+				`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
+				 FROM everstack.organization_members om
+				 JOIN everstack.identity_links il ON il.user_id = om.user_id
+				 WHERE il.email_verified = TRUE AND lower(il.email_at_link) = lower($2::text)
+				   AND om.organization_id::text = $1
+				 LIMIT 1`, identity.OrganizationID, strings.TrimSpace(identity.Email))
+		}
 	}
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -409,11 +441,14 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		}
 		return reject()
 	}
+	if strings.TrimSpace(membership.UserID) == "" {
+		return reject()
+	}
 
-	ctx = contextkeys.WithUserID(ctx, identity.UserID)
+	ctx = contextkeys.WithUserID(ctx, membership.UserID)
 	ctx = contextkeys.WithTenantID(ctx, tenantID)
 	ctx = database.WithTenantSchema(ctx, tenantID)
-	if role = strings.TrimSpace(role); role != "" {
+	if role := strings.TrimSpace(membership.Role); role != "" {
 		ctx = contextkeys.WithUserRole(ctx, role)
 	}
 	return contextkeys.WithTenantAuthenticated(ctx), nil
