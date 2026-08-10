@@ -121,6 +121,81 @@ func TestValidateAPIKeyAcceptsVerifiedCLIBearerForEnabledService(t *testing.T) {
 	}
 }
 
+func TestValidateAPIKeyBindsLegacyCLIBearerToVerifiedRequestInstance(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+
+	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Tokens issued by the pre-PKCE device flow did not carry instance_id.
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID: "user-1", OrganizationID: "org-1", ClientID: "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, db)
+	interceptor.SetCLIDeviceTokenManager(manager)
+	header := http.Header{}
+	header.Set(common.Authorization, "Bearer "+token)
+	header.Set(common.EverstackOrgId, "org-1")
+	header.Set(common.EverstackTenantID, "org-1")
+	ctx := contextkeys.WithRequestInstanceScope(context.Background(), contextkeys.RequestInstanceScope{
+		InstanceID: "instance-1", OrganizationID: "org-1",
+	})
+
+	ctx, err = interceptor.validateAPIKey(ctx, header, "/everstack.agents.v1.AgentsService/ListAgents", "corr-test")
+	if err != nil {
+		t.Fatalf("validateAPIKey() error = %v", err)
+	}
+	if got := contextkeys.GetTenantID(ctx); got != "instance-1" {
+		t.Fatalf("tenant ID = %q, want verified request instance-1", got)
+	}
+	if got := database.TenantSchemaFromContext(ctx); got != "instance-1" {
+		t.Fatalf("database tenant = %q, want verified request instance-1", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateAPIKeyRejectsBoundCLIBearerOnDifferentVerifiedRequestInstance(t *testing.T) {
+	rawDB, _, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID: "user-1", OrganizationID: "org-1", InstanceID: "instance-1", ClientID: "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(rawDB, "sqlmock"))
+	interceptor.SetCLIDeviceTokenManager(manager)
+	header := http.Header{}
+	header.Set(common.Authorization, "Bearer "+token)
+	ctx := contextkeys.WithRequestInstanceScope(context.Background(), contextkeys.RequestInstanceScope{
+		InstanceID: "instance-2", OrganizationID: "org-1",
+	})
+
+	_, err = interceptor.validateAPIKey(ctx, header, "/everstack.agents.v1.AgentsService/ListAgents", "corr-test")
+	if connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("error code = %v, want unauthenticated (err=%v)", connect.CodeOf(err), err)
+	}
+}
+
 func TestValidateAPIKeyRejectsCLIBearerOutsideEnabledService(t *testing.T) {
 	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
 	if err != nil {

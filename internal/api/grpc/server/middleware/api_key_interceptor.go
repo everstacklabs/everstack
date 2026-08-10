@@ -361,7 +361,20 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		}
 	}
 	tenantID := identity.InstanceID
+	if requestInstance, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+		if requestInstance.OrganizationID != identity.OrganizationID {
+			return reject()
+		}
+		if tenantID == "" {
+			tenantID = requestInstance.InstanceID
+		} else if tenantID != requestInstance.InstanceID {
+			return reject()
+		}
+	}
 	if tenantID == "" {
+		// Standalone self-hosted deployments have no tenant_config hostname
+		// mapping. Preserve their single-org scope while managed instances use
+		// the verified request instance above.
 		tenantID = identity.OrganizationID
 	}
 	if requested := strings.TrimSpace(header.Get(common.EverstackTenantID)); requested != "" &&
@@ -375,14 +388,14 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var role string
-	if identity.InstanceID != "" {
+	if tenantID != identity.OrganizationID {
 		err = i.sessionDB.GetContext(queryCtx, &role,
 			`SELECT COALESCE(om.role, '')
 			 FROM everstack.organization_members om
 			 JOIN everstack.tenant_config tc ON tc.organization_id = om.organization_id
 			 WHERE om.user_id::text = $1 AND om.organization_id::text = $2
 			   AND tc.instance_id::text = $3 AND tc.status = 'active'
-			 LIMIT 1`, identity.UserID, identity.OrganizationID, identity.InstanceID)
+			 LIMIT 1`, identity.UserID, identity.OrganizationID, tenantID)
 	} else {
 		err = i.sessionDB.GetContext(queryCtx, &role,
 			`SELECT COALESCE(role, '') FROM everstack.organization_members

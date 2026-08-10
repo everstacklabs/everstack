@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/google/uuid"
@@ -114,13 +115,17 @@ func (h *SelfHostedAuthHandler) issueDeviceAuthorizationToken(ctx context.Contex
 	if org == nil || role == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("user is no longer a member of the organization"))
 	}
-	token, err := h.deviceTokens.Issue(deviceauth.Identity{
+	identity := deviceauth.Identity{
 		UserID:           user.User.ID.String(),
 		Email:            user.User.Email,
 		OrganizationID:   org.ID.String(),
 		OrganizationSlug: org.Slug,
 		ClientID:         session.ClientID,
-	})
+	}
+	if err := bindDeviceIdentityToRequest(ctx, &identity); err != nil {
+		return nil, connect.NewError(connect.CodePermissionDenied, err)
+	}
+	token, err := h.deviceTokens.Issue(identity)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("issue device token: %w", err))
 	}
@@ -133,6 +138,21 @@ func (h *SelfHostedAuthHandler) issueDeviceAuthorizationToken(ctx context.Contex
 		UserEmail:   user.User.Email,
 		UserId:      user.User.ID.String(),
 	}), nil
+}
+
+func bindDeviceIdentityToRequest(ctx context.Context, identity *deviceauth.Identity) error {
+	if identity == nil {
+		return errors.New("device authorization identity is missing")
+	}
+	requestInstance, ok := contextkeys.RequestInstanceScopeFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	if requestInstance.OrganizationID != identity.OrganizationID {
+		return errors.New("device authorization organization does not own this instance")
+	}
+	identity.InstanceID = requestInstance.InstanceID
+	return nil
 }
 
 func (h *SelfHostedAuthHandler) ApproveDeviceAuthorization(ctx context.Context, req *connect.Request[authv1.ApproveDeviceAuthorizationRequest]) (*connect.Response[authv1.ApproveDeviceAuthorizationResponse], error) {

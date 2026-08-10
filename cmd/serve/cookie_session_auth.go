@@ -96,6 +96,10 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			}
 			token := readSessionToken(r)
 			if token == "" {
+				if requestNeedsInstanceScope(r) {
+					next.ServeHTTP(w, withResolvedRequestInstance(r, dbFn()))
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -135,10 +139,14 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			var tenantID string
 			var userRole string
 			var tenantOK bool
+			var requestInstance contextkeys.RequestInstanceScope
 
 			if host := r.Host; host != "" {
 				instanceID, orgID, err := resolveInstanceFromHost(lookupCtx, db, host)
 				if err == nil && instanceID != "" {
+					requestInstance = contextkeys.RequestInstanceScope{
+						InstanceID: instanceID, OrganizationID: orgID,
+					}
 					// Verify the authenticated user belongs to this
 					// instance's org before trusting the hostname.
 					var role string
@@ -189,6 +197,11 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 				}
 			}
 
+			ctx := r.Context()
+			if requestInstance.InstanceID != "" {
+				ctx = contextkeys.WithRequestInstanceScope(ctx, requestInstance)
+			}
+			ctx = contextkeys.WithCloudUserID(ctx, userID)
 			ctx = contextkeys.WithTenantAuthenticated(ctx)
 			if tenantID != "" {
 				ctx = contextkeys.WithTenantID(ctx, tenantID)
@@ -200,6 +213,41 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// requestNeedsInstanceScope identifies unauthenticated transport steps that
+// must still carry the hostname-selected instance into later authentication.
+// Host resolution alone never marks the request authenticated.
+func requestNeedsInstanceScope(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if strings.HasPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ") {
+		return true
+	}
+	switch r.URL.Path {
+	case "/oauth/token", "/oauth/revoke",
+		"/everstack.auth.v1.AuthService/ExchangeDeviceCode":
+		return true
+	default:
+		return false
+	}
+}
+
+func withResolvedRequestInstance(r *http.Request, db *sqlx.DB) *http.Request {
+	if r == nil || db == nil || strings.TrimSpace(r.Host) == "" {
+		return r
+	}
+	lookupCtx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	instanceID, orgID, err := resolveInstanceFromHost(lookupCtx, db, r.Host)
+	if err != nil || instanceID == "" || orgID == "" {
+		return r
+	}
+	ctx := contextkeys.WithRequestInstanceScope(r.Context(), contextkeys.RequestInstanceScope{
+		InstanceID: instanceID, OrganizationID: orgID,
+	})
+	return r.WithContext(ctx)
 }
 
 // pickActiveOrg returns the organization id this request should be

@@ -54,8 +54,8 @@ func TestResolveUsesTheActiveContextLogin(t *testing.T) {
 	if got.OrgID != "org-1" {
 		t.Errorf("OrgID = %q, want active context organization", got.OrgID)
 	}
-	if got.TenantID != "org-1" {
-		t.Errorf("TenantID = %q, want active login organization", got.TenantID)
+	if got.TenantID != "" {
+		t.Errorf("TenantID = %q, want the server-bound instance scope", got.TenantID)
 	}
 }
 

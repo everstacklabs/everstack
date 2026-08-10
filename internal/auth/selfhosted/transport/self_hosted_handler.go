@@ -81,16 +81,15 @@ func (h *SelfHostedAuthHandler) ConfigureOAuth(store oauthserver.Store, tokens *
 			if user == nil {
 				return nil, oauthserver.ErrUnauthenticated
 			}
-			if len(user.Organizations) == 0 {
-				return nil, oauthserver.ErrAccessDenied
+			requestInstance, hasRequestInstance := contextkeys.RequestInstanceScopeFromContext(r.Context())
+			return oauthIdentityForRequest(user, requestInstance, hasRequestInstance)
+		},
+		ResolveInstance: func(r *http.Request) (string, error) {
+			requestInstance, ok := contextkeys.RequestInstanceScopeFromContext(r.Context())
+			if !ok {
+				return "", nil
 			}
-			org := user.Organizations[0]
-			return &oauthserver.Identity{
-				UserID:           user.User.ID.String(),
-				Email:            user.User.Email,
-				OrganizationID:   org.ID.String(),
-				OrganizationSlug: org.Slug,
-			}, nil
+			return requestInstance.InstanceID, nil
 		},
 		AuthorizeRefresh: func(ctx context.Context, identity oauthserver.Identity) error {
 			userID, err := uuid.Parse(identity.UserID)
@@ -117,6 +116,39 @@ func (h *SelfHostedAuthHandler) ConfigureOAuth(store oauthserver.Store, tokens *
 		},
 		IssueAccessToken: oauthserver.NewDeviceTokenIssuer(tokens, oauthserver.AccessTokenTTL),
 	})
+}
+
+func oauthIdentityForRequest(
+	user *domain.UserWithOrganizations,
+	requestInstance contextkeys.RequestInstanceScope,
+	hasRequestInstance bool,
+) (*oauthserver.Identity, error) {
+	if user == nil || len(user.Organizations) == 0 {
+		return nil, oauthserver.ErrAccessDenied
+	}
+	org := user.Organizations[0]
+	instanceID := ""
+	if hasRequestInstance {
+		instanceID = requestInstance.InstanceID
+		matched := false
+		for _, candidate := range user.Organizations {
+			if candidate.ID.String() == requestInstance.OrganizationID {
+				org = candidate
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return nil, oauthserver.ErrAccessDenied
+		}
+	}
+	return &oauthserver.Identity{
+		UserID:           user.User.ID.String(),
+		Email:            user.User.Email,
+		OrganizationID:   org.ID.String(),
+		OrganizationSlug: org.Slug,
+		InstanceID:       instanceID,
+	}, nil
 }
 
 // GetSession returns the current user session if authenticated (overrides base handler for self-hosted)
@@ -181,9 +213,10 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 	}
 
 	// 2. Cloud-relay path: tenant middleware already validated the cloud
-	//    session and pushed the cloud user id + tenant org id into context.
+	//    session and pushed the cloud user id plus the verified request instance
+	//    into context. The instance scope carries its owning organization.
 	cloudUID := ctxkeys.CloudUserIDFromContext(ctx)
-	tenantOrgID := ctxkeys.TenantIDFromContext(ctx)
+	tenantOrgID := sessionOrganizationID(ctx)
 
 	if user == nil && cloudUID != "" {
 		uid, err := uuid.Parse(cloudUID)
@@ -234,6 +267,13 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 	}
 
 	return user
+}
+
+func sessionOrganizationID(ctx context.Context) string {
+	if requestInstance, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+		return requestInstance.OrganizationID
+	}
+	return ctxkeys.TenantIDFromContext(ctx)
 }
 
 // handleAuthzBatchCheck resolves the same authenticated identity used by the
