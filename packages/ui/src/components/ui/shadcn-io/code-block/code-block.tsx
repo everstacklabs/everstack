@@ -95,6 +95,7 @@ import {
   SelectValue,
 } from '../../select.js';
 import { cn } from '../../../../lib/utils.js';
+import { highlightClientCode } from './client-highlighter.js';
 
 export type BundledLanguage = string;
 
@@ -586,17 +587,9 @@ export const CodeBlockContent = ({
 
     const loadHighlightedCode = async () => {
       try {
-        const { codeToHtml } = await import('shiki');
+        const html = await highlightClientCode(children, language, themes);
 
-        const html = await codeToHtml(children, {
-          lang: language,
-          themes: {
-            light: themes.light,
-            dark: themes.dark,
-          },
-        });
-
-        setHighlightedCode(html);
+        setHighlightedCode(html ?? '');
         setIsLoading(false);
       } catch (error) {
         console.error(`Failed to highlight code for language "${language}":`, error);
@@ -607,7 +600,7 @@ export const CodeBlockContent = ({
     loadHighlightedCode();
   }, [children, language, themes, syntaxHighlighting]);
 
-  if (!syntaxHighlighting || isLoading) {
+  if (!syntaxHighlighting || isLoading || !highlightedCode) {
     return <CodeBlockFallback {...props}>{children}</CodeBlockFallback>;
   }
 
