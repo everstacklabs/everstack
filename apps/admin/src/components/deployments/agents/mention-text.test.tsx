@@ -1,8 +1,12 @@
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+// @vitest-environment jsdom
+
+import { describe, it, expect, afterEach } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
 import { MentionText } from './mention-text'
 
 describe('MentionText', () => {
+    afterEach(cleanup)
+
     it('renders a file mention badge in the middle of text', () => {
         const { container } = render(<MentionText>testing the @/changelog.yaml file</MentionText>)
 
