@@ -377,6 +377,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		ctx = context.WithValue(ctx, contextkeys.SharedGatewayMode, true)
 	}
 	managedGateway := isManagedGateway(sharedMode)
+	// Entitlement resolution runs on request contexts that do not always
+	// descend from this one, so the managed flag is process state rather than
+	// a context value.
+	enterprise.SetManagedGateway(managedGateway)
 
 	// Load services config early so bypass policies are available in global viper
 	// This must happen before any policy.FromGlobal() calls
@@ -672,34 +676,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			router.Use(middleware.NewLocalTenantMiddleware(initRes.Primary.RW, isManagedGateway(sharedMode)).Wrap)
 		}
 
-	}
-
-	if !sharedMode && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
-		}
-		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
-		}
-
-		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
-
-			if err != nil {
-			}
-
-			{
-				if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-				}
-
-			}
-		}
-
-		go func() {
-			if err != nil {
-				return
-			}
-		}()
-
-		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
-		}
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
