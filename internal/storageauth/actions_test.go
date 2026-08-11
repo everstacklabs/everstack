@@ -16,6 +16,7 @@ func TestEveryStorageActionHasAnExplicitPermission(t *testing.T) {
 		ActionConnectionUpdate:    authz.PermStorageManage,
 		ActionConnectionDelete:    authz.PermStorageManage,
 		ActionUploadInitiate:      authz.PermStorageWrite,
+		ActionUploadRead:          authz.PermStorageRead,
 		ActionUploadComplete:      authz.PermStorageWrite,
 		ActionUploadProxy:         authz.PermStorageWrite,
 		ActionUploadInternal:      authz.PermStorageWrite,

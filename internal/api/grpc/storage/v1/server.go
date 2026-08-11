@@ -35,6 +35,7 @@ type Server struct {
 	db                 *sqlx.DB
 	credentialStore    storagecredentials.Store
 	connectionVerifier storage.ConnectionVerifier
+	uploadLifecycle    *storage.PostgresUploadLifecycle
 }
 
 type GrpcServer struct {
@@ -73,6 +74,7 @@ func CreateServerWithSecurityDeps(ctx context.Context, store storage.ObjectStore
 		db:                 db,
 		credentialStore:    credentialStore,
 		connectionVerifier: verifier,
+		uploadLifecycle:    storage.NewPostgresUploadLifecycle(db),
 	}
 }
 
@@ -172,6 +174,15 @@ func (g *GrpcServer) GetPresignedUploadURL(ctx context.Context, req *storagepb.G
 func (g *GrpcServer) CompleteUpload(ctx context.Context, req *storagepb.CompleteUploadRequest) (*storagepb.CompleteUploadResponse, error) {
 	cReq := &connect.Request[storagepb.CompleteUploadRequest]{Msg: req}
 	resp, err := g.base.CompleteUpload(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *GrpcServer) GetUploadStatus(ctx context.Context, req *storagepb.GetUploadStatusRequest) (*storagepb.GetUploadStatusResponse, error) {
+	cReq := &connect.Request[storagepb.GetUploadStatusRequest]{Msg: req}
+	resp, err := g.base.GetUploadStatus(ctx, cReq)
 	if err != nil {
 		return nil, err
 	}

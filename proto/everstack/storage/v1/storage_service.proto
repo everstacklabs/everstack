@@ -91,6 +91,16 @@ service ObjectStorageService {
     };
   }
 
+  rpc GetUploadStatus(GetUploadStatusRequest) returns (GetUploadStatusResponse) {
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200"
+        value: {description: "Get durable upload verification and retry status"}
+      }
+    };
+    option (google.api.http) = {get: "/v1/storage/uploads/{object_id}"};
+  }
+
   rpc GetPresignedDownloadURL(GetPresignedDownloadURLRequest) returns (GetPresignedDownloadURLResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
