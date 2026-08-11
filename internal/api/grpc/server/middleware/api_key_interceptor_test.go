@@ -124,6 +124,54 @@ func TestValidateAPIKeyAcceptsVerifiedCLIBearerForEnabledService(t *testing.T) {
 	}
 }
 
+func TestValidateAPIKeyUsesSeparateCLIAuthorizationDB(t *testing.T) {
+	sessionRawDB, sessionMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessionRawDB.Close()
+	authRawDB, authMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer authRawDB.Close()
+
+	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID: "user-1", OrganizationID: "org-1", InstanceID: "instance-1", ClientID: "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authMock.ExpectQuery(`SELECT COALESCE\(om\.role, ''\)[\s\S]*om\.user_id::text[\s\S]*FROM everstack\.organization_members om[\s\S]*JOIN everstack\.tenant_config tc`).
+		WithArgs("user-1", "org-1", "instance-1").
+		WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("admin", "user-1"))
+
+	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(sessionRawDB, "sqlmock"))
+	interceptor.SetCLIAuthorizationDB(sqlx.NewDb(authRawDB, "sqlmock"))
+	interceptor.SetCLIDeviceTokenManager(manager)
+	header := http.Header{}
+	header.Set(common.Authorization, "Bearer "+token)
+
+	if _, err := interceptor.validateAPIKey(
+		context.Background(),
+		header,
+		"/everstack.agents.v1.AgentsService/ListAgents",
+		"corr-test",
+	); err != nil {
+		t.Fatalf("validateAPIKey() error = %v", err)
+	}
+	if err := authMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidateAPIKeyBindsLegacyCLIBearerToVerifiedRequestInstance(t *testing.T) {
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {

@@ -24,6 +24,7 @@ type Registry struct {
 	Writer          database.Writer
 	LP              *apilic.Policy
 	cliDeviceTokens *deviceauth.TokenManager
+	cliAuthDB       *sqlx.DB
 
 	// Managed reports whether this gateway serves other people's tenants. Its
 	// only consumer is LocalTenantInterceptor, which must inject nothing on a
@@ -83,6 +84,13 @@ func (r *Registry) SetCLIDeviceTokenManager(manager *deviceauth.TokenManager) {
 	r.cliDeviceTokens = manager
 }
 
+// SetCLIAuthorizationDB wires the platform database used to authorize human
+// CLI sessions on managed gateways. In single-database deployments this can be
+// the same pool as DBConn.RW.
+func (r *Registry) SetCLIAuthorizationDB(db *sqlx.DB) {
+	r.cliAuthDB = db
+}
+
 func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect.Interceptor {
 	// Use DB-backed session interceptor for self-hosted (validates session cookies
 	// directly against the sessions table), or standard policy-only interceptor
@@ -94,6 +102,9 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 	}
 	if r.cliDeviceTokens != nil {
 		apiKeyInterceptor.SetCLIDeviceTokenManager(r.cliDeviceTokens)
+	}
+	if r.cliAuthDB != nil {
+		apiKeyInterceptor.SetCLIAuthorizationDB(r.cliAuthDB)
 	}
 	db := dbFromConn(r.DBConn)
 	base := []connect.Interceptor{

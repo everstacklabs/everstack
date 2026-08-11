@@ -57,6 +57,7 @@ type APIKeyConnectInterceptor struct {
 	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode (nil = disabled)
 	sessionCache sync.Map // map[token]sessionAuth (session validation cache)
 	cliTokens    *deviceauth.TokenManager
+	cliAuthDB    *sqlx.DB // platform identity/membership DB; falls back to sessionDB in single-DB mode
 }
 
 // NewAPIKeyInterceptor constructs an interceptor with API key validation and caching.
@@ -104,6 +105,14 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, policy *apilic.Policy,
 // organization membership before the request receives a tenant principal.
 func (i *APIKeyConnectInterceptor) SetCLIDeviceTokenManager(manager *deviceauth.TokenManager) {
 	i.cliTokens = manager
+}
+
+// SetCLIAuthorizationDB selects the platform database that owns managed
+// identity links, organization memberships, and tenant_config. It is separate
+// from sessionDB because managed gateways keep local gateway data and platform
+// authorization data in different databases.
+func (i *APIKeyConnectInterceptor) SetCLIAuthorizationDB(db *sqlx.DB) {
+	i.cliAuthDB = db
 }
 
 // cleanupCache periodically removes expired entries from both API key and session caches
@@ -381,7 +390,11 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		requested != tenantID && requested != identity.OrganizationID {
 		return reject()
 	}
-	if i.sessionDB == nil {
+	authDB := i.cliAuthDB
+	if authDB == nil {
+		authDB = i.sessionDB
+	}
+	if authDB == nil {
 		return reject()
 	}
 
@@ -393,7 +406,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	}
 	var membership cliMembership
 	if tenantID != identity.OrganizationID {
-		err = i.sessionDB.GetContext(queryCtx, &membership,
+		err = authDB.GetContext(queryCtx, &membership,
 			`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
 			 FROM everstack.organization_members om
 			 JOIN everstack.tenant_config tc ON tc.organization_id = om.organization_id
@@ -401,7 +414,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 			   AND tc.instance_id::text = $3 AND tc.status = 'active'
 			 LIMIT 1`, identity.UserID, identity.OrganizationID, tenantID)
 	} else {
-		err = i.sessionDB.GetContext(queryCtx, &membership,
+		err = authDB.GetContext(queryCtx, &membership,
 			`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
 			 FROM everstack.organization_members om
 			 WHERE om.user_id::text = $1 AND om.organization_id::text = $2
@@ -415,7 +428,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		// link, accepting an email match only when the link itself is verified.
 		membership = cliMembership{}
 		if tenantID != identity.OrganizationID {
-			err = i.sessionDB.GetContext(queryCtx, &membership,
+			err = authDB.GetContext(queryCtx, &membership,
 				`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
 				 FROM everstack.organization_members om
 				 JOIN everstack.identity_links il ON il.user_id = om.user_id
@@ -425,7 +438,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 				   AND tc.instance_id::text = $2 AND tc.status = 'active'
 				 LIMIT 1`, identity.OrganizationID, tenantID, strings.TrimSpace(identity.Email))
 		} else {
-			err = i.sessionDB.GetContext(queryCtx, &membership,
+			err = authDB.GetContext(queryCtx, &membership,
 				`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
 				 FROM everstack.organization_members om
 				 JOIN everstack.identity_links il ON il.user_id = om.user_id
