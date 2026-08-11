@@ -21,9 +21,11 @@ func NewQuotaEnforcer(db *sqlx.DB) *QuotaEnforcer {
 
 // Usage returns current storage usage for a tenant.
 type Usage struct {
-	TenantID    string `db:"tenant_id" json:"tenant_id"`
-	TotalBytes  int64  `db:"total_bytes" json:"total_bytes"`
-	ObjectCount int64  `db:"object_count" json:"object_count"`
+	TenantID            string `db:"tenant_id" json:"tenant_id"`
+	TotalBytes          int64  `db:"total_bytes" json:"total_bytes"`
+	ObjectCount         int64  `db:"object_count" json:"object_count"`
+	ReservedBytes       int64  `db:"reserved_bytes" json:"reserved_bytes"`
+	ReservedObjectCount int64  `db:"reserved_object_count" json:"reserved_object_count"`
 }
 
 // GetUsage returns the current storage usage for a tenant.
@@ -33,7 +35,7 @@ func (q *QuotaEnforcer) GetUsage(ctx context.Context, tenantID string) (*Usage, 
 	}
 	var usage Usage
 	err := q.db.GetContext(ctx, &usage,
-		`SELECT tenant_id, total_bytes, object_count FROM object_storage_usage WHERE tenant_id = $1`,
+		`SELECT tenant_id, total_bytes, object_count, reserved_bytes, reserved_object_count FROM object_storage_usage WHERE tenant_id = $1`,
 		tenantID,
 	)
 	if err == sql.ErrNoRows {
@@ -60,9 +62,9 @@ func (q *QuotaEnforcer) CheckQuota(ctx context.Context, tenantID string, additio
 		return fmt.Errorf("failed to check usage: %w", err)
 	}
 
-	if usage.TotalBytes+additionalBytes > quotaBytes {
-		return fmt.Errorf("storage quota exceeded: current %d bytes + %d bytes would exceed %d byte limit",
-			usage.TotalBytes, additionalBytes, quotaBytes)
+	if quotaExceeded(usage.TotalBytes, usage.ReservedBytes, additionalBytes, quotaBytes) {
+		return fmt.Errorf("storage quota exceeded: current %d bytes + %d reserved bytes + %d bytes would exceed %d byte limit",
+			usage.TotalBytes, usage.ReservedBytes, additionalBytes, quotaBytes)
 	}
 
 	return nil
