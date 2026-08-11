@@ -3,10 +3,12 @@ package enterprise
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/pkg/plans"
 	"github.com/everstacklabs/everstack/pkg/tenant"
@@ -48,6 +50,18 @@ func (e Entitlements) Limit(t UsageType) (limit int64, ok bool) {
 	}
 	return v, true
 }
+
+// managedGateway records whether this process serves other people's tenants,
+// i.e. a shared cloud gateway rather than someone's own install. Set once at
+// startup from cmd/serve; a process is one or the other for its whole life.
+//
+// It is process state rather than a context value because the enforcement
+// points that need it (entitlement resolution, licence middleware) run on
+// contexts that may not descend from the one the startup flag was set on.
+var managedGateway atomic.Bool
+
+// ManagedGateway reports whether this process serves other people's tenants.
+func ManagedGateway() bool { return managedGateway.Load() }
 
 // ResolveEntitlements resolves the effective entitlements for a request.
 func ResolveEntitlements(ctx context.Context, monitor LicenseMonitor) Entitlements {
