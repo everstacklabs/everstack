@@ -26,6 +26,56 @@ enum ObjectPurpose {
   OBJECT_PURPOSE_VOICE_AUDIO = 5;
 }
 
+// UploadState is the durable lifecycle of one logical upload.
+enum UploadState {
+  UPLOAD_STATE_UNSPECIFIED = 0;
+  UPLOAD_STATE_PENDING = 1;
+  UPLOAD_STATE_TRANSFERRED = 2;
+  UPLOAD_STATE_VERIFYING = 3;
+  UPLOAD_STATE_READY = 4;
+  UPLOAD_STATE_FAILED = 5;
+  UPLOAD_STATE_QUARANTINED = 6;
+  UPLOAD_STATE_DELETING = 7;
+  UPLOAD_STATE_DELETED = 8;
+}
+
+message UploadTransition {
+  int64 sequence = 1;
+  UploadState from_state = 2;
+  UploadState to_state = 3;
+  string reason_code = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+// StorageUpload exposes verification and retry state without making pending
+// bytes visible as a ready StorageObject.
+message StorageUpload {
+  string object_id = 1;
+  string tenant_id = 2;
+  string config_id = 3;
+  string key = 4;
+  string filename = 5;
+  string content_type = 6;
+  int64 expected_size_bytes = 7;
+  string expected_checksum_sha256 = 8;
+  int64 actual_size_bytes = 9;
+  string actual_checksum_sha256 = 10;
+  ObjectPurpose purpose = 11;
+  string reference_id = 12;
+  string reference_type = 13;
+  UploadState state = 14;
+  string reservation_state = 15;
+  string idempotency_key = 16;
+  string last_error_code = 17;
+  int64 attempt_count = 18;
+  google.protobuf.Timestamp last_error_at = 19;
+  google.protobuf.Timestamp next_attempt_at = 20;
+  google.protobuf.Timestamp expires_at = 21;
+  google.protobuf.Timestamp created_at = 22;
+  google.protobuf.Timestamp updated_at = 23;
+  repeated UploadTransition transitions = 24;
+}
+
 // StorageConfig represents a configured storage backend
 message StorageConfig {
   string id = 1;
@@ -67,6 +117,8 @@ message StorageUsage {
   int64 object_count = 3;
   int64 quota_bytes = 4;
   google.protobuf.Timestamp updated_at = 5;
+  int64 reserved_bytes = 6;
+  int64 reserved_object_count = 7;
 }
 
 // --- Requests / Responses ---
@@ -113,6 +165,8 @@ message GetPresignedUploadURLRequest {
   string reference_id = 6;
   string reference_type = 7;
   string config_id = 8; // optional, uses default if empty
+  string idempotency_key = 9; // optional for legacy clients; required for replay safety
+  string expected_checksum_sha256 = 10; // optional lowercase SHA-256
 }
 
 message GetPresignedUploadURLResponse {
@@ -121,6 +175,8 @@ message GetPresignedUploadURLResponse {
   string key = 3;
   map<string, string> headers = 4;
   int64 expires_in_seconds = 5;
+  UploadState state = 6;
+  string idempotency_key = 7;
 }
 
 message CompleteUploadRequest {
@@ -133,6 +189,16 @@ message CompleteUploadRequest {
 
 message CompleteUploadResponse {
   StorageObject object = 1;
+  UploadState state = 2;
+}
+
+message GetUploadStatusRequest {
+  string tenant_id = 1;
+  string object_id = 2;
+}
+
+message GetUploadStatusResponse {
+  StorageUpload upload = 1;
 }
 
 message GetPresignedDownloadURLRequest {
@@ -150,7 +216,9 @@ message DeleteObjectRequest {
   string object_id = 2;
 }
 
-message DeleteObjectResponse {}
+message DeleteObjectResponse {
+  UploadState state = 1;
+}
 
 message ListObjectsRequest {
   string tenant_id = 1;

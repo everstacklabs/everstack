@@ -16,6 +16,7 @@ const (
 	baseRLSPolicyMigration     = "migrations/sql/postgres/rls_tenant_isolation_20260507141542/up.sql"
 	storageRLSPolicyMigration  = "migrations/sql/postgres/object_storage_rls_policies_20260807230000/up.sql"
 	storageCredentialMigration = "migrations/sql/postgres/object_storage_credentials_20260808090000/up.sql"
+	storageLifecycleMigration  = "migrations/sql/postgres/storage_upload_lifecycle_20260811100000/up.sql"
 )
 
 var storageRLSTables = []string{
@@ -23,6 +24,8 @@ var storageRLSTables = []string{
 	"object_storage_objects",
 	"object_storage_usage",
 	"object_storage_credentials",
+	"object_storage_uploads",
+	"object_storage_upload_events",
 }
 
 func TestStorageRLSPolicyMigrationCoversEveryStorageTableWithoutArming(t *testing.T) {
@@ -34,7 +37,11 @@ func TestStorageRLSPolicyMigrationCoversEveryStorageTableWithoutArming(t *testin
 	if err != nil {
 		t.Fatalf("read storage credential migration: %v", err)
 	}
-	sql := string(data) + "\n" + string(credentialData)
+	lifecycleData, err := os.ReadFile(storageLifecycleMigration)
+	if err != nil {
+		t.Fatalf("read storage lifecycle migration: %v", err)
+	}
+	sql := string(data) + "\n" + string(credentialData) + "\n" + string(lifecycleData)
 	for _, table := range storageRLSTables {
 		if !strings.Contains(sql, table) {
 			t.Errorf("migration does not install a policy for %s", table)
@@ -84,6 +91,7 @@ func TestPGStorageRLSIsolatesEveryStorageTable(t *testing.T) {
 		readMigration(baseRLSPolicyMigration),
 		readMigration(storageRLSPolicyMigration),
 		readMigration(storageCredentialMigration),
+		readMigration(storageLifecycleMigration),
 		`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='` + role + `') THEN CREATE ROLE ` + role + ` NOLOGIN; END IF; END $$`,
 		`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + role,
 		`GRANT USAGE ON SCHEMA everstack TO ` + role,
@@ -97,6 +105,18 @@ func TestPGStorageRLSIsolatesEveryStorageTable(t *testing.T) {
 			('obj-a', 'tenantA', 'cfg-a', 'a/key', 'artifact'), ('obj-b', 'tenantB', 'cfg-b', 'b/key', 'artifact')`,
 		`INSERT INTO object_storage_usage (tenant_id, total_bytes, object_count) VALUES
 			('tenantA', 10, 1), ('tenantB', 20, 1)`,
+		`INSERT INTO object_storage_uploads (
+			id, tenant_id, config_id, key, filename, expected_size_bytes,
+			actual_size_bytes, purpose, idempotency_key, request_fingerprint,
+			state, reservation_state, expires_at
+		) VALUES
+			('upload-a', 'tenantA', 'cfg-a', 'a/upload', 'a.txt', 10, 10, 'upload', 'idem-a', 'fingerprint-a', 'ready', 'committed', NOW()),
+			('upload-b', 'tenantB', 'cfg-b', 'b/upload', 'b.txt', 20, 20, 'upload', 'idem-b', 'fingerprint-b', 'ready', 'committed', NOW())`,
+		`INSERT INTO object_storage_upload_events (
+			sequence, tenant_id, object_id, from_state, to_state, reason_code
+		) VALUES
+			(101, 'tenantA', 'upload-a', '', 'ready', 'test_fixture'),
+			(102, 'tenantB', 'upload-b', '', 'ready', 'test_fixture')`,
 	}
 	for _, statement := range setup {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -105,10 +125,12 @@ func TestPGStorageRLSIsolatesEveryStorageTable(t *testing.T) {
 	}
 
 	insertByTable := map[string]string{
-		"object_storage_configs":     `INSERT INTO object_storage_configs (id, tenant_id, provider, bucket) VALUES ('cfg-cross', 'tenantB', 's3', 'cross')`,
-		"object_storage_objects":     `INSERT INTO object_storage_objects (id, tenant_id, config_id, key, purpose) VALUES ('obj-cross', 'tenantB', 'cfg-b', 'cross/key', 'artifact')`,
-		"object_storage_usage":       `INSERT INTO object_storage_usage (tenant_id, total_bytes, object_count) VALUES ('tenantCross', 1, 1)`,
-		"object_storage_credentials": `INSERT INTO object_storage_credentials (id, tenant_id, ciphertext, key_id) VALUES ('storagecred_cross', 'tenantB', decode('00', 'hex'), 'v1')`,
+		"object_storage_configs":       `INSERT INTO object_storage_configs (id, tenant_id, provider, bucket) VALUES ('cfg-cross', 'tenantB', 's3', 'cross')`,
+		"object_storage_objects":       `INSERT INTO object_storage_objects (id, tenant_id, config_id, key, purpose) VALUES ('obj-cross', 'tenantB', 'cfg-b', 'cross/key', 'artifact')`,
+		"object_storage_usage":         `INSERT INTO object_storage_usage (tenant_id, total_bytes, object_count) VALUES ('tenantCross', 1, 1)`,
+		"object_storage_credentials":   `INSERT INTO object_storage_credentials (id, tenant_id, ciphertext, key_id) VALUES ('storagecred_cross', 'tenantB', decode('00', 'hex'), 'v1')`,
+		"object_storage_uploads":       `INSERT INTO object_storage_uploads (id, tenant_id, config_id, key, filename, expected_size_bytes, purpose, idempotency_key, request_fingerprint, state, reservation_state, expires_at) VALUES ('upload-cross', 'tenantB', 'cfg-b', 'cross/upload', 'cross.txt', 1, 'upload', 'idem-cross', 'fingerprint-cross', 'pending', 'reserved', NOW())`,
+		"object_storage_upload_events": `INSERT INTO object_storage_upload_events (sequence, tenant_id, object_id, from_state, to_state, reason_code) VALUES (999, 'tenantB', 'upload-b', 'ready', 'deleting', 'cross_tenant')`,
 	}
 
 	for _, table := range storageRLSTables {
