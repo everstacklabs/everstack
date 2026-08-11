@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/jmoiron/sqlx"
 )
@@ -121,6 +122,76 @@ func TestValidateAPIKeyAcceptsVerifiedCLIBearerForEnabledService(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestValidateAPIKeyAcceptsVerifiedCLIBearerForFunctionLookup(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+
+	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID: "user-1", OrganizationID: "org-1", InstanceID: "instance-1", ClientID: "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectQuery(`SELECT COALESCE\(om\.role, ''\)[\s\S]*om\.user_id::text[\s\S]*FROM everstack\.organization_members om[\s\S]*JOIN everstack\.tenant_config tc`).
+		WithArgs("user-1", "org-1", "instance-1").
+		WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("admin", "user-1"))
+
+	interceptor := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(rawDB, "sqlmock"))
+	interceptor.SetCLIDeviceTokenManager(manager)
+	header := http.Header{}
+	header.Set(common.Authorization, "Bearer "+token)
+
+	ctx, err := interceptor.validateAPIKey(
+		context.Background(),
+		header,
+		functionsconnect.FunctionsServiceGetFunctionByNameProcedure,
+		"corr-test",
+	)
+	if err != nil {
+		t.Fatalf("validateAPIKey() error = %v", err)
+	}
+	if got := contextkeys.GetTenantID(ctx); got != "instance-1" {
+		t.Fatalf("tenant ID = %q, want instance-1", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateAPIKeyRejectsCLIBearerForFunctionMutation(t *testing.T) {
+	manager, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID: "user-1", OrganizationID: "org-1", InstanceID: "instance-1", ClientID: "evs-cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	interceptor := NewAPIKeyInterceptorWithPolicy(false, nil)
+	interceptor.SetCLIDeviceTokenManager(manager)
+	header := http.Header{}
+	header.Set(common.Authorization, "Bearer "+token)
+
+	_, err = interceptor.validateAPIKey(
+		context.Background(),
+		header,
+		functionsconnect.FunctionsServiceCreateFunctionProcedure,
+		"corr-test",
+	)
+	if connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("error code = %v, want unauthenticated (err=%v)", connect.CodeOf(err), err)
 	}
 }
 
