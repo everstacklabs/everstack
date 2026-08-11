@@ -295,7 +295,9 @@ func TestDispatch_ExecutesMultiFileProjects(t *testing.T) {
 				Entrypoint: tt.entrypoint,
 				Export:     tt.export,
 				Arguments:  map[string]interface{}{"a": 2, "b": 3},
-				TimeoutMS:  5000,
+				// This integration test starts the host runtime cold while the full
+				// repository suite is running. Timeout behavior is covered separately.
+				TimeoutMS: 30_000,
 			})
 			if !res.Success || res.Result != float64(5) {
 				t.Fatalf("Dispatch() = %+v, want result 5", res)
