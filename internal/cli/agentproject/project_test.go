@@ -92,6 +92,20 @@ func TestLoadValidProject(t *testing.T) {
 	}
 }
 
+func TestLoadAllowsEmptyInstructions(t *testing.T) {
+	dir := scaffold(t, map[string]string{
+		"agent.yaml":      "name: no-prompt\nmodel: model\n",
+		"instructions.md": "",
+	})
+	p, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if p.Instructions != "" {
+		t.Fatalf("Instructions = %q, want empty", p.Instructions)
+	}
+}
+
 func TestLoadRejectsProjectFunctionThatShadowsRuntimeTool(t *testing.T) {
 	dir := scaffold(t, map[string]string{
 		"agent.yaml": `name: collision

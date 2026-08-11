@@ -100,6 +100,31 @@ type pullGraphFunctionsHandler struct {
 	getCalls  int
 }
 
+func TestPullLegacyAgentAllowsEmptyInstructions(t *testing.T) {
+	agent := &agentsv1.AgentDefinition{
+		Id: "agent-1", Name: "no-prompt", Model: "model", SystemPrompt: "",
+		Mode:   agentsv1.AgentMode_AGENT_MODE_PRIMARY,
+		Config: mustStruct(t, map[string]any{}),
+	}
+	agentsHandler := &pullGraphAgentsHandler{
+		triggers:  map[string][]*agentsv1.AgentTrigger{},
+		links:     map[string][]*agentsv1.AgentLink{},
+		revisions: map[string]*agentsv1.AgentRevision{},
+	}
+	target := t.TempDir()
+
+	if _, err := pullAgentInto(context.Background(), newPullGraphFactory(t, agentsHandler, &pullGraphFunctionsHandler{}), target, agent, true); err != nil {
+		t.Fatalf("pullAgentInto() error = %v", err)
+	}
+	project, err := agentproject.Load(target)
+	if err != nil {
+		t.Fatalf("Load(pulled project) error = %v", err)
+	}
+	if project.Instructions != "" {
+		t.Fatalf("pulled instructions = %q, want empty", project.Instructions)
+	}
+}
+
 func (h *pullGraphFunctionsHandler) GetFunctionByName(
 	_ context.Context,
 	req *connect.Request[functionsv1.GetFunctionByNameRequest],

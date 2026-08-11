@@ -287,10 +287,10 @@ func load(dir string, depth int) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("instructions file %s: %w", insPath, err)
 	}
+	// An empty system prompt is valid in the API and dashboard. Keep the file
+	// required so the project remains explicit, but preserve empty content for
+	// legacy agents and prompt-free runtime projects.
 	p.Instructions = strings.TrimSpace(string(insBytes))
-	if p.Instructions == "" {
-		return nil, fmt.Errorf("instructions file %s is empty", insPath)
-	}
 
 	// Tools: local files vs builtin names.
 	seen := map[string]struct{}{}
