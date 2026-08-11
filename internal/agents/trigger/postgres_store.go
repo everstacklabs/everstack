@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -11,6 +12,77 @@ import (
 // PostgresStore implements Store using PostgreSQL.
 type PostgresStore struct {
 	db *sqlx.DB
+}
+
+// postgresTriggerRow mirrors the nullable PostgreSQL representation while
+// keeping Trigger as the non-null domain model consumed by the runtime and API.
+// Non-applicable trigger fields are intentionally stored as NULL.
+type postgresTriggerRow struct {
+	Trigger
+	CronExpression      sql.NullString `db:"cron_expression"`
+	CronTimezone        sql.NullString `db:"cron_timezone"`
+	WebhookSecretHash   sql.NullString `db:"webhook_secret_hash"`
+	WebhookPath         sql.NullString `db:"webhook_path"`
+	EventSourceAgentID  sql.NullString `db:"event_source_agent_id"`
+	EventType           sql.NullString `db:"event_type"`
+	EventFilter         []byte         `db:"event_filter"`
+	WorkflowID          sql.NullString `db:"workflow_id"`
+	InputTemplate       sql.NullString `db:"input_template"`
+	MaxRetries          sql.NullInt64  `db:"max_retries"`
+	RetryDelaySeconds   sql.NullInt64  `db:"retry_delay_seconds"`
+	TimeoutSeconds      sql.NullInt64  `db:"timeout_seconds"`
+	MaxConcurrent       sql.NullInt64  `db:"max_concurrent"`
+	ConsecutiveFailures sql.NullInt64  `db:"consecutive_failures"`
+	CircuitState        sql.NullString `db:"circuit_state"`
+	CircuitOpenedAt     sql.NullTime   `db:"circuit_opened_at"`
+}
+
+func (r postgresTriggerRow) toTrigger() *Trigger {
+	t := r.Trigger
+	t.CronExpression = nullStringValue(r.CronExpression, "")
+	t.CronTimezone = nullStringValue(r.CronTimezone, "UTC")
+	t.WebhookSecretHash = nullStringValue(r.WebhookSecretHash, "")
+	t.WebhookPath = nullStringValue(r.WebhookPath, "")
+	t.EventSourceAgentID = nullStringValue(r.EventSourceAgentID, "")
+	t.EventType = nullStringValue(r.EventType, "")
+	t.EventFilter = append([]byte(nil), r.EventFilter...)
+	t.WorkflowID = nullStringValue(r.WorkflowID, "")
+	t.InputTemplate = nullStringValue(r.InputTemplate, "")
+	t.MaxRetries = nullIntValue(r.MaxRetries, 0)
+	t.RetryDelaySeconds = nullIntValue(r.RetryDelaySeconds, 60)
+	t.TimeoutSeconds = nullIntValue(r.TimeoutSeconds, 300)
+	t.MaxConcurrent = nullIntValue(r.MaxConcurrent, 1)
+	t.ConsecutiveFailures = nullIntValue(r.ConsecutiveFailures, 0)
+	t.CircuitState = CircuitState(nullStringValue(r.CircuitState, string(CircuitClosed)))
+	if r.CircuitOpenedAt.Valid {
+		openedAt := r.CircuitOpenedAt.Time
+		t.CircuitOpenedAt = &openedAt
+	} else {
+		t.CircuitOpenedAt = nil
+	}
+	return &t
+}
+
+func nullStringValue(value sql.NullString, fallback string) string {
+	if value.Valid {
+		return value.String
+	}
+	return fallback
+}
+
+func nullIntValue(value sql.NullInt64, fallback int) int {
+	if value.Valid {
+		return int(value.Int64)
+	}
+	return fallback
+}
+
+func materializeTriggers(rows []postgresTriggerRow) []*Trigger {
+	triggers := make([]*Trigger, len(rows))
+	for i, row := range rows {
+		triggers[i] = row.toTrigger()
+	}
+	return triggers
 }
 
 // NewPostgresStore creates a new Postgres-backed trigger store.
@@ -49,21 +121,21 @@ func (s *PostgresStore) CreateTrigger(ctx context.Context, t *Trigger) error {
 }
 
 func (s *PostgresStore) GetTrigger(ctx context.Context, id, tenantID string) (*Trigger, error) {
-	var t Trigger
+	var row postgresTriggerRow
 	q := `SELECT * FROM agent_triggers WHERE id = $1 AND tenant_id = $2`
-	if err := s.db.GetContext(ctx, &t, q, id, tenantID); err != nil {
+	if err := s.db.GetContext(ctx, &row, q, id, tenantID); err != nil {
 		return nil, fmt.Errorf("get trigger: %w", err)
 	}
-	return &t, nil
+	return row.toTrigger(), nil
 }
 
 func (s *PostgresStore) ListTriggers(ctx context.Context, agentID, tenantID string) ([]*Trigger, error) {
-	var triggers []*Trigger
+	var rows []postgresTriggerRow
 	q := `SELECT * FROM agent_triggers WHERE agent_id = $1 AND tenant_id = $2 ORDER BY created_at DESC`
-	if err := s.db.SelectContext(ctx, &triggers, q, agentID, tenantID); err != nil {
+	if err := s.db.SelectContext(ctx, &rows, q, agentID, tenantID); err != nil {
 		return nil, fmt.Errorf("list triggers: %w", err)
 	}
-	return triggers, nil
+	return materializeTriggers(rows), nil
 }
 
 func (s *PostgresStore) UpdateTrigger(ctx context.Context, t *Trigger) error {
@@ -104,36 +176,36 @@ func (s *PostgresStore) DeleteTrigger(ctx context.Context, id, tenantID string) 
 // ─── Cron Queries ─────────────────────────────────────────────────────
 
 func (s *PostgresStore) ListEnabledCronTriggers(ctx context.Context) ([]*Trigger, error) {
-	var triggers []*Trigger
+	var rows []postgresTriggerRow
 	q := `SELECT * FROM agent_triggers WHERE trigger_type = 'cron' AND enabled = TRUE AND circuit_state != 'open'`
-	if err := s.db.SelectContext(ctx, &triggers, q); err != nil {
+	if err := s.db.SelectContext(ctx, &rows, q); err != nil {
 		return nil, fmt.Errorf("list cron triggers: %w", err)
 	}
-	return triggers, nil
+	return materializeTriggers(rows), nil
 }
 
 // ─── Webhook Queries ──────────────────────────────────────────────────
 
 func (s *PostgresStore) GetTriggerByWebhookPath(ctx context.Context, path string) (*Trigger, error) {
-	var t Trigger
+	var row postgresTriggerRow
 	q := `SELECT * FROM agent_triggers WHERE webhook_path = $1 AND trigger_type = 'webhook' AND enabled = TRUE`
-	if err := s.db.GetContext(ctx, &t, q, path); err != nil {
+	if err := s.db.GetContext(ctx, &row, q, path); err != nil {
 		return nil, fmt.Errorf("get trigger by webhook path: %w", err)
 	}
-	return &t, nil
+	return row.toTrigger(), nil
 }
 
 // ─── Event Queries ────────────────────────────────────────────────────
 
 func (s *PostgresStore) ListEventTriggers(ctx context.Context, sourceAgentID, eventType string) ([]*Trigger, error) {
-	var triggers []*Trigger
+	var rows []postgresTriggerRow
 	q := `SELECT * FROM agent_triggers
 		WHERE trigger_type = 'event' AND enabled = TRUE AND circuit_state != 'open'
 		AND event_source_agent_id = $1::UUID AND event_type = $2`
-	if err := s.db.SelectContext(ctx, &triggers, q, sourceAgentID, eventType); err != nil {
+	if err := s.db.SelectContext(ctx, &rows, q, sourceAgentID, eventType); err != nil {
 		return nil, fmt.Errorf("list event triggers: %w", err)
 	}
-	return triggers, nil
+	return materializeTriggers(rows), nil
 }
 
 // ─── Circuit Breaker ──────────────────────────────────────────────────
