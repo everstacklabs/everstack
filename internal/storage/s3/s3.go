@@ -3,6 +3,7 @@ package s3
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/everstacklabs/everstack/internal/storage"
+	storageegress "github.com/everstacklabs/everstack/internal/storage/egress"
 )
 
 // WireChecksumMode selects the provider-supported transport checksum. The
@@ -42,6 +44,9 @@ type Config struct {
 	ForcePathStyle  bool // true for MinIO
 	HTTPClient      *http.Client
 	DebugHTTP       bool
+	// EnforceManagedEgress applies the managed-cloud endpoint and dial policy.
+	// It rejects caller-injected clients so the policy cannot be bypassed.
+	EnforceManagedEgress bool
 	// RetryMaxAttempts and RetryMaxBackoff tune the SDK's standard retryer.
 	// Zero retains the SDK default. They exist primarily for bounded service
 	// policy and deterministic failure-injection tests.
@@ -210,14 +215,26 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 		)
 	}
 
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Transport: http.DefaultTransport}
+	var httpClient *http.Client
+	if cfg.EnforceManagedEgress {
+		if cfg.HTTPClient != nil {
+			return nil, errors.New("managed S3 egress does not accept a custom HTTP client")
+		}
+		managedClient, managedErr := storageegress.NewManagedClient(endpoint, storageegress.ConfigFromEnvironment())
+		if managedErr != nil {
+			return nil, fmt.Errorf("configure managed S3 egress: %w", managedErr)
+		}
+		httpClient = managedClient
 	} else {
-		copyClient := *httpClient
-		httpClient = &copyClient
-		if httpClient.Transport == nil {
-			httpClient.Transport = http.DefaultTransport
+		httpClient = cfg.HTTPClient
+		if httpClient == nil {
+			httpClient = &http.Client{Transport: http.DefaultTransport}
+		} else {
+			copyClient := *httpClient
+			httpClient = &copyClient
+			if httpClient.Transport == nil {
+				httpClient.Transport = http.DefaultTransport
+			}
 		}
 	}
 	if cfg.DebugHTTP {

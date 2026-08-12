@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/storage"
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
@@ -85,6 +86,7 @@ func (s3ConnectionVerifier) Verify(ctx context.Context, cfg storage.ConnectionCo
 		Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket,
 		AccessKeyID: credentials.AccessKeyID, SecretAccessKey: credentials.SecretAccessKey,
 		PathPrefix: cfg.PathPrefix, ForcePathStyle: cfg.ForcePathStyle,
+		EnforceManagedEgress: enterprise.ManagedGateway(),
 	})
 	if err != nil {
 		return err

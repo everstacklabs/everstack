@@ -154,15 +154,16 @@ func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID strin
 	}
 
 	store, err := s3store.New(ctx, s3store.Config{
-		Endpoint:          cfg.Endpoint,
-		Region:            storageRegionForProvider(cfg.Provider, cfg.Region),
-		Bucket:            cfg.Bucket,
-		AccessKeyID:       credentials.AccessKeyID,
-		SecretAccessKey:   credentials.SecretAccessKey,
-		PathPrefix:        cfg.PathPrefix,
-		ForcePathStyle:    shouldUsePathStyle(cfg.Provider),
-		DisableNativeCopy: shouldDisableNativeCopy(cfg.Provider),
-		WireChecksum:      storageWireChecksumForProvider(cfg.Provider),
+		Endpoint:             cfg.Endpoint,
+		Region:               storageRegionForProvider(cfg.Provider, cfg.Region),
+		Bucket:               cfg.Bucket,
+		AccessKeyID:          credentials.AccessKeyID,
+		SecretAccessKey:      credentials.SecretAccessKey,
+		PathPrefix:           cfg.PathPrefix,
+		ForcePathStyle:       shouldUsePathStyle(cfg.Provider),
+		DisableNativeCopy:    shouldDisableNativeCopy(cfg.Provider),
+		WireChecksum:         storageWireChecksumForProvider(cfg.Provider),
+		EnforceManagedEgress: enterprise.ManagedGateway(),
 	})
 	if err != nil {
 		return nil, nil, connect.NewError(connect.CodeInternal, errors.New("failed to create storage client"))
