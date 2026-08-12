@@ -1714,6 +1714,7 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 
 	return &agenttools.StorageToolContext{
 		Store:     store,
+		Uploader:  storage.NewDirectUploader(store, storage.NewPostgresUploadLifecycle(s.db), cfg.Bucket),
 		DB:        s.db,
 		TenantID:  tenantID,
 		SessionID: sessionID,

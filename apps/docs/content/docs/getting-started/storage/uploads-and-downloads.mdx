@@ -10,9 +10,9 @@ Everstack provides two ways to upload files and one way to download them. Both p
 
 Presigned uploads are the recommended path for large files and browser-based uploads. The flow has three steps:
 
-1. **Request a presigned URL** -- call `GetPresignedUploadURL` with the desired key, filename, and content type. The platform returns a time-limited PUT URL signed by the storage backend.
-2. **Upload directly** -- the client sends the file to the presigned URL using an HTTP PUT. The request goes straight to the bucket, not through the Everstack server.
-3. **Complete the upload** -- call `CompleteUpload` with the object key. The platform verifies the object exists in the bucket, records metadata (size, content type, SHA256 checksum), and updates quota accounting.
+1. **Request a presigned URL**: call `GetPresignedUploadURL` with the filename, content type, expected size, and an idempotency key. The platform reserves quota before returning a time-limited PUT URL.
+2. **Upload directly**: send the file to the presigned URL using an HTTP PUT. The request goes straight to the bucket, not through the Everstack server.
+3. **Complete the upload**: call `CompleteUpload` with the returned object ID. Everstack streams the provider object, verifies its exact size, computes SHA-256, and only then publishes it and commits the reservation as usage.
 
 This pattern keeps large file transfers off the application server and lets you upload from browsers, CLIs, or agent runtimes without proxying bytes through the platform.
 
@@ -30,7 +30,7 @@ For smaller files or environments where direct bucket access is inconvenient, th
 POST /api/v1/storage/upload
 ```
 
-This accepts multipart form data with a maximum file size of 100 MB. The platform streams the file to the configured bucket and handles metadata and quota in a single request.
+This accepts multipart form data with a maximum file size of 100 MB. The platform reserves quota, streams the file to the configured bucket, reads it back for size and SHA-256 verification, and publishes it in one request. Send `Idempotency-Key` as an HTTP header when you need safe request replay. Older clients remain compatible and receive a generated `idempotencyKey` in the JSON response.
 
 ### When to use the direct proxy
 
@@ -50,21 +50,18 @@ This approach keeps download traffic off the application server and gives you fi
 
 Every stored object tracks:
 
-- **Key** -- the full path in the bucket, typically prefixed with tenant and purpose segments
-- **Filename** -- the original filename provided at upload time
-- **Content type** -- the MIME type (e.g. `application/pdf`, `text/csv`)
-- **Size** -- the file size in bytes
-- **SHA256 checksum** -- computed at upload time for integrity verification
-- **Purpose** -- one of `DATASET`, `ARTIFACT`, `UPLOAD`, `EVAL_RESULT`, or `VOICE_AUDIO`
+- **Key**: the full path in the bucket, typically prefixed with tenant and purpose segments
+- **Filename**: the original filename provided at upload time
+- **Content type**: the MIME type (e.g. `application/pdf`, `text/csv`)
+- **Size**: the file size in bytes
+- **SHA256 checksum**: computed at upload time for integrity verification
+- **Purpose**: one of `DATASET`, `ARTIFACT`, `UPLOAD`, `EVAL_RESULT`, or `VOICE_AUDIO`
 
 Metadata is stored in the platform database alongside a reference to the bucket object. This lets you query, filter, and browse objects without listing the bucket directly.
 
 ## Quota enforcement
 
-Every upload checks the tenant's storage quotas before writing to the bucket. The platform enforces two limits:
-
-- **Total bytes** -- the maximum cumulative size of all stored objects
-- **Object count** -- the maximum number of objects
+Every upload reserves the expected bytes against the tenant's resolved plan limit before exposing an upload capability or writing through the proxy. Current usage reports committed and reserved bytes separately, plus committed and reserved object counts.
 
 If an upload would exceed either limit, the request is rejected with a quota error. You can check current usage through the admin UI's Usage tab or the `GetStorageUsage` RPC.
 
@@ -76,7 +73,7 @@ Use `ListObjects` to query stored objects. You can filter by prefix (for folder-
 
 ### Deleting objects
 
-Use `DeleteObject` to remove a stored object. Deletes are soft -- the object is marked as deleted in the database and removed from the bucket, but the metadata record is retained for audit purposes.
+Use `DeleteObject` to remove a stored object. Everstack records `deleting` before contacting the provider. Provider failures keep usage charged and schedule a visible retry. Only a confirmed delete or provider `not_found` result moves the object to `deleted` and releases its accounting.
 
 The platform also tracks back-references from objects to the resources that use them (datasets, agent sessions, evaluation runs). This lets you understand dependencies before deleting.
 
@@ -93,15 +90,15 @@ The Objects tab provides a folder-style browser built on key prefixes. You can:
 
 Common errors you may encounter:
 
-- **Quota exceeded** -- the tenant has reached its storage limit. Free up space by deleting unused objects or request a quota increase.
-- **Object not found** -- the key does not exist in the bucket. Verify the key and check whether the object was soft-deleted.
-- **Presigned URL expired** -- the time window has passed. Request a new presigned URL.
-- **Upload too large** -- the direct proxy rejects files over 100 MB. Use presigned uploads for larger files.
+- **Quota exceeded**: the tenant's committed and reserved bytes leave insufficient capacity. Delete unused objects or request a quota increase.
+- **Object not found**: the object ID is not ready or no longer exists. Check `GetUploadStatus` for its lifecycle state.
+- **Presigned URL expired**: the time window has passed. Initiate a new upload request.
+- **Upload too large**: the direct proxy rejects files over 100 MB. Use presigned uploads for larger files.
 
 ## Recommendations
 
 - Use presigned uploads for anything over a few megabytes.
-- Call `CompleteUpload` promptly after the presigned PUT succeeds. Until completion, the object exists in the bucket but is not tracked by the platform.
+- Call `CompleteUpload` promptly after the presigned PUT succeeds. Until verification completes, the provider bytes are reserved but not visible as a ready object.
 - Set sensible expiry windows for download URLs. Shorter windows reduce the risk of URL sharing.
 - Monitor quota usage in the admin UI and set alerts before limits are reached.
 - Use the `purpose` field consistently so filtering and retention policies work as expected.

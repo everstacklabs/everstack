@@ -556,6 +556,32 @@ func TestPostgresUploadLifecycleDeleteFailureRemainsDeletingForReconciliation(t 
 	}
 }
 
+func TestPostgresUploadLifecycleDeletionRetryWaitsUntilDue(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	repository := NewPostgresUploadLifecycle(sqlx.NewDb(rawDB, "sqlmock"))
+	now := time.Date(2026, time.August, 11, 10, 27, 0, 0, time.UTC)
+	retryAt := now.Add(time.Minute)
+	checksum := "04f0f00d04f0f00d04f0f00d04f0f00d04f0f00d04f0f00d04f0f00d04f0f00d"
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(
+		uploadLifecycleDeleteFailureTestRow("object-1", checksum, "provider_unavailable", retryAt, now.Add(-time.Minute)),
+	)
+	mock.ExpectRollback()
+
+	_, _, err = repository.BeginDeletion(context.Background(), "tenant-1", "object-1", now)
+	if !errors.Is(err, ErrUploadBusy) {
+		t.Fatalf("BeginDeletion() error = %v, want ErrUploadBusy before retry time", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPostgresUploadLifecycleStatusIncludesVisibleTransitionHistory(t *testing.T) {
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
@@ -664,6 +690,157 @@ func TestPostgresUploadLifecycleInitiationFailureReleasesReservationExactlyOnce(
 		t.Fatal("replayed FailInitiation() alreadyReleased = false, want true")
 	}
 
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPostgresUploadLifecycleListsBoundedDueReconciliationCandidates(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	repository := NewPostgresUploadLifecycle(sqlx.NewDb(rawDB, "sqlmock"))
+	now := time.Date(2026, time.August, 11, 16, 40, 0, 0, time.UTC)
+	lease := 2 * time.Minute
+
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*state = 'deleting'.*LIMIT").
+		WithArgs(now, now.Add(-lease), 2).
+		WillReturnRows(
+			uploadLifecycleTestRow("object-1", UploadStateFailed, ReservationStateReserved, 1, now.Add(-time.Minute)).
+				AddRow(
+					"object-2", "tenant-1", "config-1",
+					"tenants/tenant-1/upload/object-2/report.txt", "report.txt", "text/plain",
+					int64(256), "", int64(0), "", "upload", "", "", []byte(`{}`),
+					"request-2", "fingerprint-2", string(UploadStateDeleting), string(ReservationStateReserved),
+					"provider_delete_failed", int64(2), now.Add(-time.Minute), now.Add(-time.Second), "",
+					now.Add(time.Hour), now.Add(-time.Hour), now,
+				),
+		)
+
+	candidates, err := repository.ListReconcileCandidates(context.Background(), now, lease, 2)
+	if err != nil {
+		t.Fatalf("ListReconcileCandidates() error = %v", err)
+	}
+	if len(candidates) != 2 || candidates[0].ObjectID != "object-1" || candidates[1].ObjectID != "object-2" {
+		t.Fatalf("candidates = %+v, want bounded due rows", candidates)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPostgresUploadLifecycleImportsReadyProviderObjectExactlyOnce(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	repository := NewPostgresUploadLifecycle(sqlx.NewDb(rawDB, "sqlmock"))
+	now := time.Date(2026, time.August, 11, 16, 45, 0, 0, time.UTC)
+	params := ImportReadyUploadParams{
+		ObjectID:       "object-1",
+		TenantID:       "tenant-1",
+		ConfigID:       "config-1",
+		Key:            "tenants/tenant-1/upload/existing.txt",
+		Filename:       "existing.txt",
+		ContentType:    "text/plain",
+		SizeBytes:      12,
+		Purpose:        "upload",
+		IdempotencyKey: "import:config-1:abc",
+		ImportedAt:     now,
+	}
+	readyRow := func() *sqlmock.Rows {
+		return sqlmock.NewRows(uploadLifecycleColumns()).AddRow(
+			params.ObjectID, params.TenantID, params.ConfigID, params.Key,
+			params.Filename, params.ContentType, params.SizeBytes, "",
+			params.SizeBytes, "", params.Purpose, "", "", []byte(`{}`),
+			params.IdempotencyKey, params.ConfigID+"\x00"+params.Key,
+			string(UploadStateReady), string(ReservationStateCommitted), "", int64(0),
+			nil, nil, "", now, now, now,
+		)
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectExec("SELECT pg_advisory_xact_lock").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*config_id = \\$2 AND key = \\$3.*state <> 'deleted'").
+		WillReturnRows(sqlmock.NewRows(uploadLifecycleColumns()))
+	mock.ExpectQuery("INSERT INTO object_storage_uploads").WillReturnRows(
+		readyRow(),
+	)
+	mock.ExpectExec("INSERT INTO object_storage_objects").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("INSERT INTO object_storage_usage").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	first, created, err := repository.ImportReady(context.Background(), params)
+	if err != nil {
+		t.Fatalf("ImportReady() error = %v", err)
+	}
+	if !created || first.State != UploadStateReady || first.ReservationState != ReservationStateCommitted {
+		t.Fatalf("ImportReady() = %+v created=%v, want ready committed", first, created)
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectExec("SELECT pg_advisory_xact_lock").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*config_id = \\$2 AND key = \\$3.*state <> 'deleted'").WillReturnRows(
+		readyRow(),
+	)
+	mock.ExpectCommit()
+
+	_, created, err = repository.ImportReady(context.Background(), params)
+	if err != nil {
+		t.Fatalf("replayed ImportReady() error = %v", err)
+	}
+	if created {
+		t.Fatal("replayed ImportReady() created = true, want false")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPostgresUploadLifecycleImportReusesExistingProviderKeyAcrossConcurrentScans(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	repository := NewPostgresUploadLifecycle(sqlx.NewDb(rawDB, "sqlmock"))
+	now := time.Date(2026, time.August, 11, 16, 47, 0, 0, time.UTC)
+	params := ImportReadyUploadParams{
+		ObjectID:       "discarded-object",
+		TenantID:       "tenant-1",
+		ConfigID:       "config-1",
+		Key:            "tenants/tenant-1/upload/existing.txt",
+		Filename:       "existing.txt",
+		ContentType:    "text/plain",
+		SizeBytes:      12,
+		Purpose:        "upload",
+		IdempotencyKey: "import:new-scan",
+		ImportedAt:     now,
+	}
+	existing := sqlmock.NewRows(uploadLifecycleColumns()).AddRow(
+		"existing-object", params.TenantID, params.ConfigID, params.Key,
+		params.Filename, params.ContentType, params.SizeBytes, "", params.SizeBytes, "",
+		params.Purpose, "", "", []byte(`{}`), "import:first-scan",
+		params.ConfigID+"\x00"+params.Key, string(UploadStateReady), string(ReservationStateCommitted),
+		"", int64(0), nil, nil, "", now, now, now,
+	)
+
+	mock.ExpectBegin()
+	mock.ExpectExec("SELECT pg_advisory_xact_lock").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*config_id = \\$2 AND key = \\$3.*state <> 'deleted'").WillReturnRows(existing)
+	mock.ExpectCommit()
+
+	upload, created, err := repository.ImportReady(context.Background(), params)
+	if err != nil {
+		t.Fatalf("ImportReady() concurrent key replay error = %v", err)
+	}
+	if created || upload.ObjectID != "existing-object" {
+		t.Fatalf("ImportReady() = %+v created=%v, want existing provider object", upload, created)
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}

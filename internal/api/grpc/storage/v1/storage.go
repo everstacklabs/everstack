@@ -638,6 +638,94 @@ func storageUploadRequestFingerprint(
 	return hex.EncodeToString(digest[:])
 }
 
+type directUploadParams struct {
+	Purpose        string
+	Filename       string
+	ContentType    string
+	SizeBytes      int64
+	ReferenceType  string
+	ReferenceID    string
+	IdempotencyKey string
+	Body           io.Reader
+}
+
+// uploadDirect moves server-side and compatibility uploads through the same
+// reservation, provider verification, and exact-once publication path as
+// presigned clients.
+func (s *Server) uploadDirect(ctx context.Context, tenantID string, params directUploadParams) (*storagepkg.Upload, string, error) {
+	if s.uploadLifecycle == nil {
+		return nil, "", errors.New("upload lifecycle is not configured")
+	}
+	if strings.TrimSpace(params.Filename) == "" || params.Body == nil || params.SizeBytes < 0 {
+		return nil, "", errors.New("direct upload input is invalid")
+	}
+	if params.Purpose == "" {
+		params.Purpose = "upload"
+	}
+	if params.ContentType == "" {
+		params.ContentType = "application/octet-stream"
+	}
+	if params.IdempotencyKey == "" {
+		params.IdempotencyKey = "internal:" + uuid.New().String()
+	}
+	if len(params.IdempotencyKey) > 255 {
+		return nil, "", errors.New("direct upload idempotency key is too long")
+	}
+
+	operationCtx := storageauth.WithSystemPrincipal(ctx, tenantID)
+	store, cfg, err := s.getStoreForConfig(operationCtx, "", tenantID)
+	if err != nil {
+		return nil, "", errors.New("storage not configured")
+	}
+	configID := ""
+	bucket := ""
+	if cfg != nil {
+		configID = cfg.ID
+		bucket = cfg.Bucket
+	}
+
+	objectID := uuid.New().String()
+	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, params.Purpose, objectID, params.Filename)
+	now := time.Now().UTC()
+	quotaBytes := int64(-1)
+	fingerprintParts := []string{
+		"direct:v1",
+		tenantID,
+		configID,
+		params.Filename,
+		params.ContentType,
+		strconv.FormatInt(params.SizeBytes, 10),
+		params.Purpose,
+		params.ReferenceID,
+		params.ReferenceType,
+	}
+	fingerprintDigest := sha256.Sum256([]byte(strings.Join(fingerprintParts, "\x00")))
+
+	uploader := storagepkg.NewDirectUploader(store, s.uploadLifecycle, bucket)
+	upload, etag, err := uploader.Upload(operationCtx, storagepkg.InitiateUploadParams{
+		ObjectID:           objectID,
+		TenantID:           tenantID,
+		ConfigID:           configID,
+		Key:                key,
+		Filename:           params.Filename,
+		ContentType:        params.ContentType,
+		ExpectedSizeBytes:  params.SizeBytes,
+		Purpose:            params.Purpose,
+		ReferenceID:        params.ReferenceID,
+		ReferenceType:      params.ReferenceType,
+		Metadata:           json.RawMessage(`{}`),
+		IdempotencyKey:     params.IdempotencyKey,
+		RequestFingerprint: hex.EncodeToString(fingerprintDigest[:]),
+		QuotaBytes:         quotaBytes,
+		ExpiresAt:          now.Add(presignExpiry),
+		Now:                now,
+	}, params.Body)
+	if err != nil {
+		return nil, "", fmt.Errorf("initiate direct storage upload: %w", err)
+	}
+	return upload, etag, nil
+}
+
 func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storagepb.CompleteUploadRequest]) (*connect.Response[storagepb.CompleteUploadResponse], error) {
 	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionUploadComplete)
 	if err != nil {
@@ -886,48 +974,121 @@ func (s *Server) DeleteObject(ctx context.Context, req *connect.Request[storagep
 	if err != nil {
 		return nil, err
 	}
+	if req.Msg.GetObjectId() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("object_id is required"))
+	}
+	if s.uploadLifecycle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("upload lifecycle is not configured"))
+	}
 
-	sys, err := s.getSys(ctx)
+	now := time.Now().UTC()
+	upload, alreadyDeleted, err := s.uploadLifecycle.BeginDeletion(ctx, tenantID, req.Msg.GetObjectId(), now)
+	if errors.Is(err, storagepkg.ErrUploadNotFound) {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("object not found"))
+	}
+	if errors.Is(err, storagepkg.ErrUploadBusy) {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("storage deletion retry is scheduled"))
+	}
 	if err != nil {
-		return nil, err
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("object cannot be deleted in its current state"))
+	}
+	if alreadyDeleted {
+		return connect.NewResponse(&storagepb.DeleteObjectResponse{
+			State: uploadStateToProto(upload.State),
+		}), nil
 	}
 
-	userID := contextkeys.GetUserID(ctx)
-
-	// Look up object for key and size
-	if s.db != nil {
-		var obj struct {
-			Key       string `db:"key"`
-			ConfigID  string `db:"config_id"`
-			SizeBytes int64  `db:"size_bytes"`
+	if err := s.deleteUploadProviderBytes(ctx, upload); err != nil {
+		failureCode := "provider_delete_failed"
+		var operationErr *storagepkg.OperationError
+		if errors.As(err, &operationErr) && operationErr.Code != "" {
+			failureCode = string(operationErr.Code)
 		}
-		err := s.db.GetContext(ctx, &obj,
-			`SELECT key, config_id, size_bytes FROM object_storage_objects WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
-			req.Msg.GetObjectId(), tenantID)
-		if err == nil {
-			// Delete from S3
-			store, cfg, storeErr := s.getStoreForConfig(ctx, obj.ConfigID, tenantID)
-			if storeErr == nil {
-				bucket := ""
-				if cfg != nil {
-					bucket = cfg.Bucket
-				}
-				_ = store.Delete(ctx, bucket, obj.Key)
-			}
-
-			// Decrement usage
-			quota := storagepkg.NewQuotaEnforcer(s.db)
-			_ = quota.DecrementUsage(ctx, tenantID, obj.SizeBytes)
+		if _, failureErr := s.uploadLifecycle.FailDeletion(
+			ctx,
+			tenantID,
+			upload.ObjectID,
+			failureCode,
+			now.Add(time.Minute),
+			now,
+		); failureErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to record storage deletion retry"))
 		}
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("storage provider deletion failed and will be retried"))
 	}
 
-	cmd := storagecmd.NewDeleteObjectCommand(tenantID, req.Msg.GetObjectId(), userID, "")
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	deleted, _, err := s.uploadLifecycle.CompleteDeletion(ctx, tenantID, upload.ObjectID, time.Now().UTC())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to complete storage deletion"))
 	}
 
-	return connect.NewResponse(&storagepb.DeleteObjectResponse{}), nil
+	return connect.NewResponse(&storagepb.DeleteObjectResponse{
+		State: uploadStateToProto(deleted.State),
+	}), nil
 }
+
+func (s *Server) deleteUploadProviderBytes(ctx context.Context, upload *storagepkg.Upload) error {
+	store, cfg, err := s.getStoreForConfig(ctx, upload.ConfigID, upload.TenantID)
+	if err != nil {
+		return storagepkg.NewOperationError("resolve provider for deletion", storagepkg.ErrorUnavailable, true, "", 0)
+	}
+	bucket := ""
+	if cfg != nil {
+		bucket = cfg.Bucket
+	}
+	if upload.MultipartUploadID != "" {
+		blobStore, err := storagepkg.RequireBlobPlane(store)
+		if err != nil {
+			return err
+		}
+		err = blobStore.AbortMultipart(ctx, storagepkg.MultipartUpload{
+			Bucket: bucket,
+			Key:    upload.Key,
+			ID:     upload.MultipartUploadID,
+		})
+		if err != nil && !storagepkg.IsCode(err, storagepkg.ErrorNotFound) {
+			return err
+		}
+	}
+	if err := store.Delete(ctx, bucket, upload.Key); err != nil && !storagepkg.IsCode(err, storagepkg.ErrorNotFound) {
+		return err
+	}
+	return nil
+}
+
+// VerifyUpload implements storage.UploadReconcileExecutor. The regular public
+// completion path remains the single verification implementation, including
+// its lease, trusted digest, and durable failure recording.
+func (s *Server) VerifyUpload(ctx context.Context, upload *storagepkg.Upload, _ time.Time) error {
+	if upload == nil {
+		return errors.New("storage reconciliation upload is missing")
+	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionAdminReconcile, upload.TenantID); err != nil {
+		return err
+	}
+	_, err := s.CompleteUpload(ctx, connect.NewRequest(&storagepb.CompleteUploadRequest{
+		TenantId: upload.TenantID,
+		ObjectId: upload.ObjectID,
+	}))
+	if connect.CodeOf(err) == connect.CodeAborted {
+		return storagepkg.ErrUploadBusy
+	}
+	return err
+}
+
+// DeleteUpload implements storage.UploadReconcileExecutor and includes
+// multipart abort before the idempotent object delete.
+func (s *Server) DeleteUpload(ctx context.Context, upload *storagepkg.Upload) error {
+	if upload == nil {
+		return errors.New("storage reconciliation upload is missing")
+	}
+	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionAdminReconcile, upload.TenantID); err != nil {
+		return err
+	}
+	return s.deleteUploadProviderBytes(ctx, upload)
+}
+
+var _ storagepkg.UploadReconcileExecutor = (*Server)(nil)
 
 func (s *Server) ListObjects(ctx context.Context, req *connect.Request[storagepb.ListObjectsRequest]) (*connect.Response[storagepb.ListObjectsResponse], error) {
 	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionObjectList)
