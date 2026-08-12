@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/storage"
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	s3store "github.com/everstacklabs/everstack/internal/storage/s3"
@@ -35,6 +36,7 @@ type Server struct {
 	db                 *sqlx.DB
 	credentialStore    storagecredentials.Store
 	connectionVerifier storage.ConnectionVerifier
+	uploadLifecycle    *storage.PostgresUploadLifecycle
 }
 
 type GrpcServer struct {
@@ -73,6 +75,7 @@ func CreateServerWithSecurityDeps(ctx context.Context, store storage.ObjectStore
 		db:                 db,
 		credentialStore:    credentialStore,
 		connectionVerifier: verifier,
+		uploadLifecycle:    storage.NewPostgresUploadLifecycle(db),
 	}
 }
 
@@ -83,6 +86,7 @@ func (s3ConnectionVerifier) Verify(ctx context.Context, cfg storage.ConnectionCo
 		Endpoint: cfg.Endpoint, Region: cfg.Region, Bucket: cfg.Bucket,
 		AccessKeyID: credentials.AccessKeyID, SecretAccessKey: credentials.SecretAccessKey,
 		PathPrefix: cfg.PathPrefix, ForcePathStyle: cfg.ForcePathStyle,
+		EnforceManagedEgress: enterprise.ManagedGateway(),
 	})
 	if err != nil {
 		return err
@@ -178,6 +182,15 @@ func (g *GrpcServer) CompleteUpload(ctx context.Context, req *storagepb.Complete
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) GetUploadStatus(ctx context.Context, req *storagepb.GetUploadStatusRequest) (*storagepb.GetUploadStatusResponse, error) {
+	cReq := &connect.Request[storagepb.GetUploadStatusRequest]{Msg: req}
+	resp, err := g.base.GetUploadStatus(ctx, cReq)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
 func (g *GrpcServer) GetPresignedDownloadURL(ctx context.Context, req *storagepb.GetPresignedDownloadURLRequest) (*storagepb.GetPresignedDownloadURLResponse, error) {
 	cReq := &connect.Request[storagepb.GetPresignedDownloadURLRequest]{Msg: req}
 	resp, err := g.base.GetPresignedDownloadURL(ctx, cReq)
@@ -222,7 +235,7 @@ func (s *Server) HasStorageConfig(ctx context.Context, tenantID string) bool {
 		return false
 	}
 	if s.store != nil {
-		return true // cloud mode — pre-configured store
+		return true // cloud mode with a pre-configured store
 	}
 	_, _, err := s.getStoreForConfig(ctx, "", tenantID)
 	return err == nil
@@ -234,43 +247,20 @@ func (s *Server) UploadObject(ctx context.Context, tenantID, purpose, filename, 
 	if _, err := s.authorizeStorageTenant(ctx, storageauth.ActionUploadInternal, tenantID); err != nil {
 		return "", err
 	}
-	store, cfg, err := s.getStoreForConfig(ctx, "", tenantID)
+	upload, _, err := s.uploadDirect(ctx, tenantID, directUploadParams{
+		Purpose:        purpose,
+		Filename:       filename,
+		ContentType:    contentType,
+		SizeBytes:      size,
+		ReferenceType:  refType,
+		ReferenceID:    refID,
+		IdempotencyKey: "internal:" + uuid.New().String(),
+		Body:           data,
+	})
 	if err != nil {
-		return "", errors.New("storage not configured")
+		return "", err
 	}
-
-	objectID = uuid.New().String()
-	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, filename)
-
-	bucket := ""
-	if cfg != nil {
-		bucket = cfg.Bucket
-	}
-
-	_, err = store.Put(ctx, bucket, key, contentType, data)
-	if err != nil {
-		return "", errors.New("upload failed")
-	}
-
-	// Register in DB
-	if s.db != nil {
-		configID := ""
-		if cfg != nil {
-			configID = cfg.ID
-		}
-		_, dbErr := s.db.ExecContext(ctx, `
-			INSERT INTO object_storage_objects (id, tenant_id, config_id, key, filename, content_type, size_bytes, purpose, reference_id, reference_type, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-		`, objectID, tenantID, configID, key, filename, contentType, size, purpose, refID, refType)
-		if dbErr != nil {
-			return "", fmt.Errorf("failed to register object: %w", dbErr)
-		}
-
-		quota := storage.NewQuotaEnforcer(s.db)
-		_ = quota.IncrementUsage(ctx, tenantID, size)
-	}
-
-	return objectID, nil
+	return upload.ObjectID, nil
 }
 
 // GetPresignedDownloadURLForObject returns a presigned download URL for the given object ID.

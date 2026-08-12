@@ -15,6 +15,7 @@ const (
 	ActionConnectionDelete    Action = "storage.connection.delete"
 
 	ActionUploadInitiate Action = "storage.upload.initiate"
+	ActionUploadRead     Action = "storage.upload.read"
 	ActionUploadComplete Action = "storage.upload.complete"
 	ActionUploadProxy    Action = "storage.upload.proxy"
 	ActionUploadInternal Action = "storage.upload.internal"
@@ -42,6 +43,7 @@ var allActions = []Action{
 	ActionConnectionUpdate,
 	ActionConnectionDelete,
 	ActionUploadInitiate,
+	ActionUploadRead,
 	ActionUploadComplete,
 	ActionUploadProxy,
 	ActionUploadInternal,
@@ -70,7 +72,7 @@ func AllActions() []Action {
 // actions intentionally have no permission and must be denied by callers.
 func PermissionFor(action Action) (authz.Permission, bool) {
 	switch action {
-	case ActionConnectionRead, ActionObjectDownload, ActionObjectList, ActionUsageRead, ActionWorkspaceRead:
+	case ActionConnectionRead, ActionUploadRead, ActionObjectDownload, ActionObjectList, ActionUsageRead, ActionWorkspaceRead:
 		return authz.PermStorageRead, true
 	case ActionUploadInitiate, ActionUploadComplete, ActionUploadProxy, ActionUploadInternal,
 		ActionObjectDelete, ActionUsageUpdate, ActionWorkspaceWrite, ActionCheckpointCreate, ActionCheckpointRestore,

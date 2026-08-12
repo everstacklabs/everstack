@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"testing"
@@ -13,6 +14,29 @@ import (
 	"github.com/everstacklabs/everstack/internal/storageauth"
 	"github.com/jmoiron/sqlx"
 )
+
+type recordingArtifactUploader struct {
+	params storage.InitiateUploadParams
+	body   []byte
+}
+
+func (u *recordingArtifactUploader) Upload(_ context.Context, params storage.InitiateUploadParams, body io.Reader) (*storage.Upload, string, error) {
+	u.params = params
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return nil, "", err
+	}
+	u.body = data
+	return &storage.Upload{
+		ObjectID:             params.ObjectID,
+		TenantID:             params.TenantID,
+		Key:                  params.Key,
+		ActualSizeBytes:      int64(len(data)),
+		State:                storage.UploadStateReady,
+		ReservationState:     storage.ReservationStateCommitted,
+		ActualChecksumSHA256: storage.NewSHA256Checksum(data).Value,
+	}, "etag-1", nil
+}
 
 type authorizationProbeStore struct{}
 
@@ -86,5 +110,42 @@ func TestStorageArtifactToolsAuthorizeTenantBeforeStorageOrDatabaseAccess(t *tes
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("authorization should run before SQL: %v", err)
+	}
+}
+
+func TestUploadArtifactUsesVerifiedLifecycleUploader(t *testing.T) {
+	uploader := &recordingArtifactUploader{}
+	handler := &uploadArtifactHandler{ctx: &StorageToolContext{
+		Uploader:  uploader,
+		TenantID:  "tenant-1",
+		SessionID: "session-1",
+		ConfigID:  "config-1",
+	}}
+	ctx := storageauth.WithSystemPrincipal(context.Background(), "tenant-1")
+
+	result, err := handler.Execute(ctx, map[string]interface{}{
+		"filename":     "report.txt",
+		"content":      "hello",
+		"purpose":      "artifact",
+		"content_type": "text/plain",
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if string(uploader.body) != "hello" {
+		t.Fatalf("uploader body = %q, want hello", uploader.body)
+	}
+	if uploader.params.ReferenceID != "session-1" || uploader.params.ReferenceType != "agent_session" {
+		t.Fatalf("uploader reference = %q/%q, want agent session", uploader.params.ReferenceType, uploader.params.ReferenceID)
+	}
+	if uploader.params.ExpectedChecksumSHA256 == "" || uploader.params.IdempotencyKey == "" {
+		t.Fatalf("uploader lifecycle identity = %+v, want checksum and idempotency", uploader.params)
+	}
+	var response map[string]interface{}
+	if err := json.Unmarshal([]byte(result), &response); err != nil {
+		t.Fatalf("result JSON error = %v", err)
+	}
+	if response["object_id"] != uploader.params.ObjectID || response["size_bytes"] != float64(5) {
+		t.Fatalf("result = %v, want verified object metadata", response)
 	}
 }

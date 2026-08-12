@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	storageegress "github.com/everstacklabs/everstack/internal/storage/egress"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -67,6 +68,32 @@ func TestNormalizeBaseEndpoint(t *testing.T) {
 				t.Fatalf("normalizeBaseEndpoint() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestNewManagedEgressRejectsUnsafeEndpointAndCustomClient(t *testing.T) {
+	_, err := New(context.Background(), Config{
+		Endpoint:             "http://127.0.0.1:9000",
+		Region:               "us-east-1",
+		Bucket:               "bucket",
+		AccessKeyID:          "access",
+		SecretAccessKey:      "secret",
+		EnforceManagedEgress: true,
+	})
+	if !errors.Is(err, storageegress.ErrEndpointDenied) {
+		t.Fatalf("New() unsafe managed endpoint error = %v, want ErrEndpointDenied", err)
+	}
+
+	_, err = New(context.Background(), Config{
+		Region:               "us-east-1",
+		Bucket:               "bucket",
+		AccessKeyID:          "access",
+		SecretAccessKey:      "secret",
+		HTTPClient:           http.DefaultClient,
+		EnforceManagedEgress: true,
+	})
+	if err == nil {
+		t.Fatal("New() accepted a caller-supplied HTTP client while managed egress was enabled")
 	}
 }
 

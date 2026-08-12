@@ -2,10 +2,9 @@ package v1
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
+	"strings"
 
-	storagepkg "github.com/everstacklabs/everstack/internal/storage"
 	"github.com/everstacklabs/everstack/internal/storageauth"
 	"github.com/google/uuid"
 )
@@ -54,57 +53,41 @@ func (s *Server) UploadProxyHandler() http.HandlerFunc {
 		referenceType := r.FormValue("reference_type")
 		referenceId := r.FormValue("reference_id")
 
-		store, cfg, err := s.getStoreForConfig(r.Context(), "", tenantID)
-		if err != nil {
-			http.Error(w, "storage not configured", http.StatusInternalServerError)
-			return
-		}
-
-		objectID := uuid.New().String()
 		filename := header.Filename
 		contentType := header.Header.Get("Content-Type")
 		if contentType == "" {
 			contentType = "application/octet-stream"
 		}
 
-		key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, filename)
-
-		bucket := ""
-		if cfg != nil {
-			bucket = cfg.Bucket
+		idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+		if idempotencyKey == "" {
+			idempotencyKey = strings.TrimSpace(r.FormValue("idempotency_key"))
+		}
+		if idempotencyKey == "" {
+			idempotencyKey = "proxy:" + uuid.New().String()
 		}
 
-		etag, err := store.Put(r.Context(), bucket, key, contentType, file)
+		upload, etag, err := s.uploadDirect(r.Context(), tenantID, directUploadParams{
+			Purpose:        purpose,
+			Filename:       filename,
+			ContentType:    contentType,
+			SizeBytes:      header.Size,
+			ReferenceType:  referenceType,
+			ReferenceID:    referenceId,
+			IdempotencyKey: idempotencyKey,
+			Body:           file,
+		})
 		if err != nil {
 			http.Error(w, "upload failed", http.StatusInternalServerError)
 			return
 		}
 
-		// Register the object in the DB
-		if s.db != nil {
-			configID := ""
-			if cfg != nil {
-				configID = cfg.ID
-			}
-			_, dbErr := s.db.ExecContext(r.Context(), `
-				INSERT INTO object_storage_objects (id, tenant_id, config_id, key, filename, content_type, size_bytes, purpose, reference_id, reference_type, created_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-			`, objectID, tenantID, configID, key, filename, contentType, header.Size, purpose, referenceId, referenceType)
-			if dbErr != nil {
-				http.Error(w, "failed to register object", http.StatusInternalServerError)
-				return
-			}
-
-			// Update usage tracking
-			quota := storagepkg.NewQuotaEnforcer(s.db)
-			_ = quota.IncrementUsage(r.Context(), tenantID, header.Size)
-		}
-
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{
-			"objectId": objectID,
-			"key":      key,
-			"etag":     etag,
+			"objectId":       upload.ObjectID,
+			"key":            upload.Key,
+			"etag":           etag,
+			"idempotencyKey": upload.IdempotencyKey,
 		})
 	}
 }

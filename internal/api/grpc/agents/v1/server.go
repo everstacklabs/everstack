@@ -1722,15 +1722,16 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 	}
 
 	store, err := s3store.New(ctx, s3store.Config{
-		Endpoint:          cfg.Endpoint,
-		Region:            region,
-		Bucket:            cfg.Bucket,
-		AccessKeyID:       credentials.AccessKeyID,
-		SecretAccessKey:   credentials.SecretAccessKey,
-		PathPrefix:        cfg.PathPrefix,
-		ForcePathStyle:    forcePathStyle,
-		DisableNativeCopy: provider == "minio" || provider == "r2",
-		WireChecksum:      wireChecksum,
+		Endpoint:             cfg.Endpoint,
+		Region:               region,
+		Bucket:               cfg.Bucket,
+		AccessKeyID:          credentials.AccessKeyID,
+		SecretAccessKey:      credentials.SecretAccessKey,
+		PathPrefix:           cfg.PathPrefix,
+		ForcePathStyle:       forcePathStyle,
+		DisableNativeCopy:    provider == "minio" || provider == "r2",
+		WireChecksum:         wireChecksum,
+		EnforceManagedEgress: enterprise.ManagedGateway(),
 	})
 	if err != nil {
 		logger.WithFields("error", err.Error(), "tenant_id", tenantID).Warn("agents: failed to create storage client for artifacts")
@@ -1739,6 +1740,7 @@ func (s *Server) resolveStorageContext(ctx context.Context, tenantID, sessionID 
 
 	return &agenttools.StorageToolContext{
 		Store:     store,
+		Uploader:  storage.NewDirectUploader(store, storage.NewPostgresUploadLifecycle(s.db), cfg.Bucket),
 		DB:        s.db,
 		TenantID:  tenantID,
 		SessionID: sessionID,
