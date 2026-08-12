@@ -244,6 +244,9 @@ func preflightDeployGraph(ctx context.Context, f *client.Factory, root *agentpro
 			for _, trigger := range resp.Msg.GetTriggers() {
 				entry.triggers[trigger.GetName()] = append(entry.triggers[trigger.GetName()], trigger)
 			}
+			if force && entry.existing.GetConfig().GetFields()[projectMetaKey] == nil {
+				entry.previousManagedTriggers = adoptLegacyTriggers(project, entry.triggers)
+			}
 			triggersMatch = declaredTriggersMatch(project, entry.triggers, entry.previousManagedTriggers)
 
 			definitionMatches := agentMatchesProject(entry.existing, project, mode, true)
@@ -279,6 +282,22 @@ func preflightDeployGraph(ctx context.Context, f *client.Factory, root *agentpro
 		plan.root.needsMutation = plan.root.needsMutation || !linksMatch
 	}
 	return plan, nil
+}
+
+func adoptLegacyTriggers(project *agentproject.Project, remote map[string][]*agentsv1.AgentTrigger) map[string]string {
+	adopted := map[string]string{}
+	for _, desired := range project.Config.Triggers {
+		candidates := remote[desired.Name]
+		if len(candidates) != 1 {
+			continue
+		}
+		candidate := candidates[0]
+		if candidate.GetId() == "" || !triggerMatches(candidate, desired) {
+			continue
+		}
+		adopted[candidate.GetId()] = desired.Name
+	}
+	return adopted
 }
 
 func verifyGraphResources(ctx context.Context, f *client.Factory, plan *graphDeployPlan) error {

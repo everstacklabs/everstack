@@ -125,6 +125,64 @@ func TestPullLegacyAgentAllowsEmptyInstructions(t *testing.T) {
 	}
 }
 
+func TestPullLegacyAgentOmitsAmbiguousInvalidTriggerGroup(t *testing.T) {
+	agent := &agentsv1.AgentDefinition{
+		Id: "agent-1", Name: "support", Model: "model", SystemPrompt: "",
+		Mode:   agentsv1.AgentMode_AGENT_MODE_PRIMARY,
+		Config: mustStruct(t, map[string]any{}),
+	}
+	agentsHandler := &pullGraphAgentsHandler{
+		triggers: map[string][]*agentsv1.AgentTrigger{"agent-1": {
+			{Id: "cron-1", Name: "incoming", TriggerType: "cron", Enabled: true},
+			{Id: "webhook-1", Name: "incoming", TriggerType: "webhook", Enabled: true, CronTimezone: "UTC"},
+		}},
+		links:     map[string][]*agentsv1.AgentLink{},
+		revisions: map[string]*agentsv1.AgentRevision{},
+	}
+	target := t.TempDir()
+
+	summary, err := pullAgentInto(context.Background(), newPullGraphFactory(t, agentsHandler, &pullGraphFunctionsHandler{}), target, agent, true)
+	if err != nil {
+		t.Fatalf("pullAgentInto() error = %v", err)
+	}
+	project, err := agentproject.Load(target)
+	if err != nil {
+		t.Fatalf("Load(pulled project) error = %v", err)
+	}
+	if len(project.Config.Triggers) != 0 {
+		t.Fatalf("pulled triggers = %+v, want ambiguous legacy group omitted", project.Config.Triggers)
+	}
+	if len(summary.warnings) != 1 || !strings.Contains(summary.warnings[0], "incoming") || !strings.Contains(summary.warnings[0], "left dashboard-owned") {
+		t.Fatalf("pull warnings = %q", summary.warnings)
+	}
+}
+
+func TestPullLegacyAgentOmitsUniqueInvalidCron(t *testing.T) {
+	agent := &agentsv1.AgentDefinition{
+		Id: "agent-1", Name: "support", Model: "model", Mode: agentsv1.AgentMode_AGENT_MODE_PRIMARY,
+		Config: mustStruct(t, map[string]any{}),
+	}
+	handler := &pullGraphAgentsHandler{
+		triggers: map[string][]*agentsv1.AgentTrigger{"agent-1": {{
+			Id: "cron-1", Name: "daily", TriggerType: "cron", CronExpression: "not-a-cron", CronTimezone: "UTC", Enabled: true,
+		}}},
+		links: map[string][]*agentsv1.AgentLink{}, revisions: map[string]*agentsv1.AgentRevision{},
+	}
+	target := t.TempDir()
+
+	summary, err := pullAgentInto(context.Background(), newPullGraphFactory(t, handler, &pullGraphFunctionsHandler{}), target, agent, true)
+	if err != nil {
+		t.Fatalf("pullAgentInto() error = %v", err)
+	}
+	project, err := agentproject.Load(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(project.Config.Triggers) != 0 || len(summary.warnings) != 1 || !strings.Contains(summary.warnings[0], "invalid cron expression") {
+		t.Fatalf("pulled triggers = %+v, warnings = %q", project.Config.Triggers, summary.warnings)
+	}
+}
+
 func (h *pullGraphFunctionsHandler) GetFunctionByName(
 	_ context.Context,
 	req *connect.Request[functionsv1.GetFunctionByNameRequest],

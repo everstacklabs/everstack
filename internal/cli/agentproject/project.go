@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/everstacklabs/everstack/internal/agents/revision"
+	"github.com/everstacklabs/everstack/internal/agents/trigger"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"gopkg.in/yaml.v3"
 )
@@ -400,8 +401,8 @@ func load(dir string, depth int) (*Project, error) {
 	for i, t := range cfg.Triggers {
 		switch t.Type {
 		case "cron":
-			if strings.TrimSpace(t.Schedule) == "" {
-				return nil, fmt.Errorf("triggers[%d]: cron trigger needs schedule", i)
+			if err := trigger.ValidateCronConfiguration(t.Schedule, t.Timezone); err != nil {
+				return nil, fmt.Errorf("triggers[%d]: %w", i, err)
 			}
 		case "webhook":
 		case "event":

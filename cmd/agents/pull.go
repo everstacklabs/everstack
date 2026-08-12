@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
+	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
 	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
@@ -57,6 +58,7 @@ type pullSummary struct {
 	skills    int
 	tools     int
 	subagents int
+	warnings  []string
 }
 
 func runPull(cmd *cobra.Command, name, dir string, force bool, options connectionOptions) error {
@@ -82,6 +84,9 @@ func runPull(cmd *cobra.Command, name, dir string, force bool, options connectio
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"Pulled agent %s into %s/ (agent.yaml, instructions.md, %d skills, %d tool entries, %d subagents)\n",
 		name, dir, sum.skills, sum.tools, sum.subagents)
+	for _, warning := range sum.warnings {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n", warning)
+	}
 	fmt.Fprintln(cmd.OutOrStdout(), "Review the diff, then `evs deploy` to converge.")
 	return nil
 }
@@ -330,8 +335,10 @@ func collectLegacyPulledAgent(
 	if err != nil {
 		return client.MapError(err)
 	}
-	triggers := make([]map[string]any, 0, len(triggerResponse.Msg.GetTriggers()))
-	for _, trigger := range triggerResponse.Msg.GetTriggers() {
+	pullableTriggers, warnings := pullableLegacyTriggers(agent.GetName(), triggerResponse.Msg.GetTriggers())
+	bundle.summary.warnings = append(bundle.summary.warnings, warnings...)
+	triggers := make([]map[string]any, 0, len(pullableTriggers))
+	for _, trigger := range pullableTriggers {
 		entry := map[string]any{"type": trigger.GetTriggerType(), "name": trigger.GetName()}
 		if !trigger.GetEnabled() {
 			entry["enabled"] = false
@@ -429,6 +436,60 @@ func collectLegacyPulledAgent(
 		return err
 	}
 	return bundle.add(filepath.Join(prefix, "agent.yaml"), data)
+}
+
+func pullableLegacyTriggers(agentName string, remote []*agentsv1.AgentTrigger) ([]*agentsv1.AgentTrigger, []string) {
+	byName := make(map[string][]*agentsv1.AgentTrigger, len(remote))
+	for _, candidate := range remote {
+		if candidate == nil {
+			continue
+		}
+		name := strings.TrimSpace(candidate.GetName())
+		byName[name] = append(byName[name], candidate)
+	}
+
+	names := make([]string, 0, len(byName))
+	for name := range byName {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	result := make([]*agentsv1.AgentTrigger, 0, len(remote))
+	warnings := []string{}
+	for _, name := range names {
+		group := byName[name]
+		if name == "" {
+			warnings = append(warnings, fmt.Sprintf("agent %q has %d unnamed trigger record(s); they were left dashboard-owned and omitted from agent.yaml", agentName, len(group)))
+			continue
+		}
+		if len(group) != 1 {
+			warnings = append(warnings, fmt.Sprintf("agent %q has %d trigger records named %q; they were left dashboard-owned and omitted from agent.yaml", agentName, len(group), name))
+			continue
+		}
+		candidate := group[0]
+		if reason := unrepresentableLegacyTrigger(candidate); reason != "" {
+			warnings = append(warnings, fmt.Sprintf("agent %q trigger %q %s; it was left dashboard-owned and omitted from agent.yaml", agentName, name, reason))
+			continue
+		}
+		result = append(result, candidate)
+	}
+	return result, warnings
+}
+
+func unrepresentableLegacyTrigger(candidate *agentsv1.AgentTrigger) string {
+	if candidate.GetTriggerType() == string(agenttrigger.TriggerWebhook) && strings.TrimSpace(candidate.GetWebhookPath()) == "" {
+		return "has no webhook path"
+	}
+	if err := agenttrigger.ValidateConfiguration(&agenttrigger.Trigger{
+		Type:               agenttrigger.TriggerType(candidate.GetTriggerType()),
+		CronExpression:     candidate.GetCronExpression(),
+		CronTimezone:       candidate.GetCronTimezone(),
+		EventSourceAgentID: candidate.GetEventSourceAgentId(),
+		EventType:          candidate.GetEventType(),
+	}); err != nil {
+		return fmt.Sprintf("has invalid configuration: %v", err)
+	}
+	return ""
 }
 
 func fetchActiveRevisionForPull(ctx context.Context, f *client.Factory, agentID string) (*agentsv1.AgentRevision, error) {

@@ -561,6 +561,26 @@ func TestDeclaredTriggersMatchRequiresStableManagedID(t *testing.T) {
 	}
 }
 
+func TestAdoptLegacyTriggersRequiresUniqueExactMatch(t *testing.T) {
+	project := &agentproject.Project{Config: agentproject.Config{Triggers: []agentproject.Trigger{
+		{Name: "daily", Type: "cron", Schedule: "0 9 * * *", Timezone: "UTC"},
+		{Name: "incoming", Type: "webhook", Timezone: "UTC"},
+	}}}
+	remote := map[string][]*agentsv1.AgentTrigger{
+		"daily": {{Id: "cron-1", Name: "daily", TriggerType: "cron", CronExpression: "0 9 * * *", CronTimezone: "UTC", Enabled: true}},
+		"incoming": {
+			{Id: "webhook-1", Name: "incoming", TriggerType: "webhook", CronTimezone: "UTC", Enabled: true},
+			{Id: "webhook-2", Name: "incoming", TriggerType: "webhook", CronTimezone: "UTC", Enabled: true},
+		},
+	}
+
+	got := adoptLegacyTriggers(project, remote)
+	want := map[string]string{"cron-1": "daily"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("adoptLegacyTriggers() = %v, want %v", got, want)
+	}
+}
+
 func TestSyncTriggersRecreatesTriggerWhenTypeChanges(t *testing.T) {
 	handler := &deployAgentsHandler{t: t, triggers: []*agentsv1.AgentTrigger{{
 		Id:          "trigger-1",

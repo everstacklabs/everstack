@@ -267,6 +267,14 @@ func TestLoadRejectsInvalid(t *testing.T) {
 			"agent.yaml":      "name: a\nmodel: m\ntriggers:\n  - type: cron\n",
 			"instructions.md": "x",
 		},
+		"cron with invalid schedule": {
+			"agent.yaml":      "name: a\nmodel: m\ntriggers:\n  - type: cron\n    schedule: not-a-cron\n",
+			"instructions.md": "x",
+		},
+		"cron with invalid timezone": {
+			"agent.yaml":      "name: a\nmodel: m\ntriggers:\n  - type: cron\n    schedule: 0 9 * * *\n    timezone: Mars/Olympus\n",
+			"instructions.md": "x",
+		},
 		"event without source": {
 			"agent.yaml":      "name: a\nmodel: m\ntriggers:\n  - type: event\n    name: completed\n    event: completed\n",
 			"instructions.md": "x",
