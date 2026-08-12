@@ -1,7 +1,11 @@
 package v1
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -37,6 +41,10 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 
 		if s.db == nil {
 			http.Error(w, "database not available", http.StatusInternalServerError)
+			return
+		}
+		if s.uploadLifecycle == nil {
+			http.Error(w, "upload lifecycle not available", http.StatusServiceUnavailable)
 			return
 		}
 
@@ -114,28 +122,41 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 				slog.Error("storage sync: failed to list bucket objects", "bucket", bucket, "configID", configID)
 				continue
 			}
-
-			// Build a set of keys already tracked in the DB for this config
-			existingKeys := make(map[string]bool)
-			rows, err := s.db.QueryContext(r.Context(),
-				`SELECT key FROM object_storage_objects WHERE tenant_id = $1 AND config_id = $2 AND deleted_at IS NULL`,
-				tenantID, configID)
-			if err == nil {
-				for rows.Next() {
-					var k string
-					if scanErr := rows.Scan(&k); scanErr == nil {
-						existingKeys[k] = true
-					}
-				}
-				rows.Close()
+			blobStore, err := storagepkg.RequireBlobPlane(store)
+			if err != nil {
+				slog.Error("storage sync: provider cannot verify imported objects", "configID", configID)
+				continue
 			}
 
+			// Keep legacy/backfilled registry rows stable while the import
+			// idempotency key protects concurrent and later sync scans.
+			existingKeys := make(map[string]bool)
+			rows, queryErr := s.db.QueryContext(r.Context(),
+				`SELECT key FROM object_storage_objects WHERE tenant_id = $1 AND config_id = $2 AND deleted_at IS NULL`,
+				tenantID, configID)
+			if queryErr != nil {
+				slog.Warn("storage sync: failed to load existing registry keys", "configID", configID)
+				continue
+			}
+			for rows.Next() {
+				var existingKey string
+				if scanErr := rows.Scan(&existingKey); scanErr == nil {
+					existingKeys[existingKey] = true
+				}
+			}
+			if rowsErr := rows.Err(); rowsErr != nil {
+				rows.Close()
+				slog.Warn("storage sync: existing registry key scan failed", "configID", configID)
+				continue
+			}
+			rows.Close()
+
 			for _, obj := range bucketObjects {
-				if obj.Key == "" || strings.HasSuffix(obj.Key, "/") {
-					continue // skip "directory" markers
+				if obj.Key == "" || strings.HasSuffix(obj.Key, "/") || obj.SizeBytes < 0 {
+					continue // skip directory markers and invalid provider listings
 				}
 				if existingKeys[obj.Key] {
-					continue // already tracked
+					continue
 				}
 
 				objectID := uuid.New().String()
@@ -147,21 +168,52 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 
 				// Derive purpose from key path if it follows tenants/<id>/<purpose>/... pattern
 				purpose := derivePurpose(obj.Key)
+				reader, readErr := blobStore.Get(r.Context(), bucket, obj.Key)
+				if readErr != nil || reader == nil || reader.Body == nil {
+					slog.Warn("storage sync: failed to read provider object for verification", "configID", configID)
+					continue
+				}
+				hasher := sha256.New()
+				readLimit := obj.SizeBytes + 1
+				if obj.SizeBytes == int64(^uint64(0)>>1) {
+					readLimit = obj.SizeBytes
+				}
+				actualSize, readErr := io.Copy(hasher, io.LimitReader(reader.Body, readLimit))
+				closeErr := reader.Body.Close()
+				if readErr != nil || closeErr != nil || actualSize != obj.SizeBytes || reader.SizeBytes != obj.SizeBytes {
+					slog.Warn("storage sync: provider object failed size verification", "configID", configID)
+					continue
+				}
+				checksum := hex.EncodeToString(hasher.Sum(nil))
 
-				_, dbErr := s.db.ExecContext(r.Context(), `
-					INSERT INTO object_storage_objects (id, tenant_id, config_id, key, filename, content_type, size_bytes, purpose, created_at)
-					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-					ON CONFLICT (id) DO NOTHING
-				`, objectID, tenantID, configID, obj.Key, filename, contentType, obj.SizeBytes, purpose, obj.LastModified)
-				if dbErr != nil {
+				keyDigest := sha256.Sum256([]byte(fmt.Sprintf(
+					"%s\x00%s\x00%d\x00%d",
+					configID,
+					obj.Key,
+					obj.SizeBytes,
+					obj.LastModified.UnixNano(),
+				)))
+				_, created, importErr := s.uploadLifecycle.ImportReady(r.Context(), storagepkg.ImportReadyUploadParams{
+					ObjectID:       objectID,
+					TenantID:       tenantID,
+					ConfigID:       configID,
+					Key:            obj.Key,
+					Filename:       filename,
+					ContentType:    contentType,
+					SizeBytes:      obj.SizeBytes,
+					ChecksumSHA256: checksum,
+					Purpose:        purpose,
+					Metadata:       json.RawMessage(`{}`),
+					IdempotencyKey: fmt.Sprintf("import:%x", keyDigest[:]),
+					ImportedAt:     obj.LastModified,
+				})
+				if importErr != nil {
+					slog.Warn("storage sync: failed to import provider object", "configID", configID)
 					continue // skip individual failures
 				}
-
-				// Update usage tracking
-				quota := storagepkg.NewQuotaEnforcer(s.db)
-				_ = quota.IncrementUsage(r.Context(), tenantID, obj.SizeBytes)
-
-				totalSynced++
+				if created {
+					totalSynced++
+				}
 			}
 
 			totalObjects += len(bucketObjects)

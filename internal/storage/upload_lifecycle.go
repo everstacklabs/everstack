@@ -134,6 +134,26 @@ type VerifiedUpload struct {
 	Now            time.Time
 }
 
+// ImportReadyUploadParams describes an object that already exists at the
+// provider boundary. Imports are explicit, idempotent, and immediately
+// committed because sync obtains their size from the provider listing.
+type ImportReadyUploadParams struct {
+	ObjectID       string
+	TenantID       string
+	ConfigID       string
+	Key            string
+	Filename       string
+	ContentType    string
+	SizeBytes      int64
+	ChecksumSHA256 string
+	Purpose        string
+	ReferenceID    string
+	ReferenceType  string
+	Metadata       json.RawMessage
+	IdempotencyKey string
+	ImportedAt     time.Time
+}
+
 // VerificationFailure is a safe, retry-visible provider verification result.
 // Reservation accounting remains untouched until a retry succeeds or cleanup
 // deletes the provider object.
@@ -457,6 +477,167 @@ func quotaExceeded(committed, reserved, requested, limit int64) bool {
 		return true
 	}
 	return requested > limit-committed-reserved
+}
+
+// ImportReady records an existing provider object and its committed usage in
+// one transaction. The tenant/idempotency key makes repeated sync scans free
+// of duplicate registry rows or accounting.
+func (r *PostgresUploadLifecycle) ImportReady(ctx context.Context, params ImportReadyUploadParams) (*Upload, bool, error) {
+	if r == nil || r.db == nil {
+		return nil, false, errors.New("storage upload lifecycle database is unavailable")
+	}
+	if params.ObjectID == "" || params.TenantID == "" || params.Key == "" || params.Filename == "" || params.IdempotencyKey == "" {
+		return nil, false, errors.New("storage import identity is incomplete")
+	}
+	if params.SizeBytes < 0 {
+		return nil, false, errors.New("storage import size cannot be negative")
+	}
+	if params.ChecksumSHA256 != "" {
+		if err := (Checksum{Algorithm: ChecksumSHA256, Value: params.ChecksumSHA256}).Validate(); err != nil {
+			return nil, false, errors.New("storage import checksum is invalid")
+		}
+	}
+	if params.ContentType == "" {
+		params.ContentType = "application/octet-stream"
+	}
+	if params.Purpose == "" {
+		params.Purpose = "upload"
+	}
+	if len(params.Metadata) == 0 {
+		params.Metadata = json.RawMessage(`{}`)
+	}
+	if !json.Valid(params.Metadata) {
+		return nil, false, errors.New("storage import metadata is invalid")
+	}
+	if params.ImportedAt.IsZero() {
+		params.ImportedAt = time.Now().UTC()
+	}
+
+	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return nil, false, fmt.Errorf("begin storage import: %w", err)
+	}
+	defer tx.Rollback()
+
+	fingerprint := params.ConfigID + "\x00" + params.Key
+	providerIdentity := params.TenantID + "\x00" + fingerprint
+	if _, err := tx.ExecContext(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+	`, providerIdentity); err != nil {
+		return nil, false, fmt.Errorf("lock storage import provider identity: %w", err)
+	}
+
+	var upload Upload
+	err = tx.GetContext(ctx, &upload, `
+		SELECT `+uploadLifecycleSelect()+`
+		FROM object_storage_uploads
+		WHERE tenant_id = $1 AND config_id = $2 AND key = $3
+			AND state <> 'deleted'
+		LIMIT 1
+	`, params.TenantID, params.ConfigID, params.Key)
+	if err == nil {
+		if err := tx.Commit(); err != nil {
+			return nil, false, fmt.Errorf("commit replayed provider storage import: %w", err)
+		}
+		return &upload, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, false, fmt.Errorf("read provider storage import: %w", err)
+	}
+
+	err = tx.GetContext(ctx, &upload, `
+		INSERT INTO object_storage_uploads (
+			id, tenant_id, config_id, key, filename, content_type,
+			expected_size_bytes, expected_checksum_sha256, actual_size_bytes,
+			actual_checksum_sha256, purpose, reference_id, reference_type,
+			metadata, idempotency_key, request_fingerprint, state,
+			reservation_state, expires_at, created_at, updated_at
+		) VALUES (
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $7, $8, $9, $10, $11,
+			$12, $13, $14, 'ready', 'committed', $15, $15, $15
+		)
+		ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
+		RETURNING `+uploadLifecycleSelect(),
+		params.ObjectID,
+		params.TenantID,
+		params.ConfigID,
+		params.Key,
+		params.Filename,
+		params.ContentType,
+		params.SizeBytes,
+		params.ChecksumSHA256,
+		params.Purpose,
+		params.ReferenceID,
+		params.ReferenceType,
+		[]byte(params.Metadata),
+		params.IdempotencyKey,
+		fingerprint,
+		params.ImportedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.GetContext(ctx, &upload, `
+			SELECT `+uploadLifecycleSelect()+`
+			FROM object_storage_uploads
+			WHERE tenant_id = $1 AND idempotency_key = $2
+		`, params.TenantID, params.IdempotencyKey)
+		if err != nil {
+			return nil, false, fmt.Errorf("read replayed storage import: %w", err)
+		}
+		if upload.ConfigID != params.ConfigID || upload.Key != params.Key {
+			return nil, false, ErrIdempotencyConflict
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, false, fmt.Errorf("commit replayed storage import: %w", err)
+		}
+		return &upload, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("insert storage import lifecycle: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO object_storage_objects (
+			id, tenant_id, config_id, key, filename, content_type,
+			size_bytes, checksum_sha256, purpose, reference_id,
+			reference_type, metadata, created_at
+		) VALUES (
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $9, $10, $11, $12, $13
+		)
+	`, params.ObjectID, params.TenantID, params.ConfigID, params.Key, params.Filename,
+		params.ContentType, params.SizeBytes, params.ChecksumSHA256, params.Purpose,
+		params.ReferenceID, params.ReferenceType, []byte(params.Metadata), params.ImportedAt); err != nil {
+		return nil, false, fmt.Errorf("publish imported storage object: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO object_storage_usage (
+			tenant_id, total_bytes, object_count, reserved_bytes,
+			reserved_object_count, updated_at
+		) VALUES ($1, $2, 1, 0, 0, $3)
+		ON CONFLICT (tenant_id) DO UPDATE SET
+			total_bytes = object_storage_usage.total_bytes + $2,
+			object_count = object_storage_usage.object_count + 1,
+			updated_at = $3
+	`, params.TenantID, params.SizeBytes, params.ImportedAt); err != nil {
+		return nil, false, fmt.Errorf("account imported storage object: %w", err)
+	}
+	if err := recordUploadTransition(
+		ctx,
+		tx,
+		params.TenantID,
+		params.ObjectID,
+		"",
+		UploadStateReady,
+		"provider_imported",
+		params.ImportedAt,
+	); err != nil {
+		return nil, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, fmt.Errorf("commit storage import: %w", err)
+	}
+	return &upload, true, nil
 }
 
 // BeginVerification acquires a bounded verification lease. The transition
@@ -880,6 +1061,9 @@ func (r *PostgresUploadLifecycle) BeginDeletion(
 		return upload, true, nil
 	}
 	if upload.State == UploadStateDeleting {
+		if upload.NextAttemptAt.Valid && upload.NextAttemptAt.Time.After(now) {
+			return nil, false, fmt.Errorf("%w: upload deletion retry is not due", ErrUploadBusy)
+		}
 		if err := tx.Commit(); err != nil {
 			return nil, false, fmt.Errorf("commit deleting storage replay: %w", err)
 		}
@@ -1143,6 +1327,54 @@ func (r *PostgresUploadLifecycle) GetStatus(
 		return nil, nil, fmt.Errorf("read storage upload transitions: %w", err)
 	}
 	return &upload, transitions, nil
+}
+
+// ListReconcileCandidates returns only work that is due now. The provider
+// operation remains guarded by the lifecycle transition methods, so this
+// bounded read does not hold database locks during network I/O.
+func (r *PostgresUploadLifecycle) ListReconcileCandidates(
+	ctx context.Context,
+	now time.Time,
+	verificationLease time.Duration,
+	limit int,
+) ([]Upload, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("storage upload lifecycle database is unavailable")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if verificationLease <= 0 {
+		verificationLease = 2 * time.Minute
+	}
+	if limit <= 0 || limit > 1_000 {
+		limit = 100
+	}
+
+	var uploads []Upload
+	if err := r.db.SelectContext(ctx, &uploads, `
+		SELECT `+uploadLifecycleSelect()+`
+		FROM object_storage_uploads
+		WHERE (
+			state = 'deleting'
+			AND (next_attempt_at IS NULL OR next_attempt_at <= $1)
+		) OR (
+			state = 'failed'
+			AND reservation_state = 'reserved'
+			AND (expires_at <= $1 OR next_attempt_at IS NULL OR next_attempt_at <= $1)
+		) OR (
+			state = 'verifying'
+			AND updated_at <= $2
+		) OR (
+			state IN ('pending', 'transferred', 'quarantined')
+			AND expires_at <= $1
+		)
+		ORDER BY COALESCE(next_attempt_at, expires_at, updated_at) ASC, created_at ASC
+		LIMIT $3
+	`, now, now.Add(-verificationLease), limit); err != nil {
+		return nil, fmt.Errorf("list storage upload reconciliation candidates: %w", err)
+	}
+	return uploads, nil
 }
 
 // FailInitiation releases a reservation when the provider capability could

@@ -233,7 +233,7 @@ func (s *Server) HasStorageConfig(ctx context.Context, tenantID string) bool {
 		return false
 	}
 	if s.store != nil {
-		return true // cloud mode — pre-configured store
+		return true // cloud mode with a pre-configured store
 	}
 	_, _, err := s.getStoreForConfig(ctx, "", tenantID)
 	return err == nil
@@ -245,43 +245,20 @@ func (s *Server) UploadObject(ctx context.Context, tenantID, purpose, filename, 
 	if _, err := s.authorizeStorageTenant(ctx, storageauth.ActionUploadInternal, tenantID); err != nil {
 		return "", err
 	}
-	store, cfg, err := s.getStoreForConfig(ctx, "", tenantID)
+	upload, _, err := s.uploadDirect(ctx, tenantID, directUploadParams{
+		Purpose:        purpose,
+		Filename:       filename,
+		ContentType:    contentType,
+		SizeBytes:      size,
+		ReferenceType:  refType,
+		ReferenceID:    refID,
+		IdempotencyKey: "internal:" + uuid.New().String(),
+		Body:           data,
+	})
 	if err != nil {
-		return "", errors.New("storage not configured")
+		return "", err
 	}
-
-	objectID = uuid.New().String()
-	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, filename)
-
-	bucket := ""
-	if cfg != nil {
-		bucket = cfg.Bucket
-	}
-
-	_, err = store.Put(ctx, bucket, key, contentType, data)
-	if err != nil {
-		return "", errors.New("upload failed")
-	}
-
-	// Register in DB
-	if s.db != nil {
-		configID := ""
-		if cfg != nil {
-			configID = cfg.ID
-		}
-		_, dbErr := s.db.ExecContext(ctx, `
-			INSERT INTO object_storage_objects (id, tenant_id, config_id, key, filename, content_type, size_bytes, purpose, reference_id, reference_type, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-		`, objectID, tenantID, configID, key, filename, contentType, size, purpose, refID, refType)
-		if dbErr != nil {
-			return "", fmt.Errorf("failed to register object: %w", dbErr)
-		}
-
-		quota := storage.NewQuotaEnforcer(s.db)
-		_ = quota.IncrementUsage(ctx, tenantID, size)
-	}
-
-	return objectID, nil
+	return upload.ObjectID, nil
 }
 
 // GetPresignedDownloadURLForObject returns a presigned download URL for the given object ID.

@@ -3,15 +3,19 @@ package tools
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/storage"
 	"github.com/everstacklabs/everstack/internal/storageauth"
@@ -20,11 +24,16 @@ import (
 // StorageToolContext holds shared dependencies for the storage artifact tools.
 type StorageToolContext struct {
 	Store     storage.ObjectStore
+	Uploader  ArtifactUploader
 	DB        *sqlx.DB
 	TenantID  string
 	SessionID string
 	Bucket    string
 	ConfigID  string
+}
+
+type ArtifactUploader interface {
+	Upload(context.Context, storage.InitiateUploadParams, io.Reader) (*storage.Upload, string, error)
 }
 
 // NewStorageHandlers returns synthetic tool handlers for artifact storage.
@@ -105,33 +114,59 @@ func (h *uploadArtifactHandler) Execute(ctx context.Context, args map[string]int
 		body = []byte(content)
 	}
 
+	if h.ctx.Uploader == nil {
+		return "", fmt.Errorf("verified artifact uploader is not configured")
+	}
+
 	objectID := uuid.New().String()
 	key := fmt.Sprintf("tenants/%s/%s/%s/%s", h.ctx.TenantID, purpose, objectID, filename)
-
-	_, err = h.ctx.Store.Put(ctx, h.ctx.Bucket, key, contentType, bytes.NewReader(body))
+	checksum := storage.NewSHA256Checksum(body)
+	fingerprintDigest := sha256.Sum256([]byte(strings.Join([]string{
+		"agent-artifact:v1",
+		h.ctx.TenantID,
+		h.ctx.ConfigID,
+		h.ctx.SessionID,
+		filename,
+		contentType,
+		purpose,
+		checksum.Value,
+	}, "\x00")))
+	quotaBytes := int64(-1)
+	if limit, capped := enterprise.ResolveEntitlements(
+		ctx,
+		enterprise.LicenseMonitorFromContext(ctx),
+	).Limit(enterprise.UsageTypeStorageBytes); capped {
+		quotaBytes = limit
+	}
+	metadata, _ := json.Marshal(map[string]string{"agent_session_id": h.ctx.SessionID})
+	now := time.Now().UTC()
+	upload, _, err := h.ctx.Uploader.Upload(ctx, storage.InitiateUploadParams{
+		ObjectID:               objectID,
+		TenantID:               h.ctx.TenantID,
+		ConfigID:               h.ctx.ConfigID,
+		Key:                    key,
+		Filename:               filename,
+		ContentType:            contentType,
+		ExpectedSizeBytes:      int64(len(body)),
+		ExpectedChecksumSHA256: checksum.Value,
+		Purpose:                purpose,
+		ReferenceID:            h.ctx.SessionID,
+		ReferenceType:          "agent_session",
+		Metadata:               metadata,
+		IdempotencyKey:         "agent-artifact:" + objectID,
+		RequestFingerprint:     hex.EncodeToString(fingerprintDigest[:]),
+		QuotaBytes:             quotaBytes,
+		ExpiresAt:              now.Add(15 * time.Minute),
+		Now:                    now,
+	}, bytes.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("failed to upload artifact: %w", err)
 	}
 
-	// Register in DB
-	if h.ctx.DB != nil {
-		_, dbErr := h.ctx.DB.ExecContext(ctx, `
-			INSERT INTO object_storage_objects (id, tenant_id, config_id, key, filename, content_type, size_bytes, purpose, reference_id, reference_type, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-		`, objectID, h.ctx.TenantID, h.ctx.ConfigID, key, filename, contentType, len(body), purpose, h.ctx.SessionID, "agent_session")
-		if dbErr != nil {
-			return "", fmt.Errorf("failed to register artifact: %w", dbErr)
-		}
-
-		// Update usage tracking
-		quota := storage.NewQuotaEnforcer(h.ctx.DB)
-		_ = quota.IncrementUsage(ctx, h.ctx.TenantID, int64(len(body)))
-	}
-
 	result, _ := json.Marshal(map[string]interface{}{
-		"object_id":  objectID,
-		"key":        key,
-		"size_bytes": len(body),
+		"object_id":  upload.ObjectID,
+		"key":        upload.Key,
+		"size_bytes": upload.ActualSizeBytes,
 	})
 	return string(result), nil
 }

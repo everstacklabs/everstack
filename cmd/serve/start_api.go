@@ -122,6 +122,7 @@ import (
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	evalrunner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
+	storagepkg "github.com/everstacklabs/everstack/internal/storage"
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	s3pkg "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/telemetry"
@@ -2790,6 +2791,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// ─── Storage service (created early so voice + workflows can use it) ──
 	storageServer := storagesvc.CreateServerWithSecurityDeps(ctx, nil, initRes.Primary.RW, storageCredentialStore, nil)
+	storageUploadReconciler := storagepkg.NewUploadReconciler(
+		storagepkg.NewPostgresUploadLifecycle(initRes.Primary.RW),
+		storageServer,
+	)
+	go func() {
+		if err := storageUploadReconciler.Run(ctx); err != nil {
+			logger.WithError(err).Error("storage upload reconciler stopped")
+		}
+	}()
+	logger.Info("storage upload reconciler enabled")
 
 	// ─── Voice Clone Profiles ────────────────────────────────────────
 	if agentsDB != nil {

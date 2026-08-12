@@ -28,6 +28,8 @@ import (
 type lifecyclePresignStore struct {
 	presignCalls int
 	presignErr   error
+	deleteCalls  int
+	deleteErr    error
 }
 
 func (s *lifecyclePresignStore) PutPresignedURL(_ context.Context, _, key, _ string, _ int64, _ time.Duration) (string, map[string]string, error) {
@@ -46,8 +48,9 @@ func (*lifecyclePresignStore) Put(context.Context, string, string, string, io.Re
 	return "", errors.New("not implemented")
 }
 
-func (*lifecyclePresignStore) Delete(context.Context, string, string) error {
-	return errors.New("not implemented")
+func (s *lifecyclePresignStore) Delete(context.Context, string, string) error {
+	s.deleteCalls++
+	return s.deleteErr
 }
 
 func (*lifecyclePresignStore) Head(context.Context, string, string) (int64, string, error) {
@@ -60,8 +63,13 @@ func (*lifecyclePresignStore) List(context.Context, string, string) ([]storagepk
 
 type lifecycleBlobStore struct {
 	lifecyclePresignStore
-	data     []byte
-	getCalls int
+	data       []byte
+	getCalls   int
+	putCalls   int
+	putData    []byte
+	putErr     error
+	abortCalls int
+	abortErr   error
 }
 
 func (*lifecycleBlobStore) BlobCapabilities() storagepkg.BlobCapabilities {
@@ -77,6 +85,20 @@ func (s *lifecycleBlobStore) Get(_ context.Context, _, key string) (*storagepkg.
 		},
 		Body: io.NopCloser(bytes.NewReader(s.data)),
 	}, nil
+}
+
+func (s *lifecycleBlobStore) Put(_ context.Context, _, _, _ string, body io.Reader) (string, error) {
+	s.putCalls++
+	if s.putErr != nil {
+		return "", s.putErr
+	}
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return "", err
+	}
+	s.putData = data
+	s.data = append([]byte(nil), data...)
+	return "etag-1", nil
 }
 
 func (*lifecycleBlobStore) ListPage(context.Context, string, storagepkg.ListOptions) (storagepkg.ObjectPage, error) {
@@ -103,8 +125,9 @@ func (*lifecycleBlobStore) CompleteMultipart(context.Context, storagepkg.Multipa
 	return storagepkg.ObjectInfo{}, errors.New("not implemented")
 }
 
-func (*lifecycleBlobStore) AbortMultipart(context.Context, storagepkg.MultipartUpload) error {
-	return errors.New("not implemented")
+func (s *lifecycleBlobStore) AbortMultipart(context.Context, storagepkg.MultipartUpload) error {
+	s.abortCalls++
+	return s.abortErr
 }
 
 func TestGetUploadStatusReturnsCurrentStateAndTransitionHistory(t *testing.T) {
@@ -586,6 +609,264 @@ func TestGetStorageUsageIncludesReservedCapacityAndResolvedQuota(t *testing.T) {
 		t.Fatalf("quota bytes = %d, want resolved entitlement %d", usage.GetQuotaBytes(), wantQuota)
 	}
 
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteObjectDeletesProviderBytesAndAccountsExactlyOnce(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	store := &lifecyclePresignStore{}
+	now := time.Now().UTC()
+	checksum := strings.Repeat("0", 64)
+	ready := func() *sqlmock.Rows {
+		return storageUploadLifecycleRow(
+			"object-1",
+			uploadStateValues{State: "ready", Reservation: "committed"},
+			5,
+			5,
+			checksum,
+			1,
+			now.Add(-time.Minute),
+		)
+	}
+	deleting := func() *sqlmock.Rows {
+		return storageUploadLifecycleRow(
+			"object-1",
+			uploadStateValues{State: "deleting", Reservation: "committed"},
+			5,
+			5,
+			checksum,
+			1,
+			now,
+		)
+	}
+	deleted := func() *sqlmock.Rows {
+		return storageUploadLifecycleRow(
+			"object-1",
+			uploadStateValues{State: "deleted", Reservation: "released"},
+			5,
+			5,
+			checksum,
+			1,
+			now.Add(time.Second),
+		)
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(ready())
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectQuery("UPDATE object_storage_uploads").WillReturnRows(deleting())
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(deleting())
+	mock.ExpectExec("UPDATE object_storage_objects").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE object_storage_usage").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").WillReturnResult(sqlmock.NewResult(2, 1))
+	mock.ExpectQuery("UPDATE object_storage_uploads").WillReturnRows(deleted())
+	mock.ExpectCommit()
+
+	server := CreateServerWithSecurityDeps(context.Background(), store, db, nil, nil)
+	ctx := storageauth.WithSystemPrincipal(context.Background(), "tenant-1")
+	request := connect.NewRequest(&storagepb.DeleteObjectRequest{TenantId: "tenant-1", ObjectId: "object-1"})
+	response, err := server.DeleteObject(ctx, request)
+	if err != nil {
+		t.Fatalf("DeleteObject() error = %v", err)
+	}
+	if response.Msg.GetState() != storagepb.UploadState_UPLOAD_STATE_DELETED {
+		t.Fatalf("DeleteObject() state = %v, want deleted", response.Msg.GetState())
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(deleted())
+	mock.ExpectCommit()
+	replayed, err := server.DeleteObject(ctx, request)
+	if err != nil {
+		t.Fatalf("replayed DeleteObject() error = %v", err)
+	}
+	if replayed.Msg.GetState() != storagepb.UploadState_UPLOAD_STATE_DELETED || store.deleteCalls != 1 {
+		t.Fatalf("replayed deletion = %+v, provider deletes=%d", replayed.Msg, store.deleteCalls)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteObjectProviderFailureKeepsAccountingAndSchedulesVisibleRetry(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	store := &lifecyclePresignStore{deleteErr: errors.New("provider unavailable")}
+	now := time.Now().UTC()
+	checksum := strings.Repeat("0", 64)
+	ready := func() *sqlmock.Rows {
+		return storageUploadLifecycleRow(
+			"object-1",
+			uploadStateValues{State: "ready", Reservation: "committed"},
+			5,
+			5,
+			checksum,
+			1,
+			now.Add(-time.Minute),
+		)
+	}
+	deleting := func() *sqlmock.Rows {
+		return storageUploadLifecycleRow(
+			"object-1",
+			uploadStateValues{State: "deleting", Reservation: "committed"},
+			5,
+			5,
+			checksum,
+			1,
+			now,
+		)
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(ready())
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectQuery("UPDATE object_storage_uploads").WillReturnRows(deleting())
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(deleting())
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").
+		WithArgs("tenant-1", "object-1", "deleting", "deleting", "provider_delete_failed", sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(2, 1))
+	mock.ExpectQuery("UPDATE object_storage_uploads").WillReturnRows(deleting())
+	mock.ExpectCommit()
+
+	server := CreateServerWithSecurityDeps(context.Background(), store, db, nil, nil)
+	ctx := storageauth.WithSystemPrincipal(context.Background(), "tenant-1")
+	_, err = server.DeleteObject(ctx, connect.NewRequest(&storagepb.DeleteObjectRequest{
+		TenantId: "tenant-1",
+		ObjectId: "object-1",
+	}))
+	if connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("DeleteObject() code = %v, want unavailable (err=%v)", connect.CodeOf(err), err)
+	}
+	if store.deleteCalls != 1 {
+		t.Fatalf("provider deletes = %d, want 1", store.deleteCalls)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReconciledDeletionAbortsMultipartBeforeDeletingObject(t *testing.T) {
+	store := &lifecycleBlobStore{}
+	server := CreateServerWithSecurityDeps(context.Background(), store, nil, nil, nil)
+	ctx := storageauth.WithSystemPrincipal(context.Background(), "tenant-1")
+	upload := &storagepkg.Upload{
+		TenantID:          "tenant-1",
+		ObjectID:          "object-1",
+		Key:               "tenants/tenant-1/upload/object-1/report.txt",
+		MultipartUploadID: "multipart-1",
+	}
+
+	if err := server.DeleteUpload(ctx, upload); err != nil {
+		t.Fatalf("DeleteUpload() error = %v", err)
+	}
+	if store.abortCalls != 1 || store.deleteCalls != 1 {
+		t.Fatalf("DeleteUpload() aborts=%d deletes=%d, want one of each", store.abortCalls, store.deleteCalls)
+	}
+}
+
+func TestUploadObjectMigratesInternalCallersThroughVerifiedLifecycle(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	db := sqlx.NewDb(rawDB, "sqlmock")
+	store := &lifecycleBlobStore{}
+	now := time.Now().UTC()
+	digest := sha256.Sum256([]byte("hello"))
+	checksum := hex.EncodeToString(digest[:])
+	pending := func() *sqlmock.Rows {
+		return storageUploadLifecycleRow(
+			"object-1",
+			uploadStateValues{State: "pending", Reservation: "reserved"},
+			5,
+			0,
+			"",
+			0,
+			now,
+		)
+	}
+	verifying := func() *sqlmock.Rows {
+		return storageUploadLifecycleRow(
+			"object-1",
+			uploadStateValues{State: "verifying", Reservation: "reserved"},
+			5,
+			0,
+			"",
+			1,
+			now,
+		)
+	}
+	ready := func() *sqlmock.Rows {
+		return storageUploadLifecycleRow(
+			"object-1",
+			uploadStateValues{State: "ready", Reservation: "committed"},
+			5,
+			5,
+			checksum,
+			1,
+			now,
+		)
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("INSERT INTO object_storage_uploads").WillReturnRows(pending())
+	mock.ExpectExec("INSERT INTO object_storage_usage").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT total_bytes, object_count, reserved_bytes, reserved_object_count").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"total_bytes", "object_count", "reserved_bytes", "reserved_object_count",
+		}).AddRow(0, 0, 0, 0))
+	mock.ExpectExec("UPDATE object_storage_usage").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(pending())
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").WillReturnResult(sqlmock.NewResult(2, 1))
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").WillReturnResult(sqlmock.NewResult(3, 1))
+	mock.ExpectQuery("UPDATE object_storage_uploads").WillReturnRows(verifying())
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(verifying())
+	mock.ExpectExec("INSERT INTO object_storage_objects").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("UPDATE object_storage_usage").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").WillReturnResult(sqlmock.NewResult(4, 1))
+	mock.ExpectQuery("UPDATE object_storage_uploads").WillReturnRows(ready())
+	mock.ExpectCommit()
+
+	server := CreateServerWithSecurityDeps(context.Background(), store, db, nil, nil)
+	ctx := storageauth.WithSystemPrincipal(context.Background(), "tenant-1")
+	objectID, err := server.UploadObject(
+		ctx,
+		"tenant-1",
+		"artifact",
+		"report.txt",
+		"text/plain",
+		strings.NewReader("hello"),
+		5,
+		"run",
+		"run-1",
+	)
+	if err != nil {
+		t.Fatalf("UploadObject() error = %v", err)
+	}
+	if objectID != "object-1" || string(store.putData) != "hello" || store.getCalls != 1 {
+		t.Fatalf("UploadObject() id=%q put=%q provider reads=%d", objectID, store.putData, store.getCalls)
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
