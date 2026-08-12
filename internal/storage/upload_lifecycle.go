@@ -130,6 +130,7 @@ type InitiateUploadParams struct {
 type VerifiedUpload struct {
 	SizeBytes      int64
 	ChecksumSHA256 string
+	Metadata       json.RawMessage
 	Now            time.Time
 }
 
@@ -301,6 +302,82 @@ func (r *PostgresUploadLifecycle) Initiate(ctx context.Context, params InitiateU
 		}
 		if upload.RequestFingerprint != params.RequestFingerprint {
 			return nil, false, ErrIdempotencyConflict
+		}
+		if upload.State == UploadStateFailed &&
+			upload.ReservationState == ReservationStateReleased &&
+			upload.LastErrorCode == "presign_failed" {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO object_storage_usage (
+					tenant_id, total_bytes, object_count, reserved_bytes,
+					reserved_object_count, updated_at
+				) VALUES ($1, 0, 0, 0, 0, $2)
+				ON CONFLICT (tenant_id) DO NOTHING
+			`, params.TenantID, params.Now); err != nil {
+				return nil, false, fmt.Errorf("initialize retried storage usage: %w", err)
+			}
+
+			var usage struct {
+				TotalBytes          int64 `db:"total_bytes"`
+				ObjectCount         int64 `db:"object_count"`
+				ReservedBytes       int64 `db:"reserved_bytes"`
+				ReservedObjectCount int64 `db:"reserved_object_count"`
+			}
+			if err := tx.GetContext(ctx, &usage, `
+				SELECT total_bytes, object_count, reserved_bytes, reserved_object_count
+				FROM object_storage_usage
+				WHERE tenant_id = $1
+				FOR UPDATE
+			`, params.TenantID); err != nil {
+				return nil, false, fmt.Errorf("lock retried storage usage: %w", err)
+			}
+			if quotaExceeded(usage.TotalBytes, usage.ReservedBytes, upload.ExpectedSizeBytes, params.QuotaBytes) {
+				return nil, false, &QuotaExceededError{
+					LimitBytes:     params.QuotaBytes,
+					CommittedBytes: usage.TotalBytes,
+					ReservedBytes:  usage.ReservedBytes,
+					RequestedBytes: upload.ExpectedSizeBytes,
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE object_storage_usage
+				SET reserved_bytes = reserved_bytes + $2,
+					reserved_object_count = reserved_object_count + 1,
+					updated_at = $3
+				WHERE tenant_id = $1
+			`, params.TenantID, upload.ExpectedSizeBytes, params.Now); err != nil {
+				return nil, false, fmt.Errorf("reserve retried storage usage: %w", err)
+			}
+			if err := recordUploadTransition(
+				ctx,
+				tx,
+				upload.TenantID,
+				upload.ObjectID,
+				UploadStateFailed,
+				UploadStatePending,
+				"initiation_retried",
+				params.Now,
+			); err != nil {
+				return nil, false, err
+			}
+
+			var pending Upload
+			if err := tx.GetContext(ctx, &pending, `
+				UPDATE object_storage_uploads
+				SET state = 'pending',
+					reservation_state = 'reserved',
+					last_error_code = '',
+					last_error_at = NULL,
+					next_attempt_at = NULL,
+					expires_at = $3,
+					updated_at = $4
+				WHERE tenant_id = $1 AND id = $2
+				RETURNING `+uploadLifecycleSelect(), params.TenantID, upload.ObjectID, params.ExpiresAt, params.Now); err != nil {
+				return nil, false, fmt.Errorf("reactivate storage upload initiation: %w", err)
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, false, fmt.Errorf("commit retried storage upload: %w", err)
+			}
+			return &pending, true, nil
 		}
 		if err := tx.Commit(); err != nil {
 			return nil, false, fmt.Errorf("commit replayed storage upload: %w", err)
@@ -563,6 +640,9 @@ func (r *PostgresUploadLifecycle) CommitVerifiedUpload(
 	if err := (Checksum{Algorithm: ChecksumSHA256, Value: verified.ChecksumSHA256}).Validate(); err != nil {
 		return nil, false, errors.New("verified storage checksum is invalid")
 	}
+	if len(verified.Metadata) > 0 && !json.Valid(verified.Metadata) {
+		return nil, false, errors.New("verified storage metadata is invalid")
+	}
 	if verified.Now.IsZero() {
 		verified.Now = time.Now().UTC()
 	}
@@ -593,7 +673,10 @@ func (r *PostgresUploadLifecycle) CommitVerifiedUpload(
 		return nil, false, fmt.Errorf("%w: verified size differs from reserved size", ErrInvalidUploadState)
 	}
 
-	metadata := upload.Metadata
+	metadata := verified.Metadata
+	if len(metadata) == 0 {
+		metadata = upload.Metadata
+	}
 	if len(metadata) == 0 {
 		metadata = json.RawMessage(`{}`)
 	}
@@ -651,13 +734,14 @@ func (r *PostgresUploadLifecycle) CommitVerifiedUpload(
 			reservation_state = 'committed',
 			actual_size_bytes = $4,
 			actual_checksum_sha256 = $5,
+			metadata = $6,
 			last_error_code = '',
 			last_error_at = NULL,
 			next_attempt_at = NULL,
-			updated_at = $6
+			updated_at = $7
 		WHERE tenant_id = $1 AND id = $2 AND attempt_count = $3
 		RETURNING `+uploadLifecycleSelect(), tenantID, objectID, attempt,
-		verified.SizeBytes, verified.ChecksumSHA256, verified.Now); err != nil {
+		verified.SizeBytes, verified.ChecksumSHA256, []byte(metadata), verified.Now); err != nil {
 		return nil, false, fmt.Errorf("mark verified storage upload ready: %w", err)
 	}
 
@@ -1059,4 +1143,97 @@ func (r *PostgresUploadLifecycle) GetStatus(
 		return nil, nil, fmt.Errorf("read storage upload transitions: %w", err)
 	}
 	return &upload, transitions, nil
+}
+
+// FailInitiation releases a reservation when the provider capability could
+// not be issued to the client. Callers must use this only for a newly created
+// initiation, because an earlier replay may still hold a valid signed URL.
+func (r *PostgresUploadLifecycle) FailInitiation(
+	ctx context.Context,
+	tenantID string,
+	objectID string,
+	code string,
+	now time.Time,
+) (*Upload, bool, error) {
+	if r == nil || r.db == nil {
+		return nil, false, errors.New("storage upload lifecycle database is unavailable")
+	}
+	if tenantID == "" || objectID == "" {
+		return nil, false, errors.New("storage upload identity is incomplete")
+	}
+	code = safeProviderCode(code)
+	if code == "" {
+		return nil, false, errors.New("storage initiation failure code is invalid")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return nil, false, fmt.Errorf("begin storage initiation failure: %w", err)
+	}
+	defer tx.Rollback()
+
+	upload, err := getUploadForUpdate(ctx, tx, tenantID, objectID)
+	if err != nil {
+		return nil, false, err
+	}
+	if upload.State == UploadStateFailed && upload.ReservationState == ReservationStateReleased {
+		if err := tx.Commit(); err != nil {
+			return nil, false, fmt.Errorf("commit initiation failure replay: %w", err)
+		}
+		return upload, true, nil
+	}
+	if upload.State != UploadStatePending || upload.ReservationState != ReservationStateReserved {
+		return nil, false, fmt.Errorf("%w: upload initiation can no longer fail", ErrInvalidUploadState)
+	}
+
+	result, err := tx.ExecContext(ctx, `
+		UPDATE object_storage_usage
+		SET reserved_bytes = reserved_bytes - $2,
+			reserved_object_count = reserved_object_count - 1,
+			updated_at = $3
+		WHERE tenant_id = $1
+			AND reserved_bytes >= $2
+			AND reserved_object_count >= 1
+	`, tenantID, upload.ExpectedSizeBytes, now)
+	if err != nil {
+		return nil, false, fmt.Errorf("release failed initiation reservation: %w", err)
+	}
+	if rows, rowsErr := result.RowsAffected(); rowsErr != nil || rows != 1 {
+		return nil, false, errors.New("failed initiation reservation was not available")
+	}
+
+	if err := recordUploadTransition(
+		ctx,
+		tx,
+		tenantID,
+		objectID,
+		UploadStatePending,
+		UploadStateFailed,
+		code,
+		now,
+	); err != nil {
+		return nil, false, err
+	}
+
+	var failed Upload
+	if err := tx.GetContext(ctx, &failed, `
+		UPDATE object_storage_uploads
+		SET state = 'failed',
+			reservation_state = 'released',
+			last_error_code = $3,
+			last_error_at = $4,
+			next_attempt_at = NULL,
+			updated_at = $4
+		WHERE tenant_id = $1 AND id = $2
+		RETURNING `+uploadLifecycleSelect(), tenantID, objectID, code, now); err != nil {
+		return nil, false, fmt.Errorf("mark storage initiation failed: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, false, fmt.Errorf("commit storage initiation failure: %w", err)
+	}
+	return &failed, false, nil
 }

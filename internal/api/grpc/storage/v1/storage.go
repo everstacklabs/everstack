@@ -2,9 +2,14 @@ package v1
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/commands"
 	storagecmd "github.com/everstacklabs/everstack/internal/commands/handlers/storage"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/query"
 	storagequery "github.com/everstacklabs/everstack/internal/query/handlers/storage"
@@ -486,49 +492,150 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, err
 	}
+	if s.uploadLifecycle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("upload lifecycle is not configured"))
+	}
+	if strings.TrimSpace(req.Msg.GetFilename()) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("filename is required"))
+	}
+	if req.Msg.GetSizeBytes() < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("size_bytes cannot be negative"))
+	}
+	expectedChecksum := strings.ToLower(strings.TrimSpace(req.Msg.GetExpectedChecksumSha256()))
+	if expectedChecksum != "" {
+		if err := (storagepkg.Checksum{Algorithm: storagepkg.ChecksumSHA256, Value: expectedChecksum}).Validate(); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("expected_checksum_sha256 must be lowercase SHA-256"))
+		}
+	}
 
 	store, cfg, err := s.getStoreForConfig(ctx, req.Msg.GetConfigId(), tenantID)
 	if err != nil {
 		return nil, err
 	}
 
-	// Generate object key
-	objectID := uuid.New().String()
-	purpose := purposeToString(req.Msg.GetPurpose())
-	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, req.Msg.GetFilename())
-
+	configID := ""
 	bucket := ""
 	if cfg != nil {
+		configID = cfg.ID
 		bucket = cfg.Bucket
 	}
 
-	url, headers, err := store.PutPresignedURL(ctx, bucket, key, req.Msg.GetContentType(), req.Msg.GetSizeBytes(), presignExpiry)
+	idempotencyKey := strings.TrimSpace(req.Msg.GetIdempotencyKey())
+	if idempotencyKey == "" {
+		idempotencyKey = "legacy:" + uuid.New().String()
+	}
+	if len(idempotencyKey) > 255 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("idempotency_key is too long"))
+	}
+
+	objectID := uuid.New().String()
+	purpose := purposeToString(req.Msg.GetPurpose())
+	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, req.Msg.GetFilename())
+	now := time.Now().UTC()
+	quotaBytes := int64(-1)
+
+	upload, created, err := s.uploadLifecycle.Initiate(ctx, storagepkg.InitiateUploadParams{
+		ObjectID:               objectID,
+		TenantID:               tenantID,
+		ConfigID:               configID,
+		Key:                    key,
+		Filename:               req.Msg.GetFilename(),
+		ContentType:            req.Msg.GetContentType(),
+		ExpectedSizeBytes:      req.Msg.GetSizeBytes(),
+		ExpectedChecksumSHA256: expectedChecksum,
+		Purpose:                purpose,
+		ReferenceID:            req.Msg.GetReferenceId(),
+		ReferenceType:          req.Msg.GetReferenceType(),
+		Metadata:               json.RawMessage(`{}`),
+		IdempotencyKey:         idempotencyKey,
+		RequestFingerprint: storageUploadRequestFingerprint(
+			tenantID,
+			configID,
+			req.Msg,
+			expectedChecksum,
+		),
+		QuotaBytes: quotaBytes,
+		ExpiresAt:  now.Add(presignExpiry),
+		Now:        now,
+	})
+	if errors.Is(err, storagepkg.ErrIdempotencyConflict) {
+		return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("idempotency key was already used with different upload input"))
+	}
+	var quotaErr *storagepkg.QuotaExceededError
+	if errors.As(err, &quotaErr) {
+		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("storage quota exceeded"))
+	}
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to generate upload URL"))
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to initiate upload"))
+	}
+	response := &storagepb.GetPresignedUploadURLResponse{
+		ObjectId:       upload.ObjectID,
+		Key:            upload.Key,
+		State:          uploadStateToProto(upload.State),
+		IdempotencyKey: upload.IdempotencyKey,
+	}
+	if upload.State != storagepkg.UploadStatePending || upload.ReservationState != storagepkg.ReservationStateReserved {
+		// A replay after transfer or completion returns the same logical upload,
+		// but never reissues a capability that could overwrite its provider key.
+		return connect.NewResponse(response), nil
 	}
 
-	// Pre-register the object in pending state
-	if s.db != nil {
-		configID := ""
-		if cfg != nil {
-			configID = cfg.ID
-		}
-		_, dbErr := s.db.ExecContext(ctx, `
-			INSERT INTO object_storage_objects (id, tenant_id, config_id, key, filename, content_type, size_bytes, purpose, reference_id, reference_type, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-		`, objectID, tenantID, configID, key, req.Msg.GetFilename(), req.Msg.GetContentType(), req.Msg.GetSizeBytes(), purpose, req.Msg.GetReferenceId(), req.Msg.GetReferenceType())
-		if dbErr != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to register object: %w", dbErr))
-		}
+	uploadURLExpiry := upload.ExpiresAt.Sub(now)
+	if uploadURLExpiry <= 0 {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("upload initiation has expired; use a new idempotency key"))
+	}
+	if uploadURLExpiry > presignExpiry {
+		uploadURLExpiry = presignExpiry
 	}
 
-	return connect.NewResponse(&storagepb.GetPresignedUploadURLResponse{
-		UploadUrl:        url,
-		ObjectId:         objectID,
-		Key:              key,
-		Headers:          headers,
-		ExpiresInSeconds: int64(presignExpiry.Seconds()),
-	}), nil
+	url, headers, err := store.PutPresignedURL(
+		ctx,
+		bucket,
+		upload.Key,
+		upload.ContentType,
+		upload.ExpectedSizeBytes,
+		uploadURLExpiry,
+	)
+	if err != nil {
+		if created {
+			if _, _, releaseErr := s.uploadLifecycle.FailInitiation(
+				ctx,
+				tenantID,
+				upload.ObjectID,
+				"presign_failed",
+				time.Now().UTC(),
+			); releaseErr != nil {
+				return nil, connect.NewError(connect.CodeInternal, errors.New("failed to release upload reservation"))
+			}
+		}
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("failed to generate upload URL"))
+	}
+
+	response.UploadUrl = url
+	response.Headers = headers
+	response.ExpiresInSeconds = int64(uploadURLExpiry.Seconds())
+	return connect.NewResponse(response), nil
+}
+
+func storageUploadRequestFingerprint(
+	tenantID string,
+	configID string,
+	request *storagepb.GetPresignedUploadURLRequest,
+	expectedChecksum string,
+) string {
+	parts := []string{
+		tenantID,
+		configID,
+		request.GetFilename(),
+		request.GetContentType(),
+		strconv.FormatInt(request.GetSizeBytes(), 10),
+		purposeToString(request.GetPurpose()),
+		request.GetReferenceId(),
+		request.GetReferenceType(),
+		expectedChecksum,
+	}
+	digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(digest[:])
 }
 
 func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storagepb.CompleteUploadRequest]) (*connect.Response[storagepb.CompleteUploadResponse], error) {
@@ -536,40 +643,199 @@ func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storag
 	if err != nil {
 		return nil, err
 	}
+	if req.Msg.GetObjectId() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("object_id is required"))
+	}
+	if s.uploadLifecycle == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("upload lifecycle is not configured"))
+	}
+	reportedChecksum := strings.ToLower(strings.TrimSpace(req.Msg.GetChecksumSha256()))
+	if reportedChecksum != "" {
+		if err := (storagepkg.Checksum{Algorithm: storagepkg.ChecksumSHA256, Value: reportedChecksum}).Validate(); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("checksum_sha256 must be a SHA-256 digest"))
+		}
+	}
+	metadata := json.RawMessage(`{}`)
+	if req.Msg.GetMetadata() != nil {
+		metadata, err = json.Marshal(req.Msg.GetMetadata().AsMap())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("metadata must be valid JSON"))
+		}
+	}
 
-	sys, err := s.getSys(ctx)
+	now := time.Now().UTC()
+	upload, alreadyReady, err := s.uploadLifecycle.BeginVerification(
+		ctx,
+		tenantID,
+		req.Msg.GetObjectId(),
+		now,
+		2*time.Minute,
+	)
+	if errors.Is(err, storagepkg.ErrUploadNotFound) {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("upload not found"))
+	}
+	if errors.Is(err, storagepkg.ErrUploadBusy) {
+		return nil, connect.NewError(connect.CodeAborted, errors.New("upload verification is already in progress"))
+	}
 	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("upload cannot be verified in its current state"))
+	}
+	if alreadyReady {
+		return completedUploadResponse(upload), nil
+	}
+
+	if upload.ExpectedChecksumSHA256 != "" && reportedChecksum != "" && upload.ExpectedChecksumSHA256 != reportedChecksum {
+		if failureErr := s.recordVerificationFailure(
+			ctx,
+			upload,
+			storagepkg.UploadStateQuarantined,
+			"checksum_expectation_conflict",
+			0,
+			"",
+			now,
+		); failureErr != nil {
+			return nil, failureErr
+		}
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("completion checksum differs from upload initiation"))
+	}
+
+	store, cfg, err := s.getStoreForConfig(ctx, upload.ConfigID, tenantID)
+	if err != nil {
+		if failureErr := s.recordVerificationFailure(ctx, upload, storagepkg.UploadStateFailed, "provider_unavailable", 0, "", now); failureErr != nil {
+			return nil, failureErr
+		}
 		return nil, err
 	}
-
-	userID := contextkeys.GetUserID(ctx)
-
-	var metadata map[string]interface{}
-	if req.Msg.GetMetadata() != nil {
-		metadata = req.Msg.GetMetadata().AsMap()
+	blobStore, err := storagepkg.RequireBlobPlane(store)
+	if err != nil {
+		if failureErr := s.recordVerificationFailure(ctx, upload, storagepkg.UploadStateFailed, "blob_plane_unsupported", 0, "", now); failureErr != nil {
+			return nil, failureErr
+		}
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("storage provider does not support verified uploads"))
 	}
 
-	cmd := storagecmd.NewCompleteUploadCommand(
-		tenantID, req.Msg.GetObjectId(), req.Msg.GetChecksumSha256(),
-		req.Msg.GetSizeBytes(), metadata, userID, "",
-	)
+	bucket := ""
+	if cfg != nil {
+		bucket = cfg.Bucket
+	}
+	reader, err := blobStore.Get(ctx, bucket, upload.Key)
+	if err != nil {
+		failureCode := "provider_unavailable"
+		responseCode := connect.CodeUnavailable
+		if storagepkg.IsCode(err, storagepkg.ErrorNotFound) {
+			failureCode = "object_not_found"
+			responseCode = connect.CodeFailedPrecondition
+		}
+		if failureErr := s.recordVerificationFailure(ctx, upload, storagepkg.UploadStateFailed, failureCode, 0, "", now); failureErr != nil {
+			return nil, failureErr
+		}
+		return nil, connect.NewError(responseCode, errors.New("uploaded object could not be verified"))
+	}
+	if reader == nil || reader.Body == nil {
+		if failureErr := s.recordVerificationFailure(ctx, upload, storagepkg.UploadStateFailed, "provider_invalid_response", 0, "", now); failureErr != nil {
+			return nil, failureErr
+		}
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("storage provider returned an invalid object"))
+	}
+	defer reader.Body.Close()
 
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	hasher := sha256.New()
+	readLimit := upload.ExpectedSizeBytes + 1
+	if upload.ExpectedSizeBytes == int64(9223372036854775807) {
+		readLimit = upload.ExpectedSizeBytes
+	}
+	actualSize, readErr := io.Copy(hasher, io.LimitReader(reader.Body, readLimit))
+	actualChecksum := hex.EncodeToString(hasher.Sum(nil))
+	if readErr != nil {
+		if failureErr := s.recordVerificationFailure(ctx, upload, storagepkg.UploadStateFailed, "provider_read_failed", actualSize, actualChecksum, now); failureErr != nil {
+			return nil, failureErr
+		}
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("uploaded object could not be read"))
+	}
+	if actualSize != upload.ExpectedSizeBytes || reader.SizeBytes != upload.ExpectedSizeBytes {
+		if failureErr := s.recordVerificationFailure(ctx, upload, storagepkg.UploadStateQuarantined, "size_mismatch", actualSize, actualChecksum, now); failureErr != nil {
+			return nil, failureErr
+		}
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("uploaded object size does not match initiation"))
 	}
 
-	// Update usage tracking
-	if s.db != nil {
-		quota := storagepkg.NewQuotaEnforcer(s.db)
-		_ = quota.IncrementUsage(ctx, tenantID, req.Msg.GetSizeBytes())
+	expectedChecksum := upload.ExpectedChecksumSHA256
+	if expectedChecksum == "" {
+		expectedChecksum = reportedChecksum
+	}
+	if expectedChecksum != "" && actualChecksum != expectedChecksum {
+		if failureErr := s.recordVerificationFailure(ctx, upload, storagepkg.UploadStateQuarantined, "checksum_mismatch", actualSize, actualChecksum, now); failureErr != nil {
+			return nil, failureErr
+		}
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("uploaded object checksum does not match"))
 	}
 
-	return connect.NewResponse(&storagepb.CompleteUploadResponse{
-		Object: &storagepb.StorageObject{
-			Id:       req.Msg.GetObjectId(),
-			TenantId: tenantID,
+	ready, _, err := s.uploadLifecycle.CommitVerifiedUpload(
+		ctx,
+		tenantID,
+		upload.ObjectID,
+		upload.AttemptCount,
+		storagepkg.VerifiedUpload{
+			SizeBytes:      actualSize,
+			ChecksumSHA256: actualChecksum,
+			Metadata:       metadata,
+			Now:            time.Now().UTC(),
 		},
-	}), nil
+	)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to publish verified upload"))
+	}
+	return completedUploadResponse(ready), nil
+}
+
+func (s *Server) recordVerificationFailure(
+	ctx context.Context,
+	upload *storagepkg.Upload,
+	state storagepkg.UploadState,
+	code string,
+	actualSize int64,
+	actualChecksum string,
+	now time.Time,
+) error {
+	_, err := s.uploadLifecycle.FailVerification(
+		ctx,
+		upload.TenantID,
+		upload.ObjectID,
+		upload.AttemptCount,
+		storagepkg.VerificationFailure{
+			State:          state,
+			Code:           code,
+			ActualSize:     actualSize,
+			ActualChecksum: actualChecksum,
+			RetryAt:        now.Add(time.Minute),
+			Now:            now,
+		},
+	)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, errors.New("failed to record upload verification outcome"))
+	}
+	return nil
+}
+
+func completedUploadResponse(upload *storagepkg.Upload) *connect.Response[storagepb.CompleteUploadResponse] {
+	object := &storagepb.StorageObject{
+		Id:             upload.ObjectID,
+		TenantId:       upload.TenantID,
+		ConfigId:       upload.ConfigID,
+		Key:            upload.Key,
+		Filename:       upload.Filename,
+		ContentType:    upload.ContentType,
+		SizeBytes:      upload.ActualSizeBytes,
+		ChecksumSha256: upload.ActualChecksumSHA256,
+		Purpose:        stringToPurpose(upload.Purpose),
+		ReferenceId:    upload.ReferenceID,
+		ReferenceType:  upload.ReferenceType,
+		CreatedAt:      timestamppb.New(upload.CreatedAt),
+	}
+	return connect.NewResponse(&storagepb.CompleteUploadResponse{
+		Object: object,
+		State:  uploadStateToProto(upload.State),
+	})
 }
 
 func (s *Server) GetPresignedDownloadURL(ctx context.Context, req *connect.Request[storagepb.GetPresignedDownloadURLRequest]) (*connect.Response[storagepb.GetPresignedDownloadURLResponse], error) {
@@ -730,12 +996,16 @@ func (s *Server) GetStorageUsage(ctx context.Context, req *connect.Request[stora
 	}
 
 	rm := data.(*storagequery.StorageUsageReadModel)
+	quotaBytes := int64(-1)
 	return connect.NewResponse(&storagepb.GetStorageUsageResponse{
 		Usage: &storagepb.StorageUsage{
-			TenantId:    rm.TenantID,
-			TotalBytes:  rm.TotalBytes,
-			ObjectCount: rm.ObjectCount,
-			UpdatedAt:   timestamppb.New(rm.UpdatedAt),
+			TenantId:            rm.TenantID,
+			TotalBytes:          rm.TotalBytes,
+			ObjectCount:         rm.ObjectCount,
+			QuotaBytes:          quotaBytes,
+			UpdatedAt:           timestamppb.New(rm.UpdatedAt),
+			ReservedBytes:       rm.ReservedBytes,
+			ReservedObjectCount: rm.ReservedObjectCount,
 		},
 	}), nil
 }

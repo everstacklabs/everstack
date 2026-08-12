@@ -46,10 +46,12 @@ type StorageObjectReadModel struct {
 }
 
 type StorageUsageReadModel struct {
-	TenantID    string    `db:"tenant_id" json:"tenant_id"`
-	TotalBytes  int64     `db:"total_bytes" json:"total_bytes"`
-	ObjectCount int64     `db:"object_count" json:"object_count"`
-	UpdatedAt   time.Time `db:"updated_at" json:"updated_at"`
+	TenantID            string    `db:"tenant_id" json:"tenant_id"`
+	TotalBytes          int64     `db:"total_bytes" json:"total_bytes"`
+	ObjectCount         int64     `db:"object_count" json:"object_count"`
+	ReservedBytes       int64     `db:"reserved_bytes" json:"reserved_bytes"`
+	ReservedObjectCount int64     `db:"reserved_object_count" json:"reserved_object_count"`
+	UpdatedAt           time.Time `db:"updated_at" json:"updated_at"`
 }
 
 // --- Queries ---
@@ -299,7 +301,7 @@ func (h *GetStorageUsageHandler) Handle(ctx context.Context, q query.Query) (int
 
 	var out StorageUsageReadModel
 	err := h.db.GetContext(ctx, &out,
-		`SELECT tenant_id, total_bytes, object_count, updated_at FROM object_storage_usage WHERE tenant_id = $1`,
+		`SELECT tenant_id, total_bytes, object_count, reserved_bytes, reserved_object_count, updated_at FROM object_storage_usage WHERE tenant_id = $1`,
 		qry.TenantID)
 	if err == sql.ErrNoRows {
 		return &StorageUsageReadModel{TenantID: qry.TenantID}, nil

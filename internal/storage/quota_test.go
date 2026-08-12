@@ -78,16 +78,42 @@ func TestQuotaEnforcerAllowsAuthenticatedTenant(t *testing.T) {
 	quota := NewQuotaEnforcer(sqlx.NewDb(db, "sqlmock"))
 	ctx := contextkeys.WithAuthenticatedAPIKey(context.Background(), "tenant-1", "verified-key-hash")
 
-	mock.ExpectQuery("SELECT tenant_id, total_bytes, object_count FROM object_storage_usage").
+	mock.ExpectQuery("SELECT tenant_id, total_bytes, object_count, reserved_bytes, reserved_object_count FROM object_storage_usage").
 		WithArgs("tenant-1").
-		WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "total_bytes", "object_count"}).AddRow("tenant-1", 12, 2))
+		WillReturnRows(sqlmock.NewRows([]string{
+			"tenant_id", "total_bytes", "object_count", "reserved_bytes", "reserved_object_count",
+		}).AddRow("tenant-1", 12, 2, 4, 1))
 
 	usage, err := quota.GetUsage(ctx, "tenant-1")
 	if err != nil {
 		t.Fatalf("GetUsage() error = %v", err)
 	}
-	if usage.TotalBytes != 12 || usage.ObjectCount != 2 {
-		t.Fatalf("GetUsage() = %+v, want 12 bytes and 2 objects", usage)
+	if usage.TotalBytes != 12 || usage.ObjectCount != 2 || usage.ReservedBytes != 4 || usage.ReservedObjectCount != 1 {
+		t.Fatalf("GetUsage() = %+v, want committed and reserved usage", usage)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQuotaEnforcerCountsReservationsAgainstLimit(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	quota := NewQuotaEnforcer(sqlx.NewDb(db, "sqlmock"))
+	ctx := storageauth.WithSystemPrincipal(context.Background(), "tenant-1")
+
+	mock.ExpectQuery("SELECT tenant_id, total_bytes, object_count, reserved_bytes, reserved_object_count FROM object_storage_usage").
+		WithArgs("tenant-1").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"tenant_id", "total_bytes", "object_count", "reserved_bytes", "reserved_object_count",
+		}).AddRow("tenant-1", 60, 1, 30, 1))
+
+	err = quota.CheckQuota(ctx, "tenant-1", 11, 100)
+	if err == nil {
+		t.Fatal("CheckQuota() error = nil, want reserved capacity to exhaust the limit")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

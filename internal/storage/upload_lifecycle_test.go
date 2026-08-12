@@ -94,6 +94,66 @@ func TestPostgresUploadLifecycleInitiateIsIdempotentAndReservesQuotaOnce(t *test
 	}
 }
 
+func TestPostgresUploadLifecycleInitiateRetryReacquiresReleasedPresignReservation(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+
+	repository := NewPostgresUploadLifecycle(sqlx.NewDb(rawDB, "sqlmock"))
+	now := time.Date(2026, time.August, 11, 10, 2, 0, 0, time.UTC)
+	params := InitiateUploadParams{
+		ObjectID:           "discarded-replay-id",
+		TenantID:           "tenant-1",
+		ConfigID:           "config-1",
+		Key:                "discarded-replay-key",
+		Filename:           "report.txt",
+		ContentType:        "text/plain",
+		ExpectedSizeBytes:  256,
+		Purpose:            "upload",
+		IdempotencyKey:     "request-1",
+		RequestFingerprint: "fingerprint-1",
+		QuotaBytes:         1_024,
+		ExpiresAt:          now.Add(time.Hour),
+		Now:                now,
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("INSERT INTO object_storage_uploads").
+		WillReturnRows(sqlmock.NewRows(uploadLifecycleColumns()))
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads").WillReturnRows(
+		uploadLifecycleInitiationFailureTestRow("object-1", now.Add(-time.Minute)),
+	)
+	mock.ExpectExec("INSERT INTO object_storage_usage").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT total_bytes, object_count, reserved_bytes, reserved_object_count").
+		WillReturnRows(sqlmock.NewRows([]string{
+			"total_bytes", "object_count", "reserved_bytes", "reserved_object_count",
+		}).AddRow(100, 1, 0, 0))
+	mock.ExpectExec("UPDATE object_storage_usage").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").
+		WithArgs("tenant-1", "object-1", "failed", "pending", "initiation_retried", now).
+		WillReturnResult(sqlmock.NewResult(9, 1))
+	mock.ExpectQuery("UPDATE object_storage_uploads").WillReturnRows(
+		uploadLifecycleTestRow("object-1", UploadStatePending, ReservationStateReserved, 0, now),
+	)
+	mock.ExpectCommit()
+
+	upload, reservationAcquired, err := repository.Initiate(context.Background(), params)
+	if err != nil {
+		t.Fatalf("retried Initiate() error = %v", err)
+	}
+	if !reservationAcquired {
+		t.Fatal("retried Initiate() reservationAcquired = false, want true")
+	}
+	if upload.ObjectID != "object-1" || upload.State != UploadStatePending || upload.ReservationState != ReservationStateReserved {
+		t.Fatalf("retried upload = %+v, want original object pending with reservation", upload)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPostgresUploadLifecycleBeginVerificationRecordsTransferAndLeasesTheAttempt(t *testing.T) {
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
@@ -541,6 +601,74 @@ func TestPostgresUploadLifecycleStatusIncludesVisibleTransitionHistory(t *testin
 	}
 }
 
+func TestPostgresUploadLifecycleInitiationFailureReleasesReservationExactlyOnce(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+
+	repository := NewPostgresUploadLifecycle(sqlx.NewDb(rawDB, "sqlmock"))
+	now := time.Date(2026, time.August, 11, 10, 35, 0, 0, time.UTC)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(
+		uploadLifecycleTestRow(
+			"object-1",
+			UploadStatePending,
+			ReservationStateReserved,
+			0,
+			now.Add(-time.Second),
+		),
+	)
+	mock.ExpectExec("UPDATE object_storage_usage").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO object_storage_upload_events").
+		WithArgs("tenant-1", "object-1", "pending", "failed", "presign_failed", now).
+		WillReturnResult(sqlmock.NewResult(8, 1))
+	mock.ExpectQuery("UPDATE object_storage_uploads").WillReturnRows(
+		uploadLifecycleInitiationFailureTestRow("object-1", now),
+	)
+	mock.ExpectCommit()
+
+	failed, alreadyReleased, err := repository.FailInitiation(
+		context.Background(),
+		"tenant-1",
+		"object-1",
+		"presign_failed",
+		now,
+	)
+	if err != nil {
+		t.Fatalf("FailInitiation() error = %v", err)
+	}
+	if alreadyReleased || failed.State != UploadStateFailed || failed.ReservationState != ReservationStateReleased {
+		t.Fatalf("FailInitiation() = %+v, alreadyReleased=%v", failed, alreadyReleased)
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM object_storage_uploads.*FOR UPDATE").WillReturnRows(
+		uploadLifecycleInitiationFailureTestRow("object-1", now),
+	)
+	mock.ExpectCommit()
+
+	_, alreadyReleased, err = repository.FailInitiation(
+		context.Background(),
+		"tenant-1",
+		"object-1",
+		"presign_failed",
+		now.Add(time.Second),
+	)
+	if err != nil {
+		t.Fatalf("replayed FailInitiation() error = %v", err)
+	}
+	if !alreadyReleased {
+		t.Fatal("replayed FailInitiation() alreadyReleased = false, want true")
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func uploadLifecycleTestRow(objectID string, state UploadState, reservation ReservationState, attempt int64, updatedAt time.Time) *sqlmock.Rows {
 	return sqlmock.NewRows(uploadLifecycleColumns()).AddRow(
 		objectID,
@@ -689,6 +817,37 @@ func uploadLifecycleDeleteFailureTestRow(objectID, checksum, code string, retryA
 		int64(2),
 		updatedAt,
 		retryAt,
+		"",
+		updatedAt.Add(time.Hour),
+		updatedAt.Add(-time.Hour),
+		updatedAt,
+	)
+}
+
+func uploadLifecycleInitiationFailureTestRow(objectID string, updatedAt time.Time) *sqlmock.Rows {
+	return sqlmock.NewRows(uploadLifecycleColumns()).AddRow(
+		objectID,
+		"tenant-1",
+		"config-1",
+		"tenants/tenant-1/upload/"+objectID+"/report.txt",
+		"report.txt",
+		"text/plain",
+		int64(256),
+		"",
+		int64(0),
+		"",
+		"upload",
+		"",
+		"",
+		[]byte(`{}`),
+		"request-1",
+		"fingerprint-1",
+		string(UploadStateFailed),
+		string(ReservationStateReleased),
+		"presign_failed",
+		int64(0),
+		updatedAt,
+		nil,
 		"",
 		updatedAt.Add(time.Hour),
 		updatedAt.Add(-time.Hour),
