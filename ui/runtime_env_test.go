@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 // API-shaped paths must short-circuit to 404 instead of falling through
@@ -81,6 +83,31 @@ func TestBuildRuntimeEnvScript_GatesPosthogKey(t *testing.T) {
 	}
 	if !strings.Contains(got, "phc_secret_should_not_leak") {
 		t.Errorf("authed response should include POSTHOG_KEY value: %s", got)
+	}
+}
+
+func TestBuildRuntimeEnvScriptIncludesTenantOrganizationSlug(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "https://instance-abc123.dev.eu-gra-1.everstack.ai/", nil)
+	req = req.WithContext(tenant.WithConfig(req.Context(), &tenant.Config{OrgSlug: "everstack"}))
+
+	got := buildRuntimeEnvScript(req)
+	if !strings.Contains(got, `"ORGANIZATION_SLUG":"everstack"`) {
+		t.Fatalf("runtime environment missing organization slug: %s", got)
+	}
+}
+
+func TestBuildRuntimeEnvScriptEscapesScriptClosingTags(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "https://instance.example.com/", nil)
+	req = req.WithContext(tenant.WithConfig(req.Context(), &tenant.Config{
+		OrgSlug: `acme</script><script>alert("xss")</script>`,
+	}))
+
+	got := buildRuntimeEnvScript(req)
+	if strings.Contains(got, `</script><script>`) {
+		t.Fatalf("runtime environment contains an executable closing script tag: %s", got)
+	}
+	if !strings.Contains(got, `acme\u003c/script\u003e\u003cscript\u003e`) {
+		t.Fatalf("runtime environment did not JSON-escape HTML-sensitive characters: %s", got)
 	}
 }
 
