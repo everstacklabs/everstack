@@ -63,6 +63,17 @@ export interface PlanFeatures {
 
 const canonicalPlans = plansConfig.plans as Record<string, Plan>;
 
+export function getCanonicalPlan(tier: string): Plan | undefined {
+  return canonicalPlans[tier.toLowerCase()];
+}
+
+export function getCanonicalPlans(): Plan[] {
+  const orderedTiers = ["free", "basic", "pro", "enterprise"];
+  return orderedTiers
+    .map((tier) => canonicalPlans[tier])
+    .filter((plan): plan is Plan => Boolean(plan));
+}
+
 // Fallback plan limits when the API is not available, derived from the
 // canonical build-time plans data so display values cannot drift.
 export const FALLBACK_PLAN_LIMITS: Record<string, PlanFeatures> =

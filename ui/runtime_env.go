@@ -1,10 +1,12 @@
 package ui
 
 import (
-	"fmt"
+	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 // apiLikePathPrefixes are request-path prefixes that should never fall
@@ -44,6 +46,14 @@ func isAPILikePath(p string) bool {
 
 const instanceSessionCookieName = "es_tenant_session"
 
+type runtimeEnv struct {
+	APIBaseURL       string `json:"VITE_API_BASE_URL"`
+	CloudURL         string `json:"CLOUD_URL,omitempty"`
+	OrganizationSlug string `json:"ORGANIZATION_SLUG,omitempty"`
+	PostHogHost      string `json:"POSTHOG_HOST,omitempty"`
+	PostHogKey       string `json:"POSTHOG_KEY,omitempty"`
+}
+
 // requestLooksAuthed is a cheap presence check used to gate the
 // POSTHOG_KEY injection. We do not validate the cookie value here —
 // validation happens in the tenant middleware on actual RPC calls. The
@@ -80,20 +90,23 @@ func buildRuntimeEnvScript(r *http.Request) string {
 		host = r.Host
 	}
 
-	envObj := fmt.Sprintf("{VITE_API_BASE_URL: '%s://%s'", scheme, host)
-	if v := os.Getenv("EVS_CLOUD_URL"); v != "" {
-		envObj += fmt.Sprintf(", CLOUD_URL: '%s'", v)
+	env := runtimeEnv{
+		APIBaseURL: scheme + "://" + host,
+		CloudURL:   os.Getenv("EVS_CLOUD_URL"),
 	}
-	if v := os.Getenv("EVS_POSTHOG_HOST"); v != "" {
-		envObj += fmt.Sprintf(", POSTHOG_HOST: '%s'", v)
+	if tc := tenant.ConfigFromContext(r.Context()); tc != nil {
+		env.OrganizationSlug = strings.TrimSpace(tc.OrgSlug)
 	}
+	env.PostHogHost = os.Getenv("EVS_POSTHOG_HOST")
 	if requestLooksAuthed(r) {
-		if v := os.Getenv("EVS_POSTHOG_KEY"); v != "" {
-			envObj += fmt.Sprintf(", POSTHOG_KEY: '%s'", v)
-		}
+		env.PostHogKey = os.Getenv("EVS_POSTHOG_KEY")
 	}
-	envObj += "}"
-	return fmt.Sprintf("<script>window.__env=Object.assign(window.__env||{}, %s);</script>", envObj)
+
+	payload, err := json.Marshal(env)
+	if err != nil {
+		return "<script>window.__env=window.__env||{};</script>"
+	}
+	return "<script>window.__env=Object.assign(window.__env||{}," + string(payload) + ");</script>"
 }
 
 // injectRuntimeEnv inserts the runtime env script into the SPA HTML just

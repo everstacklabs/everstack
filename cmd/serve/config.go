@@ -70,6 +70,15 @@ type EmbeddedDefaults struct {
 	AuthProvider AuthProvider
 }
 
+func managedBillingUsageURL(defaults *EmbeddedDefaults) string {
+	if defaults != nil {
+		if endpoint := strings.TrimSpace(defaults.SharedBillingUsageURL); endpoint != "" {
+			return endpoint
+		}
+	}
+	return strings.TrimSpace(os.Getenv("EVS_BILLING_USAGE_URL"))
+}
+
 // AuthProvider is an optional interface for injecting an external auth server.
 // The cloud control plane implements this to provide WorkOS-based authentication.
 type AuthProvider interface {
