@@ -12,7 +12,8 @@ RUN apk add --no-cache git
 
 WORKDIR /app
 COPY go.mod go.sum ./
-RUN go mod download
+COPY build/run-with-retry.sh /usr/local/bin/run-with-retry
+RUN run-with-retry go mod download
 
 COPY . .
 

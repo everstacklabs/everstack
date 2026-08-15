@@ -67,6 +67,7 @@ tmp/
 build/*
 !build/Dockerfile.runtime
 !build/install-go-tools.sh
+!build/run-with-retry.sh
 dist/*
 !dist/everstack-linux-*
 !dist/everstack-services-linux-*
