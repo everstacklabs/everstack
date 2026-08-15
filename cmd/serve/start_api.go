@@ -65,6 +65,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
+	"github.com/everstacklabs/everstack/internal/billingidentity"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
 	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
@@ -1845,7 +1846,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if config.Features != nil {
 		sandboxCfg = &config.Features.Sandbox
 	}
-	sandboxMgr := initSandboxManager(sandboxCfg, sharedMode)
+	sandboxMgr := initSandboxManager(sandboxCfg, managedGateway)
 	var browserPool *browserpool.Pool
 	var browserUsageMeter *browserpool.PostgresUsageMeter
 	browserPoolEnabled := os.Getenv("EVS_BROWSER_POOL_ENABLED")
@@ -1895,7 +1896,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 	if browserPool != nil {
-		if sharedMode {
+		if managedGateway {
 			// The shared wrapper below also verifies the tenant's active
 			// usage-billing subscription. Until that wrapper is installed,
 			// fail closed so a startup/configuration error cannot create
@@ -1912,6 +1913,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	agentsServer.SetBrowserPool(browserPool)
 	workflowsServer.SetBrowserPool(browserPool)
 	if sandboxMgr != nil {
+		// Everstack-hosted compute exposes only the fixed machine catalog used
+		// by pricing. Self-hosted runtimes keep custom resource sizing because
+		// the customer owns the underlying infrastructure.
+		sandboxMgr.SetManagedMachineProfilesRequired(managedGateway)
 		if agentsDB != nil {
 			sandboxMgr.SetDB(agentsDB)
 		}
@@ -1943,19 +1948,24 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// change.
 		if agentsDB != nil {
 			tdb := agentsDB
+			billingDB := tdb
+			if managedGateway && cookieSessionAuthDB != nil {
+				billingDB = cookieSessionAuthDB
+			}
 			sandboxMgr.SetTenantTierResolver(func(tenantID string) string {
 				if tenantID == "" {
 					return ""
 				}
 				lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 				defer cancel()
-				var tier string
-				return tier
+				organization, err := billingidentity.ResolveActiveOrganization(lookupCtx, billingDB, tenantID)
+				if err != nil {
+					return ""
+				}
+				return organization.Tier
 			})
 
-			if sharedMode {
-				if embeddedDefaults != nil {
-				}
+			if managedGateway {
 				if browserPool != nil {
 				}
 

@@ -139,6 +139,13 @@ func ConfigFromServices(svc *ServicesM2MConfig) (*Config, error) {
 
 	// For simple provider: ensure all known services have entries
 	if cfg.Provider == ProviderSimple {
+		for _, serviceName := range []string{"gateway", "portal", "billing", "license"} {
+			if _, exists := cfg.Clients[serviceName]; !exists {
+				cfg.Clients[serviceName] = ClientCredentials{
+					ClientID: serviceName,
+				}
+			}
+		}
 	}
 
 	// Copy endpoint scope mappings (explicit overrides)

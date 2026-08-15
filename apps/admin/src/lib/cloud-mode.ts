@@ -43,12 +43,11 @@ export function getCloudConsoleUrl(): string {
  * Falls back to the generic cloud console URL if org can't be determined.
  */
 export function getCloudBillingUrl(): string {
-    // Try to extract org slug from the tenant domain (e.g. test-3.myorg.127.0.0.1.sslip.io)
-    if (typeof window !== 'undefined') {
-        const parts = window.location.hostname.split('.')
-        if (parts.length >= 2) {
-            const orgSlug = parts[1] // second subdomain component is the org slug
-        }
+    const base = getCloudConsoleUrl().replace(/\/+$/, '')
+    const env = typeof window === 'undefined' ? {} : (window as any).__env || {}
+    const orgSlug = String(env.ORGANIZATION_SLUG || '').trim()
+    if (orgSlug) {
+        return `${base}/${encodeURIComponent(orgSlug)}/settings/billing?tab=overview`
     }
     return base
 }
