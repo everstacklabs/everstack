@@ -64,8 +64,9 @@ TODO.md
 bin/
 tmp/
 .artifacts/
-build/
+build/*
 !build/Dockerfile.runtime
+!build/install-go-tools.sh
 dist/*
 !dist/everstack-linux-*
 !dist/everstack-services-linux-*
