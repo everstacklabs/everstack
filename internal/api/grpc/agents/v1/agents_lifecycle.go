@@ -235,7 +235,7 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 		dbCtx, dbCancel := context.WithTimeout(ctx, 10*time.Second)
 		defer dbCancel()
 		var direct agentsquery.AgentDefinitionReadModel
-		if dbErr := s.db.GetContext(dbCtx, &direct, `SELECT * FROM agent_definitions WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`, req.Msg.GetAgentId(), tenantID); dbErr == nil {
+		if dbErr := s.db.GetContext(dbCtx, &direct, `SELECT `+agentsquery.AgentDefinitionColumns()+` FROM agent_definitions WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`, req.Msg.GetAgentId(), tenantID); dbErr == nil {
 			rm = &direct
 		}
 	}

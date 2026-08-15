@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"reflect"
+	"strings"
 
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -11,6 +13,75 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
+
+// ============================================================================
+// Column Lists
+// ============================================================================
+
+// virtualColumner lets a read model declare fields a query computes rather
+// than reads off the table, so they stay out of the generated column list.
+type virtualColumner interface{ virtualColumns() []string }
+
+// virtualColumns keeps `summary` out of the column list: agent_sessions has no
+// such column. ListSessions derives it from the session's first turn and
+// aliases it into the result; every other session query leaves it zero.
+func (AgentSessionReadModel) virtualColumns() []string { return []string{"summary"} }
+
+// selectList renders the columns a read model maps, taken from its `db` tags
+// and optionally prefixed with a table alias.
+//
+// These handlers used to `SELECT *`. sqlx fails the entire scan when a
+// returned column has no destination field, so any additive migration that
+// reached the database ahead of the binary took out every agent query against
+// that table with `missing destination name <column>`. That is the normal
+// ordering during a rolling deploy — the new pod migrates at startup while the
+// old pods keep serving — and it is what broke the dev agents pages for six
+// days after agent_revisions_20260806000000 landed. Naming the columns means a
+// binary only ever asks for what it can scan, so a schema that has moved ahead
+// of it is invisible rather than fatal.
+func selectList(model interface{}, alias string) string {
+	typ := reflect.TypeOf(model)
+	for typ.Kind() == reflect.Ptr {
+		typ = typ.Elem()
+	}
+
+	virtual := map[string]bool{}
+	if v, ok := model.(virtualColumner); ok {
+		for _, name := range v.virtualColumns() {
+			virtual[name] = true
+		}
+	}
+
+	cols := make([]string, 0, typ.NumField())
+	for i := 0; i < typ.NumField(); i++ {
+		name := typ.Field(i).Tag.Get("db")
+		if name == "" || name == "-" || virtual[name] {
+			continue
+		}
+		if alias != "" {
+			name = alias + "." + name
+		}
+		cols = append(cols, name)
+	}
+	return strings.Join(cols, ", ")
+}
+
+// Column lists resolved once at init, one per read model. `sessionColumnsS`
+// carries the `s` alias ListSessions needs for its correlated subquery.
+var (
+	agentColumns          = selectList(AgentDefinitionReadModel{}, "")
+	sessionColumns        = selectList(AgentSessionReadModel{}, "")
+	sessionColumnsS       = selectList(AgentSessionReadModel{}, "s")
+	sessionTurnColumns    = selectList(AgentSessionTurnReadModel{}, "")
+	approvalReviewColumns = selectList(ApprovalReviewReadModel{}, "")
+	spawnTreeColumns      = selectList(SpawnTreeNodeReadModel{}, "")
+	agentLinkColumns      = selectList(AgentLinkReadModel{}, "")
+	channelBindingColumns = selectList(AgentChannelBindingReadModel{}, "")
+)
+
+// AgentDefinitionColumns exposes the agent_definitions column list for callers
+// outside this package that scan into AgentDefinitionReadModel directly.
+func AgentDefinitionColumns() string { return agentColumns }
 
 // ============================================================================
 // Read Models
@@ -281,7 +352,7 @@ func (h *AgentByIDQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	var err error
 
 	err = h.db.GetContext(ctx, &out, `
-		SELECT * FROM agent_definitions
+		SELECT `+agentColumns+` FROM agent_definitions
 		WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
 	`, qry.ID, qry.TenantID)
 	if err != nil {
@@ -322,7 +393,7 @@ func (h *AgentByNameQueryHandler) Handle(ctx context.Context, q query.Query) (in
 
 	var out AgentDefinitionReadModel
 	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM agent_definitions
+		SELECT `+agentColumns+` FROM agent_definitions
 		WHERE LOWER(name) = LOWER($1) AND tenant_id = $2 AND deleted_at IS NULL
 	`, qry.Name, qry.TenantID)
 	if err != nil {
@@ -370,7 +441,7 @@ func (h *ListAgentsQueryHandler) Handle(ctx context.Context, q query.Query) (int
 	var args []interface{}
 	var argIndex int
 
-	queryStr = `SELECT * FROM agent_definitions WHERE tenant_id = $1 AND deleted_at IS NULL`
+	queryStr = `SELECT ` + agentColumns + ` FROM agent_definitions WHERE tenant_id = $1 AND deleted_at IS NULL`
 	args = []interface{}{qry.TenantID}
 	argIndex = 2
 
@@ -444,7 +515,7 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 	var err error
 
 	err = h.db.GetContext(ctx, &session, `
-		SELECT * FROM agent_sessions
+		SELECT `+sessionColumns+` FROM agent_sessions
 		WHERE id = $1 AND tenant_id = $2
 	`, qry.ID, qry.TenantID)
 	if err != nil {
@@ -456,7 +527,7 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 
 	var turns []AgentSessionTurnReadModel
 	if err := h.db.SelectContext(ctx, &turns, `
-		SELECT * FROM agent_session_turns
+		SELECT `+sessionTurnColumns+` FROM agent_session_turns
 		WHERE session_id = $1 ORDER BY created_at ASC, turn_number ASC
 	`, qry.ID); err != nil {
 		logger.WithFields("error", err.Error()).Warn("failed to fetch session turns")
@@ -505,7 +576,7 @@ func (h *ListSessionsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	var args []interface{}
 	var argIndex int
 
-	queryStr = `SELECT s.*,
+	queryStr = `SELECT ` + sessionColumnsS + `,
 		LEFT(
 			(SELECT t.user_input FROM agent_session_turns t WHERE t.session_id = s.id ORDER BY t.turn_number ASC LIMIT 1),
 			120
@@ -621,7 +692,7 @@ func (h *ApprovalReviewByIDQueryHandler) Handle(ctx context.Context, q query.Que
 
 	var out ApprovalReviewReadModel
 	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM agent_approval_reviews
+		SELECT `+approvalReviewColumns+` FROM agent_approval_reviews
 		WHERE id = $1 AND tenant_id = $2
 	`, qry.ReviewID, qry.TenantID)
 	if err != nil {
@@ -663,7 +734,7 @@ func (h *ListApprovalReviewsQueryHandler) Handle(ctx context.Context, q query.Qu
 		return &ApprovalReviewsResult{Reviews: []ApprovalReviewReadModel{}, Total: 0}, nil
 	}
 
-	queryStr := `SELECT * FROM agent_approval_reviews WHERE tenant_id = $1`
+	queryStr := `SELECT ` + approvalReviewColumns + ` FROM agent_approval_reviews WHERE tenant_id = $1`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 
@@ -814,7 +885,7 @@ func (h *GetSpawnTreeQueryHandler) Handle(ctx context.Context, q query.Query) (i
 
 	var out []SpawnTreeNodeReadModel
 	err := h.db.SelectContext(ctx, &out, `
-		SELECT * FROM agent_spawn_trees
+		SELECT `+spawnTreeColumns+` FROM agent_spawn_trees
 		WHERE tree_id = $1::uuid AND tenant_id = $2
 		ORDER BY depth ASC, started_at ASC
 	`, qry.TreeID, qry.TenantID)
@@ -852,7 +923,7 @@ func (h *ListSpawnNodesQueryHandler) Handle(ctx context.Context, q query.Query) 
 		return &SpawnTreeResult{Nodes: []SpawnTreeNodeReadModel{}, Total: 0}, nil
 	}
 
-	queryStr := `SELECT * FROM agent_spawn_trees WHERE tree_id = $1::uuid AND tenant_id = $2`
+	queryStr := `SELECT ` + spawnTreeColumns + ` FROM agent_spawn_trees WHERE tree_id = $1::uuid AND tenant_id = $2`
 	args := []interface{}{qry.SessionID, qry.TenantID}
 	argIndex := 3
 
@@ -950,7 +1021,7 @@ func (h *ListAgentLinksQueryHandler) Handle(ctx context.Context, q query.Query) 
 
 	var out []AgentLinkReadModel
 	err := h.db.SelectContext(ctx, &out, `
-		SELECT * FROM agent_links
+		SELECT `+agentLinkColumns+` FROM agent_links
 		WHERE source_agent_id = $1 AND tenant_id = $2
 		ORDER BY created_at DESC
 	`, qry.AgentID, qry.TenantID)
@@ -991,7 +1062,7 @@ func (h *ListAgentChannelBindingsQueryHandler) Handle(ctx context.Context, q que
 
 	var out []AgentChannelBindingReadModel
 	err := h.db.SelectContext(ctx, &out, `
-		SELECT * FROM agent_channel_bindings
+		SELECT `+channelBindingColumns+` FROM agent_channel_bindings
 		WHERE agent_id = $1 AND tenant_id = $2
 		ORDER BY created_at DESC
 	`, qry.AgentID, qry.TenantID)
