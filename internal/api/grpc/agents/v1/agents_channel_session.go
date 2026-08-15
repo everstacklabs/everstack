@@ -2,7 +2,6 @@ package v1
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -287,13 +286,7 @@ func (s *Server) buildChannelSessionLoop(
 		return nil, fmt.Errorf("resolve channel providers: %w", err)
 	}
 
-	var agentConfig map[string]interface{}
-	if len(agent.Config) > 0 {
-		_ = json.Unmarshal(agent.Config, &agentConfig)
-	}
-	if agentConfig == nil {
-		agentConfig = make(map[string]interface{})
-	}
+	agentConfig := agenttools.AgentRuntimeConfig(agent)
 	agentMode := strings.ToLower(strings.TrimSpace(agent.Mode))
 	if agentMode == "" {
 		agentMode = "primary"
@@ -406,6 +399,10 @@ func (s *Server) buildChannelSessionLoop(
 				DB:                 s.db,
 				TaskPermissionMode: taskPermissionMode,
 				ParentMode:         agentMode,
+				RevisionStore:      s.revisionStore,
+				ProjectRuntime:     s.projectRuntime,
+				SandboxManager:     s.sandboxMgr,
+				BrowserPool:        s.browserPool,
 			}
 			interceptor.RegisterHandler(spawnHandler)
 			// Ensure spawn_agent is in the tools allowlist so the interceptor's
@@ -532,18 +529,19 @@ func (s *Server) buildChannelSessionLoop(
 			}
 		}
 
+		if err := s.registerProjectFunctions(
+			ctx, interceptor, sandboxCtx, tenantID, agent.ID, sessionID, agentConfig, &loopInput.Tools,
+		); err != nil {
+			return nil, fmt.Errorf("register project functions: %w", err)
+		}
+
 		loopInput.Interceptor = interceptor
 	}
 
 	// Augment system prompt with autonomous capability guidance (spawn, etc.)
 	var spawnable []SpawnableAgent
 	if spawnConfig.Enabled {
-		// buildChannelSessionLoop has no ctx — use the server's background context.
-		if s.ctx != nil {
-			spawnable = listSpawnableAgents(s.ctx, tenantID)
-		} else {
-			spawnable = listSpawnableAgents(context.Background(), tenantID)
-		}
+		spawnable = listSpawnableAgents(ctx, tenantID)
 	}
 	loopInput.SystemPrompt = augmentCapabilitiesSystemPrompt(
 		loopInput.SystemPrompt, spawnConfig,

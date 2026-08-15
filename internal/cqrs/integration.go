@@ -184,7 +184,7 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 		s.CommandBus.RegisterHandler(apiKeyHandler.NewApiKeyCommandHandler())
 		s.CommandBus.RegisterHandler(functionsHandler.NewFunctionsCommandHandler())
 		s.CommandBus.RegisterHandler(workflowsHandler.NewWorkflowsCommandHandler())
-		s.CommandBus.RegisterHandler(agentsHandler.NewAgentsCommandHandler())
+		s.CommandBus.RegisterHandler(agentsHandler.NewAgentsCommandHandler(db))
 		s.CommandBus.RegisterHandler(usageHandler.NewUsageCommandHandler())
 		s.CommandBus.RegisterHandler(storageHandler.NewStorageCommandHandler())
 		s.CommandBus.RegisterHandler(annotationsHandler.NewAnnotationsCommandHandler(db))

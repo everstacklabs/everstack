@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,8 +93,78 @@ func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit
 	}
 
 	codePath := path.Join(workDir, runtimeCfg.CodeFilename)
-	if err := ex.WriteFile(ctx, codePath, []byte(req.Code)); err != nil {
-		return runtimeErr("failed to write code file: %v", err)
+	if len(req.Files) > 0 {
+		entrypoint, err := safeProjectPath(req.Entrypoint)
+		if err != nil {
+			return runtimeErr("invalid project entrypoint: %v", err)
+		}
+		seen := make(map[string]struct{}, len(req.Files))
+		dirs := map[string]struct{}{path.Join(workDir, ".everstack"): {}}
+		filesByMode := make(map[int32][]string)
+		for _, file := range req.Files {
+			filePath, err := safeProjectPath(file.Path)
+			if err != nil {
+				return runtimeErr("invalid project file %q: %v", file.Path, err)
+			}
+			if _, duplicate := seen[filePath]; duplicate {
+				return runtimeErr("duplicate project file %q", filePath)
+			}
+			seen[filePath] = struct{}{}
+			mode := file.Mode
+			if mode == 0 {
+				mode = 0o644
+			}
+			if mode < 0 || mode > 0o777 {
+				return runtimeErr("project file %q has invalid mode %#o", filePath, mode)
+			}
+			filesByMode[mode] = append(filesByMode[mode], path.Join(workDir, filePath))
+			if dir := path.Dir(path.Join(workDir, filePath)); dir != workDir {
+				dirs[dir] = struct{}{}
+			}
+		}
+		if _, ok := seen[entrypoint]; !ok {
+			return runtimeErr("project entrypoint %q is not present in files", entrypoint)
+		}
+		dirList := make([]string, 0, len(dirs))
+		for dir := range dirs {
+			dirList = append(dirList, dir)
+		}
+		sort.Strings(dirList)
+		mkdir := append([]string{"mkdir", "-p"}, dirList...)
+		if _, err := ex.Exec(ctx, ExecCall{Command: mkdir, TimeoutMS: 5000}); err != nil {
+			return runtimeErr("failed to prepare project directories: %v", err)
+		}
+		for _, file := range req.Files {
+			if err := ex.WriteFile(ctx, path.Join(workDir, file.Path), file.Content); err != nil {
+				return runtimeErr("failed to write project file %q: %v", file.Path, err)
+			}
+		}
+		modes := make([]int, 0, len(filesByMode))
+		for mode := range filesByMode {
+			modes = append(modes, int(mode))
+		}
+		sort.Ints(modes)
+		for _, rawMode := range modes {
+			mode := int32(rawMode)
+			files := filesByMode[mode]
+			sort.Strings(files)
+			command := append([]string{"chmod", strconv.FormatInt(int64(mode), 8)}, files...)
+			if _, err := ex.Exec(ctx, ExecCall{Command: command, TimeoutMS: 5000}); err != nil {
+				return runtimeErr("failed to apply project file mode %#o: %v", mode, err)
+			}
+		}
+		if req.Runtime == isolation.RuntimeNodeJS20 {
+			if _, declared := seen["package.json"]; !declared {
+				if err := ex.WriteFile(ctx, path.Join(workDir, "package.json"), []byte(`{"type":"module"}`)); err != nil {
+					return runtimeErr("failed to write project package.json: %v", err)
+				}
+			}
+		}
+		codePath = path.Join(workDir, entrypoint)
+	} else {
+		if err := ex.WriteFile(ctx, codePath, []byte(req.Code)); err != nil {
+			return runtimeErr("failed to write code file: %v", err)
+		}
 	}
 
 	if len(req.Packages) > 0 {
@@ -101,13 +173,33 @@ func Dispatch(ctx context.Context, ex Execer, guestWorkDir string, cleanupOnExit
 		}
 	}
 
-	wrapperPath := path.Join(workDir, runtimeCfg.WrapperFilename)
+	wrapperDir := path.Join(workDir, ".everstack")
+	if _, err := ex.Exec(ctx, ExecCall{Command: []string{"mkdir", "-p", wrapperDir}, TimeoutMS: 5000}); err != nil {
+		return runtimeErr("failed to prepare wrapper directory: %v", err)
+	}
+	wrapperPath := path.Join(wrapperDir, runtimeCfg.WrapperFilename)
 	if err := ex.WriteFile(ctx, wrapperPath, []byte(runtimeCfg.WrapperSource)); err != nil {
 		return runtimeErr("failed to write runtime wrapper: %v", err)
 	}
 
-	argsJSON, _ := json.Marshal(req.Arguments)
-	cmd, env := runtimeCfg.BuildCommand(codePath, wrapperPath, string(argsJSON), req)
+	argsJSON, err := json.Marshal(req.Arguments)
+	if err != nil {
+		return runtimeErr("failed to encode function arguments: %v", err)
+	}
+	argsPath := path.Join(wrapperDir, "args.json")
+	if err := ex.WriteFile(ctx, argsPath, argsJSON); err != nil {
+		return runtimeErr("failed to write function arguments: %v", err)
+	}
+	if _, err := ex.Exec(ctx, ExecCall{Command: []string{"chmod", "600", argsPath}, TimeoutMS: 5000}); err != nil {
+		return runtimeErr("failed to protect function arguments: %v", err)
+	}
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = ex.Exec(cleanupCtx, ExecCall{Command: []string{"rm", "-f", argsPath}, TimeoutMS: 5000})
+	}()
+
+	cmd, env := runtimeCfg.BuildCommand(codePath, wrapperPath, argsPath, req)
 	outcome, err := ex.Exec(ctx, ExecCall{
 		Command:   cmd,
 		WorkDir:   workDir,
@@ -175,7 +267,7 @@ type runtimeConfig struct {
 	CodeFilename    string
 	WrapperFilename string
 	WrapperSource   string
-	BuildCommand    func(codePath, wrapperPath, argsJSON string, req isolation.ExecutionRequest) ([]string, map[string]string)
+	BuildCommand    func(codePath, wrapperPath, argsPath string, req isolation.ExecutionRequest) ([]string, map[string]string)
 }
 
 func runtimeExecutionConfig(rt isolation.Runtime, workDir string) (runtimeConfig, error) {
@@ -186,8 +278,8 @@ func runtimeExecutionConfig(rt isolation.Runtime, workDir string) (runtimeConfig
 			CodeFilename:    "function.mjs",
 			WrapperFilename: "wrapper.mjs",
 			WrapperSource:   nodeWrapperSource,
-			BuildCommand: func(codePath, wrapperPath, argsJSON string, _ isolation.ExecutionRequest) ([]string, map[string]string) {
-				return []string{"node", wrapperPath, codePath, argsJSON}, map[string]string{
+			BuildCommand: func(codePath, wrapperPath, argsPath string, req isolation.ExecutionRequest) ([]string, map[string]string) {
+				return []string{"node", wrapperPath, codePath, argsPath, req.Export}, map[string]string{
 					"NODE_PATH": path.Join(workDir, "node_modules"),
 				}
 			},
@@ -198,8 +290,8 @@ func runtimeExecutionConfig(rt isolation.Runtime, workDir string) (runtimeConfig
 			CodeFilename:    "function.ts",
 			WrapperFilename: "wrapper.ts",
 			WrapperSource:   denoWrapperSource,
-			BuildCommand: func(codePath, wrapperPath, argsJSON string, req isolation.ExecutionRequest) ([]string, map[string]string) {
-				cmd := []string{"deno", "run", "--allow-read=/tmp", "--allow-write=/tmp", "--allow-env"}
+			BuildCommand: func(codePath, wrapperPath, argsPath string, req isolation.ExecutionRequest) ([]string, map[string]string) {
+				cmd := []string{"deno", "run", "--allow-read=" + workDir, "--allow-write=/workspace", "--allow-env"}
 				switch req.NetworkMode {
 				case isolation.NetworkAllow:
 					cmd = append(cmd, "--allow-net")
@@ -208,7 +300,7 @@ func runtimeExecutionConfig(rt isolation.Runtime, workDir string) (runtimeConfig
 						cmd = append(cmd, "--allow-net="+strings.Join(req.AllowedHosts, ","))
 					}
 				}
-				cmd = append(cmd, wrapperPath, codePath, argsJSON)
+				cmd = append(cmd, wrapperPath, codePath, argsPath, req.Export)
 				return cmd, nil
 			},
 		}, nil
@@ -218,9 +310,9 @@ func runtimeExecutionConfig(rt isolation.Runtime, workDir string) (runtimeConfig
 			CodeFilename:    "function.py",
 			WrapperFilename: "wrapper.py",
 			WrapperSource:   pythonWrapperSource,
-			BuildCommand: func(codePath, wrapperPath, argsJSON string, _ isolation.ExecutionRequest) ([]string, map[string]string) {
-				return []string{"python3", wrapperPath, codePath, argsJSON}, map[string]string{
-					"PYTHONPATH": workDir,
+			BuildCommand: func(codePath, wrapperPath, argsPath string, req isolation.ExecutionRequest) ([]string, map[string]string) {
+				return []string{"python3", wrapperPath, codePath, argsPath, req.Export}, map[string]string{
+					"PYTHONPATH": path.Dir(codePath) + ":" + workDir,
 				}
 			},
 		}, nil
@@ -365,17 +457,36 @@ func truncateOutput(s string) string {
 	return s
 }
 
-const nodeWrapperSource = `const codePath = process.argv[2];
-const args = JSON.parse(process.argv[3] || "{}");
+func safeProjectPath(raw string) (string, error) {
+	if raw == "" || strings.TrimSpace(raw) != raw || strings.Contains(raw, `\`) || strings.HasPrefix(raw, "/") {
+		return "", fmt.Errorf("must be a normalized relative path")
+	}
+	clean := path.Clean(raw)
+	if clean == "." || clean != raw || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("must be a normalized relative path")
+	}
+	if clean == ".everstack" || strings.HasPrefix(clean, ".everstack/") {
+		return "", fmt.Errorf("uses the reserved .everstack runtime directory")
+	}
+	return clean, nil
+}
+
+const nodeWrapperSource = `import { readFile } from "node:fs/promises";
+const codePath = process.argv[2];
+const args = JSON.parse(await readFile(process.argv[3], "utf8"));
+const exportName = process.argv[4] || "";
 const mod = await import("file://" + codePath);
-const handler = mod.default ?? mod.handler ?? mod.main ?? mod;
+const handler = exportName ? mod[exportName] : (mod.default ?? mod.handler ?? mod.main ?? mod);
+if (exportName && !(exportName in mod)) throw new Error(` + "`" + `export ${exportName} not found in ${codePath}` + "`" + `);
 const value = typeof handler === "function" ? await handler(args) : handler;
 console.log(JSON.stringify({ __result__: value }));`
 
 const denoWrapperSource = `const codePath = Deno.args[0];
-const args = JSON.parse(Deno.args[1] || "{}");
+const args = JSON.parse(await Deno.readTextFile(Deno.args[1]));
+const exportName = Deno.args[2] || "";
 const mod = await import("file://" + codePath);
-const handler = mod.default ?? mod.handler ?? mod.main ?? mod;
+const handler = exportName ? mod[exportName] : (mod.default ?? mod.handler ?? mod.main ?? mod);
+if (exportName && !(exportName in mod)) throw new Error(` + "`" + `export ${exportName} not found in ${codePath}` + "`" + `);
 const value = typeof handler === "function" ? await handler(args) : handler;
 console.log(JSON.stringify({ __result__: value }));`
 
@@ -385,13 +496,20 @@ import json
 import sys
 
 code_path = sys.argv[1]
-args = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
+with open(sys.argv[2], "r", encoding="utf-8") as args_file:
+    args = json.load(args_file)
+export_name = sys.argv[3] if len(sys.argv) > 3 else ""
 
 spec = importlib.util.spec_from_file_location("function", code_path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
-handler = getattr(mod, "handler", None) or getattr(mod, "main", None) or getattr(mod, "default", None)
+if export_name:
+    if not hasattr(mod, export_name):
+        raise AttributeError(f"export {export_name} not found in {code_path}")
+    handler = getattr(mod, export_name)
+else:
+    handler = getattr(mod, "handler", None) or getattr(mod, "main", None) or getattr(mod, "default", None)
 if callable(handler):
     if asyncio.iscoroutinefunction(handler):
         result = asyncio.run(handler(args))

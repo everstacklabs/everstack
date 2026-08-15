@@ -4461,6 +4461,10 @@
           },
           "memoryConfig": {
             "$ref": "#/components/schemas/v1AgentMemoryConfig"
+          },
+          "clearTools": {
+            "type": "boolean",
+            "description": "Explicitly clears tools. Repeated fields do not preserve presence when encoded empty, so clients cannot otherwise distinguish clear from omit."
           }
         }
       },

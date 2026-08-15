@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
 )
@@ -106,4 +108,54 @@ func TestHTTPClientInjectsRefreshingBearerAndTenantHeaders(t *testing.T) {
 		t.Fatalf("HTTPClient().Do() error = %v", err)
 	}
 	resp.Body.Close()
+}
+
+type streamingAgentsHandler struct {
+	agentsconnect.UnimplementedAgentsServiceHandler
+	t *testing.T
+}
+
+func (h streamingAgentsHandler) RunTurnStream(
+	_ context.Context,
+	req *connect.Request[agentsv1.RunTurnStreamRequest],
+	stream *connect.ServerStream[agentsv1.AgentEvent],
+) error {
+	h.t.Helper()
+	if got := req.Header().Get("Authorization"); got != "Bearer stream-token" {
+		h.t.Errorf("Authorization = %q, want configured stream bearer token", got)
+	}
+	if got := req.Header().Get("x-mf-org-id"); got != "org-stream" {
+		h.t.Errorf("x-mf-org-id = %q, want org-stream", got)
+	}
+	if got := req.Header().Get("x-mf-tenant-id"); got != "tenant-stream" {
+		h.t.Errorf("x-mf-tenant-id = %q, want tenant-stream", got)
+	}
+	return stream.Send(&agentsv1.AgentEvent{})
+}
+
+func TestAgentsStreamingInjectsBearerAndTenantHeaders(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	path, handler := agentsconnect.NewAgentsServiceHandler(streamingAgentsHandler{t: t})
+	mux.Handle(path, handler)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	factory := New(Options{
+		APIURL:      server.URL,
+		AccessToken: "stream-token",
+		OrgID:       "org-stream",
+		TenantID:    "tenant-stream",
+	})
+	stream, err := factory.AgentsStreaming().RunTurnStream(
+		context.Background(),
+		connect.NewRequest(&agentsv1.RunTurnStreamRequest{}),
+	)
+	if err != nil {
+		t.Fatalf("RunTurnStream() error = %v", err)
+	}
+	if !stream.Receive() {
+		t.Fatalf("RunTurnStream() did not receive an event: %v", stream.Err())
+	}
 }

@@ -28,9 +28,7 @@ full: true
   "description": "string",
   "model": "string",
   "systemPrompt": "string",
-  "tools": [
-    "string"
-  ],
+  "tools": [],
   "maxTurns": 0,
   "maxToolCallsPerTurn": 0,
   "enabled": true,
@@ -52,7 +50,8 @@ full: true
     "autoRetrieve": true,
     "autoRetrieveTopK": 0,
     "autoExtract": true
-  }
+  },
+  "clearTools": true
 }`}
 />
 
@@ -68,7 +67,7 @@ full: true
 curl -X PATCH "http://localhost:8089/v1/agents/{id}" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"tenantId":"string","name":"string","description":"string","model":"string","systemPrompt":"string","tools":["string"],"maxTurns":0,"maxToolCallsPerTurn":0,"enabled":true,"mode":"AGENT_MODE_UNSPECIFIED","maxSteps":0,"taskPermissionMode":"TASK_PERMISSION_MODE_UNSPECIFIED","hidden":true,"color":"string","workingDirectory":"string","mentionAlias":"string","executionPolicy":{"taskPermissionMode":"TASK_PERMISSION_MODE_UNSPECIFIED","maxSteps":0,"workingDirectory":"string"},"memoryConfig":{"enabled":true,"scope":"string","autoRetrieve":true,"autoRetrieveTopK":0,"autoExtract":true}}'
+  -d '{"tenantId":"string","name":"string","description":"string","model":"string","systemPrompt":"string","tools":[],"maxTurns":0,"maxToolCallsPerTurn":0,"enabled":true,"mode":"AGENT_MODE_UNSPECIFIED","maxSteps":0,"taskPermissionMode":"TASK_PERMISSION_MODE_UNSPECIFIED","hidden":true,"color":"string","workingDirectory":"string","mentionAlias":"string","executionPolicy":{"taskPermissionMode":"TASK_PERMISSION_MODE_UNSPECIFIED","maxSteps":0,"workingDirectory":"string"},"memoryConfig":{"enabled":true,"scope":"string","autoRetrieve":true,"autoRetrieveTopK":0,"autoExtract":true},"clearTools":true}'
 ```
 
 </Tab>
@@ -87,9 +86,7 @@ const response = await fetch("http://localhost:8089/v1/agents/{id}", {
   "description": "string",
   "model": "string",
   "systemPrompt": "string",
-  "tools": [
-    "string"
-  ],
+  "tools": [],
   "maxTurns": 0,
   "maxToolCallsPerTurn": 0,
   "enabled": true,
@@ -111,7 +108,8 @@ const response = await fetch("http://localhost:8089/v1/agents/{id}", {
     "autoRetrieve": true,
     "autoRetrieveTopK": 0,
     "autoExtract": true
-  }
+  },
+  "clearTools": true
 }),
 });
 const data = await response.json();
@@ -135,9 +133,7 @@ response = requests.patch(
   "description": "string",
   "model": "string",
   "systemPrompt": "string",
-  "tools": [
-    "string"
-  ],
+  "tools": [],
   "maxTurns": 0,
   "maxToolCallsPerTurn": 0,
   "enabled": true,
@@ -159,7 +155,8 @@ response = requests.patch(
     "autoRetrieve": true,
     "autoRetrieveTopK": 0,
     "autoExtract": true
-  }
+  },
+  "clearTools": true
 },
 )
 data = response.json()
@@ -269,6 +266,7 @@ data = response.json()
 | `mentionAlias` | `string` | No |  |
 | `executionPolicy` | `object` | No | AgentExecutionPolicy is a typed policy container for runtime controls. |
 | `memoryConfig` | `object` | No | AgentMemoryConfig configures persistent memory for an agent. |
+| `clearTools` | `boolean` | No | Explicitly clears tools when true. |
 
 
 ### Responses

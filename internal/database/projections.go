@@ -813,41 +813,6 @@ func (pm *ProjectionManager) handleFunctionUpdated(ctx context.Context, event Ev
 		args = append(args, enabled)
 		argIndex++
 	}
-	if mode, ok := payload["mode"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("mode = $%d", argIndex))
-		args = append(args, mode)
-		argIndex++
-	}
-	if maxSteps, ok := payload["max_steps"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("max_steps = $%d", argIndex))
-		args = append(args, maxSteps)
-		argIndex++
-	}
-	if taskPermissionMode, ok := payload["task_permission_mode"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("task_permission_mode = $%d", argIndex))
-		args = append(args, taskPermissionMode)
-		argIndex++
-	}
-	if hidden, ok := payload["hidden"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("hidden = $%d", argIndex))
-		args = append(args, hidden)
-		argIndex++
-	}
-	if color, ok := payload["color"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("color = $%d", argIndex))
-		args = append(args, color)
-		argIndex++
-	}
-	if workingDirectory, ok := payload["working_directory"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("working_directory = $%d", argIndex))
-		args = append(args, workingDirectory)
-		argIndex++
-	}
-	if mentionAlias, ok := payload["mention_alias"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("mention_alias = $%d", argIndex))
-		args = append(args, mentionAlias)
-		argIndex++
-	}
 	if timeoutMs, ok := payload["timeout_ms"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("timeout_ms = $%d", argIndex))
 		args = append(args, timeoutMs)
@@ -1357,7 +1322,9 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 		argIndex++
 	}
 	if toolsRaw, ok := payload["tools"].([]interface{}); ok {
-		var tools []string
+		// Preserve an explicit empty JSON array as an empty PostgreSQL array.
+		// A nil slice may otherwise be encoded as SQL NULL.
+		tools := make([]string, 0, len(toolsRaw))
 		for _, t := range toolsRaw {
 			if ts, ok := t.(string); ok {
 				tools = append(tools, ts)
@@ -1386,6 +1353,41 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 	if enabled, ok := payload["enabled"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("enabled = $%d", argIndex))
 		args = append(args, enabled)
+		argIndex++
+	}
+	if mode, ok := payload["mode"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("mode = $%d", argIndex))
+		args = append(args, mode)
+		argIndex++
+	}
+	if maxSteps, ok := payload["max_steps"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("max_steps = $%d", argIndex))
+		args = append(args, maxSteps)
+		argIndex++
+	}
+	if taskPermissionMode, ok := payload["task_permission_mode"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("task_permission_mode = $%d", argIndex))
+		args = append(args, taskPermissionMode)
+		argIndex++
+	}
+	if hidden, ok := payload["hidden"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("hidden = $%d", argIndex))
+		args = append(args, hidden)
+		argIndex++
+	}
+	if color, ok := payload["color"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("color = $%d", argIndex))
+		args = append(args, color)
+		argIndex++
+	}
+	if workingDirectory, ok := payload["working_directory"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("working_directory = $%d", argIndex))
+		args = append(args, workingDirectory)
+		argIndex++
+	}
+	if mentionAlias, ok := payload["mention_alias"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("mention_alias = $%d", argIndex))
+		args = append(args, mentionAlias)
 		argIndex++
 	}
 	if v, ok := payload["lifecycle_mode"]; ok {
@@ -1657,14 +1659,26 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 		agentID = aid
 	}
 
+	// revision_id is captured when the create-session command is handled. Do
+	// not resolve the active revision here: projections are asynchronous and a
+	// deploy between command handling and projection would pin the wrong code.
+	var revisionID interface{}
+	if rid, ok := payload["revision_id"].(string); ok && rid != "" {
+		revisionID = rid
+	}
+
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO agent_sessions (
-			id, tenant_id, agent_id, trooper_id, status, turn_count, total_tokens, metadata, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $10::timestamptz)
+			id, tenant_id, agent_id, trooper_id, revision_id,
+			status, turn_count, total_tokens, metadata, created_at, updated_at
+		) VALUES (
+			$1, $2, $3, $4, $5,
+			$6, $7, $8, $9, $10::timestamptz, $11::timestamptz
+		)
 		ON CONFLICT (id) DO UPDATE SET
 			status=EXCLUDED.status, updated_at=EXCLUDED.updated_at
 	`,
-		payload["id"], payload["tenant_id"], agentID, trooperID, payload["status"],
+		payload["id"], payload["tenant_id"], agentID, trooperID, revisionID, payload["status"],
 		payload["turn_count"], payload["total_tokens"], metadataJSON,
 		payload["created_at"], payload["updated_at"],
 	)

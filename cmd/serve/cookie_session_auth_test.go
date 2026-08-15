@@ -48,6 +48,64 @@ func TestCookieSessionAuth_NoCookieIsNoOp(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), req)
 }
 
+func TestCookieSessionAuth_BearerCarriesVerifiedHostInstanceWithoutAuthenticating(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	xdb := sqlx.NewDb(db, "sqlmock")
+
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := contextkeys.RequestInstanceScopeFromContext(r.Context())
+		if !ok {
+			t.Fatal("verified request instance scope is missing")
+		}
+		if scope.InstanceID != "instance-1" || scope.OrganizationID != "org-1" {
+			t.Fatalf("request instance scope = %+v", scope)
+		}
+		if contextkeys.GetTenantID(r.Context()) != "" {
+			t.Fatal("host resolution alone must not authenticate a tenant")
+		}
+		if contextkeys.IsTenantAuthenticated(r.Context()) {
+			t.Fatal("host resolution alone marked the request authenticated")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req.Header.Set("Authorization", "Bearer legacy-cli-token")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCookieSessionAuth_OAuthTokenExchangeCarriesVerifiedHostInstance(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	xdb := sqlx.NewDb(db, "sqlmock")
+
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := contextkeys.RequestInstanceScopeFromContext(r.Context())
+		if !ok || scope.InstanceID != "instance-1" || scope.OrganizationID != "org-1" {
+			t.Fatalf("request instance scope = %+v, present=%t", scope, ok)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestCookieSessionAuth_SignedOutMarkerSkipsEnrichment covers the half of
 // instance sign-out that the SPA can't do for itself: with the cloud's
 // parent-domain cookie still in the jar, a signed-out browser must get no

@@ -71,6 +71,13 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
         onOpenChange(false)
     }
 
+    const configurationComplete =
+        triggerType === 'cron'
+            ? cronExpression.trim().length > 0 && cronTimezone.trim().length > 0
+            : triggerType === 'event'
+              ? eventSourceAgentId.length > 0 && eventType.length > 0
+              : triggerType === 'webhook'
+
     return (
         <Dialog open={open} onOpenChange={handleClose}>
             <DialogContent className="max-w-lg">
@@ -136,7 +143,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                         <DialogFooter>
                             <Button variant="outline" onClick={handleClose}>Cancel</Button>
                             <Button
-                                disabled={!name || !triggerType}
+                                disabled={!name.trim() || !triggerType}
                                 onClick={() => setStep('config')}
                             >
                                 Next
@@ -217,7 +224,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
 
                         <DialogFooter>
                             <Button variant="outline" onClick={() => setStep('type')}>Back</Button>
-                            <Button onClick={() => setStep('limits')}>Next</Button>
+                            <Button onClick={() => setStep('limits')} disabled={!configurationComplete}>Next</Button>
                         </DialogFooter>
                     </div>
                 ) : (

@@ -1,5 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+// @vitest-environment jsdom
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { cleanup, render, screen, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRef } from 'react'
 import { FileMentionDropdown, type FileMentionDropdownHandle } from './file-mention-dropdown'
@@ -18,6 +20,11 @@ vi.mock('@/hooks/deployments/use-sandbox', () => ({
         isLoading: false,
         error: null,
     })),
+    useSandboxFileSearch: vi.fn((_sessionId: string, query: string) => ({
+        data: mockFiles.filter((file) => file.name.toLowerCase().includes(query.toLowerCase())),
+        isLoading: false,
+        error: null,
+    })),
 }))
 
 function createWrapper() {
@@ -33,7 +40,10 @@ describe('FileMentionDropdown', () => {
     let onSelect: ReturnType<typeof vi.fn>
     let onClose: ReturnType<typeof vi.fn>
 
+    afterEach(cleanup)
+
     beforeEach(() => {
+        Element.prototype.scrollIntoView = vi.fn()
         onSelect = vi.fn()
         onClose = vi.fn()
     })
@@ -108,7 +118,7 @@ describe('FileMentionDropdown', () => {
 
         // Only package.json should be visible after filter; Enter selects it
         ref.current!.handleKey('Enter')
-        expect(onSelect).toHaveBeenCalledWith('/repo/package.json')
+        expect(onSelect).toHaveBeenCalledWith('/package.json')
     })
 
     it('Escape calls onClose', () => {
@@ -184,6 +194,6 @@ describe('FileMentionDropdown', () => {
         )
 
         fireEvent.click(screen.getByText('package.json'))
-        expect(onSelect).toHaveBeenCalledWith('/repo/package.json')
+        expect(onSelect).toHaveBeenCalledWith('/package.json')
     })
 })

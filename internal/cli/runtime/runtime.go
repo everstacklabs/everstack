@@ -79,9 +79,6 @@ func Resolve(overrides Overrides) (Session, error) {
 		refreshable = token.RefreshToken != ""
 		resolved.APIKey = token.APIKey
 		resolved.OrgID = token.OrgID
-		if resolved.TenantID == "" {
-			resolved.TenantID = token.OrgID
-		}
 	}
 	if resolved.AccessToken == "" && resolved.APIKey == "" {
 		return Session{}, ErrNotLoggedIn

@@ -96,12 +96,16 @@ func printKV(cmd *cobra.Command, rows map[string]string) {
 	_ = w.Flush()
 }
 
-func requireTenantForScaffold() error {
+func requireScaffoldScope() error {
 	resolved, err := resolveSession()
 	if err != nil {
 		return err
 	}
-	if resolved.TenantID == "" {
+	// Device/OAuth sessions are scoped to the instance selected by the verified
+	// request host. Sending the login organization as tenant_id would select the
+	// wrong resource boundary. API-key calls do not carry that host binding, so
+	// they still require an explicit instance tenant.
+	if resolved.TenantID == "" && resolved.AccessToken == "" {
 		return fmt.Errorf("--tenant-id (or EVS_TENANT_ID) is required for this command")
 	}
 	return nil

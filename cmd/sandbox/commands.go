@@ -239,7 +239,7 @@ func newExecCmd() *cobra.Command {
 		Short: "Execute a command in a sandbox (phase 0 scaffold endpoint)",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireTenantForScaffold(); err != nil {
+			if err := requireScaffoldScope(); err != nil {
 				return err
 			}
 			env, err := parseEnvPairs(envPairs)
@@ -511,7 +511,7 @@ func newStopCmd() *cobra.Command {
 		Short: "Stop a sandbox (phase 3 scaffold endpoint)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireTenantForScaffold(); err != nil {
+			if err := requireScaffoldScope(); err != nil {
 				return err
 			}
 			resp, err := newClient().StopSandbox(args[0])
@@ -532,7 +532,7 @@ func newReviveCmd() *cobra.Command {
 		Short: "Revive a stopped sandbox (phase 3 scaffold endpoint)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireTenantForScaffold(); err != nil {
+			if err := requireScaffoldScope(); err != nil {
 				return err
 			}
 			resp, err := newClient().ReviveSandbox(args[0])
@@ -553,7 +553,7 @@ func newTerminateCmd() *cobra.Command {
 		Short: "Terminate a sandbox permanently (phase 3 scaffold endpoint)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := requireTenantForScaffold(); err != nil {
+			if err := requireScaffoldScope(); err != nil {
 				return err
 			}
 			resp, err := newClient().TerminateSandbox(args[0])

@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // ============================================================================
@@ -41,32 +41,33 @@ type AgentDefinitionReadModel struct {
 	DeletedAt           sql.NullString `db:"deleted_at" json:"deleted_at"`
 
 	// Persistent agent fields
-	LifecycleMode         string         `db:"lifecycle_mode" json:"lifecycle_mode"`
-	LifecycleStatus       string         `db:"lifecycle_status" json:"lifecycle_status"`
-	Icon                  sql.NullString `db:"icon" json:"icon"`
-	SoulMD                string         `db:"soul_md" json:"soul_md"`
-	IdentityMD            string         `db:"identity_md" json:"identity_md"`
-	UserMD                string         `db:"user_md" json:"user_md"`
-	RoleMD                string         `db:"role_md" json:"role_md"`
-	SandboxImage          sql.NullString `db:"sandbox_image" json:"sandbox_image"`
+	LifecycleMode         string          `db:"lifecycle_mode" json:"lifecycle_mode"`
+	LifecycleStatus       string          `db:"lifecycle_status" json:"lifecycle_status"`
+	Icon                  sql.NullString  `db:"icon" json:"icon"`
+	SoulMD                string          `db:"soul_md" json:"soul_md"`
+	IdentityMD            string          `db:"identity_md" json:"identity_md"`
+	UserMD                string          `db:"user_md" json:"user_md"`
+	RoleMD                string          `db:"role_md" json:"role_md"`
+	SandboxImage          sql.NullString  `db:"sandbox_image" json:"sandbox_image"`
 	SandboxCPULimit       sql.NullFloat64 `db:"sandbox_cpu_limit" json:"sandbox_cpu_limit"`
-	SandboxMemoryMB       sql.NullInt32  `db:"sandbox_memory_mb" json:"sandbox_memory_mb"`
-	SandboxDiskMB         sql.NullInt32  `db:"sandbox_disk_mb" json:"sandbox_disk_mb"`
-	SandboxTimeoutSeconds sql.NullInt32  `db:"sandbox_timeout_seconds" json:"sandbox_timeout_seconds"`
-	SandboxNetworkMode    sql.NullString `db:"sandbox_network_mode" json:"sandbox_network_mode"`
-	SandboxAllowedHosts   pq.StringArray `db:"sandbox_allowed_hosts" json:"sandbox_allowed_hosts"`
-	SandboxEnvVars        []byte         `db:"sandbox_env_vars" json:"sandbox_env_vars"`
-	SandboxSSHEnabled     sql.NullBool   `db:"sandbox_ssh_enabled" json:"sandbox_ssh_enabled"`
-	SandboxGitRepoURL     sql.NullString `db:"sandbox_git_repo_url" json:"sandbox_git_repo_url"`
-	SandboxGitBranch      sql.NullString `db:"sandbox_git_branch" json:"sandbox_git_branch"`
-	DBSqlitePath          sql.NullString `db:"db_sqlite_path" json:"db_sqlite_path"`
-	DBLanceDBPath         sql.NullString `db:"db_lancedb_path" json:"db_lancedb_path"`
-	DBRedbPath            sql.NullString `db:"db_redb_path" json:"db_redb_path"`
-	MaxConcurrentWorkers  sql.NullInt32  `db:"max_concurrent_workers" json:"max_concurrent_workers"`
-	WorkerPoolConfig      []byte         `db:"worker_pool_config" json:"worker_pool_config"`
-	SandboxID             sql.NullString `db:"sandbox_id" json:"sandbox_id"`
-	PrimarySessionID      sql.NullString `db:"primary_session_id" json:"primary_session_id"`
-	HasActiveTurn         bool           `db:"has_active_turn" json:"has_active_turn"`
+	SandboxMemoryMB       sql.NullInt32   `db:"sandbox_memory_mb" json:"sandbox_memory_mb"`
+	SandboxDiskMB         sql.NullInt32   `db:"sandbox_disk_mb" json:"sandbox_disk_mb"`
+	SandboxTimeoutSeconds sql.NullInt32   `db:"sandbox_timeout_seconds" json:"sandbox_timeout_seconds"`
+	SandboxNetworkMode    sql.NullString  `db:"sandbox_network_mode" json:"sandbox_network_mode"`
+	SandboxAllowedHosts   pq.StringArray  `db:"sandbox_allowed_hosts" json:"sandbox_allowed_hosts"`
+	SandboxEnvVars        []byte          `db:"sandbox_env_vars" json:"sandbox_env_vars"`
+	SandboxSSHEnabled     sql.NullBool    `db:"sandbox_ssh_enabled" json:"sandbox_ssh_enabled"`
+	SandboxGitRepoURL     sql.NullString  `db:"sandbox_git_repo_url" json:"sandbox_git_repo_url"`
+	SandboxGitBranch      sql.NullString  `db:"sandbox_git_branch" json:"sandbox_git_branch"`
+	DBSqlitePath          sql.NullString  `db:"db_sqlite_path" json:"db_sqlite_path"`
+	DBLanceDBPath         sql.NullString  `db:"db_lancedb_path" json:"db_lancedb_path"`
+	DBRedbPath            sql.NullString  `db:"db_redb_path" json:"db_redb_path"`
+	MaxConcurrentWorkers  sql.NullInt32   `db:"max_concurrent_workers" json:"max_concurrent_workers"`
+	WorkerPoolConfig      []byte          `db:"worker_pool_config" json:"worker_pool_config"`
+	SandboxID             sql.NullString  `db:"sandbox_id" json:"sandbox_id"`
+	PrimarySessionID      sql.NullString  `db:"primary_session_id" json:"primary_session_id"`
+	ActiveRevisionID      sql.NullString  `db:"active_revision_id" json:"active_revision_id"`
+	HasActiveTurn         bool            `db:"has_active_turn" json:"has_active_turn"`
 }
 
 // AgentSessionReadModel maps to agent_sessions table.
@@ -74,6 +75,7 @@ type AgentSessionReadModel struct {
 	ID               string         `db:"id" json:"id"`
 	TenantID         string         `db:"tenant_id" json:"tenant_id"`
 	AgentID          sql.NullString `db:"agent_id" json:"agent_id"`
+	RevisionID       sql.NullString `db:"revision_id" json:"revision_id"`
 	Status           string         `db:"status" json:"status"`
 	TurnCount        int32          `db:"turn_count" json:"turn_count"`
 	TotalTokens      int32          `db:"total_tokens" json:"total_tokens"`
@@ -87,10 +89,10 @@ type AgentSessionReadModel struct {
 	ChannelConfigID  sql.NullString `db:"channel_config_id" json:"channel_config_id"`
 	PlatformUserID   sql.NullString `db:"platform_user_id" json:"platform_user_id"`
 	PlatformUserName sql.NullString `db:"platform_user_name" json:"platform_user_name"`
-	TrooperID      sql.NullString `db:"trooper_id" json:"trooper_id"`
-	HibernatedAt   sql.NullString `db:"hibernated_at" json:"hibernated_at"`
-	PendingSteers  []byte         `db:"pending_steers" json:"pending_steers"`
-	Summary        sql.NullString `db:"summary" json:"summary"`
+	TrooperID        sql.NullString `db:"trooper_id" json:"trooper_id"`
+	HibernatedAt     sql.NullString `db:"hibernated_at" json:"hibernated_at"`
+	PendingSteers    []byte         `db:"pending_steers" json:"pending_steers"`
+	Summary          sql.NullString `db:"summary" json:"summary"`
 }
 
 // AgentSessionTurnReadModel maps to agent_session_turns table.
@@ -210,12 +212,12 @@ func (q GetSessionByIDQuery) Validate() error {
 // ListSessionsQuery retrieves sessions with optional filters.
 type ListSessionsQuery struct {
 	query.BaseQuery
-	TenantID    string  `json:"tenant_id"`
-	AgentID     *string `json:"agent_id,omitempty"`
+	TenantID  string  `json:"tenant_id"`
+	AgentID   *string `json:"agent_id,omitempty"`
 	TrooperID *string `json:"trooper_id,omitempty"`
-	Status      *string `json:"status,omitempty"`
-	QLimit      int     `json:"limit,omitempty"`
-	QOffset     int     `json:"offset,omitempty"`
+	Status    *string `json:"status,omitempty"`
+	QLimit    int     `json:"limit,omitempty"`
+	QOffset   int     `json:"offset,omitempty"`
 }
 
 func NewListSessionsQuery(tenantID string, agentID, status *string, limit, offset int) *ListSessionsQuery {

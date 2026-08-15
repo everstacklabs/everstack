@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
 )
 
 // ParallelTasksHandler implements the parallel_tasks synthetic tool.
@@ -265,9 +265,9 @@ func (h *ParallelTasksHandler) runChild(
 			SessionID: parentInput.SessionID,
 			Timestamp: time.Now(),
 			Data: map[string]interface{}{
-				"parallel_task":   true,
-				"batch_id":        batchID,
-				"task_index":      idx,
+				"parallel_task":    true,
+				"batch_id":         batchID,
+				"task_index":       idx,
 				"task_instruction": truncateStr(instruction, 200),
 			},
 		})
@@ -285,7 +285,7 @@ func (h *ParallelTasksHandler) runChild(
 		MaxIterations:       25,
 		MaxToolCallsPerTurn: 0, // unlimited
 		MaxHistoryMessages:  100,
-		EnableStreaming:      false,
+		EnableStreaming:     false,
 		TurnTimeout:         h.Tracker.Config.ChildTimeout,
 	}
 
@@ -325,6 +325,10 @@ func (h *ParallelTasksHandler) runChild(
 						ParentMode:         "subagent",
 						BranchStore:        h.BranchStore,
 						ParentSandboxCtx:   spawnH.ParentSandboxCtx,
+						RevisionStore:      spawnH.RevisionStore,
+						ProjectRuntime:     spawnH.ProjectRuntime,
+						SandboxManager:     spawnH.SandboxManager,
+						BrowserPool:        spawnH.BrowserPool,
 					}
 					childInterceptor.RegisterHandler(childSpawnHandler)
 				}

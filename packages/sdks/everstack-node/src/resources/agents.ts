@@ -1349,6 +1349,7 @@ export class Agents {
       model: params.model,
       systemPrompt: params.system_prompt,
       tools: params.tools ?? [],
+      clearTools: params.tools !== undefined && params.tools.length === 0,
       maxTurns: params.max_turns,
       maxToolCallsPerTurn: params.max_tool_calls_per_turn,
       enabled: params.enabled,

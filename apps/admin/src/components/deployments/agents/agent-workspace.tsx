@@ -8,6 +8,7 @@ import { toDate } from '@everstack/client'
 import { AgentLinkType } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { materialOceanTheme } from '@/components/deployments/functions/code-editor'
 import { listAgentTriggers } from '@/server/agent-triggers'
+import { getActiveAgentRevision } from '@/server/agents'
 import { useAgents, useAgentLinks } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
 import { useSession } from '@/hooks/auth/use-auth'
@@ -17,6 +18,7 @@ import {
   buildFileTree,
   type ProjectedAgent,
   type ProjectedFunction,
+  type ProjectedRevision,
   type ProjectedTrigger,
   type SyncState,
   type TreeNode,
@@ -196,6 +198,7 @@ function FileTree({
 
 export function AgentWorkspace() {
   const { data: agents = [], isLoading, error } = useAgents()
+  const orgId = useOrganizationId()
   const [agentId, setAgentId] = useState<string>('')
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
 
@@ -227,6 +230,16 @@ export function AgentWorkspace() {
     [rootAgent, subagents],
   )
   const triggerQueries = useTriggersForAgents(triggerAgentIds)
+  const revisionQueries = useQueries({
+    queries: triggerAgentIds.map((id) => ({
+      queryKey: ['agent-revisions', orgId, id],
+      queryFn: () => getActiveAgentRevision(id, orgId),
+      enabled: !!id && !!orgId,
+      refetchOnWindowFocus: false,
+      staleTime: 30_000,
+    })),
+  })
+  const revisionError = revisionQueries.find((query) => query.error)?.error
 
   const workspace = useMemo(() => {
     if (!rootAgent) return null
@@ -247,16 +260,30 @@ export function AgentWorkspace() {
       return index >= 0 ? (triggerQueries[index]?.data ?? []) : []
     }
 
+    const revisionFor = (id: string): ProjectedRevision | undefined => {
+      const index = triggerAgentIds.indexOf(id)
+      return index >= 0 ? (revisionQueries[index]?.data ?? undefined) : undefined
+    }
+
     return buildAgentWorkspace({
       agent: toProjected(rootAgent),
+      revision: revisionFor(rootAgent.id),
       functions: fnMap,
       triggers: triggersFor(rootAgent.id),
       subagents: subagents.map((a) => ({
         agent: toProjected(a),
+        revision: revisionFor(a.id),
         triggers: triggersFor(a.id),
       })),
     })
-  }, [functions, rootAgent, subagents, triggerAgentIds, triggerQueries])
+  }, [
+    functions,
+    revisionQueries,
+    rootAgent,
+    subagents,
+    triggerAgentIds,
+    triggerQueries,
+  ])
 
   const tree = useMemo(
     () => (workspace ? buildFileTree(workspace.files) : []),
@@ -275,7 +302,7 @@ export function AgentWorkspace() {
     )
   }, [selectedPath, workspace])
 
-  if (isLoading) {
+  if (isLoading || revisionQueries.some((query) => query.isLoading)) {
     return (
       <div className="flex h-full items-center justify-center text-white/70 light:text-black/70">
         <Loader loaderText="Loading agents..." />
@@ -283,7 +310,8 @@ export function AgentWorkspace() {
     )
   }
 
-  if (error) {
+  if (error || revisionError) {
+    const loadError = error ?? revisionError
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
         <Iconify.Icon
@@ -291,10 +319,10 @@ export function AgentWorkspace() {
           className="size-6 text-red-300"
         />
         <p className="text-sm text-white light:text-brand-main-50">
-          Agents could not be loaded
+          Agent workspace could not be loaded
         </p>
         <p className="text-xs text-white/45 light:text-black/45">
-          {error.message}
+          {loadError instanceof Error ? loadError.message : String(loadError)}
         </p>
       </div>
     )
@@ -340,6 +368,13 @@ export function AgentWorkspace() {
         </Select>
 
         <SyncBadge sync={workspace.sync} agentName={rootAgent.name} />
+
+        {workspace.revision && (
+          <span className="rounded bg-brand-main-800/70 px-2 py-1 font-mono text-[11px] text-white/45 light:text-black/45">
+            revision {workspace.revision.number} ·{' '}
+            {workspace.revision.digest.slice(0, 8)}
+          </span>
+        )}
 
         <div className="ml-auto flex items-center gap-2">
           <span className="text-[11px] text-white/35 light:text-black/35">

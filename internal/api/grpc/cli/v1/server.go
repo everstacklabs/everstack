@@ -55,17 +55,20 @@ type apiKeyContext struct {
 // resolveAPIKeyContext extracts user_id and org_id from the API key used to authenticate.
 // Falls back to context keys if available.
 func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header) (*apiKeyContext, error) {
-	// First check if context already has what we need
+	// A verified bearer carries both identities explicitly: organization is
+	// the account/membership boundary, while context TenantID may be the
+	// hostname-selected instance. Decode the token first so Whoami never
+	// reports an instance UUID as the organization ID.
+	if auth := header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		token := strings.TrimPrefix(auth, "Bearer ")
+		return s.resolveJWTContext(ctx, token)
+	}
+
+	// API-key authentication can use the principal installed by middleware.
 	userID := contextkeys.GetUserID(ctx)
 	orgID := contextkeys.GetTenantID(ctx)
 	if userID != "" && orgID != "" {
 		return &apiKeyContext{UserID: userID, OrgID: orgID}, nil
-	}
-
-	// Check for Bearer token (JWT from device flow)
-	if auth := header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		token := strings.TrimPrefix(auth, "Bearer ")
-		return s.resolveJWTContext(ctx, token)
 	}
 
 	// Check for API key

@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -159,6 +161,27 @@ func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
 			return next(ctx, req)
 		}
 	}
+}
+
+// Agents returns a Connect client for the AgentsService.
+func (f *Factory) Agents() agentsconnect.AgentsServiceClient {
+	return agentsconnect.NewAgentsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// AgentsStreaming returns an authenticated AgentsService client without a
+// request timeout so RunTurnStream can remain open for long-running turns.
+func (f *Factory) AgentsStreaming() agentsconnect.AgentsServiceClient {
+	return agentsconnect.NewAgentsServiceClient(&http.Client{
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Functions returns a Connect client for the FunctionsService.
+func (f *Factory) Functions() functionsconnect.FunctionsServiceClient {
+	return functionsconnect.NewFunctionsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
 // Whoami calls the CLI identity endpoint, which supports both API keys and

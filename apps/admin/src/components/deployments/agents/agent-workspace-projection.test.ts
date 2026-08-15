@@ -47,6 +47,86 @@ function parseYaml(
 }
 
 describe('buildAgentWorkspace', () => {
+  it('uses immutable revision files verbatim, including imported source modules', () => {
+    const encoder = new TextEncoder()
+    const ws = buildAgentWorkspace({
+      agent: agent(),
+      revision: {
+        id: 'rev-2',
+        number: 2,
+        digest: 'abcdef0123456789',
+        files: [
+          {
+            path: 'agent.yaml',
+            content: encoder.encode('name: support-bot\nmodel: model\n'),
+          },
+          {
+            path: 'src/main.ts',
+            content: encoder.encode("import { value } from './value.ts'\n"),
+          },
+          {
+            path: 'src/value.ts',
+            content: encoder.encode("export const value = 'ok'\n"),
+          },
+        ],
+      },
+      functions: fnMap({
+        name: 'stale_global_function',
+        runtime: 'deno',
+        code: 'must not be projected',
+      }),
+      triggers: [],
+      subagents: [],
+    })
+
+    expect(fileAt(ws.files, 'src/main.ts').content).toContain('./value.ts')
+    expect(fileAt(ws.files, 'src/value.ts').content).toContain("'ok'")
+    expect(
+      ws.files.some((file) => file.content === 'must not be projected'),
+    ).toBe(false)
+    expect(ws.revision).toEqual({
+      id: 'rev-2',
+      number: 2,
+      digest: 'abcdef0123456789',
+    })
+  })
+
+  it('keeps a linked legacy subagent visible beside a revision-backed root', () => {
+    const encoder = new TextEncoder()
+    const ws = buildAgentWorkspace({
+      agent: agent(),
+      revision: {
+        id: 'rev-root',
+        number: 3,
+        digest: 'root-digest',
+        files: [
+          {
+            path: 'agent.yaml',
+            content: encoder.encode(
+              'name: support-bot\nmodel: model\nsubagents: [./subagents/risk-reviewer]\n',
+            ),
+          },
+        ],
+      },
+      functions: fnMap(),
+      triggers: [],
+      subagents: [
+        {
+          agent: agent({
+            id: 'agt_child',
+            name: 'risk-reviewer',
+            systemPrompt: 'Review risk.',
+          }),
+          triggers: [],
+        },
+      ],
+    })
+
+    expect(
+      fileAt(ws.files, 'subagents/risk-reviewer/instructions.md').content,
+    ).toBe('Review risk.\n')
+  })
+
   it('writes instructions, agent.yaml and function-backed tool sources', () => {
     const ws = buildAgentWorkspace({
       agent: agent({ tools: ['web_search', 'get_time', 'score'] }),
