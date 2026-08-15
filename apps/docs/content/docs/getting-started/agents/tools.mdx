@@ -123,6 +123,8 @@ Everstack supports the [Model Context Protocol (MCP)](/getting-started/mcp/overv
 
 MCP tools are useful for integrating with third-party services, existing tool infrastructure, or specialized capabilities that live outside Everstack.
 
+Federated MCP tools appear in the `tools` array under a namespaced name, `mcp__<server>__<tool>`, and are opt-in per agent exactly like built-in tools. For naming rules, attachment, result handling, and approval patterns, see [MCP Tools in Agents](/getting-started/mcp/agent-tools).
+
 ## Tool execution flow
 
 When the model decides to call a tool:

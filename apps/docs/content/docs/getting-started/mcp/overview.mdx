@@ -55,7 +55,9 @@ You can combine both in the same agent. An agent might use built-in shell execut
 
 ## Server health monitoring
 
-Everstack monitors the health of registered MCP servers. If a server becomes unreachable, its tools are marked as unavailable and agents will not attempt to call them. Health status is visible in the admin UI so you can quickly identify and resolve connectivity issues.
+Everstack pings registered MCP servers on an interval and records the result. Health status is visible in the admin UI so you can quickly identify and resolve connectivity issues.
+
+Health is observational rather than a gate: an unhealthy server keeps its tools attached to agents, and those calls fail until it recovers. Disabling the server is what removes its tools from circulation. See [Health checks](/getting-started/mcp/server-management).
 
 ## Authentication support
 
@@ -80,7 +82,17 @@ MCP server registrations are scoped to a tenant. Servers registered in one tenan
 - You only need the LLM to generate text without calling external systems
 - Your integration is a simple webhook (use sandbox webhooks instead)
 
+## Everstack as an MCP server
+
+The gateway described above is the outbound direction: Everstack connects out to servers you register. Everstack also serves the inbound direction, exposing its own tools (your agents, memory, and web tools) to external MCP clients such as Claude Desktop, Cursor, and Google ADK.
+
+The two are independent. You can register external servers without publishing anything, publish without registering anything, or do both.
+
+See [Everstack MCP Server](/getting-started/mcp/everstack-mcp-server).
+
 ## Next steps
 
 - [Server Management](/getting-started/mcp/server-management) -- Registering, configuring, and monitoring MCP servers.
+- [MCP Tools in Agents](/getting-started/mcp/agent-tools) -- Naming, attaching, and executing federated tools inside agents.
+- [Everstack MCP Server](/getting-started/mcp/everstack-mcp-server) -- Connecting external MCP clients to Everstack.
 - [MCP API Reference](/api-reference/mcp) -- Full API documentation for server registration and tool discovery.
