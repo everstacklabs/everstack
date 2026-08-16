@@ -84,7 +84,7 @@ func TestPostgresManagedDefaultsCreatesAndRepairsOneStableDefault(t *testing.T) 
 	// A subsequent repair keeps both the public identity and physical placement,
 	// even if the bootstrap cell configured for new tenants has changed.
 	legacyCellID := "r2-eu-legacy"
-	legacyPrefix := "tenants/existing-opaque-prefix"
+	legacyPrefix := ManagedTenantPrefix("tenant-a-legacy-placement")
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta("SELECT set_config('app.current_tenant', $1, true)")).
 		WithArgs(tenantID).

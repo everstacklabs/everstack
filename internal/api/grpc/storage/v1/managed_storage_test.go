@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -42,10 +44,10 @@ func (h fixedStorageConfigListHandler) Handle(context.Context, querypkg.Query) (
 	return h.configs, nil
 }
 
-func (r *recordingManagedResolver) ResolveManagedStore(_ context.Context, tenantID, cellID, pathPrefix string) (storagepkg.ObjectStore, error) {
-	r.tenantID = tenantID
-	r.cellID = cellID
-	r.pathPrefix = pathPrefix
+func (r *recordingManagedResolver) ResolveManagedStore(_ context.Context, connection storagepkg.ManagedConnection) (storagepkg.ObjectStore, error) {
+	r.tenantID = connection.TenantID
+	r.cellID = connection.CellID
+	r.pathPrefix = connection.PathPrefix
 	return r.store, r.err
 }
 
@@ -98,6 +100,55 @@ func TestGetStoreForManagedConfigUsesInternalResolverWithoutTenantCredentials(t 
 	}
 }
 
+func TestManagedStoreResolutionFailsClosedWithoutLeakingPlacement(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   storagequery.StorageConfigReadModel
+		resolver *recordingManagedResolver
+		wantCode connect.Code
+	}{
+		{
+			name: "cross-tenant placement",
+			config: storagequery.StorageConfigReadModel{
+				ID: "managed-config", TenantID: "tenant-2", Provider: storagepkg.ProviderEverstack,
+				ManagementMode: storagepkg.ManagementSystem, ManagedCellID: "r2-eu-production",
+				ManagedPathPrefix: "tenants/opaque", IsDefault: true, Enabled: true,
+			},
+			resolver: &recordingManagedResolver{store: inertObjectStore{}},
+			wantCode: connect.CodeInternal,
+		},
+		{
+			name: "cell unavailable",
+			config: storagequery.StorageConfigReadModel{
+				ID: "managed-config", TenantID: "tenant-1", Provider: storagepkg.ProviderEverstack,
+				ManagementMode: storagepkg.ManagementSystem, ManagedCellID: "r2-eu-production",
+				ManagedPathPrefix: "tenants/opaque", IsDefault: true, Enabled: true,
+			},
+			resolver: &recordingManagedResolver{err: errors.New("physical endpoint secret")},
+			wantCode: connect.CodeUnavailable,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, _ := storageCommandAndConfigContext(t, &test.config)
+			server := CreateServerWithSecurityDeps(context.Background(), nil, nil, nil, nil)
+			server.SetManagedStorage(nil, test.resolver)
+
+			_, _, err := server.getStoreForConfig(ctx, test.config.ID, "tenant-1")
+			if connect.CodeOf(err) != test.wantCode {
+				t.Fatalf("getStoreForConfig() code = %v, want %v (err=%v)", connect.CodeOf(err), test.wantCode, err)
+			}
+			if strings.Contains(err.Error(), "physical endpoint secret") || strings.Contains(err.Error(), "r2-eu-production") {
+				t.Fatalf("getStoreForConfig() leaked placement details: %v", err)
+			}
+			if test.name == "cross-tenant placement" && test.resolver.tenantID != "" {
+				t.Fatalf("resolver called for cross-tenant placement: tenant=%q", test.resolver.tenantID)
+			}
+		})
+	}
+}
+
 func TestManagedDefaultTakesPrecedenceOverLegacyCloudStore(t *testing.T) {
 	managedConfig := storagequery.StorageConfigReadModel{
 		ID: "managed-config", TenantID: "tenant-1", Provider: storagepkg.ProviderEverstack,
@@ -131,6 +182,49 @@ func TestManagedDefaultTakesPrecedenceOverLegacyCloudStore(t *testing.T) {
 	}
 	if len(ensurer.tenantIDs) != 1 || ensurer.tenantIDs[0] != "tenant-1" {
 		t.Fatalf("EnsureDefault() tenant calls = %#v", ensurer.tenantIDs)
+	}
+}
+
+func TestListStorageConfigsEnsuresAndRedactsManagedDefault(t *testing.T) {
+	managedConfig := storagequery.StorageConfigReadModel{
+		ID: "managed-config", TenantID: "tenant-1", Provider: storagepkg.ProviderEverstack,
+		Endpoint: "https://physical.example", Region: "auto", Bucket: "physical-bucket",
+		PathPrefix: "should-not-leak", CredentialRef: "storagecred_should_not_leak",
+		ManagementMode: storagepkg.ManagementSystem, ManagedCellID: "r2-eu-production",
+		ManagedPathPrefix: "tenants/opaque", IsDefault: true, Enabled: true,
+	}
+	ctx, _ := storageCommandContext(t)
+	queryBus := querypkg.NewQueryBus()
+	queryBus.RegisterHandler(fixedStorageConfigListHandler{configs: []storagequery.StorageConfigReadModel{managedConfig}})
+	system, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	system.QueryBus = queryBus
+
+	ensurer := &recordingManagedEnsurer{connection: &storagepkg.ManagedConnection{
+		ConfigID: managedConfig.ID, TenantID: managedConfig.TenantID,
+		CellID: managedConfig.ManagedCellID, PathPrefix: managedConfig.ManagedPathPrefix,
+	}}
+	server := CreateServerWithSecurityDeps(context.Background(), nil, nil, nil, nil)
+	server.SetManagedStorage(ensurer, &recordingManagedResolver{})
+
+	response, err := server.ListStorageConfigs(ctx, connect.NewRequest(&storagepb.ListStorageConfigsRequest{}))
+	if err != nil {
+		t.Fatalf("ListStorageConfigs() error = %v", err)
+	}
+	if len(ensurer.tenantIDs) != 1 || ensurer.tenantIDs[0] != "tenant-1" {
+		t.Fatalf("EnsureDefault() tenant calls = %#v", ensurer.tenantIDs)
+	}
+	if len(response.Msg.GetConfigs()) != 1 {
+		t.Fatalf("ListStorageConfigs() configs = %d, want 1", len(response.Msg.GetConfigs()))
+	}
+	config := response.Msg.GetConfigs()[0]
+	if config.GetProvider() != storagepb.StorageProvider_STORAGE_PROVIDER_EVERSTACK || !config.GetSystemManaged() {
+		t.Fatalf("managed response provider=%v system_managed=%t", config.GetProvider(), config.GetSystemManaged())
+	}
+	if config.GetEndpoint() != "" || config.GetRegion() != "" || config.GetBucket() != "" || config.GetPathPrefix() != "" {
+		t.Fatalf("managed list response exposes physical placement: %#v", config)
 	}
 }
 

@@ -153,14 +153,18 @@ func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID strin
 		}
 	}
 
-	if cfg.ManagementMode == storagepkg.ManagementSystem || cfg.Provider == storagepkg.ProviderEverstack {
-		if cfg.ManagementMode != storagepkg.ManagementSystem || cfg.Provider != storagepkg.ProviderEverstack {
+	if isManagedStorageConfig(cfg) {
+		if cfg.ManagementMode != storagepkg.ManagementSystem ||
+			cfg.Provider != storagepkg.ProviderEverstack ||
+			cfg.TenantID != tenantID ||
+			strings.TrimSpace(cfg.ManagedCellID) == "" ||
+			strings.TrimSpace(cfg.ManagedPathPrefix) == "" {
 			return nil, nil, connect.NewError(connect.CodeInternal, errors.New("invalid managed storage connection"))
 		}
 		if s.managedResolver == nil {
 			return nil, nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Everstack Storage cell resolver is not configured"))
 		}
-		store, err := s.managedResolver.ResolveManagedStore(ctx, tenantID, cfg.ManagedCellID, cfg.ManagedPathPrefix)
+		store, err := s.managedResolver.ResolveManagedStore(ctx, managedConnectionFromReadModel(cfg))
 		if err != nil {
 			return nil, nil, connect.NewError(connect.CodeUnavailable, errors.New("Everstack Storage cell is unavailable"))
 		}
@@ -242,14 +246,6 @@ func (s *Server) ConfigureStorage(ctx context.Context, req *connect.Request[stor
 	}
 	if req.Msg.GetProvider() == storagepb.StorageProvider_STORAGE_PROVIDER_EVERSTACK {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("Everstack Storage connections are managed by the system"))
-	}
-	switch req.Msg.GetProvider() {
-	case storagepb.StorageProvider_STORAGE_PROVIDER_S3,
-		storagepb.StorageProvider_STORAGE_PROVIDER_R2,
-		storagepb.StorageProvider_STORAGE_PROVIDER_MINIO,
-		storagepb.StorageProvider_STORAGE_PROVIDER_GCS:
-	default:
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("unsupported storage provider"))
 	}
 	if s.managedDefaults != nil && req.Msg.GetIsDefault() {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Everstack Storage is the system-managed default"))
@@ -407,7 +403,7 @@ func (s *Server) UpdateStorageConfig(ctx context.Context, req *connect.Request[s
 	if err != nil {
 		return nil, err
 	}
-	if current.ManagementMode == storagepkg.ManagementSystem || current.Provider == storagepkg.ProviderEverstack {
+	if isManagedStorageConfig(current) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Everstack Storage connections cannot be modified"))
 	}
 	userID := contextkeys.GetUserID(ctx)
@@ -517,7 +513,7 @@ func (s *Server) DeleteStorageConfig(ctx context.Context, req *connect.Request[s
 	if err != nil {
 		return nil, err
 	}
-	if current.ManagementMode == storagepkg.ManagementSystem || current.Provider == storagepkg.ProviderEverstack {
+	if isManagedStorageConfig(current) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Everstack Storage connections cannot be deleted"))
 	}
 
@@ -1287,7 +1283,7 @@ func stringToPurpose(s string) storagepb.ObjectPurpose {
 }
 
 func configReadModelToProto(rm *storagequery.StorageConfigReadModel) *storagepb.StorageConfig {
-	if rm.ManagementMode == storagepkg.ManagementSystem || rm.Provider == storagepkg.ProviderEverstack {
+	if isManagedStorageConfig(rm) {
 		return &storagepb.StorageConfig{
 			Id:            rm.ID,
 			TenantId:      rm.TenantID,
@@ -1312,6 +1308,21 @@ func configReadModelToProto(rm *storagequery.StorageConfigReadModel) *storagepb.
 		CreatedAt:     timestamppb.New(rm.CreatedAt),
 		UpdatedAt:     timestamppb.New(rm.UpdatedAt),
 		SystemManaged: false,
+	}
+}
+
+func isManagedStorageConfig(rm *storagequery.StorageConfigReadModel) bool {
+	return rm != nil && (rm.ManagementMode == storagepkg.ManagementSystem || rm.Provider == storagepkg.ProviderEverstack)
+}
+
+func managedConnectionFromReadModel(rm *storagequery.StorageConfigReadModel) storagepkg.ManagedConnection {
+	return storagepkg.ManagedConnection{
+		ConfigID:   rm.ID,
+		TenantID:   rm.TenantID,
+		CellID:     rm.ManagedCellID,
+		PathPrefix: rm.ManagedPathPrefix,
+		CreatedAt:  rm.CreatedAt,
+		UpdatedAt:  rm.UpdatedAt,
 	}
 }
 

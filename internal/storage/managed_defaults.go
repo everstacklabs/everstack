@@ -16,9 +16,12 @@ import (
 )
 
 const (
-	ProviderEverstack  = "everstack"
+	// ProviderEverstack is the logical provider exposed for system-managed storage.
+	ProviderEverstack = "everstack"
+	// ManagementCustomer marks a storage connection owned by the tenant.
 	ManagementCustomer = "customer"
-	ManagementSystem   = "system"
+	// ManagementSystem marks a storage connection owned by Everstack.
+	ManagementSystem = "system"
 )
 
 // ManagedConnection is the internal placement record for a tenant's logical
@@ -44,14 +47,18 @@ type ManagedDefaultEnsurer interface {
 // object store. Implementations own physical endpoints, buckets and platform
 // credentials; callers provide none of those values.
 type ManagedStoreResolver interface {
-	ResolveManagedStore(ctx context.Context, tenantID, cellID, pathPrefix string) (ObjectStore, error)
+	ResolveManagedStore(ctx context.Context, connection ManagedConnection) (ObjectStore, error)
 }
 
+// PostgresManagedDefaults persists one stable managed storage connection per tenant.
 type PostgresManagedDefaults struct {
 	db     *sqlx.DB
 	cellID string
 }
 
+// NewPostgresManagedDefaults creates a managed-default provisioner for new
+// tenants in cellID. Existing placements remain unchanged when the bootstrap
+// cell changes.
 func NewPostgresManagedDefaults(db *sqlx.DB, cellID string) (*PostgresManagedDefaults, error) {
 	if db == nil {
 		return nil, errors.New("managed storage database is required")
@@ -76,6 +83,7 @@ func ManagedTenantPrefix(tenantID string) string {
 	return "tenants/" + hex.EncodeToString(digest[:])
 }
 
+// EnsureDefault creates or repairs the tenant's managed storage connection.
 func (s *PostgresManagedDefaults) EnsureDefault(ctx context.Context, tenantID string) (*ManagedConnection, error) {
 	tenantID = strings.TrimSpace(tenantID)
 	if tenantID == "" {
