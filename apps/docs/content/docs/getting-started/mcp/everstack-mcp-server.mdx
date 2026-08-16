@@ -26,7 +26,7 @@ Every request authenticates with an Everstack API key sent as a Bearer token:
 Authorization: Bearer YOUR_EVERSTACK_API_KEY
 ```
 
-Clients that cannot set an `Authorization` header may send the key in `x-everstack-api-key` instead.
+Clients that cannot set an `Authorization` header may send the key in `x-evs-api-key` instead.
 
 The key resolves the tenant, and that tenant is the isolation boundary for the whole request. There is no anonymous mode and no fallback tenant: a request with a missing, unknown, or revoked key gets `401 Unauthorized` with a `WWW-Authenticate: Bearer` challenge.
 

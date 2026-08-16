@@ -32,7 +32,7 @@ echo "Making request with non-existent model..."
 CORRELATION_ID_1=$(openssl rand -hex 8)
 curl -X POST "$GATEWAY_URL/everstack.gateway.v1.GatewayService/ChatCompletion" \
   -H "Content-Type: application/json" \
-  -H "x-mf-api-key: $API_KEY" \
+  -H "x-evs-api-key: $API_KEY" \
   -H "x-correlation-id: $CORRELATION_ID_1" \
   -d '{
     "messages": [{

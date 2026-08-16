@@ -83,7 +83,7 @@ func TestChatCompletionCreate(t *testing.T) {
 		if r.Method != "POST" {
 			t.Errorf("unexpected method: %s", r.Method)
 		}
-		if r.Header.Get("x-mf-api-key") != "pk_test" {
+		if r.Header.Get("x-evs-api-key") != "pk_test" {
 			t.Errorf("missing api key header")
 		}
 

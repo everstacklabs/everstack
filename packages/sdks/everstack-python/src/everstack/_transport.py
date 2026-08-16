@@ -16,10 +16,10 @@ from ._errors import (
 GATEWAY_URL = "https://gateway.everstack.ai"
 
 # Header names matching the Node SDK transport
-_HEADER_API_KEY = "x-mf-api-key"
-_HEADER_PROVIDER = "x-mf-provider"
-_HEADER_ORG_ID = "x-mf-org-id"
-_HEADER_USER_ID = "x-mf-user-id"
+_HEADER_API_KEY = "x-evs-api-key"
+_HEADER_PROVIDER = "x-evs-provider"
+_HEADER_ORG_ID = "x-evs-org-id"
+_HEADER_USER_ID = "x-evs-user-id"
 
 
 class Transport:

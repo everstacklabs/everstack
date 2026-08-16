@@ -21,7 +21,8 @@ const (
 // caller-supplied session id.
 var sessionIDHeaders = []string{
 	common.XSessionID,
-	common.EverstackSessionID,
+	common.EverstackSessionID, // canonical x-evs-session-id
+	common.LegacyMFSessionID,  // legacy x-mf-session-id (backward compat)
 }
 
 // ExtractSessionID returns a caller-supplied session ID from context or
@@ -67,7 +68,8 @@ func GetSessionID(ctx context.Context) string {
 // independently of session boundaries.
 var threadIDHeaders = []string{
 	common.XThreadID,
-	common.EverstackThreadID,
+	common.EverstackThreadID, // canonical x-evs-thread-id
+	common.LegacyMFThreadID,  // legacy x-mf-thread-id (backward compat)
 }
 
 // ExtractThreadID returns a caller-supplied thread ID from context or headers,

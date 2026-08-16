@@ -284,10 +284,10 @@ export class Traces {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        // OTLP ingest authenticates via Bearer / x-everstack-api-key (its own
-        // path, distinct from the gateway's x-mf-api-key header).
+        // OTLP ingest authenticates via Bearer / x-evs-api-key on its own
+        // ingest path, distinct from the gateway's Connect RPC auth.
         Authorization: `Bearer ${cfg.apiKey}`,
-        "x-everstack-api-key": cfg.apiKey,
+        "x-evs-api-key": cfg.apiKey,
         ...cfg.headers,
       },
       body: JSON.stringify(span.toExportRequest()),

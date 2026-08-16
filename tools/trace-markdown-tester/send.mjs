@@ -342,12 +342,12 @@ async function send(label, payload) {
   // hex form of the trace id -- this is how it appears in ClickHouse / the URL
   const tidHex = Buffer.from(tid, 'base64').toString('hex')
   const headers = { 'Content-Type': 'application/json' }
-  // OTLP ingest authenticates via Bearer / x-everstack-api-key (its own path,
+  // OTLP ingest authenticates via Bearer / x-evs-api-key (its own path,
   // not the gateway's X-Api-Key). Locally the key is optional — WithTenantAuth
   // falls back to the default tenant (auth.go:45).
   if (API_KEY) {
     headers['Authorization'] = `Bearer ${API_KEY}`
-    headers['x-everstack-api-key'] = API_KEY
+    headers['x-evs-api-key'] = API_KEY
   }
   const res = await fetch(URL, {
     method: 'POST',

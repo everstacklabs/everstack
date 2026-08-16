@@ -10,18 +10,33 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/api/common"
 )
 
-// M2M authentication headers
+// M2M authentication headers. Canonical form is x-evs-*; the legacy x-mf-* names
+// are still accepted (see legacyHeader* below). The HMAC payload is
+// METHOD\nPATH\nTIMESTAMP\nNONCE\nSHA256(BODY) — header *names* are not signed —
+// so reading either name is signature-safe.
 const (
+	// HeaderServiceToken identifies a service client (portal, internal services)
+	HeaderServiceToken = "x-evs-service-token"
 	// HeaderInstanceID identifies a gateway instance
-	HeaderInstanceID = "x-mf-instance-id"
+	HeaderInstanceID = "x-evs-instance-id"
 	// HeaderSignature contains the HMAC-SHA256 signature of the request
-	HeaderSignature = "x-mf-signature"
+	HeaderSignature = "x-evs-signature"
 	// HeaderTimestamp contains the Unix timestamp (seconds) when request was signed
-	HeaderTimestamp = "x-mf-timestamp"
+	HeaderTimestamp = "x-evs-timestamp"
 	// HeaderNonce contains a unique identifier to prevent replay attacks
-	HeaderNonce = "x-mf-nonce"
+	HeaderNonce = "x-evs-nonce"
+
+	// Legacy x-mf-* M2M header names, accepted for backward compatibility during
+	// rolling deploys where a not-yet-updated signer still emits them.
+	legacyHeaderServiceToken = "x-mf-service-token"
+	legacyHeaderInstanceID   = "x-mf-instance-id"
+	legacyHeaderSignature    = "x-mf-signature"
+	legacyHeaderTimestamp    = "x-mf-timestamp"
+	legacyHeaderNonce        = "x-mf-nonce"
 )
 
 // M2M signature errors
@@ -69,10 +84,10 @@ func ComputeSignature(method, path string, body []byte, timestamp, nonce string,
 // 2. Timestamp is within the allowed window
 // 3. HMAC signature matches
 func VerifySignature(method, path string, body []byte, headers http.Header, key []byte, window time.Duration) error {
-	// Extract headers
-	signature := headers.Get(HeaderSignature)
-	timestampStr := headers.Get(HeaderTimestamp)
-	nonce := headers.Get(HeaderNonce)
+	// Extract headers (canonical x-evs-*, falling back to legacy x-mf-*)
+	signature := common.GetHeader(headers.Get, HeaderSignature, legacyHeaderSignature)
+	timestampStr := common.GetHeader(headers.Get, HeaderTimestamp, legacyHeaderTimestamp)
+	nonce := common.GetHeader(headers.Get, HeaderNonce, legacyHeaderNonce)
 
 	if signature == "" {
 		return ErrMissingSignature
@@ -130,12 +145,12 @@ func VerifySignature(method, path string, body []byte, headers http.Header, key 
 // - For services: ("service", serviceToken, nil)
 func ExtractClientIdentity(headers http.Header) (clientType, clientID string, err error) {
 	// Check for instance ID first (gateway client)
-	if instanceID := headers.Get(HeaderInstanceID); instanceID != "" {
+	if instanceID := common.GetHeader(headers.Get, HeaderInstanceID, legacyHeaderInstanceID); instanceID != "" {
 		return "gateway", instanceID, nil
 	}
 
 	// Check for service token (portal, internal services)
-	if serviceToken := headers.Get(HeaderServiceToken); serviceToken != "" {
+	if serviceToken := common.GetHeader(headers.Get, HeaderServiceToken, legacyHeaderServiceToken); serviceToken != "" {
 		return "service", serviceToken, nil
 	}
 
@@ -144,12 +159,12 @@ func ExtractClientIdentity(headers http.Header) (clientType, clientID string, er
 
 // GetNonce extracts the nonce from request headers
 func GetNonce(headers http.Header) string {
-	return headers.Get(HeaderNonce)
+	return common.GetHeader(headers.Get, HeaderNonce, legacyHeaderNonce)
 }
 
 // GetTimestamp extracts the timestamp from request headers
 func GetTimestamp(headers http.Header) string {
-	return headers.Get(HeaderTimestamp)
+	return common.GetHeader(headers.Get, HeaderTimestamp, legacyHeaderTimestamp)
 }
 
 // ServiceCredential holds credentials for a pre-registered service

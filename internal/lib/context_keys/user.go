@@ -84,7 +84,7 @@ func ExtractAPIKeyHash(ctx context.Context) string {
 
 	// 2. Try to get API key from headers and hash it
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		apiKeyHeaders := []string{"x-mf-api-key", "x-everstack-api-key"}
+		apiKeyHeaders := []string{"x-evs-api-key", "x-mf-api-key", "x-everstack-api-key"}
 		for _, header := range apiKeyHeaders {
 			if values := md.Get(header); len(values) > 0 && values[0] != "" {
 				return hashString(values[0])

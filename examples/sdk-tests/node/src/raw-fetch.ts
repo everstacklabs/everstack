@@ -34,7 +34,7 @@ export async function run(): Promise<boolean> {
       headers: {
         "content-type": "application/json",
         "connect-protocol-version": "1",
-        "x-mf-api-key": apiKey,
+        "x-evs-api-key": apiKey,
       },
       body: JSON.stringify(body),
     });

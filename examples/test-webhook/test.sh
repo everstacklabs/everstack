@@ -28,7 +28,7 @@ echo ">>> Step 1: Creating 'get_weather' function..."
 
 curl -s -X POST "$GATEWAY_URL/v1/functions" \
   -H "Content-Type: application/json" \
-  -H "x-mf-api-key": "$API_KEY" \
+  -H "x-evs-api-key": "$API_KEY" \
   -d '{
     "tenant_id": "'"$TENANT_ID"'",
     "name": "get_weather",
@@ -62,7 +62,7 @@ echo ">>> Step 2: Creating 'calculator' function..."
 
 curl -s -X POST "$GATEWAY_URL/v1/functions" \
   -H "Content-Type: application/json" \
-  -H "x-mf-api-key": "$API_KEY" \
+  -H "x-evs-api-key": "$API_KEY" \
   -d '{
     "tenant_id": "'"$TENANT_ID"'",
     "name": "calculator",
@@ -104,7 +104,7 @@ echo ""
 echo ">>> Step 3: Listing functions..."
 
 curl -s -X GET "$GATEWAY_URL/v1/functions?tenant_id=$TENANT_ID" \
-  -H "x-mf-api-key": "$API_KEY" | jq .
+  -H "x-evs-api-key": "$API_KEY" | jq .
 
 echo ""
 
@@ -117,7 +117,7 @@ echo ""
 
 curl -s -X POST "$GATEWAY_URL/v1/chat/completions" \
   -H "Content-Type: application/json" \
-  -H "x-mf-api-key": "$API_KEY" \
+  -H "x-evs-api-key": "$API_KEY" \
   -d '{
     "model": "gpt-4o-mini",
     "messages": [
@@ -159,7 +159,7 @@ echo ""
 
 curl -s -X POST "$GATEWAY_URL/v1/chat/completions" \
   -H "Content-Type: application/json" \
-  -H "x-mf-api-key": "$API_KEY" \
+  -H "x-evs-api-key": "$API_KEY" \
   -d '{
     "model": "gpt-4o-mini",
     "messages": [

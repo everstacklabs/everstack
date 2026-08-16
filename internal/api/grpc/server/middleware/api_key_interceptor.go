@@ -298,8 +298,9 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		return ctx, nil
 	}
 
-	// Extract and validate API key
-	key := strings.TrimSpace(hdr.Get(common.EverstackApiKey))
+	// Extract and validate API key (canonical x-evs-api-key, falling back to
+	// legacy x-mf-api-key / x-everstack-api-key for deployed clients).
+	key := strings.TrimSpace(common.GetHeader(hdr.Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey))
 	if key == "" {
 		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,

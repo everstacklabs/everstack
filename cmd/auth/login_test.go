@@ -116,8 +116,8 @@ func (h loginCLIHandler) Whoami(
 	req *connect.Request[cliv1.WhoamiRequest],
 ) (*connect.Response[cliv1.WhoamiResponse], error) {
 	h.t.Helper()
-	if got := req.Header().Get("x-mf-api-key"); got != h.apiKey {
-		h.t.Errorf("x-mf-api-key header = %q, want environment API key", got)
+	if got := req.Header().Get("x-evs-api-key"); got != h.apiKey {
+		h.t.Errorf("x-evs-api-key header = %q, want environment API key", got)
 	}
 	return connect.NewResponse(&cliv1.WhoamiResponse{
 		UserId:  "user-1",

@@ -35,7 +35,7 @@ export function Provider({
       // Only add API key if explicitly provided (not needed for same-origin requests)
       (next: (req: any) => Promise<any>) => async (req: any) => {
         if (apiKey) {
-          req.header.set('x-mf-api-key', apiKey)
+          req.header.set('x-evs-api-key', apiKey)
           console.log('[Transport] Using explicit API key')
         } else {
           console.log('[Transport] No API key - relying on same-origin bypass')

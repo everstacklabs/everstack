@@ -19,6 +19,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/api/common"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/mcp/server"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -120,7 +121,9 @@ func extractKey(r *http.Request) string {
 			return k
 		}
 	}
-	if k := strings.TrimSpace(r.Header.Get("x-everstack-api-key")); k != "" {
+	// Canonical x-evs-api-key, falling back to legacy x-mf-api-key and the
+	// x-everstack-api-key that shipped OTLP/MCP clients already send.
+	if k := strings.TrimSpace(common.GetHTTPHeader(r.Header, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey)); k != "" {
 		return k
 	}
 	return ""

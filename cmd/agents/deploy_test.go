@@ -363,8 +363,8 @@ func (h *deployAgentsHandler) ListAgentLinks(
 
 func (h *deployAgentsHandler) checkAuth(header http.Header) {
 	h.t.Helper()
-	if got := header.Get("x-mf-api-key"); got != "deploy-api-key" {
-		h.t.Errorf("x-mf-api-key = %q, want deploy-api-key", got)
+	if got := header.Get("x-evs-api-key"); got != "deploy-api-key" {
+		h.t.Errorf("x-evs-api-key = %q, want deploy-api-key", got)
 	}
 }
 
@@ -417,8 +417,8 @@ func (h *deployFunctionsHandler) CreateFunction(
 
 func (h *deployFunctionsHandler) checkAuth(header http.Header) {
 	h.t.Helper()
-	if got := header.Get("x-mf-api-key"); got != "deploy-api-key" {
-		h.t.Errorf("x-mf-api-key = %q, want deploy-api-key", got)
+	if got := header.Get("x-evs-api-key"); got != "deploy-api-key" {
+		h.t.Errorf("x-evs-api-key = %q, want deploy-api-key", got)
 	}
 }
 

@@ -15,7 +15,7 @@ class TestTransportHeaders:
             base_url="http://localhost:8080",
             api_key="pk_test",
         )
-        assert t._client.headers["x-mf-api-key"] == "pk_test"
+        assert t._client.headers["x-evs-api-key"] == "pk_test"
         t.close()
 
     def test_sets_provider_header(self):
@@ -24,7 +24,7 @@ class TestTransportHeaders:
             api_key="pk_test",
             provider="@openai",
         )
-        assert t._client.headers["x-mf-provider"] == "@openai"
+        assert t._client.headers["x-evs-provider"] == "@openai"
         t.close()
 
     def test_sets_org_and_user_headers(self):
@@ -34,8 +34,8 @@ class TestTransportHeaders:
             org_id="org_123",
             user_id="user_456",
         )
-        assert t._client.headers["x-mf-org-id"] == "org_123"
-        assert t._client.headers["x-mf-user-id"] == "user_456"
+        assert t._client.headers["x-evs-org-id"] == "org_123"
+        assert t._client.headers["x-evs-user-id"] == "user_456"
         t.close()
 
     def test_custom_headers(self):

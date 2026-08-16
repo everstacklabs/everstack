@@ -431,10 +431,9 @@ func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID string)
 }
 
 func extractAPIKeyFromHeaders(h http.Header) string {
-	if v := h.Get(common.EverstackApiKey); v != "" {
-		return v
-	}
-	return ""
+	// Canonical x-evs-api-key, falling back to legacy x-mf-api-key and
+	// x-everstack-api-key for backward compatibility with deployed clients.
+	return common.GetHTTPHeader(h, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey)
 }
 
 func hasAuthBearer(hdr http.Header) bool {
@@ -492,9 +491,9 @@ func (i *APIKeyInterceptor) validateAPIKey(r *http.Request) bool {
 		return true
 	}
 
-	// Only accept API key in x-everstack-api-key header
-	apiKey := r.Header.Get(common.EverstackApiKey)
-	return apiKey != ""
+	// Accept the API key in the canonical x-evs-api-key header or the legacy
+	// x-mf-api-key / x-everstack-api-key names (see extractAPIKeyFromHeaders).
+	return extractAPIKeyFromHeaders(r.Header) != ""
 }
 
 // writeErrorResponse writes an error response with correlation ID
