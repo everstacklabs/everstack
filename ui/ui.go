@@ -3,8 +3,6 @@
 package ui
 
 import (
-	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httputil"
@@ -268,6 +266,12 @@ func NewSPAHandler() http.Handler {
 		// 1) Exact file (e.g., app.js, styles.css, index.html)
 		if exists(p) {
 			setNoCache(w.Header())
+			if strings.HasSuffix(p, ".html") {
+				if err := writeRuntimeHTML(w, r, fsys, p); err != nil {
+					http.Error(w, "File not found", http.StatusNotFound)
+				}
+				return
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
@@ -275,18 +279,18 @@ func NewSPAHandler() http.Handler {
 		// 2) Nested route directories from static exports (e.g., keys/index.html)
 		if exists(filepath.Join(p, "index.html")) {
 			setNoCache(w.Header())
-			r2 := r.Clone(r.Context())
-			r2.URL.Path = "/" + filepath.ToSlash(filepath.Join(p, "index.html"))
-			fileServer.ServeHTTP(w, r2)
+			if err := writeRuntimeHTML(w, r, fsys, filepath.Join(p, "index.html")); err != nil {
+				http.Error(w, "File not found", http.StatusNotFound)
+			}
 			return
 		}
 
 		// 3) Extensionless html files (e.g., about.html)
 		if !strings.Contains(p, ".") && exists(p+".html") {
 			setNoCache(w.Header())
-			r2 := r.Clone(r.Context())
-			r2.URL.Path = "/" + p + ".html"
-			fileServer.ServeHTTP(w, r2)
+			if err := writeRuntimeHTML(w, r, fsys, p+".html"); err != nil {
+				http.Error(w, "File not found", http.StatusNotFound)
+			}
 			return
 		}
 
@@ -304,14 +308,7 @@ func NewSPAHandler() http.Handler {
 		if exists("index.html") {
 			setNoCache(w.Header())
 			// Serve index.html directly for SPA routes and inject runtime env
-			file, err := fsys.Open("index.html")
-			if err == nil {
-				defer file.Close()
-				b, _ := io.ReadAll(file)
-				html := injectRuntimeEnv(string(b), buildRuntimeEnvScript(r))
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.Header().Set("Content-Length", fmt.Sprintf("%d", len(html)))
-				io.WriteString(w, html)
+			if err := writeRuntimeHTML(w, r, fsys, "index.html"); err == nil {
 				return
 			}
 		}

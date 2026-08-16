@@ -7,8 +7,9 @@ import "context"
 // validate the user, token, and organization membership before installing it
 // as the request tenant.
 type RequestInstanceScope struct {
-	InstanceID     string
-	OrganizationID string
+	InstanceID       string `db:"instance_id"`
+	OrganizationID   string `db:"organization_id"`
+	OrganizationSlug string `db:"organization_slug"`
 }
 
 type requestInstanceScopeKey struct{}

@@ -1,8 +1,12 @@
 package browserpool
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jmoiron/sqlx"
 )
 
 func TestUsagePricingAppliesMinimumAndPerSecondBilling(t *testing.T) {
@@ -52,5 +56,43 @@ func TestUsagePricingRejectsIdleOrZeroPriceContract(t *testing.T) {
 	}
 	if _, err := NewUsagePricing(0.01, 60, 1); err == nil {
 		t.Fatal("minimum shorter than increment accepted")
+	}
+}
+
+func TestPostgresUsageMeterTotalsMapsAggregateAliases(t *testing.T) {
+	t.Parallel()
+
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	pricing, err := NewUsagePricing(0.01, 1, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meter, err := NewPostgresUsageMeter(sqlx.NewDb(db, "sqlmock"), pricing)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mock.ExpectQuery(`COALESCE\(SUM\(duration_seconds\), 0\) AS runtime_seconds`).
+		WithArgs("tenant-1").
+		WillReturnRows(sqlmock.NewRows([]string{"runtime_seconds", "cost_micros"}).
+			AddRow(int64(125), int64(42)))
+	mock.ExpectQuery(`SELECT started_at[\s\S]*ended_at IS NULL`).
+		WithArgs("tenant-1").
+		WillReturnRows(sqlmock.NewRows([]string{"started_at"}))
+
+	totals, err := meter.TotalsForTenant(context.Background(), "tenant-1", time.Unix(1_000, 0))
+	if err != nil {
+		t.Fatalf("TotalsForTenant() error = %v", err)
+	}
+	if totals.RuntimeSeconds != 125 || totals.CostMicros != 42 {
+		t.Fatalf("TotalsForTenant() = %+v, want runtime_seconds=125 cost_micros=42", totals)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
