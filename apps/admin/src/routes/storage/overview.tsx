@@ -60,6 +60,7 @@ const PROVIDER_LABELS: Record<number, string> = {
     [StorageProvider.GCS]: 'GCS',
     [StorageProvider.R2]: 'R2',
     [StorageProvider.MINIO]: 'MINIO',
+    [StorageProvider.EVERSTACK]: 'Everstack Storage',
 }
 
 const PURPOSE_COLORS: Record<number, string> = {
@@ -274,7 +275,11 @@ function ConfigurationsTab() {
             minWidth: 90,
             maxWidth: 90,
             resizable: false,
-            render: (config) => (
+            render: (config) => config.systemManaged ? (
+                <Badge variant="secondary" className="bg-brand-main-900/60 text-white/60 light:text-black/60">
+                    Managed
+                </Badge>
+            ) : (
                 <div className="flex items-center justify-end gap-1" data-row-actions>
                     <Button
                         variant="ghost"
