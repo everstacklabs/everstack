@@ -1,25 +1,28 @@
 ---
 title: Storage Backends
-description: Configuring S3, R2, MinIO, and GCS storage providers.
+description: Using Everstack Storage or configuring S3, R2, MinIO, and GCS storage providers.
 icon: Server
 ---
 
-Everstack storage supports four S3-compatible backends. Each one uses the same internal abstraction, so switching providers requires only a configuration change. No application code, agent tools, or upload flows need to change.
+Everstack supports a system-managed cloud option and four customer-managed, S3-compatible backends. Each option uses the same object storage API, so application code, agent tools, and upload flows do not need provider-specific changes.
+
+When managed storage is enabled for an Everstack Cloud deployment, each tenant receives one stable **Everstack Storage** connection. Everstack owns its physical storage cell, bucket, tenant prefix, and credentials. Those placement details are not returned by the tenant API or shown in the admin UI.
 
 ## Supported providers
 
 | Provider | When to use it |
 | --- | --- |
+| **Everstack Storage** | Your Everstack Cloud deployment provides storage and you do not want to supply object-store credentials. This connection is created and maintained by Everstack. |
 | **AWS S3** | You already run on AWS or need the broadest ecosystem of tooling and regions. |
 | **Cloudflare R2** | You want zero egress fees and your workloads are latency-tolerant to Cloudflare's edge. |
 | **MinIO** | You want a self-hosted option, on-prem storage, or a local dev setup. |
 | **Google Cloud Storage** | You already run on GCP and want to keep everything in one cloud. |
 
-All four expose the same capabilities through the platform. Presigned URLs, quota enforcement, checksums, and the admin UI work identically regardless of which provider backs the configuration.
+The four customer-managed providers expose the same capabilities through the platform. Everstack Storage uses the same logical API while keeping its physical backend private.
 
-## Configuration fields
+## Customer-managed configuration fields
 
-Every storage configuration requires:
+When you bring your own backend, the storage configuration requires:
 
 - **Provider** -- one of `S3`, `R2`, `MINIO`, or `GCS`
 - **Endpoint** -- the S3-compatible endpoint URL (e.g. `https://s3.us-east-1.amazonaws.com`, `https://<account>.r2.cloudflarestorage.com`)
@@ -27,6 +30,8 @@ Every storage configuration requires:
 - **Bucket** -- the target bucket name
 - **Access key** -- your access key ID
 - **Secret key** -- your secret access key (write-only, never returned by the API after creation)
+
+Everstack Storage does not accept these fields. Its connection is system-managed, and attempts to create, edit, or delete it through the tenant API are rejected.
 
 ## AWS S3
 
@@ -103,11 +108,15 @@ Each tenant can have multiple storage configurations. This is useful when you ne
 - a secondary bucket in another region for compliance or redundancy
 - a MinIO backend for development alongside an S3 backend for production
 
-One configuration is always marked as the default. Agent tools and platform internals use the default configuration automatically. You can switch the default at any time from the admin UI or through the `UpdateStorageConfig` RPC.
+One configuration is always marked as the default. Agent tools and platform internals use the default configuration automatically.
+
+When managed storage is enabled, Everstack Storage is the immutable default. Customer-managed configurations can coexist with it, but cannot replace it as the default. In deployments without managed storage, you can switch the customer-managed default from the admin UI or through the `UpdateStorageConfig` RPC.
 
 ## Creating a configuration
 
 ### Through the admin UI
+
+Everstack Storage is provisioned by the cloud deployment and cannot be added manually. To add a customer-managed backend:
 
 1. Open **Storage** in the sidebar, then go to the **Configurations** tab.
 2. Click **Add Configuration**.
@@ -121,13 +130,15 @@ Use the `ConfigureStorage` RPC. See the [Storage API reference](/getting-started
 ## Security notes
 
 - Secret keys are write-only. Once saved, the API never returns them in responses.
+- Everstack Storage responses do not contain its physical endpoint, region, bucket, prefix, or platform credentials.
 - Use scoped credentials with the minimum permissions needed (put, get, delete, list on a single bucket).
 - Rotate access keys periodically and update the configuration through the admin UI or `UpdateStorageConfig` RPC.
 - For production deployments, prefer IAM roles or service account keys over long-lived static credentials when your provider supports it.
 
 ## Recommendations
 
-- Start with a single default configuration for your primary provider.
+- Use Everstack Storage when it is enabled for your cloud tenant and you do not need to bring your own bucket.
+- For deployments without managed storage, start with a single default configuration for your primary provider.
 - Use R2 if egress costs are a concern.
 - Use MinIO for local development and testing so you do not incur cloud costs during iteration.
 - Test connectivity from the admin UI before relying on the configuration in agent workflows.

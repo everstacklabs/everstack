@@ -110,8 +110,11 @@ func TestStorageQueryHandlersAuthorizeTenantBeforeDatabaseAccess(t *testing.T) {
 
 var _ query.Query = (*GetStorageConfigQuery)(nil)
 
-func TestStorageConfigReadModelCarriesInternalCredentialReferenceWithoutSerializingIt(t *testing.T) {
-	rm := StorageConfigReadModel{ID: "config-1", TenantID: "tenant-1", CredentialRef: "storagecred_opaque"}
+func TestStorageConfigReadModelCarriesInternalPlacementWithoutSerializingIt(t *testing.T) {
+	rm := StorageConfigReadModel{
+		ID: "config-1", TenantID: "tenant-1", CredentialRef: "storagecred_opaque",
+		ManagementMode: "system", ManagedCellID: "r2-eu-production", ManagedPathPrefix: "tenants/opaque",
+	}
 	encoded, err := json.Marshal(rm)
 	if err != nil {
 		t.Fatal(err)
@@ -119,8 +122,10 @@ func TestStorageConfigReadModelCarriesInternalCredentialReferenceWithoutSerializ
 	if string(encoded) == "" || string(encoded) == "null" {
 		t.Fatal("read model did not serialize")
 	}
-	if strings.Contains(string(encoded), "storagecred_opaque") {
-		t.Fatalf("serialized read model exposes credential reference: %s", encoded)
+	for _, forbidden := range []string{"storagecred_opaque", "system", "r2-eu-production", "tenants/opaque"} {
+		if strings.Contains(string(encoded), forbidden) {
+			t.Fatalf("serialized read model exposes %q: %s", forbidden, encoded)
+		}
 	}
 	if json.Valid(encoded) && string(encoded) != "" {
 		var body map[string]interface{}
@@ -129,6 +134,11 @@ func TestStorageConfigReadModelCarriesInternalCredentialReferenceWithoutSerializ
 		}
 		if _, exists := body["credential_ref"]; exists {
 			t.Fatalf("serialized read model exposes credential_ref: %s", encoded)
+		}
+		for _, field := range []string{"management_mode", "system_managed", "managed_cell_id", "managed_path_prefix"} {
+			if _, exists := body[field]; exists {
+				t.Fatalf("serialized read model exposes %s: %s", field, encoded)
+			}
 		}
 	}
 
@@ -144,7 +154,8 @@ func TestStorageConfigReadModelCarriesInternalCredentialReferenceWithoutSerializ
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "tenant_id", "provider", "endpoint", "region", "bucket", "credential_ref",
 			"path_prefix", "is_default", "enabled", "created_at", "updated_at",
-		}).AddRow("config-1", "tenant-1", "s3", "https://storage.example", "us-east-1", "bucket", "storagecred_opaque", "", true, true, now, now))
+			"management_mode", "managed_cell_id", "managed_path_prefix",
+		}).AddRow("config-1", "tenant-1", "s3", "https://storage.example", "us-east-1", "bucket", "storagecred_opaque", "", true, true, now, now, "customer", "", ""))
 
 	ctx := contextkeys.WithAuthenticatedAPIKey(context.Background(), "tenant-1", "verified-key-hash")
 	result, err := NewGetStorageConfigHandler(db).Handle(ctx, NewGetStorageConfigQuery("config-1", "tenant-1"))
@@ -154,6 +165,9 @@ func TestStorageConfigReadModelCarriesInternalCredentialReferenceWithoutSerializ
 	got := result.(*StorageConfigReadModel)
 	if got.CredentialRef != "storagecred_opaque" {
 		t.Fatalf("CredentialRef = %q, want storagecred_opaque", got.CredentialRef)
+	}
+	if got.ManagementMode != "customer" {
+		t.Fatalf("ManagementMode = %q, want customer", got.ManagementMode)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
