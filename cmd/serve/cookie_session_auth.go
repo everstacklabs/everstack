@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -142,20 +143,18 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			var requestInstance contextkeys.RequestInstanceScope
 
 			if host := r.Host; host != "" {
-				instanceID, orgID, err := resolveInstanceFromHost(lookupCtx, db, host)
-				if err == nil && instanceID != "" {
-					requestInstance = contextkeys.RequestInstanceScope{
-						InstanceID: instanceID, OrganizationID: orgID,
-					}
+				resolvedInstance, err := resolveInstanceFromHost(lookupCtx, db, host)
+				if err == nil && resolvedInstance.InstanceID != "" {
+					requestInstance = resolvedInstance
 					// Verify the authenticated user belongs to this
 					// instance's org before trusting the hostname.
 					var role string
 					membershipErr := db.GetContext(lookupCtx, &role,
 						`SELECT COALESCE(role, '') FROM everstack.organization_members
 						 WHERE user_id = $1 AND organization_id = $2::uuid
-						 LIMIT 1`, userID, orgID)
+						 LIMIT 1`, userID, resolvedInstance.OrganizationID)
 					if membershipErr == nil {
-						tenantID = instanceID
+						tenantID = resolvedInstance.InstanceID
 						userRole = strings.TrimSpace(role)
 						tenantOK = true
 					}
@@ -226,12 +225,27 @@ func requestNeedsInstanceScope(r *http.Request) bool {
 		return true
 	}
 	switch r.URL.Path {
-	case "/oauth/token", "/oauth/revoke",
-		"/everstack.auth.v1.AuthService/ExchangeDeviceCode":
-		return true
-	default:
+	}
+
+	// The SPA handler injects instance-specific runtime configuration into HTML.
+	// Resolve extensionless browser routes, including the root shell, while
+	// keeping static assets and health probes on the no-DB fast path.
+	if r.Method != http.MethodGet {
 		return false
 	}
+	path := strings.TrimSpace(r.URL.Path)
+	if path == "" || path == "/" || path == "/index.html" {
+		return true
+	}
+	if strings.HasPrefix(path, "/assets/") || path == "/favicon.ico" || path == "/manifest.json" ||
+		path == "/health" || path == "/healthz" {
+		return false
+	}
+	if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/v1/") ||
+		strings.HasPrefix(path, "/everstack.") || strings.HasPrefix(path, "/oauth/") {
+		return false
+	}
+	return filepath.Ext(path) == ""
 }
 
 func withResolvedRequestInstance(r *http.Request, db *sqlx.DB) *http.Request {
@@ -240,13 +254,11 @@ func withResolvedRequestInstance(r *http.Request, db *sqlx.DB) *http.Request {
 	}
 	lookupCtx, cancel := context.WithTimeout(r.Context(), time.Second)
 	defer cancel()
-	instanceID, orgID, err := resolveInstanceFromHost(lookupCtx, db, r.Host)
-	if err != nil || instanceID == "" || orgID == "" {
+	requestInstance, err := resolveInstanceFromHost(lookupCtx, db, r.Host)
+	if err != nil || requestInstance.InstanceID == "" || requestInstance.OrganizationID == "" {
 		return r
 	}
-	ctx := contextkeys.WithRequestInstanceScope(r.Context(), contextkeys.RequestInstanceScope{
-		InstanceID: instanceID, OrganizationID: orgID,
-	})
+	ctx := contextkeys.WithRequestInstanceScope(r.Context(), requestInstance)
 	return r.WithContext(ctx)
 }
 
@@ -298,9 +310,9 @@ func pickActiveOrg(memberships []string, headerOrg string) (string, bool) {
 // resolveInstanceFromHost extracts the host label from r.Host and looks up
 // the matching tenant_config row to get the instance_id (the per-instance
 // isolation boundary) and organization_id (for membership verification).
-// Returns ("", "", err) when the host doesn't match a known instance — the
-// caller falls back to org-membership resolution for self-hosted compat.
-func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (instanceID, orgID string, err error) {
+// Returns an error when the host doesn't match a known instance. The caller
+// falls back to org-membership resolution for self-hosted compatibility.
+func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (contextkeys.RequestInstanceScope, error) {
 	// Strip port if present.
 	if idx := strings.IndexByte(host, ':'); idx >= 0 {
 		host = host[:idx]
@@ -310,19 +322,16 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (ins
 		label = host[:idx]
 	}
 	if label == "" {
-		return "", "", fmt.Errorf("empty host label")
+		return contextkeys.RequestInstanceScope{}, fmt.Errorf("empty host label")
 	}
 
-	var inst struct {
-		InstanceID     string `db:"instance_id"`
-		OrganizationID string `db:"organization_id"`
-	}
-	err = db.GetContext(ctx, &inst,
+	var scope contextkeys.RequestInstanceScope
+	err := db.GetContext(ctx, &scope,
 		label)
 	if err != nil {
-		return "", "", err
+		return contextkeys.RequestInstanceScope{}, err
 	}
-	return inst.InstanceID, inst.OrganizationID, nil
+	return scope, nil
 }
 
 // readSessionToken returns the first session-cookie value found, trying

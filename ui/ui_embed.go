@@ -42,6 +42,13 @@ func NewSPAHandler() http.Handler {
 			w.Header().Set("Pragma", "no-cache")
 			w.Header().Set("Expires", "0")
 
+			if strings.HasSuffix(path, ".html") {
+				if err := writeRuntimeHTML(w, r, uiFS, path); err != nil {
+					http.Error(w, "File not found", http.StatusNotFound)
+				}
+				return
+			}
+
 			file, err := uiFS.Open(path)
 			if err != nil {
 				http.Error(w, "File not found", http.StatusNotFound)
@@ -84,17 +91,9 @@ func NewSPAHandler() http.Handler {
 			w.Header().Set("Expires", "0")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
-			file, err := uiFS.Open("index.html")
-			if err != nil {
+			if err := writeRuntimeHTML(w, r, uiFS, "index.html"); err != nil {
 				http.Error(w, "Index file not found", http.StatusNotFound)
-				return
 			}
-			defer file.Close()
-
-			b, _ := io.ReadAll(file)
-			html := injectRuntimeEnv(string(b), buildRuntimeEnvScript(r))
-			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(html)))
-			io.WriteString(w, html)
 			return
 		}
 

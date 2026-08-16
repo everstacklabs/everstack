@@ -32,19 +32,18 @@ func TestCookieSessionAuth_NilDBSkipsEnrichment(t *testing.T) {
 	}
 }
 
-// TestCookieSessionAuth_NoCookieIsNoOp confirms the no-cookie path is a
-// fast no-op that skips DB lookup. We ensure this by passing a DB
-// closure that panics — if the middleware tries to read it, the test
-// fails.
-func TestCookieSessionAuth_NoCookieIsNoOp(t *testing.T) {
+// TestCookieSessionAuth_PublicAssetWithoutCookieIsNoOp confirms static assets
+// do not pay for a platform lookup. SPA shells and public instance bootstrap
+// RPCs intentionally do resolve the verified host even before authentication.
+func TestCookieSessionAuth_PublicAssetWithoutCookieIsNoOp(t *testing.T) {
 	mw := cookieSessionAuthMiddleware(func() *sqlx.DB {
-		t.Fatal("middleware reached DB closure despite no cookie")
+		t.Fatal("middleware reached DB closure for a public asset")
 		return nil
 	})
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
-	req := httptest.NewRequest("GET", "/", nil)
+	req := httptest.NewRequest("GET", "/assets/app.js", nil)
 	h.ServeHTTP(httptest.NewRecorder(), req)
 }
 
@@ -56,6 +55,11 @@ func TestCookieSessionAuth_BearerCarriesVerifiedHostInstanceWithoutAuthenticatin
 	defer db.Close()
 	xdb := sqlx.NewDb(db, "sqlmock")
 
+	mock.ExpectQuery(`SELECT[\s\S]*tc\.instance_id::text[\s\S]*tc\.organization_id::text[\s\S]*FROM everstack\.tenant_config AS tc`).
+		WithArgs("example-tenant").
+		WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).
+			AddRow("instance-1", "org-1", "everstack"))
+
 	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scope, ok := contextkeys.RequestInstanceScopeFromContext(r.Context())
@@ -64,6 +68,9 @@ func TestCookieSessionAuth_BearerCarriesVerifiedHostInstanceWithoutAuthenticatin
 		}
 		if scope.InstanceID != "instance-1" || scope.OrganizationID != "org-1" {
 			t.Fatalf("request instance scope = %+v", scope)
+		}
+		if scope.OrganizationSlug != "everstack" {
+			t.Fatalf("request organization slug = %q, want everstack", scope.OrganizationSlug)
 		}
 		if contextkeys.GetTenantID(r.Context()) != "" {
 			t.Fatal("host resolution alone must not authenticate a tenant")
@@ -89,6 +96,11 @@ func TestCookieSessionAuth_OAuthTokenExchangeCarriesVerifiedHostInstance(t *test
 	}
 	defer db.Close()
 	xdb := sqlx.NewDb(db, "sqlmock")
+
+	mock.ExpectQuery(`SELECT[\s\S]*tc\.instance_id::text[\s\S]*tc\.organization_id::text[\s\S]*FROM everstack\.tenant_config AS tc`).
+		WithArgs("example-tenant").
+		WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).
+			AddRow("instance-1", "org-1", "everstack"))
 
 	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
