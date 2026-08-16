@@ -21,7 +21,7 @@ Then open `http://localhost:3000/observability/traces` and look for
 Env:
 - `EVERSTACK_OTLP_URL` (default `http://localhost:8089/v1/traces`)
 - `EVERSTACK_API_KEY` (optional; only needed against a shared/managed gateway, sent
-  as `Authorization: Bearer` + `x-everstack-api-key` — the headers the OTLP ingest
+  as `Authorization: Bearer` + `x-evs-api-key` — the headers the OTLP ingest
   path authenticates on)
 
 ## Scenarios

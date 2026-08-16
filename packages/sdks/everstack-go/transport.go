@@ -46,16 +46,16 @@ func (t *Transport) setHeaders(req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	if t.apiKey != "" {
-		req.Header.Set("x-mf-api-key", t.apiKey)
+		req.Header.Set("x-evs-api-key", t.apiKey)
 	}
 	if t.provider != "" {
-		req.Header.Set("x-mf-provider", t.provider)
+		req.Header.Set("x-evs-provider", t.provider)
 	}
 	if t.orgID != "" {
-		req.Header.Set("x-mf-org-id", t.orgID)
+		req.Header.Set("x-evs-org-id", t.orgID)
 	}
 	if t.userID != "" {
-		req.Header.Set("x-mf-user-id", t.userID)
+		req.Header.Set("x-evs-user-id", t.userID)
 	}
 	for k, v := range t.headers {
 		req.Header.Set(k, v)

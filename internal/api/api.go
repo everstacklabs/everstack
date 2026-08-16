@@ -18,6 +18,7 @@ import (
 
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/api/common"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
@@ -594,12 +595,13 @@ func withOpenAIRoundTrip(next http.Handler) http.Handler {
 		inner := strings.TrimPrefix(r.URL.Path, "/openai")
 
 		// OpenAI clients authenticate with Authorization: Bearer <key>; the
-		// gateway expects x-mf-api-key and rejects Bearer. Map it across (the
-		// key is still validated downstream). Only when no x-mf-api-key is set.
-		if r.Header.Get("x-mf-api-key") == "" {
+		// gateway expects the api-key header and rejects Bearer. Map it across
+		// (the key is still validated downstream). Only when no api-key header
+		// (canonical or legacy) is already set; emit the canonical x-evs-api-key.
+		if common.GetHTTPHeader(r.Header, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey) == "" {
 			if a := r.Header.Get("Authorization"); strings.HasPrefix(a, "Bearer ") {
 				if key := strings.TrimSpace(strings.TrimPrefix(a, "Bearer ")); key != "" {
-					r.Header.Set("x-mf-api-key", key)
+					r.Header.Set(common.EverstackApiKey, key)
 				}
 			}
 		}

@@ -226,7 +226,7 @@ test("emit POSTs OTLP JSON to {baseUrl}/v1/traces with bearer auth", async () =>
     );
     const headers = call.init.headers as Record<string, string>;
     assert.equal(headers["Authorization"], "Bearer sk-test");
-    assert.equal(headers["x-everstack-api-key"], "sk-test");
+    assert.equal(headers["x-evs-api-key"], "sk-test");
     assert.equal(headers["Content-Type"], "application/json");
     const body = JSON.parse(call.init.body as string);
     assert.equal(body.resourceSpans[0].scopeSpans[0].spans[0].name, "chat");

@@ -13,7 +13,7 @@ Everstack uses different authentication strategies depending on your deployment 
 | **Self-hosted** | Email/password, magic link | Built-in auth with sessions stored in PostgreSQL        |
 | **Cloud**       | OAuth / SSO via WorkOS     | Google, Microsoft, GitHub, or enterprise SSO            |
 | **Both**        | Same-origin bypass         | Automatic when dashboard is served by the same instance |
-| **Both**        | API key                    | `x-mf-api-key` header for programmatic access           |
+| **Both**        | API key                    | `x-evs-api-key` header for programmatic access           |
 
 ## Authentication Flow
 
@@ -22,7 +22,7 @@ When a request arrives, Everstack checks authentication in this order:
 1. **Policy bypass** — health checks and public endpoints skip auth
 2. **Same-origin check** — if browser headers indicate same-origin, allow without auth
 3. **Session cookie** — if `es_everstack_session` cookie is present and valid, allow
-4. **API key** — if `x-mf-api-key` header is present and valid, allow
+4. **API key** — if `x-evs-api-key` header is present and valid, allow
 5. **Reject** — return `401 Unauthorized`
 
 ---
@@ -174,12 +174,12 @@ This allows users to log in once on the cloud dashboard and seamlessly access an
 
 For programmatic access (scripts, CI/CD, SDKs), use API keys. See [API Keys](/getting-started/vault/api-keys) for creating and using API keys.
 
-API keys are passed via the `x-mf-api-key` header:
+API keys are passed via the `x-evs-api-key` header:
 
 ```bash
 curl -X POST https://your-instance.example.com/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -H "x-mf-api-key: evs_your_api_key_here" \
+  -H "x-evs-api-key: evs_your_api_key_here" \
   -d '{"model": "gpt-4", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
@@ -208,7 +208,7 @@ server {
         # Forward cookies and API key header
         proxy_pass_header Set-Cookie;
         proxy_pass_header Cookie;
-        proxy_pass_header x-mf-api-key;
+        proxy_pass_header x-evs-api-key;
     }
 }
 ```

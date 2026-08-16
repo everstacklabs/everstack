@@ -25,7 +25,8 @@ func generateChatCompletionContent(ctx context.Context, tenantID string, payload
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if key := os.Getenv("MF_EVAL_RUNNER_API_KEY"); key != "" {
-		httpReq.Header.Set("x-mf-api-key", key)
+		httpReq.Header.Set("x-evs-api-key", key)
+		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
 	} else {
 		httpReq.Header.Set("Sec-Fetch-Site", "same-origin")
 	}

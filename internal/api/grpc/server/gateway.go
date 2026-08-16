@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/everstacklabs/everstack/internal/activity"
 	"github.com/everstacklabs/everstack/internal/api/common"
 	client_middleware "github.com/everstacklabs/everstack/internal/api/grpc/client/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	gatewayv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -63,9 +63,14 @@ func NewGRPCJSONGateway(ctx context.Context, host string, port uint16, tlsConfig
 					pairs = append(pairs, strings.ToLower(key), v)
 				}
 			}
-			// Headers used for sticky-key selection
+			// Headers used for sticky-key selection. Forward the canonical
+			// x-evs-api-key AND the legacy x-mf-*/x-everstack-* names so handlers
+			// that read the api key from gRPC metadata keep working for deployed
+			// clients (add-both, never replace).
 			appendHeader(common.Authorization)
 			appendHeader(common.EverstackApiKey)
+			appendHeader(common.LegacyMFApiKey)
+			appendHeader(common.LegacyEverstackApiKey)
 			appendHeader(common.XUserID)
 			appendHeader(common.ForwardedFor)
 			appendHeader("x-real-ip")
@@ -74,6 +79,8 @@ func NewGRPCJSONGateway(ctx context.Context, host string, port uint16, tlsConfig
 			appendHeader(common.Origin)
 			appendHeader("referer")
 			// Forward mock header explicitly so grpc handlers can short-circuit
+			// (canonical + legacy).
+			appendHeader("x-evs-mock")
 			appendHeader("x-mf-mock")
 			return metadata.Pairs(pairs...)
 		}),

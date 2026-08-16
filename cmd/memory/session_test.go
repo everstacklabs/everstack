@@ -21,8 +21,8 @@ func TestCollectionsListUsesActiveLoginWithoutConnectionFlags(t *testing.T) {
 	requestReceived := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestReceived = true
-		if got := r.Header.Get("x-mf-api-key"); got != apiKey {
-			t.Errorf("x-mf-api-key header = %q, want saved API key", got)
+		if got := r.Header.Get("x-evs-api-key"); got != apiKey {
+			t.Errorf("x-evs-api-key header = %q, want saved API key", got)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -71,8 +72,10 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 		return &apiKeyContext{UserID: userID, OrgID: orgID}, nil
 	}
 
-	// Check for API key
-	apiKey := header.Get("x-mf-api-key")
+	// Check for API key (canonical x-evs-api-key, falling back to legacy
+	// x-mf-api-key / x-everstack-api-key). The eyJ device-token branch below
+	// therefore also fires when the token arrives under the new header name.
+	apiKey := common.GetHeader(header.Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey)
 	if apiKey == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}

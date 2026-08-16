@@ -24,8 +24,8 @@ func (h whoamiCLIHandler) Whoami(
 	req *connect.Request[cliv1.WhoamiRequest],
 ) (*connect.Response[cliv1.WhoamiResponse], error) {
 	h.t.Helper()
-	if got := req.Header().Get("x-mf-api-key"); got != h.apiKey {
-		h.t.Errorf("x-mf-api-key header = %q, want %q", got, h.apiKey)
+	if got := req.Header().Get("x-evs-api-key"); got != h.apiKey {
+		h.t.Errorf("x-evs-api-key header = %q, want %q", got, h.apiKey)
 	}
 	return connect.NewResponse(&cliv1.WhoamiResponse{
 		UserId:  "user-1",
@@ -83,11 +83,11 @@ func TestHTTPClientInjectsRefreshingBearerAndTenantHeaders(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer refreshed-token" {
 			t.Errorf("Authorization = %q, want refreshed bearer token", got)
 		}
-		if got := r.Header.Get("x-mf-org-id"); got != "org-1" {
-			t.Errorf("x-mf-org-id = %q, want org-1", got)
+		if got := r.Header.Get("x-evs-org-id"); got != "org-1" {
+			t.Errorf("x-evs-org-id = %q, want org-1", got)
 		}
-		if got := r.Header.Get("x-mf-tenant-id"); got != "tenant-1" {
-			t.Errorf("x-mf-tenant-id = %q, want tenant-1", got)
+		if got := r.Header.Get("x-evs-tenant-id"); got != "tenant-1" {
+			t.Errorf("x-evs-tenant-id = %q, want tenant-1", got)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -124,11 +124,11 @@ func (h streamingAgentsHandler) RunTurnStream(
 	if got := req.Header().Get("Authorization"); got != "Bearer stream-token" {
 		h.t.Errorf("Authorization = %q, want configured stream bearer token", got)
 	}
-	if got := req.Header().Get("x-mf-org-id"); got != "org-stream" {
-		h.t.Errorf("x-mf-org-id = %q, want org-stream", got)
+	if got := req.Header().Get("x-evs-org-id"); got != "org-stream" {
+		h.t.Errorf("x-evs-org-id = %q, want org-stream", got)
 	}
-	if got := req.Header().Get("x-mf-tenant-id"); got != "tenant-stream" {
-		h.t.Errorf("x-mf-tenant-id = %q, want tenant-stream", got)
+	if got := req.Header().Get("x-evs-tenant-id"); got != "tenant-stream" {
+		h.t.Errorf("x-evs-tenant-id = %q, want tenant-stream", got)
 	}
 	return stream.Send(&agentsv1.AgentEvent{})
 }

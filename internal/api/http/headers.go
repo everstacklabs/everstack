@@ -68,10 +68,12 @@ const (
 	FeaturePolicy           = "feature-policy"
 	PermissionsPolicy       = "permissions-policy"
 
-	// Everstack specific headers
-	// Everstack specific headers
-	EverstackApiKey = "x-mf-api-key"
-	EverstackOrgId  = "x-mf-org-id"
+	// Everstack-specific headers. Aliased to the canonical x-evs-* values in the
+	// common package (single source of truth); legacy names are accepted at
+	// read-sites via common.GetHeader.
+	EverstackApiKey     = common.EverstackApiKey
+	EverstackLicenseKey = common.EverstackLicenseKey
+	EverstackOrgId      = common.EverstackOrgId
 
 	OrgIdInPathVariableName = "orgId"
 	OrgIdInPathVariable     = "{" + OrgIdInPathVariableName + "}"
@@ -143,7 +145,7 @@ func GetOrgID(r *http.Request) string {
 		return orgID
 	}
 
-	return r.Header.Get(EverstackOrgId)
+	return common.GetHTTPHeader(r.Header, common.EverstackOrgID, common.LegacyMFOrgID)
 }
 
 func GetForwardedFor(headers http.Header) (string, bool) {

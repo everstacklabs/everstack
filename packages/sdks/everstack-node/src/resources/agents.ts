@@ -1188,10 +1188,10 @@ export class Agents {
       );
     }
     const headers: Record<string, string> = {
-      "x-mf-api-key": this._rest.apiKey,
+      "x-evs-api-key": this._rest.apiKey,
     };
     if (this._rest.tenantId) {
-      headers["x-mf-tenant-id"] = this._rest.tenantId;
+      headers["x-evs-tenant-id"] = this._rest.tenantId;
     }
     if (this._rest.headers) {
       Object.assign(headers, this._rest.headers);

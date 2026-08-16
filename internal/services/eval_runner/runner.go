@@ -759,7 +759,8 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if key := os.Getenv("MF_EVAL_RUNNER_API_KEY"); key != "" {
-		httpReq.Header.Set("x-mf-api-key", key)
+		httpReq.Header.Set("x-evs-api-key", key)
+		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
 	} else {
 		// Internal service-to-service call — bypass gateway auth via same-origin indicator.
 		// The HTTP middleware accepts this and marks the request as TenantAuthenticated;

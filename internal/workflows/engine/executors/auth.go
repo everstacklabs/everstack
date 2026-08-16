@@ -272,6 +272,12 @@ func extractCredential(ec *engine.ExecutionContext, headerName string) string {
 		credential = ec.Metadata[strings.ToLower(headerName)]
 	}
 	if credential == "" {
+		credential = ec.Metadata["x-evs-api-key"]
+	}
+	if credential == "" {
+		credential = ec.Metadata["x-mf-api-key"]
+	}
+	if credential == "" {
 		credential = ec.Metadata["x-everstack-api-key"]
 	}
 	if credential == "" {

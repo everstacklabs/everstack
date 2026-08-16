@@ -185,11 +185,20 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 	retErr = processChatCompletion(ctx, s, req.Msg, func(r *gatewaypb.ChatCompletionResponse) error {
 		// Add fallback headers if fallback was used
 		if r.FallbackInfo != nil && r.FallbackInfo.FallbackUsed {
-			stream.ResponseHeader().Set(common.EverstackFallbackUsed, "true")
-			stream.ResponseHeader().Set(common.EverstackRequestedModel, r.FallbackInfo.RequestedModel)
-			stream.ResponseHeader().Set(common.EverstackActualModel, r.FallbackInfo.ActualModel)
-			stream.ResponseHeader().Set(common.EverstackFallbackReason, r.FallbackInfo.FallbackReason)
-			stream.ResponseHeader().Set(common.EverstackFallbackAttempt, fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts))
+			// Emit canonical x-evs-* and legacy x-mf-* response headers so
+			// consumers reading either name keep working during the migration.
+			attempts := fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts)
+			rh := stream.ResponseHeader()
+			rh.Set(common.EverstackFallbackUsed, "true")
+			rh.Set(common.LegacyMFFallbackUsed, "true")
+			rh.Set(common.EverstackRequestedModel, r.FallbackInfo.RequestedModel)
+			rh.Set(common.LegacyMFRequestedModel, r.FallbackInfo.RequestedModel)
+			rh.Set(common.EverstackActualModel, r.FallbackInfo.ActualModel)
+			rh.Set(common.LegacyMFActualModel, r.FallbackInfo.ActualModel)
+			rh.Set(common.EverstackFallbackReason, r.FallbackInfo.FallbackReason)
+			rh.Set(common.LegacyMFFallbackReason, r.FallbackInfo.FallbackReason)
+			rh.Set(common.EverstackFallbackAttempt, attempts)
+			rh.Set(common.LegacyMFFallbackAttempt, attempts)
 			logger.WithFields(
 				"requested_model", r.FallbackInfo.RequestedModel,
 				"actual_model", r.FallbackInfo.ActualModel,
@@ -216,9 +225,13 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 		srv.SetHeader(headerMD)
 	}
 
-	// MOCK PATH for grpc-gateway calls: respect X-MF-Mock header forwarded into metadata
+	// MOCK PATH for grpc-gateway calls: respect the mock header forwarded into
+	// metadata (canonical x-evs-mock, falling back to legacy x-mf-mock).
 	if md, ok := metadata.FromIncomingContext(srv.Context()); ok {
-		vals := md.Get("x-mf-mock")
+		vals := md.Get("x-evs-mock")
+		if len(vals) == 0 {
+			vals = md.Get("x-mf-mock")
+		}
 		if len(vals) > 0 && strings.EqualFold(vals[0], "true") {
 			cid := correlation.GetCorrelationID(srv.Context())
 			logger.WithFields(
@@ -264,11 +277,17 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 			// Add fallback headers if fallback was used
 			if r.FallbackInfo != nil && r.FallbackInfo.FallbackUsed {
 				fallbackMD := metadata.New(map[string]string{
-					"x-mf-fallback-used":     "true",
-					"x-mf-requested-model":   r.FallbackInfo.RequestedModel,
-					"x-mf-actual-model":      r.FallbackInfo.ActualModel,
-					"x-mf-fallback-reason":   r.FallbackInfo.FallbackReason,
-					"x-mf-fallback-attempts": fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts),
+					// canonical x-evs-* and legacy x-mf-* (emit both during migration)
+					common.EverstackFallbackUsed:    "true",
+					common.EverstackRequestedModel:  r.FallbackInfo.RequestedModel,
+					common.EverstackActualModel:     r.FallbackInfo.ActualModel,
+					common.EverstackFallbackReason:  r.FallbackInfo.FallbackReason,
+					common.EverstackFallbackAttempt: fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts),
+					"x-mf-fallback-used":            "true",
+					"x-mf-requested-model":          r.FallbackInfo.RequestedModel,
+					"x-mf-actual-model":             r.FallbackInfo.ActualModel,
+					"x-mf-fallback-reason":          r.FallbackInfo.FallbackReason,
+					"x-mf-fallback-attempts":        fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts),
 				})
 				srv.SetHeader(fallbackMD)
 				logger.WithFields(
@@ -290,11 +309,17 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 		// Add fallback headers if fallback was used
 		if r.FallbackInfo != nil && r.FallbackInfo.FallbackUsed {
 			fallbackMD := metadata.New(map[string]string{
-				"x-mf-fallback-used":     "true",
-				"x-mf-requested-model":   r.FallbackInfo.RequestedModel,
-				"x-mf-actual-model":      r.FallbackInfo.ActualModel,
-				"x-mf-fallback-reason":   r.FallbackInfo.FallbackReason,
-				"x-mf-fallback-attempts": fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts),
+				// canonical x-evs-* and legacy x-mf-* (emit both during migration)
+				common.EverstackFallbackUsed:    "true",
+				common.EverstackRequestedModel:  r.FallbackInfo.RequestedModel,
+				common.EverstackActualModel:     r.FallbackInfo.ActualModel,
+				common.EverstackFallbackReason:  r.FallbackInfo.FallbackReason,
+				common.EverstackFallbackAttempt: fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts),
+				"x-mf-fallback-used":            "true",
+				"x-mf-requested-model":          r.FallbackInfo.RequestedModel,
+				"x-mf-actual-model":             r.FallbackInfo.ActualModel,
+				"x-mf-fallback-reason":          r.FallbackInfo.FallbackReason,
+				"x-mf-fallback-attempts":        fmt.Sprintf("%d", r.FallbackInfo.FallbackAttempts),
 			})
 			srv.SetHeader(fallbackMD)
 			logger.WithFields(
