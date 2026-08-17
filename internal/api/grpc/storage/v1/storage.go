@@ -571,7 +571,7 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 
 	objectID := uuid.New().String()
 	purpose := purposeToString(req.Msg.GetPurpose())
-	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, req.Msg.GetFilename())
+	key := storageObjectKey(cfg, tenantID, purpose, objectID, req.Msg.GetFilename())
 	now := time.Now().UTC()
 	quotaBytes := int64(-1)
 
@@ -726,7 +726,7 @@ func (s *Server) uploadDirect(ctx context.Context, tenantID string, params direc
 	}
 
 	objectID := uuid.New().String()
-	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, params.Purpose, objectID, params.Filename)
+	key := storageObjectKey(cfg, tenantID, params.Purpose, objectID, params.Filename)
 	now := time.Now().UTC()
 	quotaBytes := int64(-1)
 	fingerprintParts := []string{
@@ -765,6 +765,13 @@ func (s *Server) uploadDirect(ctx context.Context, tenantID string, params direc
 		return nil, "", fmt.Errorf("initiate direct storage upload: %w", err)
 	}
 	return upload, etag, nil
+}
+
+func storageObjectKey(config *storagequery.StorageConfigReadModel, tenantID, purpose, objectID, filename string) string {
+	if isManagedStorageConfig(config) {
+		return fmt.Sprintf("v1/connections/%s/pending/%s", config.ID, objectID)
+	}
+	return fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, filename)
 }
 
 func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storagepb.CompleteUploadRequest]) (*connect.Response[storagepb.CompleteUploadResponse], error) {
