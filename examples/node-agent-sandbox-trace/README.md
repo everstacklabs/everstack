@@ -46,7 +46,7 @@ With no prompt, the default qualification suite tests all of these capabilities 
 - An HTTPS attempt that must fail under the sandbox network-deny policy.
 - Peak RSS, process CPU time, per-stage timings, and integrity digests.
 
-The sandbox requests 2 vCPU, 2 GiB RAM, 2 GiB disk, and a 240-second execution ceiling. These values define a repeatable baseline, not a claim about the instance's maximum capacity.
+The sandbox requests Everstack's managed `small` profile: 1 vCPU, 1 GiB RAM, 20 GiB root disk, and a 240-second execution ceiling. This is the largest profile available on the Basic plan and also works on higher plans. The workload deliberately touches 768 MiB of memory and performs 512 MiB of verified disk I/O, so it remains a meaningful capacity test rather than a toy example.
 
 Pass a different application request after `--` to replace the qualification suite with a custom workload:
 

@@ -37,6 +37,32 @@ type LoopConfig struct {
 const maxToolArgSize = 64 * 1024 // 64KB per tool argument
 const maxRepeatedToolSignatures = 3
 
+type syntheticToolExecutor interface {
+	ExecuteSyntheticTool(ctx context.Context, name string, argsJSON string) (string, error)
+}
+
+func executeTracedSyntheticTool(
+	ctx context.Context,
+	interceptor syntheticToolExecutor,
+	toolCallID string,
+	toolName string,
+	argsJSON string,
+) (result string, err error, durationMs int64) {
+	startedAt := time.Now()
+	toolCtx, span := telemetry.StartAgentToolCallSpan(ctx, toolCallID, toolName)
+	defer func() {
+		durationMs = time.Since(startedAt).Milliseconds()
+		attrs.SetAgentToolCallResult(span, err == nil, durationMs, len(result))
+		if err != nil {
+			telemetry.RecordError(span, err)
+		}
+		span.End()
+	}()
+
+	result, err = interceptor.ExecuteSyntheticTool(toolCtx, toolName, argsJSON)
+	return
+}
+
 // DefaultLoopConfig returns sensible defaults.
 func DefaultLoopConfig() LoopConfig {
 	return LoopConfig{
@@ -1321,9 +1347,13 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 						ToolName:   tc.Function.Name,
 						ToolArgs:   tc.Function.Arguments,
 					})
-					synthStart := startTime
-					result, synthErr := input.Interceptor.ExecuteSyntheticTool(turnCtx, tc.Function.Name, tc.Function.Arguments)
-					synthDuration := time.Since(synthStart).Milliseconds()
+					result, synthErr, synthDuration := executeTracedSyntheticTool(
+						turnCtx,
+						input.Interceptor,
+						tc.ID,
+						tc.Function.Name,
+						tc.Function.Arguments,
+					)
 					success := synthErr == nil
 					if tc.Function.Name == "ask_user" {
 						if success {

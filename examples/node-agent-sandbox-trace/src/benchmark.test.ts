@@ -11,6 +11,16 @@ import {
 
 const digest = "a".repeat(64);
 
+test("uses the managed small sandbox profile", () => {
+  assert.deepEqual(BENCHMARK_PROFILE.sandbox, {
+    name: "small",
+    cpuLimit: 1,
+    memoryMb: 1024,
+    diskMb: 20 * 1024,
+    timeoutSeconds: 240,
+  });
+});
+
 function validResult(): BenchmarkResult {
   return {
     version: 1,

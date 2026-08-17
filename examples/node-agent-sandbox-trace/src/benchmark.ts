@@ -3,9 +3,10 @@ export const BENCHMARK_MARKER = "EVERSTACK_BENCHMARK_RESULT=";
 export const BENCHMARK_PROFILE = {
   version: 1,
   sandbox: {
-    cpuLimit: 2,
-    memoryMb: 2048,
-    diskMb: 2048,
+    name: "small",
+    cpuLimit: 1,
+    memoryMb: 1024,
+    diskMb: 20 * 1024,
     timeoutSeconds: 240,
   },
   cpu: {
