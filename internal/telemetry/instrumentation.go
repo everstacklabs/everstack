@@ -542,7 +542,7 @@ func StartAgentToolCallSpan(ctx context.Context, toolCallID, toolName string, op
 
 	allOpts := []trace.SpanStartOption{
 		trace.WithSpanKind(trace.SpanKindClient),
-		WithObservationType(ObservationTypeGeneration),
+		WithObservationType(ObservationTypeTool),
 		WithObservationLevel(ObservationLevelDefault),
 		trace.WithAttributes(
 			attribute.String(attrs.AgentToolCallID, toolCallID),

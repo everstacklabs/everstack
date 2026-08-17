@@ -18,7 +18,7 @@ export function printIntro(
     `  Workload:     ${config.benchmarkMode ? "sandbox qualification suite" : config.prompt}`,
   );
   console.log(
-    `  Sandbox:      ${BENCHMARK_PROFILE.sandbox.cpuLimit} vCPU, ${BENCHMARK_PROFILE.sandbox.memoryMb} MiB RAM, ${BENCHMARK_PROFILE.sandbox.diskMb} MiB disk, network denied`,
+    `  Sandbox:      ${BENCHMARK_PROFILE.sandbox.name} (${BENCHMARK_PROFILE.sandbox.cpuLimit} vCPU, ${BENCHMARK_PROFILE.sandbox.memoryMb} MiB RAM, ${BENCHMARK_PROFILE.sandbox.diskMb} MiB disk), network denied`,
   );
   console.log("");
 }
