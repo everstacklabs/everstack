@@ -288,3 +288,32 @@ func TestCustomersCannotCreateOrMutateManagedStorageConnections(t *testing.T) {
 		})
 	}
 }
+
+func TestStorageObjectKeyKeepsManagedPhysicalMetadataOpaque(t *testing.T) {
+	t.Parallel()
+
+	managed := &storagequery.StorageConfigReadModel{
+		ID:             "managed-connection-id",
+		Provider:       storagepkg.ProviderEverstack,
+		ManagementMode: storagepkg.ManagementSystem,
+	}
+	key := storageObjectKey(managed, "tenant-secret", "artifact", "object-id", "customer-report.pdf")
+	if key != "v1/connections/managed-connection-id/pending/object-id" {
+		t.Fatalf("managed storage key = %q", key)
+	}
+	for _, forbidden := range []string{"tenant-secret", "artifact", "customer-report.pdf"} {
+		if strings.Contains(key, forbidden) {
+			t.Fatalf("managed storage key exposes %q: %q", forbidden, key)
+		}
+	}
+
+	external := &storagequery.StorageConfigReadModel{
+		ID:             "external-connection-id",
+		Provider:       "s3",
+		ManagementMode: storagepkg.ManagementCustomer,
+	}
+	legacyKey := storageObjectKey(external, "tenant-1", "artifact", "object-id", "report.pdf")
+	if legacyKey != "tenants/tenant-1/artifact/object-id/report.pdf" {
+		t.Fatalf("external storage key = %q", legacyKey)
+	}
+}

@@ -2819,6 +2819,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// ─── Storage service (created early so voice + workflows can use it) ──
 	storageServer := storagesvc.CreateServerWithSecurityDeps(ctx, nil, initRes.Primary.RW, storageCredentialStore, nil)
+	managedStorage, err := buildManagedStorageRuntime(
+		ctx,
+		initRes.Primary.RW,
+		managedGateway,
+		os.Getenv,
+		defaultManagedStorageS3Factory,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if managedStorage != nil {
+		storageServer.SetManagedStorage(managedStorage.defaults, managedStorage.resolver)
+		logger.WithFields("cell_id", managedStorage.cellID).Info("managed storage: Everstack Storage default enabled")
+	}
 	storageUploadReconciler := storagepkg.NewUploadReconciler(
 		storagepkg.NewPostgresUploadLifecycle(initRes.Primary.RW),
 		storageServer,
