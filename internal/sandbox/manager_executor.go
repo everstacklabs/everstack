@@ -425,6 +425,11 @@ func (m *SandboxManager) ExecuteTerminate(ctx context.Context, sandboxID string)
 	// after Destroy succeeds (or the backend confirms the VM is already gone),
 	// never before: a failed destroy still owns billable compute.
 	inst := m.findInstanceBySandboxID(sandboxID)
+	if inst == nil {
+		if persisted, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID); err == nil {
+			inst = persisted
+		}
+	}
 	if inst != nil && !inst.BillingStartedAt.IsZero() {
 		m.captureNetworkBytes(ctx, inst)
 	}
