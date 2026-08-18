@@ -20,6 +20,7 @@ type CatalogSource string
 const (
 	SourceFilesystem CatalogSource = "filesystem"
 	SourceGitHub     CatalogSource = "github"
+	SourceRemote     CatalogSource = "remote"
 	SourceEmbedded   CatalogSource = "embedded"
 )
 

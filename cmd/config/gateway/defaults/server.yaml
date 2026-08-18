@@ -107,6 +107,7 @@ server:
 
   # Catalog sync configuration
   #
+  # Catalog startup is always local-first and never waits on this URL.
   #
   # source=local is reserved for development mode (auto-detected when
   # go.mod is present in CWD). Production gateway pods stay on remote.

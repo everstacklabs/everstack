@@ -87,8 +87,11 @@ func CreateServerWithContext(ctx context.Context) (*Server, error) {
 		syncConfig.LocalPath = catalogCfg.LocalPath
 	}
 	if catalogCfg.SyncInterval != "" {
-		// Parse duration from string
-		// For now, use default if parsing fails
+		syncInterval, parseErr := time.ParseDuration(catalogCfg.SyncInterval)
+		if parseErr != nil || syncInterval <= 0 {
+			return nil, fmt.Errorf("invalid catalog sync interval %q", catalogCfg.SyncInterval)
+		}
+		syncConfig.SyncInterval = syncInterval
 	}
 	syncConfig.EnableAutoSync = catalogCfg.EnableAutoSync
 

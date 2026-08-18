@@ -347,12 +347,11 @@ func LoadDefaultConfigsWithRetry(maxRetries int) (*DefaultConfigs, error) {
 // 1. Embedded defaults (set via SetEmbeddedModelsAndProviders at startup)
 // 2. Hierarchical directory structure (model-catalog/providers/)
 // 3. Legacy flat files (model-catalog/models.yaml, providers.yaml)
-// 4. Empty data (catalog will be fetched from remote later via catalog_sync)
+// 4. Empty data (catalog refresh can run asynchronously after startup)
 //
 // This function NEVER fails - if catalog files are not found locally, it returns
-// empty data and logs a warning. The catalog sync service will fetch from the
-// remote URL (https://raw.githubusercontent.com/everstacklabs/llm-catalog/main)
-// after the service starts.
+// empty data and logs a warning. The catalog sync service can fetch from the
+// configured distribution URL after the service starts.
 func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err error) {
 	// First, check if embedded defaults were set (production/Docker mode)
 	if embeddedDefaults.set && len(embeddedDefaults.models) > 0 && len(embeddedDefaults.providers) > 0 {

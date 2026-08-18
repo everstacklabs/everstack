@@ -2,15 +2,18 @@ package catalog_sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	"github.com/everstacklabs/everstack/internal/modelidentity"
 	"gopkg.in/yaml.v3"
 )
@@ -23,6 +26,9 @@ type Fetcher struct {
 	isLocal    bool
 	maxRetries int
 	retryDelay time.Duration
+
+	distribution    *catalogdistribution.Client
+	distributionErr error
 }
 
 // CatalogManifest represents the manifest.yaml structure
@@ -40,8 +46,22 @@ type ManifestProvider struct {
 	Models []string `yaml:"models"`
 }
 
+type fetchHTTPError struct {
+	statusCode int
+	filename   string
+}
+
+func (e *fetchHTTPError) Error() string {
+	return fmt.Sprintf("failed to fetch %s: status %d", e.filename, e.statusCode)
+}
+
 // NewFetcher creates a new remote catalog fetcher
 func NewFetcher(baseURL string, timeout time.Duration, maxRetries int, retryDelay time.Duration) *Fetcher {
+	distribution, distributionErr := catalogdistribution.NewClientFromEnvironment(
+		baseURL,
+		&http.Client{Timeout: timeout},
+	)
+
 	return &Fetcher{
 		client: &http.Client{
 			Timeout: timeout,
@@ -50,6 +70,9 @@ func NewFetcher(baseURL string, timeout time.Duration, maxRetries int, retryDela
 		isLocal:    false,
 		maxRetries: maxRetries,
 		retryDelay: retryDelay,
+
+		distribution:    distribution,
+		distributionErr: distributionErr,
 	}
 }
 
@@ -63,14 +86,30 @@ func NewLocalFetcher(basePath string) *Fetcher {
 
 // CatalogFiles represents the catalog files
 type CatalogFiles struct {
-	Models    []byte
-	Providers []byte
-	Version   string
-	Changelog []byte
+	Models    []byte `json:"models"`
+	Providers []byte `json:"providers"`
+	Version   string `json:"version"`
+	Changelog []byte `json:"changelog"`
 }
 
 // FetchCatalog fetches all catalog files from remote URL using manifest-based approach
 func (f *Fetcher) FetchCatalog(ctx context.Context) (*CatalogFiles, error) {
+	if f.distributionErr != nil {
+		return nil, fmt.Errorf("invalid catalog distribution configuration: %w", f.distributionErr)
+	}
+	if f.distribution != nil {
+		bundle, err := f.distribution.Fetch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &CatalogFiles{
+			Models:    bundle.Models,
+			Providers: bundle.Providers,
+			Version:   bundle.Version,
+			Changelog: bundle.Changelog,
+		}, nil
+	}
+
 	files := &CatalogFiles{}
 
 	// Fetch version first
@@ -95,11 +134,11 @@ func (f *Fetcher) FetchCatalog(ctx context.Context) (*CatalogFiles, error) {
 	}
 
 	// Try manifest-based fetch first (new hierarchical structure)
-	models, providers, err := f.fetchFromManifest(ctx, latestAdditions)
+	models, providers, err := f.fetchFromManifest(ctx, files.Version, latestAdditions)
 	if err == nil {
 		files.Models = models
 		files.Providers = providers
-	} else {
+	} else if f.manifestUnavailable(err) {
 		// Fallback to legacy flat files
 		models, err := f.fetchFile(ctx, "models.yaml")
 		if err != nil {
@@ -112,14 +151,20 @@ func (f *Fetcher) FetchCatalog(ctx context.Context) (*CatalogFiles, error) {
 			return nil, fmt.Errorf("failed to fetch providers: %w", err)
 		}
 		files.Providers = providers
+	} else {
+		return nil, fmt.Errorf("failed to fetch hierarchical catalog: %w", err)
 	}
 
+	if err := catalogdistribution.ValidateCatalogDocuments(files.Models, files.Providers); err != nil {
+		return nil, fmt.Errorf("validate fetched catalog: %w", err)
+	}
 	return files, nil
 }
 
 // fetchFromManifest fetches catalog using the manifest.yaml approach
 func (f *Fetcher) fetchFromManifest(
 	ctx context.Context,
+	expectedVersion string,
 	latestAdditions map[string]string,
 ) (models, providers []byte, err error) {
 	// Fetch manifest.yaml
@@ -131,6 +176,9 @@ func (f *Fetcher) fetchFromManifest(
 	var manifest CatalogManifest
 	if err := yaml.Unmarshal(manifestData, &manifest); err != nil {
 		return nil, nil, fmt.Errorf("failed to parse manifest.yaml: %w", err)
+	}
+	if manifest.Version != expectedVersion {
+		return nil, nil, fmt.Errorf("catalog manifest version is %q, version.txt is %q", manifest.Version, expectedVersion)
 	}
 
 	// Fetch all provider and model files in parallel
@@ -172,12 +220,21 @@ func (f *Fetcher) fetchFromManifest(
 
 	// Collect results
 	fileContents := make(map[string][]byte)
+	failedFiles := make([]string, 0)
 	for result := range results {
 		if result.err != nil {
-			// Log but don't fail - some files may be optional
+			failedFiles = append(failedFiles, result.path)
 			continue
 		}
 		fileContents[result.path] = result.data
+	}
+	if len(failedFiles) > 0 {
+		sort.Strings(failedFiles)
+		return nil, nil, fmt.Errorf(
+			"catalog release is incomplete; failed to fetch %d declared files: %s",
+			len(failedFiles),
+			strings.Join(failedFiles, ", "),
+		)
 	}
 
 	// Aggregate into legacy format for backward compatibility
@@ -202,36 +259,40 @@ func (f *Fetcher) aggregateCatalogFiles(
 		var providerData map[string]interface{}
 		for _, filePath := range provider.Files {
 			if strings.HasSuffix(filePath, "provider.yaml") {
-				if data, ok := files[filePath]; ok {
-					if err := yaml.Unmarshal(data, &providerData); err != nil {
-						continue
-					}
-					break
+				data, ok := files[filePath]
+				if !ok {
+					return nil, nil, fmt.Errorf("catalog release is missing declared file %s", filePath)
 				}
+				if err := yaml.Unmarshal(data, &providerData); err != nil {
+					return nil, nil, fmt.Errorf("failed to parse %s: %w", filePath, err)
+				}
+				break
 			}
 		}
 
 		if providerData == nil {
-			continue
+			return nil, nil, fmt.Errorf("catalog release has no provider.yaml for %s", provider.Name)
 		}
 
 		// Load all models for this provider
 		var modelsList []map[string]interface{}
 		for _, modelPath := range provider.Models {
-			if data, ok := files[modelPath]; ok {
-				var modelData map[string]interface{}
-				if err := yaml.Unmarshal(data, &modelData); err != nil {
-					continue
-				}
-				// Convert to legacy format
-				modelName, _ := modelData["name"].(string)
-				legacyModel := convertModelToLegacy(
-					provider.Name,
-					modelData,
-					latestAdditions[provider.Name+"/"+modelName],
-				)
-				modelsList = append(modelsList, legacyModel)
+			data, ok := files[modelPath]
+			if !ok {
+				return nil, nil, fmt.Errorf("catalog release is missing declared file %s", modelPath)
 			}
+			var modelData map[string]interface{}
+			if err := yaml.Unmarshal(data, &modelData); err != nil {
+				return nil, nil, fmt.Errorf("failed to parse %s: %w", modelPath, err)
+			}
+			// Convert to legacy format
+			modelName, _ := modelData["name"].(string)
+			legacyModel := convertModelToLegacy(
+				provider.Name,
+				modelData,
+				latestAdditions[provider.Name+"/"+modelName],
+			)
+			modelsList = append(modelsList, legacyModel)
 		}
 
 		// Build legacy models provider entry
@@ -335,6 +396,13 @@ func catalogAdditionsForVersion(
 
 // FetchVersion fetches only the version file
 func (f *Fetcher) FetchVersion(ctx context.Context) (string, error) {
+	if f.distributionErr != nil {
+		return "", fmt.Errorf("invalid catalog distribution configuration: %w", f.distributionErr)
+	}
+	if f.distribution != nil {
+		return f.distribution.FetchVersion(ctx)
+	}
+
 	version, err := f.fetchFile(ctx, "version.txt")
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch version: %w", err)
@@ -365,6 +433,10 @@ func (f *Fetcher) fetchFile(ctx context.Context, filename string) ([]byte, error
 		data, err := f.doFetch(ctx, url, filename)
 		if err == nil {
 			return data, nil
+		}
+		var httpError *fetchHTTPError
+		if errors.As(err, &httpError) && httpError.statusCode == http.StatusNotFound {
+			return nil, err
 		}
 		lastErr = err
 	}
@@ -404,7 +476,7 @@ func (f *Fetcher) doFetch(ctx context.Context, url, filename string) ([]byte, er
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed to fetch %s: status %d", filename, resp.StatusCode)
+		return nil, &fetchHTTPError{statusCode: resp.StatusCode, filename: filename}
 	}
 
 	data, err := io.ReadAll(resp.Body)
@@ -413,4 +485,12 @@ func (f *Fetcher) doFetch(ctx context.Context, url, filename string) ([]byte, er
 	}
 
 	return data, nil
+}
+
+func (f *Fetcher) manifestUnavailable(err error) bool {
+	if f.isLocal && errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	var httpError *fetchHTTPError
+	return errors.As(err, &httpError) && httpError.statusCode == http.StatusNotFound
 }

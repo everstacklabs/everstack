@@ -274,6 +274,11 @@ var EnvVarRegistry = []EnvVar{
 		Description:  "Enable automatic catalog syncing",
 		DefaultValue: "true",
 	},
+	{
+		ConfigKey:   "server.catalog.sync_interval",
+		EnvName:     "EVS_CATALOG_SYNC_INTERVAL",
+		Description: "Interval between model catalog update checks",
+	},
 
 	// ==========================================================================
 	// CORS Configuration

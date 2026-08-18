@@ -39,8 +39,12 @@ model-catalog/scripts/generate-manifest.sh
 go run model-catalog/scripts/generate-embedded-defaults.go
 ```
 
-The manifest drives remote sync. The embedded defaults keep offline and
+The manifest drives legacy unsigned sync. The embedded defaults keep offline and
 pre-sync gateway behavior aligned with the same catalog.
+
+The manifest is retained for source compatibility. Signed production releases
+are built directly from the complete hierarchical directory and do not need
+GitHub or raw file-by-file retrieval.
 
 ## Verify
 
@@ -61,8 +65,39 @@ Also verify that:
 - the newest dated models appear first in the provider API;
 - `changelog.yaml` contains every model intended to receive a “new” marker.
 
-Production gateways sync from:
+## Publish without a gateway deployment
+
+Create signing keys once and keep the private file outside the repository:
+
+```bash
+go run ./tools/catalog-release keygen \
+  --private-key-file /secure/path/catalog-signing-private.key \
+  --public-key-file /secure/path/catalog-signing-public.key
+```
+
+Load the private file through the release secret manager, configure the
+bucket-scoped `EVS_CATALOG_R2_*` variables, and publish:
+
+
+To publish from the standalone catalog repository while GitHub is unavailable,
+point the tool at its local checkout:
+
+```bash
+go run ./tools/catalog-release \
+  --catalog-dir /path/to/llm-catalog \
+  --publish
+```
+
+The release succeeds only after the immutable bundle and promoted channel have
+both been read back byte-for-byte. Reusing a version with different content is
+rejected, and channel promotion uses an ETag compare-and-swap.
+
+The signed production distribution target is:
 
 ```text
-https://raw.githubusercontent.com/everstacklabs/llm-catalog/main
+https://catalog.everstack.ai/v1
 ```
+
+Gateways require the matching `EVS_CATALOG_PUBLIC_KEY`. Before changing
+production configuration, complete the live verification gate in
+`infra/cloudflare/r2-catalog-distribution/README.md`.

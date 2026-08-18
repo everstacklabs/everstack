@@ -2,22 +2,24 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/modelidentity"
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	// DefaultRepoURL is the default GitHub raw URL for the model catalog.
-	// Points to the public llm-catalog repository (renamed from
-	// everstacklabs/model-catalog when the org rebranded to everstacklabs).
+	// DefaultRepoURL is the legacy unsigned migration default. Production
+	// deployments should configure the signed catalog distribution URL.
 	DefaultRepoURL = "https://raw.githubusercontent.com/everstacklabs/llm-catalog/main"
 )
 
@@ -36,11 +38,23 @@ type ManifestProvider struct {
 	Models []string `yaml:"models"`
 }
 
-// RemoteSyncService handles syncing catalog from remote repository
+type remoteHTTPError struct {
+	statusCode int
+	status     string
+}
+
+func (e *remoteHTTPError) Error() string {
+	return fmt.Sprintf("http %d: %s", e.statusCode, e.status)
+}
+
+// RemoteSyncService handles asynchronous catalog distribution updates.
 type RemoteSyncService struct {
 	repoURL       string
 	pinnedVersion string // If set, fetches from a specific tagged version
 	client        *http.Client
+
+	distribution    *catalogdistribution.Client
+	distributionErr error
 }
 
 // NewRemoteSyncService creates a new remote sync service
@@ -51,11 +65,17 @@ func NewRemoteSyncService(repoURL string) *RemoteSyncService {
 		repoURL = DefaultRepoURL
 	}
 
+	httpClient := &http.Client{
+		Timeout: 30 * time.Second,
+	}
+	distribution, distributionErr := catalogdistribution.NewClientFromEnvironment(repoURL, httpClient)
+
 	return &RemoteSyncService{
 		repoURL: repoURL,
-		client: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		client:  httpClient,
+
+		distribution:    distribution,
+		distributionErr: distributionErr,
 	}
 }
 
@@ -85,16 +105,29 @@ func (s *RemoteSyncService) IsPinned() bool {
 }
 
 // CheckForUpdates compares local vs remote version
-// If the service is pinned to a specific version, it only reports an update
-// if the current version doesn't match the pinned version
+// If the service is pinned to a specific version, the same monotonic version
+// rule still applies. Pinning cannot be used to bypass downgrade protection.
 func (s *RemoteSyncService) CheckForUpdates(currentVersion string) (bool, string, error) {
+	return s.CheckForUpdatesContext(context.Background(), currentVersion)
+}
+
+func (s *RemoteSyncService) CheckForUpdatesContext(ctx context.Context, currentVersion string) (bool, string, error) {
 	// If pinned to a specific version, check against that
 	if s.pinnedVersion != "" {
 		pinnedVersionClean := strings.TrimPrefix(s.pinnedVersion, "v")
-		if currentVersion == pinnedVersionClean || currentVersion == s.pinnedVersion {
-			return false, s.pinnedVersion, nil
+		hasUpdate, err := catalogdistribution.IsNewerVersion(currentVersion, pinnedVersionClean)
+		return hasUpdate, s.pinnedVersion, err
+	}
+	if s.distributionErr != nil {
+		return false, "", fmt.Errorf("invalid catalog distribution configuration: %w", s.distributionErr)
+	}
+	if s.distribution != nil {
+		remoteVersion, err := s.distribution.FetchVersion(ctx)
+		if err != nil {
+			return false, "", err
 		}
-		return true, s.pinnedVersion, nil
+		hasUpdate, err := catalogdistribution.IsNewerVersion(currentVersion, remoteVersion)
+		return hasUpdate, remoteVersion, err
 	}
 
 	// Fetch remote version
@@ -105,27 +138,50 @@ func (s *RemoteSyncService) CheckForUpdates(currentVersion string) (bool, string
 
 	remoteVersionStr := strings.TrimSpace(string(remoteVersion))
 
-	// Simple version comparison (can be enhanced with semver)
-	if remoteVersionStr != currentVersion && remoteVersionStr != "" {
-		return true, remoteVersionStr, nil
-	}
-
-	return false, remoteVersionStr, nil
+	hasUpdate, err := catalogdistribution.IsNewerVersion(currentVersion, remoteVersionStr)
+	return hasUpdate, remoteVersionStr, err
 }
 
 // SyncFromRemote fetches catalog from remote and returns the data
 // It first tries manifest-based sync, then falls back to legacy flat files
 func (s *RemoteSyncService) SyncFromRemote() (models, providers []byte, version string, err error) {
+	return s.SyncFromRemoteContext(context.Background())
+}
+
+func (s *RemoteSyncService) SyncFromRemoteContext(ctx context.Context) (models, providers []byte, version string, err error) {
+	if s.distributionErr != nil {
+		return nil, nil, "", fmt.Errorf("invalid catalog distribution configuration: %w", s.distributionErr)
+	}
+	if s.distribution != nil {
+		bundle, err := s.distribution.Fetch(ctx)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		return bundle.Models, bundle.Providers, bundle.Version, nil
+	}
+
 	// Try manifest-based sync first (new hierarchical structure)
 	modelsData, providersData, version, err := s.syncFromManifest()
 	if err == nil {
+		if err := catalogdistribution.ValidateCatalogDocuments(modelsData, providersData); err != nil {
+			return nil, nil, "", fmt.Errorf("validate hierarchical catalog: %w", err)
+		}
 		return modelsData, providersData, version, nil
 	}
 
-	logger.Warnf("catalog_sync: manifest-based sync failed, falling back to legacy: %v", err)
-
-	// Fallback to legacy flat file sync
-	return s.syncFromLegacyFiles()
+	var httpError *remoteHTTPError
+	if errors.As(err, &httpError) && httpError.statusCode == http.StatusNotFound {
+		logger.Infof("catalog_sync: manifest not found, using legacy flat catalog")
+		modelsData, providersData, version, legacyErr := s.syncFromLegacyFiles()
+		if legacyErr != nil {
+			return nil, nil, "", legacyErr
+		}
+		if validationErr := catalogdistribution.ValidateCatalogDocuments(modelsData, providersData); validationErr != nil {
+			return nil, nil, "", fmt.Errorf("validate legacy catalog: %w", validationErr)
+		}
+		return modelsData, providersData, version, nil
+	}
+	return nil, nil, "", err
 }
 
 // syncFromManifest fetches catalog using the manifest.yaml approach
@@ -141,7 +197,14 @@ func (s *RemoteSyncService) syncFromManifest() (models, providers []byte, versio
 		return nil, nil, "", fmt.Errorf("failed to parse manifest.yaml: %w", err)
 	}
 
-	version = manifest.Version
+	version = strings.TrimSpace(manifest.Version)
+	versionData, err := s.fetchFile("version.txt")
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("failed to fetch version.txt for manifest release: %w", err)
+	}
+	if publishedVersion := strings.TrimSpace(string(versionData)); publishedVersion != version {
+		return nil, nil, "", fmt.Errorf("catalog manifest version is %q, version.txt is %q", version, publishedVersion)
+	}
 
 	// Fetch all provider and model files in parallel
 	type fileResult struct {
@@ -182,12 +245,23 @@ func (s *RemoteSyncService) syncFromManifest() (models, providers []byte, versio
 
 	// Collect results
 	fileContents := make(map[string][]byte)
+	failedFiles := make([]string, 0)
 	for result := range results {
 		if result.err != nil {
 			logger.Warnf("catalog_sync: failed to fetch %s: %v", result.path, result.err)
+			failedFiles = append(failedFiles, result.path)
 			continue
 		}
 		fileContents[result.path] = result.data
+	}
+	if len(failedFiles) > 0 {
+		sort.Strings(failedFiles)
+		return nil, nil, "", fmt.Errorf(
+			"catalog release %s is incomplete; failed to fetch %d declared files: %s",
+			version,
+			len(failedFiles),
+			strings.Join(failedFiles, ", "),
+		)
 	}
 
 	// Aggregate into legacy format for backward compatibility
@@ -216,11 +290,9 @@ func (s *RemoteSyncService) syncFromLegacyFiles() (models, providers []byte, ver
 	// Fetch version.txt
 	versionData, err := s.fetchFile("version.txt")
 	if err != nil {
-		logger.Warnf("catalog_sync: failed to fetch version.txt: %v", err)
-		version = "unknown"
-	} else {
-		version = strings.TrimSpace(string(versionData))
+		return nil, nil, "", fmt.Errorf("failed to fetch version.txt: %w", err)
 	}
+	version = strings.TrimSpace(string(versionData))
 
 	return modelsData, providersData, version, nil
 }
@@ -239,34 +311,35 @@ func (s *RemoteSyncService) aggregateCatalogFiles(providers []ManifestProvider, 
 		var providerData map[string]interface{}
 		for _, filePath := range provider.Files {
 			if strings.HasSuffix(filePath, "provider.yaml") {
-				if data, ok := files[filePath]; ok {
-					if err := yaml.Unmarshal(data, &providerData); err != nil {
-						logger.Warnf("catalog_sync: failed to parse %s: %v", filePath, err)
-						continue
-					}
-					break
+				data, ok := files[filePath]
+				if !ok {
+					return nil, nil, fmt.Errorf("catalog release is missing declared file %s", filePath)
 				}
+				if err := yaml.Unmarshal(data, &providerData); err != nil {
+					return nil, nil, fmt.Errorf("failed to parse %s: %w", filePath, err)
+				}
+				break
 			}
 		}
 
 		if providerData == nil {
-			logger.Warnf("catalog_sync: no provider.yaml found for %s", provider.Name)
-			continue
+			return nil, nil, fmt.Errorf("catalog release has no provider.yaml for %s", provider.Name)
 		}
 
 		// Load all models for this provider
 		var modelsList []map[string]interface{}
 		for _, modelPath := range provider.Models {
-			if data, ok := files[modelPath]; ok {
-				var modelData map[string]interface{}
-				if err := yaml.Unmarshal(data, &modelData); err != nil {
-					logger.Warnf("catalog_sync: failed to parse %s: %v", modelPath, err)
-					continue
-				}
-				// Convert to legacy format
-				legacyModel := convertModelToLegacy(provider.Name, modelData)
-				modelsList = append(modelsList, legacyModel)
+			data, ok := files[modelPath]
+			if !ok {
+				return nil, nil, fmt.Errorf("catalog release is missing declared file %s", modelPath)
 			}
+			var modelData map[string]interface{}
+			if err := yaml.Unmarshal(data, &modelData); err != nil {
+				return nil, nil, fmt.Errorf("failed to parse %s: %w", modelPath, err)
+			}
+			// Convert to legacy format
+			legacyModel := convertModelToLegacy(provider.Name, modelData)
+			modelsList = append(modelsList, legacyModel)
 		}
 
 		// Build legacy models provider entry
@@ -342,11 +415,18 @@ func convertModelToLegacy(provider string, model map[string]interface{}) map[str
 
 // DownloadAndCache fetches from remote and updates the cache
 func (s *RemoteSyncService) DownloadAndCache(cache *Cache) error {
-	logger.Info("catalog_sync: downloading catalog from remote repository")
+	logger.Info("catalog_sync: downloading catalog from remote distribution")
 
 	models, providers, version, err := s.SyncFromRemote()
 	if err != nil {
 		return fmt.Errorf("failed to sync from remote: %w", err)
+	}
+	hasUpdate, err := catalogdistribution.IsNewerVersion(cache.GetVersion(), version)
+	if err != nil {
+		return err
+	}
+	if !hasUpdate {
+		return fmt.Errorf("refusing to cache non-newer catalog version %q", version)
 	}
 
 	// Update cache
@@ -363,6 +443,28 @@ func (s *RemoteSyncService) DownloadAndCache(cache *Cache) error {
 	return nil
 }
 
+func (s *RemoteSyncService) downloadAndApply(ctx context.Context, service *Service) error {
+	logger.Info("catalog_sync: downloading catalog from remote distribution")
+
+	models, providers, version, err := s.SyncFromRemoteContext(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to sync from remote: %w", err)
+	}
+	hasUpdate, err := catalogdistribution.IsNewerVersion(service.GetVersion(), version)
+	if err != nil {
+		return err
+	}
+	if !hasUpdate {
+		return fmt.Errorf("refusing to apply non-newer catalog version %q", version)
+	}
+	if err := service.applyRemoteCatalog(ctx, models, providers, version); err != nil {
+		return err
+	}
+
+	logger.Infof("catalog_sync: successfully applied catalog version %s", version)
+	return nil
+}
+
 // fetchFile fetches a single file from the remote repository
 func (s *RemoteSyncService) fetchFile(filename string) ([]byte, error) {
 	url := fmt.Sprintf("%s/%s", s.repoURL, filename)
@@ -374,7 +476,7 @@ func (s *RemoteSyncService) fetchFile(filename string) ([]byte, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, resp.Status)
+		return nil, &remoteHTTPError{statusCode: resp.StatusCode, status: resp.Status}
 	}
 
 	data, err := io.ReadAll(resp.Body)
@@ -386,21 +488,33 @@ func (s *RemoteSyncService) fetchFile(filename string) ([]byte, error) {
 }
 
 // StartPeriodicSync runs a background sync job at the specified interval
-func (s *RemoteSyncService) StartPeriodicSync(ctx context.Context, cache *Cache, intervalStr string) {
+func (s *RemoteSyncService) StartPeriodicSync(ctx context.Context, service *Service, intervalStr string) {
 	interval, err := time.ParseDuration(intervalStr)
-	if err != nil {
-		logger.Errorf("catalog_sync: invalid interval %s, defaulting to 24h: %v", intervalStr, err)
+	if err != nil || interval <= 0 {
+		logger.Errorf("catalog_sync: invalid interval %q, defaulting to 24h", intervalStr)
 		interval = 24 * time.Hour
 	}
 
 	logger.Infof("catalog_sync: starting periodic sync job (interval: %s)", interval)
 
+	// Give startup traffic a short quiet window without making shutdown wait for
+	// the first refresh timer.
+	initialDelay := 30 * time.Second
+	if interval < initialDelay {
+		initialDelay = interval
+	}
+	initialSync := time.NewTimer(initialDelay)
+	defer initialSync.Stop()
+	select {
+	case <-ctx.Done():
+		logger.Info("catalog_sync: stopping periodic sync job")
+		return
+	case <-initialSync.C:
+		s.syncOnce(ctx, service)
+	}
+
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-
-	// Initial sync after a short delay
-	time.Sleep(5 * time.Minute)
-	s.syncOnce(ctx, cache)
 
 	for {
 		select {
@@ -408,19 +522,19 @@ func (s *RemoteSyncService) StartPeriodicSync(ctx context.Context, cache *Cache,
 			logger.Info("catalog_sync: stopping periodic sync job")
 			return
 		case <-ticker.C:
-			s.syncOnce(ctx, cache)
+			s.syncOnce(ctx, service)
 		}
 	}
 }
 
 // syncOnce performs a single sync operation
-func (s *RemoteSyncService) syncOnce(ctx context.Context, cache *Cache) {
+func (s *RemoteSyncService) syncOnce(ctx context.Context, service *Service) {
 	logger.Info("catalog_sync: starting scheduled sync")
 
-	currentVersion := cache.GetVersion()
+	currentVersion := service.GetVersion()
 
 	// Check for updates
-	hasUpdate, remoteVersion, err := s.CheckForUpdates(currentVersion)
+	hasUpdate, remoteVersion, err := s.CheckForUpdatesContext(ctx, currentVersion)
 	if err != nil {
 		logger.Errorf("catalog_sync: failed to check for updates: %v", err)
 		return
@@ -434,7 +548,7 @@ func (s *RemoteSyncService) syncOnce(ctx context.Context, cache *Cache) {
 	logger.Infof("catalog_sync: new version available: %s (current: %s)", remoteVersion, currentVersion)
 
 	// Download and cache
-	if err := s.DownloadAndCache(cache); err != nil {
+	if err := s.downloadAndApply(ctx, service); err != nil {
 		logger.Errorf("catalog_sync: failed to download and cache: %v", err)
 		return
 	}

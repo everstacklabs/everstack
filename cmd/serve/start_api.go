@@ -754,7 +754,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// for all cost calculations across gateway, agents, and metrics.
 	metrics.SetGlobalCalculator(metrics.NewCostCalculator(catalogSvc))
 
-	catalogSvc.StartBackgroundSync(ctx, "24h", remoteSyncSvc)
+	// Start background catalog sync only after the local catalog has made the
+	// gateway ready. The configured distribution URL applies to every runtime
+	// catalog consumer; remote availability is never a startup dependency.
+	if config != nil && config.Server != nil && config.Server.Catalog.EnableAutoSync {
+		syncInterval := config.Server.Catalog.SyncInterval
+		if syncInterval == "" {
+			syncInterval = "24h"
+		}
+		catalogSvc.StartBackgroundSync(ctx, syncInterval, remoteSyncSvc)
+	}
 
 	// Build API with safe defaults if server config is partially missing
 	port := uint16(8089)

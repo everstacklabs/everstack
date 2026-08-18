@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -19,6 +20,7 @@ type Service struct {
 
 	// State
 	mu                sync.RWMutex
+	syncMu            sync.Mutex
 	isRunning         bool
 	lastSync          time.Time
 	currentVersion    string
@@ -112,16 +114,25 @@ func (s *Service) Start(ctx context.Context) error {
 
 	s.isRunning = true
 
-	// Start background sync goroutine
+	// Local development can load immediately without network access.
+	if s.config.Source == "local" {
+		go func() {
+			if err := s.syncCatalog(ctx, false); err != nil {
+				logger.Warnf("catalog_sync: initial local catalog sync failed: %v", err)
+			}
+		}()
+	}
+	if !s.config.EnableAutoSync {
+		return nil
+	}
+	if s.config.SyncInterval <= 0 {
+		s.isRunning = false
+		return fmt.Errorf("catalog sync interval must be positive")
+	}
+
+	// Remote refresh has a short quiet window and never sits on the readiness
+	// path. The loop performs its first update before starting the interval.
 	go s.backgroundSync(ctx)
-
-	// Initial sync - immediate for all sources
-	go func() {
-		if err := s.syncCatalog(ctx, false); err != nil {
-			logger.Warnf("catalog_sync: initial catalog sync failed: %v", err)
-		}
-	}()
-
 	return nil
 }
 
@@ -238,6 +249,24 @@ func (s *Service) GetDeprecatedItems() []string {
 
 // backgroundSync runs the background sync loop
 func (s *Service) backgroundSync(ctx context.Context) {
+	initialDelay := 30 * time.Second
+	if s.config.SyncInterval < initialDelay {
+		initialDelay = s.config.SyncInterval
+	}
+	initialSync := time.NewTimer(initialDelay)
+	defer initialSync.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-initialSync.C:
+		if !s.running() {
+			return
+		}
+		if err := s.syncCatalog(ctx, false); err != nil {
+			logger.Warnf("catalog_sync: initial catalog sync failed: %v", err)
+		}
+	}
+
 	ticker := time.NewTicker(s.config.SyncInterval)
 	defer ticker.Stop()
 
@@ -246,6 +275,9 @@ func (s *Service) backgroundSync(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !s.running() {
+				return
+			}
 			if s.config.EnableAutoSync {
 				if err := s.syncCatalog(ctx, false); err != nil {
 					logger.Warnf("catalog_sync: background catalog sync failed: %v", err)
@@ -255,8 +287,17 @@ func (s *Service) backgroundSync(ctx context.Context) {
 	}
 }
 
+func (s *Service) running() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.isRunning
+}
+
 // syncCatalog performs a catalog sync
 func (s *Service) syncCatalog(ctx context.Context, force bool) error {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+
 	// Check if we have updates available
 	remoteVersion, err := s.fetcher.FetchVersion(ctx)
 	if err != nil {
@@ -266,8 +307,16 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 	// Get current cached version
 	cachedVersion, _ := s.cache.GetCachedVersion()
 
-	// Check if we need to sync
-	if !force && cachedVersion == remoteVersion {
+	// Check if we need to sync. Force permits a same-version repair, but never a
+	// downgrade or replay of an older release.
+	comparison, versionErr := catalogdistribution.CompareVersions(cachedVersion, remoteVersion)
+	if versionErr != nil {
+		return versionErr
+	}
+	if comparison < 0 && force {
+		return fmt.Errorf("refusing to apply older catalog version %q over %q", remoteVersion, cachedVersion)
+	}
+	if comparison <= 0 && !force {
 		metadata, _ := s.cache.GetMetadata()
 		s.mu.Lock()
 		s.currentVersion = cachedVersion
@@ -287,6 +336,19 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to fetch catalog: %w", err)
 	}
+	comparison, versionErr = catalogdistribution.CompareVersions(cachedVersion, files.Version)
+	if versionErr != nil {
+		return versionErr
+	}
+	if comparison < 0 {
+		return fmt.Errorf("refusing to apply older catalog version %q over %q", files.Version, cachedVersion)
+	}
+	if comparison == 0 && !force {
+		// The channel changed between the version check and bundle fetch. Keep the
+		// applied release and wait for the next poll.
+		return nil
+	}
+	remoteVersion = files.Version
 
 	// Merge with the embedded fallback, while comparing changes against the
 	// catalog that was actually applied on the previous sync.
