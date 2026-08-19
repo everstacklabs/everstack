@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -81,13 +83,18 @@ func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no") // disable nginx response buffering
 	// Defensive CORS for the SSE response. The tenant CORS middleware
-	// covers regular API responses, but SSE responses can hit CDN /
-	// proxy edge cases where the middleware isn't applied. Allow
-	// credentials only when an Origin is sent — wildcards aren't valid
-	// when withCredentials is true on the client.
-	if origin := r.Header.Get("Origin"); origin != "" {
+	// (NewRuntimeCORS, applied in internal/api/api.go) owns the real policy,
+	// but SSE responses can hit CDN / proxy edge cases where it isn't applied.
+	//
+	// Only the request's own origin is echoed. This used to reflect whatever
+	// Origin arrived alongside Access-Control-Allow-Credentials: true, which
+	// let any page on the internet read a logged-in user's sandbox event
+	// stream cross-origin. Unlike request headers used for authentication,
+	// Origin is set honestly by the browser, so an allow-list decision here is
+	// meaningful: the attacker's page cannot claim to be the gateway's origin.
+	w.Header().Add("Vary", "Origin")
+	if origin := r.Header.Get("Origin"); origin != "" && originMatchesHost(origin, r) {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
-		w.Header().Set("Vary", "Origin")
 		w.Header().Set("Access-Control-Allow-Credentials", "true")
 	}
 	w.WriteHeader(http.StatusOK)
@@ -221,3 +228,14 @@ func (s *Server) SetEventBus(bus *sandboxlc.EventBus) {
 
 // _ keeps the context import used even when handler stubs change.
 var _ = context.Background
+
+// originMatchesHost reports whether the Origin header names the same host the
+// request was sent to. Used for the SSE defensive CORS headers so an arbitrary
+// third-party origin is never echoed back with credentials allowed.
+func originMatchesHost(origin string, r *http.Request) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, r.Host)
+}

@@ -57,11 +57,17 @@ func NewSPAHandler() http.Handler {
 			}
 			// Modify response headers to allow CORS from the Go server's origin
 			rp.ModifyResponse = func(resp *http.Response) error {
-				// Allow the browser to accept responses from the proxied Vite server
+				// Allow the browser to accept responses from the proxied Vite
+				// server. This is the dev hot-reload path only: the file is
+				// behind `//go:build !ui_embed` and production binaries are
+				// built with -tags ui_embed, so it is not compiled in.
+				//
+				// No Access-Control-Allow-Credentials here. Browsers reject
+				// credentials alongside a "*" origin, so the pair never worked;
+				// it only looked like it granted something.
 				resp.Header.Set("Access-Control-Allow-Origin", "*")
 				resp.Header.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 				resp.Header.Set("Access-Control-Allow-Headers", "*")
-				resp.Header.Set("Access-Control-Allow-Credentials", "true")
 				return nil
 			}
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
