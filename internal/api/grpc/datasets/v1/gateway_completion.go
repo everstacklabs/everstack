@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	"io"
 	"net/http"
 	"os"
@@ -28,7 +29,7 @@ func generateChatCompletionContent(ctx context.Context, tenantID string, payload
 		httpReq.Header.Set("x-evs-api-key", key)
 		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
 	} else {
-		httpReq.Header.Set("Sec-Fetch-Site", "same-origin")
+		internalauth.SetHeader(httpReq.Header)
 	}
 	httpReq.Header.Set("x-tenant-id", tenantID)
 
