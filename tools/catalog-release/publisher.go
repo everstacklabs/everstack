@@ -95,7 +95,7 @@ func loadR2Config(getenv func(string) string) (r2Config, error) {
 	}
 	for _, required := range requiredValues {
 		if required.value == "" {
-			return r2Config{}, fmt.Errorf("%s is required with --publish", required.name)
+			return r2Config{}, fmt.Errorf("%s is required for catalog publication", required.name)
 		}
 	}
 

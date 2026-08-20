@@ -65,7 +65,40 @@ Also verify that:
 - the newest dated models appear first in the provider API;
 - `changelog.yaml` contains every model intended to receive a “new” marker.
 
-## Publish without a gateway deployment
+## Release pipeline
+
+Catalog-only changes are released by `.github/workflows/sync-model-catalog.yaml`.
+Every job in that workflow runs on the existing
+`[self-hosted, macOS, X64, local]` runner. A merge to `master` that changes
+`model-catalog/**` performs this sequence:
+
+1. validate the complete source, manifest inventory, statistics, changelog,
+   and aggregated catalog;
+2. test the signed distribution protocol;
+3. verify the embedded offline defaults are current;
+4. build and sign one complete immutable bundle;
+5. publish and read back the bundle through the R2 S3 API;
+6. promote the signed channel with an ETag compare-and-swap;
+7. fetch the exact version through `catalog.everstack.ai` and verify its
+   signature, contents, ETag, and cache policy;
+8. mirror the human-readable source to GitHub as a non-critical follow-up.
+
+The R2 promotion is the release commit point. A GitHub mirror failure does not
+undo or invalidate a catalog release.
+
+Configure the `catalog-production` GitHub environment on the self-hosted runner
+with:
+
+- variable `CATALOG_R2_ENDPOINT`;
+- secrets `CATALOG_R2_ACCESS_KEY_ID` and
+  `CATALOG_R2_SECRET_ACCESS_KEY`, scoped only to
+  `everstack-catalog-releases`;
+- secret `CATALOG_SIGNING_PRIVATE_KEY`.
+
+The signing key and R2 credentials must also live in the independent release
+secret manager. GitHub Actions is a normal trigger, not the only release path.
+
+## Publish while GitHub is unavailable
 
 Create signing keys once and keep the private file outside the repository:
 
@@ -75,22 +108,36 @@ go run ./tools/catalog-release keygen \
   --public-key-file /secure/path/catalog-signing-public.key
 ```
 
-Load the private file through the release secret manager, configure the
-bucket-scoped `EVS_CATALOG_R2_*` variables, and publish:
-
-
-To publish from the standalone catalog repository while GitHub is unavailable,
-point the tool at its local checkout:
+Load the private file through the release secret manager and configure the
+bucket-scoped `EVS_CATALOG_R2_*` variables. Then run the same portable pipeline
+used by CI:
 
 ```bash
-go run ./tools/catalog-release \
+make catalog-validate CATALOG_DIR=/path/to/llm-catalog
+make catalog-build CATALOG_DIR=/path/to/llm-catalog
+make catalog-publish CATALOG_DIR=/path/to/llm-catalog
+```
+
+`catalog-build` is optional during an ordinary publish, but produces the exact
+signed artifacts for inspection. `catalog-publish` rebuilds the complete
+immutable bundle, publishes it, promotes the selected channel, and verifies the
+public domain before returning success. Use `CATALOG_CHANNEL=candidate` for a
+candidate release and the default `stable` for production.
+
+The command can also be invoked directly:
+
+```bash
+go run ./tools/catalog-release publish \
   --catalog-dir /path/to/llm-catalog \
-  --publish
+  --channel stable \
+  --public-url https://catalog.everstack.ai/v1
 ```
 
 The release succeeds only after the immutable bundle and promoted channel have
-both been read back byte-for-byte. Reusing a version with different content is
-rejected, and channel promotion uses an ETag compare-and-swap.
+both been read back byte-for-byte and the public custom domain serves the exact
+signed version with its required cache metadata. Reusing a version with
+different content is rejected, and channel promotion uses an ETag
+compare-and-swap.
 
 The signed production distribution target is:
 

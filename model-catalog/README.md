@@ -144,9 +144,14 @@ cost_optimized:
    ./scripts/generate-manifest.sh
    go run model-catalog/scripts/generate-embedded-defaults.go
    ```
-6. Run the catalog validation tests, then publish a signed release with
-   `go run ./tools/catalog-release --publish`. The gateway applies the release
-   asynchronously without a restart or gateway deployment.
+6. Run `make catalog-validate`. After merge, the self-hosted catalog release
+   pipeline publishes and verifies the signed release automatically. The
+   gateway applies it asynchronously without a restart or gateway deployment.
+
+If GitHub Actions is unavailable, an operator can run
+`make catalog-publish CATALOG_DIR=/path/to/llm-catalog` with credentials loaded
+from the independent release secret manager. This is the same release path as
+CI, not a separate emergency format.
 
 For a catalog-wide models.dev refresh, use the reviewed allowlist in
 `scripts/sync-models-dev.mjs`. It defaults to a dry run:

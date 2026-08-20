@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 )
 
@@ -35,53 +34,76 @@ func run(
 	output io.Writer,
 	publishRelease publishReleaseFunc,
 ) error {
-	if len(args) > 0 && args[0] == "keygen" {
-		return generateSigningKey(args[1:], output)
+	if len(args) == 0 {
+		return fmt.Errorf("catalog release command is required: validate, build, publish, or keygen")
 	}
+	command := args[0]
+	args = args[1:]
+	switch command {
+	case "keygen":
+		return generateSigningKey(args, output)
+	case "validate":
+		flags := flag.NewFlagSet("catalog-release validate", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		catalogDir := flags.String("catalog-dir", "model-catalog", "catalog source directory")
+		if err := flags.Parse(args); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
+			return fmt.Errorf("unexpected validate arguments: %s", strings.Join(flags.Args(), " "))
+		}
+		source, err := loadCatalogSource(*catalogDir)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(output, "catalog %s validated\n", source.version)
+		return nil
+	case "build", "publish":
+		// Both commands build the same signed artifacts below.
+	default:
+		return fmt.Errorf("unknown command %q: expected validate, build, publish, or keygen", command)
+	}
+	publishCommand := command == "publish"
 
-	flags := flag.NewFlagSet("catalog-release", flag.ContinueOnError)
+	flags := flag.NewFlagSet("catalog-release "+command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	catalogDir := flags.String("catalog-dir", "model-catalog", "catalog source directory")
 	outDir := flags.String("out", "model-catalog/dist/v1", "release output directory")
 	channelName := flags.String("channel", "stable", "channel to promote")
-	publish := flags.Bool("publish", false, "publish the immutable bundle and then promote the channel in R2")
+	publicURL := flags.String("public-url", "", "public distribution base URL to verify after promotion")
+	verifyTimeout := flags.Duration("verify-timeout", 2*time.Minute, "maximum time to wait for public distribution verification")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected %s arguments: %s", command, strings.Join(flags.Args(), " "))
+	}
+	if publishCommand {
+		if *publicURL == "" {
+			return fmt.Errorf("--public-url is required for the publish command")
+		}
+		if *verifyTimeout <= 0 {
+			return fmt.Errorf("--verify-timeout must be positive")
+		}
 	}
 
 	privateKey, err := loadPrivateKey(getenv(signingKeyEnvironmentVariable))
 	if err != nil {
 		return err
 	}
-	versionData, err := os.ReadFile(filepath.Join(*catalogDir, "version.txt"))
-	if err != nil {
-		return fmt.Errorf("read catalog version: %w", err)
-	}
-	version := strings.TrimSpace(string(versionData))
-	manifest, err := validator.LoadCatalogManifest(*catalogDir)
-	if err != nil {
-		return fmt.Errorf("read catalog manifest: %w", err)
-	}
-	if manifest.Version != version {
-		return fmt.Errorf("catalog manifest version is %q, version.txt is %q", manifest.Version, version)
-	}
-	models, providers, err := validator.LoadCatalogFromDirectory(*catalogDir)
-	if err != nil {
-		return fmt.Errorf("build aggregated catalog: %w", err)
-	}
-	changelog, err := os.ReadFile(filepath.Join(*catalogDir, "changelog.yaml"))
-	if err != nil {
-		return fmt.Errorf("read catalog changelog: %w", err)
-	}
-
-	bundle, digest, err := catalogdistribution.BuildBundle(version, models, providers, changelog)
+	source, err := loadCatalogSource(*catalogDir)
 	if err != nil {
 		return err
 	}
-	bundlePath := filepath.ToSlash(filepath.Join("releases", version, "catalog.bundle.json"))
+
+	bundle, digest, err := catalogdistribution.BuildBundle(source.version, source.models, source.providers, source.changelog)
+	if err != nil {
+		return err
+	}
+	bundlePath := filepath.ToSlash(filepath.Join("releases", source.version, "catalog.bundle.json"))
 	channel, err := catalogdistribution.SignChannel(privateKey, catalogdistribution.Channel{
 		Channel:      *channelName,
-		Version:      version,
+		Version:      source.version,
 		BundlePath:   bundlePath,
 		BundleSHA256: digest,
 		BundleSize:   int64(len(bundle)),
@@ -99,12 +121,12 @@ func run(
 	if err := writeFileAtomically(channelOutput, channel); err != nil {
 		return fmt.Errorf("write catalog channel: %w", err)
 	}
-	if *publish {
+	if publishCommand {
 		if publishRelease == nil {
 			return fmt.Errorf("catalog release publisher is not configured")
 		}
 		if err := publishRelease(ctx, getenv, releaseArtifacts{
-			Version:     version,
+			Version:     source.version,
 			ChannelName: *channelName,
 			BundlePath:  bundlePath,
 			Bundle:      bundle,
@@ -112,11 +134,16 @@ func run(
 		}); err != nil {
 			return fmt.Errorf("publish catalog release: %w", err)
 		}
+		publicKey := privateKey.Public().(ed25519.PublicKey)
+		if err := verifyPublicRelease(ctx, *publicURL, *channelName, source.version, publicKey, *verifyTimeout); err != nil {
+			return err
+		}
 	}
 
-	_, _ = fmt.Fprintf(output, "catalog release %s built\nbundle: %s\nchannel: %s\n", version, bundleOutput, channelOutput)
-	if *publish {
+	_, _ = fmt.Fprintf(output, "catalog release %s built\nbundle: %s\nchannel: %s\n", source.version, bundleOutput, channelOutput)
+	if publishCommand {
 		_, _ = fmt.Fprintln(output, "published: R2")
+		_, _ = fmt.Fprintf(output, "verified: %s channel %s version %s\n", strings.TrimRight(*publicURL, "/"), *channelName, source.version)
 	}
 	return nil
 }
