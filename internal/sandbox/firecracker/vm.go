@@ -153,7 +153,7 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	_ = os.Remove(vsockPath)
 
 	// Create copy-on-write rootfs overlay
-	rootfsPath, err := createRootfsOverlay(cfg.RootfsDir, vmWorkDir, instanceCfg.Image)
+	rootfsPath, err := createRootfsOverlay(cfg.RootfsDir, vmWorkDir, instanceCfg.Image, instanceCfg.DiskMB)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create rootfs overlay: %w", err)
 	}
@@ -483,7 +483,10 @@ func (vm *MicroVM) Destroy(ctx context.Context) error {
 	return nil
 }
 
-// createRootfsOverlay creates a copy-on-write rootfs for the VM.
+// createRootfsOverlay creates a copy-on-write rootfs for the VM and
+// grows it to diskMB when the caller asked for more than the base image
+// provides. See growRootfs for why growing is cheap and why it never
+// shrinks.
 //
 // Rootfs file selection:
 //  1. Parse the image tag (e.g. `ghcr.io/.../sandbox:node` → "node").
@@ -495,7 +498,7 @@ func (vm *MicroVM) Destroy(ctx context.Context) error {
 //
 // Tag identity stays on the row regardless of which file boots, so a
 // later `node.ext4` drop on the host is a zero-code change.
-func createRootfsOverlay(rootfsDir, vmWorkDir, imageName string) (string, error) {
+func createRootfsOverlay(rootfsDir, vmWorkDir, imageName string, diskMB int64) (string, error) {
 	requestedTag := "base"
 	if imageName != "" {
 		if parts := strings.Split(imageName, ":"); len(parts) > 1 {
@@ -536,6 +539,12 @@ func createRootfsOverlay(rootfsDir, vmWorkDir, imageName string) (string, error)
 		"dst", dstPath,
 		"method", method,
 	).Debug("firecracker: rootfs cloned")
+
+	// Grow the clone to the requested DiskMB. Must happen before
+	// firecracker is told to attach the drive, which is why it lives
+	// here rather than alongside the /machine-config call. CreateVM
+	// takes no context; growRootfs bounds itself with resizeTimeout.
+	applyDiskSize(context.Background(), dstPath, diskMB)
 
 	return dstPath, nil
 }
