@@ -1577,14 +1577,18 @@ export class Agents {
    * ```
    */
   stream(agentId: string, input: string): AgentStream {
-    const self = this;
+    // An async generator cannot be an arrow function, so capture the members
+    // the generator needs rather than aliasing `this` into its closure.
+    const tenantId = this.tid;
+    const raw = this.raw;
+    const callRaw = this._callRaw.bind(this);
     async function* gen(): AsyncGenerator<ProtoAgentEvent> {
-      const session = await self._callRaw("createSession", {
-        tenantId: self.tid,
+      const session = await callRaw("createSession", {
+        tenantId,
         agentId,
       });
-      const rawStream = self.raw.runTurnStream({
-        tenantId: self.tid,
+      const rawStream = raw.runTurnStream({
+        tenantId,
         sessionId: session.session!.id,
         userInput: input,
         enableStreaming: true,
