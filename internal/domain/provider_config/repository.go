@@ -57,6 +57,10 @@ type Repository struct {
 	db *sqlx.DB
 }
 
+type catalogExecContext interface {
+	ExecContext(context.Context, string, ...interface{}) (sql.Result, error)
+}
+
 // NewRepository creates a new provider configuration repository
 func NewRepository(db *sqlx.DB) *Repository {
 	return &Repository{db: db}
@@ -145,6 +149,24 @@ func (r *Repository) Exists(ctx context.Context, providerName string) (bool, err
 		return false, fmt.Errorf("failed to check if provider exists: %w", err)
 	}
 
+	return exists, nil
+}
+
+// ExistsTx checks provider existence inside the caller's catalog projection
+// transaction so added-versus-updated audit classification observes the same
+// database snapshot as the subsequent upsert.
+func (r *Repository) ExistsTx(ctx context.Context, tx *sqlx.Tx, providerName string) (bool, error) {
+	query := `
+		SELECT EXISTS(
+			SELECT 1 FROM provider_configurations
+			WHERE provider_name = $1
+			  AND organization_id IS NULL
+		)
+	`
+	var exists bool
+	if err := tx.GetContext(ctx, &exists, query, providerName); err != nil {
+		return false, fmt.Errorf("failed to check if provider exists: %w", err)
+	}
 	return exists, nil
 }
 
@@ -372,13 +394,25 @@ func (c *Configuration) unmarshalJSONB() error {
 // Upsert. The conflict target is the partial unique index
 // `provider_configurations_nontenant_provider_unique` defined in migration
 // provider_configurations_nontenant_unique_20260601202607:
-//   (provider_name) WHERE organization_id IS NULL.
+//
+//	(provider_name) WHERE organization_id IS NULL.
+//
 // Using the same arbiter as Upsert restores the pre-org-scope invariant that
 // readers assume (one non-tenant row per provider). The DO UPDATE below only
 // touches catalog fields, so a real API key set by Upsert survives a later
 // catalog sync. The predicate still excludes organization_id IS NOT NULL, so
 // per-tenant rows keep their own index and never collide with this row.
 func (r *Repository) UpsertFromCatalog(ctx context.Context, providerName string, catalogStatus string) error {
+	return upsertProviderFromCatalog(ctx, r.db, providerName, catalogStatus)
+}
+
+// UpsertFromCatalogTx applies a catalog provider update inside the caller's
+// release transaction.
+func (r *Repository) UpsertFromCatalogTx(ctx context.Context, tx *sqlx.Tx, providerName string, catalogStatus string) error {
+	return upsertProviderFromCatalog(ctx, tx, providerName, catalogStatus)
+}
+
+func upsertProviderFromCatalog(ctx context.Context, executor catalogExecContext, providerName string, catalogStatus string) error {
 	now := time.Now()
 
 	query := `
@@ -399,7 +433,7 @@ func (r *Repository) UpsertFromCatalog(ctx context.Context, providerName string,
 			updated_at = $6
 	`
 
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := executor.ExecContext(ctx, query,
 		uuid.New().String(), providerName, catalogStatus, &now, now, now)
 
 	if err != nil {

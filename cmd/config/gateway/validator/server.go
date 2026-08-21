@@ -152,11 +152,27 @@ type QuotaExecutionConfig struct {
 
 // CatalogSyncConfig represents catalog sync configuration
 type CatalogSyncConfig struct {
-	Source         string `mapstructure:"source"`           // "remote" or "local"
-	RemoteURL      string `mapstructure:"remote_url"`       // URL for remote catalog
-	LocalPath      string `mapstructure:"local_path"`       // Path for local catalog
-	EnableAutoSync bool   `mapstructure:"enable_auto_sync"` // Enable automatic syncing
-	SyncInterval   string `mapstructure:"sync_interval"`    // Sync interval (e.g., "24h")
+	Source           string `mapstructure:"source"`            // "remote" or "local"
+	RemoteURL        string `mapstructure:"remote_url"`        // URL for remote catalog
+	LocalPath        string `mapstructure:"local_path"`        // Path for local catalog
+	EnableAutoSync   bool   `mapstructure:"enable_auto_sync"`  // Enable automatic syncing
+	SyncInterval     string `mapstructure:"sync_interval"`     // Sync interval (e.g., "5m")
+	Channel          string `mapstructure:"channel"`           // Signed release channel
+	PublicKey        string `mapstructure:"public_key"`        // Singular base64 Ed25519 key
+	PublicKeys       string `mapstructure:"public_keys"`       // Comma-separated rotation set
+	RequireSignature bool   `mapstructure:"require_signature"` // Reject unsigned distribution
+}
+
+func defaultCatalogSyncConfig() CatalogSyncConfig {
+	return CatalogSyncConfig{
+		Source:           "remote",
+		RemoteURL:        "https://catalog.everstack.ai/v1",
+		LocalPath:        "model-catalog",
+		EnableAutoSync:   true,
+		SyncInterval:     "5m",
+		Channel:          "stable",
+		RequireSignature: true,
+	}
 }
 
 // LoadServerConfig validates user configuration against defaults
@@ -174,13 +190,7 @@ func LoadServerConfig(userConfig *Config, defaults *DefaultConfigs) (*ServerConf
 		}
 	}
 
-	// Merge catalog defaults if not provided by user (internal config).
-	// Both dev and prod default to the remote GitHub manifest; opt into the
-	// local model-catalog by setting source: "local" explicitly (or via
-	// EVS_CATALOG_SOURCE=local).
-	if userConfig.Server.Catalog.Source == "" {
-		userConfig.Server.Catalog = defaultServerConfig.Catalog
-	}
+	mergeCatalogDefaults(&userConfig.Server.Catalog, defaultServerConfig.Catalog)
 
 	// Validate the user's server configuration
 	if err := validateServerConfigAgainstDefaults(*userConfig.Server); err != nil {
@@ -193,6 +203,37 @@ func LoadServerConfig(userConfig *Config, defaults *DefaultConfigs) (*ServerConf
 	}
 
 	return userConfig.Server, nil
+}
+
+func mergeCatalogDefaults(catalog *CatalogSyncConfig, defaults CatalogSyncConfig) {
+	sourceWasEmpty := catalog.Source == ""
+	if catalog.Source == "" {
+		catalog.Source = defaults.Source
+	}
+	if catalog.RemoteURL == "" {
+		catalog.RemoteURL = defaults.RemoteURL
+	}
+	if catalog.LocalPath == "" {
+		catalog.LocalPath = defaults.LocalPath
+	}
+	if catalog.SyncInterval == "" {
+		catalog.SyncInterval = defaults.SyncInterval
+	}
+	if catalog.Channel == "" {
+		catalog.Channel = defaults.Channel
+	}
+	if catalog.PublicKey == "" {
+		catalog.PublicKey = defaults.PublicKey
+	}
+	if catalog.PublicKeys == "" {
+		catalog.PublicKeys = defaults.PublicKeys
+	}
+	// LoadConfig applies boolean defaults with Viper, which preserves explicit
+	// false values. This fallback covers direct programmatic Config construction.
+	if sourceWasEmpty {
+		catalog.EnableAutoSync = defaults.EnableAutoSync
+		catalog.RequireSignature = defaults.RequireSignature
+	}
 }
 
 // validateServerConfigAgainstDefaults validates user config against default specifications

@@ -5,11 +5,8 @@ package catalog
 import (
 	"context"
 	"fmt"
-	"io"
-	"net/http"
-	"time"
 
-	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	"gopkg.in/yaml.v3"
 )
 
@@ -52,6 +49,9 @@ func (s *Service) loadFromDatabase(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to convert providers to YAML: %w", err)
 	}
+	if err := catalogdistribution.ValidateCatalogDocuments(modelsYAML, providersYAML); err != nil {
+		return fmt.Errorf("database catalog is not a complete last-known-good release: %w", err)
+	}
 
 	if err := s.cache.Load(modelsYAML, providersYAML); err != nil {
 		return fmt.Errorf("failed to load catalog into cache: %w", err)
@@ -62,7 +62,7 @@ func (s *Service) loadFromDatabase(ctx context.Context) error {
 }
 
 // syncToDatabase persists catalog data to the database
-func (s *Service) syncToDatabase(ctx context.Context, modelsYAML, providersYAML []byte) error {
+func (s *Service) syncToDatabase(ctx context.Context, modelsYAML, providersYAML []byte, version string, source CatalogSource) error {
 	if s.repo == nil {
 		return nil // No repository, skip sync
 	}
@@ -110,64 +110,11 @@ func (s *Service) syncToDatabase(ctx context.Context, modelsYAML, providersYAML 
 	}
 
 	// Sync to database
-	version := s.cache.GetVersion()
 	if version == "" {
 		version = "unknown"
 	}
 
-	return s.repo.SyncCatalog(ctx, catalogProviders, catalogModels, version, SourceFilesystem)
-}
-
-// loadFromGitHub loads catalog from GitHub repository
-// Uses manifest-based approach first, then falls back to legacy files
-func (s *Service) loadFromGitHub(ctx context.Context) error {
-	// Points to the public llm-catalog repository.
-	const githubBaseURL = "https://raw.githubusercontent.com/everstacklabs/llm-catalog/main"
-
-	client := &http.Client{Timeout: 30 * time.Second}
-
-	// Create remote sync service and use it for manifest-based loading
-	syncService := NewRemoteSyncService(githubBaseURL)
-	modelsData, providersData, version, err := syncService.SyncFromRemote()
-
-	if err != nil {
-		// Fall back to legacy direct file fetch
-		logger.Warnf("catalog: manifest-based GitHub sync failed, trying legacy: %v", err)
-
-		modelsData, err = fetchFile(client, githubBaseURL+"/models.yaml")
-		if err != nil {
-			return fmt.Errorf("failed to fetch models.yaml from GitHub: %w", err)
-		}
-
-		providersData, err = fetchFile(client, githubBaseURL+"/providers.yaml")
-		if err != nil {
-			return fmt.Errorf("failed to fetch providers.yaml from GitHub: %w", err)
-		}
-
-		// Fetch version.txt (optional)
-		versionData, vErr := fetchFile(client, githubBaseURL+"/version.txt")
-		if vErr == nil {
-			version = string(versionData)
-		}
-	}
-
-	if version != "" {
-		s.cache.SetVersion(version)
-	}
-
-	// Load into cache
-	if err := s.cache.Load(modelsData, providersData); err != nil {
-		return fmt.Errorf("failed to load GitHub catalog: %w", err)
-	}
-
-	// Sync to database
-	if s.repo != nil {
-		if err := s.syncToDatabase(ctx, modelsData, providersData); err != nil {
-			logger.Warnf("catalog: failed to sync GitHub catalog to database: %v", err)
-		}
-	}
-
-	return nil
+	return s.repo.SyncCatalog(ctx, catalogProviders, catalogModels, version, source)
 }
 
 // loadFallback loads a minimal hardcoded catalog as last resort
@@ -218,23 +165,8 @@ providers:
 	}
 
 	s.cache.SetVersion("fallback")
-	s.source = "fallback"
+	s.setSource(SourceFallback)
 	return nil
-}
-
-// fetchFile fetches a file from a URL
-func fetchFile(client *http.Client, url string) ([]byte, error) {
-	resp, err := client.Get(url)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
-	}
-
-	return io.ReadAll(resp.Body)
 }
 
 // convertModelsToYAML converts database models to YAML format

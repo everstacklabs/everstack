@@ -2,9 +2,24 @@ package v1
 
 import (
 	"testing"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 )
+
+func TestConfiguredSyncIntervalKeepsFallbackForInvalidValues(t *testing.T) {
+	t.Parallel()
+
+	fallback := 24 * time.Hour
+	for _, value := range []string{"", "invalid", "0s", "-1m"} {
+		if got := configuredSyncInterval(value, fallback); got != fallback {
+			t.Fatalf("configuredSyncInterval(%q) = %s, want %s", value, got, fallback)
+		}
+	}
+	if got := configuredSyncInterval("5m", fallback); got != 5*time.Minute {
+		t.Fatalf("configuredSyncInterval(5m) = %s", got)
+	}
+}
 
 func TestBuildChangelogResponseUsesDurableVersionEntries(t *testing.T) {
 	t.Parallel()
