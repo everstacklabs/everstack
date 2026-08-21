@@ -51,7 +51,7 @@ status: stable
 	}))
 	t.Cleanup(server.Close)
 
-	service := NewRemoteSyncService(server.URL)
+	service := NewRemoteSyncServiceWithTrust(server.URL, catalogdistribution.TrustConfig{RequireSignature: false})
 	if _, _, _, err := service.SyncFromRemote(); err == nil {
 		t.Fatal("SyncFromRemote() error = nil, want partial release rejection")
 	}
@@ -74,7 +74,7 @@ func TestSyncFromRemoteKeepsLegacyFallbackWhenManifestIsAbsent(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	service := NewRemoteSyncService(server.URL)
+	service := NewRemoteSyncServiceWithTrust(server.URL, catalogdistribution.TrustConfig{RequireSignature: false})
 	models, providers, version, err := service.SyncFromRemote()
 	if err != nil {
 		t.Fatalf("SyncFromRemote() error = %v", err)

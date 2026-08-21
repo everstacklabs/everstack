@@ -36,3 +36,20 @@ func TestDefaultConfigKeepsLegacyRemoteURLAlias(t *testing.T) {
 		t.Fatalf("DefaultConfig().RemoteURL = %q", got)
 	}
 }
+
+func TestDefaultConfigUsesSignedEverstackDistribution(t *testing.T) {
+	t.Setenv("EVS_CATALOG_REMOTE_URL", "")
+	t.Setenv("EVS_CATALOG_URL", "")
+	t.Setenv("EVS_CATALOG_CHANNEL", "")
+	t.Setenv("EVS_CATALOG_PUBLIC_KEY", "")
+	t.Setenv("EVS_CATALOG_PUBLIC_KEYS", "")
+	t.Setenv("EVS_CATALOG_REQUIRE_SIGNATURE", "")
+
+	config := DefaultConfig()
+	if config.RemoteURL != "https://catalog.everstack.ai/v1" {
+		t.Fatalf("DefaultConfig().RemoteURL = %q", config.RemoteURL)
+	}
+	if config.Channel != "stable" || !config.RequireSignature {
+		t.Fatalf("DefaultConfig() trust = channel %q, require signature %t", config.Channel, config.RequireSignature)
+	}
+}

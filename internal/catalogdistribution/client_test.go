@@ -66,6 +66,14 @@ func TestClientFetchesVerifiedRelease(t *testing.T) {
 	if bundle.Version != "2.4.1" || !strings.Contains(string(bundle.Models), "verified-model") {
 		t.Fatalf("Fetch() = %#v", bundle)
 	}
+
+	unsignedClient, err := NewClient(ClientConfig{
+		BaseURL: server.URL + "/v1",
+		Channel: "stable",
+	})
+	if unsignedClient != nil || err == nil || !strings.Contains(err.Error(), "verification key") {
+		t.Fatalf("unsigned NewClient() = (%v, %v), want missing verification key", unsignedClient, err)
+	}
 }
 
 func TestClientRejectsBundleTampering(t *testing.T) {

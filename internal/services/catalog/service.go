@@ -18,7 +18,7 @@ type Service struct {
 	cache         *Cache
 	repo          *Repository       // Database repository for persistence
 	embeddedFiles map[string][]byte // embedded catalog files
-	source        string            // "filesystem", "embedded", "database", or "fallback"
+	source        CatalogSource
 	sourceMu      sync.RWMutex
 }
 
@@ -55,7 +55,7 @@ func (s *Service) LoadCatalog() error {
 
 	if err == nil {
 		// Running from source - use filesystem
-		s.setSource("filesystem")
+		s.setSource(SourceFilesystem)
 		logger.Debugf("catalog: loaded from filesystem (local development mode)")
 
 		// Load version if available
@@ -82,7 +82,7 @@ func (s *Service) LoadCatalog() error {
 	// 2. Try loading from database (fastest - cached catalog for production)
 	if s.repo != nil {
 		if err := s.loadFromDatabase(ctx); err == nil {
-			s.setSource("database")
+			s.setSource(SourceDatabase)
 			logger.Debugf("catalog: loaded from database (cached)")
 			return nil
 		}
@@ -92,7 +92,7 @@ func (s *Service) LoadCatalog() error {
 	// 3. Fall back to the catalog embedded in the gateway binary. Startup must
 	// never depend on the availability of the remote distribution channel.
 	if s.embeddedFiles["models.yaml"] != nil && s.embeddedFiles["providers.yaml"] != nil {
-		s.setSource("embedded")
+		s.setSource(SourceEmbedded)
 		logger.Debugf("catalog: loaded from embedded binary (production mode)")
 
 		if err := s.cache.Load(s.embeddedFiles["models.yaml"], s.embeddedFiles["providers.yaml"]); err != nil {
@@ -161,10 +161,10 @@ func (s *Service) ValidateProvider(provider string) error {
 func (s *Service) GetSource() string {
 	s.sourceMu.RLock()
 	defer s.sourceMu.RUnlock()
-	return s.source
+	return string(s.source)
 }
 
-func (s *Service) setSource(source string) {
+func (s *Service) setSource(source CatalogSource) {
 	s.sourceMu.Lock()
 	defer s.sourceMu.Unlock()
 	s.source = source
@@ -207,7 +207,7 @@ func (s *Service) applyRemoteCatalog(ctx context.Context, models, providers []by
 		return fmt.Errorf("failed to activate remote catalog: %w", err)
 	}
 	s.cache.SetVersion(version)
-	s.setSource("remote")
+	s.setSource(SourceRemote)
 	return nil
 }
 
@@ -256,7 +256,7 @@ func (s *Service) LoadCatalogFromPath(catalogDir string) error {
 		s.cache.SetVersion(strings.TrimSpace(string(versionData)))
 	}
 
-	s.setSource("filesystem")
+	s.setSource(SourceFilesystem)
 	logger.Debugf("catalog: loaded from directory: %s", catalogDir)
 
 	return s.cache.Load(modelsData, providersData)

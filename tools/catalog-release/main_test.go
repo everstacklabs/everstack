@@ -104,6 +104,29 @@ func TestRunValidateRejectsStaleManifestStatistics(t *testing.T) {
 	}
 }
 
+func TestRunValidateRejectsMalformedModelOutsideLatestChangelog(t *testing.T) {
+	catalogDir := filepath.Join(t.TempDir(), "catalog")
+	if err := os.CopyFS(catalogDir, os.DirFS("../../model-catalog")); err != nil {
+		t.Fatal(err)
+	}
+	modelPath := filepath.Join(catalogDir, "providers", "perplexity", "models", "sonar.yaml")
+	if err := os.WriteFile(modelPath, []byte("name: [\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := run(
+		context.Background(),
+		[]string{"validate", "--catalog-dir", catalogDir},
+		func(string) string { return "" },
+		time.Now,
+		io.Discard,
+		nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), "sonar.yaml") {
+		t.Fatalf("run() error = %v, want malformed model rejection", err)
+	}
+}
+
 func TestRunValidateRejectsUnknownLatestChangelogModel(t *testing.T) {
 	catalogDir := filepath.Join(t.TempDir(), "catalog")
 	if err := os.CopyFS(catalogDir, os.DirFS("../../model-catalog")); err != nil {

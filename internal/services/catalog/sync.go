@@ -18,9 +18,8 @@ import (
 )
 
 const (
-	// DefaultRepoURL is the legacy unsigned migration default. Production
-	// deployments should configure the signed catalog distribution URL.
-	DefaultRepoURL = "https://raw.githubusercontent.com/everstacklabs/llm-catalog/main"
+	// DefaultRepoURL is the independently hosted signed catalog data plane.
+	DefaultRepoURL = "https://catalog.everstack.ai/v1"
 )
 
 // CatalogManifest represents the manifest.yaml structure for remote sync
@@ -50,7 +49,7 @@ func (e *remoteHTTPError) Error() string {
 // RemoteSyncService handles asynchronous catalog distribution updates.
 type RemoteSyncService struct {
 	repoURL       string
-	pinnedVersion string // If set, fetches from a specific tagged version
+	pinnedVersion string
 	client        *http.Client
 
 	distribution    *catalogdistribution.Client
@@ -58,9 +57,18 @@ type RemoteSyncService struct {
 }
 
 // NewRemoteSyncService creates a new remote sync service
-// repoURL: custom repository URL (empty for default)
-// pinnedVersion: specific version to pin to (e.g., "v2.0.1"), empty for latest
+// repoURL: custom distribution URL (empty for default)
 func NewRemoteSyncService(repoURL string) *RemoteSyncService {
+	return newRemoteSyncService(repoURL, nil)
+}
+
+// NewRemoteSyncServiceWithTrust uses the fully merged gateway trust policy
+// instead of reading process environment directly.
+func NewRemoteSyncServiceWithTrust(repoURL string, trust catalogdistribution.TrustConfig) *RemoteSyncService {
+	return newRemoteSyncService(repoURL, &trust)
+}
+
+func newRemoteSyncService(repoURL string, trust *catalogdistribution.TrustConfig) *RemoteSyncService {
 	if repoURL == "" {
 		repoURL = DefaultRepoURL
 	}
@@ -68,7 +76,13 @@ func NewRemoteSyncService(repoURL string) *RemoteSyncService {
 	httpClient := &http.Client{
 		Timeout: 30 * time.Second,
 	}
-	distribution, distributionErr := catalogdistribution.NewClientFromEnvironment(repoURL, httpClient)
+	var distribution *catalogdistribution.Client
+	var distributionErr error
+	if trust == nil {
+		distribution, distributionErr = catalogdistribution.NewClientFromEnvironment(repoURL, httpClient)
+	} else {
+		distribution, distributionErr = catalogdistribution.NewClientFromTrustConfig(repoURL, httpClient, *trust)
+	}
 
 	return &RemoteSyncService{
 		repoURL: repoURL,
@@ -79,45 +93,33 @@ func NewRemoteSyncService(repoURL string) *RemoteSyncService {
 	}
 }
 
-// NewRemoteSyncServiceWithVersion creates a remote sync service pinned to a specific version
-// version: the version tag to pin to (e.g., "v2.0.1")
+// NewRemoteSyncServiceWithVersion is retained for source compatibility.
+// Deprecated: immutable version pinning through GitHub is no longer a runtime
+// path; publish the desired content as a higher signed channel release.
 func NewRemoteSyncServiceWithVersion(version string) *RemoteSyncService {
-	// Build URL with version tag instead of "main"
-	repoURL := fmt.Sprintf("https://raw.githubusercontent.com/everstacklabs/llm-catalog/%s", version)
-
-	return &RemoteSyncService{
-		repoURL:       repoURL,
-		pinnedVersion: version,
-		client: &http.Client{
-			Timeout: 30 * time.Second,
-		},
-	}
+	service := newRemoteSyncService(DefaultRepoURL, nil)
+	service.pinnedVersion = version
+	service.distribution = nil
+	service.distributionErr = fmt.Errorf("pinned catalog version %q is unsupported; promote a signed channel release", version)
+	return service
 }
 
-// GetPinnedVersion returns the pinned version, if any
+// GetPinnedVersion returns the deprecated configured pin, if any.
 func (s *RemoteSyncService) GetPinnedVersion() string {
 	return s.pinnedVersion
 }
 
-// IsPinned returns true if the service is pinned to a specific version
+// IsPinned reports whether the deprecated version-pin constructor was used.
 func (s *RemoteSyncService) IsPinned() bool {
 	return s.pinnedVersion != ""
 }
 
 // CheckForUpdates compares local vs remote version
-// If the service is pinned to a specific version, the same monotonic version
-// rule still applies. Pinning cannot be used to bypass downgrade protection.
 func (s *RemoteSyncService) CheckForUpdates(currentVersion string) (bool, string, error) {
 	return s.CheckForUpdatesContext(context.Background(), currentVersion)
 }
 
 func (s *RemoteSyncService) CheckForUpdatesContext(ctx context.Context, currentVersion string) (bool, string, error) {
-	// If pinned to a specific version, check against that
-	if s.pinnedVersion != "" {
-		pinnedVersionClean := strings.TrimPrefix(s.pinnedVersion, "v")
-		hasUpdate, err := catalogdistribution.IsNewerVersion(currentVersion, pinnedVersionClean)
-		return hasUpdate, s.pinnedVersion, err
-	}
 	if s.distributionErr != nil {
 		return false, "", fmt.Errorf("invalid catalog distribution configuration: %w", s.distributionErr)
 	}
@@ -491,8 +493,8 @@ func (s *RemoteSyncService) fetchFile(filename string) ([]byte, error) {
 func (s *RemoteSyncService) StartPeriodicSync(ctx context.Context, service *Service, intervalStr string) {
 	interval, err := time.ParseDuration(intervalStr)
 	if err != nil || interval <= 0 {
-		logger.Errorf("catalog_sync: invalid interval %q, defaulting to 24h", intervalStr)
-		interval = 24 * time.Hour
+		logger.Errorf("catalog_sync: invalid interval %q, defaulting to 5m", intervalStr)
+		interval = 5 * time.Minute
 	}
 
 	logger.Infof("catalog_sync: starting periodic sync job (interval: %s)", interval)

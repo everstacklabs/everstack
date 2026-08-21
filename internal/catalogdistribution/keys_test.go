@@ -51,6 +51,13 @@ func TestNewClientFromEnvironmentAllowsLegacyMigrationMode(t *testing.T) {
 	}
 }
 
+func TestOfficialDistributionRejectsMissingTrustAnchor(t *testing.T) {
+	client, err := NewClientFromTrustConfig("https://catalog.everstack.ai/v1", nil, TrustConfig{RequireSignature: true})
+	if client != nil || err == nil || !strings.Contains(err.Error(), "no catalog public key") {
+		t.Fatalf("NewClientFromTrustConfig() = (%v, %v), want missing trust anchor", client, err)
+	}
+}
+
 func TestNewClientFromEnvironmentRejectsInvalidSignatureRequirement(t *testing.T) {
 	t.Setenv("EVS_CATALOG_PUBLIC_KEYS", "")
 	t.Setenv("EVS_CATALOG_PUBLIC_KEY", "")

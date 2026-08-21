@@ -165,7 +165,7 @@ providers:
 	}
 
 	s.cache.SetVersion("fallback")
-	s.setSource("fallback")
+	s.setSource(SourceFallback)
 	return nil
 }
 

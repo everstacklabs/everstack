@@ -28,11 +28,12 @@ func NewCache(cacheDir string) *Cache {
 
 // CacheMetadata holds metadata about cached files
 type CacheMetadata struct {
-	Version      string    `json:"version"`
-	LastCheck    time.Time `json:"last_check"`
-	LastSync     time.Time `json:"last_sync"`
-	NewModels    int       `json:"new_models"`
-	NewProviders int       `json:"new_providers"`
+	Version           string    `json:"version"`
+	ProjectionVersion string    `json:"projection_version,omitempty"`
+	LastCheck         time.Time `json:"last_check"`
+	LastSync          time.Time `json:"last_sync"`
+	NewModels         int       `json:"new_models"`
+	NewProviders      int       `json:"new_providers"`
 }
 
 // EnsureCacheDir ensures the cache directory exists
@@ -40,7 +41,9 @@ func (c *Cache) EnsureCacheDir() error {
 	return os.MkdirAll(c.cacheDir, 0755)
 }
 
-// SaveCatalog saves catalog files to cache
+// SaveCatalog atomically promotes one complete catalog bundle. Legacy cache
+// files are read only as a migration path and are never rewritten, because a
+// crash during a multi-file update could leave a mixed release behind.
 func (c *Cache) SaveCatalog(files *CatalogFiles) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -59,29 +62,7 @@ func (c *Cache) SaveCatalog(files *CatalogFiles) error {
 		return fmt.Errorf("failed to encode atomic catalog bundle: %w", err)
 	}
 
-	// Keep the legacy files for compatibility and operator inspection. They are
-	// written before the bundle so an interrupted update never promotes a mixed
-	// set: readers prefer the single atomically-renamed bundle below.
-	if err := c.saveFile("models.yaml", files.Models); err != nil {
-		return fmt.Errorf("failed to save models: %w", err)
-	}
-
-	// Save providers.yaml
-	if err := c.saveFile("providers.yaml", files.Providers); err != nil {
-		return fmt.Errorf("failed to save providers: %w", err)
-	}
-
-	// Save version.txt
-	if err := c.saveFile("version.txt", []byte(files.Version)); err != nil {
-		return fmt.Errorf("failed to save version: %w", err)
-	}
-
-	// Save changelog.yaml
-	if err := c.saveFile("changelog.yaml", files.Changelog); err != nil {
-		return fmt.Errorf("failed to save changelog: %w", err)
-	}
-
-	// This final rename is the only catalog release commit point. Status
+	// This rename is the only catalog release commit point. Status
 	// metadata is ancillary and is updated by the sync service after this
 	// succeeds.
 	if err := c.saveFile(catalogBundleFilename, bundle); err != nil {

@@ -112,15 +112,9 @@ func SignChannel(privateKey ed25519.PrivateKey, channel Channel) ([]byte, error)
 }
 
 func VerifyChannel(publicKeys map[string]ed25519.PublicKey, data []byte, expectedChannel string) (*Channel, error) {
-	var channel Channel
-	if err := json.Unmarshal(data, &channel); err != nil {
-		return nil, fmt.Errorf("decode catalog channel: %w", err)
-	}
-	if err := validateChannel(channel); err != nil {
+	channel, err := parseChannel(data, expectedChannel)
+	if err != nil {
 		return nil, err
-	}
-	if channel.Channel != expectedChannel {
-		return nil, fmt.Errorf("catalog channel is %q, want %q", channel.Channel, expectedChannel)
 	}
 
 	publicKey, ok := publicKeys[channel.PublicKeyID]
@@ -139,6 +133,26 @@ func VerifyChannel(publicKeys map[string]ed25519.PublicKey, data []byte, expecte
 		return nil, fmt.Errorf("invalid catalog channel signature")
 	}
 
+	return channel, nil
+}
+
+// parseChannel validates the signed document structure before its signature is
+// authenticated by VerifyChannel. It is deliberately not exported so callers
+// cannot accidentally treat structural validation as authenticity.
+func parseChannel(data []byte, expectedChannel string) (*Channel, error) {
+	var channel Channel
+	if err := json.Unmarshal(data, &channel); err != nil {
+		return nil, fmt.Errorf("decode catalog channel: %w", err)
+	}
+	if err := validateChannel(channel); err != nil {
+		return nil, err
+	}
+	if channel.Channel != expectedChannel {
+		return nil, fmt.Errorf("catalog channel is %q, want %q", channel.Channel, expectedChannel)
+	}
+	if strings.TrimSpace(channel.Signature) == "" {
+		return nil, fmt.Errorf("catalog channel signature is required")
+	}
 	return &channel, nil
 }
 

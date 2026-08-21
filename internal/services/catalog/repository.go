@@ -19,9 +19,10 @@ type CatalogSource string
 
 const (
 	SourceFilesystem CatalogSource = "filesystem"
-	SourceGitHub     CatalogSource = "github"
 	SourceRemote     CatalogSource = "remote"
 	SourceEmbedded   CatalogSource = "embedded"
+	SourceDatabase   CatalogSource = "database"
+	SourceFallback   CatalogSource = "fallback"
 )
 
 // CatalogProvider represents a provider from the catalog

@@ -275,9 +275,32 @@ var EnvVarRegistry = []EnvVar{
 		DefaultValue: "true",
 	},
 	{
-		ConfigKey:   "server.catalog.sync_interval",
-		EnvName:     "EVS_CATALOG_SYNC_INTERVAL",
-		Description: "Interval between model catalog update checks",
+		ConfigKey:    "server.catalog.sync_interval",
+		EnvName:      "EVS_CATALOG_SYNC_INTERVAL",
+		Description:  "Interval between model catalog update checks",
+		DefaultValue: "5m",
+	},
+	{
+		ConfigKey:    "server.catalog.channel",
+		EnvName:      "EVS_CATALOG_CHANNEL",
+		Description:  "Signed model catalog release channel",
+		DefaultValue: "stable",
+	},
+	{
+		ConfigKey:   "server.catalog.public_key",
+		EnvName:     "EVS_CATALOG_PUBLIC_KEY",
+		Description: "Base64 Ed25519 model catalog verification key",
+	},
+	{
+		ConfigKey:   "server.catalog.public_keys",
+		EnvName:     "EVS_CATALOG_PUBLIC_KEYS",
+		Description: "Comma-separated model catalog verification keys for rotation",
+	},
+	{
+		ConfigKey:    "server.catalog.require_signature",
+		EnvName:      "EVS_CATALOG_REQUIRE_SIGNATURE",
+		Description:  "Require signed model catalog channel documents",
+		DefaultValue: "true",
 	},
 
 	// ==========================================================================

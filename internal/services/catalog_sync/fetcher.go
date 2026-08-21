@@ -56,16 +56,18 @@ func (e *fetchHTTPError) Error() string {
 }
 
 // NewFetcher creates a new remote catalog fetcher
-func NewFetcher(baseURL string, timeout time.Duration, maxRetries int, retryDelay time.Duration) *Fetcher {
-	distribution, distributionErr := catalogdistribution.NewClientFromEnvironment(
-		baseURL,
-		&http.Client{Timeout: timeout},
-	)
+func NewFetcher(baseURL string, timeout time.Duration, maxRetries int, retryDelay time.Duration, trustConfigs ...catalogdistribution.TrustConfig) *Fetcher {
+	httpClient := &http.Client{Timeout: timeout}
+	var distribution *catalogdistribution.Client
+	var distributionErr error
+	if len(trustConfigs) > 0 {
+		distribution, distributionErr = catalogdistribution.NewClientFromTrustConfig(baseURL, httpClient, trustConfigs[0])
+	} else {
+		distribution, distributionErr = catalogdistribution.NewClientFromEnvironment(baseURL, httpClient)
+	}
 
 	return &Fetcher{
-		client: &http.Client{
-			Timeout: timeout,
-		},
+		client:     httpClient,
 		baseURL:    baseURL,
 		isLocal:    false,
 		maxRetries: maxRetries,
@@ -86,10 +88,12 @@ func NewLocalFetcher(basePath string) *Fetcher {
 
 // CatalogFiles represents the catalog files
 type CatalogFiles struct {
-	Models    []byte `json:"models"`
-	Providers []byte `json:"providers"`
-	Version   string `json:"version"`
-	Changelog []byte `json:"changelog"`
+	Models                 []byte   `json:"models"`
+	Providers              []byte   `json:"providers"`
+	Version                string   `json:"version"`
+	Changelog              []byte   `json:"changelog"`
+	ProjectionNewModels    []string `json:"projection_new_models,omitempty"`
+	ProjectionNewProviders []string `json:"projection_new_providers,omitempty"`
 }
 
 // FetchCatalog fetches all catalog files from remote URL using manifest-based approach

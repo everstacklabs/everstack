@@ -109,8 +109,8 @@ go run ./tools/catalog-release keygen \
 ```
 
 Load the private file through the release secret manager and configure the
-bucket-scoped `EVS_CATALOG_R2_*` variables. Then run the same portable pipeline
-used by CI:
+bucket-scoped `EVS_CATALOG_R2_*` variables on the self-hosted runner. Then run
+the same pipeline used by CI on that runner:
 
 ```bash
 make catalog-validate CATALOG_DIR=/path/to/llm-catalog
@@ -145,6 +145,9 @@ The signed production distribution target is:
 https://catalog.everstack.ai/v1
 ```
 
-Gateways require the matching `EVS_CATALOG_PUBLIC_KEY`. Before changing
-production configuration, complete the live verification gate in
-`infra/cloudflare/r2-catalog-distribution/README.md`.
+Production gateways require the matching `EVS_CATALOG_PUBLIC_KEY` and
+`EVS_CATALOG_REQUIRE_SIGNATURE=true`. Before changing production
+configuration, complete the live verification gate in
+`infra/cloudflare/r2-catalog-distribution/README.md`. Without a configured trust
+key, remote refresh is rejected and the gateway keeps its local last-known-good
+or embedded catalog.

@@ -108,13 +108,23 @@ server:
   # Catalog sync configuration
   #
   # Catalog startup is always local-first and never waits on this URL.
+  # Runtime updates use the signed R2 distribution URL. GitHub is only a
+  # noncritical source mirror and is never the runtime authority.
   #
   # source=local is reserved for development mode (auto-detected when
   # go.mod is present in CWD). Production gateway pods stay on remote.
   catalog:
     source: "remote" # "remote" or "local"
+    remote_url: "https://catalog.everstack.ai/v1"
     local_path: "model-catalog" # Used when source is "local"
     enable_auto_sync: true
+    sync_interval: "5m"
+    channel: "stable"
+    public_key: "" # Configure via EVS_CATALOG_PUBLIC_KEY
+    public_keys: "" # Optional comma-separated rotation set
+    # Remote refresh remains disabled until a trusted Ed25519 public key is
+    # configured. Startup continues from local last-known-good or embedded data.
+    require_signature: true
 
   # Custom headers configuration
   # TODO: Decide if we need this - we already have the cors configuration and we can use that to set custom headers

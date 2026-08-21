@@ -208,8 +208,9 @@ The catalog is delivered through a signed CodePush-style release protocol:
 3. It uploads the bundle to dedicated Cloudflare R2 storage and reads it back.
 4. It promotes the small signed channel pointer with an ETag compare-and-swap
    only after bundle verification.
-5. Gateways poll the channel asynchronously, verify every artifact, and retain
-   their last-known-good catalog on any failure.
+5. Gateways poll the channel asynchronously and retain their last-known-good
+   catalog on any failure. Gateways authenticate the signature and then verify
+   the exact path, length, SHA-256 digest, schema, version, and contents.
 
 Target production URL:
 
@@ -239,5 +240,7 @@ The loader supports both the new hierarchical structure and legacy flat files (`
 
 This ensures backward compatibility during the source-layout transition. The
 unsigned manifest and flat-file remote loaders also remain temporarily for a
-staged migration from existing GitHub-configured gateways. New production
-releases must use signed bundles.
+staged migration from custom legacy origins when operators explicitly set
+`EVS_CATALOG_REQUIRE_SIGNATURE=false`. The official R2 origin has no unsigned
+mode. New production releases use signed bundles, and gateways require
+signature verification by default.
