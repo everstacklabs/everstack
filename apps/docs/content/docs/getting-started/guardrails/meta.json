@@ -1,4 +1,9 @@
 {
   "title": "Guardrails",
-  "pages": ["overview", "input-guardrails", "output-guardrails", "configuration"]
+  "pages": [
+    "overview",
+    "input-guardrails",
+    "output-guardrails",
+    "configuration"
+  ]
 }

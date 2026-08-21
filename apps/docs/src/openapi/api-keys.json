@@ -45,9 +45,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ApiKeyService"
-        ]
+        "tags": ["ApiKeyService"]
       }
     },
     "/v1/api-key/list": {
@@ -107,9 +105,7 @@
             }
           }
         ],
-        "tags": [
-          "ApiKeyService"
-        ]
+        "tags": ["ApiKeyService"]
       }
     },
     "/v1/api-key/regenerate": {
@@ -147,9 +143,7 @@
             }
           }
         ],
-        "tags": [
-          "ApiKeyService"
-        ]
+        "tags": ["ApiKeyService"]
       }
     },
     "/v1/api-key/update": {
@@ -225,9 +219,7 @@
             }
           }
         ],
-        "tags": [
-          "ApiKeyService"
-        ]
+        "tags": ["ApiKeyService"]
       }
     },
     "/v1/api-key/{id}": {
@@ -265,9 +257,7 @@
             }
           }
         ],
-        "tags": [
-          "ApiKeyService"
-        ]
+        "tags": ["ApiKeyService"]
       },
       "delete": {
         "operationId": "ApiKeyService_DeleteApiKey",
@@ -303,9 +293,7 @@
             }
           }
         ],
-        "tags": [
-          "ApiKeyService"
-        ]
+        "tags": ["ApiKeyService"]
       }
     }
   },
