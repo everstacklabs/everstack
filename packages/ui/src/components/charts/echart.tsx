@@ -39,6 +39,21 @@ export interface ZoomRange {
     endValue: number
 }
 
+/**
+ * ECharts leaves event-callback parameters untyped at its public boundary
+ * because the payload differs per event and per series type. Narrow it to the
+ * fields handlers commonly read, with an index signature for the rest, so
+ * consumers do not have to reach for `any`.
+ */
+export type EChartsEventParams = {
+    value?: number | string | (number | string)[]
+    data?: number | string | (number | string)[] | Record<string, unknown>
+    seriesName?: string
+    name?: string
+    dataIndex?: number
+    [key: string]: unknown
+}
+
 export interface EChartProps {
     /** Plain ECharts option. Data only — theme supplies styling. */
     option: Record<string, unknown>
@@ -58,7 +73,7 @@ export interface EChartProps {
     /** Replace the option wholesale instead of merging (use for streaming resets). */
     notMerge?: boolean
     /** Raw ECharts events, e.g. `{ click: (p) => ... }`. */
-    onEvents?: Record<string, (params: any, instance: EChartsInstance) => void>
+    onEvents?: Record<string, (params: EChartsEventParams, instance: EChartsInstance) => void>
     /**
      * Convenience for drag-to-zoom. Fires with the selected x range whenever a
      * `dataZoom` brush settles. Requires a `dataZoom` entry in `option` (use
@@ -109,11 +124,11 @@ export function EChart({
     const theme = React.useMemo(() => ensureTheme(mode), [mode])
     const localRef = React.useRef<EChartsInstance | null>(null)
 
-    // `any` here sidesteps a private-property clash between echarts/core's
+    // `unknown` here sidesteps a private-property clash between echarts/core's
     // instance type and echarts-for-react's bundled echarts types; both expose
     // the same public surface we use (group, getOption, getDataURL).
     const handleReady = React.useCallback(
-        (raw: any) => {
+        (raw: unknown) => {
             const instance = raw as EChartsInstance
             localRef.current = instance
             if (instanceRef) instanceRef.current = instance
@@ -130,8 +145,10 @@ export function EChart({
     const mergedEvents = React.useMemo(() => {
         const ev = { ...(onEvents ?? {}) }
         if (onZoom) {
-            ev.datazoom = (_params: any, instance: EChartsInstance) => {
-                const opt = instance.getOption() as any
+            ev.datazoom = (_params: EChartsEventParams, instance: EChartsInstance) => {
+                const opt = instance.getOption() as {
+                    dataZoom?: { startValue?: unknown; endValue?: unknown }[]
+                }
                 const dz = opt?.dataZoom?.[0]
                 if (!dz) return
                 const { startValue, endValue } = dz
