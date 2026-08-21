@@ -16,8 +16,8 @@ import (
 
 const (
 	// DefaultRepoURL is the default GitHub raw URL for the model catalog.
-	// Points to the public llm-catalog repository (renamed from
-	// everstacklabs/model-catalog when the org rebranded to everstacklabs).
+	// Points to the public llm-catalog repository, carried over from the
+	// pre-rename model-catalog repository under the old organization.
 	DefaultRepoURL = "https://raw.githubusercontent.com/everstacklabs/llm-catalog/main"
 )
 

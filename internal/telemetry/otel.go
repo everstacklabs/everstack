@@ -34,7 +34,7 @@ type Config struct {
 // DirectExportConfig holds configuration for direct ClickHouse export via collector sidecar
 type DirectExportConfig struct {
 	Enabled        bool
-	ClickHouseHost string // e.g., "100.64.0.1" (just hostname, no protocol)
+	ClickHouseHost string // e.g., "clickhouse.internal" (just hostname, no protocol)
 	Database       string // e.g., "everstack"
 	Username       string
 	Password       string
