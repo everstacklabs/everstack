@@ -210,6 +210,58 @@ func TestRunBuildsVerifiableRelease(t *testing.T) {
 	}
 }
 
+func TestRunBuildsWithProtectedSigningKeyFile(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKeyPath := filepath.Join(t.TempDir(), "catalog-signing.key")
+	if err := os.WriteFile(
+		privateKeyPath,
+		[]byte(base64.StdEncoding.EncodeToString(privateKey)),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	getenv := func(key string) string {
+		if key == signingKeyFileEnvironmentVariable {
+			return privateKeyPath
+		}
+		return ""
+	}
+	if err := run(
+		context.Background(),
+		[]string{"build", "--catalog-dir", "../../model-catalog", "--out", t.TempDir()},
+		getenv,
+		time.Now,
+		io.Discard,
+		nil,
+	); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+}
+
+func TestLoadPrivateKeyRejectsGroupReadableFile(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKeyPath := filepath.Join(t.TempDir(), "catalog-signing.key")
+	if err := os.WriteFile(
+		privateKeyPath,
+		[]byte(base64.StdEncoding.EncodeToString(privateKey)),
+		0o640,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = loadPrivateKey("", privateKeyPath)
+	if err == nil || !strings.Contains(err.Error(), "group or others") {
+		t.Fatalf("loadPrivateKey() error = %v, want unsafe permissions rejection", err)
+	}
+}
+
 func TestRunRejectsLegacyPublishFlagThatSkipsPublicVerification(t *testing.T) {
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
