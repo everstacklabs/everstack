@@ -15,7 +15,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 )
 
-const signingKeyEnvironmentVariable = "EVS_CATALOG_SIGNING_PRIVATE_KEY"
+const (
+	signingKeyEnvironmentVariable     = "EVS_CATALOG_SIGNING_PRIVATE_KEY"
+	signingKeyFileEnvironmentVariable = "EVS_CATALOG_SIGNING_PRIVATE_KEY_FILE"
+)
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Getenv, time.Now, os.Stdout, publishReleaseToR2); err != nil {
@@ -87,7 +90,10 @@ func run(
 		}
 	}
 
-	privateKey, err := loadPrivateKey(getenv(signingKeyEnvironmentVariable))
+	privateKey, err := loadPrivateKey(
+		getenv(signingKeyEnvironmentVariable),
+		getenv(signingKeyFileEnvironmentVariable),
+	)
 	if err != nil {
 		return err
 	}
@@ -148,16 +154,39 @@ func run(
 	return nil
 }
 
-func loadPrivateKey(encoded string) (ed25519.PrivateKey, error) {
-	if strings.TrimSpace(encoded) == "" {
-		return nil, fmt.Errorf("%s is required", signingKeyEnvironmentVariable)
+func loadPrivateKey(encoded, filePath string) (ed25519.PrivateKey, error) {
+	encoded = strings.TrimSpace(encoded)
+	filePath = strings.TrimSpace(filePath)
+	if encoded == "" && filePath == "" {
+		return nil, fmt.Errorf(
+			"%s or %s is required",
+			signingKeyEnvironmentVariable,
+			signingKeyFileEnvironmentVariable,
+		)
 	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+	if encoded == "" {
+		info, err := os.Stat(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("inspect %s: %w", signingKeyFileEnvironmentVariable, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s must reference a regular file", signingKeyFileEnvironmentVariable)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return nil, fmt.Errorf("%s must not be accessible by group or others", signingKeyFileEnvironmentVariable)
+		}
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", signingKeyFileEnvironmentVariable, err)
+		}
+		encoded = strings.TrimSpace(string(data))
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil, fmt.Errorf("decode %s: %w", signingKeyEnvironmentVariable, err)
+		return nil, fmt.Errorf("decode catalog signing private key: %w", err)
 	}
 	if len(decoded) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("%s must decode to %d bytes", signingKeyEnvironmentVariable, ed25519.PrivateKeySize)
+		return nil, fmt.Errorf("catalog signing private key must decode to %d bytes", ed25519.PrivateKeySize)
 	}
 	return ed25519.PrivateKey(decoded), nil
 }
