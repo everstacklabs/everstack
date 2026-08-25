@@ -216,6 +216,7 @@ func (s *Service) Refresh() error {
 func (s *Service) buildCatalog() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	nextCatalog := make(map[string]*ProviderCatalogEntry)
 
 	// PRIORITY 2: Use merged models and providers from catalog sync if available
 	modelsToUse := s.models
@@ -332,8 +333,9 @@ func (s *Service) buildCatalog() error {
 			entry.Description = fmt.Sprintf("%s - %s", entry.DisplayName, entry.BaseURL)
 		}
 
-		s.catalog[strings.ToLower(providerKey)] = entry
+		nextCatalog[strings.ToLower(providerKey)] = entry
 	}
+	s.catalog = nextCatalog
 
 	return nil
 }

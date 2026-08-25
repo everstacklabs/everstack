@@ -23,6 +23,16 @@ func NewModelRepository(db *sqlx.DB) *ModelRepository {
 
 // UpsertModel inserts or updates a model status
 func (r *ModelRepository) UpsertModel(ctx context.Context, providerName, modelName string, isNew bool) error {
+	return upsertCatalogModel(ctx, r.db, providerName, modelName, isNew)
+}
+
+// UpsertModelTx applies a catalog model update inside the caller's release
+// transaction.
+func (r *ModelRepository) UpsertModelTx(ctx context.Context, tx *sqlx.Tx, providerName, modelName string, isNew bool) error {
+	return upsertCatalogModel(ctx, tx, providerName, modelName, isNew)
+}
+
+func upsertCatalogModel(ctx context.Context, executor catalogExecContext, providerName, modelName string, isNew bool) error {
 	now := time.Now()
 	freshness := "stable"
 	var markedNewAt *time.Time
@@ -50,7 +60,7 @@ func (r *ModelRepository) UpsertModel(ctx context.Context, providerName, modelNa
 			updated_at = $7
 	`
 
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := executor.ExecContext(ctx, query,
 		uuid.New().String(), providerName, modelName, freshness, markedNewAt, now, now)
 
 	if err != nil {

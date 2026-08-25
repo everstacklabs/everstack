@@ -5,12 +5,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 )
+
+const catalogBundleFilename = "catalog.bundle.json"
 
 // Cache manages local filesystem cache for catalog files
 type Cache struct {
 	cacheDir string
+	mu       sync.RWMutex
 }
 
 // NewCache creates a new cache manager
@@ -22,11 +28,12 @@ func NewCache(cacheDir string) *Cache {
 
 // CacheMetadata holds metadata about cached files
 type CacheMetadata struct {
-	Version      string    `json:"version"`
-	LastCheck    time.Time `json:"last_check"`
-	LastSync     time.Time `json:"last_sync"`
-	NewModels    int       `json:"new_models"`
-	NewProviders int       `json:"new_providers"`
+	Version           string    `json:"version"`
+	ProjectionVersion string    `json:"projection_version,omitempty"`
+	LastCheck         time.Time `json:"last_check"`
+	LastSync          time.Time `json:"last_sync"`
+	NewModels         int       `json:"new_models"`
+	NewProviders      int       `json:"new_providers"`
 }
 
 // EnsureCacheDir ensures the cache directory exists
@@ -34,41 +41,32 @@ func (c *Cache) EnsureCacheDir() error {
 	return os.MkdirAll(c.cacheDir, 0755)
 }
 
-// SaveCatalog saves catalog files to cache
+// SaveCatalog atomically promotes one complete catalog bundle. Legacy cache
+// files are read only as a migration path and are never rewritten, because a
+// crash during a multi-file update could leave a mixed release behind.
 func (c *Cache) SaveCatalog(files *CatalogFiles) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if files == nil || files.Version == "" || len(files.Models) == 0 || len(files.Providers) == 0 {
+		return fmt.Errorf("refusing to cache incomplete catalog bundle")
+	}
+	if err := catalogdistribution.ValidateCatalogDocuments(files.Models, files.Providers); err != nil {
+		return fmt.Errorf("refusing to cache invalid catalog bundle: %w", err)
+	}
 	if err := c.EnsureCacheDir(); err != nil {
 		return fmt.Errorf("failed to create cache directory: %w", err)
 	}
-
-	// Save models.yaml
-	if err := c.saveFile("models.yaml", files.Models); err != nil {
-		return fmt.Errorf("failed to save models: %w", err)
+	bundle, err := json.Marshal(files)
+	if err != nil {
+		return fmt.Errorf("failed to encode atomic catalog bundle: %w", err)
 	}
 
-	// Save providers.yaml
-	if err := c.saveFile("providers.yaml", files.Providers); err != nil {
-		return fmt.Errorf("failed to save providers: %w", err)
-	}
-
-	// Save version.txt
-	if err := c.saveFile("version.txt", []byte(files.Version)); err != nil {
-		return fmt.Errorf("failed to save version: %w", err)
-	}
-
-	// Save changelog.yaml
-	if err := c.saveFile("changelog.yaml", files.Changelog); err != nil {
-		return fmt.Errorf("failed to save changelog: %w", err)
-	}
-
-	// Save metadata
-	metadata := &CacheMetadata{
-		Version:   files.Version,
-		LastCheck: time.Now(),
-		LastSync:  time.Now(),
-	}
-
-	if err := c.saveMetadata(metadata); err != nil {
-		return fmt.Errorf("failed to save metadata: %w", err)
+	// This rename is the only catalog release commit point. Status
+	// metadata is ancillary and is updated by the sync service after this
+	// succeeds.
+	if err := c.saveFile(catalogBundleFilename, bundle); err != nil {
+		return fmt.Errorf("failed to save atomic catalog bundle: %w", err)
 	}
 
 	return nil
@@ -76,6 +74,28 @@ func (c *Cache) SaveCatalog(files *CatalogFiles) error {
 
 // LoadCatalog loads catalog files from cache
 func (c *Cache) LoadCatalog() (*CatalogFiles, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	bundle, err := c.loadFile(catalogBundleFilename)
+	if err == nil {
+		files := &CatalogFiles{}
+		if err := json.Unmarshal(bundle, files); err != nil {
+			return nil, fmt.Errorf("failed to decode atomic catalog bundle: %w", err)
+		}
+		if files.Version == "" || len(files.Models) == 0 || len(files.Providers) == 0 {
+			return nil, fmt.Errorf("atomic catalog bundle is incomplete")
+		}
+		if err := catalogdistribution.ValidateCatalogDocuments(files.Models, files.Providers); err != nil {
+			return nil, fmt.Errorf("atomic catalog bundle is invalid: %w", err)
+		}
+		return files, nil
+	}
+	if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("failed to load atomic catalog bundle: %w", err)
+	}
+
+	// Compatibility path for caches created before atomic bundles existed.
 	files := &CatalogFiles{}
 
 	// Load models.yaml
@@ -105,27 +125,38 @@ func (c *Cache) LoadCatalog() (*CatalogFiles, error) {
 		return nil, fmt.Errorf("failed to load changelog: %w", err)
 	}
 	files.Changelog = changelog
+	if err := catalogdistribution.ValidateCatalogDocuments(files.Models, files.Providers); err != nil {
+		return nil, fmt.Errorf("legacy catalog cache is invalid: %w", err)
+	}
 
 	return files, nil
 }
 
 // GetCachedVersion gets the cached version
 func (c *Cache) GetCachedVersion() (string, error) {
-	version, err := c.loadFile("version.txt")
+	files, err := c.LoadCatalog()
 	if err != nil {
 		return "", err
 	}
-	return string(version), nil
+	return files.Version, nil
 }
 
 // LoadChangelog loads only the durable changelog. It intentionally does not
 // require the other cache files so notification reads remain independent.
 func (c *Cache) LoadChangelog() ([]byte, error) {
+	if files, err := c.LoadCatalog(); err == nil {
+		return files.Changelog, nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return c.loadFile("changelog.yaml")
 }
 
 // GetMetadata gets cache metadata
 func (c *Cache) GetMetadata() (*CacheMetadata, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
 	data, err := os.ReadFile(filepath.Join(c.cacheDir, "metadata.json"))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -144,11 +175,20 @@ func (c *Cache) GetMetadata() (*CacheMetadata, error) {
 
 // UpdateMetadata updates cache metadata
 func (c *Cache) UpdateMetadata(metadata *CacheMetadata) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.saveMetadata(metadata)
 }
 
 // HasCache checks if cache exists
 func (c *Cache) HasCache() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	bundleFile := filepath.Join(c.cacheDir, catalogBundleFilename)
+	if _, err := os.Stat(bundleFile); err == nil {
+		return true
+	}
 	versionFile := filepath.Join(c.cacheDir, "version.txt")
 	_, err := os.Stat(versionFile)
 	return err == nil
@@ -158,12 +198,30 @@ func (c *Cache) HasCache() bool {
 func (c *Cache) saveFile(filename string, data []byte) error {
 	filePath := filepath.Join(c.cacheDir, filename)
 
-	// Write to temporary file first, then rename for atomicity
-	tempPath := filePath + ".tmp"
-	if err := os.WriteFile(tempPath, data, 0644); err != nil {
+	// A unique temporary file keeps concurrent manual and scheduled refreshes
+	// from sharing a staging path. Sync before rename so the promoted file has
+	// durable contents.
+	tempFile, err := os.CreateTemp(c.cacheDir, "."+filepath.Base(filename)+".tmp-*")
+	if err != nil {
 		return err
 	}
-
+	tempPath := tempFile.Name()
+	defer os.Remove(tempPath)
+	if err := tempFile.Chmod(0o644); err != nil {
+		_ = tempFile.Close()
+		return err
+	}
+	if _, err := tempFile.Write(data); err != nil {
+		_ = tempFile.Close()
+		return err
+	}
+	if err := tempFile.Sync(); err != nil {
+		_ = tempFile.Close()
+		return err
+	}
+	if err := tempFile.Close(); err != nil {
+		return err
+	}
 	return os.Rename(tempPath, filePath)
 }
 
@@ -180,6 +238,5 @@ func (c *Cache) saveMetadata(metadata *CacheMetadata) error {
 		return err
 	}
 
-	filePath := filepath.Join(c.cacheDir, "metadata.json")
-	return os.WriteFile(filePath, data, 0644)
+	return c.saveFile("metadata.json", data)
 }
