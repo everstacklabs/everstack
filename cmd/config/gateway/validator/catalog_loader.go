@@ -168,8 +168,7 @@ func LoadCatalogFromDirectory(catalogPath string) (modelsYAML []byte, providersY
 		modelsDir := filepath.Join(providerDir, "models")
 		models, err := loadModelsFromDirectory(modelsDir)
 		if err != nil {
-			// Models directory might not exist for meta-providers like Ollama
-			models = []CatalogModelConfig{}
+			return nil, nil, fmt.Errorf("failed to load models for %s: %w", providerName, err)
 		}
 		for index := range models {
 			key := providerName + "/" + models[index].Name
@@ -224,6 +223,7 @@ func loadModelsFromDirectory(modelsDir string) ([]CatalogModelConfig, error) {
 	}
 
 	var models []CatalogModelConfig
+	seenNames := make(map[string]string)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
 			continue
@@ -239,6 +239,14 @@ func loadModelsFromDirectory(modelsDir string) ([]CatalogModelConfig, error) {
 		if err := yaml.Unmarshal(data, &model); err != nil {
 			return nil, fmt.Errorf("failed to parse model file %s: %w", entry.Name(), err)
 		}
+		model.Name = strings.TrimSpace(model.Name)
+		if model.Name == "" {
+			return nil, fmt.Errorf("model file %s has no name", entry.Name())
+		}
+		if previousFile, duplicate := seenNames[model.Name]; duplicate {
+			return nil, fmt.Errorf("model %q is defined by both %s and %s", model.Name, previousFile, entry.Name())
+		}
+		seenNames[model.Name] = entry.Name()
 
 		models = append(models, model)
 	}
