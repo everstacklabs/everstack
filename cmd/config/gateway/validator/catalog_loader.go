@@ -98,10 +98,17 @@ type CatalogModelConfig struct {
 	Modalities       CatalogModalities `yaml:"modalities"`
 }
 
-// CatalogCost represents model cost configuration
+// CatalogCost represents model cost configuration.
+//
+// Cache rates are optional: not every provider prices cache reads separately,
+// and catalogs synced before these fields existed will not carry them. A zero
+// value means "unknown", and callers fall back to a provider-shaped multiplier
+// rather than pricing cached tokens at zero.
 type CatalogCost struct {
-	InputPer1k  float64 `yaml:"input_per_1k"`
-	OutputPer1k float64 `yaml:"output_per_1k"`
+	InputPer1k      float64 `yaml:"input_per_1k"`
+	OutputPer1k     float64 `yaml:"output_per_1k"`
+	CacheReadPer1k  float64 `yaml:"cache_read_per_1k"`
+	CacheWritePer1k float64 `yaml:"cache_write_per_1k"`
 }
 
 // CatalogLimits represents model limits
@@ -274,6 +281,14 @@ func buildLegacyModelsProvider(provider *CatalogProviderConfig, models []Catalog
 			"output_cost_per_1k": m.Cost.OutputPer1k,
 			"capabilities":       m.Capabilities,
 			"status":             m.Status,
+		}
+		// Emitted only when priced, so a missing rate stays distinguishable
+		// from a genuine zero and consumers can pick their fallback.
+		if m.Cost.CacheReadPer1k > 0 {
+			legacyModel["cache_read_cost_per_1k"] = m.Cost.CacheReadPer1k
+		}
+		if m.Cost.CacheWritePer1k > 0 {
+			legacyModel["cache_write_cost_per_1k"] = m.Cost.CacheWritePer1k
 		}
 		if m.ReleaseDate != "" {
 			legacyModel["release_date"] = m.ReleaseDate

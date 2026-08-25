@@ -13,7 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
-	"github.com/everstacklabs/everstack/internal/telemetry/cost"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/tokens"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -27,14 +27,14 @@ var globalTokenEstimator = tokens.NewEstimator()
 type TracingMiddleware struct {
 	provider          gw.Provider
 	catalogCache      *catalog.Cache
-	costCalculator    *cost.Calculator
+	costCalculator    *metrics.CostCalculator
 	selectedKeyID     string
 	selectedKeyName   string
 	selectedKeySource string
 }
 
 // SetCostCalculator sets the cost calculator for the middleware
-func (m *TracingMiddleware) SetCostCalculator(calc *cost.Calculator) {
+func (m *TracingMiddleware) SetCostCalculator(calc *metrics.CostCalculator) {
 	m.costCalculator = calc
 }
 
@@ -50,7 +50,7 @@ func NewMiddlewareWithCatalog(provider gw.Provider, catalogCache *catalog.Cache)
 	return &TracingMiddleware{
 		provider:       provider,
 		catalogCache:   catalogCache,
-		costCalculator: cost.NewCalculator(catalogCache),
+		costCalculator: metrics.NewCostCalculatorFromCache(catalogCache),
 	}
 }
 
@@ -66,7 +66,7 @@ func NewMiddlewareWithKey(provider gw.Provider, catalogCache *catalog.Cache, key
 		selectedKeySource: keySource,
 	}
 	if catalogCache != nil {
-		m.costCalculator = cost.NewCalculator(catalogCache)
+		m.costCalculator = metrics.NewCostCalculatorFromCache(catalogCache)
 	}
 	return m
 }
@@ -230,14 +230,15 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 		// Calculate costs if calculator is available
 		if m.costCalculator != nil {
-			breakdown := m.costCalculator.Calculate(
+			breakdown := m.costCalculator.CalculateCost(
 				m.provider.Name(),
 				resp.Model,
-				int64(resp.Usage.PromptTokens),
-				int64(resp.Usage.CompletionTokens),
+				resp.Usage.PromptTokens,
+				resp.Usage.CompletionTokens,
+				cacheReadTokens(resp.Usage.PromptDetails),
 			)
 
-			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.TotalCost)
+			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.EstimatedUSD)
 
 			// Also set usage_details JSON for consistency with cost_details
 			usageDetailsJSON := attrs.SerializeToJSON(map[string]int64{
@@ -253,7 +254,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			attrs.SetTokenEfficiency(span,
 				int64(resp.Usage.TotalTokens),
 				latencyMs,
-				breakdown.TotalCost,
+				breakdown.EstimatedUSD,
 			)
 
 			// Also record latency
@@ -450,13 +451,14 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			if model == "" {
 				model = req.Model
 			}
-			breakdown := m.costCalculator.Calculate(
+			breakdown := m.costCalculator.CalculateCost(
 				m.provider.Name(),
 				model,
-				int64(streamUsage.PromptTokens),
-				int64(streamUsage.CompletionTokens),
+				streamUsage.PromptTokens,
+				streamUsage.CompletionTokens,
+				cacheReadTokens(streamUsage.PromptDetails),
 			)
-			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.TotalCost)
+			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.EstimatedUSD)
 		}
 	}
 	if streamModel != "" {
@@ -596,13 +598,14 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 
 	// Calculate and record costs if calculator available
 	if m.costCalculator != nil {
-		breakdown := m.costCalculator.Calculate(
+		breakdown := m.costCalculator.CalculateCost(
 			m.provider.Name(),
 			req.Model,
-			int64(resp.Usage.PromptTokens),
+			resp.Usage.PromptTokens,
 			0, // No output tokens for embeddings
+			0, // Embeddings are not served from a prompt cache
 		)
-		attrs.SetLLMCost(span, breakdown.InputCost, 0, breakdown.TotalCost)
+		attrs.SetLLMCost(span, breakdown.InputCost, 0, breakdown.EstimatedUSD)
 	}
 
 	// Record token usage
@@ -685,4 +688,19 @@ func tokenBreakdowns(usage *gw.Usage) (*attrs.TokenBreakdown, *attrs.TokenBreakd
 		}
 	}
 	return prompt, completion
+}
+
+// cacheReadTokens pulls the cache-hit count out of a provider's token detail
+// block. Providers that do not report caching leave the block nil, which
+// prices the request as entirely uncached.
+func cacheReadTokens(details *gw.TokenDetails) int {
+	if details == nil {
+		return 0
+	}
+	// Prefer the explicit read count; fall back to the legacy aggregate for
+	// providers still reporting only CachedTokens.
+	if details.CacheReadTokens > 0 {
+		return details.CacheReadTokens
+	}
+	return details.CachedTokens
 }

@@ -16,11 +16,21 @@ type CostDetails struct {
 	InputTokens      int
 	OutputTokens     int
 	CachedTokens     int // Number of tokens served from cache
+
+	// Cost split, in USD. Traces report input and output separately, so this
+	// calculator has to expose the breakdown it already computes rather than
+	// only the total. CachedCost is the cache-read portion; for OpenAI-shaped
+	// providers those tokens are a subset of the input count, so InputCost
+	// covers only the non-cached remainder.
+	InputCost  float64
+	CachedCost float64
+	OutputCost float64
 }
 
 // CostCalculator provides cost calculation using the model catalog
 type CostCalculator struct {
 	catalogService *catalog.Service
+	catalogCache   *catalog.Cache
 }
 
 // NewCostCalculator creates a new cost calculator
@@ -28,6 +38,29 @@ func NewCostCalculator(catalogService *catalog.Service) *CostCalculator {
 	return &CostCalculator{
 		catalogService: catalogService,
 	}
+}
+
+// NewCostCalculatorFromCache creates a calculator over an already-resolved
+// catalog cache. Provider middleware is constructed with a cache rather than
+// the catalog service, and previously had to use a separate calculator that
+// knew nothing about cache pricing — so traces and billing disagreed on any
+// cached request.
+func NewCostCalculatorFromCache(catalogCache *catalog.Cache) *CostCalculator {
+	return &CostCalculator{
+		catalogCache: catalogCache,
+	}
+}
+
+// models resolves the model lookup, from whichever source this calculator was
+// built with. Returns nil when neither is available.
+func (cc *CostCalculator) models() *catalog.Cache {
+	if cc.catalogCache != nil {
+		return cc.catalogCache
+	}
+	if cc.catalogService != nil {
+		return cc.catalogService.GetModels()
+	}
+	return nil
 }
 
 // CalculateCost calculates the cost for a request using the model catalog.
@@ -40,7 +73,15 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 	// against a variant-normalized id so context-window markers like
 	// "claude-opus-4-8[1m]" resolve to their base model instead of costing zero
 	// (GetModelByPrefix only matches on a "-" boundary, so "[1m]" never matched).
-	models := cc.catalogService.GetModels()
+	models := cc.models()
+	if models == nil {
+		return CostDetails{
+			PricingModel: "unknown",
+			InputTokens:  inputTokens,
+			OutputTokens: outputTokens,
+			CachedTokens: cachedTokens,
+		}
+	}
 	modelDef, found := models.GetModel(provider, model)
 	if !found {
 		modelDef, found = models.GetModelByPrefix(provider, model)
@@ -67,19 +108,36 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 	inputPricePerToken := modelDef.InputCostPer1k / 1000.0
 	outputPricePerToken := modelDef.OutputCostPer1k / 1000.0
 
-	// Cache pricing differs by provider. For Anthropic, cache-read tokens are a
-	// SEPARATE count from input_tokens (not a subset) billed at ~0.1x the input
-	// rate. For OpenAI-style providers, cached tokens are a SUBSET of the
-	// prompt/input tokens billed at ~0.5x. Using the OpenAI model for Anthropic
-	// both under-counted input (subtracting a non-overlapping count) and
-	// over-priced the cache reads (0.5x vs 0.1x).
+	// Cache pricing differs by provider along two independent axes.
+	//
+	// COUNTING. For Anthropic, cache-read tokens are a SEPARATE count from
+	// input_tokens (not a subset). For OpenAI-style providers, cached tokens
+	// are a SUBSET of the prompt/input tokens. This is a difference in what
+	// providers report, not in what they charge, and it is unchanged here.
+	//
+	// PRICE. Previously both branches multiplied the input rate by a constant
+	// (0.1x Anthropic, 0.5x otherwise). The catalog publishes an exact
+	// cache_read rate per model, so prefer it. The constants survive only as a
+	// fallback for models with no published rate, which keeps behaviour
+	// identical for catalogs synced before cache rates were carried through.
+	// The old 0.5x constant was right for Groq and wrong elsewhere, over-
+	// charging cached tokens 5x on OpenAI and Google and 25x on DeepSeek.
+	anthropicShaped := usesAnthropicCachePricing(provider, model)
+
+	fallbackMultiplier := 0.5
+	if anthropicShaped {
+		fallbackMultiplier = 0.1
+	}
+	cachedPricePerToken := inputPricePerToken * fallbackMultiplier
+	if modelDef.CacheReadCostPer1k > 0 {
+		cachedPricePerToken = modelDef.CacheReadCostPer1k / 1000.0
+	}
+
 	var inputCost, cachedCost float64
-	if usesAnthropicCachePricing(provider, model) {
-		cachedPricePerToken := inputPricePerToken * 0.1
+	if anthropicShaped {
 		inputCost = float64(inputTokens) * inputPricePerToken
 		cachedCost = float64(cachedTokens) * cachedPricePerToken
 	} else {
-		cachedPricePerToken := inputPricePerToken * 0.5
 		nonCachedInputTokens := inputTokens - cachedTokens
 		if nonCachedInputTokens < 0 {
 			nonCachedInputTokens = 0
@@ -98,6 +156,9 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 		InputTokens:      inputTokens,
 		OutputTokens:     outputTokens,
 		CachedTokens:     cachedTokens,
+		InputCost:        inputCost,
+		CachedCost:       cachedCost,
+		OutputCost:       outputCost,
 	}
 }
 

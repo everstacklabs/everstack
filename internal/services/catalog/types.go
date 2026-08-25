@@ -4,17 +4,20 @@ import "time"
 
 // ModelDefinition represents a model in the catalog
 type ModelDefinition struct {
-	Name             string   `yaml:"name"`
-	DisplayName      string   `yaml:"display_name"`
-	Publisher        string   `yaml:"publisher,omitempty"`
-	CanonicalModelID string   `yaml:"canonical_model_id,omitempty"`
-	MaxTokens        int      `yaml:"max_tokens"`
-	InputCostPer1k   float64  `yaml:"input_cost_per_1k"`
-	OutputCostPer1k  float64  `yaml:"output_cost_per_1k"`
-	Capabilities     []string `yaml:"capabilities"`
-	Status           string   `yaml:"status"`
-	Family           string   `yaml:"family,omitempty"`
-	ContextLength    int      `yaml:"context_length,omitempty"`
+	Name             string  `yaml:"name"`
+	DisplayName      string  `yaml:"display_name"`
+	Publisher        string  `yaml:"publisher,omitempty"`
+	CanonicalModelID string  `yaml:"canonical_model_id,omitempty"`
+	MaxTokens        int     `yaml:"max_tokens"`
+	InputCostPer1k   float64 `yaml:"input_cost_per_1k"`
+	OutputCostPer1k  float64 `yaml:"output_cost_per_1k"`
+	// Zero means the catalog does not price cache reads/writes for this model.
+	CacheReadCostPer1k  float64  `yaml:"cache_read_cost_per_1k,omitempty"`
+	CacheWriteCostPer1k float64  `yaml:"cache_write_cost_per_1k,omitempty"`
+	Capabilities        []string `yaml:"capabilities"`
+	Status              string   `yaml:"status"`
+	Family              string   `yaml:"family,omitempty"`
+	ContextLength       int      `yaml:"context_length,omitempty"`
 }
 
 // ProviderDefinition represents a provider in the catalog
