@@ -1,0 +1,24 @@
+name: "deepseek-ai/DeepSeek-V4-Pro-0813"
+display_name: "DeepSeek V4 Pro 0813 (Hugging Face)"
+family: "deepseek-thinking"
+status: "stable"
+release_date: "2026-08-12"
+
+cost:
+  input_per_1k: 0.00132
+  output_per_1k: 0.00396
+
+limits:
+  max_tokens: 1000000
+  max_completion_tokens: 384000
+
+capabilities:
+  - chat
+  - function_calling
+  - reasoning
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+notes: "Flagship DeepSeek model for coding, reasoning, and agentic work"

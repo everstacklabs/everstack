@@ -4,23 +4,23 @@ family: "gpt-5"
 status: "stable"
 release_date: "2026-02-05"
 
+api_type: "responses"
+
 cost:
   input_per_1k: 0.00175
   output_per_1k: 0.014
+  cache_read_per_1k: 0.000175
 
 limits:
   max_tokens: 400000
   max_completion_tokens: 128000
 
-api_type: "responses"
-
 capabilities:
   - chat
-  - completions
   - function_calling
   - vision
   - reasoning
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image","pdf"]
   output: ["text"]

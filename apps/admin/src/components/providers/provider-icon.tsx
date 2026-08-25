@@ -59,6 +59,9 @@ export function getProviderAsset(providerName: string): ProviderAsset {
     minimax: { type: 'image', value: '/providers/lobehub/minimax.svg' },
     moonshot: { type: 'image', value: '/providers/lobehub/moonshot.svg' },
     zhipu: { type: 'image', value: '/providers/lobehub/zhipu.svg' },
+    // Z.AI is Zhipu's international brand and ships the GLM models under the
+    // same mark, so both provider ids resolve to the one asset.
+    zai: { type: 'image', value: '/providers/lobehub/zhipu.svg' },
     // Coding-agent brand marks (used for the trace-name client logo).
     cursor: { type: 'image', value: '/providers/lobehub/cursor.svg' },
     'github-copilot': { type: 'image', value: '/providers/lobehub/githubcopilot.svg' },

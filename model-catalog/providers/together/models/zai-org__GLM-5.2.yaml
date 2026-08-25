@@ -10,7 +10,7 @@ cost:
   cache_read_per_1k: 0.00026
 
 limits:
-  max_tokens: 262144
+  max_tokens: 512000
   max_completion_tokens: 164000
 
 capabilities:
@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Open flagship GLM for long-horizon coding agents and million-token context work"

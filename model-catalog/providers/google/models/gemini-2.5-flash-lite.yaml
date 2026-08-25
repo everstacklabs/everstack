@@ -7,7 +7,7 @@ release_date: "2025-06-17"
 cost:
   input_per_1k: 0.0001
   output_per_1k: 0.0004
-  cache_read_per_1k: 0.000025
+  cache_read_per_1k: 0.00001
 
 limits:
   max_tokens: 1048576
@@ -15,10 +15,10 @@ limits:
 
 capabilities:
   - chat
-  - vision
   - function_calling
+  - vision
   - reasoning
 
 modalities:
-  input: ["text", "image", "audio", "video", "pdf"]
+  input: ["text","image","audio","video","pdf"]
   output: ["text"]

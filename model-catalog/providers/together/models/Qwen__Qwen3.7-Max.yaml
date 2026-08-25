@@ -7,6 +7,7 @@ release_date: "2026-05-21"
 cost:
   input_per_1k: 0.00125
   output_per_1k: 0.00375
+  cache_read_per_1k: 0.000125
 
 limits:
   max_tokens: 1000000
@@ -19,4 +20,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Flagship Qwen model for complex reasoning, coding, and agentic workflows"

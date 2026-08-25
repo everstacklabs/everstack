@@ -1,0 +1,26 @@
+name: "grok-build-0.1"
+display_name: "Grok Build 0.1"
+family: "grok-build"
+status: "stable"
+release_date: "2026-04-16"
+
+cost:
+  input_per_1k: 0.001
+  output_per_1k: 0.002
+  cache_read_per_1k: 0.0002
+
+limits:
+  max_tokens: 256000
+  max_completion_tokens: 256000
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","pdf"]
+  output: ["text"]
+
+notes: "Fast Grok coding model tuned for agentic engineering and iterative edits"

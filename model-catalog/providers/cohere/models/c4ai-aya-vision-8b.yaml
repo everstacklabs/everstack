@@ -1,0 +1,23 @@
+name: "c4ai-aya-vision-8b"
+display_name: "Aya Vision 8B"
+family: "c4ai-aya-vision-8b"
+status: "stable"
+release_date: "2025-03-04"
+
+cost:
+  input_per_1k: 0
+  output_per_1k: 0
+
+limits:
+  max_tokens: 16000
+  max_completion_tokens: 4000
+
+capabilities:
+  - chat
+  - vision
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+
+notes: "Compact open multilingual vision model for OCR and visual question answering"

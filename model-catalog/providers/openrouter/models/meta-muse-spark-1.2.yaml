@@ -1,0 +1,26 @@
+name: "meta/muse-spark-1.2"
+display_name: "Muse Spark 1.2 (OpenRouter)"
+family: "muse"
+status: "stable"
+release_date: "2026-08-05"
+
+cost:
+  input_per_1k: 0.00125
+  output_per_1k: 0.00425
+  cache_read_per_1k: 0.00015
+
+limits:
+  max_tokens: 1048576
+  max_completion_tokens: 943718
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","video","pdf","audio"]
+  output: ["text"]
+
+notes: "Muse Spark 1.2 is a coding-focused update to Muse Spark 1.1 with improvements in code generation, complex debugging, codebase understanding, and end-to-end developer workflows."

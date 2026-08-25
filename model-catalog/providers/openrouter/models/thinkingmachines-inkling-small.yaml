@@ -1,0 +1,26 @@
+name: "thinkingmachines/inkling-small"
+display_name: "Inkling Small (OpenRouter)"
+family: "ling"
+status: "stable"
+release_date: "2026-07-30"
+
+cost:
+  input_per_1k: 0.00045
+  output_per_1k: 0.0012
+  cache_read_per_1k: 0.0001
+
+limits:
+  max_tokens: 1048576
+  max_completion_tokens: 262144
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","audio"]
+  output: ["text"]
+
+notes: "Multimodal reasoning model for visual analysis, planning, and tool use"

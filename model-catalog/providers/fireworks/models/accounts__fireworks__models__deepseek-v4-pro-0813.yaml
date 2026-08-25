@@ -1,0 +1,25 @@
+name: "accounts/fireworks/models/deepseek-v4-pro-0813"
+display_name: "DeepSeek V4 Pro 0813 (Fireworks)"
+family: "deepseek-thinking"
+status: "stable"
+release_date: "2026-08-12"
+
+cost:
+  input_per_1k: 0.00132
+  output_per_1k: 0.00396
+  cache_read_per_1k: 0.000044
+
+limits:
+  max_tokens: 1000000
+  max_completion_tokens: 384000
+
+capabilities:
+  - chat
+  - function_calling
+  - reasoning
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+notes: "DeepSeek V4 Pro snapshot with million-token context and support for thinking and non-thinking modes"

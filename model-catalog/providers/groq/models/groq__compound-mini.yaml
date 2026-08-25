@@ -1,0 +1,22 @@
+name: "groq/compound-mini"
+display_name: "Compound Mini"
+family: "groq"
+status: "stable"
+release_date: "2025-09-04"
+
+cost:
+  input_per_1k: 0
+  output_per_1k: 0
+
+limits:
+  max_tokens: 131072
+  max_completion_tokens: 8192
+
+capabilities:
+  - chat
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+notes: "Efficient model for low-latency assistance, extraction, and routine automation"

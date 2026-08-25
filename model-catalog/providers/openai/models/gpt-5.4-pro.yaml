@@ -19,7 +19,7 @@ capabilities:
   - reasoning
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image"]
   output: ["text"]
 
 notes: "Pricing doubles for context > 200K tokens"

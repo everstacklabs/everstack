@@ -1,7 +1,7 @@
 name: "gpt-4o"
 display_name: "GPT-4o"
 family: "gpt-4o"
-status: "stable"
+status: "deprecated"
 release_date: "2024-05-13"
 
 cost:
@@ -19,5 +19,5 @@ capabilities:
   - vision
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image"]
   output: ["text"]

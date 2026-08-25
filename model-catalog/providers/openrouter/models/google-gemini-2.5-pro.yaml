@@ -5,8 +5,10 @@ status: "stable"
 release_date: "2025-06-17"
 
 cost:
-  input_per_1k: 0.0035
-  output_per_1k: 0.0105
+  input_per_1k: 0.00125
+  output_per_1k: 0.01
+  cache_read_per_1k: 0.000125
+  cache_write_per_1k: 0.000375
 
 limits:
   max_tokens: 1048576
@@ -16,7 +18,8 @@ capabilities:
   - chat
   - function_calling
   - vision
+  - reasoning
 
 modalities:
-  input: ["text", "image", "audio", "video"]
+  input: ["text","image","audio","video","pdf"]
   output: ["text"]

@@ -1,0 +1,25 @@
+name: "mistral-medium-2604"
+display_name: "Mistral Medium 3.5"
+family: "mistral-medium"
+status: "stable"
+release_date: "2026-04-29"
+
+cost:
+  input_per_1k: 0.0015
+  output_per_1k: 0.0075
+
+limits:
+  max_tokens: 262144
+  max_completion_tokens: 262144
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+
+notes: "Balanced Mistral model for enterprise assistants, multilingual work, and tools"

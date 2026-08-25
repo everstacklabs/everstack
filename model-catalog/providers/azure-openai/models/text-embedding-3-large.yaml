@@ -6,15 +6,15 @@ release_date: "2024-01-25"
 
 cost:
   input_per_1k: 0.00013
-  output_per_1k: 0.0
+  output_per_1k: 0
 
 limits:
   max_tokens: 8191
-  max_completion_tokens: 0
+  max_completion_tokens: 3072
 
 capabilities:
-  - embeddings
+  - chat
 
 modalities:
   input: ["text"]
-  output: ["embedding"]
+  output: ["text"]

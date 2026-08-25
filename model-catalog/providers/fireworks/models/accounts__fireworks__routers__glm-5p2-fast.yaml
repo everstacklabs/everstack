@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Efficient GLM model for fast reasoning, coding, and agent workflows"

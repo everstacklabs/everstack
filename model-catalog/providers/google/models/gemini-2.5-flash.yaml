@@ -1,7 +1,7 @@
 name: gemini-2.5-flash
 display_name: Gemini 2.5 Flash
 family: gemini
-status: stable
+status: "stable"
 release_date: "2025-06-17"
 
 cost:
@@ -15,10 +15,10 @@ limits:
 
 capabilities:
   - chat
-  - vision
   - function_calling
+  - vision
   - reasoning
 
 modalities:
-  input: [text, image, audio, video]
-  output: [text]
+  input: ["text","image","audio","video","pdf"]
+  output: ["text"]

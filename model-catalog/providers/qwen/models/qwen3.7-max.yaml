@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Qwen frontier model tuned for agent frameworks, coding assistants, and long tasks"

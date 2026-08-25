@@ -1,0 +1,25 @@
+name: "mistral-small-2506"
+display_name: "Mistral Small 3.2"
+family: "mistral-small"
+status: "stable"
+release_date: "2025-06-20"
+
+cost:
+  input_per_1k: 0.0001
+  output_per_1k: 0.0003
+
+limits:
+  max_tokens: 128000
+  max_completion_tokens: 16384
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-03"
+notes: "Efficient Mistral model for fast chat, extraction, and production assistants"

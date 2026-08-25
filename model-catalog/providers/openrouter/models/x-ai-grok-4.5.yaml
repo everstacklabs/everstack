@@ -11,7 +11,7 @@ cost:
 
 limits:
   max_tokens: 500000
-  max_completion_tokens: 500000
+  max_completion_tokens: 450000
 
 capabilities:
   - chat
@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text","image","pdf"]
   output: ["text"]
+
 notes: "xAI's latest Grok for chat, coding, agentic tools, and lower hallucination risk"

@@ -1,0 +1,29 @@
+name: "claude-haiku-4-5"
+display_name: "Claude Haiku 4.5 (latest)"
+family: "claude-haiku"
+status: "stable"
+release_date: "2025-10-15"
+
+cost:
+  input_per_1k: 0.001
+  output_per_1k: 0.005
+  cache_read_per_1k: 0.0001
+  cache_write_per_1k: 0.00125
+
+limits:
+  max_tokens: 200000
+  max_completion_tokens: 64000
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - extended_thinking
+  - computer_use
+
+modalities:
+  input: ["text","image","pdf"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-02-28"
+notes: "Fast Claude lane for lightweight agents, office tasks, and responsive chat"

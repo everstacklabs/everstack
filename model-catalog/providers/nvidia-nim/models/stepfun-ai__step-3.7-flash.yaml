@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "StepFun flash model for efficient multimodal reasoning, coding, and tool use"

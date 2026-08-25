@@ -1,0 +1,25 @@
+name: "deepseek/deepseek-v4-pro-0813"
+display_name: "DeepSeek V4 Pro 0813 (OpenRouter)"
+family: "deepseek-thinking"
+status: "stable"
+release_date: "2026-08-12"
+
+cost:
+  input_per_1k: 0.001122
+  output_per_1k: 0.003366
+  cache_read_per_1k: 0.0000374
+
+limits:
+  max_tokens: 1048576
+  max_completion_tokens: 943717
+
+capabilities:
+  - chat
+  - function_calling
+  - reasoning
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+notes: "DeepSeek V4 Pro snapshot with million-token context and support for thinking and non-thinking modes"

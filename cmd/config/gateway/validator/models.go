@@ -21,17 +21,21 @@ type ProviderConfig struct {
 
 // DefaultModel represents a model in the defaults
 type DefaultModel struct {
-	Name             string   `mapstructure:"name"`
-	DisplayName      string   `mapstructure:"display_name"`
-	ReleaseDate      string   `mapstructure:"release_date"`
-	AddedInVersion   string   `mapstructure:"added_in_version"`
-	Publisher        string   `mapstructure:"publisher"`
-	CanonicalModelID string   `mapstructure:"canonical_model_id"`
-	MaxTokens        int      `mapstructure:"max_tokens"`
-	InputCost        float64  `mapstructure:"input_cost_per_1k"`
-	OutputCost       float64  `mapstructure:"output_cost_per_1k"`
-	Capabilities     []string `mapstructure:"capabilities"`
-	Status           string   `mapstructure:"status"`
+	Name             string  `mapstructure:"name"`
+	DisplayName      string  `mapstructure:"display_name"`
+	ReleaseDate      string  `mapstructure:"release_date"`
+	AddedInVersion   string  `mapstructure:"added_in_version"`
+	Publisher        string  `mapstructure:"publisher"`
+	CanonicalModelID string  `mapstructure:"canonical_model_id"`
+	MaxTokens        int     `mapstructure:"max_tokens"`
+	InputCost        float64 `mapstructure:"input_cost_per_1k"`
+	OutputCost       float64 `mapstructure:"output_cost_per_1k"`
+	// Zero means the catalog does not price cache reads/writes for this model;
+	// callers fall back to a multiplier rather than charging nothing.
+	CacheReadCost  float64  `mapstructure:"cache_read_cost_per_1k"`
+	CacheWriteCost float64  `mapstructure:"cache_write_cost_per_1k"`
+	Capabilities   []string `mapstructure:"capabilities"`
+	Status         string   `mapstructure:"status"`
 }
 
 // ParseModelsDefaults parses defaults/models.yaml bytes into a ModelsConfig.

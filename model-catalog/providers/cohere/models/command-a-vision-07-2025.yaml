@@ -14,9 +14,8 @@ limits:
 
 capabilities:
   - chat
-  - function_calling
   - vision
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image"]
   output: ["text"]

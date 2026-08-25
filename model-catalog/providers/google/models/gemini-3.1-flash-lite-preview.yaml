@@ -1,0 +1,27 @@
+name: "gemini-3.1-flash-lite-preview"
+display_name: "Gemini 3.1 Flash Lite Preview"
+family: "gemini-flash-lite"
+status: "deprecated"
+release_date: "2026-03-03"
+
+cost:
+  input_per_1k: 0.00025
+  output_per_1k: 0.0015
+  cache_read_per_1k: 0.000025
+
+limits:
+  max_tokens: 1048576
+  max_completion_tokens: 65536
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","video","audio","pdf"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-01"
+notes: "Legacy model retained for compatibility with older integrations"

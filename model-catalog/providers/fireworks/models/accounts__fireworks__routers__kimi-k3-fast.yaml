@@ -1,0 +1,26 @@
+name: "accounts/fireworks/routers/kimi-k3-fast"
+display_name: "Kimi K3 Fast (Fireworks)"
+family: "kimi-k3"
+status: "stable"
+release_date: "2026-07-27"
+
+cost:
+  input_per_1k: 0.0045
+  output_per_1k: 0.0225
+  cache_read_per_1k: 0.00045
+
+limits:
+  max_tokens: 1048576
+  max_completion_tokens: 131072
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+
+notes: "Multimodal Kimi model with 1M context and toggleable max-effort thinking for long-horizon agent work"

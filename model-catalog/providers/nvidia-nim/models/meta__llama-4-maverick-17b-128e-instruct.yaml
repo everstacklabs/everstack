@@ -18,5 +18,5 @@ capabilities:
   - vision
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image"]
   output: ["text"]

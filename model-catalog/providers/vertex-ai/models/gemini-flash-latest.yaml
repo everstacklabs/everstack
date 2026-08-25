@@ -2,7 +2,7 @@ name: "gemini-flash-latest"
 display_name: "Gemini Flash Latest (Vertex)"
 family: "gemini-flash"
 status: "stable"
-release_date: "2026-05-19"
+release_date: "2026-08-13"
 
 cost:
   input_per_1k: 0.0015

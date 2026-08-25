@@ -1,0 +1,26 @@
+name: "mistral-small-2603"
+display_name: "Mistral Small 4"
+family: "mistral-small"
+status: "stable"
+release_date: "2026-03-16"
+
+cost:
+  input_per_1k: 0.00015
+  output_per_1k: 0.0006
+
+limits:
+  max_tokens: 256000
+  max_completion_tokens: 256000
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-06"
+notes: "Fast Mistral production model for chat, extraction, and cost-sensitive agents"

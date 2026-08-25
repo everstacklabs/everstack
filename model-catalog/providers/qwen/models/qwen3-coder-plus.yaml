@@ -15,7 +15,6 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - coding
 
 modalities:
   input: ["text"]

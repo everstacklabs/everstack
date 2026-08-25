@@ -10,11 +10,11 @@ cost:
 
 limits:
   max_tokens: 8191
+  max_completion_tokens: 1536
 
 capabilities:
-  - embeddings
+  - chat
 
 modalities:
   input: ["text"]
-  output: ["embedding"]
-
+  output: ["text"]

@@ -1,19 +1,23 @@
 name: o1
 display_name: O1
 family: o-series
-status: stable
+status: "deprecated"
 release_date: "2024-12-05"
 cost:
-    input_per_1k: 0.015
-    output_per_1k: 0.06
+  input_per_1k: 0.015
+  output_per_1k: 0.06
+  cache_read_per_1k: 0.0075
+
 limits:
-    max_tokens: 200000
-    max_completion_tokens: 100000
+  max_tokens: 200000
+  max_completion_tokens: 100000
+
 capabilities:
-    - chat
-    - function_calling
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
 modalities:
-    input:
-        - text
-    output:
-        - text
+  input: ["text","image","pdf"]
+  output: ["text"]

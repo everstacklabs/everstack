@@ -1,0 +1,24 @@
+name: "open-mixtral-8x7b"
+display_name: "Mixtral 8x7B"
+family: "mixtral"
+status: "stable"
+release_date: "2023-12-11"
+
+cost:
+  input_per_1k: 0.0007
+  output_per_1k: 0.0007
+
+limits:
+  max_tokens: 32000
+  max_completion_tokens: 32000
+
+capabilities:
+  - chat
+  - function_calling
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2024-01"
+notes: "Mistral model for multilingual chat, reasoning, and tool-assisted workflows"

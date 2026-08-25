@@ -1,16 +1,22 @@
 name: o1-pro
 display_name: O1 Pro
 family: o-series
-status: stable
+status: "deprecated"
 release_date: "2025-03-19"
+cost:
+  input_per_1k: 0.15
+  output_per_1k: 0.6
+
 limits:
-    max_tokens: 200000
-    max_completion_tokens: 100000
+  max_tokens: 200000
+  max_completion_tokens: 100000
+
 capabilities:
-    - chat
-    - function_calling
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
 modalities:
-    input:
-        - text
-    output:
-        - text
+  input: ["text","image"]
+  output: ["text"]

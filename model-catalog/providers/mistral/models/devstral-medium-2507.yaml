@@ -1,0 +1,24 @@
+name: "devstral-medium-2507"
+display_name: "Devstral Medium"
+family: "devstral"
+status: "deprecated"
+release_date: "2025-07-10"
+
+cost:
+  input_per_1k: 0.0004
+  output_per_1k: 0.002
+
+limits:
+  max_tokens: 128000
+  max_completion_tokens: 128000
+
+capabilities:
+  - chat
+  - function_calling
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-05"
+notes: "Legacy model retained for compatibility with older integrations"

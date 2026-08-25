@@ -1,0 +1,26 @@
+name: "qwen/qwen3.8-27b"
+display_name: "Qwen3.8 27B (OpenRouter)"
+family: "qwen"
+status: "stable"
+release_date: "2026-08-14"
+
+cost:
+  input_per_1k: 0.0004
+  output_per_1k: 0.00255
+  cache_read_per_1k: 0.00005
+
+limits:
+  max_tokens: 1000000
+  max_completion_tokens: 131072
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","video"]
+  output: ["text"]
+
+notes: "Qwen vision-language model for visual reasoning, documents, and agent tasks"

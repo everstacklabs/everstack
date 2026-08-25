@@ -1,7 +1,7 @@
 name: "o4-mini"
 display_name: "o4-mini"
 family: "o-series"
-status: "stable"
+status: "deprecated"
 release_date: "2025-04-16"
 
 cost:
@@ -20,5 +20,5 @@ capabilities:
   - reasoning
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image"]
   output: ["text"]

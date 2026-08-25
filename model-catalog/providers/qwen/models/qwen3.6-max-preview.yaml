@@ -1,0 +1,27 @@
+name: "qwen3.6-max-preview"
+display_name: "Qwen3.6 Max Preview"
+family: "qwen"
+status: "preview"
+release_date: "2026-04-20"
+
+cost:
+  input_per_1k: 0.0013
+  output_per_1k: 0.0078
+  cache_read_per_1k: 0.00013
+  cache_write_per_1k: 0.001625
+
+limits:
+  max_tokens: 262144
+  max_completion_tokens: 65536
+
+capabilities:
+  - chat
+  - function_calling
+  - reasoning
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-04"
+notes: "Flagship Qwen model for complex reasoning, coding, and agentic workflows"

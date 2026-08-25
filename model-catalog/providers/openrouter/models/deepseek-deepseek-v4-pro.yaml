@@ -5,12 +5,13 @@ status: "stable"
 release_date: "2026-04-24"
 
 cost:
-  input_per_1k: 0.00174
-  output_per_1k: 0.00348
+  input_per_1k: 0.000572808
+  output_per_1k: 0.001145616
+  cache_read_per_1k: 0.000047734
 
 limits:
   max_tokens: 1048576
-  max_completion_tokens: 393216
+  max_completion_tokens: 384000
 
 capabilities:
   - chat

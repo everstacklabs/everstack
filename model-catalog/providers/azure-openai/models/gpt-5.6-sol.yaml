@@ -1,13 +1,14 @@
 name: "gpt-5.6-sol"
 display_name: "GPT-5.6 Sol (Azure)"
 family: "gpt-sol"
-status: "stable"
+status: "beta"
 release_date: "2026-07-09"
 
 cost:
   input_per_1k: 0.005
   output_per_1k: 0.03
   cache_read_per_1k: 0.0005
+  cache_write_per_1k: 0.00625
 
 limits:
   max_tokens: 1050000

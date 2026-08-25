@@ -2,14 +2,15 @@ name: "nvidia/llama-3.1-nemotron-70b-instruct"
 display_name: "Nemotron 70B Instruct"
 family: "nemotron"
 status: "stable"
+release_date: "2025-04-15"
 
 cost:
-  input_per_1k: 0.0012
-  output_per_1k: 0.0012
+  input_per_1k: 0
+  output_per_1k: 0
 
 limits:
-  max_tokens: 131072
-  max_completion_tokens: 16384
+  max_tokens: 128000
+  max_completion_tokens: 8192
 
 capabilities:
   - chat

@@ -1,0 +1,26 @@
+name: "deepseek/deepseek-v4-flash-0731"
+display_name: "DeepSeek V4 Flash 0731 (OpenRouter)"
+family: "deepseek-flash"
+status: "stable"
+release_date: "2026-07-31"
+
+cost:
+  input_per_1k: 0.00004
+  output_per_1k: 0.00008
+  cache_read_per_1k: 0.000008
+
+limits:
+  max_tokens: 1310720
+  max_completion_tokens: 943718
+
+capabilities:
+  - chat
+  - function_calling
+  - reasoning
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-05"
+notes: "Official DeepSeek V4 Flash release with enhanced agentic capabilities and integrated DSpark speculative decoding"

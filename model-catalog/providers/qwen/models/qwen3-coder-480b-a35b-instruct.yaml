@@ -5,17 +5,16 @@ status: "stable"
 release_date: "2025-04"
 
 cost:
-  input_per_1k: 0.002
-  output_per_1k: 0.002
+  input_per_1k: 0.0015
+  output_per_1k: 0.0075
 
 limits:
   max_tokens: 262144
-  max_completion_tokens: 66536
+  max_completion_tokens: 65536
 
 capabilities:
   - chat
   - function_calling
-  - coding
 
 modalities:
   input: ["text"]

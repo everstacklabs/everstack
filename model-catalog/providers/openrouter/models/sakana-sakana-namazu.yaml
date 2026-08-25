@@ -1,0 +1,26 @@
+name: "sakana/sakana-namazu"
+display_name: "Sakana Namazu (OpenRouter)"
+family: "sakana-namazu"
+status: "stable"
+release_date: "2026-08-03"
+
+cost:
+  input_per_1k: 0.00095
+  output_per_1k: 0.004
+  cache_read_per_1k: 0.00015
+
+limits:
+  max_tokens: 262144
+  max_completion_tokens: 65536
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","pdf"]
+  output: ["text"]
+
+notes: "Multi-agent model for routing expert agents across complex analytical tasks"

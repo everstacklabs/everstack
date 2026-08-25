@@ -1,0 +1,26 @@
+name: "qwen3-vl-30b-a3b"
+display_name: "Qwen3-VL 30B-A3B"
+family: "qwen"
+status: "stable"
+release_date: "2025-04"
+
+cost:
+  input_per_1k: 0.0002
+  output_per_1k: 0.0008
+
+limits:
+  max_tokens: 131072
+  max_completion_tokens: 32768
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-04"
+notes: "Qwen vision-language model for visual reasoning, documents, and agent tasks"

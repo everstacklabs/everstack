@@ -1,0 +1,25 @@
+name: "mistral-medium-2505"
+display_name: "Mistral Medium 3"
+family: "mistral-medium"
+status: "stable"
+release_date: "2025-05-07"
+
+cost:
+  input_per_1k: 0.0004
+  output_per_1k: 0.002
+
+limits:
+  max_tokens: 131072
+  max_completion_tokens: 131072
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-05"
+notes: "Mistral model for multilingual chat, reasoning, and tool-assisted workflows"

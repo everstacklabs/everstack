@@ -29,11 +29,30 @@ const sourceProviders = {
   together: 'togetherai',
   'vertex-ai': 'google-vertex',
   xai: 'xai',
+  zai: 'zai',
 }
 
-// Provider-compatible text-generation additions since the last full catalog
-// audit. Meta-provider lists intentionally remain flagship fallbacks because
-// their complete inventories are discovered at runtime.
+// Direct providers can be reconciled against the complete current
+// text-generation inventory. Deployment-scoped and meta providers stay
+// curated because their actual model IDs depend on the account or region.
+const fullInventoryProviders = new Set([
+  'anthropic',
+  'cerebras',
+  'cohere',
+  'deepseek',
+  'google',
+  'groq',
+  'minimax',
+  'mistral',
+  'moonshot',
+  'openai',
+  'perplexity',
+  'qwen',
+  'xai',
+  'zai',
+])
+
+// Provider-compatible additions for deployment-scoped and meta providers.
 const additions = {
   anthropic: [
     'claude-opus-4-8',
@@ -46,6 +65,7 @@ const additions = {
     'anthropic.claude-fable-5',
     'anthropic.claude-sonnet-5',
     'anthropic.claude-opus-5',
+    'xai.grok-4.6',
   ],
   'azure-openai': [
     'gpt-5.6-luna',
@@ -63,6 +83,14 @@ const additions = {
     'accounts/fireworks/routers/kimi-k2p7-code-fast',
     'accounts/fireworks/models/minimax-m3',
     'accounts/fireworks/models/qwen3p7-plus',
+    'accounts/fireworks/models/inkling',
+    'accounts/fireworks/models/kimi-k3',
+    'accounts/fireworks/routers/kimi-k3-fast',
+    'accounts/fireworks/models/deepseek-v4-flash-0731',
+    'accounts/fireworks/models/deepseek-v4-pro-0813',
+    'accounts/fireworks/models/qwen3p8-max',
+    'accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b',
+    'accounts/fireworks/models/muse-glimmer-30b',
   ],
   google: [
     'gemini-3.5-flash',
@@ -75,6 +103,12 @@ const additions = {
     'moonshotai/Kimi-K2.7-Code',
     'MiniMaxAI/MiniMax-M3',
     'stepfun-ai/Step-3.7-Flash',
+    'thinkingmachines/Inkling',
+    'thinkingmachines/Inkling-Small',
+    'moonshotai/Kimi-K3',
+    'deepseek-ai/DeepSeek-V4-Flash-0731',
+    'deepseek-ai/DeepSeek-V4-Pro-0813',
+    'Qwen/Qwen3.8-2.4T-A95B',
   ],
   minimax: [
     'MiniMax-M3',
@@ -89,6 +123,11 @@ const additions = {
     'nvidia/nemotron-3-ultra-550b-a55b',
     'minimaxai/minimax-m3',
     'stepfun-ai/step-3.7-flash',
+    'thinkingmachines/inkling',
+    'moonshotai/kimi-k3',
+    'deepseek-ai/deepseek-v4-flash-0731',
+    'meta/muse-glimmer-30b',
+    'nvidia/nemotron-3.5-lightning-30b-a3b',
   ],
   openai: [
     'gpt-realtime-2.1',
@@ -123,6 +162,23 @@ const additions = {
     'nvidia/nemotron-3-ultra-550b-a55b',
     'stepfun/step-3.7-flash',
     'thinkingmachines/inkling',
+    'x-ai/grok-4.6',
+    'google/gemini-3.7-flash',
+    'z-ai/glm-5.3',
+    'qwen/qwen3.8-max',
+    'qwen/qwen3.8-27b',
+    'qwen/qwen3.8-2.4t-a95b',
+    'deepseek/deepseek-v4-flash-0731',
+    'deepseek/deepseek-v4-pro-0813',
+    'deepseek/deepseek-v4-flash-vision-exp',
+    'bytedance-seed/seed-2-1-turbo',
+    'upstage/solar-pro4',
+    'nvidia/nemotron-3.5-lightning',
+    'meta/muse-glimmer-30b',
+    'meta/muse-spark-1.2',
+    'thinkingmachines/inkling-small',
+    'tencent/hy-mt2-30b-a3b',
+    'sakana/sakana-namazu',
   ],
   qwen: [
     'qwen3.7-max',
@@ -135,6 +191,8 @@ const additions = {
     'MiniMaxAI/MiniMax-M3',
     'nvidia/nemotron-3-ultra-550b-a55b',
     'Qwen/Qwen3.7-Max',
+    'deepseek-ai/DeepSeek-V4-Flash-0731',
+    'deepseek-ai/DeepSeek-V4-Pro-0813',
   ],
   'vertex-ai': [
     'claude-fable-5@default',
@@ -145,6 +203,7 @@ const additions = {
     'gemini-flash-latest',
     'gemini-3.5-flash-lite',
     'gemini-3.6-flash',
+    'gemini-3.7-flash',
   ],
   xai: [
     'grok-4.5',
@@ -166,6 +225,12 @@ const catalogDir = path.dirname(scriptDir)
 const providersDir = path.join(catalogDir, 'providers')
 const args = process.argv.slice(2)
 const shouldWrite = args.includes('--write')
+// Marking every catalog model that models.dev does not list as deprecated is
+// unsafe for this catalog: it carries dated snapshot ids such as
+// gpt-5.1-2025-11-13 and non-text products (realtime, audio, image,
+// embeddings, moderation) that the upstream text-generation feed never
+// contains. Opt in deliberately after reviewing the printed list.
+const shouldDeprecateMissing = args.includes('--deprecate-missing')
 const sourceIndex = args.indexOf('--source')
 const sourcePath = sourceIndex >= 0 ? args[sourceIndex + 1] : undefined
 
@@ -183,7 +248,8 @@ const source = sourcePath
     })
 
 const added = []
-const dated = []
+const updated = []
+const deprecated = []
 
 for (const [provider, sourceProvider] of Object.entries(sourceProviders)) {
   const sourceModels = source[sourceProvider]?.models
@@ -202,30 +268,48 @@ for (const [provider, sourceProvider] of Object.entries(sourceProviders)) {
     if (modelName) existing.set(modelName, { filePath, contents })
   }
 
-  // Backfill release dates for every existing model that has an exact upstream
-  // match. This makes newest-first ordering work beyond only this release.
+  // Reconcile every exact upstream match, including prices, limits,
+  // capabilities, modalities, and model-scoped parameter metadata.
   for (const [modelName, file] of existing) {
-    const releaseDate = getSourceModel(provider, modelName, sourceModels)?.release_date
-    if (!releaseDate) continue
+    const model = getSourceModel(provider, modelName, sourceModels)
+    if (!model) {
+      if (shouldDeprecateMissing && fullInventoryProviders.has(provider)) {
+        const next = setTopLevelScalar(file.contents, 'status', 'deprecated')
+        if (next !== file.contents) {
+          deprecated.push(`${provider}/${modelName}`)
+          if (shouldWrite) fs.writeFileSync(file.filePath, next)
+        }
+      }
+      continue
+    }
 
-    const next = setReleaseDate(file.contents, releaseDate)
+    const next = reconcileModel(provider, modelName, file.contents, model)
     if (next === file.contents) continue
-    dated.push(`${provider}/${modelName}`)
+    updated.push(`${provider}/${modelName}`)
     if (shouldWrite) fs.writeFileSync(file.filePath, next)
   }
 
-  for (const modelName of additions[provider] ?? []) {
+  const candidateModels = fullInventoryProviders.has(provider)
+    ? Object.entries(sourceModels)
+        .filter(([modelName, model]) => isSupportedTextGenerationModel(model, modelName))
+        .map(([modelName]) => modelName)
+    : additions[provider] ?? []
+
+  for (const modelName of candidateModels) {
     if (existing.has(modelName)) continue
 
     const model = getSourceModel(provider, modelName, sourceModels)
     if (!model) {
       throw new Error(`models.dev model ${sourceProvider}/${modelName} is missing`)
     }
-    if (!model.release_date || model.release_date <= AUDITED_AFTER) {
+    if (
+      !fullInventoryProviders.has(provider) &&
+      (!model.release_date || model.release_date <= AUDITED_AFTER)
+    ) {
       throw new Error(`${sourceProvider}/${modelName} is not a post-${AUDITED_AFTER} addition`)
     }
-    if (!model.modalities?.output?.includes('text')) {
-      throw new Error(`${sourceProvider}/${modelName} is not a text-output model`)
+    if (!isSupportedTextGenerationModel(model, modelName)) {
+      throw new Error(`${sourceProvider}/${modelName} is not a supported text-generation model`)
     }
 
     const filePath = path.join(modelsDir, modelFilename(provider, modelName))
@@ -237,7 +321,9 @@ for (const [provider, sourceProvider] of Object.entries(sourceProviders)) {
   }
 }
 
-console.log(`${shouldWrite ? 'Updated' : 'Would update'} ${dated.length} existing release dates`)
+console.log(`${shouldWrite ? 'Updated' : 'Would update'} ${updated.length} existing models`)
+console.log(`${shouldWrite ? 'Marked' : 'Would mark'} ${deprecated.length} models deprecated`)
+for (const model of deprecated) console.log(`  deprecate ${model}`)
 console.log(`${shouldWrite ? 'Added' : 'Would add'} ${added.length} models`)
 for (const model of added) console.log(`  ${model}`)
 
@@ -262,17 +348,9 @@ function readModelName(contents) {
   return value
 }
 
-function setReleaseDate(contents, releaseDate) {
-  const line = `release_date: ${quote(releaseDate)}`
-  if (/^release_date:/m.test(contents)) {
-    return contents.replace(/^release_date:.*$/m, line)
-  }
-  return contents.replace(/^(status:.*)$/m, `$1\n${line}`)
-}
-
 function modelFilename(provider, modelName) {
   let filename = modelName
-  if (['fireworks', 'huggingface', 'nvidia-nim', 'together'].includes(provider)) {
+  if (['fireworks', 'groq', 'huggingface', 'nvidia-nim', 'together'].includes(provider)) {
     filename = filename.replaceAll('/', '__')
   } else if (provider === 'openrouter') {
     filename = filename.replaceAll('/', '-')
@@ -294,7 +372,7 @@ function renderModel(provider, modelName, model) {
     'vertex-ai': 'Vertex',
   }[provider]
   const displayName = suffix ? `${model.name} (${suffix})` : model.name
-  const status = /(?:preview|beta|experimental)/i.test(modelName) ? 'preview' : 'stable'
+  const status = modelStatus(modelName, model)
   const lines = [
     `name: ${quote(modelName)}`,
     `display_name: ${quote(displayName)}`,
@@ -336,6 +414,114 @@ function renderModel(provider, modelName, model) {
   }
 
   return `${lines.join('\n')}\n`
+}
+
+function reconcileModel(provider, modelName, contents, model) {
+  let next = contents
+  next = setTopLevelScalar(next, 'status', modelStatus(modelName, model))
+  if (model.release_date) {
+    next = setTopLevelScalar(next, 'release_date', model.release_date, 'status')
+  }
+  next = replaceTopLevelBlock(next, 'cost', renderCost(model))
+  next = replaceTopLevelBlock(next, 'limits', renderLimits(model))
+  next = replaceTopLevelBlock(
+    next,
+    'capabilities',
+    ['capabilities:', ...modelCapabilities(provider, modelName, model).map((value) => `  - ${value}`)],
+  )
+  next = replaceTopLevelBlock(next, 'modalities', [
+    'modalities:',
+    `  input: ${JSON.stringify(model.modalities?.input ?? ['text'])}`,
+    `  output: ${JSON.stringify(model.modalities?.output ?? ['text'])}`,
+  ])
+
+  for (const key of ['structured_output', 'parameters', 'variants']) {
+    next = removeTopLevelBlock(next, key)
+  }
+  return next
+}
+
+function renderCost(model) {
+  const lines = [
+    'cost:',
+    `  input_per_1k: ${perThousand(model.cost?.input)}`,
+    `  output_per_1k: ${perThousand(model.cost?.output)}`,
+  ]
+  if (typeof model.cost?.cache_read === 'number') {
+    lines.push(`  cache_read_per_1k: ${perThousand(model.cost.cache_read)}`)
+  }
+  if (typeof model.cost?.cache_write === 'number') {
+    lines.push(`  cache_write_per_1k: ${perThousand(model.cost.cache_write)}`)
+  }
+  return lines
+}
+
+function renderLimits(model) {
+  return [
+    'limits:',
+    `  max_tokens: ${model.limit?.context ?? 0}`,
+    `  max_completion_tokens: ${model.limit?.output ?? 0}`,
+  ]
+}
+
+function isSupportedTextGenerationModel(model, modelName = '') {
+  const output = model.modalities?.output ?? []
+  if (output.length !== 1 || output[0] !== 'text') return false
+  if (
+    /(?:^|[\/_.-])(?:embed(?:ding)?|rerank|whisper|transcrib|tts|speech|moderation|safeguard|guard|ocr|translate|translation|realtime|live|computer-use|robotics)(?:$|[\/_.-])/i.test(
+      modelName,
+    ) ||
+    /(?:^|\/)qwen-mt-/i.test(modelName)
+  ) {
+    return false
+  }
+  return model.tool_call === true || model.reasoning === true || model.temperature === true
+}
+
+function modelStatus(modelName, model) {
+  if (model.status) return model.status
+  return /(?:preview|beta|experimental)/i.test(modelName) ? 'preview' : 'stable'
+}
+
+function setTopLevelScalar(contents, key, value, insertAfter) {
+  const line = `${key}: ${quote(value)}`
+  const pattern = new RegExp(`^${escapeRegExp(key)}:.*$`, 'm')
+  if (pattern.test(contents)) return contents.replace(pattern, line)
+  if (insertAfter) {
+    const anchor = new RegExp(`^(${escapeRegExp(insertAfter)}:.*)$`, 'm')
+    if (anchor.test(contents)) return contents.replace(anchor, `$1\n${line}`)
+  }
+  return `${contents.trimEnd()}\n${line}\n`
+}
+
+function replaceTopLevelBlock(contents, key, lines) {
+  const next = removeTopLevelBlock(contents, key)
+  const block = lines.join('\n')
+  const metadataAnchor = /^(knowledge_cutoff|notes|structured_output|parameters|variants):/m
+  if (metadataAnchor.test(next)) {
+    return next.replace(metadataAnchor, `${block}\n\n$&`)
+  }
+  return `${next.trimEnd()}\n\n${block}\n`
+}
+
+function removeTopLevelBlock(contents, key) {
+  const lines = contents.split('\n')
+  const start = lines.findIndex((line) => line.startsWith(`${key}:`))
+  if (start < 0) return contents
+
+  let end = start + 1
+  while (
+    end < lines.length &&
+    (lines[end].trim() === '' || /^[ \t]/.test(lines[end]))
+  ) {
+    end++
+  }
+  lines.splice(start, end - start)
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n')
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 function modelCapabilities(provider, modelName, model) {

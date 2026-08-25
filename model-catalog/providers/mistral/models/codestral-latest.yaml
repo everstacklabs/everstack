@@ -1,7 +1,7 @@
 name: codestral-latest
 display_name: Codestral
 family: codestral
-status: stable
+status: "stable"
 release_date: "2024-05-29"
 
 cost:
@@ -17,5 +17,5 @@ capabilities:
   - function_calling
 
 modalities:
-  input: [text]
-  output: [text]
+  input: ["text"]
+  output: ["text"]

@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text","image","pdf"]
   output: ["text"]
+
 notes: "xAI's latest Grok for chat, coding, agentic tools, and lower hallucination risk"

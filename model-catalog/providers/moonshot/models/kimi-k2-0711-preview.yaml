@@ -1,12 +1,13 @@
 name: "kimi-k2-0711-preview"
 display_name: "Kimi K2 0711"
 family: "kimi-k2"
-status: "stable"
+status: "preview"
 release_date: "2025-07-14"
 
 cost:
   input_per_1k: 0.0006
   output_per_1k: 0.0025
+  cache_read_per_1k: 0.00015
 
 limits:
   max_tokens: 131072

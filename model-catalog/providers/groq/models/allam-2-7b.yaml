@@ -1,0 +1,22 @@
+name: "allam-2-7b"
+display_name: "ALLaM-2-7b"
+family: "allam-2-7b"
+status: "stable"
+release_date: "2025-01-23"
+
+cost:
+  input_per_1k: 0
+  output_per_1k: 0
+
+limits:
+  max_tokens: 4096
+  max_completion_tokens: 4096
+
+capabilities:
+  - chat
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+notes: "ALLaM-2-7b instruction tuned model by SDAIA"

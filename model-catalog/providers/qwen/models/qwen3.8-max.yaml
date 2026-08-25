@@ -1,0 +1,27 @@
+name: "qwen3.8-max"
+display_name: "Qwen3.8 Max"
+family: "qwen"
+status: "stable"
+release_date: "2026-08-03"
+
+cost:
+  input_per_1k: 0.002
+  output_per_1k: 0.006
+  cache_read_per_1k: 0.00025
+  cache_write_per_1k: 0.0025
+
+limits:
+  max_tokens: 1000000
+  max_completion_tokens: 131072
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","video","pdf"]
+  output: ["text"]
+
+notes: "2.4-trillion-parameter MoE flagship for coding, professional work, multimodal understanding, and long-horizon agentic workflows"
