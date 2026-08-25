@@ -6,10 +6,7 @@ export function dirname(p: string): string {
 }
 
 export function join(...parts: string[]): string {
-  return parts
-    .join("/")
-    .replace(/\/+/g, "/")
-    .replace(/\/$/, "");
+  return parts.join("/").replace(/\/+/g, "/").replace(/\/$/, "");
 }
 
 export function basename(p: string, ext?: string): string {

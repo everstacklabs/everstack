@@ -42,7 +42,7 @@ body:
     id: version
     attributes:
       label: Everstack version
-      description: Output of `everstack version`
+      description: Output of `evs --version` (or the Git commit for source builds)
     validations:
       required: true
   - type: dropdown
@@ -55,6 +55,7 @@ body:
         - Windows
         - Docker
         - Kubernetes
+        - Source build
     validations:
       required: true
   - type: textarea

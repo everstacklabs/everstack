@@ -9,7 +9,6 @@ import type { GatewayService } from "@everstack/proto/everstack/gateway/v1/gatew
 import { create } from "@bufbuild/protobuf";
 import {
   SpeechRequestSchema,
-  type SpeechResponse as ProtoSpeechResponse,
   TranscriptionRequestSchema,
   type TranscriptionResponse as ProtoTranscriptionResponse,
   TranslationRequestSchema,

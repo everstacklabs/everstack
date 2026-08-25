@@ -65,8 +65,9 @@ const (
 	EverstackOrgID           = "x-evs-org-id"
 	EverstackMode            = "x-evs-mode"
 
-	// Legacy x-mf-* names (Everstack era). Accepted at read-sites for backward
-	// compatibility with deployed CLIs, published SDKs, and user integrations.
+	// Legacy x-mf-* names, kept from before the rename. Accepted at read-sites
+	// for backward compatibility with deployed CLIs, published SDKs, and user
+	// integrations.
 	// Do NOT emit these except where a comment explicitly documents emit-both.
 	LegacyMFApiKey          = "x-mf-api-key"
 	LegacyMFLicenseKey      = "x-mf-license-key"

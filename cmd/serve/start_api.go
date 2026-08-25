@@ -2695,7 +2695,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// unconditional: when EVS_HOSTING_R2_* is unset, buildHostingServer returns
 	// a server that answers Unavailable rather than nothing at all, which is a
 	// far better signal than a 404 for a service that is supposed to exist.
-	hostingServer, hostingEnabled := buildHostingServer(ctx, initRes)
+	hostingServer, hostingEnabled := buildHostingServer(ctx, initRes, embeddedDefaults)
 	if err := apis.RegisterService(ctx, hostingServer); err != nil {
 		return nil, err
 	}

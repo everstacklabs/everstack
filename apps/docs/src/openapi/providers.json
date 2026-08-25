@@ -46,9 +46,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/api-keys/{keyId}": {
@@ -87,9 +85,7 @@
             }
           }
         ],
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/api-keys/{keyId}/toggle": {
@@ -138,9 +134,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/api-keys/{keyId}/weight": {
@@ -189,9 +183,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/api-keys/{providerConfigId}": {
@@ -230,9 +222,7 @@
             }
           }
         ],
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/catalog": {
@@ -261,9 +251,7 @@
             }
           }
         },
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/config-yaml": {
@@ -292,9 +280,7 @@
             }
           }
         },
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       },
       "post": {
         "summary": "SaveConfigYAML saves YAML config and syncs to database",
@@ -331,9 +317,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/configured": {
@@ -373,9 +357,7 @@
             }
           }
         ],
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/reload": {
@@ -404,9 +386,7 @@
             }
           }
         },
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/sync-status": {
@@ -435,9 +415,7 @@
             }
           }
         },
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/{providerName}": {
@@ -476,9 +454,7 @@
             }
           }
         ],
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       },
       "delete": {
         "summary": "DeleteProviderConfiguration removes a provider configuration",
@@ -515,9 +491,7 @@
             }
           }
         ],
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     },
     "/v1/providers/{providerName}/configure": {
@@ -566,9 +540,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ProvidersService"
-        ]
+        "tags": ["ProvidersService"]
       }
     }
   },
