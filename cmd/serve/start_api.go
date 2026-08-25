@@ -66,6 +66,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
+	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
 	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
@@ -754,7 +755,25 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// for all cost calculations across gateway, agents, and metrics.
 	metrics.SetGlobalCalculator(metrics.NewCostCalculator(catalogSvc))
 
-	catalogSvc.StartBackgroundSync(ctx, "24h", remoteSyncSvc)
+	// Start background catalog sync only after the local catalog has made the
+	// gateway ready. The configured distribution URL applies to every runtime
+	// catalog consumer; remote availability is never a startup dependency.
+	if config != nil && config.Server != nil && config.Server.Catalog.EnableAutoSync {
+		remoteSyncSvc := catalogsvc.NewRemoteSyncServiceWithTrust(
+			config.Server.Catalog.RemoteURL,
+			catalogdistribution.TrustConfig{
+				Channel:          config.Server.Catalog.Channel,
+				PublicKey:        config.Server.Catalog.PublicKey,
+				PublicKeys:       config.Server.Catalog.PublicKeys,
+				RequireSignature: config.Server.Catalog.RequireSignature,
+			},
+		)
+		syncInterval := config.Server.Catalog.SyncInterval
+		if syncInterval == "" {
+			syncInterval = "5m"
+		}
+		catalogSvc.StartBackgroundSync(ctx, syncInterval, remoteSyncSvc)
+	}
 
 	// Build API with safe defaults if server config is partially missing
 	port := uint16(8089)
@@ -3320,9 +3339,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if catalogServer != nil && catalogServer.GetSyncService() != nil {
 		ctx = context.WithValue(ctx, contextkeys.CatalogSync, catalogServer.GetSyncService())
 
-		// Wire up CQRS-based DB reconciler if CQRS system and database are available
+		// Wire the atomic catalog projection reconciler when the database and
+		// command infrastructure are available.
 		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
-			if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+			if initRes != nil && supportsCatalogProjection(initRes.Primary) {
 				// Reuse provider repo from context (already created earlier for gateway)
 				providerRepo := ctx.Value(contextkeys.ProviderRepo).(*provider_config.Repository)
 
@@ -3335,8 +3355,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					sys.CommandBus.RegisterHandler(handler)
 				}
 
-				// Create CQRS-based DB reconciler
-				dbReconciler := catalog_sync.NewDBReconciler(sys.CommandBus)
+				// Provider/model rows, the release journal, and catalog audit events
+				// commit in one PostgreSQL transaction before in-process publication.
+				dbReconciler := catalog_sync.NewDBReconciler(initRes.Primary.RW, sys.EventBus)
 				catalogServer.GetSyncService().SetDBReconciler(dbReconciler)
 
 				// Start freshness update job
@@ -3516,6 +3537,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	startConfigWatcher(ctx, configPath, gwServer)
 
 	return apis, nil
+}
+
+func supportsCatalogProjection(primary *database.Conn) bool {
+	return primary != nil && primary.RW != nil && primary.Type == database.TypePostgres
 }
 
 // legacy loader removed; activation now uses services/config/config.yaml

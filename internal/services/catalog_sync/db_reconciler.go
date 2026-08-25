@@ -2,138 +2,296 @@ package catalog_sync
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/everstacklabs/everstack/internal/commands"
 	catalogCommands "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
+	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 // CatalogDBReconciler defines the interface for syncing catalog to database
 type CatalogDBReconciler interface {
-	ReconcileFromCatalog(ctx context.Context, mergeResult *MergeResult) error
+	ReconcileFromCatalog(ctx context.Context, version, bundleSHA256 string, mergeResult *MergeResult) error
 }
 
-// DBReconciler handles reconciliation between catalog and database using CQRS
+// DBReconciler atomically reconciles catalog projection tables.
 type DBReconciler struct {
-	commandBus commands.CommandBus
+	db           *sqlx.DB
+	providerRepo *provider_config.Repository
+	modelRepo    *provider_config.ModelRepository
+	eventBus     database.Bus
 }
 
 // NewDBReconciler creates a new database reconciler
-func NewDBReconciler(commandBus commands.CommandBus) *DBReconciler {
+func NewDBReconciler(db *sqlx.DB, eventBus database.Bus) *DBReconciler {
 	return &DBReconciler{
-		commandBus: commandBus,
+		db:           db,
+		providerRepo: provider_config.NewRepository(db),
+		modelRepo:    provider_config.NewModelRepository(db),
+		eventBus:     eventBus,
 	}
 }
 
 // ReconcileFromCatalog syncs catalog data to database
-func (r *DBReconciler) ReconcileFromCatalog(ctx context.Context, result *MergeResult) error {
-	// Step 1: Sync providers to database
-	if err := r.syncProviders(ctx, result); err != nil {
-		return fmt.Errorf("failed to sync providers: %w", err)
+func (r *DBReconciler) ReconcileFromCatalog(ctx context.Context, version, bundleSHA256 string, result *MergeResult) error {
+	if version == "" || len(bundleSHA256) != 64 {
+		return fmt.Errorf("catalog projection requires a version and SHA-256 bundle digest")
 	}
-
-	// Step 2: Sync models to database
-	if err := r.syncModels(ctx, result); err != nil {
-		return fmt.Errorf("failed to sync models: %w", err)
+	if r.db == nil {
+		return fmt.Errorf("catalog database is not configured")
 	}
-
+	if err := r.ensureProjectionJournal(ctx, version, bundleSHA256, result); err != nil {
+		return err
+	}
+	if err := r.publishJournalEvents(ctx, version); err != nil {
+		return err
+	}
 	return nil
 }
 
-// syncProviders syncs providers from catalog to database using CQRS commands
-func (r *DBReconciler) syncProviders(ctx context.Context, result *MergeResult) error {
-	// Extract provider names from merged providers
-	providerNames := r.extractProviderNames(result.Providers)
-	// Determine which providers are new
-	newProviderSet := make(map[string]bool)
-	for _, name := range result.NewProviders {
-		newProviderSet[strings.ToLower(name)] = true
+// ensureProjectionJournal commits the provider/model projection and its exact
+// audit-event plan together. The table lock is held only for PostgreSQL work;
+// no event-writer or bus I/O occurs while a database lock is open.
+func (r *DBReconciler) ensureProjectionJournal(ctx context.Context, version, bundleSHA256 string, result *MergeResult) (err error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin catalog reconciliation: %w", err)
 	}
-
-	// Create and dispatch commands for each provider
-	for _, providerName := range providerNames {
-		status := "available"
-		isNew := newProviderSet[strings.ToLower(providerName)]
-		// Get provider data from result.Providers
-		providerData := r.getProviderData(result.Providers, providerName)
-
-		// Create and dispatch command
-		cmd := catalogCommands.NewUpsertProviderFromCatalogCommand(
-			providerName,
-			status,
-			providerData,
-			isNew,
-			"system",          // userID
-			r.getTraceID(ctx), // traceID from context
-		)
-
-		if err := r.commandBus.Dispatch(ctx, cmd); err != nil {
-			continue
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
 		}
+	}()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE catalog_projection_releases IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return fmt.Errorf("lock catalog projection journal: %w", err)
 	}
 
-	return nil
-}
-
-// syncModels syncs models from catalog to database using CQRS commands
-func (r *DBReconciler) syncModels(ctx context.Context, result *MergeResult) error {
-	if result.Models == nil || len(result.Models.Providers) == 0 {
+	var existingDigest string
+	err = tx.GetContext(ctx, &existingDigest, `
+		SELECT bundle_sha256
+		FROM catalog_projection_releases
+		WHERE version = $1
+	`, version)
+	if err == nil {
+		if existingDigest != bundleSHA256 {
+			return fmt.Errorf("catalog version %q is already journaled with bundle %s, refusing conflicting bundle %s", version, existingDigest, bundleSHA256)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit catalog journal lookup: %w", err)
+		}
+		committed = true
 		return nil
 	}
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("read catalog projection journal: %w", err)
+	}
 
-	totalModels := 0
-	newModelsCount := 0
+	providerEvents, err := r.syncProviders(ctx, tx, version, result)
+	if err != nil {
+		return fmt.Errorf("failed to sync providers: %w", err)
+	}
+	modelEvents, err := r.syncModels(ctx, tx, result)
+	if err != nil {
+		return fmt.Errorf("failed to sync models: %w", err)
+	}
+	events := append(providerEvents, modelEvents...)
+	encodedEvents, err := json.Marshal(events)
+	if err != nil {
+		return fmt.Errorf("encode catalog projection events: %w", err)
+	}
+	for _, event := range events {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO events (stream, id, type, payload, created_at)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (stream, id, created_at) DO NOTHING
+		`, event.Stream, event.ID, event.Type, event.Payload, event.CreatedAt); err != nil {
+			return fmt.Errorf("persist catalog projection event %q: %w", event.ID, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO catalog_projection_releases (version, bundle_sha256, events, events_persisted_at)
+		VALUES ($1, $2, $3, NOW())
+	`, version, bundleSHA256, encodedEvents); err != nil {
+		return fmt.Errorf("write catalog projection journal: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit catalog reconciliation: %w", err)
+	}
+	committed = true
+	return nil
+}
 
-	// Determine which models are new based on NewModels list
+func (r *DBReconciler) syncProviders(ctx context.Context, tx *sqlx.Tx, version string, result *MergeResult) ([]database.Event, error) {
+	providerNames := r.extractProviderNames(result.Providers)
+	sort.Strings(providerNames)
+	events := make([]database.Event, 0, len(providerNames))
+	for _, providerName := range providerNames {
+		existed, err := r.providerRepo.ExistsTx(ctx, tx, providerName)
+		if err != nil {
+			return nil, fmt.Errorf("provider %q existence: %w", providerName, err)
+		}
+		if err := r.providerRepo.UpsertFromCatalogTx(ctx, tx, providerName, "available"); err != nil {
+			return nil, fmt.Errorf("provider %q: %w", providerName, err)
+		}
+		providerData := r.getProviderData(result.Providers, providerName)
+		if existed {
+			events = append(events, catalogCommands.NewProviderUpdatedFromCatalogEvent(
+				providerName, version, []string{"catalog_status"}, providerData,
+			))
+		} else {
+			events = append(events, catalogCommands.NewProviderAddedFromCatalogEvent(
+				providerName, "available", version, providerData,
+			))
+		}
+	}
+	return events, nil
+}
+
+func (r *DBReconciler) syncModels(ctx context.Context, tx *sqlx.Tx, result *MergeResult) ([]database.Event, error) {
+	if result.Models == nil || len(result.Models.Providers) == 0 {
+		return nil, nil
+	}
+
 	newModelSet := make(map[string]bool)
 	for _, modelName := range result.NewModels {
 		newModelSet[strings.ToLower(modelName)] = true
 	}
 
-	// Iterate through each provider's models
-	for providerName, providerConfig := range result.Models.Providers {
-		// providerConfig is a ProviderConfig struct with Models field
+	providerNames := make([]string, 0, len(result.Models.Providers))
+	for providerName := range result.Models.Providers {
+		providerNames = append(providerNames, providerName)
+	}
+	sort.Strings(providerNames)
+	var events []database.Event
+	for _, providerName := range providerNames {
+		providerConfig := result.Models.Providers[providerName]
 		for _, model := range providerConfig.Models {
 			qualifiedName := providerName + "/" + model.Name
-			isNew := newModelSet[strings.ToLower(qualifiedName)]
-			freshness := catalogModelFreshness(model.AddedInVersion, isNew)
-			if freshness == "new" {
-				newModelsCount++
+			detectedNew := newModelSet[strings.ToLower(qualifiedName)]
+			freshness := catalogModelFreshness(model.AddedInVersion, detectedNew)
+			if err := r.modelRepo.UpsertModelTx(ctx, tx, providerName, model.Name, detectedNew); err != nil {
+				return nil, fmt.Errorf("model %q: %w", qualifiedName, err)
 			}
-
-			// Create model data map
-			modelData := map[string]interface{}{
-				"name":               model.Name,
-				"display_name":       model.DisplayName,
-				"max_tokens":         model.MaxTokens,
-				"capabilities":       model.Capabilities,
-				"input_cost_per_1k":  model.InputCost,
-				"output_cost_per_1k": model.OutputCost,
-				"status":             model.Status,
-				"release_date":       model.ReleaseDate,
+			if detectedNew {
+				events = append(events, catalogCommands.NewModelAddedFromCatalogEvent(
+					providerName,
+					model.Name,
+					freshness,
+					"available",
+					map[string]interface{}{
+						"name":               model.Name,
+						"display_name":       model.DisplayName,
+						"max_tokens":         model.MaxTokens,
+						"capabilities":       model.Capabilities,
+						"input_cost_per_1k":  model.InputCost,
+						"output_cost_per_1k": model.OutputCost,
+						"status":             model.Status,
+						"release_date":       model.ReleaseDate,
+					},
+				))
 			}
-
-			// Create and dispatch command
-			cmd := catalogCommands.NewUpsertModelFromCatalogCommand(
-				providerName,
-				model.Name,
-				freshness,
-				"available", // status
-				modelData,
-				isNew,
-				"system",          // userID
-				r.getTraceID(ctx), // traceID from context
-			)
-
-			if err := r.commandBus.Dispatch(ctx, cmd); err != nil {
-				continue
-			}
-			totalModels++
 		}
 	}
+	return events, nil
+}
 
+func (r *DBReconciler) publishJournalEvents(ctx context.Context, version string) error {
+	events, claimID, done, err := r.claimPublication(ctx, version)
+	if err != nil || done {
+		return err
+	}
+	if r.eventBus != nil && len(events) > 0 {
+		// Delivery is at least once across process death. Catalog audit event IDs
+		// are stable because the exact plan lives in the journal. No current
+		// in-process subscriber consumes these event types; future subscribers
+		// must deduplicate side effects by event ID.
+		if err := r.eventBus.Publish(ctx, events...); err != nil {
+			r.releasePublicationClaim(ctx, version, claimID)
+			return &commands.PostCommitError{Err: fmt.Errorf("publish catalog events: %w", err)}
+		}
+	}
+	if err := r.completePublication(ctx, version, claimID); err != nil {
+		return &commands.PostCommitError{Err: fmt.Errorf("checkpoint published catalog events: %w", err)}
+	}
 	return nil
+}
+
+func (r *DBReconciler) claimPublication(ctx context.Context, version string) ([]database.Event, string, bool, error) {
+	claimID := uuid.NewString()
+	query := `
+		UPDATE catalog_projection_releases
+		SET publication_claim_id = $2, publication_claim_at = NOW()
+		WHERE version = $1
+		  AND events_persisted_at IS NOT NULL
+		  AND events_published_at IS NULL
+		  AND (publication_claim_at IS NULL OR publication_claim_at < NOW() - INTERVAL '15 minutes')
+		RETURNING events
+	`
+	var encodedEvents []byte
+	if err := r.db.GetContext(ctx, &encodedEvents, query, version, claimID); err != nil {
+		if err != sql.ErrNoRows {
+			return nil, "", false, fmt.Errorf("claim catalog event publication: %w", err)
+		}
+		var completed bool
+		stateQuery := `
+			SELECT events_published_at IS NOT NULL
+			FROM catalog_projection_releases
+			WHERE version = $1
+		`
+		if stateErr := r.db.GetContext(ctx, &completed, stateQuery, version); stateErr != nil {
+			return nil, "", false, fmt.Errorf("read catalog event publication state: %w", stateErr)
+		}
+		if completed {
+			return nil, "", true, nil
+		}
+		return nil, "", false, fmt.Errorf("catalog event publication for version %s is leased by another reconciler", version)
+	}
+	var events []database.Event
+	if err := json.Unmarshal(encodedEvents, &events); err != nil {
+		r.releasePublicationClaim(ctx, version, claimID)
+		return nil, "", false, fmt.Errorf("decode journaled catalog events: %w", err)
+	}
+	return events, claimID, false, nil
+}
+
+func (r *DBReconciler) completePublication(ctx context.Context, version, claimID string) error {
+	query := `
+		UPDATE catalog_projection_releases
+		SET events_published_at = NOW(),
+			publication_claim_id = NULL,
+			publication_claim_at = NULL,
+			completed_at = NOW()
+		WHERE version = $1 AND publication_claim_id = $2
+	`
+	result, err := r.db.ExecContext(ctx, query, version, claimID)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return fmt.Errorf("catalog event publication lease was lost")
+	}
+	return nil
+}
+
+func (r *DBReconciler) releasePublicationClaim(ctx context.Context, version, claimID string) {
+	query := `
+		UPDATE catalog_projection_releases
+		SET publication_claim_id = NULL, publication_claim_at = NULL
+		WHERE version = $1 AND publication_claim_id = $2
+	`
+	_, _ = r.db.ExecContext(ctx, query, version, claimID)
 }
 
 func catalogModelFreshness(addedInVersion string, detectedNew bool) string {
@@ -162,7 +320,6 @@ func (r *DBReconciler) extractProviderNames(providers map[string]interface{}) []
 	return names
 }
 
-// getProviderData extracts provider data for a specific provider
 func (r *DBReconciler) getProviderData(providers map[string]interface{}, providerName string) map[string]interface{} {
 	if providersMap, ok := providers["providers"].(map[string]interface{}); ok {
 		if data, ok := providersMap[providerName].(map[string]interface{}); ok {
@@ -171,13 +328,5 @@ func (r *DBReconciler) getProviderData(providers map[string]interface{}, provide
 	} else if data, ok := providers[providerName].(map[string]interface{}); ok {
 		return data
 	}
-	return make(map[string]interface{})
-}
-
-// getTraceID safely extracts trace ID from context
-func (r *DBReconciler) getTraceID(ctx context.Context) string {
-	if traceID, ok := ctx.Value("trace_id").(string); ok {
-		return traceID
-	}
-	return "catalog-sync"
+	return map[string]interface{}{}
 }

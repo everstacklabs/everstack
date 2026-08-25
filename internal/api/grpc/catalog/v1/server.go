@@ -86,11 +86,12 @@ func CreateServerWithContext(ctx context.Context) (*Server, error) {
 	if catalogCfg.Source == "local" && catalogCfg.LocalPath != "" {
 		syncConfig.LocalPath = catalogCfg.LocalPath
 	}
-	if catalogCfg.SyncInterval != "" {
-		// Parse duration from string
-		// For now, use default if parsing fails
-	}
+	syncConfig.SyncInterval = configuredSyncInterval(catalogCfg.SyncInterval, syncConfig.SyncInterval)
 	syncConfig.EnableAutoSync = catalogCfg.EnableAutoSync
+	syncConfig.Channel = catalogCfg.Channel
+	syncConfig.PublicKey = catalogCfg.PublicKey
+	syncConfig.PublicKeys = catalogCfg.PublicKeys
+	syncConfig.RequireSignature = catalogCfg.RequireSignature
 
 	// Initialize catalog sync service
 	syncService := catalog_sync.NewService(syncConfig, embeddedModels, embeddedProviders)
@@ -101,6 +102,19 @@ func CreateServerWithContext(ctx context.Context) (*Server, error) {
 	}
 
 	return NewServer(syncService), nil
+}
+
+func configuredSyncInterval(value string, fallback time.Duration) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	interval, err := time.ParseDuration(value)
+	if err != nil || interval <= 0 {
+		logger.Warnf("catalog_sync: invalid sync interval %q, using %s", value, fallback)
+		return fallback
+	}
+	return interval
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {

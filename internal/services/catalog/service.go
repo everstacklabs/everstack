@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -16,7 +18,8 @@ type Service struct {
 	cache         *Cache
 	repo          *Repository       // Database repository for persistence
 	embeddedFiles map[string][]byte // embedded catalog files
-	source        string            // "filesystem", "github", "embedded", or "database"
+	source        CatalogSource
+	sourceMu      sync.RWMutex
 }
 
 // NewService creates a new catalog service
@@ -31,7 +34,11 @@ func NewService(repo *Repository, embeddedModels, embeddedProviders []byte) *Ser
 	}
 }
 
-// LoadCatalog loads catalog with priority: Filesystem (Dev) → Database (Cache) → GitHub (Prod) → Embedded
+// LoadCatalog loads catalog from local sources only. Remote distribution is
+// deliberately excluded from the startup path and runs asynchronously after
+// the gateway is ready.
+//
+// Priority: Filesystem (development) -> Database (last known good) -> Embedded.
 func (s *Service) LoadCatalog() error {
 	ctx := context.Background()
 
@@ -48,7 +55,7 @@ func (s *Service) LoadCatalog() error {
 
 	if err == nil {
 		// Running from source - use filesystem
-		s.source = "filesystem"
+		s.setSource(SourceFilesystem)
 		logger.Debugf("catalog: loaded from filesystem (local development mode)")
 
 		// Load version if available
@@ -62,7 +69,7 @@ func (s *Service) LoadCatalog() error {
 
 		// Sync to database for future use (and to keep DB in sync with local changes)
 		if s.repo != nil {
-			if err := s.syncToDatabase(ctx, modelsData, providersData); err != nil {
+			if err := s.syncToDatabase(ctx, modelsData, providersData, s.cache.GetVersion(), SourceFilesystem); err != nil {
 				logger.Warnf("catalog: failed to sync filesystem catalog to database: %v", err)
 			} else {
 				logger.Debugf("catalog: synced filesystem changes to database")
@@ -75,23 +82,17 @@ func (s *Service) LoadCatalog() error {
 	// 2. Try loading from database (fastest - cached catalog for production)
 	if s.repo != nil {
 		if err := s.loadFromDatabase(ctx); err == nil {
-			s.source = "database"
+			s.setSource(SourceDatabase)
 			logger.Debugf("catalog: loaded from database (cached)")
 			return nil
 		}
 		logger.Debugf("catalog: database load failed or empty, trying other sources")
 	}
 
-	// 3. Try GitHub remote (production mode - initial seed)
-	if err := s.loadFromGitHub(ctx); err == nil {
-		s.source = "github"
-		logger.Debugf("catalog: loaded from GitHub (production mode)")
-		return nil
-	}
-
-	// 4. Fallback to embedded catalog (production binary fallback)
+	// 3. Fall back to the catalog embedded in the gateway binary. Startup must
+	// never depend on the availability of the remote distribution channel.
 	if s.embeddedFiles["models.yaml"] != nil && s.embeddedFiles["providers.yaml"] != nil {
-		s.source = "embedded"
+		s.setSource(SourceEmbedded)
 		logger.Debugf("catalog: loaded from embedded binary (production mode)")
 
 		if err := s.cache.Load(s.embeddedFiles["models.yaml"], s.embeddedFiles["providers.yaml"]); err != nil {
@@ -100,7 +101,7 @@ func (s *Service) LoadCatalog() error {
 
 		// Sync to database for future use
 		if s.repo != nil {
-			if err := s.syncToDatabase(ctx, s.embeddedFiles["models.yaml"], s.embeddedFiles["providers.yaml"]); err != nil {
+			if err := s.syncToDatabase(ctx, s.embeddedFiles["models.yaml"], s.embeddedFiles["providers.yaml"], s.cache.GetVersion(), SourceEmbedded); err != nil {
 				logger.Warnf("catalog: failed to sync embedded catalog to database: %v", err)
 			}
 		}
@@ -108,7 +109,7 @@ func (s *Service) LoadCatalog() error {
 		return nil
 	}
 
-	// 5. Last resort: minimal hardcoded fallback
+	// 4. Last resort: minimal hardcoded fallback
 	logger.Warnf("catalog: all sources failed, using minimal fallback")
 	return s.loadFallback()
 }
@@ -158,7 +159,15 @@ func (s *Service) ValidateProvider(provider string) error {
 
 // GetSource returns the catalog source ("filesystem" or "embedded")
 func (s *Service) GetSource() string {
-	return s.source
+	s.sourceMu.RLock()
+	defer s.sourceMu.RUnlock()
+	return string(s.source)
+}
+
+func (s *Service) setSource(source CatalogSource) {
+	s.sourceMu.Lock()
+	defer s.sourceMu.Unlock()
+	s.source = source
 }
 
 // GetVersion returns the catalog version
@@ -179,7 +188,27 @@ func (s *Service) StartBackgroundSync(ctx context.Context, interval string, sync
 		return
 	}
 
-	go syncService.StartPeriodicSync(ctx, s.cache, interval)
+	go syncService.StartPeriodicSync(ctx, s, interval)
+}
+
+func (s *Service) applyRemoteCatalog(ctx context.Context, models, providers []byte, version string) error {
+	if err := catalogdistribution.ValidateCatalogDocuments(models, providers); err != nil {
+		return fmt.Errorf("failed to validate remote catalog completeness: %w", err)
+	}
+	validated := NewCache()
+	if err := validated.Load(models, providers); err != nil {
+		return fmt.Errorf("failed to validate remote catalog: %w", err)
+	}
+	validated.SetVersion(version)
+	if err := s.syncToDatabase(ctx, models, providers, version, SourceRemote); err != nil {
+		return fmt.Errorf("failed to persist last-known-good remote catalog: %w", err)
+	}
+	if err := s.cache.Refresh(models, providers); err != nil {
+		return fmt.Errorf("failed to activate remote catalog: %w", err)
+	}
+	s.cache.SetVersion(version)
+	s.setSource(SourceRemote)
+	return nil
 }
 
 // ReloadFromFilesystem forces a reload from filesystem (for testing/dev)
@@ -227,7 +256,7 @@ func (s *Service) LoadCatalogFromPath(catalogDir string) error {
 		s.cache.SetVersion(strings.TrimSpace(string(versionData)))
 	}
 
-	s.source = "filesystem"
+	s.setSource(SourceFilesystem)
 	logger.Debugf("catalog: loaded from directory: %s", catalogDir)
 
 	return s.cache.Load(modelsData, providersData)

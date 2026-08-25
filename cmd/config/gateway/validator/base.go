@@ -216,6 +216,7 @@ func LoadConfig(configPath string) (*Config, error) {
 	if err := v.ReadConfig(strings.NewReader(expanded)); err != nil {
 		return nil, fmt.Errorf("failed to read expanded config: %w", err)
 	}
+	setCatalogDefaults(v)
 
 	// Bind all registered environment variables from the central registry.
 	// This is required because Viper's AutomaticEnv doesn't work with Unmarshal
@@ -228,6 +229,42 @@ func LoadConfig(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 	return &config, nil
+}
+
+func setCatalogDefaults(v *viper.Viper) {
+	catalog := defaultCatalogSyncConfig()
+	v.SetDefault("server.catalog.source", catalog.Source)
+	v.SetDefault("server.catalog.remote_url", catalog.RemoteURL)
+	v.SetDefault("server.catalog.local_path", catalog.LocalPath)
+	v.SetDefault("server.catalog.enable_auto_sync", catalog.EnableAutoSync)
+	v.SetDefault("server.catalog.sync_interval", catalog.SyncInterval)
+	v.SetDefault("server.catalog.channel", catalog.Channel)
+	v.SetDefault("server.catalog.public_key", catalog.PublicKey)
+	v.SetDefault("server.catalog.public_keys", catalog.PublicKeys)
+	v.SetDefault("server.catalog.require_signature", catalog.RequireSignature)
+}
+
+// CatalogSyncConfigFromEnvironment resolves the catalog defaults and the
+// registered EVS_CATALOG_* overrides without requiring a gateway YAML file.
+// The shared cloud gateway is assembled programmatically and uses this path so
+// it receives the same layered catalog configuration as self-hosted gateways.
+func CatalogSyncConfigFromEnvironment() (CatalogSyncConfig, error) {
+	v := viper.New()
+	v.SetEnvPrefix("EVS")
+	v.AutomaticEnv()
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	setCatalogDefaults(v)
+	BindEnvVars(v)
+
+	var resolved struct {
+		Server struct {
+			Catalog CatalogSyncConfig `mapstructure:"catalog"`
+		} `mapstructure:"server"`
+	}
+	if err := v.Unmarshal(&resolved); err != nil {
+		return CatalogSyncConfig{}, fmt.Errorf("resolve catalog environment configuration: %w", err)
+	}
+	return resolved.Server.Catalog, nil
 }
 
 // LoadDefaultConfigs loads all default configuration files as raw bytes
@@ -347,12 +384,11 @@ func LoadDefaultConfigsWithRetry(maxRetries int) (*DefaultConfigs, error) {
 // 1. Embedded defaults (set via SetEmbeddedModelsAndProviders at startup)
 // 2. Hierarchical directory structure (model-catalog/providers/)
 // 3. Legacy flat files (model-catalog/models.yaml, providers.yaml)
-// 4. Empty data (catalog will be fetched from remote later via catalog_sync)
+// 4. Empty data (catalog refresh can run asynchronously after startup)
 //
 // This function NEVER fails - if catalog files are not found locally, it returns
-// empty data and logs a warning. The catalog sync service will fetch from the
-// remote URL (https://raw.githubusercontent.com/everstacklabs/llm-catalog/main)
-// after the service starts.
+// empty data and logs a warning. The catalog sync service can fetch from the
+// configured distribution URL after the service starts.
 func LoadModelsAndProvidersDefaults() (models []byte, providers []byte, err error) {
 	// First, check if embedded defaults were set (production/Docker mode)
 	if embeddedDefaults.set && len(embeddedDefaults.models) > 0 && len(embeddedDefaults.providers) > 0 {
