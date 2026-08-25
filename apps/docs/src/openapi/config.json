@@ -36,9 +36,7 @@
             }
           }
         },
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       },
       "put": {
         "summary": "UpdateRuntimeConfig updates the full runtime configuration",
@@ -75,9 +73,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       }
     },
     "/api/v1/config/runtime/{section}": {
@@ -117,9 +113,7 @@
             }
           }
         ],
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       },
       "put": {
         "summary": "UpdateRuntimeConfigSection updates a specific section of the runtime configuration",
@@ -166,9 +160,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       }
     },
     "/api/v1/config/runtime/{section}/reset": {
@@ -217,9 +209,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       }
     },
     "/api/v1/config/schemas": {
@@ -248,9 +238,7 @@
             }
           }
         },
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       }
     },
     "/api/v1/config/schemas/{name}": {
@@ -289,9 +277,7 @@
             }
           }
         ],
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       }
     },
     "/api/v1/config/validate": {
@@ -330,9 +316,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       }
     },
     "/api/v1/config/validate-map": {
@@ -371,9 +355,7 @@
           },
           "required": true
         },
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       }
     },
     "/api/v1/config/validation-history": {
@@ -421,9 +403,7 @@
             }
           }
         ],
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       }
     },
     "/api/v1/config/validation-status": {
@@ -463,9 +443,7 @@
             }
           }
         ],
-        "tags": [
-          "ConfigService"
-        ]
+        "tags": ["ConfigService"]
       }
     }
   },
@@ -500,9 +478,7 @@
       },
       "protobufNullValue": {
         "type": "string",
-        "enum": [
-          "NULL_VALUE"
-        ],
+        "enum": ["NULL_VALUE"],
         "default": "NULL_VALUE",
         "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
       },

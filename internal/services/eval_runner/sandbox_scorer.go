@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -151,6 +152,29 @@ func (s *SandboxScorer) runJudgeInSandbox(ctx context.Context, sessionID string,
 
 	gatewayURL := evalRunnerGatewayURL()
 
+	// This judge runs *inside* the sandbox, which executes untrusted code, so
+	// it must never be handed the process-local internalauth token: anything
+	// that reaches the sandbox is disclosed to whatever is running there. It
+	// needs a real, revocable, tenant-scoped credential.
+	//
+	// It previously authenticated by sending `Sec-Fetch-Site: same-origin`,
+	// which the gateway accepted as proof of a first-party call. That let any
+	// sandboxed code reach the gateway unauthenticated and name any tenant it
+	// liked. Fail closed instead of silently keeping that path alive.
+	apiKey := strings.TrimSpace(os.Getenv("MF_EVAL_RUNNER_API_KEY"))
+	if apiKey == "" {
+		return nil, fmt.Errorf("sandbox judge scorer requires a gateway credential: set MF_EVAL_RUNNER_API_KEY. " +
+			"It previously relied on a Sec-Fetch-Site same-origin bypass that has been removed because it allowed " +
+			"unauthenticated cross-tenant access")
+	}
+	judgeHeaders, err := json.Marshal(map[string]string{
+		"Content-Type":  "application/json",
+		"x-evs-api-key": apiKey,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build judge request headers: %w", err)
+	}
+
 	// Python wrapper script that calls the gateway
 	script := fmt.Sprintf(`
 import json, urllib.request, sys
@@ -168,14 +192,14 @@ payload = {
 req = urllib.request.Request(
     %q + "/v1/chat/completions",
     data=json.dumps(payload).encode(),
-    headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+    headers=json.loads(%q),
     method="POST"
 )
 resp = urllib.request.urlopen(req, timeout=120)
 body = json.loads(resp.read())
 content = body["choices"][0]["message"]["content"]
 print(content)
-`, cfg.EvalModel, mustMarshalString(userPrompt), gatewayURL)
+`, cfg.EvalModel, mustMarshalString(userPrompt), gatewayURL, string(judgeHeaders))
 
 	result, err := s.manager.Exec(ctx, sessionID, sandbox.ExecRequest{
 		Command: []string{"python3", "-c", script},

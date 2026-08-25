@@ -19,6 +19,13 @@ export const config = [
     },
     rules: {
       "turbo/no-undeclared-env-vars": "warn",
+      // A leading underscore is how this codebase marks a binding as
+      // deliberately unused (unused callback parameters, placeholder stubs).
+      // Without this the convention reads as an error to the linter.
+      "@typescript-eslint/no-unused-vars": [
+        "warn",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
+      ],
     },
   },
   {

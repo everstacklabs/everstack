@@ -1,4 +1,9 @@
-import { Children, type ReactNode, type ReactElement, isValidElement } from 'react';
+import {
+  Children,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 /** Page header — method badge, path, description. Renders above everything. */
 export function APIHeader({ children }: { children: ReactNode }) {

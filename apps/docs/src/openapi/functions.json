@@ -86,9 +86,7 @@
             }
           }
         ],
-        "tags": [
-          "FunctionsService"
-        ]
+        "tags": ["FunctionsService"]
       },
       "post": {
         "operationId": "FunctionsService_CreateFunction",
@@ -124,9 +122,7 @@
           },
           "required": true
         },
-        "tags": [
-          "FunctionsService"
-        ]
+        "tags": ["FunctionsService"]
       }
     },
     "/v1/functions/by-name/{name}": {
@@ -172,9 +168,7 @@
             }
           }
         ],
-        "tags": [
-          "FunctionsService"
-        ]
+        "tags": ["FunctionsService"]
       }
     },
     "/v1/functions/isolation-status": {
@@ -202,9 +196,7 @@
             }
           }
         },
-        "tags": [
-          "FunctionsService"
-        ]
+        "tags": ["FunctionsService"]
       }
     },
     "/v1/functions/{id}": {
@@ -250,9 +242,7 @@
             }
           }
         ],
-        "tags": [
-          "FunctionsService"
-        ]
+        "tags": ["FunctionsService"]
       },
       "delete": {
         "operationId": "FunctionsService_DeleteFunction",
@@ -296,9 +286,7 @@
             }
           }
         ],
-        "tags": [
-          "FunctionsService"
-        ]
+        "tags": ["FunctionsService"]
       },
       "patch": {
         "operationId": "FunctionsService_UpdateFunction",
@@ -344,9 +332,7 @@
           },
           "required": true
         },
-        "tags": [
-          "FunctionsService"
-        ]
+        "tags": ["FunctionsService"]
       }
     }
   },
@@ -407,9 +393,7 @@
       },
       "protobufNullValue": {
         "type": "string",
-        "enum": [
-          "NULL_VALUE"
-        ],
+        "enum": ["NULL_VALUE"],
         "default": "NULL_VALUE",
         "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
       },

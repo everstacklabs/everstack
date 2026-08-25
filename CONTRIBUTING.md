@@ -1,68 +1,128 @@
 # Contributing to Everstack
 
-Thank you for your interest in contributing to Everstack! This document provides guidelines and instructions for contributing.
+Thank you for helping improve Everstack Community Edition.
 
-## Getting Started
+## Before you start
 
-1. Fork the repository
-2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/everstack.git`
-3. Create a feature branch: `git checkout -b feature/my-feature`
-4. Make your changes
-5. Run tests: `go test ./...`
-6. Commit and push: `git push origin feature/my-feature`
-7. Open a Pull Request
+- Use [GitHub Discussions](https://github.com/everstacklabs/everstack/discussions)
+  for questions and design exploration.
+- Search [existing issues](https://github.com/everstacklabs/everstack/issues)
+  before opening a new one.
+- Open a design issue before changing a public API, persistence format,
+  authorization boundary, or major module interface.
+- Report vulnerabilities privately according to [SECURITY.md](./SECURITY.md).
 
-## Development Setup
+By participating, you agree to follow the
+[Code of Conduct](./CODE_OF_CONDUCT.md).
 
-### Prerequisites
+## Development requirements
 
 - Go 1.25+
-- Node.js 20+ and pnpm 9+
-- PostgreSQL 15+
-- Docker (optional, for containerized development)
+- Node.js 20+
+- pnpm 10.5.2 (`corepack enable` is sufficient)
+- PostgreSQL 16 for integration and local-server work
+- Docker with Compose v2 for the packaged quickstart
 
-### Building
+The protobuf toolchain is installed by the Make target below.
 
-```bash
-# Build the gateway binary
-go build -o everstack ./cmd/main.go
-
-# Build the admin UI
-cd apps/admin && pnpm install && pnpm build
-
-# Run with a config file
-./everstack serve --config examples/gateway.yaml
-```
-
-### Running Tests
+## Set up the repository
 
 ```bash
-# Go tests
-go test ./...
-
-# Frontend tests
-cd apps/admin && pnpm test
+git clone https://github.com/everstacklabs/everstack.git
+cd everstack
+pnpm install --frozen-lockfile
+make install_grpc_dependencies
+make core_api_dev
 ```
 
-## Code Style
+Run the local Community Edition stack with Docker:
 
-- Go: Follow standard Go conventions. Run `gofmt` and `go vet`.
-- TypeScript: Follow the existing ESLint configuration.
-- Keep changes focused and minimal.
-- Write tests for new functionality.
+```bash
+docker compose -f examples/quickstart/compose.yaml up -d --build
+```
 
-## Pull Request Guidelines
+Or build the backend directly:
 
-- Keep PRs small and focused on a single change
-- Include a clear description of what changed and why
-- Ensure all tests pass
-- Update documentation if needed
+```bash
+go build -tags=ce -o ./everstack .
+```
 
-## Reporting Issues
+Community Edition is the safe default for untagged public builds. CI also uses
+the explicit `ce` tag to verify the exact semantics shipped in release
+artifacts. The unrestricted private development wiring is not present in this
+repository.
 
-Use GitHub Issues to report bugs or request features. Include:
-- Steps to reproduce (for bugs)
-- Expected vs actual behavior
-- Environment details (OS, Go version, etc.)
+## Find a first contribution
 
+Browse issues labeled
+[`good first issue`](https://github.com/everstacklabs/everstack/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22)
+or `help wanted`. Documentation corrections, provider fixtures, model-catalog
+validation, and focused regression tests are good entry points. Security,
+authentication, tenancy, and persistence changes require a design issue and
+maintainer review first.
+
+If no labeled issue fits, start a Discussion rather than opening a broad pull
+request without alignment.
+
+## Make a change
+
+1. Fork the repository and create a focused branch.
+2. Add or update tests with the implementation.
+3. Keep generated files and their source definitions in sync. Change `.proto`
+   files rather than editing generated clients manually.
+4. Update user-facing documentation when behavior changes.
+5. Avoid drive-by formatting or unrelated refactors in the same pull request.
+
+### Common checks
+
+```bash
+# Backend
+go test -tags=ce ./...
+go build ./...
+go build -tags=ce ./...
+
+# Frontend packages and applications
+pnpm lint
+pnpm check-types
+pnpm --filter @everstack/admin... build
+pnpm --filter @everstack/docs build
+
+# Public repository boundary, links, and secret hygiene
+make validate
+```
+
+For a smaller Go test, pass the package path directly:
+
+```bash
+go test ./internal/providers/openai
+```
+
+## Pull requests
+
+A good pull request includes:
+
+- the user or operator problem being solved;
+- a focused description of the approach;
+- tests and the commands used to run them;
+- migration, compatibility, security, and operational impact;
+- screenshots or recordings for visible UI changes; and
+- documentation updates where appropriate.
+
+Maintainers may ask to split a broad pull request. Review prioritizes security,
+backward compatibility, operational safety, and a clear public interface over
+raw feature count.
+
+## Generated code
+
+Proto definitions under `proto/everstack/` are the source of truth.
+
+```bash
+make core_api       # Go and OpenAPI output
+make core_api_dev   # Go, OpenAPI, and TypeScript output
+```
+
+Do not hand-edit generated protobuf, Connect, SDK, or route-tree files unless a
+maintainer documents an exception.
+
+## Licensing
 

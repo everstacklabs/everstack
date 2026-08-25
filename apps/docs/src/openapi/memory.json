@@ -45,9 +45,7 @@
           },
           "required": true
         },
-        "tags": [
-          "MemoryService"
-        ]
+        "tags": ["MemoryService"]
       }
     },
     "/v1/memory/collections": {
@@ -85,9 +83,7 @@
             }
           }
         ],
-        "tags": [
-          "MemoryService"
-        ]
+        "tags": ["MemoryService"]
       },
       "post": {
         "operationId": "MemoryService_CreateCollection",
@@ -123,9 +119,7 @@
           },
           "required": true
         },
-        "tags": [
-          "MemoryService"
-        ]
+        "tags": ["MemoryService"]
       }
     },
     "/v1/memory/collections/{collectionName}/documents": {
@@ -173,9 +167,7 @@
           },
           "required": true
         },
-        "tags": [
-          "MemoryService"
-        ]
+        "tags": ["MemoryService"]
       }
     },
     "/v1/memory/collections/{collectionName}/documents/{documentId}": {
@@ -221,9 +213,7 @@
             }
           }
         ],
-        "tags": [
-          "MemoryService"
-        ]
+        "tags": ["MemoryService"]
       }
     },
     "/v1/memory/collections/{collectionName}/query": {
@@ -271,9 +261,7 @@
           },
           "required": true
         },
-        "tags": [
-          "MemoryService"
-        ]
+        "tags": ["MemoryService"]
       }
     },
     "/v1/memory/collections/{name}": {
@@ -319,9 +307,7 @@
             }
           }
         ],
-        "tags": [
-          "MemoryService"
-        ]
+        "tags": ["MemoryService"]
       },
       "delete": {
         "operationId": "MemoryService_DeleteCollection",
@@ -365,9 +351,7 @@
             }
           }
         ],
-        "tags": [
-          "MemoryService"
-        ]
+        "tags": ["MemoryService"]
       }
     },
     "/v1/memory/setup": {
@@ -405,9 +389,7 @@
           },
           "required": true
         },
-        "tags": [
-          "MemoryService"
-        ]
+        "tags": ["MemoryService"]
       }
     }
   },
