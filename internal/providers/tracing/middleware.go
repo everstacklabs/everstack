@@ -235,7 +235,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 				resp.Model,
 				resp.Usage.PromptTokens,
 				resp.Usage.CompletionTokens,
-				cacheReadTokens(resp.Usage.PromptDetails),
+				resp.Usage.CacheReadCount(),
 			)
 
 			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.EstimatedUSD)
@@ -456,7 +456,7 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 				model,
 				streamUsage.PromptTokens,
 				streamUsage.CompletionTokens,
-				cacheReadTokens(streamUsage.PromptDetails),
+				streamUsage.CacheReadCount(),
 			)
 			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.EstimatedUSD)
 		}
@@ -688,19 +688,4 @@ func tokenBreakdowns(usage *gw.Usage) (*attrs.TokenBreakdown, *attrs.TokenBreakd
 		}
 	}
 	return prompt, completion
-}
-
-// cacheReadTokens pulls the cache-hit count out of a provider's token detail
-// block. Providers that do not report caching leave the block nil, which
-// prices the request as entirely uncached.
-func cacheReadTokens(details *gw.TokenDetails) int {
-	if details == nil {
-		return 0
-	}
-	// Prefer the explicit read count; fall back to the legacy aggregate for
-	// providers still reporting only CachedTokens.
-	if details.CacheReadTokens > 0 {
-		return details.CacheReadTokens
-	}
-	return details.CachedTokens
 }

@@ -94,6 +94,24 @@ type Usage struct {
 	CompletionDetails *TokenDetails `json:"completion_tokens_details,omitempty"`
 }
 
+// CacheReadCount reports how many prompt tokens were served from the provider's
+// cache, or zero when the provider does not report caching.
+//
+// Cost calculation needs this: cache reads are priced far below fresh input
+// (a tenth of the input rate at most providers, a fiftieth at DeepSeek), so a
+// caller that passes zero here bills every cached token at the full input rate.
+func (u *Usage) CacheReadCount() int {
+	if u == nil || u.PromptDetails == nil {
+		return 0
+	}
+	// Prefer the explicit read count; fall back to the legacy aggregate for
+	// providers still reporting only CachedTokens.
+	if u.PromptDetails.CacheReadTokens > 0 {
+		return u.PromptDetails.CacheReadTokens
+	}
+	return u.PromptDetails.CachedTokens
+}
+
 // Choice represents a single non-streaming choice from the model.
 type Choice struct {
 	Index        int     `json:"index"`
