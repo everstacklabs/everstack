@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,7 +14,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
-	http_util "github.com/everstacklabs/everstack/internal/api/http"
+	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -268,16 +267,14 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		)
 	}
 
-	// Same-origin: try to resolve tenant from the session cookie. Falls back
-	// to authenticated-only if no cookie or no membership.
-	if isSameOrigin(ctx, hdr) {
-		if i.sessionDB != nil {
-			if token := extractSessionCookie(hdr, "es_everstack_session"); token != "" {
-				if newCtx, ok := i.applySessionContext(ctx, token); ok {
-					return newCtx, nil
-				}
-			}
-		}
+	// Loopback calls this process makes to its own API carry a process-local
+	// token an external caller cannot produce. See internal/api/internalauth.
+	//
+	// This branch used to trigger on isSameOrigin(), which accepted a
+	// `Sec-Fetch-Site: same-origin` header, a matching Origin/Referer, or any
+	// loopback source address, and then returned a nil error: authenticated
+	// with no credential at all. None of those are credentials.
+	if internalauth.IsInternalHeader(hdr) {
 		return ctx, nil
 	}
 
@@ -709,61 +706,6 @@ func hasM2MAuth(hdr http.Header) bool {
 
 	// Must also have a signature to be a valid M2M request
 	return hdr.Get(HeaderSignature) != ""
-}
-
-// isSameOrigin determines if request is same-origin using multiple indicators
-func isSameOrigin(ctx context.Context, hdr http.Header) bool {
-	dc := http_util.DomainContext(ctx)
-	serverOrigin := dc.Origin()
-
-	// Enhanced same-origin detection with connection validation
-	// Check if request comes from localhost/loopback (stronger indicator)
-	if isLocalhostConnection(ctx) {
-		// Additional validation: ensure no proxy headers indicating external access
-		if hdr.Get(common.ForwardedFor) == "" && hdr.Get(common.XRealIP) == "" {
-			return true
-		}
-	}
-
-	// Check Origin header (browser-sent, can be spoofed by curl/Postman)
-	if origin := hdr.Get(common.Origin); origin != "" {
-		return origin == serverOrigin
-	}
-
-	// Check Referer header (browser-sent, can be spoofed)
-	if referer := hdr.Get(common.Referer); referer != "" {
-		return strings.HasPrefix(referer, serverOrigin+"/")
-	}
-
-	// Check Sec-Fetch-Site header
-	if secFetchSite := hdr.Get(common.SecFetchSite); secFetchSite != "" {
-		return strings.EqualFold(secFetchSite, common.SameOrigin)
-	}
-
-	return false
-}
-
-// isLocalhostConnection checks if the request comes from localhost/loopback
-func isLocalhostConnection(ctx context.Context) bool {
-	remoteAddr := getRemoteAddr(ctx)
-	if remoteAddr == "" {
-		return false
-	}
-
-	// Parse IP address
-	ip := net.ParseIP(remoteAddr)
-	if ip == nil {
-		return false
-	}
-
-	// Check if it's a loopback address
-	return ip.IsLoopback()
-}
-
-// getRemoteAddr extracts the remote address from context
-func getRemoteAddr(ctx context.Context) string {
-	// Use the existing http_util function to get remote IP
-	return http_util.RemoteIPFromCtx(ctx)
 }
 
 // APIKeyInterceptorForPrefixes creates an interceptor for specific service prefixes.

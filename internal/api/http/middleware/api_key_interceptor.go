@@ -13,7 +13,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
-	http_util "github.com/everstacklabs/everstack/internal/api/http"
+	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -130,29 +130,37 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 
-		// Same-origin and allow-missing paths: still authenticated, but we
-		// also try to pull the user's tenant id off the session cookie so
-		// tenant-scoped handlers downstream see a real tenant context.
-		// Without this every admin UI page would 403 with "tenant context
-		// missing", which is exactly the regression we hit after locking
-		// down the body-supplied tenant id fallback on 2026-05-06.
-		if isSameOriginRequest(r) || i.allowMissing {
-			if i.sessionDB != nil {
-				if cookie, err := r.Cookie("es_everstack_session"); err == nil && cookie.Value != "" {
-					if auth := i.resolveSession(r.Context(), cookie.Value); auth.valid {
-						r = applySessionAuth(r, auth)
-						next.ServeHTTP(w, r)
-						return
-					}
+		// Self-hosted session auth: validate the session cookie directly
+		// against the DB. This is how the admin UI authenticates, and it also
+		// supplies the user's tenant id so tenant-scoped handlers downstream
+		// see a real tenant context. Without it every admin UI page would 403
+		// with "tenant context missing", which is the regression we hit after
+		// locking down the body-supplied tenant id fallback on 2026-05-06.
+		if i.sessionDB != nil {
+			if cookie, err := r.Cookie("es_everstack_session"); err == nil && cookie.Value != "" {
+				if auth := i.resolveSession(r.Context(), cookie.Value); auth.valid {
+					r = applySessionAuth(r, auth)
+					next.ServeHTTP(w, r)
+					return
 				}
 			}
+		}
+
+		// Loopback calls this process makes to its own API (eval runner,
+		// scorers, dataset generation hitting /v1/chat/completions). These
+		// carry a process-local token from internalauth that an external
+		// caller cannot produce.
+		//
+		// This branch used to trigger on `Sec-Fetch-Site: same-origin`, which
+		// is not a credential: the header is forbidden to scripts but any non
+		// browser client sets it freely. That made the x-tenant-id read below
+		// an unauthenticated cross-tenant read/write primitive. See
+		// internal/api/internalauth for the replacement.
+		if internalauth.IsInternalRequest(r) || i.allowMissing {
 			ctx := contextkeys.WithTenantAuthenticated(r.Context())
-			// Service-to-service path (e.g. eval_runner calling /v1/chat/completions
-			// with Sec-Fetch-Site: same-origin and X-Tenant-Id: <run.tenant_id>):
-			// honor the header so downstream provider-config / metrics queries
-			// have a tenant. Same-origin gating means an external caller can't
-			// inject this — only callers running on the same host can set
-			// Sec-Fetch-Site=same-origin in a way that survives the proxy.
+			// Honor the caller-supplied tenant so downstream provider-config
+			// and metrics queries resolve. Safe here only because the internal
+			// token proves the caller is this process.
 			if tid := strings.TrimSpace(r.Header.Get("x-tenant-id")); tid != "" {
 				// Set both tenant context keys (see cookie_session_auth.go for
 				// the longer rationale — emission and query paths read different
@@ -164,17 +172,6 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			r = r.WithContext(ctx)
 			next.ServeHTTP(w, r)
 			return
-		}
-
-		// Self-hosted session auth: validate session cookie directly against DB
-		if i.sessionDB != nil {
-			if cookie, err := r.Cookie("es_everstack_session"); err == nil && cookie.Value != "" {
-				if auth := i.resolveSession(r.Context(), cookie.Value); auth.valid {
-					r = applySessionAuth(r, auth)
-					next.ServeHTTP(w, r)
-					return
-				}
-			}
 		}
 
 		// Validate API key presence
@@ -372,39 +369,6 @@ func isViteDevServerPath(path string) bool {
 		strings.HasSuffix(path, ".jsx") || strings.HasSuffix(path, ".map") {
 		return true
 	}
-	return false
-}
-
-// isSameOriginRequest returns true when the HTTP request originates from the same origin
-// (scheme + host[:port]) as the server handling the request. This allows skipping API key
-// validation for first-party browser calls to the embedded admin UI.
-//
-// IMPORTANT: This function requires explicit browser headers (Origin, Referer, or Sec-Fetch-Site)
-// to prevent bypassing API key validation via curl/programmatic requests to localhost.
-func isSameOriginRequest(r *http.Request) bool {
-	dc := http_util.DomainContext(r.Context())
-	serverOrigin := dc.Origin()
-
-	// 1) Explicit Origin header match (sent by browsers for CORS requests)
-	if o := r.Header.Get(common.Origin); o != "" && o == serverOrigin {
-		return true
-	}
-	// 2) Referer matches server origin (sent by browsers for navigation)
-	if ref := r.Header.Get("Referer"); ref != "" && strings.HasPrefix(ref, serverOrigin+"/") {
-		return true
-	}
-	// 3) Sec-Fetch-Site hint header sent by modern browsers for same-origin navigations
-	// This is a security header that cannot be spoofed by curl/scripts
-	if sfs := r.Header.Get("Sec-Fetch-Site"); strings.EqualFold(sfs, "same-origin") || strings.EqualFold(sfs, "none") {
-		// "same-origin" = same origin request
-		// "none" = user navigation (typing URL, bookmark, etc.)
-		return true
-	}
-
-	// NOTE: We do NOT check r.Host alone because curl requests to localhost
-	// would bypass API key validation. Same-origin detection MUST rely on
-	// browser-specific headers that cannot be easily spoofed.
-
 	return false
 }
 

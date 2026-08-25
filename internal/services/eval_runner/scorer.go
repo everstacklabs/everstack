@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	"io"
 	"net/http"
 	"os"
@@ -277,7 +278,7 @@ func defaultJudgeGatewayCall(ctx context.Context, model string, messages []map[s
 		httpReq.Header.Set("x-evs-api-key", key)
 		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
 	} else {
-		httpReq.Header.Set("Sec-Fetch-Site", "same-origin")
+		internalauth.SetHeader(httpReq.Header)
 	}
 
 	client := &http.Client{Timeout: 120 * time.Second}
@@ -582,7 +583,7 @@ func (r *Runner) resolveEvalModel(ctx context.Context, tenantID, configModel str
 		httpReq.Header.Set("x-evs-api-key", key)
 		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
 	} else {
-		httpReq.Header.Set("Sec-Fetch-Site", "same-origin")
+		internalauth.SetHeader(httpReq.Header)
 	}
 
 	client := &http.Client{Timeout: 15 * time.Second}
