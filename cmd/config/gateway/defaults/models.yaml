@@ -150,8 +150,7 @@ providers:
               publisher: anthropic
               release_date: "2025-10-15"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: anthropic/claude-haiku-4-5
+            - canonical_model_id: anthropic/claude-haiku-4-5
               capabilities:
                 - chat
                 - function_calling
@@ -219,8 +218,7 @@ providers:
               publisher: anthropic
               release_date: "2025-11-24"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: anthropic/claude-opus-4-5
+            - canonical_model_id: anthropic/claude-opus-4-5
               capabilities:
                 - chat
                 - function_calling
@@ -338,8 +336,7 @@ providers:
               publisher: anthropic
               release_date: "2025-09-29"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: anthropic/claude-sonnet-4-5
+            - canonical_model_id: anthropic/claude-sonnet-4-5
               capabilities:
                 - chat
                 - function_calling
@@ -942,8 +939,7 @@ providers:
               output_cost_per_1k: 0.001
               publisher: cerebras
               status: deprecated
-            - added_in_version: 2.5.0
-              canonical_model_id: cerebras/gemma-4-31b
+            - canonical_model_id: cerebras/gemma-4-31b
               capabilities:
                 - chat
                 - function_calling
@@ -1041,8 +1037,7 @@ providers:
     cohere:
         base_url: https://api.cohere.com
         models:
-            - added_in_version: 2.5.0
-              canonical_model_id: cohere/c4ai-aya-expanse-32b
+            - canonical_model_id: cohere/c4ai-aya-expanse-32b
               capabilities:
                 - chat
               display_name: Aya Expanse 32B
@@ -1053,8 +1048,7 @@ providers:
               publisher: cohere
               release_date: "2024-10-24"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: cohere/c4ai-aya-expanse-8b
+            - canonical_model_id: cohere/c4ai-aya-expanse-8b
               capabilities:
                 - chat
               display_name: Aya Expanse 8B
@@ -1065,8 +1059,7 @@ providers:
               publisher: cohere
               release_date: "2024-10-24"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: cohere/c4ai-aya-vision-32b
+            - canonical_model_id: cohere/c4ai-aya-vision-32b
               capabilities:
                 - chat
                 - vision
@@ -1078,8 +1071,7 @@ providers:
               publisher: cohere
               release_date: "2025-03-04"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: cohere/c4ai-aya-vision-8b
+            - canonical_model_id: cohere/c4ai-aya-vision-8b
               capabilities:
                 - chat
                 - vision
@@ -1568,8 +1560,7 @@ providers:
               publisher: openai
               release_date: "2025-08-05"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: fireworks/inkling
+            - canonical_model_id: fireworks/inkling
               capabilities:
                 - chat
                 - function_calling
@@ -2012,8 +2003,7 @@ providers:
               publisher: google
               release_date: "2025-11-18"
               status: preview
-            - added_in_version: 2.5.0
-              canonical_model_id: google/gemini-3.1-flash-lite-preview
+            - canonical_model_id: google/gemini-3.1-flash-lite-preview
               capabilities:
                 - chat
                 - function_calling
@@ -2041,8 +2031,7 @@ providers:
               publisher: google
               release_date: "2026-05-07"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: google/gemini-3.1-pro-preview-customtools
+            - canonical_model_id: google/gemini-3.1-pro-preview-customtools
               capabilities:
                 - chat
                 - function_calling
@@ -2141,8 +2130,7 @@ providers:
               publisher: google
               release_date: "2026-08-13"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: google/gemini-flash-lite-latest
+            - canonical_model_id: google/gemini-flash-lite-latest
               capabilities:
                 - chat
                 - function_calling
@@ -2167,8 +2155,7 @@ providers:
               output_cost_per_1k: 0.0015
               publisher: google
               status: deprecated
-            - added_in_version: 2.5.0
-              canonical_model_id: google/gemma-4-26b-a4b-it
+            - canonical_model_id: google/gemma-4-26b-a4b-it
               capabilities:
                 - chat
                 - function_calling
@@ -2182,8 +2169,7 @@ providers:
               publisher: google
               release_date: "2026-04-02"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: google/gemma-4-31b-it
+            - canonical_model_id: google/gemma-4-31b-it
               capabilities:
                 - chat
                 - function_calling
@@ -2201,8 +2187,7 @@ providers:
     groq:
         base_url: https://api.groq.com/openai/v1
         models:
-            - added_in_version: 2.5.0
-              canonical_model_id: groq/allam-2-7b
+            - canonical_model_id: groq/allam-2-7b
               capabilities:
                 - chat
               display_name: ALLaM-2-7b
@@ -2225,8 +2210,7 @@ providers:
               output_cost_per_1k: 0.00099
               publisher: groq
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: groq/groq/compound-mini
+            - canonical_model_id: groq/groq/compound-mini
               capabilities:
                 - chat
               display_name: Compound Mini
@@ -2237,8 +2221,7 @@ providers:
               publisher: groq
               release_date: "2025-09-04"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: groq/groq/compound
+            - canonical_model_id: groq/groq/compound
               capabilities:
                 - chat
               display_name: Compound
@@ -2369,8 +2352,7 @@ providers:
               publisher: groq
               release_date: "2025-06-11"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: groq/qwen/qwen3.6-27b
+            - canonical_model_id: groq/qwen/qwen3.6-27b
               capabilities:
                 - chat
                 - function_calling
@@ -2577,8 +2559,7 @@ providers:
               publisher: moonshot
               release_date: "2026-06-12"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: moonshot/kimi-k3
+            - canonical_model_id: moonshot/kimi-k3
               capabilities:
                 - chat
                 - function_calling
@@ -2621,8 +2602,7 @@ providers:
               publisher: thinkingmachines
               release_date: "2026-07-30"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: thinkingmachines/inkling
+            - canonical_model_id: thinkingmachines/inkling
               capabilities:
                 - chat
                 - function_calling
@@ -2796,8 +2776,7 @@ providers:
               publisher: mistral
               release_date: "2024-05-29"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/devstral-2512
+            - canonical_model_id: mistral/devstral-2512
               capabilities:
                 - chat
                 - function_calling
@@ -2809,8 +2788,7 @@ providers:
               publisher: mistral
               release_date: "2025-12-09"
               status: deprecated
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/devstral-latest
+            - canonical_model_id: mistral/devstral-latest
               capabilities:
                 - chat
                 - function_calling
@@ -2822,8 +2800,7 @@ providers:
               publisher: mistral
               release_date: "2025-12-09"
               status: deprecated
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/devstral-medium-2507
+            - canonical_model_id: mistral/devstral-medium-2507
               capabilities:
                 - chat
                 - function_calling
@@ -2847,8 +2824,7 @@ providers:
               publisher: mistral
               release_date: "2025-12-02"
               status: deprecated
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/devstral-small-2505
+            - canonical_model_id: mistral/devstral-small-2505
               capabilities:
                 - chat
                 - function_calling
@@ -2860,8 +2836,7 @@ providers:
               publisher: mistral
               release_date: "2025-05-07"
               status: deprecated
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/devstral-small-2507
+            - canonical_model_id: mistral/devstral-small-2507
               capabilities:
                 - chat
                 - function_calling
@@ -2873,8 +2848,7 @@ providers:
               publisher: mistral
               release_date: "2025-07-10"
               status: deprecated
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/labs-devstral-small-2512
+            - canonical_model_id: mistral/labs-devstral-small-2512
               capabilities:
                 - chat
                 - function_calling
@@ -2912,8 +2886,7 @@ providers:
               output_cost_per_1k: 0.0015
               publisher: mistral
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/magistral-small
+            - canonical_model_id: mistral/magistral-small
               capabilities:
                 - chat
                 - function_calling
@@ -2973,8 +2946,7 @@ providers:
               publisher: mistral
               release_date: "2024-11-18"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/mistral-large-2512
+            - canonical_model_id: mistral/mistral-large-2512
               capabilities:
                 - chat
                 - function_calling
@@ -3000,8 +2972,7 @@ providers:
               publisher: mistral
               release_date: "2024-11-01"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/mistral-medium-2505
+            - canonical_model_id: mistral/mistral-medium-2505
               capabilities:
                 - chat
                 - function_calling
@@ -3014,8 +2985,7 @@ providers:
               publisher: mistral
               release_date: "2025-05-07"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/mistral-medium-2508
+            - canonical_model_id: mistral/mistral-medium-2508
               capabilities:
                 - chat
                 - function_calling
@@ -3028,8 +2998,7 @@ providers:
               publisher: mistral
               release_date: "2025-08-12"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/mistral-medium-2604
+            - canonical_model_id: mistral/mistral-medium-2604
               capabilities:
                 - chat
                 - function_calling
@@ -3057,8 +3026,7 @@ providers:
               publisher: mistral
               release_date: "2026-04-29"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/mistral-nemo
+            - canonical_model_id: mistral/mistral-nemo
               capabilities:
                 - chat
                 - function_calling
@@ -3070,8 +3038,7 @@ providers:
               publisher: mistral
               release_date: "2024-07-01"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/mistral-small-2506
+            - canonical_model_id: mistral/mistral-small-2506
               capabilities:
                 - chat
                 - function_calling
@@ -3084,8 +3051,7 @@ providers:
               publisher: mistral
               release_date: "2025-06-20"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/mistral-small-2603
+            - canonical_model_id: mistral/mistral-small-2603
               capabilities:
                 - chat
                 - function_calling
@@ -3113,8 +3079,7 @@ providers:
               publisher: mistral
               release_date: "2026-03-16"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/open-mistral-7b
+            - canonical_model_id: mistral/open-mistral-7b
               capabilities:
                 - chat
                 - function_calling
@@ -3126,8 +3091,7 @@ providers:
               publisher: mistral
               release_date: "2023-09-27"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/open-mistral-nemo
+            - canonical_model_id: mistral/open-mistral-nemo
               capabilities:
                 - chat
                 - function_calling
@@ -3139,8 +3103,7 @@ providers:
               publisher: mistral
               release_date: "2024-07-01"
               status: deprecated
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/open-mixtral-8x22b
+            - canonical_model_id: mistral/open-mixtral-8x22b
               capabilities:
                 - chat
                 - function_calling
@@ -3152,8 +3115,7 @@ providers:
               publisher: mistral
               release_date: "2024-04-17"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/open-mixtral-8x7b
+            - canonical_model_id: mistral/open-mixtral-8x7b
               capabilities:
                 - chat
                 - function_calling
@@ -3165,8 +3127,7 @@ providers:
               publisher: mistral
               release_date: "2023-12-11"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/pixtral-12b
+            - canonical_model_id: mistral/pixtral-12b
               capabilities:
                 - chat
                 - function_calling
@@ -3204,8 +3165,7 @@ providers:
               output_cost_per_1k: 0.015
               publisher: mistral
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: mistral/voxtral-small-latest
+            - canonical_model_id: mistral/voxtral-small-latest
               capabilities:
                 - chat
                 - function_calling
@@ -3518,8 +3478,7 @@ providers:
               publisher: minimax
               release_date: "2026-06-01"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: moonshot/kimi-k3
+            - canonical_model_id: moonshot/kimi-k3
               capabilities:
                 - chat
                 - function_calling
@@ -3596,8 +3555,7 @@ providers:
               publisher: stepfun
               release_date: "2026-05-28"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: thinkingmachines/inkling
+            - canonical_model_id: thinkingmachines/inkling
               capabilities:
                 - chat
                 - function_calling
@@ -6017,8 +5975,7 @@ providers:
               publisher: qwen
               release_date: "2026-07-31"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/glm-5.2
+            - canonical_model_id: qwen/glm-5.2
               capabilities:
                 - chat
                 - function_calling
@@ -6031,8 +5988,7 @@ providers:
               publisher: qwen
               release_date: "2026-06-13"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qvq-max
+            - canonical_model_id: qwen/qvq-max
               capabilities:
                 - chat
                 - function_calling
@@ -6046,8 +6002,7 @@ providers:
               publisher: qwen
               release_date: "2025-03-25"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen-flash
+            - canonical_model_id: qwen/qwen-flash
               capabilities:
                 - chat
                 - function_calling
@@ -6060,8 +6015,7 @@ providers:
               publisher: qwen
               release_date: "2025-07-28"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen-max
+            - canonical_model_id: qwen/qwen-max
               capabilities:
                 - chat
                 - function_calling
@@ -6073,8 +6027,7 @@ providers:
               publisher: qwen
               release_date: "2024-04-03"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen-plus-character-ja
+            - canonical_model_id: qwen/qwen-plus-character-ja
               capabilities:
                 - chat
                 - function_calling
@@ -6086,8 +6039,7 @@ providers:
               publisher: qwen
               release_date: 2024-01
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen-plus
+            - canonical_model_id: qwen/qwen-plus
               capabilities:
                 - chat
                 - function_calling
@@ -6100,8 +6052,7 @@ providers:
               publisher: qwen
               release_date: "2024-01-25"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen-turbo
+            - canonical_model_id: qwen/qwen-turbo
               capabilities:
                 - chat
                 - function_calling
@@ -6140,8 +6091,7 @@ providers:
               publisher: qwen
               release_date: "2024-01-25"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen2-5-14b-instruct
+            - canonical_model_id: qwen/qwen2-5-14b-instruct
               capabilities:
                 - chat
                 - function_calling
@@ -6153,8 +6103,7 @@ providers:
               publisher: qwen
               release_date: 2024-09
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen2-5-32b-instruct
+            - canonical_model_id: qwen/qwen2-5-32b-instruct
               capabilities:
                 - chat
                 - function_calling
@@ -6166,8 +6115,7 @@ providers:
               publisher: qwen
               release_date: 2024-09
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen2-5-72b-instruct
+            - canonical_model_id: qwen/qwen2-5-72b-instruct
               capabilities:
                 - chat
                 - function_calling
@@ -6179,8 +6127,7 @@ providers:
               publisher: qwen
               release_date: 2024-09
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen2-5-7b-instruct
+            - canonical_model_id: qwen/qwen2-5-7b-instruct
               capabilities:
                 - chat
                 - function_calling
@@ -6192,8 +6139,7 @@ providers:
               publisher: qwen
               release_date: 2024-09
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen2-5-vl-72b-instruct
+            - canonical_model_id: qwen/qwen2-5-vl-72b-instruct
               capabilities:
                 - chat
                 - function_calling
@@ -6206,8 +6152,7 @@ providers:
               publisher: qwen
               release_date: 2024-09
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen2-5-vl-7b-instruct
+            - canonical_model_id: qwen/qwen2-5-vl-7b-instruct
               capabilities:
                 - chat
                 - function_calling
@@ -6283,8 +6228,7 @@ providers:
               publisher: qwen
               release_date: 2025-04
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3-coder-30b-a3b-instruct
+            - canonical_model_id: qwen/qwen3-coder-30b-a3b-instruct
               capabilities:
                 - chat
                 - function_calling
@@ -6308,8 +6252,7 @@ providers:
               publisher: qwen
               release_date: 2025-04
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3-coder-flash
+            - canonical_model_id: qwen/qwen3-coder-flash
               capabilities:
                 - chat
                 - function_calling
@@ -6345,8 +6288,7 @@ providers:
               publisher: qwen
               release_date: "2025-09-23"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3-next-80b-a3b-instruct
+            - canonical_model_id: qwen/qwen3-next-80b-a3b-instruct
               capabilities:
                 - chat
                 - function_calling
@@ -6411,8 +6353,7 @@ providers:
               output_cost_per_1k: 0
               publisher: qwen
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3-vl-235b-a22b
+            - canonical_model_id: qwen/qwen3-vl-235b-a22b
               capabilities:
                 - chat
                 - function_calling
@@ -6426,8 +6367,7 @@ providers:
               publisher: qwen
               release_date: 2025-04
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3-vl-30b-a3b
+            - canonical_model_id: qwen/qwen3-vl-30b-a3b
               capabilities:
                 - chat
                 - function_calling
@@ -6469,8 +6409,7 @@ providers:
               publisher: qwen
               release_date: "2026-02-23"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3.5-27b
+            - canonical_model_id: qwen/qwen3.5-27b
               capabilities:
                 - chat
                 - function_calling
@@ -6484,8 +6423,7 @@ providers:
               publisher: qwen
               release_date: "2026-02-23"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3.5-35b-a3b
+            - canonical_model_id: qwen/qwen3.5-35b-a3b
               capabilities:
                 - chat
                 - function_calling
@@ -6499,8 +6437,7 @@ providers:
               publisher: qwen
               release_date: "2026-02-23"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3.5-397b-a17b
+            - canonical_model_id: qwen/qwen3.5-397b-a17b
               capabilities:
                 - chat
                 - function_calling
@@ -6540,8 +6477,7 @@ providers:
               publisher: qwen
               release_date: "2026-02-16"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3.6-27b
+            - canonical_model_id: qwen/qwen3.6-27b
               capabilities:
                 - chat
                 - function_calling
@@ -6555,8 +6491,7 @@ providers:
               publisher: qwen
               release_date: "2026-04-22"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3.6-35b-a3b
+            - canonical_model_id: qwen/qwen3.6-35b-a3b
               capabilities:
                 - chat
                 - function_calling
@@ -6570,8 +6505,7 @@ providers:
               publisher: qwen
               release_date: "2026-04-17"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3.6-flash
+            - canonical_model_id: qwen/qwen3.6-flash
               capabilities:
                 - chat
                 - function_calling
@@ -6585,8 +6519,7 @@ providers:
               publisher: qwen
               release_date: "2026-04-27"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3.6-max-preview
+            - canonical_model_id: qwen/qwen3.6-max-preview
               capabilities:
                 - chat
                 - function_calling
@@ -6599,8 +6532,7 @@ providers:
               publisher: qwen
               release_date: "2026-04-20"
               status: preview
-            - added_in_version: 2.5.0
-              canonical_model_id: qwen/qwen3.6-plus
+            - canonical_model_id: qwen/qwen3.6-plus
               capabilities:
                 - chat
                 - function_calling
@@ -7337,8 +7269,7 @@ providers:
               output_cost_per_1k: 0.0005
               publisher: xai
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: xai/grok-4.20-0309-non-reasoning
+            - canonical_model_id: xai/grok-4.20-0309-non-reasoning
               capabilities:
                 - chat
                 - function_calling
@@ -7365,8 +7296,7 @@ providers:
               publisher: xai
               release_date: "2026-03-09"
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: xai/grok-4.20-multi-agent-0309
+            - canonical_model_id: xai/grok-4.20-multi-agent-0309
               capabilities:
                 - chat
                 - vision
@@ -7434,8 +7364,7 @@ providers:
               output_cost_per_1k: 0.015
               publisher: xai
               status: stable
-            - added_in_version: 2.5.0
-              canonical_model_id: xai/grok-build-0.1
+            - canonical_model_id: xai/grok-build-0.1
               capabilities:
                 - chat
                 - function_calling
