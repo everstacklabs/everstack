@@ -3226,7 +3226,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if err := apis.RegisterService(ctx, modelmetricssvc.NewServer(publicMetricsService)); err != nil {
 			return nil, err
 		}
-		apis.MountGRPCGatewayPrefixes("/api/model-metrics/v1")
+		// The gateway-wide CORS policy answers with
+		// `Access-Control-Allow-Origin: *`, which lets any site read these
+		// aggregates in a browser. These three routes are public but they are
+		// meant for the Everstack catalog, so narrow them to an explicit
+		// origin allowlist on the way out.
+		// MountGRPCGatewayPrefixes no-ops when the grpc-gateway is absent;
+		// keep that guard, otherwise the wrapper registers a handler that
+		// panics on the first request.
+		if gatewayHandler := apis.GRPCGateway(); gatewayHandler != nil {
+			apis.RegisterHandlerPrefixes(
+				publicModelMetricsCORS(gatewayHandler),
+				"/api/model-metrics/v1",
+			)
+		}
 		logger.Info("public model metrics API enabled")
 	}
 
@@ -3730,7 +3743,101 @@ func publicModelMetricsConfig(now time.Time) modelmetrics.Config {
 			modelmetrics.MinimumPublicRequests,
 		),
 		TestingThresholdsUntil: testingUntil,
+		FirstPartyTenants:      publicModelMetricsFirstPartyTenants(),
 	}
+}
+
+// publicModelMetricsFirstPartyTenants reads the comma-separated list of tenant
+// ids that Everstack operates for itself. Buckets built only from these
+// tenants are self-disclosure and skip the k-anonymity floor, which is what
+// lets the public catalog show real activity before the platform has enough
+// distinct tenants to anonymise anyone. Listing a customer tenant here would
+// publish that customer's usage, so the value is deliberately operator-only
+// and never derived from request data.
+// DefaultPublicModelMetricsOrigin is the only site allowed to read the public
+// model metrics responses from a browser by default.
+const DefaultPublicModelMetricsOrigin = "https://everstack.ai"
+
+// publicModelMetricsOrigins returns the browser origins allowed to read the
+// public model metrics routes. Override with a comma-separated
+// EVS_PUBLIC_MODEL_METRICS_ALLOWED_ORIGINS for preview deployments.
+func publicModelMetricsOrigins() []string {
+	raw := strings.TrimSpace(os.Getenv("EVS_PUBLIC_MODEL_METRICS_ALLOWED_ORIGINS"))
+	if raw == "" {
+		return []string{DefaultPublicModelMetricsOrigin}
+	}
+	parts := strings.Split(raw, ",")
+	origins := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" && trimmed != "*" {
+			origins = append(origins, trimmed)
+		}
+	}
+	if len(origins) == 0 {
+		return []string{DefaultPublicModelMetricsOrigin}
+	}
+	return origins
+}
+
+// publicModelMetricsCORS replaces the gateway-wide `*` CORS headers with an
+// exact-origin allowlist for the public model metrics routes.
+//
+// Two things to know about the scope of this:
+//
+//   - CORS is not access control. It stops other *sites* from reading these
+//     responses in a browser; it does nothing about a direct client. The
+//     privacy floor in internal/modelmetrics is what actually bounds what
+//     these routes disclose.
+//   - The outer rs/cors middleware answers preflight itself and never calls
+//     through to this handler, so OPTIONS still gets the gateway-wide policy.
+//     Simple GETs, which is all these routes accept, do not preflight.
+//
+// Credentials are always denied: these routes are anonymous reads, and
+// `*`-with-credentials is the combination browsers reject outright.
+func publicModelMetricsCORS(next http.Handler) http.Handler {
+	allowed := publicModelMetricsOrigins()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := w.Header()
+		header.Del("Access-Control-Allow-Origin")
+		header.Del("Access-Control-Allow-Credentials")
+		// Caches keyed without Origin would hand one origin's response to
+		// another requester.
+		header.Add("Vary", "Origin")
+
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" {
+			for _, candidate := range allowed {
+				if strings.EqualFold(origin, candidate) {
+					header.Set("Access-Control-Allow-Origin", candidate)
+					break
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func publicModelMetricsFirstPartyTenants() []string {
+	raw := strings.TrimSpace(os.Getenv("EVS_PUBLIC_MODEL_METRICS_FIRST_PARTY_TENANTS"))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	tenants := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			tenants = append(tenants, trimmed)
+		}
+	}
+	if len(tenants) == 0 {
+		return nil
+	}
+	logger.WithFields(
+		"tenant_count", len(tenants),
+	).Warn("public model metrics first-party disclosure enabled; buckets built only from these tenants bypass the privacy floor")
+	return tenants
 }
 
 func publicModelMetricsTestingUntil(now time.Time) time.Time {
