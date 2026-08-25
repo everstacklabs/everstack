@@ -5,13 +5,13 @@ status: "stable"
 release_date: "2026-06-13"
 
 cost:
-  input_per_1k: 0.0006692
-  output_per_1k: 0.0021032
-  cache_read_per_1k: 0.00012428
+  input_per_1k: 0.00119
+  output_per_1k: 0.00374
+  cache_read_per_1k: 0.000221
 
 limits:
   max_tokens: 1048576
-  max_completion_tokens: 131072
+  max_completion_tokens: 262144
 
 capabilities:
   - chat
@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Open flagship GLM for long-horizon coding agents and million-token context work"

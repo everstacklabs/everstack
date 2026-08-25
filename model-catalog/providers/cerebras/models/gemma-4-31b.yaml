@@ -1,0 +1,24 @@
+name: "gemma-4-31b"
+display_name: "Gemma 4 31B IT"
+family: "gemma"
+status: "beta"
+release_date: "2026-04-02"
+
+cost:
+  input_per_1k: 0.00099
+  output_per_1k: 0.00149
+
+limits:
+  max_tokens: 131072
+  max_completion_tokens: 40960
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+notes: "Largest Gemma 4 instruction model for open, self-hosted chat and reasoning"

@@ -5,13 +5,13 @@ status: "stable"
 release_date: "2026-07-15"
 
 cost:
-  input_per_1k: 0.001
+  input_per_1k: 0.00095
   output_per_1k: 0.00405
-  cache_read_per_1k: 0.00017
+  cache_read_per_1k: 0.00016
 
 limits:
   max_tokens: 1048576
-  max_completion_tokens: 1048576
+  max_completion_tokens: 262144
 
 capabilities:
   - chat
@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text","image","audio"]
   output: ["text"]
+
 notes: "Multimodal reasoning model for visual analysis, planning, and tool use"

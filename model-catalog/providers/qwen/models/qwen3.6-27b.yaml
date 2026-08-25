@@ -1,0 +1,24 @@
+name: "qwen3.6-27b"
+display_name: "Qwen3.6 27B"
+family: "qwen"
+status: "stable"
+release_date: "2026-04-22"
+
+cost:
+  input_per_1k: 0.0006
+  output_per_1k: 0.0036
+
+limits:
+  max_tokens: 262144
+  max_completion_tokens: 65536
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","video","audio"]
+  output: ["text"]
+notes: "Qwen vision-language model for visual reasoning, documents, and agent tasks"

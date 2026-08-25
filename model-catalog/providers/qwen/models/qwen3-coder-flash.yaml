@@ -1,0 +1,24 @@
+name: "qwen3-coder-flash"
+display_name: "Qwen3 Coder Flash"
+family: "qwen"
+status: "stable"
+release_date: "2025-07-28"
+
+cost:
+  input_per_1k: 0.0003
+  output_per_1k: 0.0015
+
+limits:
+  max_tokens: 1000000
+  max_completion_tokens: 65536
+
+capabilities:
+  - chat
+  - function_calling
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-04"
+notes: "Qwen coding model for software agents, repository edits, and code reasoning"

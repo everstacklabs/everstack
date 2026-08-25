@@ -1,0 +1,25 @@
+name: "qwen-flash"
+display_name: "Qwen Flash"
+family: "qwen"
+status: "stable"
+release_date: "2025-07-28"
+
+cost:
+  input_per_1k: 0.00005
+  output_per_1k: 0.0004
+
+limits:
+  max_tokens: 1000000
+  max_completion_tokens: 32768
+
+capabilities:
+  - chat
+  - function_calling
+  - reasoning
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2024-04"
+notes: "Efficient Qwen model for fast chat, extraction, and high-volume workloads"

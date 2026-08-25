@@ -1,0 +1,24 @@
+name: "moonshotai/Kimi-K3"
+display_name: "Kimi K3 (Hugging Face)"
+family: "kimi-k3"
+status: "stable"
+release_date: "2026-07-16"
+
+cost:
+  input_per_1k: 0.003
+  output_per_1k: 0.015
+
+limits:
+  max_tokens: 1000000
+  max_completion_tokens: 131072
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+notes: "Kimi multimodal agent model for visual understanding, coding, and planning"

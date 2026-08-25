@@ -1,0 +1,21 @@
+name: "tencent/hy-mt2-30b-a3b"
+display_name: "Hy-MT2-30B-A3B (OpenRouter)"
+family: "Hy"
+status: "stable"
+release_date: "2026-08-20"
+
+cost:
+  input_per_1k: 0.000074
+  output_per_1k: 0.000295
+
+limits:
+  max_tokens: 8192
+  max_completion_tokens: 4096
+
+capabilities:
+  - chat
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+notes: "Tencent Hy reasoning model for coding, instruction following, and agent tasks"

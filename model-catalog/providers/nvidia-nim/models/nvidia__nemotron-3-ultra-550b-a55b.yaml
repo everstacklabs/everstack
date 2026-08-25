@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Largest Nemotron 3 model for maximum open-weight reasoning and agent accuracy"

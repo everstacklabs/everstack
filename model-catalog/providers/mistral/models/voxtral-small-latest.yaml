@@ -1,0 +1,22 @@
+name: "voxtral-small-latest"
+display_name: "Voxtral Small (latest)"
+family: "voxtral"
+status: "stable"
+release_date: "2025-07-15"
+
+cost:
+  input_per_1k: 0.0001
+  output_per_1k: 0.0003
+
+limits:
+  max_tokens: 32000
+  max_completion_tokens: 32000
+
+capabilities:
+  - chat
+  - function_calling
+
+modalities:
+  input: ["text","audio"]
+  output: ["text"]
+notes: "Instruct model with native audio input for speech understanding and tool use"

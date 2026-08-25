@@ -1,0 +1,24 @@
+name: "devstral-latest"
+display_name: "Devstral 2"
+family: "devstral"
+status: "deprecated"
+release_date: "2025-12-09"
+
+cost:
+  input_per_1k: 0.0004
+  output_per_1k: 0.002
+
+limits:
+  max_tokens: 262144
+  max_completion_tokens: 262144
+
+capabilities:
+  - chat
+  - function_calling
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-12"
+notes: "Legacy model retained for compatibility with older integrations"

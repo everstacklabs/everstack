@@ -21,7 +21,7 @@ capabilities:
   - computer_use
 
 modalities:
-  input: ["text", "image", "pdf"]
+  input: ["text","image","pdf"]
   output: ["text"]
 
 knowledge_cutoff: "2026-01-31"

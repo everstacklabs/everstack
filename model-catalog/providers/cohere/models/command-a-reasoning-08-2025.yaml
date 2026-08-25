@@ -20,4 +20,3 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
-

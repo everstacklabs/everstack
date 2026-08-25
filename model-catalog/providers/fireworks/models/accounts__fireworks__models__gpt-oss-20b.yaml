@@ -5,8 +5,9 @@ status: "stable"
 release_date: "2025-08-05"
 
 cost:
-  input_per_1k: 0.00005
-  output_per_1k: 0.0002
+  input_per_1k: 0.00007
+  output_per_1k: 0.0003
+  cache_read_per_1k: 0.000035
 
 limits:
   max_tokens: 131072

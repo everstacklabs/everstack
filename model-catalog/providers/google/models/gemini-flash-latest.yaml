@@ -2,12 +2,12 @@ name: "gemini-flash-latest"
 display_name: "Gemini Flash Latest"
 family: "gemini-flash"
 status: "stable"
-release_date: "2026-05-19"
+release_date: "2026-08-13"
 
 cost:
-  input_per_1k: 0.0015
-  output_per_1k: 0.009
-  cache_read_per_1k: 0.00015
+  input_per_1k: 0.00075
+  output_per_1k: 0.00375
+  cache_read_per_1k: 0.000075
 
 limits:
   max_tokens: 1048576

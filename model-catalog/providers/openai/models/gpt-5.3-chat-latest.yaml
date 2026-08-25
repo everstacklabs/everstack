@@ -10,8 +10,8 @@ cost:
   cache_read_per_1k: 0.000175
 
 limits:
-  max_tokens: 400000
-  max_completion_tokens: 128000
+  max_tokens: 128000
+  max_completion_tokens: 16384
 
 capabilities:
   - chat
@@ -19,5 +19,5 @@ capabilities:
   - vision
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image"]
   output: ["text"]

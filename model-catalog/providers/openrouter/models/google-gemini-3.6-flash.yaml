@@ -5,10 +5,10 @@ status: "stable"
 release_date: "2026-07-21"
 
 cost:
-  input_per_1k: 0.0015
-  output_per_1k: 0.0075
-  cache_read_per_1k: 0.00015
-  cache_write_per_1k: 0.000083333
+  input_per_1k: 0.00075
+  output_per_1k: 0.00375
+  cache_read_per_1k: 0.000075
+  cache_write_per_1k: 0.000041667
 
 limits:
   max_tokens: 1048576

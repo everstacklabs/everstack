@@ -1,0 +1,25 @@
+name: "deepseek/deepseek-v4-flash-vision-exp"
+display_name: "DeepSeek V4 Flash Vision Exp (OpenRouter)"
+family: "deepseek-flash"
+status: "stable"
+release_date: "2026-08-21"
+
+cost:
+  input_per_1k: 0.00022
+  output_per_1k: 0.00066
+  cache_read_per_1k: 0.000007
+
+limits:
+  max_tokens: 1048576
+  max_completion_tokens: 384000
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+notes: "Fast DeepSeek model for efficient chat, coding help, and agent loops"

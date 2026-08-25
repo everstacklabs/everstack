@@ -24,4 +24,5 @@ capabilities:
 modalities:
   input: ["text","image","pdf"]
   output: ["text"]
+
 notes: "Claude model for creative writing, analysis, and controlled agent workflows"

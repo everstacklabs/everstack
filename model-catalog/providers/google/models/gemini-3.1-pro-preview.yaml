@@ -15,12 +15,12 @@ limits:
 
 capabilities:
   - chat
-  - vision
   - function_calling
+  - vision
   - reasoning
 
 modalities:
-  input: ["text", "image", "video", "audio", "pdf"]
+  input: ["text","image","video","audio","pdf"]
   output: ["text"]
 
 notes: "Pricing doubles for context > 200K tokens"

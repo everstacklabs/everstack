@@ -5,8 +5,8 @@ status: "stable"
 release_date: "2026-04-24"
 
 cost:
-  input_per_1k: 0.0021
-  output_per_1k: 0.0044
+  input_per_1k: 0.00174
+  output_per_1k: 0.00348
   cache_read_per_1k: 0.0002
 
 limits:

@@ -1,13 +1,14 @@
 name: "gpt-5.6-terra"
 display_name: "GPT-5.6 Terra (Azure)"
 family: "gpt-terra"
-status: "stable"
+status: "beta"
 release_date: "2026-07-09"
 
 cost:
-  input_per_1k: 0.0025
-  output_per_1k: 0.015
-  cache_read_per_1k: 0.00025
+  input_per_1k: 0.002
+  output_per_1k: 0.012
+  cache_read_per_1k: 0.0002
+  cache_write_per_1k: 0.0025
 
 limits:
   max_tokens: 1050000

@@ -11,7 +11,7 @@ cost:
 
 limits:
   max_tokens: 1048576
-  max_completion_tokens: 1048576
+  max_completion_tokens: 943718
 
 capabilities:
   - chat
@@ -20,6 +20,7 @@ capabilities:
   - reasoning
 
 modalities:
-  input: ["text","image"]
+  input: ["text","image","video"]
   output: ["text"]
+
 notes: "Kimi multimodal agent model for visual understanding, coding, and planning"

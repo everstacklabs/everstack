@@ -7,6 +7,7 @@ release_date: "2025-11-06"
 cost:
   input_per_1k: 0.00115
   output_per_1k: 0.008
+  cache_read_per_1k: 0.00015
 
 limits:
   max_tokens: 262144

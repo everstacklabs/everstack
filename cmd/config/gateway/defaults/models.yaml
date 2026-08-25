@@ -120,8 +120,7 @@ providers:
               output_cost_per_1k: 0.015
               publisher: anthropic
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-fable-5
+            - canonical_model_id: anthropic/claude-fable-5
               capabilities:
                 - chat
                 - function_calling
@@ -141,10 +140,28 @@ providers:
                 - chat
                 - function_calling
                 - vision
+                - extended_thinking
+                - computer_use
               display_name: Claude Haiku 4.5
               input_cost_per_1k: 0.001
               max_tokens: 200000
               name: claude-haiku-4-5-20251001
+              output_cost_per_1k: 0.005
+              publisher: anthropic
+              release_date: "2025-10-15"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: anthropic/claude-haiku-4-5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+                - computer_use
+              display_name: Claude Haiku 4.5 (latest)
+              input_cost_per_1k: 0.001
+              max_tokens: 200000
+              name: claude-haiku-4-5
               output_cost_per_1k: 0.005
               publisher: anthropic
               release_date: "2025-10-15"
@@ -202,6 +219,22 @@ providers:
               publisher: anthropic
               release_date: "2025-11-24"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: anthropic/claude-opus-4-5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+                - computer_use
+              display_name: Claude Opus 4.5 (latest)
+              input_cost_per_1k: 0.005
+              max_tokens: 200000
+              name: claude-opus-4-5
+              output_cost_per_1k: 0.025
+              publisher: anthropic
+              release_date: "2025-11-24"
+              status: stable
             - canonical_model_id: anthropic/claude-opus-4-6
               capabilities:
                 - chat
@@ -211,7 +244,7 @@ providers:
                 - computer_use
               display_name: Claude Opus 4.6
               input_cost_per_1k: 0.005
-              max_tokens: 200000
+              max_tokens: 1000000
               name: claude-opus-4-6
               output_cost_per_1k: 0.025
               publisher: anthropic
@@ -232,8 +265,7 @@ providers:
               publisher: anthropic
               release_date: "2026-04-14"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-4-8
+            - canonical_model_id: anthropic/claude-opus-4-8
               capabilities:
                 - chat
                 - function_calling
@@ -262,8 +294,7 @@ providers:
               output_cost_per_1k: 0.025
               publisher: anthropic
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-5
+            - canonical_model_id: anthropic/claude-opus-5
               capabilities:
                 - chat
                 - function_calling
@@ -297,10 +328,28 @@ providers:
                 - chat
                 - function_calling
                 - vision
+                - extended_thinking
+                - computer_use
               display_name: Claude Sonnet 4.5
               input_cost_per_1k: 0.003
-              max_tokens: 200000
+              max_tokens: 1000000
               name: claude-sonnet-4-5-20250929
+              output_cost_per_1k: 0.015
+              publisher: anthropic
+              release_date: "2025-09-29"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: anthropic/claude-sonnet-4-5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+                - computer_use
+              display_name: Claude Sonnet 4.5 (latest)
+              input_cost_per_1k: 0.003
+              max_tokens: 1000000
+              name: claude-sonnet-4-5
               output_cost_per_1k: 0.015
               publisher: anthropic
               release_date: "2025-09-29"
@@ -334,8 +383,7 @@ providers:
               output_cost_per_1k: 0.015
               publisher: anthropic
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-sonnet-5
+            - canonical_model_id: anthropic/claude-sonnet-5
               capabilities:
                 - chat
                 - function_calling
@@ -379,8 +427,7 @@ providers:
               output_cost_per_1k: 0.015
               publisher: anthropic
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-fable-5
+            - canonical_model_id: anthropic/claude-fable-5
               capabilities:
                 - chat
                 - function_calling
@@ -421,7 +468,7 @@ providers:
               output_cost_per_1k: 0.075
               publisher: anthropic
               release_date: "2025-08-05"
-              status: stable
+              status: deprecated
             - canonical_model_id: anthropic/claude-opus-4-5-20251101-v1:0
               capabilities:
                 - chat
@@ -464,8 +511,7 @@ providers:
               publisher: anthropic
               release_date: "2026-04-16"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-4-8
+            - canonical_model_id: anthropic/claude-opus-4-8
               capabilities:
                 - chat
                 - function_calling
@@ -479,8 +525,7 @@ providers:
               publisher: anthropic
               release_date: "2026-05-28"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-5
+            - canonical_model_id: anthropic/claude-opus-5
               capabilities:
                 - chat
                 - function_calling
@@ -534,8 +579,7 @@ providers:
               publisher: anthropic
               release_date: "2026-02-17"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-sonnet-5
+            - canonical_model_id: anthropic/claude-sonnet-5
               capabilities:
                 - chat
                 - function_calling
@@ -567,10 +611,10 @@ providers:
                 - chat
                 - function_calling
               display_name: Llama 3.1 70B Instruct
-              input_cost_per_1k: 0.0009
+              input_cost_per_1k: 0.00072
               max_tokens: 128000
               name: meta.llama3-1-70b-instruct-v1:0
-              output_cost_per_1k: 0.0009
+              output_cost_per_1k: 0.00072
               publisher: meta
               release_date: "2024-07-23"
               status: stable
@@ -610,6 +654,21 @@ providers:
               publisher: aws-bedrock
               release_date: "2025-12-02"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: aws-bedrock/xai.grok-4.6
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Grok 4.6 (Bedrock)
+              input_cost_per_1k: 0.0022
+              max_tokens: 500000
+              name: xai.grok-4.6
+              output_cost_per_1k: 0.0066
+              publisher: aws-bedrock
+              release_date: "2026-08-12"
+              status: stable
         name: AWS Bedrock
     azure-openai:
         base_url: https://{resource}.openai.azure.com
@@ -626,7 +685,7 @@ providers:
               output_cost_per_1k: 0.0016
               publisher: openai
               release_date: "2025-04-14"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-4.1-nano
               capabilities:
                 - chat
@@ -639,7 +698,7 @@ providers:
               output_cost_per_1k: 0.0004
               publisher: openai
               release_date: "2025-04-14"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-4.1
               capabilities:
                 - chat
@@ -652,7 +711,7 @@ providers:
               output_cost_per_1k: 0.008
               publisher: openai
               release_date: "2025-04-14"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-4o-mini
               capabilities:
                 - chat
@@ -665,7 +724,7 @@ providers:
               output_cost_per_1k: 0.0006
               publisher: openai
               release_date: "2024-07-18"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-4o
               capabilities:
                 - chat
@@ -678,14 +737,13 @@ providers:
               output_cost_per_1k: 0.01
               publisher: openai
               release_date: "2024-05-13"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-5-codex
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
-                - coding
               display_name: GPT-5 Codex (Azure)
               input_cost_per_1k: 0.00125
               max_tokens: 400000
@@ -702,7 +760,7 @@ providers:
                 - reasoning
               display_name: GPT-5 Mini (Azure)
               input_cost_per_1k: 0.00025
-              max_tokens: 272000
+              max_tokens: 400000
               name: gpt-5-mini
               output_cost_per_1k: 0.002
               publisher: openai
@@ -712,10 +770,11 @@ providers:
               capabilities:
                 - chat
                 - function_calling
+                - vision
                 - reasoning
               display_name: GPT-5 Nano (Azure)
               input_cost_per_1k: 5e-05
-              max_tokens: 272000
+              max_tokens: 400000
               name: gpt-5-nano
               output_cost_per_1k: 0.0004
               publisher: openai
@@ -729,7 +788,7 @@ providers:
                 - reasoning
               display_name: GPT-5.1 (Azure)
               input_cost_per_1k: 0.00125
-              max_tokens: 272000
+              max_tokens: 400000
               name: gpt-5.1
               output_cost_per_1k: 0.01
               publisher: openai
@@ -749,23 +808,21 @@ providers:
               publisher: openai
               release_date: "2025-12-11"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-luna
+            - canonical_model_id: openai/gpt-5.6-luna
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Luna (Azure)
-              input_cost_per_1k: 0.001
+              input_cost_per_1k: 0.0002
               max_tokens: 1050000
               name: gpt-5.6-luna
-              output_cost_per_1k: 0.006
+              output_cost_per_1k: 0.0012
               publisher: openai
               release_date: "2026-07-09"
-              status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-sol
+              status: beta
+            - canonical_model_id: openai/gpt-5.6-sol
               capabilities:
                 - chat
                 - function_calling
@@ -778,22 +835,21 @@ providers:
               output_cost_per_1k: 0.03
               publisher: openai
               release_date: "2026-07-09"
-              status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-terra
+              status: beta
+            - canonical_model_id: openai/gpt-5.6-terra
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Terra (Azure)
-              input_cost_per_1k: 0.0025
+              input_cost_per_1k: 0.002
               max_tokens: 1050000
               name: gpt-5.6-terra
-              output_cost_per_1k: 0.015
+              output_cost_per_1k: 0.012
               publisher: openai
               release_date: "2026-07-09"
-              status: stable
+              status: beta
             - canonical_model_id: openai/gpt-5
               capabilities:
                 - chat
@@ -802,7 +858,7 @@ providers:
                 - reasoning
               display_name: GPT-5 (Azure)
               input_cost_per_1k: 0.00125
-              max_tokens: 272000
+              max_tokens: 400000
               name: gpt-5
               output_cost_per_1k: 0.01
               publisher: openai
@@ -820,7 +876,7 @@ providers:
               output_cost_per_1k: 0.0044
               publisher: openai
               release_date: "2024-12-20"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/o3
               capabilities:
                 - chat
@@ -848,10 +904,10 @@ providers:
               output_cost_per_1k: 0.0044
               publisher: openai
               release_date: "2025-04-16"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/text-embedding-3-large
               capabilities:
-                - embeddings
+                - chat
               display_name: text-embedding-3-large
               input_cost_per_1k: 0.00013
               max_tokens: 8191
@@ -862,7 +918,7 @@ providers:
               status: stable
             - canonical_model_id: openai/text-embedding-3-small
               capabilities:
-                - embeddings
+                - chat
               display_name: text-embedding-3-small
               input_cost_per_1k: 2e-05
               max_tokens: 8191
@@ -886,16 +942,31 @@ providers:
               output_cost_per_1k: 0.001
               publisher: cerebras
               status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: cerebras/gemma-4-31b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemma 4 31B IT
+              input_cost_per_1k: 0.00099
+              max_tokens: 131072
+              name: gemma-4-31b
+              output_cost_per_1k: 0.00149
+              publisher: cerebras
+              release_date: "2026-04-02"
+              status: beta
             - canonical_model_id: cerebras/gpt-oss-120b
               capabilities:
                 - chat
                 - function_calling
                 - reasoning
               display_name: GPT OSS 120B
-              input_cost_per_1k: 0.00025
+              input_cost_per_1k: 0.00035
               max_tokens: 131072
               name: gpt-oss-120b
-              output_cost_per_1k: 0.00069
+              output_cost_per_1k: 0.00075
               publisher: cerebras
               release_date: "2025-08-05"
               status: stable
@@ -970,6 +1041,56 @@ providers:
     cohere:
         base_url: https://api.cohere.com
         models:
+            - added_in_version: 2.5.0
+              canonical_model_id: cohere/c4ai-aya-expanse-32b
+              capabilities:
+                - chat
+              display_name: Aya Expanse 32B
+              input_cost_per_1k: 0
+              max_tokens: 128000
+              name: c4ai-aya-expanse-32b
+              output_cost_per_1k: 0
+              publisher: cohere
+              release_date: "2024-10-24"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: cohere/c4ai-aya-expanse-8b
+              capabilities:
+                - chat
+              display_name: Aya Expanse 8B
+              input_cost_per_1k: 0
+              max_tokens: 8000
+              name: c4ai-aya-expanse-8b
+              output_cost_per_1k: 0
+              publisher: cohere
+              release_date: "2024-10-24"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: cohere/c4ai-aya-vision-32b
+              capabilities:
+                - chat
+                - vision
+              display_name: Aya Vision 32B
+              input_cost_per_1k: 0
+              max_tokens: 16000
+              name: c4ai-aya-vision-32b
+              output_cost_per_1k: 0
+              publisher: cohere
+              release_date: "2025-03-04"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: cohere/c4ai-aya-vision-8b
+              capabilities:
+                - chat
+                - vision
+              display_name: Aya Vision 8B
+              input_cost_per_1k: 0
+              max_tokens: 16000
+              name: c4ai-aya-vision-8b
+              output_cost_per_1k: 0
+              publisher: cohere
+              release_date: "2025-03-04"
+              status: stable
             - canonical_model_id: cohere/command-a-03-2025
               capabilities:
                 - chat
@@ -982,8 +1103,7 @@ providers:
               publisher: cohere
               release_date: "2025-03-13"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: cohere/command-a-plus-05-2026
+            - canonical_model_id: cohere/command-a-plus-05-2026
               capabilities:
                 - chat
                 - function_calling
@@ -1013,6 +1133,7 @@ providers:
             - canonical_model_id: cohere/command-a-translate-08-2025
               capabilities:
                 - chat
+                - function_calling
               display_name: Command A Translate
               input_cost_per_1k: 0.0025
               max_tokens: 8000
@@ -1024,7 +1145,6 @@ providers:
             - canonical_model_id: cohere/command-a-vision-07-2025
               capabilities:
                 - chat
-                - function_calling
                 - vision
               display_name: Command A Vision
               input_cost_per_1k: 0.0025
@@ -1143,8 +1263,7 @@ providers:
               output_cost_per_1k: 0
               publisher: cohere
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: cohere/north-mini-code-1-0
+            - canonical_model_id: cohere/north-mini-code-1-0
               capabilities:
                 - chat
                 - function_calling
@@ -1229,6 +1348,21 @@ providers:
               output_cost_per_1k: 0.0028
               publisher: deepseek
               status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-flash-vision-exp
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: DeepSeek V4 Flash Vision Exp
+              input_cost_per_1k: 0.00014
+              max_tokens: 1000000
+              name: deepseek-v4-flash-vision-exp
+              output_cost_per_1k: 0.00028
+              publisher: deepseek
+              release_date: "2026-08-21"
+              status: beta
             - canonical_model_id: deepseek/deepseek-v4-flash
               capabilities:
                 - chat
@@ -1240,7 +1374,7 @@ providers:
               name: deepseek-v4-flash
               output_cost_per_1k: 0.00028
               publisher: deepseek
-              release_date: "2026-04-24"
+              release_date: "2026-07-31"
               status: stable
             - canonical_model_id: deepseek/deepseek-v4-pro
               capabilities:
@@ -1248,12 +1382,12 @@ providers:
                 - function_calling
                 - reasoning
               display_name: DeepSeek V4 Pro
-              input_cost_per_1k: 0.00174
+              input_cost_per_1k: 0.000435
               max_tokens: 1000000
               name: deepseek-v4-pro
-              output_cost_per_1k: 0.00348
+              output_cost_per_1k: 0.00087
               publisher: deepseek
-              release_date: "2026-04-24"
+              release_date: "2026-08-12"
               status: stable
         name: DeepSeek
     fireworks:
@@ -1293,6 +1427,34 @@ providers:
               name: accounts/fireworks/models/deepseek-v3p2
               output_cost_per_1k: 0.00168
               publisher: deepseek
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-flash-0731
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Flash 0731 (Fireworks)
+              input_cost_per_1k: 0.00014
+              max_tokens: 1000000
+              name: accounts/fireworks/models/deepseek-v4-flash-0731
+              output_cost_per_1k: 0.00028
+              publisher: deepseek
+              release_date: "2026-07-31"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-pro-0813
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Pro 0813 (Fireworks)
+              input_cost_per_1k: 0.00132
+              max_tokens: 1000000
+              name: accounts/fireworks/models/deepseek-v4-pro-0813
+              output_cost_per_1k: 0.00396
+              publisher: deepseek
+              release_date: "2026-08-12"
               status: stable
             - canonical_model_id: deepseek/deepseek-v4-pro
               capabilities:
@@ -1367,8 +1529,7 @@ providers:
               output_cost_per_1k: 0.0044
               publisher: zai
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: zai/glm-5.2
+            - canonical_model_id: zai/glm-5.2
               capabilities:
                 - chat
                 - function_calling
@@ -1400,12 +1561,27 @@ providers:
                 - function_calling
                 - reasoning
               display_name: GPT OSS 20B (Fireworks)
-              input_cost_per_1k: 5e-05
+              input_cost_per_1k: 7e-05
               max_tokens: 131072
               name: accounts/fireworks/models/gpt-oss-20b
-              output_cost_per_1k: 0.0002
+              output_cost_per_1k: 0.0003
               publisher: openai
               release_date: "2025-08-05"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: fireworks/inkling
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Inkling (Fireworks)
+              input_cost_per_1k: 0.001
+              max_tokens: 1048576
+              name: accounts/fireworks/models/inkling
+              output_cost_per_1k: 0.00405
+              publisher: fireworks
+              release_date: "2026-07-15"
               status: stable
             - canonical_model_id: moonshot/kimi-k2-instruct
               capabilities:
@@ -1446,6 +1622,7 @@ providers:
               capabilities:
                 - chat
                 - function_calling
+                - vision
                 - reasoning
               display_name: Kimi K2.6 (Fireworks)
               input_cost_per_1k: 0.00095
@@ -1455,8 +1632,7 @@ providers:
               publisher: moonshot
               release_date: "2026-04-17"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: moonshot/kimi-k2.7-code
+            - canonical_model_id: moonshot/kimi-k2.7-code
               capabilities:
                 - chat
                 - function_calling
@@ -1469,6 +1645,21 @@ providers:
               output_cost_per_1k: 0.004
               publisher: moonshot
               release_date: "2026-06-12"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: moonshot/kimi-k3
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi K3 (Fireworks)
+              input_cost_per_1k: 0.003
+              max_tokens: 1048576
+              name: accounts/fireworks/models/kimi-k3
+              output_cost_per_1k: 0.015
+              publisher: moonshot
+              release_date: "2026-07-27"
               status: stable
             - canonical_model_id: meta/llama-3.1-8b-instruct
               capabilities:
@@ -1540,8 +1731,7 @@ providers:
               publisher: minimax
               release_date: "2026-04-12"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: minimax/minimax-m3
+            - canonical_model_id: minimax/minimax-m3
               capabilities:
                 - chat
                 - function_calling
@@ -1554,6 +1744,35 @@ providers:
               output_cost_per_1k: 0.0012
               publisher: minimax
               release_date: "2026-06-12"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: fireworks/muse-glimmer-30b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Muse Glimmer 30B (Fireworks)
+              input_cost_per_1k: 0.00035
+              max_tokens: 131072
+              name: accounts/fireworks/models/muse-glimmer-30b
+              output_cost_per_1k: 0.0015
+              publisher: fireworks
+              release_date: "2026-08-10"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: fireworks/nemotron-lightning-3.5-30b-a3b
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Nemotron 3.5 Lightning 30B A3B (Fireworks)
+              input_cost_per_1k: 5e-05
+              max_tokens: 262144
+              name: accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b
+              output_cost_per_1k: 0.0002
+              publisher: fireworks
+              release_date: "2026-08-11"
               status: stable
             - canonical_model_id: nomic/nomic-embed-text-v1.5
               capabilities:
@@ -1588,8 +1807,7 @@ providers:
               output_cost_per_1k: 0.003
               publisher: qwen
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: qwen/qwen3.7-plus
+            - canonical_model_id: qwen/qwen3.7-plus
               capabilities:
                 - chat
                 - function_calling
@@ -1603,8 +1821,21 @@ providers:
               publisher: qwen
               release_date: "2026-06-12"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: zai/glm-5.2-fast
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.8-max
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Qwen3.8 Max (Fireworks)
+              input_cost_per_1k: 0.002
+              max_tokens: 262144
+              name: accounts/fireworks/models/qwen3p8-max
+              output_cost_per_1k: 0.006
+              publisher: qwen
+              release_date: "2026-08-03"
+              status: stable
+            - canonical_model_id: zai/glm-5.2-fast
               capabilities:
                 - chat
                 - function_calling
@@ -1617,8 +1848,7 @@ providers:
               publisher: zai
               release_date: "2026-06-26"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: moonshot/kimi-k2.7-code-fast
+            - canonical_model_id: moonshot/kimi-k2.7-code-fast
               capabilities:
                 - chat
                 - function_calling
@@ -1631,6 +1861,21 @@ providers:
               output_cost_per_1k: 0.008
               publisher: moonshot
               release_date: "2026-06-12"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: moonshot/kimi-k3-fast
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi K3 Fast (Fireworks)
+              input_cost_per_1k: 0.0045
+              max_tokens: 1048576
+              name: accounts/fireworks/routers/kimi-k3-fast
+              output_cost_per_1k: 0.0225
+              publisher: moonshot
+              release_date: "2026-07-27"
               status: stable
         name: Fireworks AI
     google:
@@ -1700,8 +1945,8 @@ providers:
             - canonical_model_id: google/gemini-2.5-flash-lite
               capabilities:
                 - chat
-                - vision
                 - function_calling
+                - vision
                 - reasoning
               display_name: Gemini 2.5 Flash Lite
               input_cost_per_1k: 0.0001
@@ -1714,8 +1959,8 @@ providers:
             - canonical_model_id: google/gemini-2.5-flash
               capabilities:
                 - chat
-                - vision
                 - function_calling
+                - vision
                 - reasoning
               display_name: Gemini 2.5 Flash
               input_cost_per_1k: 0.0003
@@ -1728,8 +1973,8 @@ providers:
             - canonical_model_id: google/gemini-2.5-pro
               capabilities:
                 - chat
-                - vision
                 - function_calling
+                - vision
                 - reasoning
               display_name: Gemini 2.5 Pro
               input_cost_per_1k: 0.00125
@@ -1742,8 +1987,8 @@ providers:
             - canonical_model_id: google/gemini-3-flash-preview
               capabilities:
                 - chat
-                - vision
                 - function_calling
+                - vision
                 - reasoning
               display_name: Gemini 3 Flash (Preview)
               input_cost_per_1k: 0.0005
@@ -1767,11 +2012,26 @@ providers:
               publisher: google
               release_date: "2025-11-18"
               status: preview
+            - added_in_version: 2.5.0
+              canonical_model_id: google/gemini-3.1-flash-lite-preview
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemini 3.1 Flash Lite Preview
+              input_cost_per_1k: 0.00025
+              max_tokens: 1048576
+              name: gemini-3.1-flash-lite-preview
+              output_cost_per_1k: 0.0015
+              publisher: google
+              release_date: "2026-03-03"
+              status: deprecated
             - canonical_model_id: google/gemini-3.1-flash-lite
               capabilities:
                 - chat
-                - vision
                 - function_calling
+                - vision
                 - reasoning
               display_name: Gemini 3.1 Flash Lite
               input_cost_per_1k: 0.00025
@@ -1781,11 +2041,26 @@ providers:
               publisher: google
               release_date: "2026-05-07"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: google/gemini-3.1-pro-preview-customtools
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemini 3.1 Pro Preview Custom Tools
+              input_cost_per_1k: 0.002
+              max_tokens: 1048576
+              name: gemini-3.1-pro-preview-customtools
+              output_cost_per_1k: 0.012
+              publisher: google
+              release_date: "2026-02-19"
+              status: preview
             - canonical_model_id: google/gemini-3.1-pro-preview
               capabilities:
                 - chat
-                - vision
                 - function_calling
+                - vision
                 - reasoning
               display_name: Gemini 3.1 Pro (Preview)
               input_cost_per_1k: 0.002
@@ -1795,8 +2070,7 @@ providers:
               publisher: google
               release_date: "2026-02-19"
               status: preview
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-3.5-flash-lite
+            - canonical_model_id: google/gemini-3.5-flash-lite
               capabilities:
                 - chat
                 - function_calling
@@ -1810,8 +2084,7 @@ providers:
               publisher: google
               release_date: "2026-07-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-3.5-flash
+            - canonical_model_id: google/gemini-3.5-flash
               capabilities:
                 - chat
                 - function_calling
@@ -1825,35 +2098,63 @@ providers:
               publisher: google
               release_date: "2026-05-19"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-3.6-flash
+            - canonical_model_id: google/gemini-3.6-flash
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: Gemini 3.6 Flash
-              input_cost_per_1k: 0.0015
+              input_cost_per_1k: 0.00075
               max_tokens: 1048576
               name: gemini-3.6-flash
-              output_cost_per_1k: 0.0075
+              output_cost_per_1k: 0.00375
               publisher: google
               release_date: "2026-07-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-flash-latest
+            - added_in_version: 2.5.0
+              canonical_model_id: google/gemini-3.7-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemini 3.7 Flash
+              input_cost_per_1k: 0.00075
+              max_tokens: 1048576
+              name: gemini-3.7-flash
+              output_cost_per_1k: 0.00375
+              publisher: google
+              release_date: "2026-08-13"
+              status: stable
+            - canonical_model_id: google/gemini-flash-latest
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: Gemini Flash Latest
-              input_cost_per_1k: 0.0015
+              input_cost_per_1k: 0.00075
               max_tokens: 1048576
               name: gemini-flash-latest
-              output_cost_per_1k: 0.009
+              output_cost_per_1k: 0.00375
               publisher: google
-              release_date: "2026-05-19"
+              release_date: "2026-08-13"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: google/gemini-flash-lite-latest
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemini Flash-Lite Latest
+              input_cost_per_1k: 0.0003
+              max_tokens: 1048576
+              name: gemini-flash-lite-latest
+              output_cost_per_1k: 0.0025
+              publisher: google
+              release_date: "2026-07-21"
               status: stable
             - canonical_model_id: google/gemini-pro
               capabilities:
@@ -1866,10 +2167,52 @@ providers:
               output_cost_per_1k: 0.0015
               publisher: google
               status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: google/gemma-4-26b-a4b-it
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemma 4 26B A4B IT
+              input_cost_per_1k: 0
+              max_tokens: 262144
+              name: gemma-4-26b-a4b-it
+              output_cost_per_1k: 0
+              publisher: google
+              release_date: "2026-04-02"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: google/gemma-4-31b-it
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemma 4 31B IT
+              input_cost_per_1k: 0
+              max_tokens: 262144
+              name: gemma-4-31b-it
+              output_cost_per_1k: 0
+              publisher: google
+              release_date: "2026-04-02"
+              status: stable
         name: Google
     groq:
         base_url: https://api.groq.com/openai/v1
         models:
+            - added_in_version: 2.5.0
+              canonical_model_id: groq/allam-2-7b
+              capabilities:
+                - chat
+              display_name: ALLaM-2-7b
+              input_cost_per_1k: 0
+              max_tokens: 4096
+              name: allam-2-7b
+              output_cost_per_1k: 0
+              publisher: groq
+              release_date: "2025-01-23"
+              status: stable
             - canonical_model_id: groq/deepseek-r1-distill-llama-70b
               capabilities:
                 - chat
@@ -1881,6 +2224,30 @@ providers:
               name: deepseek-r1-distill-llama-70b
               output_cost_per_1k: 0.00099
               publisher: groq
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: groq/groq/compound-mini
+              capabilities:
+                - chat
+              display_name: Compound Mini
+              input_cost_per_1k: 0
+              max_tokens: 131072
+              name: groq/compound-mini
+              output_cost_per_1k: 0
+              publisher: groq
+              release_date: "2025-09-04"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: groq/groq/compound
+              capabilities:
+                - chat
+              display_name: Compound
+              input_cost_per_1k: 0
+              max_tokens: 131072
+              name: groq/compound
+              output_cost_per_1k: 0
+              publisher: groq
+              release_date: "2025-09-04"
               status: stable
             - canonical_model_id: groq/llama-3.1-8b-instant
               capabilities:
@@ -2002,12 +2369,26 @@ providers:
               publisher: groq
               release_date: "2025-06-11"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: groq/qwen/qwen3.6-27b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.6 27B
+              input_cost_per_1k: 0.0006
+              max_tokens: 131072
+              name: qwen/qwen3.6-27b
+              output_cost_per_1k: 0.003
+              publisher: groq
+              release_date: "2026-04-22"
+              status: stable
         name: Groq
     huggingface:
         base_url: https://router.huggingface.co/v1
         models:
-            - added_in_version: 2.4.0
-              canonical_model_id: minimax/minimax-m3
+            - canonical_model_id: minimax/minimax-m3
               capabilities:
                 - chat
                 - function_calling
@@ -2025,7 +2406,6 @@ providers:
               capabilities:
                 - chat
                 - function_calling
-                - coding
               display_name: Qwen3 Coder 480B (HF)
               input_cost_per_1k: 0.002
               max_tokens: 262144
@@ -2039,12 +2419,54 @@ providers:
                 - chat
                 - function_calling
               display_name: Qwen3 Next 80B Instruct (HF)
-              input_cost_per_1k: 0.0005
+              input_cost_per_1k: 0.00025
               max_tokens: 262144
               name: Qwen/Qwen3-Next-80B-A3B-Instruct
-              output_cost_per_1k: 0.0015
+              output_cost_per_1k: 0.001
               publisher: qwen
               release_date: "2025-09-11"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.8-2.4t-a95b
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Qwen3.8 2.4T A95B (Hugging Face)
+              input_cost_per_1k: 0.0025
+              max_tokens: 262144
+              name: Qwen/Qwen3.8-2.4T-A95B
+              output_cost_per_1k: 0.00625
+              publisher: qwen
+              release_date: "2026-08-12"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-flash-0731
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Flash 0731 (Hugging Face)
+              input_cost_per_1k: 0.00014
+              max_tokens: 1048576
+              name: deepseek-ai/DeepSeek-V4-Flash-0731
+              output_cost_per_1k: 0.00028
+              publisher: deepseek
+              release_date: "2026-07-31"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-pro-0813
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Pro 0813 (Hugging Face)
+              input_cost_per_1k: 0.00132
+              max_tokens: 1000000
+              name: deepseek-ai/DeepSeek-V4-Pro-0813
+              output_cost_per_1k: 0.00396
+              publisher: deepseek
+              release_date: "2026-08-12"
               status: stable
             - canonical_model_id: deepseek/deepseek-v4-pro
               capabilities:
@@ -2052,10 +2474,10 @@ providers:
                 - function_calling
                 - reasoning
               display_name: DeepSeek V4 Pro (HF)
-              input_cost_per_1k: 0.00174
+              input_cost_per_1k: 0.000435
               max_tokens: 1048576
               name: deepseek-ai/DeepSeek-V4-Pro
-              output_cost_per_1k: 0.00348
+              output_cost_per_1k: 0.00087
               publisher: deepseek
               release_date: "2026-04-24"
               status: stable
@@ -2141,8 +2563,7 @@ providers:
               publisher: moonshot
               release_date: "2026-04-20"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: moonshot/kimi-k2.7-code
+            - canonical_model_id: moonshot/kimi-k2.7-code
               capabilities:
                 - chat
                 - function_calling
@@ -2156,8 +2577,22 @@ providers:
               publisher: moonshot
               release_date: "2026-06-12"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: stepfun/step-3.7-flash
+            - added_in_version: 2.5.0
+              canonical_model_id: moonshot/kimi-k3
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi K3 (Hugging Face)
+              input_cost_per_1k: 0.003
+              max_tokens: 1000000
+              name: moonshotai/Kimi-K3
+              output_cost_per_1k: 0.015
+              publisher: moonshot
+              release_date: "2026-07-16"
+              status: stable
+            - canonical_model_id: stepfun/step-3.7-flash
               capabilities:
                 - chat
                 - function_calling
@@ -2170,6 +2605,36 @@ providers:
               output_cost_per_1k: 0.00115
               publisher: stepfun
               release_date: "2026-05-29"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: thinkingmachines/inkling-small
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Inkling Small (Hugging Face)
+              input_cost_per_1k: 0.0005
+              max_tokens: 524288
+              name: thinkingmachines/Inkling-Small
+              output_cost_per_1k: 0.0012
+              publisher: thinkingmachines
+              release_date: "2026-07-30"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: thinkingmachines/inkling
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Inkling (Hugging Face)
+              input_cost_per_1k: 0.001
+              max_tokens: 1048576
+              name: thinkingmachines/Inkling
+              output_cost_per_1k: 0.00405
+              publisher: thinkingmachines
+              release_date: "2026-07-15"
               status: stable
             - canonical_model_id: zai/glm-5.1
               capabilities:
@@ -2184,8 +2649,7 @@ providers:
               publisher: zai
               release_date: "2026-04-03"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: zai/glm-5.2
+            - canonical_model_id: zai/glm-5.2
               capabilities:
                 - chat
                 - function_calling
@@ -2302,8 +2766,7 @@ providers:
               publisher: minimax
               release_date: "2025-10-27"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: minimax/minimax-m3
+            - canonical_model_id: minimax/minimax-m3
               capabilities:
                 - chat
                 - function_calling
@@ -2333,11 +2796,49 @@ providers:
               publisher: mistral
               release_date: "2024-05-29"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/devstral-2512
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Devstral 2
+              input_cost_per_1k: 0.0004
+              max_tokens: 262144
+              name: devstral-2512
+              output_cost_per_1k: 0.002
+              publisher: mistral
+              release_date: "2025-12-09"
+              status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/devstral-latest
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Devstral 2
+              input_cost_per_1k: 0.0004
+              max_tokens: 262144
+              name: devstral-latest
+              output_cost_per_1k: 0.002
+              publisher: mistral
+              release_date: "2025-12-09"
+              status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/devstral-medium-2507
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Devstral Medium
+              input_cost_per_1k: 0.0004
+              max_tokens: 128000
+              name: devstral-medium-2507
+              output_cost_per_1k: 0.002
+              publisher: mistral
+              release_date: "2025-07-10"
+              status: deprecated
             - canonical_model_id: mistral/devstral-medium-latest
               capabilities:
                 - chat
                 - function_calling
-                - coding
               display_name: Devstral Medium (Latest)
               input_cost_per_1k: 0.0004
               max_tokens: 262144
@@ -2345,7 +2846,47 @@ providers:
               output_cost_per_1k: 0.002
               publisher: mistral
               release_date: "2025-12-02"
-              status: stable
+              status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/devstral-small-2505
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Devstral Small 2505
+              input_cost_per_1k: 0.0001
+              max_tokens: 128000
+              name: devstral-small-2505
+              output_cost_per_1k: 0.0003
+              publisher: mistral
+              release_date: "2025-05-07"
+              status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/devstral-small-2507
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Devstral Small
+              input_cost_per_1k: 0.0001
+              max_tokens: 128000
+              name: devstral-small-2507
+              output_cost_per_1k: 0.0003
+              publisher: mistral
+              release_date: "2025-07-10"
+              status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/labs-devstral-small-2512
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Devstral Small 2
+              input_cost_per_1k: 0
+              max_tokens: 256000
+              name: labs-devstral-small-2512
+              output_cost_per_1k: 0
+              publisher: mistral
+              release_date: "2025-12-09"
+              status: deprecated
             - canonical_model_id: mistral/magistral-medium-latest
               capabilities:
                 - chat
@@ -2370,6 +2911,20 @@ providers:
               name: magistral-small-2509
               output_cost_per_1k: 0.0015
               publisher: mistral
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/magistral-small
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Magistral Small
+              input_cost_per_1k: 0.0005
+              max_tokens: 128000
+              name: magistral-small
+              output_cost_per_1k: 0.0015
+              publisher: mistral
+              release_date: "2025-03-17"
               status: stable
             - canonical_model_id: mistral/ministral-3b-latest
               capabilities:
@@ -2397,10 +2952,10 @@ providers:
               status: stable
             - canonical_model_id: mistral/mistral-embed
               capabilities:
-                - embeddings
+                - chat
               display_name: Mistral Embed
               input_cost_per_1k: 0.0001
-              max_tokens: 8192
+              max_tokens: 8000
               name: mistral-embed
               output_cost_per_1k: 0
               publisher: mistral
@@ -2418,6 +2973,20 @@ providers:
               publisher: mistral
               release_date: "2024-11-18"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/mistral-large-2512
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Mistral Large 3
+              input_cost_per_1k: 0.0005
+              max_tokens: 262144
+              name: mistral-large-2512
+              output_cost_per_1k: 0.0015
+              publisher: mistral
+              release_date: "2024-11-01"
+              status: stable
             - canonical_model_id: mistral/mistral-large-latest
               capabilities:
                 - chat
@@ -2430,6 +2999,49 @@ providers:
               output_cost_per_1k: 0.0015
               publisher: mistral
               release_date: "2024-11-01"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/mistral-medium-2505
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Mistral Medium 3
+              input_cost_per_1k: 0.0004
+              max_tokens: 131072
+              name: mistral-medium-2505
+              output_cost_per_1k: 0.002
+              publisher: mistral
+              release_date: "2025-05-07"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/mistral-medium-2508
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Mistral Medium 3.1
+              input_cost_per_1k: 0.0004
+              max_tokens: 262144
+              name: mistral-medium-2508
+              output_cost_per_1k: 0.002
+              publisher: mistral
+              release_date: "2025-08-12"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/mistral-medium-2604
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Mistral Medium 3.5
+              input_cost_per_1k: 0.0015
+              max_tokens: 262144
+              name: mistral-medium-2604
+              output_cost_per_1k: 0.0075
+              publisher: mistral
+              release_date: "2026-04-29"
               status: stable
             - canonical_model_id: mistral/mistral-medium-latest
               capabilities:
@@ -2445,6 +3057,48 @@ providers:
               publisher: mistral
               release_date: "2026-04-29"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/mistral-nemo
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Mistral Nemo
+              input_cost_per_1k: 0.00015
+              max_tokens: 128000
+              name: mistral-nemo
+              output_cost_per_1k: 0.00015
+              publisher: mistral
+              release_date: "2024-07-01"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/mistral-small-2506
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Mistral Small 3.2
+              input_cost_per_1k: 0.0001
+              max_tokens: 128000
+              name: mistral-small-2506
+              output_cost_per_1k: 0.0003
+              publisher: mistral
+              release_date: "2025-06-20"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/mistral-small-2603
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Mistral Small 4
+              input_cost_per_1k: 0.00015
+              max_tokens: 256000
+              name: mistral-small-2603
+              output_cost_per_1k: 0.0006
+              publisher: mistral
+              release_date: "2026-03-16"
+              status: stable
             - canonical_model_id: mistral/mistral-small-latest
               capabilities:
                 - chat
@@ -2459,11 +3113,77 @@ providers:
               publisher: mistral
               release_date: "2026-03-16"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/open-mistral-7b
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Mistral 7B
+              input_cost_per_1k: 0.00025
+              max_tokens: 8000
+              name: open-mistral-7b
+              output_cost_per_1k: 0.00025
+              publisher: mistral
+              release_date: "2023-09-27"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/open-mistral-nemo
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Open Mistral Nemo
+              input_cost_per_1k: 0.00015
+              max_tokens: 128000
+              name: open-mistral-nemo
+              output_cost_per_1k: 0.00015
+              publisher: mistral
+              release_date: "2024-07-01"
+              status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/open-mixtral-8x22b
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Mixtral 8x22B
+              input_cost_per_1k: 0.002
+              max_tokens: 64000
+              name: open-mixtral-8x22b
+              output_cost_per_1k: 0.006
+              publisher: mistral
+              release_date: "2024-04-17"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/open-mixtral-8x7b
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Mixtral 8x7B
+              input_cost_per_1k: 0.0007
+              max_tokens: 32000
+              name: open-mixtral-8x7b
+              output_cost_per_1k: 0.0007
+              publisher: mistral
+              release_date: "2023-12-11"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/pixtral-12b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Pixtral 12B
+              input_cost_per_1k: 0.00015
+              max_tokens: 128000
+              name: pixtral-12b
+              output_cost_per_1k: 0.00015
+              publisher: mistral
+              release_date: "2024-09-01"
+              status: stable
             - canonical_model_id: mistral/pixtral-large-latest
               capabilities:
                 - chat
-                - vision
                 - function_calling
+                - vision
               display_name: Pixtral Large
               input_cost_per_1k: 0.002
               max_tokens: 128000
@@ -2484,6 +3204,19 @@ providers:
               output_cost_per_1k: 0.015
               publisher: mistral
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: mistral/voxtral-small-latest
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Voxtral Small (latest)
+              input_cost_per_1k: 0.0001
+              max_tokens: 32000
+              name: voxtral-small-latest
+              output_cost_per_1k: 0.0003
+              publisher: mistral
+              release_date: "2025-07-15"
+              status: stable
         name: Mistral AI
     moonshot:
         base_url: https://api.moonshot.ai/v1
@@ -2499,7 +3232,7 @@ providers:
               output_cost_per_1k: 0.0025
               publisher: moonshot
               release_date: "2025-07-14"
-              status: stable
+              status: preview
             - canonical_model_id: moonshot/kimi-k2-0905-preview
               capabilities:
                 - chat
@@ -2511,7 +3244,7 @@ providers:
               output_cost_per_1k: 0.0025
               publisher: moonshot
               release_date: "2025-09-05"
-              status: stable
+              status: preview
             - canonical_model_id: moonshot/kimi-k2-thinking-turbo
               capabilities:
                 - chat
@@ -2549,11 +3282,12 @@ providers:
               output_cost_per_1k: 0.01
               publisher: moonshot
               release_date: "2025-09-05"
-              status: stable
+              status: preview
             - canonical_model_id: moonshot/kimi-k2.5
               capabilities:
                 - chat
                 - function_calling
+                - vision
                 - reasoning
               display_name: Kimi K2.5
               input_cost_per_1k: 0.0006
@@ -2577,8 +3311,7 @@ providers:
               publisher: moonshot
               release_date: "2026-04-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: moonshot/kimi-k2.7-code-highspeed
+            - canonical_model_id: moonshot/kimi-k2.7-code-highspeed
               capabilities:
                 - chat
                 - function_calling
@@ -2592,8 +3325,7 @@ providers:
               publisher: moonshot
               release_date: "2026-06-12"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: moonshot/kimi-k2.7-code
+            - canonical_model_id: moonshot/kimi-k2.7-code
               capabilities:
                 - chat
                 - function_calling
@@ -2607,8 +3339,7 @@ providers:
               publisher: moonshot
               release_date: "2026-06-12"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: moonshot/kimi-k3
+            - canonical_model_id: moonshot/kimi-k3
               capabilities:
                 - chat
                 - function_calling
@@ -2671,16 +3402,30 @@ providers:
               output_cost_per_1k: 0
               publisher: deepseek
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-flash-0731
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Flash 0731 (NVIDIA NIM)
+              input_cost_per_1k: 0
+              max_tokens: 1000000
+              name: deepseek-ai/deepseek-v4-flash-0731
+              output_cost_per_1k: 0
+              publisher: deepseek
+              release_date: "2026-07-31"
+              status: stable
             - canonical_model_id: deepseek/deepseek-v4-pro
               capabilities:
                 - chat
                 - function_calling
                 - reasoning
               display_name: DeepSeek V4 Pro (NIM)
-              input_cost_per_1k: 0.00174
+              input_cost_per_1k: 0.000435
               max_tokens: 1048576
               name: deepseek-ai/deepseek-v4-pro
-              output_cost_per_1k: 0.00348
+              output_cost_per_1k: 0.00087
               publisher: deepseek
               release_date: "2026-04-24"
               status: stable
@@ -2700,10 +3445,10 @@ providers:
                 - chat
                 - function_calling
               display_name: Llama 3.1 70B Instruct
-              input_cost_per_1k: 0.0009
-              max_tokens: 131072
+              input_cost_per_1k: 0
+              max_tokens: 128000
               name: meta/llama-3.1-70b-instruct
-              output_cost_per_1k: 0.0009
+              output_cost_per_1k: 0
               publisher: meta
               release_date: "2024-07-16"
               status: stable
@@ -2744,8 +3489,22 @@ providers:
               output_cost_per_1k: 0
               publisher: meta
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: minimax/minimax-m3
+            - added_in_version: 2.5.0
+              canonical_model_id: meta/muse-glimmer-30b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Muse Glimmer 30B (NVIDIA NIM)
+              input_cost_per_1k: 0
+              max_tokens: 131072
+              name: meta/muse-glimmer-30b
+              output_cost_per_1k: 0
+              publisher: meta
+              release_date: "2026-08-10"
+              status: stable
+            - canonical_model_id: minimax/minimax-m3
               capabilities:
                 - chat
                 - function_calling
@@ -2759,19 +3518,34 @@ providers:
               publisher: minimax
               release_date: "2026-06-01"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: moonshot/kimi-k3
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Kimi K3 (NVIDIA NIM)
+              input_cost_per_1k: 0
+              max_tokens: 1048576
+              name: moonshotai/kimi-k3
+              output_cost_per_1k: 0
+              publisher: moonshot
+              release_date: "2026-07-16"
+              status: stable
             - canonical_model_id: nvidia/llama-3.1-nemotron-70b-instruct
               capabilities:
                 - chat
                 - function_calling
               display_name: Nemotron 70B Instruct
-              input_cost_per_1k: 0.0012
-              max_tokens: 131072
+              input_cost_per_1k: 0
+              max_tokens: 128000
               name: nvidia/llama-3.1-nemotron-70b-instruct
-              output_cost_per_1k: 0.0012
+              output_cost_per_1k: 0
               publisher: nvidia
+              release_date: "2025-04-15"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: nvidia/nemotron-3-ultra-550b-a55b
+            - canonical_model_id: nvidia/nemotron-3-ultra-550b-a55b
               capabilities:
                 - chat
                 - function_calling
@@ -2784,6 +3558,20 @@ providers:
               publisher: nvidia
               release_date: "2026-06-04"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: nvidia/nemotron-3.5-lightning-30b-a3b
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Nemotron 3.5 Lightning 30B A3B (NVIDIA NIM)
+              input_cost_per_1k: 0
+              max_tokens: 262144
+              name: nvidia/nemotron-3.5-lightning-30b-a3b
+              output_cost_per_1k: 0
+              publisher: nvidia
+              release_date: "2026-08-11"
+              status: stable
             - canonical_model_id: nvidia/nv-embedqa-e5-v5
               capabilities:
                 - embeddings
@@ -2794,8 +3582,7 @@ providers:
               output_cost_per_1k: 0
               publisher: nvidia
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: stepfun/step-3.7-flash
+            - canonical_model_id: stepfun/step-3.7-flash
               capabilities:
                 - chat
                 - function_calling
@@ -2809,8 +3596,22 @@ providers:
               publisher: stepfun
               release_date: "2026-05-28"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: zai/glm-5.2
+            - added_in_version: 2.5.0
+              canonical_model_id: thinkingmachines/inkling
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Inkling (NVIDIA NIM)
+              input_cost_per_1k: 0
+              max_tokens: 1048576
+              name: thinkingmachines/inkling
+              output_cost_per_1k: 0
+              publisher: thinkingmachines
+              release_date: "2026-07-15"
+              status: stable
+            - canonical_model_id: zai/glm-5.2
               capabilities:
                 - chat
                 - function_calling
@@ -2846,10 +3647,10 @@ providers:
             - canonical_model_id: openai/chatgpt-image-latest
               capabilities:
                 - chat
-                - function_calling
+                - vision
               display_name: Chatgpt Image Latest
               input_cost_per_1k: 0
-              max_tokens: 128000
+              max_tokens: 0
               name: chatgpt-image-latest
               output_cost_per_1k: 0
               publisher: openai
@@ -2879,7 +3680,6 @@ providers:
             - canonical_model_id: openai/gpt-3.5-turbo
               capabilities:
                 - chat
-                - function_calling
               display_name: GPT-3.5 Turbo
               input_cost_per_1k: 0.0005
               max_tokens: 16385
@@ -2887,7 +3687,7 @@ providers:
               output_cost_per_1k: 0.0015
               publisher: openai
               release_date: "2023-03-01"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-4-turbo-2024-04-09
               capabilities:
                 - chat
@@ -2924,7 +3724,7 @@ providers:
               output_cost_per_1k: 0.03
               publisher: openai
               release_date: "2023-11-06"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-4.1-2025-04-14
               capabilities:
                 - chat
@@ -2956,7 +3756,7 @@ providers:
                 - vision
               display_name: GPT-4.1 Mini
               input_cost_per_1k: 0.0004
-              max_tokens: 128000
+              max_tokens: 1047576
               name: gpt-4.1-mini
               output_cost_per_1k: 0.0016
               publisher: openai
@@ -2981,12 +3781,12 @@ providers:
                 - vision
               display_name: GPT-4.1 Nano
               input_cost_per_1k: 0.0001
-              max_tokens: 128000
+              max_tokens: 1047576
               name: gpt-4.1-nano
               output_cost_per_1k: 0.0004
               publisher: openai
               release_date: "2025-04-14"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-4.1
               capabilities:
                 - chat
@@ -2994,7 +3794,7 @@ providers:
                 - vision
               display_name: GPT-4.1
               input_cost_per_1k: 0.002
-              max_tokens: 128000
+              max_tokens: 1047576
               name: gpt-4.1
               output_cost_per_1k: 0.008
               publisher: openai
@@ -3006,35 +3806,35 @@ providers:
                 - function_calling
               display_name: GPT-4
               input_cost_per_1k: 0.03
-              max_tokens: 128000
+              max_tokens: 8192
               name: gpt-4
               output_cost_per_1k: 0.06
               publisher: openai
               release_date: "2023-11-06"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-4o-2024-05-13
               capabilities:
                 - chat
                 - function_calling
                 - vision
               display_name: GPT 4o 2024 05 13
-              input_cost_per_1k: 0
+              input_cost_per_1k: 0.005
               max_tokens: 128000
               name: gpt-4o-2024-05-13
-              output_cost_per_1k: 0
+              output_cost_per_1k: 0.015
               publisher: openai
               release_date: "2024-05-13"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/gpt-4o-2024-08-06
               capabilities:
                 - chat
                 - function_calling
                 - vision
               display_name: GPT 4o 2024 08 06
-              input_cost_per_1k: 0
+              input_cost_per_1k: 0.0025
               max_tokens: 128000
               name: gpt-4o-2024-08-06
-              output_cost_per_1k: 0
+              output_cost_per_1k: 0.01
               publisher: openai
               release_date: "2024-08-06"
               status: stable
@@ -3044,10 +3844,10 @@ providers:
                 - function_calling
                 - vision
               display_name: GPT 4o 2024 11 20
-              input_cost_per_1k: 0
+              input_cost_per_1k: 0.0025
               max_tokens: 128000
               name: gpt-4o-2024-11-20
-              output_cost_per_1k: 0
+              output_cost_per_1k: 0.01
               publisher: openai
               release_date: "2024-11-20"
               status: stable
@@ -3346,10 +4146,10 @@ providers:
                 - function_calling
                 - vision
               display_name: GPT-4o
-              input_cost_per_1k: 0.005
+              input_cost_per_1k: 0.0025
               max_tokens: 128000
               name: gpt-4o
-              output_cost_per_1k: 0.015
+              output_cost_per_1k: 0.01
               publisher: openai
               release_date: "2024-05-13"
               status: stable
@@ -3590,11 +4390,12 @@ providers:
                 - chat
                 - function_calling
                 - vision
+                - reasoning
               display_name: Gpt 5.2 Chat Latest
-              input_cost_per_1k: 0
+              input_cost_per_1k: 0.00175
               max_tokens: 128000
               name: gpt-5.2-chat-latest
-              output_cost_per_1k: 0
+              output_cost_per_1k: 0.014
               publisher: openai
               release_date: "2025-12-11"
               status: stable
@@ -3629,11 +4430,12 @@ providers:
                 - chat
                 - function_calling
                 - vision
+                - reasoning
               display_name: GPT-5.2 Pro
-              input_cost_per_1k: 0
-              max_tokens: 128000
+              input_cost_per_1k: 0.021
+              max_tokens: 400000
               name: gpt-5.2-pro
-              output_cost_per_1k: 0
+              output_cost_per_1k: 0.168
               publisher: openai
               release_date: "2025-12-11"
               status: stable
@@ -3658,7 +4460,7 @@ providers:
                 - vision
               display_name: GPT-5.3 Chat (Latest)
               input_cost_per_1k: 0.00175
-              max_tokens: 400000
+              max_tokens: 128000
               name: gpt-5.3-chat-latest
               output_cost_per_1k: 0.014
               publisher: openai
@@ -3667,22 +4469,20 @@ providers:
             - canonical_model_id: openai/gpt-5.3-codex-spark
               capabilities:
                 - chat
-                - completions
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.3 Codex Spark
               input_cost_per_1k: 0.00175
-              max_tokens: 400000
+              max_tokens: 128000
               name: gpt-5.3-codex-spark
               output_cost_per_1k: 0.014
               publisher: openai
               release_date: "2026-02-05"
-              status: preview
+              status: stable
             - canonical_model_id: openai/gpt-5.3-codex
               capabilities:
                 - chat
-                - completions
                 - function_calling
                 - vision
                 - reasoning
@@ -3778,63 +4578,59 @@ providers:
               publisher: openai
               release_date: "2026-04-23"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-luna
+            - canonical_model_id: openai/gpt-5.6-luna
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Luna
-              input_cost_per_1k: 0.001
+              input_cost_per_1k: 0.0002
               max_tokens: 1050000
               name: gpt-5.6-luna
-              output_cost_per_1k: 0.006
+              output_cost_per_1k: 0.0012
               publisher: openai
               release_date: "2026-07-09"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-sol
+            - canonical_model_id: openai/gpt-5.6-sol
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Sol
-              input_cost_per_1k: 0.005
+              input_cost_per_1k: 0.004
               max_tokens: 1050000
               name: gpt-5.6-sol
-              output_cost_per_1k: 0.03
+              output_cost_per_1k: 0.02
               publisher: openai
               release_date: "2026-07-09"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-terra
+            - canonical_model_id: openai/gpt-5.6-terra
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Terra
-              input_cost_per_1k: 0.0025
+              input_cost_per_1k: 0.002
               max_tokens: 1050000
               name: gpt-5.6-terra
-              output_cost_per_1k: 0.015
+              output_cost_per_1k: 0.012
               publisher: openai
               release_date: "2026-07-09"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6
+            - canonical_model_id: openai/gpt-5.6
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6
-              input_cost_per_1k: 0.005
+              input_cost_per_1k: 0.004
               max_tokens: 1050000
               name: gpt-5.6
-              output_cost_per_1k: 0.03
+              output_cost_per_1k: 0.02
               publisher: openai
               release_date: "2026-07-09"
               status: stable
@@ -3910,10 +4706,10 @@ providers:
             - canonical_model_id: openai/gpt-image-1-mini
               capabilities:
                 - chat
-                - function_calling
+                - vision
               display_name: Gpt Image 1 Mini
               input_cost_per_1k: 0
-              max_tokens: 128000
+              max_tokens: 0
               name: gpt-image-1-mini
               output_cost_per_1k: 0
               publisher: openai
@@ -3922,10 +4718,10 @@ providers:
             - canonical_model_id: openai/gpt-image-1.5
               capabilities:
                 - chat
-                - function_calling
+                - vision
               display_name: Gpt Image 1.5
               input_cost_per_1k: 0
-              max_tokens: 128000
+              max_tokens: 0
               name: gpt-image-1.5
               output_cost_per_1k: 0
               publisher: openai
@@ -3934,17 +4730,16 @@ providers:
             - canonical_model_id: openai/gpt-image-1
               capabilities:
                 - chat
-                - function_calling
+                - vision
               display_name: Gpt Image 1
               input_cost_per_1k: 0
-              max_tokens: 128000
+              max_tokens: 0
               name: gpt-image-1
               output_cost_per_1k: 0
               publisher: openai
               release_date: "2025-04-24"
-              status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-realtime-2.1
+              status: deprecated
+            - canonical_model_id: openai/gpt-realtime-2.1
               capabilities:
                 - chat
                 - function_calling
@@ -4039,18 +4834,22 @@ providers:
               capabilities:
                 - chat
                 - function_calling
+                - vision
+                - reasoning
               display_name: O1 Pro
-              input_cost_per_1k: 0
+              input_cost_per_1k: 0.15
               max_tokens: 200000
               name: o1-pro
-              output_cost_per_1k: 0
+              output_cost_per_1k: 0.6
               publisher: openai
               release_date: "2025-03-19"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/o1
               capabilities:
                 - chat
                 - function_calling
+                - vision
+                - reasoning
               display_name: O1
               input_cost_per_1k: 0.015
               max_tokens: 200000
@@ -4058,7 +4857,7 @@ providers:
               output_cost_per_1k: 0.06
               publisher: openai
               release_date: "2024-12-05"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/o3-2025-04-16
               capabilities:
                 - chat
@@ -4099,6 +4898,7 @@ providers:
               capabilities:
                 - chat
                 - function_calling
+                - reasoning
               display_name: O3 Mini
               input_cost_per_1k: 0.0011
               max_tokens: 200000
@@ -4106,7 +4906,7 @@ providers:
               output_cost_per_1k: 0.0044
               publisher: openai
               release_date: "2024-12-20"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/o3-pro
               capabilities:
                 - chat
@@ -4181,7 +4981,7 @@ providers:
               output_cost_per_1k: 0.0044
               publisher: openai
               release_date: "2025-04-16"
-              status: stable
+              status: deprecated
             - canonical_model_id: openai/omni-moderation-2024-09-26
               capabilities:
                 - chat
@@ -4228,7 +5028,7 @@ providers:
               status: stable
             - canonical_model_id: openai/text-embedding-3-large
               capabilities:
-                - embeddings
+                - chat
               display_name: Text Embedding 3 Large
               input_cost_per_1k: 0.00013
               max_tokens: 8191
@@ -4239,7 +5039,7 @@ providers:
               status: stable
             - canonical_model_id: openai/text-embedding-3-small
               capabilities:
-                - embeddings
+                - chat
               display_name: Text Embedding 3 Small
               input_cost_per_1k: 2e-05
               max_tokens: 8191
@@ -4250,10 +5050,10 @@ providers:
               status: stable
             - canonical_model_id: openai/text-embedding-ada-002
               capabilities:
-                - embeddings
+                - chat
               display_name: Text Embedding Ada 002
               input_cost_per_1k: 0.0001
-              max_tokens: 8191
+              max_tokens: 8192
               name: text-embedding-ada-002
               output_cost_per_1k: 0
               publisher: openai
@@ -4263,8 +5063,7 @@ providers:
     openrouter:
         base_url: https://openrouter.ai/api/v1
         models:
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-fable-5
+            - canonical_model_id: anthropic/claude-fable-5
               capabilities:
                 - chat
                 - function_calling
@@ -4306,8 +5105,7 @@ providers:
               publisher: anthropic
               release_date: "2026-04-16"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-4.8-fast
+            - canonical_model_id: anthropic/claude-opus-4.8-fast
               capabilities:
                 - chat
                 - function_calling
@@ -4321,8 +5119,7 @@ providers:
               publisher: anthropic
               release_date: "2026-05-28"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-4.8
+            - canonical_model_id: anthropic/claude-opus-4.8
               capabilities:
                 - chat
                 - function_calling
@@ -4336,8 +5133,7 @@ providers:
               publisher: anthropic
               release_date: "2026-05-28"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-5-fast
+            - canonical_model_id: anthropic/claude-opus-5-fast
               capabilities:
                 - chat
                 - function_calling
@@ -4351,8 +5147,7 @@ providers:
               publisher: anthropic
               release_date: "2026-07-24"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-5
+            - canonical_model_id: anthropic/claude-opus-5
               capabilities:
                 - chat
                 - function_calling
@@ -4385,16 +5180,16 @@ providers:
                 - chat
                 - function_calling
                 - vision
+                - reasoning
               display_name: Claude Sonnet 4
               input_cost_per_1k: 0.003
-              max_tokens: 200000
+              max_tokens: 1000000
               name: anthropic/claude-sonnet-4
               output_cost_per_1k: 0.015
               publisher: anthropic
               release_date: "2025-05-22"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-sonnet-5
+            - canonical_model_id: anthropic/claude-sonnet-5
               capabilities:
                 - chat
                 - function_calling
@@ -4408,17 +5203,76 @@ providers:
               publisher: anthropic
               release_date: "2026-06-30"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: bytedance-seed/seed-2-1-turbo
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Seed 2.1 Turbo (OpenRouter)
+              input_cost_per_1k: 0.0005
+              max_tokens: 262144
+              name: bytedance-seed/seed-2-1-turbo
+              output_cost_per_1k: 0.0025
+              publisher: bytedance-seed
+              release_date: "2026-08-12"
+              status: stable
             - canonical_model_id: deepseek/deepseek-r1
               capabilities:
                 - chat
                 - function_calling
+                - reasoning
               display_name: DeepSeek R1
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.0007
               max_tokens: 64000
               name: deepseek/deepseek-r1
-              output_cost_per_1k: 0.008
+              output_cost_per_1k: 0.0025
               publisher: deepseek
               release_date: "2025-01-20"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-flash-0731
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Flash 0731 (OpenRouter)
+              input_cost_per_1k: 4e-05
+              max_tokens: 1310720
+              name: deepseek/deepseek-v4-flash-0731
+              output_cost_per_1k: 8e-05
+              publisher: deepseek
+              release_date: "2026-07-31"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-flash-vision-exp
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: DeepSeek V4 Flash Vision Exp (OpenRouter)
+              input_cost_per_1k: 0.00022
+              max_tokens: 1048576
+              name: deepseek/deepseek-v4-flash-vision-exp
+              output_cost_per_1k: 0.00066
+              publisher: deepseek
+              release_date: "2026-08-21"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-pro-0813
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Pro 0813 (OpenRouter)
+              input_cost_per_1k: 0.001122
+              max_tokens: 1048576
+              name: deepseek/deepseek-v4-pro-0813
+              output_cost_per_1k: 0.003366
+              publisher: deepseek
+              release_date: "2026-08-12"
               status: stable
             - canonical_model_id: deepseek/deepseek-v4-pro
               capabilities:
@@ -4426,10 +5280,10 @@ providers:
                 - function_calling
                 - reasoning
               display_name: DeepSeek V4 Pro (OR)
-              input_cost_per_1k: 0.00174
+              input_cost_per_1k: 0.000572808
               max_tokens: 1048576
               name: deepseek/deepseek-v4-pro
-              output_cost_per_1k: 0.00348
+              output_cost_per_1k: 0.001145616
               publisher: deepseek
               release_date: "2026-04-24"
               status: stable
@@ -4438,11 +5292,12 @@ providers:
                 - chat
                 - function_calling
                 - vision
+                - reasoning
               display_name: Gemini 2.5 Pro
-              input_cost_per_1k: 0.0035
+              input_cost_per_1k: 0.00125
               max_tokens: 1048576
               name: google/gemini-2.5-pro
-              output_cost_per_1k: 0.0105
+              output_cost_per_1k: 0.01
               publisher: google
               release_date: "2025-06-17"
               status: stable
@@ -4459,8 +5314,7 @@ providers:
               output_cost_per_1k: 0.012
               publisher: google
               status: preview
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-3.5-flash-lite
+            - canonical_model_id: google/gemini-3.5-flash-lite
               capabilities:
                 - chat
                 - function_calling
@@ -4474,8 +5328,7 @@ providers:
               publisher: google
               release_date: "2026-07-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-3.5-flash
+            - canonical_model_id: google/gemini-3.5-flash
               capabilities:
                 - chat
                 - function_calling
@@ -4489,35 +5342,78 @@ providers:
               publisher: google
               release_date: "2026-05-19"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-3.6-flash
+            - canonical_model_id: google/gemini-3.6-flash
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: Gemini 3.6 Flash (OpenRouter)
-              input_cost_per_1k: 0.0015
+              input_cost_per_1k: 0.00075
               max_tokens: 1048576
               name: google/gemini-3.6-flash
-              output_cost_per_1k: 0.0075
+              output_cost_per_1k: 0.00375
               publisher: google
               release_date: "2026-07-21"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: google/gemini-3.7-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemini 3.7 Flash (OpenRouter)
+              input_cost_per_1k: 0.000375
+              max_tokens: 1048576
+              name: google/gemini-3.7-flash
+              output_cost_per_1k: 0.001875
+              publisher: google
+              release_date: "2026-08-13"
               status: stable
             - canonical_model_id: meta/llama-3.3-70b-instruct
               capabilities:
                 - chat
                 - function_calling
               display_name: Llama 3.3 70B Instruct
-              input_cost_per_1k: 0.00088
+              input_cost_per_1k: 0.0001
               max_tokens: 131072
               name: meta-llama/llama-3.3-70b-instruct
-              output_cost_per_1k: 0.00088
+              output_cost_per_1k: 0.00032
               publisher: meta
               release_date: "2024-12-06"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: minimax/minimax-m3
+            - added_in_version: 2.5.0
+              canonical_model_id: meta/muse-glimmer-30b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Muse Glimmer 30B (OpenRouter)
+              input_cost_per_1k: 0.00035
+              max_tokens: 131072
+              name: meta/muse-glimmer-30b
+              output_cost_per_1k: 0.0015
+              publisher: meta
+              release_date: "2026-08-10"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: meta/muse-spark-1.2
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Muse Spark 1.2 (OpenRouter)
+              input_cost_per_1k: 0.00125
+              max_tokens: 1048576
+              name: meta/muse-spark-1.2
+              output_cost_per_1k: 0.00425
+              publisher: meta
+              release_date: "2026-08-05"
+              status: stable
+            - canonical_model_id: minimax/minimax-m3
               capabilities:
                 - chat
                 - function_calling
@@ -4536,10 +5432,10 @@ providers:
                 - chat
                 - function_calling
               display_name: Mistral Large
-              input_cost_per_1k: 0.003
+              input_cost_per_1k: 0.002
               max_tokens: 128000
               name: mistralai/mistral-large
-              output_cost_per_1k: 0.009
+              output_cost_per_1k: 0.006
               publisher: mistralai
               release_date: "2024-02-26"
               status: stable
@@ -4557,23 +5453,21 @@ providers:
               publisher: moonshot
               release_date: "2026-04-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: moonshot/kimi-k2.7-code
+            - canonical_model_id: moonshot/kimi-k2.7-code
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: Kimi K2.7 Code (OpenRouter)
-              input_cost_per_1k: 0.00073
+              input_cost_per_1k: 0.00067
               max_tokens: 262144
               name: moonshotai/kimi-k2.7-code
-              output_cost_per_1k: 0.0035
+              output_cost_per_1k: 0.0034
               publisher: moonshot
               release_date: "2026-06-12"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: moonshot/kimi-k3
+            - canonical_model_id: moonshot/kimi-k3
               capabilities:
                 - chat
                 - function_calling
@@ -4587,8 +5481,7 @@ providers:
               publisher: moonshot
               release_date: "2026-07-16"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: nvidia/nemotron-3-ultra-550b-a55b
+            - canonical_model_id: nvidia/nemotron-3-ultra-550b-a55b
               capabilities:
                 - chat
                 - function_calling
@@ -4600,6 +5493,20 @@ providers:
               output_cost_per_1k: 0.0036
               publisher: nvidia
               release_date: "2026-06-04"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: nvidia/nemotron-3.5-lightning
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Nemotron 3.5 Lightning 30B A3B (OpenRouter)
+              input_cost_per_1k: 8e-05
+              max_tokens: 262144
+              name: nvidia/nemotron-3.5-lightning
+              output_cost_per_1k: 0.0002
+              publisher: nvidia
+              release_date: "2026-08-11"
               status: stable
             - canonical_model_id: openai/gpt-3.5-turbo
               capabilities:
@@ -4632,7 +5539,7 @@ providers:
                 - function_calling
               display_name: GPT-4
               input_cost_per_1k: 0.03
-              max_tokens: 8192
+              max_tokens: 8191
               name: openai/gpt-4
               output_cost_per_1k: 0.06
               publisher: openai
@@ -4657,10 +5564,10 @@ providers:
                 - function_calling
                 - vision
               display_name: GPT-4o
-              input_cost_per_1k: 0.005
+              input_cost_per_1k: 0.0025
               max_tokens: 128000
               name: openai/gpt-4o
-              output_cost_per_1k: 0.015
+              output_cost_per_1k: 0.01
               publisher: openai
               release_date: "2024-05-13"
               status: stable
@@ -4678,93 +5585,87 @@ providers:
               publisher: openai
               release_date: "2026-04-23"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-luna-pro
+            - canonical_model_id: openai/gpt-5.6-luna-pro
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Luna Pro (OpenRouter)
-              input_cost_per_1k: 0.001
+              input_cost_per_1k: 0.0002
               max_tokens: 1050000
               name: openai/gpt-5.6-luna-pro
-              output_cost_per_1k: 0.006
+              output_cost_per_1k: 0.0012
               publisher: openai
               release_date: "2026-07-09"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-luna
+            - canonical_model_id: openai/gpt-5.6-luna
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Luna (OpenRouter)
-              input_cost_per_1k: 0.001
+              input_cost_per_1k: 0.0002
               max_tokens: 1050000
               name: openai/gpt-5.6-luna
-              output_cost_per_1k: 0.006
+              output_cost_per_1k: 0.0012
               publisher: openai
               release_date: "2026-07-09"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-sol-pro
+            - canonical_model_id: openai/gpt-5.6-sol-pro
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Sol Pro (OpenRouter)
-              input_cost_per_1k: 0.005
+              input_cost_per_1k: 0.002
               max_tokens: 1050000
               name: openai/gpt-5.6-sol-pro
-              output_cost_per_1k: 0.03
+              output_cost_per_1k: 0.01
               publisher: openai
               release_date: "2026-07-09"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-sol
+            - canonical_model_id: openai/gpt-5.6-sol
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Sol (OpenRouter)
-              input_cost_per_1k: 0.005
+              input_cost_per_1k: 0.002
               max_tokens: 1050000
               name: openai/gpt-5.6-sol
-              output_cost_per_1k: 0.03
+              output_cost_per_1k: 0.01
               publisher: openai
               release_date: "2026-07-09"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-terra-pro
+            - canonical_model_id: openai/gpt-5.6-terra-pro
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Terra Pro (OpenRouter)
-              input_cost_per_1k: 0.0025
+              input_cost_per_1k: 0.002
               max_tokens: 1050000
               name: openai/gpt-5.6-terra-pro
-              output_cost_per_1k: 0.015
+              output_cost_per_1k: 0.012
               publisher: openai
               release_date: "2026-07-09"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: openai/gpt-5.6-terra
+            - canonical_model_id: openai/gpt-5.6-terra
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: GPT-5.6 Terra (OpenRouter)
-              input_cost_per_1k: 0.0025
+              input_cost_per_1k: 0.002
               max_tokens: 1050000
               name: openai/gpt-5.6-terra
-              output_cost_per_1k: 0.015
+              output_cost_per_1k: 0.012
               publisher: openai
               release_date: "2026-07-09"
               status: stable
@@ -4802,8 +5703,7 @@ providers:
               output_cost_per_1k: 0
               publisher: openai
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: qwen/qwen3.7-max
+            - canonical_model_id: qwen/qwen3.7-max
               capabilities:
                 - chat
                 - function_calling
@@ -4816,8 +5716,7 @@ providers:
               publisher: qwen
               release_date: "2026-05-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: qwen/qwen3.7-plus
+            - canonical_model_id: qwen/qwen3.7-plus
               capabilities:
                 - chat
                 - function_calling
@@ -4831,8 +5730,66 @@ providers:
               publisher: qwen
               release_date: "2026-06-02"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: stepfun/step-3.7-flash
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.8-2.4t-a95b
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Qwen3.8 2.4T A95B (OpenRouter)
+              input_cost_per_1k: 0.002
+              max_tokens: 1048576
+              name: qwen/qwen3.8-2.4t-a95b
+              output_cost_per_1k: 0.006
+              publisher: qwen
+              release_date: "2026-08-12"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.8-27b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.8 27B (OpenRouter)
+              input_cost_per_1k: 0.0004
+              max_tokens: 1000000
+              name: qwen/qwen3.8-27b
+              output_cost_per_1k: 0.00255
+              publisher: qwen
+              release_date: "2026-08-14"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.8-max
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.8 Max (OpenRouter)
+              input_cost_per_1k: 0.002
+              max_tokens: 1000000
+              name: qwen/qwen3.8-max
+              output_cost_per_1k: 0.006
+              publisher: qwen
+              release_date: "2026-08-03"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: sakana/sakana-namazu
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Sakana Namazu (OpenRouter)
+              input_cost_per_1k: 0.00095
+              max_tokens: 262144
+              name: sakana/sakana-namazu
+              output_cost_per_1k: 0.004
+              publisher: sakana
+              release_date: "2026-08-03"
+              status: stable
+            - canonical_model_id: stepfun/step-3.7-flash
               capabilities:
                 - chat
                 - function_calling
@@ -4846,20 +5803,60 @@ providers:
               publisher: stepfun
               release_date: "2026-05-29"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: thinkingmachines/inkling
+            - added_in_version: 2.5.0
+              canonical_model_id: tencent/hy-mt2-30b-a3b
+              capabilities:
+                - chat
+              display_name: Hy-MT2-30B-A3B (OpenRouter)
+              input_cost_per_1k: 7.4e-05
+              max_tokens: 8192
+              name: tencent/hy-mt2-30b-a3b
+              output_cost_per_1k: 0.000295
+              publisher: tencent
+              release_date: "2026-08-20"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: thinkingmachines/inkling-small
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Inkling Small (OpenRouter)
+              input_cost_per_1k: 0.00045
+              max_tokens: 1048576
+              name: thinkingmachines/inkling-small
+              output_cost_per_1k: 0.0012
+              publisher: thinkingmachines
+              release_date: "2026-07-30"
+              status: stable
+            - canonical_model_id: thinkingmachines/inkling
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: Inkling (OpenRouter)
-              input_cost_per_1k: 0.001
+              input_cost_per_1k: 0.00095
               max_tokens: 1048576
               name: thinkingmachines/inkling
               output_cost_per_1k: 0.00405
               publisher: thinkingmachines
               release_date: "2026-07-15"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: upstage/solar-pro4
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Solar Pro 4 (OpenRouter)
+              input_cost_per_1k: 3e-05
+              max_tokens: 524288
+              name: upstage/solar-pro4
+              output_cost_per_1k: 0.00012
+              publisher: upstage
+              release_date: "2026-08-10"
               status: stable
             - canonical_model_id: xai/grok-3-beta
               capabilities:
@@ -4872,8 +5869,7 @@ providers:
               output_cost_per_1k: 0.015
               publisher: xai
               status: preview
-            - added_in_version: 2.4.0
-              canonical_model_id: xai/grok-4.5
+            - canonical_model_id: xai/grok-4.5
               capabilities:
                 - chat
                 - function_calling
@@ -4887,6 +5883,21 @@ providers:
               publisher: xai
               release_date: "2026-07-08"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: xai/grok-4.6
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Grok 4.6 (OpenRouter)
+              input_cost_per_1k: 0.002
+              max_tokens: 500000
+              name: x-ai/grok-4.6
+              output_cost_per_1k: 0.006
+              publisher: xai
+              release_date: "2026-08-12"
+              status: stable
             - canonical_model_id: xai/grok-4
               capabilities:
                 - chat
@@ -4899,19 +5910,32 @@ providers:
               output_cost_per_1k: 0.015
               publisher: xai
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: zai/glm-5.2
+            - canonical_model_id: zai/glm-5.2
               capabilities:
                 - chat
                 - function_calling
                 - reasoning
               display_name: GLM-5.2 (OpenRouter)
-              input_cost_per_1k: 0.0006692
+              input_cost_per_1k: 0.00119
               max_tokens: 1048576
               name: z-ai/glm-5.2
-              output_cost_per_1k: 0.0021032
+              output_cost_per_1k: 0.00374
               publisher: zai
               release_date: "2026-06-13"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: zai/glm-5.3
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: GLM-5.3 (OpenRouter)
+              input_cost_per_1k: 0.0014
+              max_tokens: 1048576
+              name: z-ai/glm-5.3
+              output_cost_per_1k: 0.0044
+              publisher: zai
+              release_date: "2026-08-14"
               status: stable
         name: OpenRouter
     perplexity:
@@ -4921,7 +5945,6 @@ providers:
               capabilities:
                 - chat
                 - reasoning
-                - search
               display_name: Sonar Deep Research
               input_cost_per_1k: 0.002
               max_tokens: 128000
@@ -4929,11 +5952,11 @@ providers:
               output_cost_per_1k: 0.008
               publisher: perplexity
               release_date: "2025-02-01"
-              status: preview
+              status: stable
             - canonical_model_id: perplexity/sonar-pro
               capabilities:
                 - chat
-                - search
+                - vision
               display_name: Sonar Pro
               input_cost_per_1k: 0.003
               max_tokens: 200000
@@ -4945,8 +5968,8 @@ providers:
             - canonical_model_id: perplexity/sonar-reasoning-pro
               capabilities:
                 - chat
+                - vision
                 - reasoning
-                - search
               display_name: Sonar Reasoning Pro
               input_cost_per_1k: 0.002
               max_tokens: 128000
@@ -4968,7 +5991,6 @@ providers:
             - canonical_model_id: perplexity/sonar
               capabilities:
                 - chat
-                - search
               display_name: Sonar
               input_cost_per_1k: 0.001
               max_tokens: 128000
@@ -4981,16 +6003,127 @@ providers:
     qwen:
         base_url: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
         models:
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/deepseek-v4-flash-0731
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Flash 0731
+              input_cost_per_1k: 0.0002
+              max_tokens: 1000000
+              name: deepseek-v4-flash-0731
+              output_cost_per_1k: 0.0004
+              publisher: qwen
+              release_date: "2026-07-31"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/glm-5.2
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: GLM-5.2
+              input_cost_per_1k: 0.0014
+              max_tokens: 1000000
+              name: glm-5.2
+              output_cost_per_1k: 0.0044
+              publisher: qwen
+              release_date: "2026-06-13"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qvq-max
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: QVQ Max
+              input_cost_per_1k: 0.0012
+              max_tokens: 131072
+              name: qvq-max
+              output_cost_per_1k: 0.0048
+              publisher: qwen
+              release_date: "2025-03-25"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen-flash
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Qwen Flash
+              input_cost_per_1k: 5e-05
+              max_tokens: 1000000
+              name: qwen-flash
+              output_cost_per_1k: 0.0004
+              publisher: qwen
+              release_date: "2025-07-28"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen-max
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen Max
+              input_cost_per_1k: 0.0016
+              max_tokens: 32768
+              name: qwen-max
+              output_cost_per_1k: 0.0064
+              publisher: qwen
+              release_date: "2024-04-03"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen-plus-character-ja
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen Plus Character (Japanese)
+              input_cost_per_1k: 0.0005
+              max_tokens: 8192
+              name: qwen-plus-character-ja
+              output_cost_per_1k: 0.0014
+              publisher: qwen
+              release_date: 2024-01
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen-plus
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Qwen Plus
+              input_cost_per_1k: 0.0004
+              max_tokens: 1000000
+              name: qwen-plus
+              output_cost_per_1k: 0.0012
+              publisher: qwen
+              release_date: "2024-01-25"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen-turbo
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Qwen Turbo
+              input_cost_per_1k: 5e-05
+              max_tokens: 1000000
+              name: qwen-turbo
+              output_cost_per_1k: 0.0002
+              publisher: qwen
+              release_date: "2024-11-01"
+              status: stable
             - canonical_model_id: qwen/qwen-vl-max
               capabilities:
                 - chat
                 - function_calling
                 - vision
               display_name: Qwen VL Max
-              input_cost_per_1k: 0.003
+              input_cost_per_1k: 0.0008
               max_tokens: 131072
               name: qwen-vl-max
-              output_cost_per_1k: 0.009
+              output_cost_per_1k: 0.0032
               publisher: qwen
               release_date: "2024-04-08"
               status: stable
@@ -5000,12 +6133,92 @@ providers:
                 - function_calling
                 - vision
               display_name: Qwen VL Plus
-              input_cost_per_1k: 0.001
+              input_cost_per_1k: 0.00021
               max_tokens: 131072
               name: qwen-vl-plus
-              output_cost_per_1k: 0.003
+              output_cost_per_1k: 0.00063
               publisher: qwen
               release_date: "2024-01-25"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen2-5-14b-instruct
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen2.5 14B Instruct
+              input_cost_per_1k: 0.00035
+              max_tokens: 131072
+              name: qwen2-5-14b-instruct
+              output_cost_per_1k: 0.0014
+              publisher: qwen
+              release_date: 2024-09
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen2-5-32b-instruct
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen2.5 32B Instruct
+              input_cost_per_1k: 0.0007
+              max_tokens: 131072
+              name: qwen2-5-32b-instruct
+              output_cost_per_1k: 0.0028
+              publisher: qwen
+              release_date: 2024-09
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen2-5-72b-instruct
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen2.5 72B Instruct
+              input_cost_per_1k: 0.0014
+              max_tokens: 131072
+              name: qwen2-5-72b-instruct
+              output_cost_per_1k: 0.0056
+              publisher: qwen
+              release_date: 2024-09
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen2-5-7b-instruct
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen2.5 7B Instruct
+              input_cost_per_1k: 0.000175
+              max_tokens: 131072
+              name: qwen2-5-7b-instruct
+              output_cost_per_1k: 0.0007
+              publisher: qwen
+              release_date: 2024-09
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen2-5-vl-72b-instruct
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Qwen2.5-VL 72B Instruct
+              input_cost_per_1k: 0.0028
+              max_tokens: 131072
+              name: qwen2-5-vl-72b-instruct
+              output_cost_per_1k: 0.0084
+              publisher: qwen
+              release_date: 2024-09
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen2-5-vl-7b-instruct
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Qwen2.5-VL 7B Instruct
+              input_cost_per_1k: 0.00035
+              max_tokens: 131072
+              name: qwen2-5-vl-7b-instruct
+              output_cost_per_1k: 0.00105
+              publisher: qwen
+              release_date: 2024-09
               status: stable
             - canonical_model_id: qwen/qwen2.5-72b-instruct
               capabilities:
@@ -5022,11 +6235,12 @@ providers:
               capabilities:
                 - chat
                 - function_calling
+                - reasoning
               display_name: Qwen3 14B
-              input_cost_per_1k: 0.0002
+              input_cost_per_1k: 0.00035
               max_tokens: 131072
               name: qwen3-14b
-              output_cost_per_1k: 0.0006
+              output_cost_per_1k: 0.0014
               publisher: qwen
               release_date: 2025-04
               status: stable
@@ -5060,11 +6274,25 @@ providers:
               capabilities:
                 - chat
                 - function_calling
+                - reasoning
               display_name: Qwen3 8B
-              input_cost_per_1k: 0.0001
+              input_cost_per_1k: 0.00018
               max_tokens: 131072
               name: qwen3-8b
-              output_cost_per_1k: 0.0004
+              output_cost_per_1k: 0.0007
+              publisher: qwen
+              release_date: 2025-04
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3-coder-30b-a3b-instruct
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen3-Coder 30B-A3B Instruct
+              input_cost_per_1k: 0.00045
+              max_tokens: 262144
+              name: qwen3-coder-30b-a3b-instruct
+              output_cost_per_1k: 0.00225
               publisher: qwen
               release_date: 2025-04
               status: stable
@@ -5072,20 +6300,31 @@ providers:
               capabilities:
                 - chat
                 - function_calling
-                - coding
               display_name: Qwen3 Coder 480B-A35B
-              input_cost_per_1k: 0.002
+              input_cost_per_1k: 0.0015
               max_tokens: 262144
               name: qwen3-coder-480b-a35b-instruct
-              output_cost_per_1k: 0.002
+              output_cost_per_1k: 0.0075
               publisher: qwen
               release_date: 2025-04
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3-coder-flash
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen3 Coder Flash
+              input_cost_per_1k: 0.0003
+              max_tokens: 1000000
+              name: qwen3-coder-flash
+              output_cost_per_1k: 0.0015
+              publisher: qwen
+              release_date: "2025-07-28"
               status: stable
             - canonical_model_id: qwen/qwen3-coder-plus
               capabilities:
                 - chat
                 - function_calling
-                - coding
               display_name: Qwen3 Coder Plus
               input_cost_per_1k: 0.001
               max_tokens: 1048576
@@ -5105,6 +6344,19 @@ providers:
               output_cost_per_1k: 0.006
               publisher: qwen
               release_date: "2025-09-23"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3-next-80b-a3b-instruct
+              capabilities:
+                - chat
+                - function_calling
+              display_name: Qwen3-Next 80B-A3B Instruct
+              input_cost_per_1k: 0.0005
+              max_tokens: 131072
+              name: qwen3-next-80b-a3b-instruct
+              output_cost_per_1k: 0.002
+              publisher: qwen
+              release_date: 2025-09
               status: stable
             - canonical_model_id: qwen/qwen3-next-80b-a3b-thinking
               capabilities:
@@ -5159,6 +6411,36 @@ providers:
               output_cost_per_1k: 0
               publisher: qwen
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3-vl-235b-a22b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3-VL 235B-A22B
+              input_cost_per_1k: 0.0007
+              max_tokens: 131072
+              name: qwen3-vl-235b-a22b
+              output_cost_per_1k: 0.0028
+              publisher: qwen
+              release_date: 2025-04
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3-vl-30b-a3b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3-VL 30B-A3B
+              input_cost_per_1k: 0.0002
+              max_tokens: 131072
+              name: qwen3-vl-30b-a3b
+              output_cost_per_1k: 0.0008
+              publisher: qwen
+              release_date: 2025-04
+              status: stable
             - canonical_model_id: qwen/qwen3-vl-plus
               capabilities:
                 - chat
@@ -5187,6 +6469,51 @@ providers:
               publisher: qwen
               release_date: "2026-02-23"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.5-27b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.5 27B
+              input_cost_per_1k: 0.0003
+              max_tokens: 262144
+              name: qwen3.5-27b
+              output_cost_per_1k: 0.0024
+              publisher: qwen
+              release_date: "2026-02-23"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.5-35b-a3b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.5 35B-A3B
+              input_cost_per_1k: 0.00025
+              max_tokens: 262144
+              name: qwen3.5-35b-a3b
+              output_cost_per_1k: 0.002
+              publisher: qwen
+              release_date: "2026-02-23"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.5-397b-a17b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.5 397B-A17B
+              input_cost_per_1k: 0.0006
+              max_tokens: 262144
+              name: qwen3.5-397b-a17b
+              output_cost_per_1k: 0.0036
+              publisher: qwen
+              release_date: "2026-02-15"
+              status: stable
             - canonical_model_id: qwen/qwen3.5-flash
               capabilities:
                 - chat
@@ -5204,16 +6531,90 @@ providers:
                 - chat
                 - function_calling
                 - vision
+                - reasoning
               display_name: Qwen3.5 Plus
-              input_cost_per_1k: 0.0008
+              input_cost_per_1k: 0.0004
               max_tokens: 1000000
               name: qwen3.5-plus
-              output_cost_per_1k: 0.002
+              output_cost_per_1k: 0.0024
               publisher: qwen
               release_date: "2026-02-16"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: qwen/qwen3.7-max
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.6-27b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.6 27B
+              input_cost_per_1k: 0.0006
+              max_tokens: 262144
+              name: qwen3.6-27b
+              output_cost_per_1k: 0.0036
+              publisher: qwen
+              release_date: "2026-04-22"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.6-35b-a3b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.6 35B-A3B
+              input_cost_per_1k: 0.000248
+              max_tokens: 262144
+              name: qwen3.6-35b-a3b
+              output_cost_per_1k: 0.001485
+              publisher: qwen
+              release_date: "2026-04-17"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.6-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.6 Flash
+              input_cost_per_1k: 0.0001875
+              max_tokens: 1000000
+              name: qwen3.6-flash
+              output_cost_per_1k: 0.001125
+              publisher: qwen
+              release_date: "2026-04-27"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.6-max-preview
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: Qwen3.6 Max Preview
+              input_cost_per_1k: 0.0013
+              max_tokens: 262144
+              name: qwen3.6-max-preview
+              output_cost_per_1k: 0.0078
+              publisher: qwen
+              release_date: "2026-04-20"
+              status: preview
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.6-plus
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.6 Plus
+              input_cost_per_1k: 0.0005
+              max_tokens: 1000000
+              name: qwen3.6-plus
+              output_cost_per_1k: 0.003
+              publisher: qwen
+              release_date: "2026-04-02"
+              status: stable
+            - canonical_model_id: qwen/qwen3.7-max
               capabilities:
                 - chat
                 - function_calling
@@ -5226,8 +6627,7 @@ providers:
               publisher: qwen
               release_date: "2026-05-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: qwen/qwen3.7-plus
+            - canonical_model_id: qwen/qwen3.7-plus
               capabilities:
                 - chat
                 - function_calling
@@ -5241,15 +6641,31 @@ providers:
               publisher: qwen
               release_date: "2026-06-02"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: qwen/qwen3.8-max
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Qwen3.8 Max
+              input_cost_per_1k: 0.002
+              max_tokens: 1000000
+              name: qwen3.8-max
+              output_cost_per_1k: 0.006
+              publisher: qwen
+              release_date: "2026-08-03"
+              status: stable
             - canonical_model_id: qwen/qwq-plus
               capabilities:
                 - chat
                 - function_calling
+                - reasoning
               display_name: QwQ Plus
               input_cost_per_1k: 0.0008
               max_tokens: 131072
               name: qwq-plus
-              output_cost_per_1k: 0.002
+              output_cost_per_1k: 0.0024
               publisher: qwen
               release_date: "2025-03-05"
               status: stable
@@ -5267,8 +6683,7 @@ providers:
     together:
         base_url: https://api.together.xyz/v1
         models:
-            - added_in_version: 2.4.0
-              canonical_model_id: minimax/minimax-m3
+            - canonical_model_id: minimax/minimax-m3
               capabilities:
                 - chat
                 - function_calling
@@ -5297,7 +6712,6 @@ providers:
               capabilities:
                 - chat
                 - function_calling
-                - coding
               display_name: Qwen3 Coder 480B FP8 (Together)
               input_cost_per_1k: 0.002
               max_tokens: 262144
@@ -5305,9 +6719,8 @@ providers:
               output_cost_per_1k: 0.002
               publisher: qwen
               release_date: "2025-07-23"
-              status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: qwen/qwen3.7-max
+              status: deprecated
+            - canonical_model_id: qwen/qwen3.7-max
               capabilities:
                 - chat
                 - function_calling
@@ -5331,16 +6744,44 @@ providers:
               publisher: deepseek
               release_date: "2024-12-26"
               status: deprecated
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-flash-0731
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Flash 0731 (Together)
+              input_cost_per_1k: 0.00014
+              max_tokens: 1000000
+              name: deepseek-ai/DeepSeek-V4-Flash-0731
+              output_cost_per_1k: 0.00028
+              publisher: deepseek
+              release_date: "2026-07-31"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: deepseek/deepseek-v4-pro-0813
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: DeepSeek V4 Pro 0813 (Together)
+              input_cost_per_1k: 0.00132
+              max_tokens: 1048576
+              name: deepseek-ai/DeepSeek-V4-Pro-0813
+              output_cost_per_1k: 0.00396
+              publisher: deepseek
+              release_date: "2026-08-12"
+              status: stable
             - canonical_model_id: deepseek/deepseek-v4-pro
               capabilities:
                 - chat
                 - function_calling
                 - reasoning
               display_name: DeepSeek V4 Pro (Together)
-              input_cost_per_1k: 0.0021
+              input_cost_per_1k: 0.00174
               max_tokens: 512000
               name: deepseek-ai/DeepSeek-V4-Pro
-              output_cost_per_1k: 0.0044
+              output_cost_per_1k: 0.00348
               publisher: deepseek
               release_date: "2026-04-24"
               status: stable
@@ -5371,10 +6812,10 @@ providers:
                 - chat
                 - function_calling
               display_name: Llama 3.3 70B Instruct Turbo
-              input_cost_per_1k: 0.00088
+              input_cost_per_1k: 0.00104
               max_tokens: 131072
               name: meta-llama/Llama-3.3-70B-Instruct-Turbo
-              output_cost_per_1k: 0.00088
+              output_cost_per_1k: 0.00104
               publisher: meta
               release_date: "2024-12-06"
               status: stable
@@ -5392,8 +6833,7 @@ providers:
               publisher: moonshot
               release_date: "2026-04-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: moonshot/kimi-k2.7-code
+            - canonical_model_id: moonshot/kimi-k2.7-code
               capabilities:
                 - chat
                 - function_calling
@@ -5406,8 +6846,7 @@ providers:
               publisher: moonshot
               release_date: "2026-06-14"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: nvidia/nemotron-3-ultra-550b-a55b
+            - canonical_model_id: nvidia/nemotron-3-ultra-550b-a55b
               capabilities:
                 - chat
                 - function_calling
@@ -5433,8 +6872,7 @@ providers:
               publisher: openai
               release_date: "2025-08-05"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: thinkingmachines/inkling
+            - canonical_model_id: thinkingmachines/inkling
               capabilities:
                 - chat
                 - function_calling
@@ -5464,22 +6902,21 @@ providers:
                 - function_calling
                 - reasoning
               display_name: GLM-5.1 (Together)
-              input_cost_per_1k: 0.001
+              input_cost_per_1k: 0.0014
               max_tokens: 202752
               name: zai-org/GLM-5.1
-              output_cost_per_1k: 0.0032
+              output_cost_per_1k: 0.0044
               publisher: zai
               release_date: "2026-04-07"
-              status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: zai/glm-5.2
+              status: deprecated
+            - canonical_model_id: zai/glm-5.2
               capabilities:
                 - chat
                 - function_calling
                 - reasoning
               display_name: GLM-5.2 (Together)
               input_cost_per_1k: 0.0014
-              max_tokens: 262144
+              max_tokens: 512000
               name: zai-org/GLM-5.2
               output_cost_per_1k: 0.0044
               publisher: zai
@@ -5501,8 +6938,7 @@ providers:
               output_cost_per_1k: 0.015
               publisher: anthropic
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-fable-5
+            - canonical_model_id: anthropic/claude-fable-5
               capabilities:
                 - chat
                 - function_calling
@@ -5572,8 +7008,7 @@ providers:
               publisher: anthropic
               release_date: "2026-04-16"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-4-8
+            - canonical_model_id: anthropic/claude-opus-4-8
               capabilities:
                 - chat
                 - function_calling
@@ -5587,8 +7022,7 @@ providers:
               publisher: anthropic
               release_date: "2026-05-28"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-opus-5
+            - canonical_model_id: anthropic/claude-opus-5
               capabilities:
                 - chat
                 - function_calling
@@ -5624,14 +7058,13 @@ providers:
                 - reasoning
               display_name: Claude Sonnet 4.6 (Vertex)
               input_cost_per_1k: 0.003
-              max_tokens: 200000
+              max_tokens: 1000000
               name: claude-sonnet-4-6@default
               output_cost_per_1k: 0.015
               publisher: anthropic
               release_date: "2026-02-17"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: anthropic/claude-sonnet-5
+            - canonical_model_id: anthropic/claude-sonnet-5
               capabilities:
                 - chat
                 - function_calling
@@ -5724,8 +7157,7 @@ providers:
               output_cost_per_1k: 0.012
               publisher: google
               status: preview
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-3.5-flash-lite
+            - canonical_model_id: google/gemini-3.5-flash-lite
               capabilities:
                 - chat
                 - function_calling
@@ -5739,8 +7171,7 @@ providers:
               publisher: google
               release_date: "2026-07-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-3.5-flash
+            - canonical_model_id: google/gemini-3.5-flash
               capabilities:
                 - chat
                 - function_calling
@@ -5754,23 +7185,36 @@ providers:
               publisher: google
               release_date: "2026-05-19"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-3.6-flash
+            - canonical_model_id: google/gemini-3.6-flash
               capabilities:
                 - chat
                 - function_calling
                 - vision
                 - reasoning
               display_name: Gemini 3.6 Flash (Vertex)
-              input_cost_per_1k: 0.0015
+              input_cost_per_1k: 0.00075
               max_tokens: 1048576
               name: gemini-3.6-flash
-              output_cost_per_1k: 0.0075
+              output_cost_per_1k: 0.00375
               publisher: google
               release_date: "2026-07-21"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: google/gemini-flash-latest
+            - added_in_version: 2.5.0
+              canonical_model_id: google/gemini-3.7-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemini 3.7 Flash (Vertex)
+              input_cost_per_1k: 0.00075
+              max_tokens: 1048576
+              name: gemini-3.7-flash
+              output_cost_per_1k: 0.00375
+              publisher: google
+              release_date: "2026-08-13"
+              status: stable
+            - canonical_model_id: google/gemini-flash-latest
               capabilities:
                 - chat
                 - function_calling
@@ -5782,7 +7226,7 @@ providers:
               name: gemini-flash-latest
               output_cost_per_1k: 0.009
               publisher: google
-              release_date: "2026-05-19"
+              release_date: "2026-08-13"
               status: stable
             - canonical_model_id: vertex-ai/llama-3.1-70b-instruct-maas
               capabilities:
@@ -5893,6 +7337,20 @@ providers:
               output_cost_per_1k: 0.0005
               publisher: xai
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: xai/grok-4.20-0309-non-reasoning
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Grok 4.20 (Non-Reasoning)
+              input_cost_per_1k: 0.00125
+              max_tokens: 1000000
+              name: grok-4.20-0309-non-reasoning
+              output_cost_per_1k: 0.0025
+              publisher: xai
+              release_date: "2026-03-09"
+              status: stable
             - canonical_model_id: xai/grok-4.20-0309-reasoning
               capabilities:
                 - chat
@@ -5900,10 +7358,24 @@ providers:
                 - vision
                 - reasoning
               display_name: Grok 4.20 Reasoning
-              input_cost_per_1k: 0.002
-              max_tokens: 2000000
+              input_cost_per_1k: 0.00125
+              max_tokens: 1000000
               name: grok-4.20-0309-reasoning
-              output_cost_per_1k: 0.006
+              output_cost_per_1k: 0.0025
+              publisher: xai
+              release_date: "2026-03-09"
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: xai/grok-4.20-multi-agent-0309
+              capabilities:
+                - chat
+                - vision
+                - reasoning
+              display_name: Grok 4.20 Multi-Agent
+              input_cost_per_1k: 0.00125
+              max_tokens: 1000000
+              name: grok-4.20-multi-agent-0309
+              output_cost_per_1k: 0.0025
               publisher: xai
               release_date: "2026-03-09"
               status: stable
@@ -5921,8 +7393,7 @@ providers:
               publisher: xai
               release_date: "2026-04-17"
               status: stable
-            - added_in_version: 2.4.0
-              canonical_model_id: xai/grok-4.5
+            - canonical_model_id: xai/grok-4.5
               capabilities:
                 - chat
                 - function_calling
@@ -5936,6 +7407,21 @@ providers:
               publisher: xai
               release_date: "2026-07-08"
               status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: xai/grok-4.6
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Grok 4.6
+              input_cost_per_1k: 0.002
+              max_tokens: 500000
+              name: grok-4.6
+              output_cost_per_1k: 0.006
+              publisher: xai
+              release_date: "2026-08-12"
+              status: stable
             - canonical_model_id: xai/grok-4
               capabilities:
                 - chat
@@ -5947,6 +7433,21 @@ providers:
               name: grok-4
               output_cost_per_1k: 0.015
               publisher: xai
+              status: stable
+            - added_in_version: 2.5.0
+              canonical_model_id: xai/grok-build-0.1
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Grok Build 0.1
+              input_cost_per_1k: 0.001
+              max_tokens: 256000
+              name: grok-build-0.1
+              output_cost_per_1k: 0.002
+              publisher: xai
+              release_date: "2026-04-16"
               status: stable
             - canonical_model_id: xai/grok-code-fast-1
               capabilities:

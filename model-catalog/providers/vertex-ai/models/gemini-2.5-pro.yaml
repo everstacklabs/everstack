@@ -20,5 +20,5 @@ capabilities:
   - reasoning
 
 modalities:
-  input: ["text", "image", "audio", "video", "pdf"]
+  input: ["text","image","audio","video","pdf"]
   output: ["text"]

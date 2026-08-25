@@ -1,7 +1,7 @@
 name: "devstral-medium-latest"
 display_name: "Devstral Medium (Latest)"
 family: "devstral"
-status: "stable"
+status: "deprecated"
 release_date: "2025-12-02"
 
 cost:
@@ -15,7 +15,6 @@ limits:
 capabilities:
   - chat
   - function_calling
-  - coding
 
 modalities:
   input: ["text"]

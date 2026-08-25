@@ -1,0 +1,24 @@
+name: "gemma-4-26b-a4b-it"
+display_name: "Gemma 4 26B A4B IT"
+family: "gemma"
+status: "stable"
+release_date: "2026-04-02"
+
+cost:
+  input_per_1k: 0
+  output_per_1k: 0
+
+limits:
+  max_tokens: 262144
+  max_completion_tokens: 32768
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image"]
+  output: ["text"]
+notes: "Open Gemma instruction model for efficient chat and self-hosted deployments"

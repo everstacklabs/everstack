@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text","image","audio"]
   output: ["text"]
+
 notes: "Multimodal MoE reasoning model (975B total, 41B active) for text, image, and audio"

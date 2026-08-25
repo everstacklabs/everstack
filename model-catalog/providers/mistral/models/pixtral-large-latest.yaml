@@ -1,7 +1,7 @@
 name: pixtral-large-latest
 display_name: Pixtral Large
 family: pixtral
-status: stable
+status: "stable"
 release_date: "2024-11-01"
 
 cost:
@@ -14,9 +14,9 @@ limits:
 
 capabilities:
   - chat
-  - vision
   - function_calling
+  - vision
 
 modalities:
-  input: [text, image]
-  output: [text]
+  input: ["text","image"]
+  output: ["text"]

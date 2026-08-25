@@ -8,7 +8,6 @@ cost:
   input_per_1k: 0.00025
   output_per_1k: 0.0015
   cache_read_per_1k: 0.000025
-  cache_write_per_1k: 0.001
 
 limits:
   max_tokens: 1048576
@@ -16,10 +15,10 @@ limits:
 
 capabilities:
   - chat
-  - vision
   - function_calling
+  - vision
   - reasoning
 
 modalities:
-  input: ["text", "image", "video", "audio", "pdf"]
+  input: ["text","image","video","audio","pdf"]
   output: ["text"]

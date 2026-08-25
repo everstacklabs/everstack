@@ -1,0 +1,24 @@
+name: "grok-4.20-0309-non-reasoning"
+display_name: "Grok 4.20 (Non-Reasoning)"
+family: "grok"
+status: "stable"
+release_date: "2026-03-09"
+
+cost:
+  input_per_1k: 0.00125
+  output_per_1k: 0.0025
+  cache_read_per_1k: 0.0002
+
+limits:
+  max_tokens: 1000000
+  max_completion_tokens: 30000
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+
+modalities:
+  input: ["text","image","pdf"]
+  output: ["text"]
+notes: "Grok model for agentic tool use, reasoning, coding, and live assistance"

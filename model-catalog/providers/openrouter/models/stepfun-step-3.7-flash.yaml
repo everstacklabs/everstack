@@ -11,7 +11,7 @@ cost:
 
 limits:
   max_tokens: 262144
-  max_completion_tokens: 256000
+  max_completion_tokens: 230400
 
 capabilities:
   - chat

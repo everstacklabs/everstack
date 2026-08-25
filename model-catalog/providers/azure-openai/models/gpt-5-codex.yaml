@@ -7,7 +7,7 @@ release_date: "2025-09-15"
 cost:
   input_per_1k: 0.00125
   output_per_1k: 0.01
-  cache_read_per_1k: 0.000125
+  cache_read_per_1k: 0.00013
 
 limits:
   max_tokens: 400000
@@ -18,8 +18,7 @@ capabilities:
   - function_calling
   - vision
   - reasoning
-  - coding
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image"]
   output: ["text"]

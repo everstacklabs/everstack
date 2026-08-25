@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Kimi coding model for software agents, refactors, and repository reasoning"

@@ -1,0 +1,24 @@
+name: "qwen-plus-character-ja"
+display_name: "Qwen Plus Character (Japanese)"
+family: "qwen"
+status: "stable"
+release_date: "2024-01"
+
+cost:
+  input_per_1k: 0.0005
+  output_per_1k: 0.0014
+
+limits:
+  max_tokens: 8192
+  max_completion_tokens: 512
+
+capabilities:
+  - chat
+  - function_calling
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2024-04"
+notes: "Qwen instruction model for multilingual chat, reasoning, and tool use"

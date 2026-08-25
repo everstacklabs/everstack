@@ -20,4 +20,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Open flagship GLM for long-horizon coding agents and million-token context work"

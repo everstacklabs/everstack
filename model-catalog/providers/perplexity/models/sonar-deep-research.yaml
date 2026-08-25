@@ -1,7 +1,7 @@
 name: "sonar-deep-research"
 display_name: "Sonar Deep Research"
 family: "sonar"
-status: "preview"
+status: "stable"
 release_date: "2025-02-01"
 
 cost:
@@ -15,7 +15,6 @@ limits:
 capabilities:
   - chat
   - reasoning
-  - search
 
 modalities:
   input: ["text"]

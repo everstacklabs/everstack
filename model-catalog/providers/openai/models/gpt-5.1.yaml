@@ -7,7 +7,7 @@ release_date: "2025-11-13"
 cost:
   input_per_1k: 0.00125
   output_per_1k: 0.01
-  cache_read_per_1k: 0.00013
+  cache_read_per_1k: 0.000125
 
 limits:
   max_tokens: 400000
@@ -20,5 +20,5 @@ capabilities:
   - reasoning
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image"]
   output: ["text"]

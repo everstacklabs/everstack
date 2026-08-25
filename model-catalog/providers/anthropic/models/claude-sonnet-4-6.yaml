@@ -11,7 +11,7 @@ cost:
 
 limits:
   max_tokens: 1000000
-  max_completion_tokens: 64000
+  max_completion_tokens: 128000
 
 capabilities:
   - chat
@@ -21,7 +21,7 @@ capabilities:
   - computer_use
 
 modalities:
-  input: ["text", "image", "pdf"]
+  input: ["text","image","pdf"]
   output: ["text"]
 
 knowledge_cutoff: "2025-08-31"

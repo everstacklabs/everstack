@@ -1,7 +1,7 @@
 name: ministral-8b-latest
 display_name: Ministral 8B
 family: ministral
-status: stable
+status: "stable"
 release_date: "2024-10-01"
 
 cost:
@@ -10,12 +10,12 @@ cost:
 
 limits:
   max_tokens: 128000
-  max_completion_tokens: 16384
+  max_completion_tokens: 128000
 
 capabilities:
   - chat
   - function_calling
 
 modalities:
-  input: [text]
-  output: [text]
+  input: ["text"]
+  output: ["text"]

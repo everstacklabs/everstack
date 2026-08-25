@@ -14,9 +14,9 @@ limits:
 
 capabilities:
   - chat
+  - vision
   - reasoning
-  - search
 
 modalities:
-  input: ["text"]
+  input: ["text","image"]
   output: ["text"]

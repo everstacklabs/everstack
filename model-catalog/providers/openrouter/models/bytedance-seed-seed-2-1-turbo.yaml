@@ -1,0 +1,24 @@
+name: "bytedance-seed/seed-2-1-turbo"
+display_name: "Seed 2.1 Turbo (OpenRouter)"
+family: "seed"
+status: "stable"
+release_date: "2026-08-12"
+
+cost:
+  input_per_1k: 0.0005
+  output_per_1k: 0.0025
+
+limits:
+  max_tokens: 262144
+  max_completion_tokens: 235929
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","video"]
+  output: ["text"]
+notes: "Multimodal reasoning model for visual analysis, planning, and tool use"

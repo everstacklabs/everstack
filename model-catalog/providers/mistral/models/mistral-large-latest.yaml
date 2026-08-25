@@ -18,7 +18,7 @@ capabilities:
   - vision
 
 modalities:
-  input: ["text", "image"]
+  input: ["text","image"]
   output: ["text"]
 
 notes: "Alias to current Mistral Large; pricing reflects Mistral Large 3"
