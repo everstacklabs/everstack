@@ -1,4 +1,16 @@
 versions:
+  - version: "2.7.0"
+    date: "2026-08-25"
+    description: "Adds Voyage AI as a direct embeddings provider with 6 retrieval models, closing the largest gap in a modality Everstack already supports: the gateway has carried an embeddings interface and the catalog has carried embedding models all along, but Voyage, the most widely recommended retrieval embedding provider, was absent. Model ids, pricing and context lengths were taken from Voyage's own documentation rather than models.dev, which indexes text generation only. Voyage's rerankers are deliberately excluded: the shared OpenAI-compatible client does not implement gateway.RerankProvider, so a reranker in the catalog would resolve to a provider that cannot serve it."
+    changes:
+      new_models:
+        - { provider: voyage, model: "voyage-4-large", display_name: "Voyage 4 Large" }
+        - { provider: voyage, model: "voyage-4-lite", display_name: "Voyage 4 Lite" }
+        - { provider: voyage, model: "voyage-4", display_name: "Voyage 4" }
+        - { provider: voyage, model: "voyage-code-4", display_name: "Voyage Code 4" }
+        - { provider: voyage, model: "voyage-finance-2", display_name: "Voyage Finance 2" }
+        - { provider: voyage, model: "voyage-law-2", display_name: "Voyage Law 2" }
+
   - version: "2.6.0"
     date: "2026-08-25"
     description: "Adds Z.AI as a direct provider, carrying the full GLM inventory of 15 models including GLM-5.3, GLM-5.2 and the GLM-4.7 line. GLM was previously reachable only by reselling through Fireworks, Together, OpenRouter or NVIDIA NIM, each of which adds a markup and its own rate limits. Z.AI is carried by 6 of the 17 competitor gateways surveyed in docs/design/provider-catalog-expansion.md, the widest coverage of any provider Everstack did not integrate directly."

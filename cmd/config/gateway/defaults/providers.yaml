@@ -1087,6 +1087,39 @@ providers:
             requests_per_minute: 1500
             tokens_per_minute: 300000
             concurrent_requests: 40
+    voyage:
+        api_version: "2024-01-01"
+        auth:
+            type: api_key
+            header_name: Authorization
+            header_format: Bearer {api_key}
+            env_var: VOYAGE_API_KEY
+        base_url: https://api.voyageai.com/v1
+        capabilities:
+            assistants: false
+            chat: false
+            completions: false
+            embeddings: true
+            fine_tuning: false
+            function_calling: false
+            streaming: false
+            vision: false
+        display_name: Voyage AI
+        model_families:
+            voyage-4:
+                capabilities:
+                    - embeddings
+                description: General-purpose retrieval embeddings
+            voyage-domain:
+                capabilities:
+                    - embeddings
+                description: Domain-tuned embeddings for code, finance and law
+        name: voyage
+        provider_type: static
+        rate_limits:
+            requests_per_minute: 300
+            tokens_per_minute: 1000000
+            concurrent_requests: 20
     xai:
         api_version: "2024-01-01"
         auth:

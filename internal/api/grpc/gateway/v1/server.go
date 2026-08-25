@@ -54,6 +54,7 @@ import (
 	_ "github.com/everstacklabs/everstack/internal/providers/qwen"
 	_ "github.com/everstacklabs/everstack/internal/providers/together"
 	_ "github.com/everstacklabs/everstack/internal/providers/vertex_ai"
+	_ "github.com/everstacklabs/everstack/internal/providers/voyage"
 	_ "github.com/everstacklabs/everstack/internal/providers/xai"
 	_ "github.com/everstacklabs/everstack/internal/providers/zai"
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"

@@ -7453,6 +7453,76 @@ providers:
               publisher: vertex-ai
               status: stable
         name: Vertex AI
+    voyage:
+        base_url: https://api.voyageai.com/v1
+        models:
+            - added_in_version: 2.7.0
+              canonical_model_id: voyage/voyage-4-large
+              capabilities:
+                - embeddings
+              display_name: Voyage 4 Large
+              input_cost_per_1k: 0.00012
+              max_tokens: 32000
+              name: voyage-4-large
+              output_cost_per_1k: 0
+              publisher: voyage
+              status: stable
+            - added_in_version: 2.7.0
+              canonical_model_id: voyage/voyage-4-lite
+              capabilities:
+                - embeddings
+              display_name: Voyage 4 Lite
+              input_cost_per_1k: 2e-05
+              max_tokens: 32000
+              name: voyage-4-lite
+              output_cost_per_1k: 0
+              publisher: voyage
+              status: stable
+            - added_in_version: 2.7.0
+              canonical_model_id: voyage/voyage-4
+              capabilities:
+                - embeddings
+              display_name: Voyage 4
+              input_cost_per_1k: 6e-05
+              max_tokens: 32000
+              name: voyage-4
+              output_cost_per_1k: 0
+              publisher: voyage
+              status: stable
+            - added_in_version: 2.7.0
+              canonical_model_id: voyage/voyage-code-4
+              capabilities:
+                - embeddings
+              display_name: Voyage Code 4
+              input_cost_per_1k: 0.00012
+              max_tokens: 32000
+              name: voyage-code-4
+              output_cost_per_1k: 0
+              publisher: voyage
+              status: stable
+            - added_in_version: 2.7.0
+              canonical_model_id: voyage/voyage-finance-2
+              capabilities:
+                - embeddings
+              display_name: Voyage Finance 2
+              input_cost_per_1k: 0.00012
+              max_tokens: 32000
+              name: voyage-finance-2
+              output_cost_per_1k: 0
+              publisher: voyage
+              status: stable
+            - added_in_version: 2.7.0
+              canonical_model_id: voyage/voyage-law-2
+              capabilities:
+                - embeddings
+              display_name: Voyage Law 2
+              input_cost_per_1k: 0.00012
+              max_tokens: 16000
+              name: voyage-law-2
+              output_cost_per_1k: 0
+              publisher: voyage
+              status: stable
+        name: Voyage AI
     xai:
         base_url: https://api.x.ai/v1
         models:
@@ -7671,8 +7741,7 @@ providers:
     zai:
         base_url: https://api.z.ai/api/paas/v4
         models:
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 3e-05
+            - cache_read_cost_per_1k: 3e-05
               canonical_model_id: zai/glm-4.5-air
               capabilities:
                 - chat
@@ -7686,8 +7755,7 @@ providers:
               publisher: zai
               release_date: "2025-07-28"
               status: stable
-            - added_in_version: 2.6.0
-              canonical_model_id: zai/glm-4.5-flash
+            - canonical_model_id: zai/glm-4.5-flash
               capabilities:
                 - chat
                 - function_calling
@@ -7700,8 +7768,7 @@ providers:
               publisher: zai
               release_date: "2025-07-28"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 0.00011
+            - cache_read_cost_per_1k: 0.00011
               canonical_model_id: zai/glm-4.5
               capabilities:
                 - chat
@@ -7715,8 +7782,7 @@ providers:
               publisher: zai
               release_date: "2025-07-28"
               status: stable
-            - added_in_version: 2.6.0
-              canonical_model_id: zai/glm-4.5v
+            - canonical_model_id: zai/glm-4.5v
               capabilities:
                 - chat
                 - function_calling
@@ -7730,8 +7796,7 @@ providers:
               publisher: zai
               release_date: "2025-08-11"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 0.00011
+            - cache_read_cost_per_1k: 0.00011
               canonical_model_id: zai/glm-4.6
               capabilities:
                 - chat
@@ -7745,8 +7810,7 @@ providers:
               publisher: zai
               release_date: "2025-09-30"
               status: stable
-            - added_in_version: 2.6.0
-              canonical_model_id: zai/glm-4.6v
+            - canonical_model_id: zai/glm-4.6v
               capabilities:
                 - chat
                 - function_calling
@@ -7760,8 +7824,7 @@ providers:
               publisher: zai
               release_date: "2025-12-08"
               status: stable
-            - added_in_version: 2.6.0
-              canonical_model_id: zai/glm-4.7-flash
+            - canonical_model_id: zai/glm-4.7-flash
               capabilities:
                 - chat
                 - function_calling
@@ -7774,8 +7837,7 @@ providers:
               publisher: zai
               release_date: "2026-01-19"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 1e-05
+            - cache_read_cost_per_1k: 1e-05
               canonical_model_id: zai/glm-4.7-flashx
               capabilities:
                 - chat
@@ -7789,8 +7851,7 @@ providers:
               publisher: zai
               release_date: "2026-01-19"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 0.00011
+            - cache_read_cost_per_1k: 0.00011
               canonical_model_id: zai/glm-4.7
               capabilities:
                 - chat
@@ -7804,8 +7865,7 @@ providers:
               publisher: zai
               release_date: "2025-12-22"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 0.00024
+            - cache_read_cost_per_1k: 0.00024
               canonical_model_id: zai/glm-5-turbo
               capabilities:
                 - chat
@@ -7819,8 +7879,7 @@ providers:
               publisher: zai
               release_date: "2026-03-16"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 0.00026
+            - cache_read_cost_per_1k: 0.00026
               canonical_model_id: zai/glm-5.1
               capabilities:
                 - chat
@@ -7834,8 +7893,7 @@ providers:
               publisher: zai
               release_date: "2026-04-07"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 0.00026
+            - cache_read_cost_per_1k: 0.00026
               canonical_model_id: zai/glm-5.2
               capabilities:
                 - chat
@@ -7849,8 +7907,7 @@ providers:
               publisher: zai
               release_date: "2026-06-13"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 0.00026
+            - cache_read_cost_per_1k: 0.00026
               canonical_model_id: zai/glm-5.3
               capabilities:
                 - chat
@@ -7864,8 +7921,7 @@ providers:
               publisher: zai
               release_date: "2026-08-14"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 0.0002
+            - cache_read_cost_per_1k: 0.0002
               canonical_model_id: zai/glm-5
               capabilities:
                 - chat
@@ -7879,8 +7935,7 @@ providers:
               publisher: zai
               release_date: "2026-02-12"
               status: stable
-            - added_in_version: 2.6.0
-              cache_read_cost_per_1k: 0.00024
+            - cache_read_cost_per_1k: 0.00024
               canonical_model_id: zai/glm-5v-turbo
               capabilities:
                 - chat

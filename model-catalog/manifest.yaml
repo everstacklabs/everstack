@@ -2,8 +2,8 @@
 # Auto-generated - DO NOT EDIT MANUALLY
 # Run: ./scripts/generate-manifest.sh to regenerate
 
-version: "2.6.0"
-generated_at: "2026-08-25T20:54:25Z"
+version: "2.7.0"
+generated_at: "2026-08-25T20:59:20Z"
 schema_version: "1.0"
 
 providers:
@@ -709,6 +709,19 @@ providers:
       - providers/vertex-ai/models/llama-3.1-70b-instruct-maas.yaml
       - providers/vertex-ai/models/mistral-large-2411.yaml
 
+  - name: voyage
+    files:
+      - providers/voyage/provider.yaml
+      - providers/voyage/categories.yaml
+      - providers/voyage/templates.yaml
+    models:
+      - providers/voyage/models/voyage-4-large.yaml
+      - providers/voyage/models/voyage-4-lite.yaml
+      - providers/voyage/models/voyage-4.yaml
+      - providers/voyage/models/voyage-code-4.yaml
+      - providers/voyage/models/voyage-finance-2.yaml
+      - providers/voyage/models/voyage-law-2.yaml
+
   - name: xai
     files:
       - providers/xai/provider.yaml
@@ -756,7 +769,7 @@ providers:
 
 # Statistics
 stats:
-  total_providers: 23
-  total_models: 585
-  static_providers: 16
+  total_providers: 24
+  total_models: 591
+  static_providers: 17
   meta_providers: 7
