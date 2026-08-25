@@ -172,6 +172,9 @@ func (s *Server) GetFunction(ctx context.Context, req *connect.Request[functions
 	if resp, ok := res.(*query.Response); ok {
 		data = resp.Data
 	}
+	if data == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
+	}
 
 	rm, ok := data.(*functionsquery.FunctionReadModel)
 	if !ok {
@@ -211,6 +214,9 @@ func (s *Server) GetFunctionByName(ctx context.Context, req *connect.Request[fun
 	var data interface{} = res
 	if resp, ok := res.(*query.Response); ok {
 		data = resp.Data
+	}
+	if data == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("function not found"))
 	}
 
 	rm, ok := data.(*functionsquery.FunctionReadModel)

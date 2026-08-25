@@ -36,7 +36,17 @@ type Server struct {
 	db                 *sqlx.DB
 	credentialStore    storagecredentials.Store
 	connectionVerifier storage.ConnectionVerifier
+	managedDefaults    storage.ManagedDefaultEnsurer
+	managedResolver    storage.ManagedStoreResolver
 	uploadLifecycle    *storage.PostgresUploadLifecycle
+}
+
+// SetManagedStorage enables the system-managed Everstack Storage path. The
+// default ensurer owns logical tenant records; the resolver owns physical cell
+// configuration and platform credentials.
+func (s *Server) SetManagedStorage(defaults storage.ManagedDefaultEnsurer, resolver storage.ManagedStoreResolver) {
+	s.managedDefaults = defaults
+	s.managedResolver = resolver
 }
 
 type GrpcServer struct {

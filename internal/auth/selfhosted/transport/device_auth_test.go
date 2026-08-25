@@ -10,12 +10,31 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"github.com/google/uuid"
 )
 
 type exchangeResultStore struct {
 	err error
+}
+
+func TestBindDeviceIdentityToVerifiedRequestInstance(t *testing.T) {
+	identity := deviceauth.Identity{OrganizationID: "org-1"}
+	ctx := contextkeys.WithRequestInstanceScope(context.Background(), contextkeys.RequestInstanceScope{
+		InstanceID: "instance-1", OrganizationID: "org-1",
+	})
+	if err := bindDeviceIdentityToRequest(ctx, &identity); err != nil {
+		t.Fatalf("bindDeviceIdentityToRequest() error = %v", err)
+	}
+	if identity.InstanceID != "instance-1" {
+		t.Fatalf("InstanceID = %q, want instance-1", identity.InstanceID)
+	}
+
+	identity = deviceauth.Identity{OrganizationID: "org-2"}
+	if err := bindDeviceIdentityToRequest(ctx, &identity); err == nil {
+		t.Fatal("bindDeviceIdentityToRequest() accepted a different organization")
+	}
 }
 
 func (s *exchangeResultStore) Create(context.Context, string, string, time.Duration) (*deviceauth.Session, error) {

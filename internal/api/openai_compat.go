@@ -8,7 +8,7 @@ import (
 )
 
 // This file holds the response-side converters for the /openai/v1 surface.
-// The request side (Bearer -> x-mf-api-key, path rewrite, content-as-string ->
+// The request side (Bearer -> x-evs-api-key, path rewrite, content-as-string ->
 // content-as-array) lives in api.go; everything here turns the gateway's
 // proto-JSON output back into OpenAI wire shapes.
 

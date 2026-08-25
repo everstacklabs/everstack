@@ -3,15 +3,17 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
+	"github.com/everstacklabs/everstack/internal/agents/projectruntime"
+	"github.com/everstacklabs/everstack/internal/agents/revision"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -19,30 +21,34 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 // SpawnConfig controls sub-agent spawning behavior.
 type SpawnConfig struct {
-	Enabled            bool          `json:"enabled"`
-	Async              bool          `json:"async"` // When true, spawn_agent returns immediately
-	MaxDepth           int           `json:"maxDepth"`
-	MaxTotalSpawns     int           `json:"maxTotalSpawns"`
-	MaxConcurrentJobs int            `json:"maxConcurrentJobs"` // For async mode
-	ChildTimeout       time.Duration `json:"childTimeout"`
-	TotalTokenBudget   int           `json:"totalTokenBudget"`
-	AllowedAgents      []string      `json:"allowedAgents"` // empty = allow all
+	Enabled           bool          `json:"enabled"`
+	Async             bool          `json:"async"` // When true, spawn_agent returns immediately
+	MaxDepth          int           `json:"maxDepth"`
+	MaxTotalSpawns    int           `json:"maxTotalSpawns"`
+	MaxConcurrentJobs int           `json:"maxConcurrentJobs"` // For async mode
+	ChildTimeout      time.Duration `json:"childTimeout"`
+	TotalTokenBudget  int           `json:"totalTokenBudget"`
+	AllowedAgents     []string      `json:"allowedAgents"` // empty = allow all
 }
 
 // DefaultSpawnConfig returns the default spawn configuration.
 func DefaultSpawnConfig() SpawnConfig {
 	return SpawnConfig{
-		Enabled:            false,
-		Async:              false,
-		MaxDepth:           3,
-		MaxTotalSpawns:     10,
+		Enabled:           false,
+		Async:             false,
+		MaxDepth:          3,
+		MaxTotalSpawns:    10,
 		MaxConcurrentJobs: 5,
-		ChildTimeout:       2 * time.Minute,
-		TotalTokenBudget:   100000,
+		ChildTimeout:      2 * time.Minute,
+		TotalTokenBudget:  100000,
 	}
 }
 
@@ -167,26 +173,162 @@ type SpawnAgentHandler struct {
 	// BranchStore persists full conversation traces for child branches (may be nil).
 	BranchStore *agentrt.BranchStore
 
-	// ParentSandboxCtx is the parent agent's SandboxSessionContext, set
-	// at handler construction time. Used to route a spawned PERSISTENT
-	// child agent into its OWN trooper sandbox (keyed by the child's
-	// agent_id) instead of inheriting the parent's sandbox handlers.
-	// Non-persistent children continue to share the parent's sandbox
-	// for sub-agent cooperation. Nil = persistent-routing skipped.
+	// ParentSandboxCtx provides deployment-level sandbox infrastructure to
+	// spawned agents. Persisted child definitions always receive a fresh context
+	// built from their own policy. Only ad hoc and planned children share it.
 	ParentSandboxCtx *SandboxSessionContext
+
+	// RevisionStore and ProjectRuntime rebind project-local functions when a
+	// linked child agent is selected. They prevent a subagent from inheriting
+	// the parent agent's source revision.
+	RevisionStore  revision.Store
+	ProjectRuntime projectruntime.Runner
+	SandboxManager *sandbox.SandboxManager
+	BrowserPool    *browserpool.Pool
 }
 
-// firstNonNilSandboxCtx returns the first non-nil context from the args.
-// Helper for nested spawn chains: a persistent child's own ctx becomes
-// the parent ctx for any further spawns; if the immediate child was
-// non-persistent, fall through to the original parent ctx.
-func firstNonNilSandboxCtx(ctxs ...*SandboxSessionContext) *SandboxSessionContext {
-	for _, c := range ctxs {
-		if c != nil {
-			return c
+// selectedChildOwnsRuntimeHandler reports whether a persisted child agent must
+// receive a handler built from its own definition instead of inheriting the
+// parent's bound runtime state. These handlers all carry agent-specific source,
+// sandbox, browser, or skill policy.
+func selectedChildOwnsRuntimeHandler(name string, handler SyntheticToolHandler) bool {
+	if _, ok := handler.(*ProjectFunctionHandler); ok {
+		return true
+	}
+	return strings.HasPrefix(name, "sandbox_") ||
+		strings.HasPrefix(name, "browser_") ||
+		name == "use_skill"
+}
+
+func withoutSelectedChildRuntimeTools(tools []string) []string {
+	filtered := make([]string, 0, len(tools))
+	for _, name := range tools {
+		if strings.HasPrefix(name, "sandbox_") || strings.HasPrefix(name, "browser_") || name == "use_skill" {
+			continue
+		}
+		filtered = append(filtered, name)
+	}
+	return filtered
+}
+
+func disabledRuntimeToolSet(config map[string]interface{}) map[string]struct{} {
+	disabled := make(map[string]struct{})
+	if config == nil {
+		return disabled
+	}
+	switch raw := config["disabled_runtime_tools"].(type) {
+	case []interface{}:
+		for _, item := range raw {
+			if name, ok := item.(string); ok && strings.TrimSpace(name) != "" {
+				disabled[strings.TrimSpace(name)] = struct{}{}
+			}
+		}
+	case []string:
+		for _, name := range raw {
+			if strings.TrimSpace(name) != "" {
+				disabled[strings.TrimSpace(name)] = struct{}{}
+			}
 		}
 	}
-	return nil
+	return disabled
+}
+
+// AgentRuntimeConfig reconstructs the runtime policy used by normal
+// agent sessions. Persistent-agent sandbox fields are projected into dedicated
+// columns, so reading Config JSON alone would miss the child's actual resource
+// and network limits.
+func AgentRuntimeConfig(agent *agentsquery.AgentDefinitionReadModel) map[string]interface{} {
+	config := make(map[string]interface{})
+	if agent == nil {
+		return config
+	}
+	if len(agent.Config) > 0 {
+		_ = json.Unmarshal(agent.Config, &config)
+	}
+	if config == nil {
+		config = make(map[string]interface{})
+	}
+	sandboxConfig := make(map[string]interface{})
+	if existing, ok := config["sandbox"].(map[string]interface{}); ok {
+		for key, value := range existing {
+			sandboxConfig[key] = value
+		}
+	}
+	// The dedicated sandbox columns are authoritative only for persistent
+	// agents. CreateAgent currently projects proto defaults into those columns
+	// for ordinary agents, so overlaying them would erase project-level policy
+	// and could turn an explicit network deny into the default allow mode.
+	if !strings.EqualFold(strings.TrimSpace(agent.LifecycleMode), "persistent") {
+		return config
+	}
+	sandboxConfig["enabled"] = true
+	sandboxConfig["persistent"] = true
+	if agent.SandboxImage.Valid && strings.TrimSpace(agent.SandboxImage.String) != "" {
+		sandboxConfig["image"] = agent.SandboxImage.String
+	}
+	if agent.SandboxCPULimit.Valid && agent.SandboxCPULimit.Float64 > 0 {
+		sandboxConfig["cpu_limit"] = agent.SandboxCPULimit.Float64
+	}
+	if agent.SandboxMemoryMB.Valid && agent.SandboxMemoryMB.Int32 > 0 {
+		sandboxConfig["memory_mb"] = float64(agent.SandboxMemoryMB.Int32)
+	}
+	if agent.SandboxDiskMB.Valid && agent.SandboxDiskMB.Int32 > 0 {
+		sandboxConfig["disk_mb"] = float64(agent.SandboxDiskMB.Int32)
+	}
+	if agent.SandboxTimeoutSeconds.Valid && agent.SandboxTimeoutSeconds.Int32 > 0 {
+		sandboxConfig["timeout_seconds"] = float64(agent.SandboxTimeoutSeconds.Int32)
+	}
+	if agent.SandboxNetworkMode.Valid && strings.TrimSpace(agent.SandboxNetworkMode.String) != "" {
+		sandboxConfig["network_mode"] = agent.SandboxNetworkMode.String
+	}
+	if len(agent.SandboxAllowedHosts) > 0 {
+		hosts := make([]interface{}, len(agent.SandboxAllowedHosts))
+		for i, host := range agent.SandboxAllowedHosts {
+			hosts[i] = host
+		}
+		sandboxConfig["allowed_hosts"] = hosts
+	}
+	if len(agent.SandboxEnvVars) > 0 {
+		var envVars map[string]interface{}
+		if json.Unmarshal(agent.SandboxEnvVars, &envVars) == nil && len(envVars) > 0 {
+			sandboxConfig["env_vars"] = envVars
+		}
+	}
+	if agent.SandboxSSHEnabled.Valid {
+		sandboxConfig["ssh_enabled"] = agent.SandboxSSHEnabled.Bool
+	}
+	if agent.SandboxGitRepoURL.Valid && strings.TrimSpace(agent.SandboxGitRepoURL.String) != "" {
+		sandboxConfig["git_repo_url"] = agent.SandboxGitRepoURL.String
+	}
+	if agent.SandboxGitBranch.Valid && strings.TrimSpace(agent.SandboxGitBranch.String) != "" {
+		sandboxConfig["git_branch"] = agent.SandboxGitBranch.String
+	}
+	if len(sandboxConfig) > 0 {
+		config["sandbox"] = sandboxConfig
+	}
+	return config
+}
+
+func selectedChildSandboxPolicy(
+	config map[string]interface{},
+	agentID string,
+	persistent bool,
+	hasProjectFunctions bool,
+) (sandbox.SandboxConfig, sandbox.BrowserConfig, bool, error) {
+	sandboxConfig := sandbox.ParseSandboxConfig(config)
+	browserConfig := sandbox.ParseBrowserConfig(config)
+	if persistent {
+		sandboxConfig.Enabled = true
+		sandboxConfig.Persistent = true
+		sandboxConfig.AgentID = agentID
+	}
+	if hasProjectFunctions && !sandboxConfig.Enabled {
+		return sandboxConfig, browserConfig, false, fmt.Errorf("project functions require the child sandbox to be enabled")
+	}
+	if browserConfig.Enabled && !sandboxConfig.Enabled {
+		return sandboxConfig, browserConfig, false, fmt.Errorf("browser automation requires the child sandbox to be enabled")
+	}
+	return sandboxConfig, browserConfig, sandboxConfig.Enabled, nil
 }
 
 // Name returns the tool name for SyntheticToolHandler.
@@ -380,6 +522,8 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	childWorkingDirectory := strings.TrimSpace(parentInput.WorkingDirectory)
 	childMaxSteps := int32(0)
 	childAgentID := strings.TrimSpace(agentID)
+	var childAgentConfig map[string]interface{}
+	var selectedChildAgent *agentsquery.AgentDefinitionReadModel
 
 	if ephemeralAgent != nil {
 		// Use ephemeral agent definition from planner
@@ -405,6 +549,8 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 
 		if agent != nil {
 			// Use the resolved agent definition.
+			selectedChildAgent = agent
+			childAgentID = agent.ID
 			childModel = agent.Model
 			if m := strings.ToLower(strings.TrimSpace(agent.Mode)); m != "" {
 				childMode = m
@@ -422,17 +568,15 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 				childMaxSteps = agent.MaxSteps.Int32
 			}
 			childTools = agent.Tools
-			// Parse config for sampling params
-			if len(agent.Config) > 0 {
-				var cfg map[string]interface{}
-				if json.Unmarshal(agent.Config, &cfg) == nil {
-					if temp, ok := cfg["temperature"].(float64); ok {
-						childSampling.Temperature = temp
-					}
-					if maxTok, ok := cfg["max_tokens"].(float64); ok {
-						childSampling.MaxTokens = int(maxTok)
-					}
-				}
+			childAgentConfig = AgentRuntimeConfig(agent)
+			if childWorkingDirectory != "" {
+				childAgentConfig["working_directory"] = childWorkingDirectory
+			}
+			if temp, ok := childAgentConfig["temperature"].(float64); ok {
+				childSampling.Temperature = temp
+			}
+			if maxTok, ok := childAgentConfig["max_tokens"].(float64); ok {
+				childSampling.MaxTokens = int(maxTok)
 			}
 		} else {
 			// Agent not found — fall back to parent config so the spawn
@@ -481,6 +625,13 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		}
 		childAgentID = strings.TrimSpace(parentInput.AgentID)
 	}
+	parentAgentID := strings.TrimSpace(parentInput.AgentID)
+	usesSelectedChildDefinition := selectedChildAgent != nil && childAgentID != parentAgentID
+	if usesSelectedChildDefinition {
+		// Runtime-bound tools are reconstructed below from the selected child's
+		// own policy. Remove any stale names stored on the definition first.
+		childTools = withoutSelectedChildRuntimeTools(childTools)
+	}
 
 	// Ensure the child inherits any runtime-injected synthetic tools from the parent.
 	// When agent_id or ephemeral agents are used, childTools comes from DB/planner
@@ -491,9 +642,12 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		for _, t := range childTools {
 			childToolSet[t] = struct{}{}
 		}
-		for name := range parentInterceptor.Handlers {
+		for name, handler := range parentInterceptor.Handlers {
 			if name == "spawn_agent" || name == "parallel_tasks" {
 				continue // these get their own handlers
+			}
+			if usesSelectedChildDefinition && selectedChildOwnsRuntimeHandler(name, handler) {
+				continue // selected children receive only their own bound runtime handlers
 			}
 			// Add synthetic tools from parent that are also in parent's Tools list
 			// (respecting the parent's allowlist) but missing from child's tools.
@@ -573,34 +727,105 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		MaxSteps:           childConfig.MaxIterations,
 	}
 
-	// Wire a child ToolInterceptor so synthetic tools (sandbox_*, memory_*, spawn_agent)
-	// are available to the sub-agent. Without this, the child's loop would try to look up
-	// synthetic tool names in the DB and find nothing, leaving the LLM with no tools.
-	//
-	// Sandbox routing rule:
-	//   - Non-persistent child → SHARE parent's sandbox handlers (same
-	//     ctx) for sub-agent cooperation.
-	//   - Persistent child agent → REBIND sandbox handlers against a
-	//     fresh SandboxSessionContext keyed by the child's agent_id
-	//     (sessionID "trp-<childAgentID>"). Without this rebind, the
-	//     persistent child's tools fall through to the parent's
-	//     sandbox and never touch its own provisioned trooper —
-	//     launch-list issue #3.
+	// A persisted child is a separate security principal for runtime-bound
+	// handlers. Build its sandbox, browser, skills, and project functions from
+	// the selected definition. Ephemeral planned children continue sharing the
+	// parent's handlers so they can cooperate in the same workspace.
 	childIsPersistent := false
-	if agent, _ := h.loadAgent(ctx, childAgentID); agent != nil {
-		childIsPersistent = strings.EqualFold(strings.TrimSpace(agent.LifecycleMode), "persistent")
+	if selectedChildAgent != nil {
+		childIsPersistent = strings.EqualFold(strings.TrimSpace(selectedChildAgent.LifecycleMode), "persistent")
 	}
 	var childSandboxCtx *SandboxSessionContext
-	if childIsPersistent && childAgentID != "" && h.ParentSandboxCtx != nil {
-		childSandboxCtx = h.ParentSandboxCtx.CloneForPersistentChild(childAgentID)
+	var childRevision *revision.Revision
+	var childBrowserConfig sandbox.BrowserConfig
+	childDisabledRuntimeTools := disabledRuntimeToolSet(childAgentConfig)
+	childRuntimeToolEnabled := func(name string) bool {
+		_, disabled := childDisabledRuntimeTools[name]
+		return !disabled
+	}
+	if usesSelectedChildDefinition {
+		resolvedRevision, revisionErr := h.resolveChildProjectRevision(ctx, parentInput.TenantID, childAgentID)
+		if revisionErr != nil {
+			return "", revisionErr
+		}
+		childRevision = resolvedRevision
+
+		hasProjectFunctions := childRevision != nil && len(childRevision.Manifest.Functions) > 0
+		if hasProjectFunctions {
+			if err := projectruntime.ValidateFunctionSandboxPolicy(childAgentConfig); err != nil {
+				return "", fmt.Errorf("child agent %s runtime policy: %w", childAgentID, err)
+			}
+		}
+		childSandboxConfig, browserConfig, needsSandbox, policyErr := selectedChildSandboxPolicy(
+			childAgentConfig, childAgentID, childIsPersistent, hasProjectFunctions,
+		)
+		if policyErr != nil {
+			return "", fmt.Errorf("child agent %s runtime policy: %w", childAgentID, policyErr)
+		}
+		childBrowserConfig = browserConfig
+		if needsSandbox {
+			manager := h.SandboxManager
+			if manager == nil && h.ParentSandboxCtx != nil {
+				manager = h.ParentSandboxCtx.Manager
+			}
+			if manager == nil {
+				return "", fmt.Errorf("child agent %s requires a sandbox but the sandbox manager is unavailable", childAgentID)
+			}
+			childSandboxConfig = manager.ClampToGlobalLimitsForTenant(childSandboxConfig, parentInput.TenantID)
+			if !childBrowserConfig.Headless && !manager.IsBrowserHeadedEnabled(parentInput.TenantID) {
+				childBrowserConfig.Headless = true
+			}
+			childSandboxConfig.BrowserSidecar = childBrowserConfig.ToSidecarConfig()
+			childSessionID := childInput.SessionID
+			persistenceMode := "ephemeral"
+			if childSandboxConfig.Persistent {
+				childSessionID = "trp-" + childAgentID
+				persistenceMode = "persistent"
+				childSandboxConfig.AgentID = childAgentID
+			}
+			childSandboxCtx = &SandboxSessionContext{
+				Manager:                 manager,
+				SessionID:               childSessionID,
+				TenantID:                parentInput.TenantID,
+				Config:                  childSandboxConfig,
+				SessionStartedAt:        startedAt,
+				ExecutionMode:           "sandbox",
+				PersistenceMode:         persistenceMode,
+				AllowedWorkingDirectory: childWorkingDirectory,
+				Emitter:                 childEmitter,
+				AgentID:                 childAgentID,
+				LinkedSessionID:         childSandboxConfig.LinkedSessionID,
+			}
+			childInput.ExecutionMode = childSandboxCtx.ExecutionMode
+			childInput.PersistenceMode = childSandboxCtx.PersistenceMode
+			childInput.SandboxEnabled = true
+			childInput.GitRepoConfigured = strings.TrimSpace(childSandboxConfig.GitRepoURL) != ""
+			if h.ParentSandboxCtx != nil {
+				// These are deployment-level routing settings, not parent agent policy.
+				childSandboxCtx.PortExposureBaseDomain = h.ParentSandboxCtx.PortExposureBaseDomain
+				childSandboxCtx.PortExposureTLSEnabled = h.ParentSandboxCtx.PortExposureTLSEnabled
+				childSandboxCtx.PortExposureListenPort = h.ParentSandboxCtx.PortExposureListenPort
+				childSandboxCtx.ChannelConfigID = h.ParentSandboxCtx.ChannelConfigID
+				childSandboxCtx.ChannelRef = h.ParentSandboxCtx.ChannelRef
+				childSandboxCtx.ThreadRef = h.ParentSandboxCtx.ThreadRef
+			}
+		}
 	}
 
-	if parentInterceptor, ok := parentInput.Interceptor.(*ToolInterceptor); ok {
+	parentInterceptor, hasParentInterceptor := parentInput.Interceptor.(*ToolInterceptor)
+	if hasParentInterceptor || usesSelectedChildDefinition {
 		childInterceptor := NewToolInterceptor(h.ToolLoop)
+		if parentInterceptor == nil {
+			parentInterceptor = NewToolInterceptor(h.ToolLoop)
+		}
 		for name, handler := range parentInterceptor.Handlers {
 			switch {
 			case name == "spawn_agent":
 				// Dedicated spawn handler for the child with incremented depth.
+				nestedParentSandboxCtx := h.ParentSandboxCtx
+				if usesSelectedChildDefinition {
+					nestedParentSandboxCtx = childSandboxCtx
+				}
 				childSpawnHandler := &SpawnAgentHandler{
 					ServerCtx:          h.ServerCtx,
 					Registry:           h.Registry,
@@ -614,22 +839,81 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 					ParentMode:         childMode,
 					BranchStore:        h.BranchStore,
 					JobQueue:           h.JobQueue,
-					// Persistent child's sandbox ctx becomes the new
-					// "parent" for any further nested spawns.
-					ParentSandboxCtx: firstNonNilSandboxCtx(childSandboxCtx, h.ParentSandboxCtx),
+					RevisionStore:      h.RevisionStore,
+					ProjectRuntime:     h.ProjectRuntime,
+					SandboxManager:     h.SandboxManager,
+					BrowserPool:        h.BrowserPool,
+					ParentSandboxCtx:   nestedParentSandboxCtx,
 				}
 				childInterceptor.RegisterHandler(childSpawnHandler)
-			case childSandboxCtx != nil && strings.HasPrefix(name, "sandbox_"):
-				// Skip — replaced below with a fresh handler set bound
-				// to the child's own trooper context.
+			case usesSelectedChildDefinition && selectedChildOwnsRuntimeHandler(name, handler):
+				// Rebuilt below from the selected child's own definition.
+				continue
 			default:
 				// Share memory, ask_user, web_search, etc. with parent.
-				childInterceptor.RegisterHandler(handler)
+				if _, alwaysInclude := parentInterceptor.AlwaysInclude[name]; alwaysInclude {
+					childInterceptor.RegisterAlwaysInclude(handler)
+				} else {
+					childInterceptor.RegisterHandler(handler)
+				}
 			}
 		}
-		if childSandboxCtx != nil {
-			for _, h := range NewSandboxHandlers(childSandboxCtx) {
-				childInterceptor.RegisterHandler(h)
+		if usesSelectedChildDefinition && childSandboxCtx != nil {
+			for _, handler := range NewSandboxHandlers(childSandboxCtx) {
+				if !childRuntimeToolEnabled(handler.Name()) {
+					continue
+				}
+				childInterceptor.RegisterHandler(handler)
+				childInput.Tools = appendToolName(childInput.Tools, handler.Name())
+			}
+			if childBrowserConfig.Enabled {
+				browserCtx := &BrowserSessionContext{
+					SandboxCtx: childSandboxCtx,
+					Config:     childBrowserConfig,
+					Emitter:    childEmitter,
+					Pool:       h.BrowserPool,
+				}
+				for _, handler := range NewBrowserHandlers(browserCtx) {
+					if !childRuntimeToolEnabled(handler.Name()) {
+						continue
+					}
+					childInterceptor.RegisterHandler(handler)
+					childInput.Tools = appendToolName(childInput.Tools, handler.Name())
+				}
+			}
+		}
+		if usesSelectedChildDefinition {
+			if err := h.registerChildProjectRevisionFunctions(
+				ctx, childInterceptor, childSandboxCtx, childRevision, childAgentConfig, &childInput.Tools,
+			); err != nil {
+				return "", err
+			}
+			if childSandboxCtx != nil {
+				installedNames := make(map[string]struct{})
+				for _, skill := range agentskills.ParseSkillsConfig(childAgentConfig) {
+					childInput.Skills = append(childInput.Skills, agentrt.SkillEntry{
+						Name: skill.Name, Description: skill.Description, Content: skill.Content,
+					})
+					installedNames[skill.Name] = struct{}{}
+				}
+				for _, skill := range agentskills.ResolveBuiltinSkills(childInput.Tools) {
+					if _, exists := installedNames[skill.Name]; exists {
+						continue
+					}
+					childInput.Skills = append(childInput.Skills, agentrt.SkillEntry{
+						Name: skill.Name, Description: skill.Description, Content: skill.Content,
+					})
+				}
+				if len(childInput.Skills) > 0 {
+					childSandboxCtx.SkillEntries = childInput.Skills
+					if childRuntimeToolEnabled("use_skill") {
+						childInterceptor.RegisterAlwaysInclude(&UseSkillHandler{
+							SandboxCtx: childSandboxCtx, SessionID: childInput.SessionID,
+							AvailableSkills: childInput.Skills,
+						})
+						childInput.Tools = appendToolName(childInput.Tools, "use_skill")
+					}
+				}
 			}
 		}
 		childInput.Interceptor = childInterceptor
@@ -649,7 +933,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 		"task", truncateStr(task, 100),
 		"agent_id", agentID,
 		"has_interceptor", childInput.Interceptor != nil,
-		"tool_count", len(childTools),
+		"tool_count", len(childInput.Tools),
 	).Debug("spawning sub-agent")
 
 	finalState, err := childLoop.Run(childCtx, childState, childInput)
@@ -786,6 +1070,10 @@ func (h *SpawnAgentHandler) executeAsync(
 		ParentMode:         h.ParentMode,
 		EphemeralAgents:    h.EphemeralAgents,
 		ParentSandboxCtx:   h.ParentSandboxCtx,
+		RevisionStore:      h.RevisionStore,
+		ProjectRuntime:     h.ProjectRuntime,
+		SandboxManager:     h.SandboxManager,
+		BrowserPool:        h.BrowserPool,
 		// JobQueue intentionally nil — child runs synchronously
 	}
 	// Temporarily disable async on the tracker config so the child runs sync
@@ -809,6 +1097,82 @@ func (h *SpawnAgentHandler) executeAsync(
 	}
 
 	return fmt.Sprintf("Job %s enqueued. The sub-agent is running in the background. Its result will appear automatically when completed, or you can check status with check_job(job_id=\"%s\").", handle.JobID, handle.JobID), nil
+}
+
+func (h *SpawnAgentHandler) registerChildProjectFunctions(
+	ctx context.Context,
+	interceptor *ToolInterceptor,
+	sandboxCtx *SandboxSessionContext,
+	tenantID, agentID string,
+	agentConfig map[string]interface{},
+	tools *[]string,
+) error {
+	rev, err := h.resolveChildProjectRevision(ctx, tenantID, agentID)
+	if err != nil {
+		return err
+	}
+	return h.registerChildProjectRevisionFunctions(ctx, interceptor, sandboxCtx, rev, agentConfig, tools)
+}
+
+func (h *SpawnAgentHandler) resolveChildProjectRevision(
+	ctx context.Context,
+	tenantID, agentID string,
+) (*revision.Revision, error) {
+	if h.RevisionStore == nil || agentID == "" {
+		return nil, nil
+	}
+	rev, err := h.RevisionStore.GetActive(ctx, tenantID, agentID)
+	if err != nil {
+		if errors.Is(err, revision.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("resolve child agent revision: %w", err)
+	}
+	return rev, nil
+}
+
+func (h *SpawnAgentHandler) registerChildProjectRevisionFunctions(
+	_ context.Context,
+	interceptor *ToolInterceptor,
+	sandboxCtx *SandboxSessionContext,
+	rev *revision.Revision,
+	agentConfig map[string]interface{},
+	tools *[]string,
+) error {
+	if interceptor == nil || rev == nil {
+		return nil
+	}
+	if len(rev.Manifest.Functions) == 0 {
+		return nil
+	}
+	if err := projectruntime.ValidateFunctionSandboxPolicy(agentConfig); err != nil {
+		return fmt.Errorf("child agent revision %s: %w", rev.ID, err)
+	}
+	if h.ProjectRuntime == nil {
+		return fmt.Errorf("child agent revision %s declares project functions but the project runtime is unavailable", rev.ID)
+	}
+	if sandboxCtx == nil {
+		return fmt.Errorf("child agent revision %s declares project functions but no sandbox is available", rev.ID)
+	}
+	for _, projectHandler := range NewProjectFunctionHandlers(h.ProjectRuntime, rev, sandboxCtx) {
+		if interceptor.IsSyntheticTool(projectHandler.Name()) {
+			return fmt.Errorf("child project function %q conflicts with a runtime tool", projectHandler.Name())
+		}
+		interceptor.RegisterHandler(projectHandler)
+		if tools != nil {
+			*tools = appendToolName(*tools, projectHandler.Name())
+		}
+	}
+	return nil
+}
+
+func appendToolName(tools []string, name string) []string {
+	for _, existing := range tools {
+		if existing == name {
+			return tools
+		}
+	}
+	return append(tools, name)
 }
 
 // loadAgent loads an agent definition via CQRS.

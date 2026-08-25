@@ -155,10 +155,10 @@ export class Memory {
         const url = `${this._options.baseUrl}/v1/memory${path}`;
 
         const headers: Record<string, string> = {
-            "x-mf-api-key": this._options.apiKey,
+            "x-evs-api-key": this._options.apiKey,
         };
         if (this._options.tenantId) {
-            headers["x-mf-tenant-id"] = this._options.tenantId;
+            headers["x-evs-tenant-id"] = this._options.tenantId;
         }
         if (body !== undefined) {
             headers["Content-Type"] = "application/json";

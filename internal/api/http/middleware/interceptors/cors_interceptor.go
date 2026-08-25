@@ -31,8 +31,15 @@ var (
 
 			common.EverstackLicenseKey,
 			common.EverstackOrgId,
-			common.EverstackApiKey, // API Key header
-			common.Authorization,   // Bearer token header
+			common.EverstackApiKey, // API Key header (canonical x-evs-api-key)
+			// Legacy header names must stay in the CORS allowlist (add-both, never
+			// replace) so browsers/integrations still sending x-mf-*/x-everstack-*
+			// pass preflight until those clients upgrade.
+			common.LegacyMFApiKey,
+			common.LegacyEverstackApiKey,
+			common.LegacyMFOrgID,
+			common.LegacyMFLicenseKey,
+			common.Authorization, // Bearer token header
 			common.XUserAgent,
 			common.XGrpcWeb,
 			common.XRequestedWith,

@@ -274,7 +274,8 @@ func defaultJudgeGatewayCall(ctx context.Context, model string, messages []map[s
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if key := os.Getenv("MF_EVAL_RUNNER_API_KEY"); key != "" {
-		httpReq.Header.Set("x-mf-api-key", key)
+		httpReq.Header.Set("x-evs-api-key", key)
+		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
 	} else {
 		httpReq.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
@@ -578,7 +579,8 @@ func (r *Runner) resolveEvalModel(ctx context.Context, tenantID, configModel str
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if key := os.Getenv("MF_EVAL_RUNNER_API_KEY"); key != "" {
-		httpReq.Header.Set("x-mf-api-key", key)
+		httpReq.Header.Set("x-evs-api-key", key)
+		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
 	} else {
 		httpReq.Header.Set("Sec-Fetch-Site", "same-origin")
 	}

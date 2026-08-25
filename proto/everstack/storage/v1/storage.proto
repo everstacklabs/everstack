@@ -14,6 +14,9 @@ enum StorageProvider {
   STORAGE_PROVIDER_R2 = 2;
   STORAGE_PROVIDER_MINIO = 3;
   STORAGE_PROVIDER_GCS = 4;
+  // Everstack is a logical, system-managed connection. Physical storage-cell
+  // placement and credentials are intentionally absent from this API.
+  STORAGE_PROVIDER_EVERSTACK = 5;
 }
 
 // ObjectPurpose defines how the object is used
@@ -76,7 +79,8 @@ message StorageUpload {
   repeated UploadTransition transitions = 24;
 }
 
-// StorageConfig represents a configured storage backend
+// StorageConfig represents a configured storage backend. Provider credentials
+// are write-only and are never returned in this message.
 message StorageConfig {
   string id = 1;
   string tenant_id = 2;
@@ -89,7 +93,7 @@ message StorageConfig {
   bool enabled = 9;
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp updated_at = 11;
-  // access_key_id and secret_access_key are write-only (never returned in reads)
+  bool system_managed = 12;
 }
 
 // StorageObject represents metadata about a stored object

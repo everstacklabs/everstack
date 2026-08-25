@@ -60,6 +60,13 @@ type ExecutionRequest struct {
 	Code     string
 	Packages []string
 
+	// Files, Entrypoint and Export describe a multi-file project invocation.
+	// They are optional for backward compatibility with single-file Code.
+	// When Files is non-empty, Entrypoint must name one of those files.
+	Files      []SourceFile
+	Entrypoint string
+	Export     string
+
 	// Function arguments
 	Arguments map[string]interface{}
 
@@ -71,6 +78,13 @@ type ExecutionRequest struct {
 	// Network policy
 	NetworkMode  NetworkMode
 	AllowedHosts []string
+}
+
+// SourceFile is one relative file materialized for a project invocation.
+type SourceFile struct {
+	Path    string
+	Content []byte
+	Mode    int32
 }
 
 // NetworkMode defines network access policy.

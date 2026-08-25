@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
@@ -93,6 +94,18 @@ func TestBuildRuntimeEnvScriptIncludesTenantOrganizationSlug(t *testing.T) {
 	got := buildRuntimeEnvScript(req)
 	if !strings.Contains(got, `"ORGANIZATION_SLUG":"everstack"`) {
 		t.Fatalf("runtime environment missing organization slug: %s", got)
+	}
+}
+
+func TestBuildRuntimeEnvScriptIncludesVerifiedHostOrganizationSlug(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "https://instance-abc123.dev.eu-gra-1.everstack.ai/", nil)
+	req = req.WithContext(contextkeys.WithRequestInstanceScope(req.Context(), contextkeys.RequestInstanceScope{
+		InstanceID: "instance-1", OrganizationID: "org-1", OrganizationSlug: "everstack",
+	}))
+
+	got := buildRuntimeEnvScript(req)
+	if !strings.Contains(got, `"ORGANIZATION_SLUG":"everstack"`) {
+		t.Fatalf("runtime environment missing verified-host organization slug: %s", got)
 	}
 }
 

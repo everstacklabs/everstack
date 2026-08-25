@@ -86,7 +86,7 @@ func (c *Client) doJSONWith(hc *http.Client, method, path string, query url.Valu
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.apiKey != "" {
-		req.Header.Set("x-mf-api-key", c.apiKey)
+		req.Header.Set("x-evs-api-key", c.apiKey)
 	}
 
 	resp, err := hc.Do(req)
@@ -144,7 +144,7 @@ func (c *Client) doConnectRPCWith(hc *http.Client, method string, body interface
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.apiKey != "" {
-		req.Header.Set("x-mf-api-key", c.apiKey)
+		req.Header.Set("x-evs-api-key", c.apiKey)
 	}
 
 	resp, err := hc.Do(req)
@@ -193,7 +193,7 @@ func (c *Client) streamSSE(ctx context.Context, path string, query url.Values, o
 		return err
 	}
 	if c.apiKey != "" {
-		req.Header.Set("x-mf-api-key", c.apiKey)
+		req.Header.Set("x-evs-api-key", c.apiKey)
 	}
 	req.Header.Set("Accept", "text/event-stream")
 

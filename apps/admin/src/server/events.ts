@@ -30,7 +30,7 @@ const API_KEY = env.VITE_API_KEY as string | undefined
 
 const apiKeyInterceptor = (next: (req: any) => Promise<any>) => async (req: any) => {
     if (API_KEY) {
-        req.header.set('x-mf-api-key', API_KEY)
+        req.header.set('x-evs-api-key', API_KEY)
     }
     return next(req)
 }

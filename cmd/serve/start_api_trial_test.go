@@ -3,6 +3,8 @@ package serve
 import (
 	"context"
 	"testing"
+
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
 
 func TestIsManagedGatewayRecognizesEveryCloudTopology(t *testing.T) {
@@ -17,5 +19,17 @@ func TestIsManagedGatewayRecognizesEveryCloudTopology(t *testing.T) {
 	t.Setenv("EVS_PLATFORM_DSN", "postgres://platform.example/everstack")
 	if !isManagedGateway(false) {
 		t.Fatal("gateway with EVS_PLATFORM_DSN was not classified as managed")
+	}
+}
+
+func TestGatewayRuntimeContextMarksPlatformDSNTopologyAsShared(t *testing.T) {
+	t.Setenv("EVS_PLATFORM_DSN", "postgres://platform.example/everstack")
+
+	ctx, managed := gatewayRuntimeContext(context.Background(), false)
+	if !managed {
+		t.Fatal("gateway with EVS_PLATFORM_DSN was not classified as managed")
+	}
+	if shared, _ := ctx.Value(contextkeys.SharedGatewayMode).(bool); !shared {
+		t.Fatal("managed gateway context did not enable tenant-scoped provider routing")
 	}
 }

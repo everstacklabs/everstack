@@ -26,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/agents/agentrun"
 	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
+	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
 	alertpkg "github.com/everstacklabs/everstack/internal/alerts"
@@ -65,6 +66,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
+	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
 	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
@@ -367,6 +369,18 @@ func isManagedGateway(sharedMode bool) bool {
 	return sharedMode || strings.TrimSpace(os.Getenv("EVS_PLATFORM_DSN")) != ""
 }
 
+// gatewayRuntimeContext marks every managed gateway as multi-tenant for
+// request-scoped runtime components. Cloud deployments can be managed either
+// through an injected SharedDB or EVS_PLATFORM_DSN; provider routing must use
+// tenant bundles in both topologies.
+func gatewayRuntimeContext(ctx context.Context, sharedMode bool) (context.Context, bool) {
+	managedGateway := isManagedGateway(sharedMode)
+	if managedGateway {
+		ctx = context.WithValue(ctx, contextkeys.SharedGatewayMode, true)
+	}
+	return ctx, managedGateway
+}
+
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
@@ -374,10 +388,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if !sharedMode && !apikeylib.SecretPresent() {
 		return nil, fmt.Errorf("api key hash secret is required; set server.security.api_key_hash_secret or EVS_API_KEY_HASH_SECRET")
 	}
-	if sharedMode {
-		ctx = context.WithValue(ctx, contextkeys.SharedGatewayMode, true)
-	}
-	managedGateway := isManagedGateway(sharedMode)
+	// Store managed mode in context so request-scoped components, including
+	// provider routing, use tenant bundles for both supported cloud topologies.
+	ctx, managedGateway := gatewayRuntimeContext(ctx, sharedMode)
 	// Entitlement resolution runs on request contexts that do not always
 	// descend from this one, so the managed flag is process state rather than
 	// a context value.
@@ -742,7 +755,25 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// for all cost calculations across gateway, agents, and metrics.
 	metrics.SetGlobalCalculator(metrics.NewCostCalculator(catalogSvc))
 
-	catalogSvc.StartBackgroundSync(ctx, "24h", remoteSyncSvc)
+	// Start background catalog sync only after the local catalog has made the
+	// gateway ready. The configured distribution URL applies to every runtime
+	// catalog consumer; remote availability is never a startup dependency.
+	if config != nil && config.Server != nil && config.Server.Catalog.EnableAutoSync {
+		remoteSyncSvc := catalogsvc.NewRemoteSyncServiceWithTrust(
+			config.Server.Catalog.RemoteURL,
+			catalogdistribution.TrustConfig{
+				Channel:          config.Server.Catalog.Channel,
+				PublicKey:        config.Server.Catalog.PublicKey,
+				PublicKeys:       config.Server.Catalog.PublicKeys,
+				RequireSignature: config.Server.Catalog.RequireSignature,
+			},
+		)
+		syncInterval := config.Server.Catalog.SyncInterval
+		if syncInterval == "" {
+			syncInterval = "5m"
+		}
+		catalogSvc.StartBackgroundSync(ctx, syncInterval, remoteSyncSvc)
+	}
 
 	// Build API with safe defaults if server config is partially missing
 	port := uint16(8089)
@@ -1397,6 +1428,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
 		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
 	}
+	serviceRegistry.SetCLIAuthorizationDB(cookieSessionAuthDB)
 	apis.SetRegistry(serviceRegistry)
 
 	if err := apis.RegisterService(ctx, everstackv1.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
@@ -1699,6 +1731,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		config,
 		embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil,
 	)
+	serviceRegistry.SetCLIDeviceTokenManager(cliDeviceTokens)
 
 	// Register CLI gRPC service (evs push/sandbox/whoami)
 	var cliServer *clisvc.CLIServer
@@ -1782,6 +1815,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Initialize agent deployment store, invoker, and HTTP invoke handlers
 	if agentsDB != nil {
+		revisionStore := agentrevision.NewPostgresStore(agentsDB)
+		agentsServer.SetRevisionStore(revisionStore)
+		logger.Info("agent revisions: immutable project store initialized")
+
 		deployStore := agentdeploy.NewPostgresStore(agentsDB)
 		agentsServer.SetDeploymentStore(deployStore)
 		var cmdBus commands.CommandBus
@@ -2801,6 +2838,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// ─── Storage service (created early so voice + workflows can use it) ──
 	storageServer := storagesvc.CreateServerWithSecurityDeps(ctx, nil, initRes.Primary.RW, storageCredentialStore, nil)
+	managedStorage, err := buildManagedStorageRuntime(
+		ctx,
+		initRes.Primary.RW,
+		managedGateway,
+		os.Getenv,
+		defaultManagedStorageS3Factory,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if managedStorage != nil {
+		storageServer.SetManagedStorage(managedStorage.defaults, managedStorage.resolver)
+		logger.WithFields("cell_id", managedStorage.cellID).Info("managed storage: Everstack Storage default enabled")
+	}
 	storageUploadReconciler := storagepkg.NewUploadReconciler(
 		storagepkg.NewPostgresUploadLifecycle(initRes.Primary.RW),
 		storageServer,
@@ -3288,9 +3339,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if catalogServer != nil && catalogServer.GetSyncService() != nil {
 		ctx = context.WithValue(ctx, contextkeys.CatalogSync, catalogServer.GetSyncService())
 
-		// Wire up CQRS-based DB reconciler if CQRS system and database are available
+		// Wire the atomic catalog projection reconciler when the database and
+		// command infrastructure are available.
 		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
-			if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+			if initRes != nil && supportsCatalogProjection(initRes.Primary) {
 				// Reuse provider repo from context (already created earlier for gateway)
 				providerRepo := ctx.Value(contextkeys.ProviderRepo).(*provider_config.Repository)
 
@@ -3303,8 +3355,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					sys.CommandBus.RegisterHandler(handler)
 				}
 
-				// Create CQRS-based DB reconciler
-				dbReconciler := catalog_sync.NewDBReconciler(sys.CommandBus)
+				// Provider/model rows, the release journal, and catalog audit events
+				// commit in one PostgreSQL transaction before in-process publication.
+				dbReconciler := catalog_sync.NewDBReconciler(initRes.Primary.RW, sys.EventBus)
 				catalogServer.GetSyncService().SetDBReconciler(dbReconciler)
 
 				// Start freshness update job
@@ -3484,6 +3537,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	startConfigWatcher(ctx, configPath, gwServer)
 
 	return apis, nil
+}
+
+func supportsCatalogProjection(primary *database.Conn) bool {
+	return primary != nil && primary.RW != nil && primary.Type == database.TypePostgres
 }
 
 // legacy loader removed; activation now uses services/config/config.yaml

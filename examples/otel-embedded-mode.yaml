@@ -52,7 +52,7 @@ server:
       - "Content-Type"
       - "Accept"
       - "Authorization"
-      - "x-mf-api-key"
+      - "x-evs-api-key"
 
 database:
   mode: hybrid

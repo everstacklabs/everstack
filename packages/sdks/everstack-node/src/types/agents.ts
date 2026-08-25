@@ -309,7 +309,8 @@ export interface ReviewResolvedEvent extends BaseEvent {
 
 export interface TurnEndEvent extends BaseEvent {
   type: "turn.end";
-  turn: Turn;
+  /** Present on servers that embed the persisted turn in the terminal event. */
+  turn?: Turn;
   finish_reason: string;
   prompt_tokens: number;
   completion_tokens: number;
@@ -344,6 +345,8 @@ export interface UserInputRequestEvent extends BaseEvent {
 export interface ErrorEvent extends BaseEvent {
   type: "error";
   error: string;
+  /** Canonical runtime event type, for example `session.error`. */
+  source_type?: string;
 }
 
 export interface GenericEvent extends BaseEvent {

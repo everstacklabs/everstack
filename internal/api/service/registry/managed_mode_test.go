@@ -1,6 +1,10 @@
 package registry
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jmoiron/sqlx"
+)
 
 // Managed gates LocalTenantInterceptor, which injects a single local tenant id
 // into any request that reaches it without one. On a gateway serving other
@@ -20,5 +24,15 @@ func TestSetManagedModeRoundTrips(t *testing.T) {
 	r.SetManagedMode(false)
 	if r.Managed {
 		t.Fatal("SetManagedMode(false) did not stick")
+	}
+}
+
+func TestSetCLIAuthorizationDBRoundTrips(t *testing.T) {
+	r := &Registry{}
+	db := &sqlx.DB{}
+
+	r.SetCLIAuthorizationDB(db)
+	if r.cliAuthDB != db {
+		t.Fatal("SetCLIAuthorizationDB did not preserve the platform authorization pool")
 	}
 }

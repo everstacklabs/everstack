@@ -157,21 +157,8 @@ func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult
 		}},
 	})
 
-	// Build sampling params from agent config
-	sampling := gw.SamplingParams{
-		MaxTokens: 16384, // Default for agent calls — avoids truncated tool call JSON with providers that require max_tokens (e.g. Anthropic defaults to 8192)
-	}
-	if input.Config != nil {
-		if temp, ok := input.Config["temperature"].(float64); ok {
-			sampling.Temperature = temp
-		}
-		if maxTokens, ok := input.Config["max_tokens"].(float64); ok {
-			sampling.MaxTokens = int(maxTokens)
-		}
-		if topP, ok := input.Config["top_p"].(float64); ok {
-			sampling.TopP = topP
-		}
-	}
+	// Build sampling params from agent config.
+	sampling := samplingParamsFromConfig(input.Config)
 
 	// Build chat request
 	req := gw.ChatCompletionRequest{
@@ -189,13 +176,16 @@ func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult
 			Error:     fmt.Sprintf("failed to resolve model %s: %v", input.Model, err),
 		}, nil
 	}
-	provider, _, err := router.ResolveWithContext(ctx, input.Model)
+	provider, resolvedModel, err := router.ResolveWithContext(ctx, input.Model)
 	if err != nil {
 		latency := time.Since(start).Milliseconds()
 		return &TurnResult{
 			LatencyMs: latency,
 			Error:     fmt.Sprintf("failed to resolve model %s: %v", input.Model, err),
 		}, nil
+	}
+	if resolvedModel.ModelName != "" {
+		req.Model = resolvedModel.ModelName
 	}
 
 	// Type assert to ChatProvider
@@ -282,21 +272,8 @@ func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult
 func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) (*TurnResult, error) {
 	start := time.Now()
 
-	// Build sampling params from agent config
-	sampling := gw.SamplingParams{
-		MaxTokens: 16384, // Default for agent calls — avoids truncated tool call JSON with providers that require max_tokens (e.g. Anthropic defaults to 8192)
-	}
-	if input.Config != nil {
-		if temp, ok := input.Config["temperature"].(float64); ok {
-			sampling.Temperature = temp
-		}
-		if maxTokens, ok := input.Config["max_tokens"].(float64); ok {
-			sampling.MaxTokens = int(maxTokens)
-		}
-		if topP, ok := input.Config["top_p"].(float64); ok {
-			sampling.TopP = topP
-		}
-	}
+	// Build sampling params from agent config.
+	sampling := samplingParamsFromConfig(input.Config)
 
 	agentMode := "primary"
 	if mode, ok := stringConfigValue(input.Config, "mode"); ok {
@@ -459,6 +436,25 @@ func (e *Engine) BuildChatRequest(model string, messages []gw.Message, tools []g
 		req.Tools = tools
 	}
 	return req
+}
+
+func samplingParamsFromConfig(config map[string]interface{}) gw.SamplingParams {
+	// Default for agent calls. This avoids truncated tool-call JSON with
+	// providers that otherwise choose a smaller output limit.
+	sampling := gw.SamplingParams{MaxTokens: 16384}
+	if config == nil {
+		return sampling
+	}
+	if temp, ok := numericConfigValue(config, "temperature"); ok {
+		sampling.Temperature = temp
+	}
+	if maxTokens, ok := numericConfigValue(config, "max_tokens"); ok {
+		sampling.MaxTokens = int(maxTokens)
+	}
+	if topP, ok := numericConfigValue(config, "top_p"); ok {
+		sampling.TopP = topP
+	}
+	return sampling
 }
 
 func numericConfigValue(config map[string]interface{}, key string) (float64, bool) {

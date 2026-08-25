@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1/authconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 )
 
 const defaultTimeout = 30 * time.Second
@@ -25,12 +27,12 @@ type Options struct {
 	// AccessTokenSource returns a current bearer token before each request.
 	// It is used by OAuth logins to refresh and persist short-lived tokens.
 	AccessTokenSource AccessTokenSource
-	// APIKey is a raw API key for x-mf-api-key auth.
+	// APIKey is a raw API key sent as x-evs-api-key.
 	// One of AccessToken or APIKey must be set (unless used for unauthenticated calls like device-auth).
 	APIKey string
-	// OrgID is the organization ID injected as x-mf-org-id (optional, for multi-org users).
+	// OrgID is the organization ID injected as x-evs-org-id (optional, for multi-org users).
 	OrgID string
-	// TenantID is the tenant ID injected as x-mf-tenant-id (optional).
+	// TenantID is the tenant ID injected as x-evs-tenant-id (optional).
 	TenantID string
 	// Timeout is the default per-call timeout. Defaults to 30s.
 	Timeout time.Duration
@@ -111,13 +113,13 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if accessToken != "" {
 		cloned.Header.Set("Authorization", "Bearer "+accessToken)
 	} else if t.opts.APIKey != "" {
-		cloned.Header.Set("x-mf-api-key", t.opts.APIKey)
+		cloned.Header.Set("x-evs-api-key", t.opts.APIKey)
 	}
 	if t.opts.OrgID != "" {
-		cloned.Header.Set("x-mf-org-id", t.opts.OrgID)
+		cloned.Header.Set("x-evs-org-id", t.opts.OrgID)
 	}
 	if t.opts.TenantID != "" {
-		cloned.Header.Set("x-mf-tenant-id", t.opts.TenantID)
+		cloned.Header.Set("x-evs-tenant-id", t.opts.TenantID)
 	}
 	return t.base.RoundTrip(cloned)
 }
@@ -131,8 +133,8 @@ func (f *Factory) connectOptions() []connect.ClientOption {
 
 // authInterceptor injects authentication headers on every outbound call.
 // Bearer JWT (device-auth) goes into Authorization header.
-// Raw API key goes into x-mf-api-key (POR-58 will rename this to x-evs-api-key after
-// server-side dual-accept is deployed).
+// Raw API key goes into the canonical x-evs-api-key header (the server also
+// accepts the legacy x-mf-api-key from older CLIs).
 func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -148,17 +150,38 @@ func (f *Factory) authInterceptor() connect.UnaryInterceptorFunc {
 			if accessToken != "" {
 				h.Set("Authorization", "Bearer "+accessToken)
 			} else if f.opts.APIKey != "" {
-				h.Set("x-mf-api-key", f.opts.APIKey)
+				h.Set("x-evs-api-key", f.opts.APIKey)
 			}
 			if f.opts.OrgID != "" {
-				h.Set("x-mf-org-id", f.opts.OrgID)
+				h.Set("x-evs-org-id", f.opts.OrgID)
 			}
 			if f.opts.TenantID != "" {
-				h.Set("x-mf-tenant-id", f.opts.TenantID)
+				h.Set("x-evs-tenant-id", f.opts.TenantID)
 			}
 			return next(ctx, req)
 		}
 	}
+}
+
+// Agents returns a Connect client for the AgentsService.
+func (f *Factory) Agents() agentsconnect.AgentsServiceClient {
+	return agentsconnect.NewAgentsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
+// AgentsStreaming returns an authenticated AgentsService client without a
+// request timeout so RunTurnStream can remain open for long-running turns.
+func (f *Factory) AgentsStreaming() agentsconnect.AgentsServiceClient {
+	return agentsconnect.NewAgentsServiceClient(&http.Client{
+		Transport: &authTransport{
+			base: http.DefaultTransport,
+			opts: f.opts,
+		},
+	}, f.opts.APIURL, f.connectOptions()...)
+}
+
+// Functions returns a Connect client for the FunctionsService.
+func (f *Factory) Functions() functionsconnect.FunctionsServiceClient {
+	return functionsconnect.NewFunctionsServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
 // Whoami calls the CLI identity endpoint, which supports both API keys and

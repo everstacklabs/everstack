@@ -2,10 +2,13 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"strings"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
@@ -96,6 +99,8 @@ func buildRuntimeEnvScript(r *http.Request) string {
 	}
 	if tc := tenant.ConfigFromContext(r.Context()); tc != nil {
 		env.OrganizationSlug = strings.TrimSpace(tc.OrgSlug)
+	} else if scope, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
+		env.OrganizationSlug = strings.TrimSpace(scope.OrganizationSlug)
 	}
 	env.PostHogHost = os.Getenv("EVS_POSTHOG_HOST")
 	if requestLooksAuthed(r) {
@@ -107,6 +112,21 @@ func buildRuntimeEnvScript(r *http.Request) string {
 		return "<script>window.__env=window.__env||{};</script>"
 	}
 	return "<script>window.__env=Object.assign(window.__env||{}," + string(payload) + ");</script>"
+}
+
+// writeRuntimeHTML serves every HTML entry point through the same runtime-env
+// injection path. Exact index.html requests previously bypassed injection,
+// while only unknown SPA fallback routes received it.
+func writeRuntimeHTML(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) error {
+	b, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return err
+	}
+	html := injectRuntimeEnv(string(b), buildRuntimeEnvScript(r))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(html)))
+	_, err = w.Write([]byte(html))
+	return err
 }
 
 // injectRuntimeEnv inserts the runtime env script into the SPA HTML just

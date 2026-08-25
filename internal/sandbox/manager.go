@@ -1610,7 +1610,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	placeholder := &Instance{
 		ID:             sandboxID,
 		Status:         StatusPending,
-		LifecycleState: "pending",
+		LifecycleState: m.directCreateLifecycleState(),
 		Config:         instanceConfig,
 		Backend:        m.backend.Name(),
 		CreatedAt:      time.Now(),
@@ -1626,7 +1626,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	logger.WithFields("sandbox_id", sandboxID, "session_id", sessionID, "tenant_id", tenantID).
 		Info("sandbox_manager: placeholder reserved, persisting pending row")
 
-	// Persist the pending row up front for both sync and async paths. The
+	// Persist the in-flight row up front for both sync and async paths. The
 	// admin page polls ListSandboxInstances every 1.5s; without a DB row
 	// in place at this point, a slow backend.Create leaves the user
 	// staring at the previous instances list with no indication that
@@ -1657,6 +1657,19 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	}
 
 	return m.finalizeCreate(ctx, placeholder, instanceConfig, config, sandboxID, sessionID, tenantID, image, eagerClone)
+}
+
+// directCreateLifecycleState keeps the synchronous manager path distinct from
+// rows owned by the desired-state reconciler. A reconciler-enabled gateway
+// claims pending/creating rows and calls ExecuteCreate itself. Persisting a
+// direct GetOrCreate as pending therefore lets another gateway provision the
+// same sandbox concurrently. "provisioning" remains visible as creating to
+// API clients but is deliberately outside the reconciler's claimable states.
+func (m *SandboxManager) directCreateLifecycleState() string {
+	if m.delegateLifecycleToReconciler() {
+		return "provisioning"
+	}
+	return "pending"
 }
 
 // finalizeCreate runs the slow part of provisioning: optional eager git clone,
@@ -2242,6 +2255,8 @@ func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
 
 	if shouldMeter && err == nil {
 		if !m.recordUsageForInstance(ctx, inst, EventDestroyed, "manual", meteredAt) {
+			m.markDestroyedWithReason(inst.ID, meterErr, "manual")
+			return meterErr
 		}
 		inst.BillingEndedAt = time.Time{}
 	}
@@ -3336,10 +3351,17 @@ func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr er
 		return
 	}
 
+	reconcilerOwned := m.delegateLifecycleToReconciler()
 	status := "stopped"
 	var errStr *string
 	if destroyErr != nil {
 		status = "failed"
+		if reconcilerOwned {
+			// The direct destroy already expressed terminal intent. Leave a
+			// claimable transition behind so the reconciler retries cleanup
+			// instead of the health loop reviving the resource.
+			status = "terminating"
+		}
 		s := destroyErr.Error()
 		errStr = &s
 	}
@@ -3347,7 +3369,7 @@ func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr er
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID, destroyErr == nil); err != nil {
+	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID, destroyErr == nil, reconcilerOwned); err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
 			Warn("sandbox_manager: failed to mark instance destroyed in DB")
 	}
@@ -3390,6 +3412,8 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 
 	if shouldMeter && err == nil {
 		if !m.recordUsageForInstance(ctx, inst, EventDestroyed, reason, meteredAt) {
+			m.markDestroyedWithReason(inst.ID, meterErr, reason)
+			return meterErr
 		}
 		inst.BillingEndedAt = time.Time{}
 	}

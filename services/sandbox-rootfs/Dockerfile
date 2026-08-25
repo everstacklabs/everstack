@@ -12,7 +12,8 @@ FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
 
 WORKDIR /app
 COPY go.mod go.sum ./
-RUN go mod download
+COPY build/run-with-retry.sh ./build/run-with-retry.sh
+RUN ./build/run-with-retry.sh go mod download
 
 COPY . .
 

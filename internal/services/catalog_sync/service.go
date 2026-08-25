@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -19,6 +20,7 @@ type Service struct {
 
 	// State
 	mu                sync.RWMutex
+	syncMu            sync.Mutex
 	isRunning         bool
 	lastSync          time.Time
 	currentVersion    string
@@ -30,6 +32,7 @@ type Service struct {
 	newProvidersList  []string // Actual list of new provider names
 	updatedModelsList []string // List of updated models
 	deprecatedList    []string // List of deprecated items
+	pendingCatalog    *MergeResult
 
 	// Embedded catalogs for fallback
 	embeddedModels    *validator.ModelsConfig
@@ -57,7 +60,12 @@ func NewService(config *Config, embeddedModels *validator.ModelsConfig, embedded
 	if config.Source == "local" {
 		fetcher = NewLocalFetcher(config.LocalPath)
 	} else {
-		fetcher = NewFetcher(config.RemoteURL, config.Timeout, config.MaxRetries, config.RetryDelay)
+		fetcher = NewFetcher(config.RemoteURL, config.Timeout, config.MaxRetries, config.RetryDelay, catalogdistribution.TrustConfig{
+			Channel:          config.Channel,
+			PublicKey:        config.PublicKey,
+			PublicKeys:       config.PublicKeys,
+			RequireSignature: config.RequireSignature,
+		})
 	}
 
 	cache := NewCache(config.CacheDir)
@@ -112,16 +120,25 @@ func (s *Service) Start(ctx context.Context) error {
 
 	s.isRunning = true
 
-	// Start background sync goroutine
+	// Local development can load immediately without network access.
+	if s.config.Source == "local" {
+		go func() {
+			if err := s.syncCatalog(ctx, false); err != nil {
+				logger.Warnf("catalog_sync: initial local catalog sync failed: %v", err)
+			}
+		}()
+	}
+	if !s.config.EnableAutoSync {
+		return nil
+	}
+	if s.config.SyncInterval <= 0 {
+		s.isRunning = false
+		return fmt.Errorf("catalog sync interval must be positive")
+	}
+
+	// Remote refresh has a short quiet window and never sits on the readiness
+	// path. The loop performs its first update before starting the interval.
 	go s.backgroundSync(ctx)
-
-	// Initial sync - immediate for all sources
-	go func() {
-		if err := s.syncCatalog(ctx, false); err != nil {
-			logger.Warnf("catalog_sync: initial catalog sync failed: %v", err)
-		}
-	}()
-
 	return nil
 }
 
@@ -168,6 +185,14 @@ func (s *Service) TriggerSync(ctx context.Context) error {
 
 // GetCachedCatalog returns the cached catalog
 func (s *Service) GetCachedCatalog() (*validator.ModelsConfig, error) {
+	s.mu.RLock()
+	if s.pendingCatalog != nil {
+		models := s.pendingCatalog.Models
+		s.mu.RUnlock()
+		return models, nil
+	}
+	s.mu.RUnlock()
+
 	if !s.cache.HasCache() {
 		return s.embeddedModels, nil
 	}
@@ -190,6 +215,9 @@ func (s *Service) GetCachedCatalog() (*validator.ModelsConfig, error) {
 func (s *Service) GetCachedProviders() map[string]interface{} {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.pendingCatalog != nil {
+		return s.pendingCatalog.Providers
+	}
 
 	// Return merged providers (will be embedded on first load, then merged after sync)
 	return s.mergedProviders
@@ -238,6 +266,24 @@ func (s *Service) GetDeprecatedItems() []string {
 
 // backgroundSync runs the background sync loop
 func (s *Service) backgroundSync(ctx context.Context) {
+	initialDelay := 30 * time.Second
+	if s.config.SyncInterval < initialDelay {
+		initialDelay = s.config.SyncInterval
+	}
+	initialSync := time.NewTimer(initialDelay)
+	defer initialSync.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-initialSync.C:
+		if !s.running() {
+			return
+		}
+		if err := s.syncCatalog(ctx, false); err != nil {
+			logger.Warnf("catalog_sync: initial catalog sync failed: %v", err)
+		}
+	}
+
 	ticker := time.NewTicker(s.config.SyncInterval)
 	defer ticker.Stop()
 
@@ -246,6 +292,9 @@ func (s *Service) backgroundSync(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !s.running() {
+				return
+			}
 			if s.config.EnableAutoSync {
 				if err := s.syncCatalog(ctx, false); err != nil {
 					logger.Warnf("catalog_sync: background catalog sync failed: %v", err)
@@ -255,20 +304,44 @@ func (s *Service) backgroundSync(ctx context.Context) {
 	}
 }
 
+func (s *Service) running() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.isRunning
+}
+
 // syncCatalog performs a catalog sync
 func (s *Service) syncCatalog(ctx context.Context, force bool) error {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+
+	// Drain the active bundle's durable projection journal before touching the
+	// distribution endpoint. Database/event recovery must keep working when R2
+	// is unavailable, using only the atomically cached last-known-good release.
+	cachedVersion, _ := s.cache.GetCachedVersion()
+	metadata, _ := s.cache.GetMetadata()
+	if cachedVersion != "" {
+		if err := s.reconcileCachedProjection(ctx, cachedVersion, metadata); err != nil {
+			return fmt.Errorf("catalog %s is active but its database projection is pending: %w", cachedVersion, err)
+		}
+	}
+
 	// Check if we have updates available
 	remoteVersion, err := s.fetcher.FetchVersion(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to fetch remote version: %w", err)
 	}
 
-	// Get current cached version
-	cachedVersion, _ := s.cache.GetCachedVersion()
-
-	// Check if we need to sync
-	if !force && cachedVersion == remoteVersion {
-		metadata, _ := s.cache.GetMetadata()
+	// Check if we need to sync. Force permits a same-version repair, but never a
+	// downgrade or replay of an older release.
+	comparison, versionErr := catalogdistribution.CompareVersions(cachedVersion, remoteVersion)
+	if versionErr != nil {
+		return versionErr
+	}
+	if comparison < 0 && force {
+		return fmt.Errorf("refusing to apply older catalog version %q over %q", remoteVersion, cachedVersion)
+	}
+	if comparison <= 0 {
 		s.mu.Lock()
 		s.currentVersion = cachedVersion
 		s.remoteVersion = remoteVersion
@@ -287,6 +360,19 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to fetch catalog: %w", err)
 	}
+	comparison, versionErr = catalogdistribution.CompareVersions(cachedVersion, files.Version)
+	if versionErr != nil {
+		return versionErr
+	}
+	if comparison < 0 {
+		return fmt.Errorf("refusing to apply older catalog version %q over %q", files.Version, cachedVersion)
+	}
+	if comparison == 0 && !force {
+		// The channel changed between the version check and bundle fetch. Keep the
+		// applied release and wait for the next poll.
+		return nil
+	}
+	remoteVersion = files.Version
 
 	// Merge with the embedded fallback, while comparing changes against the
 	// catalog that was actually applied on the previous sync.
@@ -295,13 +381,51 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 		return fmt.Errorf("failed to merge catalogs: %w", err)
 	}
 
-	// Save to cache
+	s.mu.RLock()
+	catalogRefresher := s.catalogRefresher
+	s.mu.RUnlock()
+
+	// Refresh routing against a staged candidate before promoting the durable
+	// release. A refresher or cache failure restores the previously active
+	// routing catalog and version.
+	if catalogRefresher != nil {
+		s.mu.Lock()
+		s.pendingCatalog = mergeResult
+		s.mu.Unlock()
+		if err := catalogRefresher.Refresh(); err != nil {
+			s.mu.Lock()
+			s.pendingCatalog = nil
+			s.mu.Unlock()
+			return fmt.Errorf("failed to refresh provider catalog: %w", err)
+		}
+	}
+
+	// Keep the exact release delta inside the atomically promoted bundle. A
+	// process stop after activation can then repair projections and reproduce
+	// the correct audit event classification without comparing the bundle to
+	// itself or relying on separately written metadata.
+	files.ProjectionNewModels = append([]string(nil), mergeResult.NewModels...)
+	files.ProjectionNewProviders = append([]string(nil), mergeResult.NewProviders...)
+
+	// The atomic bundle rename is the durable activation point. If it fails
+	// after the in-memory refresher accepted the candidate, rebuild that catalog
+	// from the still-active previous release.
 	if err := s.cache.SaveCatalog(files); err != nil {
+		s.mu.Lock()
+		s.pendingCatalog = nil
+		s.mu.Unlock()
+		if catalogRefresher != nil {
+			if rollbackErr := catalogRefresher.Refresh(); rollbackErr != nil {
+				return fmt.Errorf("failed to save catalog: %w; failed to restore provider catalog: %v", err, rollbackErr)
+			}
+		}
 		return fmt.Errorf("failed to save catalog: %w", err)
 	}
 
-	// Update metadata
-	metadata, err := s.cache.GetMetadata()
+	// Update metadata without advancing ProjectionVersion. If the process stops
+	// before the post-activation database transaction, the next poll can detect
+	// and repair the lagging projection.
+	metadata, err = s.cache.GetMetadata()
 	if err != nil {
 		metadata = &CacheMetadata{}
 	}
@@ -316,9 +440,10 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 
 	// Update service state
 	s.mu.Lock()
+	s.pendingCatalog = nil
 	s.currentVersion = files.Version // Update to the NEW version after sync
 	s.remoteVersion = remoteVersion
-	// The fetched catalog is already cached, reconciled, and made active below.
+	// The fetched catalog is already cached and active below.
 	// "has updates" therefore cannot remain true after a successful sync.
 	s.hasUpdates = false
 	s.newModelsCount = len(mergeResult.NewModels)
@@ -331,24 +456,80 @@ func (s *Service) syncCatalog(ctx context.Context, force bool) error {
 	s.lastSync = time.Now()
 	s.mu.Unlock()
 
-	// Trigger database reconciliation if reconciler is set
-	if s.dbReconciler != nil {
-		if err := s.dbReconciler.ReconcileFromCatalog(ctx, mergeResult); err != nil {
-			logger.Warnf("catalog_sync: failed to reconcile catalog to DB: %v", err)
-			// Don't fail the sync if DB reconciliation fails
-		}
+	if catalogRefresher != nil {
+		logger.Infof("catalog_sync: provider catalog refreshed successfully")
 	}
 
-	// Trigger catalog refresh to reload the in-memory provider catalog
-	if s.catalogRefresher != nil {
-		if err := s.catalogRefresher.Refresh(); err != nil {
-			logger.Warnf("catalog_sync: failed to refresh provider catalog: %v", err)
-			// Don't fail the sync if refresh fails
-		} else {
-			logger.Infof("catalog_sync: provider catalog refreshed successfully")
-		}
+	// Projection tables and their existing audit events are intentionally
+	// post-activation. They can lag while the database is unavailable, but can
+	// never expose a candidate release ahead of the durable routing catalog.
+	if err := s.reconcileProjection(ctx, files, mergeResult, metadata); err != nil {
+		return fmt.Errorf("catalog %s is active but its database projection is pending: %w", files.Version, err)
 	}
 
+	return nil
+}
+
+func (s *Service) reconcileCachedProjection(ctx context.Context, version string, metadata *CacheMetadata) error {
+	if version == "" {
+		return nil
+	}
+	s.mu.RLock()
+	reconcilerConfigured := s.dbReconciler != nil
+	s.mu.RUnlock()
+	if !reconcilerConfigured {
+		return nil
+	}
+	files, err := s.cache.LoadCatalog()
+	if err != nil {
+		return fmt.Errorf("load active catalog for projection repair: %w", err)
+	}
+	if files.Version != version {
+		return fmt.Errorf("active catalog version changed from %s to %s during projection repair", version, files.Version)
+	}
+	mergeResult, err := s.mergeCatalog(files)
+	if err != nil {
+		return fmt.Errorf("merge active catalog for projection repair: %w", err)
+	}
+	// The active bundle compares equal to itself, so reconstruct the original
+	// release delta from durable metadata. These lists drive both freshness and
+	// the existing provider/model audit events on a projection retry.
+	mergeResult.NewModels = append([]string(nil), files.ProjectionNewModels...)
+	mergeResult.NewProviders = append([]string(nil), files.ProjectionNewProviders...)
+	return s.reconcileProjection(ctx, files, mergeResult, metadata)
+}
+
+func (s *Service) reconcileProjection(ctx context.Context, files *CatalogFiles, mergeResult *MergeResult, metadata *CacheMetadata) error {
+	s.mu.RLock()
+	dbReconciler := s.dbReconciler
+	s.mu.RUnlock()
+	if dbReconciler == nil {
+		return nil
+	}
+	if files == nil {
+		return fmt.Errorf("reconcile catalog to DB: active catalog bundle is missing")
+	}
+	_, bundleSHA256, err := catalogdistribution.BuildBundle(
+		files.Version,
+		files.Models,
+		files.Providers,
+		files.Changelog,
+	)
+	if err != nil {
+		return fmt.Errorf("digest active catalog for DB projection: %w", err)
+	}
+	if err := dbReconciler.ReconcileFromCatalog(ctx, files.Version, bundleSHA256, mergeResult); err != nil {
+		return fmt.Errorf("reconcile catalog to DB: %w", err)
+	}
+	if metadata == nil {
+		metadata = &CacheMetadata{Version: files.Version}
+	}
+	metadata.ProjectionVersion = files.Version
+	if err := s.cache.UpdateMetadata(metadata); err != nil {
+		// The PostgreSQL journal is authoritative. This local status hint must
+		// never block journal recovery or a newer remote release.
+		logger.Warnf("catalog_sync: projection completed but local checkpoint update failed: %v", err)
+	}
 	return nil
 }
 

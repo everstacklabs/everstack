@@ -7,18 +7,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/agents/memory"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/jmoiron/sqlx"
 )
 
 // DigestConfig controls the periodic bulletin synthesis.
 type DigestConfig struct {
-	Enabled          bool          `json:"enabled"`
-	RefreshInterval  time.Duration `json:"refresh_interval"`
-	DigestModel      string        `json:"digest_model"`
-	MaxBulletinSize  int           `json:"max_bulletin_size"` // chars
+	Enabled         bool          `json:"enabled"`
+	RefreshInterval time.Duration `json:"refresh_interval"`
+	DigestModel     string        `json:"digest_model"`
+	MaxBulletinSize int           `json:"max_bulletin_size"` // chars
 }
 
 // DefaultDigestConfig returns sensible defaults.
@@ -84,13 +84,13 @@ type digestWorker struct {
 
 // DigestManager is a registry of digest workers, one per agent.
 type DigestManager struct {
-	mu       sync.RWMutex
-	workers  map[string]*digestWorker // keyed by agentID
+	mu        sync.RWMutex
+	workers   map[string]*digestWorker   // keyed by agentID
 	bulletins map[string]*DigestBulletin // cached bulletins keyed by agentID
-	config   DigestConfig
-	engine   *Engine
-	store    memory.Store
-	db       *sqlx.DB
+	config    DigestConfig
+	engine    *Engine
+	store     memory.Store
+	db        *sqlx.DB
 }
 
 // NewDigestManager creates a new digest manager.
@@ -118,7 +118,7 @@ func (dm *DigestManager) EnsureWorker(agentID, tenantID string) {
 		return // already running
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(bgCtxForTenant(tenantID))
 	w := &digestWorker{
 		agentID:  agentID,
 		tenantID: tenantID,

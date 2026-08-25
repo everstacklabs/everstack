@@ -15,7 +15,9 @@ To register an MCP server, you provide:
 - **Authentication** -- credentials for connecting to the server (see OAuth configuration below)
 - **Description** (optional) -- notes about what tools this server provides
 
-Once registered, Everstack connects to the server, runs tool discovery, and adds the server's tools to your tenant's catalog. This initial discovery happens automatically. If the server adds new tools later, Everstack will pick them up during periodic health checks.
+Once registered, Everstack connects to the server, runs tool discovery, and adds the server's tools to your tenant's catalog. This initial discovery happens automatically.
+
+If the server adds or removes tools later, re-run discovery to pick up the change, either from the admin UI or with [`GET /v1/mcp/servers/{server_id}/tools`](/api-reference/mcp/discover-tools). Discovery also re-runs whenever Everstack re-establishes the connection, for example after a gateway restart. Periodic health checks only ping the server; they do not re-list its tools.
 
 ## OAuth configuration
 
@@ -36,17 +38,19 @@ Everstack stores the resulting tokens securely, handles token refresh automatica
 
 ## Health checks
 
-Everstack monitors registered servers continuously. Health checks verify that the server is reachable and responding to MCP protocol requests. The health status is visible in the admin UI with three states:
+Everstack monitors registered servers continuously, pinging each one on a 30 second interval with a 5 second timeout. Health checks verify that the server is reachable and responding to MCP protocol requests. The health status is visible in the admin UI with three states:
 
 | Status | Meaning |
 | --- | --- |
-| **Healthy** | Server is reachable and responding normally |
-| **Degraded** | Server is responding slowly or intermittently |
-| **Unreachable** | Server is not responding to health checks |
-
-When a server is unreachable, its tools are marked as unavailable. Agents will not attempt to call tools from an unreachable server, preventing hung requests and confusing error messages.
+| **Healthy** | Server responded to the last health check |
+| **Unhealthy** | Server did not respond to the last health check |
+| **Unknown** | No health check has completed yet, for example just after registration |
 
 Health status recovers automatically when the server comes back online. You do not need to manually re-register or re-enable a server after a temporary outage.
+
+<Callout type="warn">
+  Health is a signal, not a gate. An unhealthy server keeps its discovered tools attached to agents, and calls to them fail at the transport until the server recovers. To take a failing server's tools out of circulation immediately, disable or remove the server.
+</Callout>
 
 ## Tool listing
 
@@ -70,6 +74,8 @@ This is done in the agent's tool configuration, where you can:
 - Preview tool schemas to understand inputs and outputs
 
 Selective attachment gives you control over which agents can do what. A customer support agent might only get CRM and ticketing tools, while a DevOps agent gets GitHub and infrastructure tools.
+
+Tools are attached by their namespaced name, `mcp__<server>__<tool>`. See [MCP Tools in Agents](/getting-started/mcp/agent-tools) for the naming rules and how the runtime resolves them.
 
 ## Removing a server
 
@@ -104,4 +110,5 @@ Confirm the tool is attached to the agent's configuration. Check the server's he
 ## Next steps
 
 - [MCP Overview](/getting-started/mcp/overview) -- How Everstack's MCP gateway and federated tool calling work.
+- [MCP Tools in Agents](/getting-started/mcp/agent-tools) -- Naming, attaching, and executing federated tools inside agents.
 - [MCP API Reference](/api-reference/mcp) -- Full API documentation for server registration, tool discovery, and tool invocation.

@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,34 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
+
+func TestResolveAPIKeyContextKeepsBearerOrganizationSeparateFromInstanceTenant(t *testing.T) {
+	manager, err := deviceauth.NewTokenManager([]byte(strings.Repeat("a", 32)), time.Hour)
+	if err != nil {
+		t.Fatalf("NewTokenManager() error = %v", err)
+	}
+	token, err := manager.Issue(deviceauth.Identity{
+		UserID:         "user-1",
+		OrganizationID: "org-1",
+		InstanceID:     "instance-a",
+		ClientID:       "evs-cli",
+	})
+	if err != nil {
+		t.Fatalf("Issue() error = %v", err)
+	}
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+token)
+	ctx := contextkeys.WithUserID(context.Background(), "user-1")
+	ctx = contextkeys.WithTenantID(ctx, "instance-a")
+
+	got, err := NewCLIServer(nil, manager).resolveAPIKeyContext(ctx, header)
+	if err != nil {
+		t.Fatalf("resolveAPIKeyContext() error = %v", err)
+	}
+	if got.UserID != "user-1" || got.OrgID != "org-1" {
+		t.Fatalf("resolveAPIKeyContext() = %#v, want user-1/org-1", got)
+	}
+}
 
 func TestResolveJWTContextRejectsTokenSignedByDifferentKey(t *testing.T) {
 	t.Parallel()

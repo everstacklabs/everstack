@@ -19,8 +19,8 @@ type PostgresUsageMeter struct {
 }
 
 type UsageTotals struct {
-	RuntimeSeconds int64
-	CostMicros     int64
+	RuntimeSeconds int64 `db:"runtime_seconds"`
+	CostMicros     int64 `db:"cost_micros"`
 }
 
 func NewPostgresUsageMeter(db *sqlx.DB, pricing UsagePricing) (*PostgresUsageMeter, error) {

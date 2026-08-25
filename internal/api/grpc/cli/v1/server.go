@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -55,21 +56,26 @@ type apiKeyContext struct {
 // resolveAPIKeyContext extracts user_id and org_id from the API key used to authenticate.
 // Falls back to context keys if available.
 func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header) (*apiKeyContext, error) {
-	// First check if context already has what we need
+	// A verified bearer carries both identities explicitly: organization is
+	// the account/membership boundary, while context TenantID may be the
+	// hostname-selected instance. Decode the token first so Whoami never
+	// reports an instance UUID as the organization ID.
+	if auth := header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		token := strings.TrimPrefix(auth, "Bearer ")
+		return s.resolveJWTContext(ctx, token)
+	}
+
+	// API-key authentication can use the principal installed by middleware.
 	userID := contextkeys.GetUserID(ctx)
 	orgID := contextkeys.GetTenantID(ctx)
 	if userID != "" && orgID != "" {
 		return &apiKeyContext{UserID: userID, OrgID: orgID}, nil
 	}
 
-	// Check for Bearer token (JWT from device flow)
-	if auth := header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		token := strings.TrimPrefix(auth, "Bearer ")
-		return s.resolveJWTContext(ctx, token)
-	}
-
-	// Check for API key
-	apiKey := header.Get("x-mf-api-key")
+	// Check for API key (canonical x-evs-api-key, falling back to legacy
+	// x-mf-api-key / x-everstack-api-key). The eyJ device-token branch below
+	// therefore also fires when the token arrives under the new header name.
+	apiKey := common.GetHeader(header.Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey)
 	if apiKey == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}

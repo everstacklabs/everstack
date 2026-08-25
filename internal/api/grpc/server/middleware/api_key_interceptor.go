@@ -17,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/common"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
@@ -27,6 +28,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
@@ -55,6 +57,8 @@ type APIKeyConnectInterceptor struct {
 	cache        sync.Map // map[string]cacheEntry
 	sessionDB    *sqlx.DB // direct DB session validation for self-hosted mode (nil = disabled)
 	sessionCache sync.Map // map[token]sessionAuth (session validation cache)
+	cliTokens    *deviceauth.TokenManager
+	cliAuthDB    *sqlx.DB // platform identity/membership DB; falls back to sessionDB in single-DB mode
 }
 
 // NewAPIKeyInterceptor constructs an interceptor with API key validation and caching.
@@ -95,6 +99,21 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, policy *apilic.Policy,
 	go interceptor.cleanupCache()
 
 	return interceptor
+}
+
+// SetCLIDeviceTokenManager enables verified OAuth/device Bearer tokens for the
+// bounded CLI management surface. The token is still checked against current
+// organization membership before the request receives a tenant principal.
+func (i *APIKeyConnectInterceptor) SetCLIDeviceTokenManager(manager *deviceauth.TokenManager) {
+	i.cliTokens = manager
+}
+
+// SetCLIAuthorizationDB selects the platform database that owns managed
+// identity links, organization memberships, and tenant_config. It is separate
+// from sessionDB because managed gateways keep local gateway data and platform
+// authorization data in different databases.
+func (i *APIKeyConnectInterceptor) SetCLIAuthorizationDB(db *sqlx.DB) {
+	i.cliAuthDB = db
 }
 
 // cleanupCache periodically removes expired entries from both API key and session caches
@@ -232,19 +251,21 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		return ctx, nil
 	}
 
-	// Reject Bearer tokens for non-CreateApiKey procedures — except CLIService
-	// which uses JWT tokens from the device authorization flow
-	if hasAuthBearer(hdr) && !strings.Contains(proc, "CLIService") {
+	if hasAuthBearer(hdr) {
+		if i.cliTokens != nil && isCLIBearerProcedure(proc) {
+			return i.applyCLIBearerContext(ctx, hdr, correlationID)
+		}
+		// Keep the legacy CLIService handoff when token verification is not
+		// configured on the interceptor. Its handler performs the same signature
+		// verification and returns a precise configuration error.
+		if strings.HasPrefix(proc, "/everstack.cli.v1.CLIService/") {
+			return ctx, nil
+		}
 		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
 			mferrors.CreateEverstackError(nil, "Invalid authorization token; use "+common.EverstackApiKey, ""),
 			correlationID,
 		)
-	}
-
-	// CLIService with Bearer token — let it through, the handler validates the JWT
-	if hasAuthBearer(hdr) && strings.Contains(proc, "CLIService") {
-		return ctx, nil
 	}
 
 	// Same-origin: try to resolve tenant from the session cookie. Falls back
@@ -277,8 +298,9 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		return ctx, nil
 	}
 
-	// Extract and validate API key
-	key := strings.TrimSpace(hdr.Get(common.EverstackApiKey))
+	// Extract and validate API key (canonical x-evs-api-key, falling back to
+	// legacy x-mf-api-key / x-everstack-api-key for deployed clients).
+	key := strings.TrimSpace(common.GetHeader(hdr.Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey))
 	if key == "" {
 		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
@@ -315,6 +337,140 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		ctx = database.WithTenantSchema(ctx, orgID)
 	}
 	return contextkeys.WithAuthenticatedAPIKey(ctx, orgID, hash), nil
+}
+
+func isCLIBearerProcedure(procedure string) bool {
+	return strings.HasPrefix(procedure, "/everstack.cli.v1.CLIService/") ||
+		strings.HasPrefix(procedure, "/everstack.agents.v1.AgentsService/") ||
+		// Pulling a legacy agent probes each tool name to distinguish built-in
+		// tools from tenant functions. Keep the bearer surface read-only: agent
+		// deploys use immutable revisions and do not need Functions CRUD access.
+		procedure == functionsconnect.FunctionsServiceGetFunctionByNameProcedure
+}
+
+func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
+	ctx context.Context,
+	header http.Header,
+	correlationID string,
+) (context.Context, error) {
+	reject := func() (context.Context, error) {
+		return ctx, i.errorWithCorrelation(
+			connect.CodeUnauthenticated,
+			mferrors.CreateEverstackError(nil, "invalid or expired CLI access token", ""),
+			correlationID,
+		)
+	}
+	authorization := header.Get(common.Authorization)
+	token := strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
+	identity, err := i.cliTokens.Verify(token)
+	if err != nil || identity == nil ||
+		(identity.ClientID != "evs-cli" && identity.ClientID != "ewt-cli") {
+		return reject()
+	}
+
+	// Client-supplied routing headers may narrow to the signed identity, never
+	// select a different organization or instance.
+	for _, orgHeader := range []string{common.EverstackOrgID, common.XOrgID} {
+		if requested := strings.TrimSpace(header.Get(orgHeader)); requested != "" && requested != identity.OrganizationID {
+			return reject()
+		}
+	}
+	tenantID := identity.InstanceID
+	if requestInstance, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+		if requestInstance.OrganizationID != identity.OrganizationID {
+			return reject()
+		}
+		if tenantID == "" {
+			tenantID = requestInstance.InstanceID
+		} else if tenantID != requestInstance.InstanceID {
+			return reject()
+		}
+	}
+	if tenantID == "" {
+		// Standalone self-hosted deployments have no tenant_config hostname
+		// mapping. Preserve their single-org scope while managed instances use
+		// the verified request instance above.
+		tenantID = identity.OrganizationID
+	}
+	if requested := strings.TrimSpace(header.Get(common.EverstackTenantID)); requested != "" &&
+		requested != tenantID && requested != identity.OrganizationID {
+		return reject()
+	}
+	authDB := i.cliAuthDB
+	if authDB == nil {
+		authDB = i.sessionDB
+	}
+	if authDB == nil {
+		return reject()
+	}
+
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	type cliMembership struct {
+		Role   string `db:"role"`
+		UserID string `db:"user_id"`
+	}
+	var membership cliMembership
+	if tenantID != identity.OrganizationID {
+		err = authDB.GetContext(queryCtx, &membership,
+			`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
+			 FROM everstack.organization_members om
+			 JOIN everstack.tenant_config tc ON tc.organization_id = om.organization_id
+			 WHERE om.user_id::text = $1 AND om.organization_id::text = $2
+			   AND tc.instance_id::text = $3 AND tc.status = 'active'
+			 LIMIT 1`, identity.UserID, identity.OrganizationID, tenantID)
+	} else {
+		err = authDB.GetContext(queryCtx, &membership,
+			`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
+			 FROM everstack.organization_members om
+			 WHERE om.user_id::text = $1 AND om.organization_id::text = $2
+			 LIMIT 1`, identity.UserID, identity.OrganizationID)
+	}
+	if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(identity.Email) != "" {
+		// Managed identity and product authorization deliberately use different
+		// identifiers. Older device tokens can therefore carry the authenticated
+		// identity user ID while organization_members references the stable
+		// Everstack user. Resolve that boundary through an authoritative identity
+		// link, accepting an email match only when the link itself is verified.
+		membership = cliMembership{}
+		if tenantID != identity.OrganizationID {
+			err = authDB.GetContext(queryCtx, &membership,
+				`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
+				 FROM everstack.organization_members om
+				 JOIN everstack.identity_links il ON il.user_id = om.user_id
+				 JOIN everstack.tenant_config tc ON tc.organization_id = om.organization_id
+				 WHERE il.email_verified = TRUE AND lower(il.email_at_link) = lower($3::text)
+				   AND om.organization_id::text = $1
+				   AND tc.instance_id::text = $2 AND tc.status = 'active'
+				 LIMIT 1`, identity.OrganizationID, tenantID, strings.TrimSpace(identity.Email))
+		} else {
+			err = authDB.GetContext(queryCtx, &membership,
+				`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
+				 FROM everstack.organization_members om
+				 JOIN everstack.identity_links il ON il.user_id = om.user_id
+				 WHERE il.email_verified = TRUE AND lower(il.email_at_link) = lower($2::text)
+				   AND om.organization_id::text = $1
+				 LIMIT 1`, identity.OrganizationID, strings.TrimSpace(identity.Email))
+		}
+	}
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			logger.WithFields("error", err.Error(), "user_id", identity.UserID).
+				Warn("apikey: CLI bearer membership lookup failed")
+		}
+		return reject()
+	}
+	if strings.TrimSpace(membership.UserID) == "" {
+		return reject()
+	}
+
+	ctx = contextkeys.WithUserID(ctx, membership.UserID)
+	ctx = contextkeys.WithTenantID(ctx, tenantID)
+	ctx = database.WithTenantSchema(ctx, tenantID)
+	if role := strings.TrimSpace(membership.Role); role != "" {
+		ctx = contextkeys.WithUserRole(ctx, role)
+	}
+	return contextkeys.WithTenantAuthenticated(ctx), nil
 }
 
 // applySessionContext validates a session cookie and, on success, returns a

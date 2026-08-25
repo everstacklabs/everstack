@@ -4,13 +4,84 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"reflect"
+	"strings"
 
-	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
+
+// ============================================================================
+// Column Lists
+// ============================================================================
+
+// virtualColumner lets a read model declare fields a query computes rather
+// than reads off the table, so they stay out of the generated column list.
+type virtualColumner interface{ virtualColumns() []string }
+
+// virtualColumns keeps `summary` out of the column list: agent_sessions has no
+// such column. ListSessions derives it from the session's first turn and
+// aliases it into the result; every other session query leaves it zero.
+func (AgentSessionReadModel) virtualColumns() []string { return []string{"summary"} }
+
+// selectList renders the columns a read model maps, taken from its `db` tags
+// and optionally prefixed with a table alias.
+//
+// These handlers used to `SELECT *`. sqlx fails the entire scan when a
+// returned column has no destination field, so any additive migration that
+// reached the database ahead of the binary took out every agent query against
+// that table with `missing destination name <column>`. That is the normal
+// ordering during a rolling deploy — the new pod migrates at startup while the
+// old pods keep serving — and it is what broke the dev agents pages for six
+// days after agent_revisions_20260806000000 landed. Naming the columns means a
+// binary only ever asks for what it can scan, so a schema that has moved ahead
+// of it is invisible rather than fatal.
+func selectList(model interface{}, alias string) string {
+	typ := reflect.TypeOf(model)
+	for typ.Kind() == reflect.Ptr {
+		typ = typ.Elem()
+	}
+
+	virtual := map[string]bool{}
+	if v, ok := model.(virtualColumner); ok {
+		for _, name := range v.virtualColumns() {
+			virtual[name] = true
+		}
+	}
+
+	cols := make([]string, 0, typ.NumField())
+	for i := 0; i < typ.NumField(); i++ {
+		name := typ.Field(i).Tag.Get("db")
+		if name == "" || name == "-" || virtual[name] {
+			continue
+		}
+		if alias != "" {
+			name = alias + "." + name
+		}
+		cols = append(cols, name)
+	}
+	return strings.Join(cols, ", ")
+}
+
+// Column lists resolved once at init, one per read model. `sessionColumnsS`
+// carries the `s` alias ListSessions needs for its correlated subquery.
+var (
+	agentColumns          = selectList(AgentDefinitionReadModel{}, "")
+	sessionColumns        = selectList(AgentSessionReadModel{}, "")
+	sessionColumnsS       = selectList(AgentSessionReadModel{}, "s")
+	sessionTurnColumns    = selectList(AgentSessionTurnReadModel{}, "")
+	approvalReviewColumns = selectList(ApprovalReviewReadModel{}, "")
+	spawnTreeColumns      = selectList(SpawnTreeNodeReadModel{}, "")
+	agentLinkColumns      = selectList(AgentLinkReadModel{}, "")
+	channelBindingColumns = selectList(AgentChannelBindingReadModel{}, "")
+)
+
+// AgentDefinitionColumns exposes the agent_definitions column list for callers
+// outside this package that scan into AgentDefinitionReadModel directly.
+func AgentDefinitionColumns() string { return agentColumns }
 
 // ============================================================================
 // Read Models
@@ -41,32 +112,33 @@ type AgentDefinitionReadModel struct {
 	DeletedAt           sql.NullString `db:"deleted_at" json:"deleted_at"`
 
 	// Persistent agent fields
-	LifecycleMode         string         `db:"lifecycle_mode" json:"lifecycle_mode"`
-	LifecycleStatus       string         `db:"lifecycle_status" json:"lifecycle_status"`
-	Icon                  sql.NullString `db:"icon" json:"icon"`
-	SoulMD                string         `db:"soul_md" json:"soul_md"`
-	IdentityMD            string         `db:"identity_md" json:"identity_md"`
-	UserMD                string         `db:"user_md" json:"user_md"`
-	RoleMD                string         `db:"role_md" json:"role_md"`
-	SandboxImage          sql.NullString `db:"sandbox_image" json:"sandbox_image"`
+	LifecycleMode         string          `db:"lifecycle_mode" json:"lifecycle_mode"`
+	LifecycleStatus       string          `db:"lifecycle_status" json:"lifecycle_status"`
+	Icon                  sql.NullString  `db:"icon" json:"icon"`
+	SoulMD                string          `db:"soul_md" json:"soul_md"`
+	IdentityMD            string          `db:"identity_md" json:"identity_md"`
+	UserMD                string          `db:"user_md" json:"user_md"`
+	RoleMD                string          `db:"role_md" json:"role_md"`
+	SandboxImage          sql.NullString  `db:"sandbox_image" json:"sandbox_image"`
 	SandboxCPULimit       sql.NullFloat64 `db:"sandbox_cpu_limit" json:"sandbox_cpu_limit"`
-	SandboxMemoryMB       sql.NullInt32  `db:"sandbox_memory_mb" json:"sandbox_memory_mb"`
-	SandboxDiskMB         sql.NullInt32  `db:"sandbox_disk_mb" json:"sandbox_disk_mb"`
-	SandboxTimeoutSeconds sql.NullInt32  `db:"sandbox_timeout_seconds" json:"sandbox_timeout_seconds"`
-	SandboxNetworkMode    sql.NullString `db:"sandbox_network_mode" json:"sandbox_network_mode"`
-	SandboxAllowedHosts   pq.StringArray `db:"sandbox_allowed_hosts" json:"sandbox_allowed_hosts"`
-	SandboxEnvVars        []byte         `db:"sandbox_env_vars" json:"sandbox_env_vars"`
-	SandboxSSHEnabled     sql.NullBool   `db:"sandbox_ssh_enabled" json:"sandbox_ssh_enabled"`
-	SandboxGitRepoURL     sql.NullString `db:"sandbox_git_repo_url" json:"sandbox_git_repo_url"`
-	SandboxGitBranch      sql.NullString `db:"sandbox_git_branch" json:"sandbox_git_branch"`
-	DBSqlitePath          sql.NullString `db:"db_sqlite_path" json:"db_sqlite_path"`
-	DBLanceDBPath         sql.NullString `db:"db_lancedb_path" json:"db_lancedb_path"`
-	DBRedbPath            sql.NullString `db:"db_redb_path" json:"db_redb_path"`
-	MaxConcurrentWorkers  sql.NullInt32  `db:"max_concurrent_workers" json:"max_concurrent_workers"`
-	WorkerPoolConfig      []byte         `db:"worker_pool_config" json:"worker_pool_config"`
-	SandboxID             sql.NullString `db:"sandbox_id" json:"sandbox_id"`
-	PrimarySessionID      sql.NullString `db:"primary_session_id" json:"primary_session_id"`
-	HasActiveTurn         bool           `db:"has_active_turn" json:"has_active_turn"`
+	SandboxMemoryMB       sql.NullInt32   `db:"sandbox_memory_mb" json:"sandbox_memory_mb"`
+	SandboxDiskMB         sql.NullInt32   `db:"sandbox_disk_mb" json:"sandbox_disk_mb"`
+	SandboxTimeoutSeconds sql.NullInt32   `db:"sandbox_timeout_seconds" json:"sandbox_timeout_seconds"`
+	SandboxNetworkMode    sql.NullString  `db:"sandbox_network_mode" json:"sandbox_network_mode"`
+	SandboxAllowedHosts   pq.StringArray  `db:"sandbox_allowed_hosts" json:"sandbox_allowed_hosts"`
+	SandboxEnvVars        []byte          `db:"sandbox_env_vars" json:"sandbox_env_vars"`
+	SandboxSSHEnabled     sql.NullBool    `db:"sandbox_ssh_enabled" json:"sandbox_ssh_enabled"`
+	SandboxGitRepoURL     sql.NullString  `db:"sandbox_git_repo_url" json:"sandbox_git_repo_url"`
+	SandboxGitBranch      sql.NullString  `db:"sandbox_git_branch" json:"sandbox_git_branch"`
+	DBSqlitePath          sql.NullString  `db:"db_sqlite_path" json:"db_sqlite_path"`
+	DBLanceDBPath         sql.NullString  `db:"db_lancedb_path" json:"db_lancedb_path"`
+	DBRedbPath            sql.NullString  `db:"db_redb_path" json:"db_redb_path"`
+	MaxConcurrentWorkers  sql.NullInt32   `db:"max_concurrent_workers" json:"max_concurrent_workers"`
+	WorkerPoolConfig      []byte          `db:"worker_pool_config" json:"worker_pool_config"`
+	SandboxID             sql.NullString  `db:"sandbox_id" json:"sandbox_id"`
+	PrimarySessionID      sql.NullString  `db:"primary_session_id" json:"primary_session_id"`
+	ActiveRevisionID      sql.NullString  `db:"active_revision_id" json:"active_revision_id"`
+	HasActiveTurn         bool            `db:"has_active_turn" json:"has_active_turn"`
 }
 
 // AgentSessionReadModel maps to agent_sessions table.
@@ -74,6 +146,7 @@ type AgentSessionReadModel struct {
 	ID               string         `db:"id" json:"id"`
 	TenantID         string         `db:"tenant_id" json:"tenant_id"`
 	AgentID          sql.NullString `db:"agent_id" json:"agent_id"`
+	RevisionID       sql.NullString `db:"revision_id" json:"revision_id"`
 	Status           string         `db:"status" json:"status"`
 	TurnCount        int32          `db:"turn_count" json:"turn_count"`
 	TotalTokens      int32          `db:"total_tokens" json:"total_tokens"`
@@ -87,10 +160,10 @@ type AgentSessionReadModel struct {
 	ChannelConfigID  sql.NullString `db:"channel_config_id" json:"channel_config_id"`
 	PlatformUserID   sql.NullString `db:"platform_user_id" json:"platform_user_id"`
 	PlatformUserName sql.NullString `db:"platform_user_name" json:"platform_user_name"`
-	TrooperID      sql.NullString `db:"trooper_id" json:"trooper_id"`
-	HibernatedAt   sql.NullString `db:"hibernated_at" json:"hibernated_at"`
-	PendingSteers  []byte         `db:"pending_steers" json:"pending_steers"`
-	Summary        sql.NullString `db:"summary" json:"summary"`
+	TrooperID        sql.NullString `db:"trooper_id" json:"trooper_id"`
+	HibernatedAt     sql.NullString `db:"hibernated_at" json:"hibernated_at"`
+	PendingSteers    []byte         `db:"pending_steers" json:"pending_steers"`
+	Summary          sql.NullString `db:"summary" json:"summary"`
 }
 
 // AgentSessionTurnReadModel maps to agent_session_turns table.
@@ -210,12 +283,12 @@ func (q GetSessionByIDQuery) Validate() error {
 // ListSessionsQuery retrieves sessions with optional filters.
 type ListSessionsQuery struct {
 	query.BaseQuery
-	TenantID    string  `json:"tenant_id"`
-	AgentID     *string `json:"agent_id,omitempty"`
+	TenantID  string  `json:"tenant_id"`
+	AgentID   *string `json:"agent_id,omitempty"`
 	TrooperID *string `json:"trooper_id,omitempty"`
-	Status      *string `json:"status,omitempty"`
-	QLimit      int     `json:"limit,omitempty"`
-	QOffset     int     `json:"offset,omitempty"`
+	Status    *string `json:"status,omitempty"`
+	QLimit    int     `json:"limit,omitempty"`
+	QOffset   int     `json:"offset,omitempty"`
 }
 
 func NewListSessionsQuery(tenantID string, agentID, status *string, limit, offset int) *ListSessionsQuery {
@@ -279,7 +352,7 @@ func (h *AgentByIDQueryHandler) Handle(ctx context.Context, q query.Query) (inte
 	var err error
 
 	err = h.db.GetContext(ctx, &out, `
-		SELECT * FROM agent_definitions
+		SELECT `+agentColumns+` FROM agent_definitions
 		WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
 	`, qry.ID, qry.TenantID)
 	if err != nil {
@@ -320,7 +393,7 @@ func (h *AgentByNameQueryHandler) Handle(ctx context.Context, q query.Query) (in
 
 	var out AgentDefinitionReadModel
 	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM agent_definitions
+		SELECT `+agentColumns+` FROM agent_definitions
 		WHERE LOWER(name) = LOWER($1) AND tenant_id = $2 AND deleted_at IS NULL
 	`, qry.Name, qry.TenantID)
 	if err != nil {
@@ -368,7 +441,7 @@ func (h *ListAgentsQueryHandler) Handle(ctx context.Context, q query.Query) (int
 	var args []interface{}
 	var argIndex int
 
-	queryStr = `SELECT * FROM agent_definitions WHERE tenant_id = $1 AND deleted_at IS NULL`
+	queryStr = `SELECT ` + agentColumns + ` FROM agent_definitions WHERE tenant_id = $1 AND deleted_at IS NULL`
 	args = []interface{}{qry.TenantID}
 	argIndex = 2
 
@@ -442,7 +515,7 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 	var err error
 
 	err = h.db.GetContext(ctx, &session, `
-		SELECT * FROM agent_sessions
+		SELECT `+sessionColumns+` FROM agent_sessions
 		WHERE id = $1 AND tenant_id = $2
 	`, qry.ID, qry.TenantID)
 	if err != nil {
@@ -454,7 +527,7 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 
 	var turns []AgentSessionTurnReadModel
 	if err := h.db.SelectContext(ctx, &turns, `
-		SELECT * FROM agent_session_turns
+		SELECT `+sessionTurnColumns+` FROM agent_session_turns
 		WHERE session_id = $1 ORDER BY created_at ASC, turn_number ASC
 	`, qry.ID); err != nil {
 		logger.WithFields("error", err.Error()).Warn("failed to fetch session turns")
@@ -503,7 +576,7 @@ func (h *ListSessionsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	var args []interface{}
 	var argIndex int
 
-	queryStr = `SELECT s.*,
+	queryStr = `SELECT ` + sessionColumnsS + `,
 		LEFT(
 			(SELECT t.user_input FROM agent_session_turns t WHERE t.session_id = s.id ORDER BY t.turn_number ASC LIMIT 1),
 			120
@@ -619,7 +692,7 @@ func (h *ApprovalReviewByIDQueryHandler) Handle(ctx context.Context, q query.Que
 
 	var out ApprovalReviewReadModel
 	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM agent_approval_reviews
+		SELECT `+approvalReviewColumns+` FROM agent_approval_reviews
 		WHERE id = $1 AND tenant_id = $2
 	`, qry.ReviewID, qry.TenantID)
 	if err != nil {
@@ -661,7 +734,7 @@ func (h *ListApprovalReviewsQueryHandler) Handle(ctx context.Context, q query.Qu
 		return &ApprovalReviewsResult{Reviews: []ApprovalReviewReadModel{}, Total: 0}, nil
 	}
 
-	queryStr := `SELECT * FROM agent_approval_reviews WHERE tenant_id = $1`
+	queryStr := `SELECT ` + approvalReviewColumns + ` FROM agent_approval_reviews WHERE tenant_id = $1`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 
@@ -812,7 +885,7 @@ func (h *GetSpawnTreeQueryHandler) Handle(ctx context.Context, q query.Query) (i
 
 	var out []SpawnTreeNodeReadModel
 	err := h.db.SelectContext(ctx, &out, `
-		SELECT * FROM agent_spawn_trees
+		SELECT `+spawnTreeColumns+` FROM agent_spawn_trees
 		WHERE tree_id = $1::uuid AND tenant_id = $2
 		ORDER BY depth ASC, started_at ASC
 	`, qry.TreeID, qry.TenantID)
@@ -850,7 +923,7 @@ func (h *ListSpawnNodesQueryHandler) Handle(ctx context.Context, q query.Query) 
 		return &SpawnTreeResult{Nodes: []SpawnTreeNodeReadModel{}, Total: 0}, nil
 	}
 
-	queryStr := `SELECT * FROM agent_spawn_trees WHERE tree_id = $1::uuid AND tenant_id = $2`
+	queryStr := `SELECT ` + spawnTreeColumns + ` FROM agent_spawn_trees WHERE tree_id = $1::uuid AND tenant_id = $2`
 	args := []interface{}{qry.SessionID, qry.TenantID}
 	argIndex := 3
 
@@ -948,7 +1021,7 @@ func (h *ListAgentLinksQueryHandler) Handle(ctx context.Context, q query.Query) 
 
 	var out []AgentLinkReadModel
 	err := h.db.SelectContext(ctx, &out, `
-		SELECT * FROM agent_links
+		SELECT `+agentLinkColumns+` FROM agent_links
 		WHERE source_agent_id = $1 AND tenant_id = $2
 		ORDER BY created_at DESC
 	`, qry.AgentID, qry.TenantID)
@@ -989,7 +1062,7 @@ func (h *ListAgentChannelBindingsQueryHandler) Handle(ctx context.Context, q que
 
 	var out []AgentChannelBindingReadModel
 	err := h.db.SelectContext(ctx, &out, `
-		SELECT * FROM agent_channel_bindings
+		SELECT `+channelBindingColumns+` FROM agent_channel_bindings
 		WHERE agent_id = $1 AND tenant_id = $2
 		ORDER BY created_at DESC
 	`, qry.AgentID, qry.TenantID)

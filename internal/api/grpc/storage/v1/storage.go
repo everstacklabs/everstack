@@ -93,7 +93,12 @@ func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID strin
 	if _, err := s.authorizeStorageTenant(ctx, storageauth.ActionConnectionRead, tenantID); err != nil {
 		return nil, nil, err
 	}
-	if s.store != nil && configID == "" {
+	if configID == "" && s.managedDefaults != nil {
+		if _, err := s.managedDefaults.EnsureDefault(ctx, tenantID); err != nil {
+			return nil, nil, connect.NewError(connect.CodeInternal, errors.New("failed to ensure Everstack Storage default"))
+		}
+	}
+	if s.store != nil && configID == "" && s.managedDefaults == nil {
 		// Use pre-configured store (cloud mode)
 		return s.store, nil, nil
 	}
@@ -146,6 +151,24 @@ func (s *Server) getStoreForConfig(ctx context.Context, configID, tenantID strin
 		if cfg == nil {
 			cfg = &configs[0]
 		}
+	}
+
+	if isManagedStorageConfig(cfg) {
+		if cfg.ManagementMode != storagepkg.ManagementSystem ||
+			cfg.Provider != storagepkg.ProviderEverstack ||
+			cfg.TenantID != tenantID ||
+			strings.TrimSpace(cfg.ManagedCellID) == "" ||
+			strings.TrimSpace(cfg.ManagedPathPrefix) == "" {
+			return nil, nil, connect.NewError(connect.CodeInternal, errors.New("invalid managed storage connection"))
+		}
+		if s.managedResolver == nil {
+			return nil, nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Everstack Storage cell resolver is not configured"))
+		}
+		store, err := s.managedResolver.ResolveManagedStore(ctx, managedConnectionFromReadModel(cfg))
+		if err != nil {
+			return nil, nil, connect.NewError(connect.CodeUnavailable, errors.New("Everstack Storage cell is unavailable"))
+		}
+		return store, cfg, nil
 	}
 
 	credentials, err := s.resolveStorageConfigCredentials(ctx, tenantID, cfg)
@@ -220,6 +243,12 @@ func (s *Server) ConfigureStorage(ctx context.Context, req *connect.Request[stor
 	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionConnectionConfigure)
 	if err != nil {
 		return nil, err
+	}
+	if req.Msg.GetProvider() == storagepb.StorageProvider_STORAGE_PROVIDER_EVERSTACK {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("Everstack Storage connections are managed by the system"))
+	}
+	if s.managedDefaults != nil && req.Msg.GetIsDefault() {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Everstack Storage is the system-managed default"))
 	}
 
 	sys, err := s.getSys(ctx)
@@ -327,6 +356,11 @@ func (s *Server) ListStorageConfigs(ctx context.Context, req *connect.Request[st
 	if err != nil {
 		return nil, err
 	}
+	if s.managedDefaults != nil {
+		if _, err := s.managedDefaults.EnsureDefault(ctx, tenantID); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to ensure Everstack Storage default"))
+		}
+	}
 
 	sys, err := s.getSys(ctx)
 	if err != nil {
@@ -368,6 +402,9 @@ func (s *Server) UpdateStorageConfig(ctx context.Context, req *connect.Request[s
 	current, err := getStorageConfigReadModel(ctx, sys, req.Msg.GetConfigId(), tenantID)
 	if err != nil {
 		return nil, err
+	}
+	if isManagedStorageConfig(current) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Everstack Storage connections cannot be modified"))
 	}
 	userID := contextkeys.GetUserID(ctx)
 
@@ -476,6 +513,9 @@ func (s *Server) DeleteStorageConfig(ctx context.Context, req *connect.Request[s
 	if err != nil {
 		return nil, err
 	}
+	if isManagedStorageConfig(current) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Everstack Storage connections cannot be deleted"))
+	}
 
 	userID := contextkeys.GetUserID(ctx)
 
@@ -531,7 +571,7 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 
 	objectID := uuid.New().String()
 	purpose := purposeToString(req.Msg.GetPurpose())
-	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, req.Msg.GetFilename())
+	key := storageObjectKey(cfg, tenantID, purpose, objectID, req.Msg.GetFilename())
 	now := time.Now().UTC()
 	quotaBytes := int64(-1)
 
@@ -686,7 +726,7 @@ func (s *Server) uploadDirect(ctx context.Context, tenantID string, params direc
 	}
 
 	objectID := uuid.New().String()
-	key := fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, params.Purpose, objectID, params.Filename)
+	key := storageObjectKey(cfg, tenantID, params.Purpose, objectID, params.Filename)
 	now := time.Now().UTC()
 	quotaBytes := int64(-1)
 	fingerprintParts := []string{
@@ -725,6 +765,13 @@ func (s *Server) uploadDirect(ctx context.Context, tenantID string, params direc
 		return nil, "", fmt.Errorf("initiate direct storage upload: %w", err)
 	}
 	return upload, etag, nil
+}
+
+func storageObjectKey(config *storagequery.StorageConfigReadModel, tenantID, purpose, objectID, filename string) string {
+	if isManagedStorageConfig(config) {
+		return fmt.Sprintf("v1/connections/%s/pending/%s", config.ID, objectID)
+	}
+	return fmt.Sprintf("tenants/%s/%s/%s/%s", tenantID, purpose, objectID, filename)
 }
 
 func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storagepb.CompleteUploadRequest]) (*connect.Response[storagepb.CompleteUploadResponse], error) {
@@ -1184,6 +1231,8 @@ func providerToString(p storagepb.StorageProvider) string {
 		return "minio"
 	case storagepb.StorageProvider_STORAGE_PROVIDER_GCS:
 		return "gcs"
+	case storagepb.StorageProvider_STORAGE_PROVIDER_EVERSTACK:
+		return storagepkg.ProviderEverstack
 	default:
 		return "s3"
 	}
@@ -1199,6 +1248,8 @@ func stringToProvider(s string) storagepb.StorageProvider {
 		return storagepb.StorageProvider_STORAGE_PROVIDER_MINIO
 	case "gcs":
 		return storagepb.StorageProvider_STORAGE_PROVIDER_GCS
+	case storagepkg.ProviderEverstack:
+		return storagepb.StorageProvider_STORAGE_PROVIDER_EVERSTACK
 	default:
 		return storagepb.StorageProvider_STORAGE_PROVIDER_UNSPECIFIED
 	}
@@ -1239,18 +1290,46 @@ func stringToPurpose(s string) storagepb.ObjectPurpose {
 }
 
 func configReadModelToProto(rm *storagequery.StorageConfigReadModel) *storagepb.StorageConfig {
+	if isManagedStorageConfig(rm) {
+		return &storagepb.StorageConfig{
+			Id:            rm.ID,
+			TenantId:      rm.TenantID,
+			Provider:      storagepb.StorageProvider_STORAGE_PROVIDER_EVERSTACK,
+			IsDefault:     rm.IsDefault,
+			Enabled:       rm.Enabled,
+			CreatedAt:     timestamppb.New(rm.CreatedAt),
+			UpdatedAt:     timestamppb.New(rm.UpdatedAt),
+			SystemManaged: true,
+		}
+	}
 	return &storagepb.StorageConfig{
-		Id:         rm.ID,
-		TenantId:   rm.TenantID,
-		Provider:   stringToProvider(rm.Provider),
-		Endpoint:   rm.Endpoint,
-		Region:     rm.Region,
-		Bucket:     rm.Bucket,
-		PathPrefix: rm.PathPrefix,
-		IsDefault:  rm.IsDefault,
-		Enabled:    rm.Enabled,
-		CreatedAt:  timestamppb.New(rm.CreatedAt),
-		UpdatedAt:  timestamppb.New(rm.UpdatedAt),
+		Id:            rm.ID,
+		TenantId:      rm.TenantID,
+		Provider:      stringToProvider(rm.Provider),
+		Endpoint:      rm.Endpoint,
+		Region:        rm.Region,
+		Bucket:        rm.Bucket,
+		PathPrefix:    rm.PathPrefix,
+		IsDefault:     rm.IsDefault,
+		Enabled:       rm.Enabled,
+		CreatedAt:     timestamppb.New(rm.CreatedAt),
+		UpdatedAt:     timestamppb.New(rm.UpdatedAt),
+		SystemManaged: false,
+	}
+}
+
+func isManagedStorageConfig(rm *storagequery.StorageConfigReadModel) bool {
+	return rm != nil && (rm.ManagementMode == storagepkg.ManagementSystem || rm.Provider == storagepkg.ProviderEverstack)
+}
+
+func managedConnectionFromReadModel(rm *storagequery.StorageConfigReadModel) storagepkg.ManagedConnection {
+	return storagepkg.ManagedConnection{
+		ConfigID:   rm.ID,
+		TenantID:   rm.TenantID,
+		CellID:     rm.ManagedCellID,
+		PathPrefix: rm.ManagedPathPrefix,
+		CreatedAt:  rm.CreatedAt,
+		UpdatedAt:  rm.UpdatedAt,
 	}
 }
 

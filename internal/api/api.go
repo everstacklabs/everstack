@@ -18,6 +18,7 @@ import (
 
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/api/common"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
@@ -107,7 +108,7 @@ func NewAPI(
 		api.grpcDialOpts = grpcserver.GatewayDialOpts()
 		// Mount the gateway under /v1; streaming is controlled by request body and config only.
 		cfg := apiConfigFromCtx(ctx)
-		handler := gw
+		handler := middleware.TraceContextHTTPHandler(gw)
 
 		// Apply OpenAI compatibility transformation FIRST before grpc-gateway processes the request
 		// This converts OpenAI format (content as string) to proto format (content as array of ContentPart)
@@ -294,7 +295,7 @@ func (a *API) RegisterService(ctx context.Context, srv grpcserver.Server) error 
 }
 
 func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
-	var interceptors []connect.Interceptor
+	interceptors := []connect.Interceptor{middleware.NewTraceContextInterceptor()}
 	// Always inject CQRS system first so downstream interceptors (API key) can use it
 	if sys, err := cqrs.GetSystemFromContext(a.baseCtx); err == nil && sys != nil {
 		interceptors = append(interceptors, middleware.NewSystemContextInjector(sys))
@@ -594,12 +595,13 @@ func withOpenAIRoundTrip(next http.Handler) http.Handler {
 		inner := strings.TrimPrefix(r.URL.Path, "/openai")
 
 		// OpenAI clients authenticate with Authorization: Bearer <key>; the
-		// gateway expects x-mf-api-key and rejects Bearer. Map it across (the
-		// key is still validated downstream). Only when no x-mf-api-key is set.
-		if r.Header.Get("x-mf-api-key") == "" {
+		// gateway expects the api-key header and rejects Bearer. Map it across
+		// (the key is still validated downstream). Only when no api-key header
+		// (canonical or legacy) is already set; emit the canonical x-evs-api-key.
+		if common.GetHTTPHeader(r.Header, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey) == "" {
 			if a := r.Header.Get("Authorization"); strings.HasPrefix(a, "Bearer ") {
 				if key := strings.TrimSpace(strings.TrimPrefix(a, "Bearer ")); key != "" {
-					r.Header.Set("x-mf-api-key", key)
+					r.Header.Set(common.EverstackApiKey, key)
 				}
 			}
 		}

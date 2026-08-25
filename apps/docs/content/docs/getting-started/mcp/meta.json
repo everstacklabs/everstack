@@ -1,4 +1,4 @@
 {
   "title": "MCP Gateway",
-  "pages": ["overview", "server-management"]
+  "pages": ["overview", "server-management", "agent-tools", "everstack-mcp-server"]
 }

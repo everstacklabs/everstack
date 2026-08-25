@@ -13,12 +13,22 @@ import (
 	"github.com/google/uuid"
 )
 
-// M2M authentication headers (must match server-side constants)
+// M2M authentication headers (must match server-side constants). Canonical form
+// is x-evs-*; we also emit the legacy x-mf-* names during the migration so a
+// rolling deploy where the verifier hasn't updated yet still authenticates.
+// The HMAC payload excludes header names, so emitting both is signature-safe.
 const (
-	headerInstanceID = "x-mf-instance-id"
-	headerSignature  = "x-mf-signature"
-	headerTimestamp  = "x-mf-timestamp"
-	headerNonce      = "x-mf-nonce"
+	headerServiceToken = "x-evs-service-token"
+	headerInstanceID   = "x-evs-instance-id"
+	headerSignature    = "x-evs-signature"
+	headerTimestamp    = "x-evs-timestamp"
+	headerNonce        = "x-evs-nonce"
+
+	legacyHeaderServiceToken = "x-mf-service-token"
+	legacyHeaderInstanceID   = "x-mf-instance-id"
+	legacyHeaderSignature    = "x-mf-signature"
+	legacyHeaderTimestamp    = "x-mf-timestamp"
+	legacyHeaderNonce        = "x-mf-nonce"
 )
 
 // M2MTransport wraps an http.RoundTripper to add M2M authentication headers.
@@ -49,22 +59,27 @@ func (t *M2MTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	nonce := uuid.New().String()
 
-	// Add identity header based on client type
+	// Add identity header based on client type (emit canonical + legacy names)
 	switch t.ClientType {
 	case "gateway":
 		reqClone.Header.Set(headerInstanceID, t.InstanceID)
+		reqClone.Header.Set(legacyHeaderInstanceID, t.InstanceID)
 	case "portal", "internal", "billing":
 		reqClone.Header.Set(headerServiceToken, t.ServiceToken)
+		reqClone.Header.Set(legacyHeaderServiceToken, t.ServiceToken)
 	default:
 		// For any other service type, use service token if available
 		if t.ServiceToken != "" {
 			reqClone.Header.Set(headerServiceToken, t.ServiceToken)
+			reqClone.Header.Set(legacyHeaderServiceToken, t.ServiceToken)
 		}
 	}
 
-	// Add timestamp and nonce
+	// Add timestamp and nonce (canonical + legacy)
 	reqClone.Header.Set(headerTimestamp, timestamp)
+	reqClone.Header.Set(legacyHeaderTimestamp, timestamp)
 	reqClone.Header.Set(headerNonce, nonce)
+	reqClone.Header.Set(legacyHeaderNonce, nonce)
 
 	// Compute and add signature
 	// NOTE: We use empty body for signature computation because the Connect/gRPC
@@ -79,6 +94,7 @@ func (t *M2MTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		t.SigningKey,
 	)
 	reqClone.Header.Set(headerSignature, signature)
+	reqClone.Header.Set(legacyHeaderSignature, signature)
 
 	// Use base transport or default
 	transport := t.Base

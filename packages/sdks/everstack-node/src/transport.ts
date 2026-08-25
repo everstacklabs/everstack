@@ -31,11 +31,11 @@ export interface TransportOptions {
  * Header names used by the Everstack gateway
  */
 export const Headers = {
-    API_KEY: "x-mf-api-key",
-    PROVIDER: "x-mf-provider",
-    ORG_ID: "x-mf-org-id",
-    USER_ID: "x-mf-user-id",
-    TENANT_ID: "x-mf-tenant-id",
+    API_KEY: "x-evs-api-key",
+    PROVIDER: "x-evs-provider",
+    ORG_ID: "x-evs-org-id",
+    USER_ID: "x-evs-user-id",
+    TENANT_ID: "x-evs-tenant-id",
 } as const;
 
 /**

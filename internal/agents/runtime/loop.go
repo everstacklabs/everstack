@@ -37,6 +37,32 @@ type LoopConfig struct {
 const maxToolArgSize = 64 * 1024 // 64KB per tool argument
 const maxRepeatedToolSignatures = 3
 
+type syntheticToolExecutor interface {
+	ExecuteSyntheticTool(ctx context.Context, name string, argsJSON string) (string, error)
+}
+
+func executeTracedSyntheticTool(
+	ctx context.Context,
+	interceptor syntheticToolExecutor,
+	toolCallID string,
+	toolName string,
+	argsJSON string,
+) (result string, err error, durationMs int64) {
+	startedAt := time.Now()
+	toolCtx, span := telemetry.StartAgentToolCallSpan(ctx, toolCallID, toolName)
+	defer func() {
+		durationMs = time.Since(startedAt).Milliseconds()
+		attrs.SetAgentToolCallResult(span, err == nil, durationMs, len(result))
+		if err != nil {
+			telemetry.RecordError(span, err)
+		}
+		span.End()
+	}()
+
+	result, err = interceptor.ExecuteSyntheticTool(toolCtx, toolName, argsJSON)
+	return
+}
+
 // DefaultLoopConfig returns sensible defaults.
 func DefaultLoopConfig() LoopConfig {
 	return LoopConfig{
@@ -231,7 +257,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	defer cancel()
 
 	// Resolve provider ONCE for all iterations
-	chatProvider, _, err := l.engine.ResolveProvider(turnCtx, input.Model)
+	chatProvider, resolvedModel, err := l.engine.ResolveProvider(turnCtx, input.Model)
 	if err != nil {
 		l.emitter.Emit(Event{
 			Type:      EventSessionError,
@@ -240,6 +266,9 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			Error:     err.Error(),
 		})
 		return state, err
+	}
+	if resolvedModel == "" {
+		resolvedModel = input.Model
 	}
 
 	// Build tool definitions ONCE from DB.
@@ -606,7 +635,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		}
 
 		// Build request
-		req := l.engine.BuildChatRequest(input.Model, messagesToSend, toolDefs, input.Sampling)
+		req := l.engine.BuildChatRequest(resolvedModel, messagesToSend, toolDefs, input.Sampling)
 		// Only enable the Responses API when the resolved provider actually
 		// supports it (i.e. OpenAI). Stale config from a previous model
 		// selection should not route calls to OpenAI's endpoint.
@@ -1318,9 +1347,13 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 						ToolName:   tc.Function.Name,
 						ToolArgs:   tc.Function.Arguments,
 					})
-					synthStart := startTime
-					result, synthErr := input.Interceptor.ExecuteSyntheticTool(turnCtx, tc.Function.Name, tc.Function.Arguments)
-					synthDuration := time.Since(synthStart).Milliseconds()
+					result, synthErr, synthDuration := executeTracedSyntheticTool(
+						turnCtx,
+						input.Interceptor,
+						tc.ID,
+						tc.Function.Name,
+						tc.Function.Arguments,
+					)
 					success := synthErr == nil
 					if tc.Function.Name == "ask_user" {
 						if success {
@@ -2074,7 +2107,7 @@ func (l *Loop) callWithFallback(
 			})
 
 			// Resolve the fallback provider
-			fbProvider, _, resolveErr := l.engine.ResolveProvider(ctx, fbModel)
+			fbProvider, resolvedFallbackModel, resolveErr := l.engine.ResolveProvider(ctx, fbModel)
 			if resolveErr != nil {
 				logger.WithFields(
 					"session_id", input.SessionID,
@@ -2083,10 +2116,13 @@ func (l *Loop) callWithFallback(
 				).Warn("failed to resolve fallback model, trying next")
 				break // Skip to next model
 			}
+			if resolvedFallbackModel == "" {
+				resolvedFallbackModel = fbModel
+			}
 
 			// Update the model in the request
 			fbReq := req
-			fbReq.Model = fbModel
+			fbReq.Model = resolvedFallbackModel
 
 			// Backoff before retry (skip on first attempt)
 			if attempt > 1 && input.FallbackConfig.BackoffMs > 0 {

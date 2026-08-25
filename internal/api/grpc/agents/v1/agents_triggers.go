@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"connectrpc.com/connect"
 
@@ -39,9 +40,12 @@ func (s *Server) CreateAgentTrigger(ctx context.Context, req *connect.Request[ag
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("trigger_type must be 'cron', 'webhook', or 'event'"))
 	}
 
-	name := req.Msg.GetName()
+	name := strings.TrimSpace(req.Msg.GetName())
 	if name == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
+	}
+	if err := s.ensureUniqueTriggerName(ctx, agentID, tenantID, name, ""); err != nil {
+		return nil, err
 	}
 
 	t := &trigger.Trigger{
@@ -72,6 +76,9 @@ func (s *Server) CreateAgentTrigger(ctx context.Context, req *connect.Request[ag
 	}
 	if t.RetryDelaySeconds <= 0 {
 		t.RetryDelaySeconds = 60
+	}
+	if err := trigger.ValidateConfiguration(t); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
 	// Handle event filter
@@ -169,7 +176,10 @@ func (s *Server) UpdateAgentTrigger(ctx context.Context, req *connect.Request[ag
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
 
-	if name := req.Msg.GetName(); name != "" {
+	if name := strings.TrimSpace(req.Msg.GetName()); name != "" {
+		if err := s.ensureUniqueTriggerName(ctx, t.AgentID, tenantID, name, t.ID); err != nil {
+			return nil, err
+		}
 		t.Name = name
 	}
 	t.Enabled = req.Msg.GetEnabled()
@@ -188,6 +198,11 @@ func (s *Server) UpdateAgentTrigger(ctx context.Context, req *connect.Request[ag
 	}
 	if tmpl := req.Msg.GetInputTemplate(); tmpl != "" {
 		t.InputTemplate = tmpl
+	}
+	if t.Enabled {
+		if err := trigger.ValidateConfiguration(t); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 	}
 	if mr := req.Msg.GetMaxRetries(); mr > 0 {
 		t.MaxRetries = int(mr)
@@ -215,6 +230,26 @@ func (s *Server) UpdateAgentTrigger(ctx context.Context, req *connect.Request[ag
 	return connect.NewResponse(&agentspb.UpdateAgentTriggerResponse{
 		Trigger: triggerToProto(t),
 	}), nil
+}
+
+func (s *Server) ensureUniqueTriggerName(ctx context.Context, agentID, tenantID, name, exceptID string) error {
+	triggers, err := s.triggerStore.ListTriggers(ctx, agentID, tenantID)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("check trigger name: %w", err))
+	}
+	if triggerNameExists(triggers, name, exceptID) {
+		return connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("a trigger named %q already exists for this agent", name))
+	}
+	return nil
+}
+
+func triggerNameExists(triggers []*trigger.Trigger, name, exceptID string) bool {
+	for _, existing := range triggers {
+		if existing != nil && existing.ID != exceptID && existing.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // ─── Delete Agent Trigger ────────────────────────────────────────────

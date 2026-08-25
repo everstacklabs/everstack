@@ -18,6 +18,7 @@ import { Iconify } from '@everstack/ui/icons'
 import { Button, Loader, toast } from '@everstack/ui/components'
 import { Trash2, Download, Folder, File, ChevronRight, Pencil } from 'lucide-react'
 import { formatTimestamp } from '@everstack/utils/functions/index'
+import { storageConfigActionPolicy } from './-storage-config-view-model'
 
 const {
     Card,
@@ -60,6 +61,7 @@ const PROVIDER_LABELS: Record<number, string> = {
     [StorageProvider.GCS]: 'GCS',
     [StorageProvider.R2]: 'R2',
     [StorageProvider.MINIO]: 'MINIO',
+    [StorageProvider.EVERSTACK]: 'Everstack Storage',
 }
 
 const PURPOSE_COLORS: Record<number, string> = {
@@ -274,28 +276,43 @@ function ConfigurationsTab() {
             minWidth: 90,
             maxWidth: 90,
             resizable: false,
-            render: (config) => (
-                <div className="flex items-center justify-end gap-1" data-row-actions>
-                    <Button
-                        variant="ghost"
-                        onClick={() => openEdit(config)}
-                        className="text-white/60 light:text-black/60 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-700/40"
-                    >
-                        <Pencil className="h-2.5 w-2.5" />
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        onClick={() => {
-                            setDeleteConfirmId(config.id)
-                            setDeleteConfirmBucket(config.bucket)
-                        }}
-                        disabled={deleteMutation.isPending}
-                        className="text-red-400 light:text-red-600 hover:text-red-300 light:hover:text-red-600 hover:bg-red-500/10"
-                    >
-                        <Trash2 className="h-2.5 w-2.5" />
-                    </Button>
-                </div>
-            ),
+            render: (config) => {
+                const policy = storageConfigActionPolicy(config.systemManaged)
+                if (policy.label) {
+                    return (
+                        <Badge variant="secondary" className="bg-brand-main-900/60 text-white/60 light:text-black/60">
+                            {policy.label}
+                        </Badge>
+                    )
+                }
+
+                return (
+                    <div className="flex items-center justify-end gap-1" data-row-actions>
+                        {policy.canEdit && (
+                            <Button
+                                variant="ghost"
+                                onClick={() => openEdit(config)}
+                                className="text-white/60 light:text-black/60 hover:text-white light:hover:text-brand-main-50 hover:bg-brand-main-700/40"
+                            >
+                                <Pencil className="h-2.5 w-2.5" />
+                            </Button>
+                        )}
+                        {policy.canDelete && (
+                            <Button
+                                variant="ghost"
+                                onClick={() => {
+                                    setDeleteConfirmId(config.id)
+                                    setDeleteConfirmBucket(config.bucket)
+                                }}
+                                disabled={deleteMutation.isPending}
+                                className="text-red-400 light:text-red-600 hover:text-red-300 light:hover:text-red-600 hover:bg-red-500/10"
+                            >
+                                <Trash2 className="h-2.5 w-2.5" />
+                            </Button>
+                        )}
+                    </div>
+                )
+            },
         },
     ]
 

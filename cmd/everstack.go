@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	agentscmd "github.com/everstacklabs/everstack/cmd/agents"
 	"github.com/everstacklabs/everstack/cmd/auth"
 	"github.com/everstacklabs/everstack/cmd/backfill"
 	"github.com/everstacklabs/everstack/cmd/build"
@@ -112,6 +113,9 @@ func New(out io.Writer, in io.Reader, args []string, server chan<- *serve.Server
 	rootCmd.AddCommand(otel.New())
 	rootCmd.AddCommand(memory.New())
 	rootCmd.AddCommand(sandbox.New())
+	rootCmd.AddCommand(agentscmd.New())
+	rootCmd.AddCommand(agentscmd.NewInit())
+	rootCmd.AddCommand(agentscmd.NewDeploy())
 
 	// User-facing cloud CLI commands.
 	authCmd := auth.New()

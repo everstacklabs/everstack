@@ -23,8 +23,8 @@ func TestListUsesActiveLoginWithoutConnectionFlags(t *testing.T) {
 	requestReceived := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestReceived = true
-		if got := r.Header.Get("x-mf-api-key"); got != apiKey {
-			t.Errorf("x-mf-api-key header = %q, want saved API key", got)
+		if got := r.Header.Get("x-evs-api-key"); got != apiKey {
+			t.Errorf("x-evs-api-key header = %q, want saved API key", got)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -137,7 +137,7 @@ func TestListWithoutLoginFailsBeforeCallingTheAPI(t *testing.T) {
 	}
 }
 
-func TestExecUsesOrganizationFromActiveLoginAsTenant(t *testing.T) {
+func TestExecUsesVerifiedHostScopeFromActiveLogin(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("EVS_API_URL", "")
 	t.Setenv("EVS_API_KEY", "")
@@ -148,8 +148,8 @@ func TestExecUsesOrganizationFromActiveLoginAsTenant(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("decode request: %v", err)
 		}
-		if got := body["tenant_id"]; got != "org-from-login" {
-			t.Errorf("tenant_id = %#v, want active login organization", got)
+		if got, ok := body["tenant_id"]; ok {
+			t.Errorf("tenant_id = %#v, want no client-supplied tenant override", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"stdout":"","stderr":"","exit_code":0}`))
@@ -179,6 +179,33 @@ func TestExecUsesOrganizationFromActiveLoginAsTenant(t *testing.T) {
 	cmd.SetErr(&bytes.Buffer{})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("sandbox exec after login: %v", err)
+	}
+}
+
+func TestExecWithAPIKeyStillRequiresExplicitTenant(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("EVS_API_KEY", "saved-api-key")
+	t.Setenv("EVS_TENANT_ID", "")
+
+	requestReceived := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestReceived = true
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("EVS_API_URL", server.URL)
+
+	cmd := sandbox.New()
+	cmd.SetArgs([]string{"exec", "sandbox-1", "true"})
+	cmd.SilenceUsage = true
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--tenant-id") {
+		t.Fatalf("sandbox exec error = %v, want explicit tenant guidance", err)
+	}
+	if requestReceived {
+		t.Fatal("sandbox exec called the API without an instance tenant for API-key authentication")
 	}
 }
 

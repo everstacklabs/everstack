@@ -4,6 +4,7 @@ package everstack.agents.v1;
 
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
+import "validate/validate.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1;agents";
 
@@ -186,6 +187,7 @@ message AgentDefinition {
   AgentWorkersConfig workers_config = 29;
   string sandbox_id = 30;
   string primary_session_id = 31;
+  string active_revision_id = 32;
 }
 
 // AgentSession is an execution instance of an agent.
@@ -203,6 +205,7 @@ message AgentSession {
   repeated AgentSessionTurn turns = 11;
   // Short summary derived from the first user message in this session.
   string summary = 12;
+  string revision_id = 13;
 }
 
 // AgentSessionTurn is a single conversation turn within a session.
@@ -336,6 +339,9 @@ message UpdateAgentRequest {
   AgentWorkersConfig workers_config = 24;
   optional string icon = 25;
   optional AgentLifecycleMode lifecycle_mode = 26;
+  // Explicitly clears tools. Repeated fields do not preserve presence when
+  // encoded empty, so clients cannot otherwise distinguish clear from omit.
+  optional bool clear_tools = 27;
 }
 
 message UpdateAgentResponse {
@@ -2608,4 +2614,116 @@ message ListTrooperChannelBindingsRequest {
 message ListTrooperChannelBindingsResponse {
   repeated TrooperChannelBinding bindings = 1;
   int32 total = 2;
+}
+
+// --- Immutable agent source revisions ---
+
+// AgentRevisionFile is one immutable source file stored with a revision.
+message AgentRevisionFile {
+  string path = 1 [(validate.rules).string = {
+    min_bytes: 1
+    max_bytes: 4096
+    pattern: "^[^\\\\\\x00-\\x1F\\x7F]+$"
+  }];
+  bytes content = 2 [(validate.rules).bytes.max_len = 2097152];
+  string sha256 = 3 [(validate.rules).string = {
+    pattern: "^$|^[0-9a-f]{64}$"
+  }];
+  int32 mode = 4 [(validate.rules).int32 = {
+    gte: 0
+    lte: 511
+  }];
+  int64 size_bytes = 5 [(validate.rules).int64 = {
+    gte: 0
+    lte: 2097152
+  }];
+}
+
+// AgentProjectFunction exposes one source file export as an agent tool.
+message AgentProjectFunction {
+  string name = 1 [(validate.rules).string = {
+    pattern: "^[a-z][a-z0-9_]{1,63}$"
+  }];
+  string description = 2 [(validate.rules).string.max_bytes = 4096];
+  string path = 3 [(validate.rules).string = {
+    min_bytes: 1
+    max_bytes: 4096
+    pattern: "^[^\\\\\\x00-\\x1F\\x7F]+$"
+  }];
+  string export_name = 4 [(validate.rules).string = {
+    max_bytes: 128
+    pattern: "^$|^[A-Za-z_$][A-Za-z0-9_$]{0,127}$"
+  }];
+  string runtime = 5 [(validate.rules).string = {
+    in: [
+      "deno",
+      "nodejs20",
+      "python3"
+    ]
+  }];
+  google.protobuf.Struct parameters = 6;
+}
+
+// AgentRevision is an immutable, content-addressed agent source project.
+message AgentRevision {
+  string id = 1;
+  string tenant_id = 2;
+  string agent_id = 3;
+  int32 number = 4;
+  string digest = 5;
+  int32 format = 6;
+  repeated AgentRevisionFile files = 7;
+  repeated AgentProjectFunction functions = 8;
+  string created_by = 9;
+  google.protobuf.Timestamp created_at = 10;
+}
+
+message CreateAgentRevisionRequest {
+  string tenant_id = 1;
+  string agent_id = 2 [(validate.rules).string = {
+    min_bytes: 1
+    max_bytes: 128
+  }];
+  repeated AgentRevisionFile files = 3 [(validate.rules).repeated = {
+    min_items: 1
+    max_items: 512
+    items: {
+      message: {required: true}
+    }
+  }];
+  repeated AgentProjectFunction functions = 4 [(validate.rules).repeated = {
+    max_items: 128
+    items: {
+      message: {required: true}
+    }
+  }];
+}
+
+message CreateAgentRevisionResponse {
+  AgentRevision revision = 1;
+  bool created = 2;
+}
+
+message GetActiveAgentRevisionRequest {
+  string tenant_id = 1;
+  string agent_id = 2 [(validate.rules).string = {
+    min_bytes: 1
+    max_bytes: 128
+  }];
+}
+
+message GetActiveAgentRevisionResponse {
+  AgentRevision revision = 1;
+}
+
+message GetAgentRevisionRequest {
+  string tenant_id = 1;
+  string revision_id = 2 [(validate.rules).string = {
+    min_bytes: 1
+    max_bytes: 128
+  }];
+}
+
+message GetAgentRevisionResponse {
+  AgentRevision revision = 1;
 }

@@ -27,7 +27,7 @@ type Token struct {
 	RefreshToken string `json:"refresh_token,omitempty"`
 	// ExpiresAt is the access-token expiry. Zero preserves legacy device tokens.
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
-	// APIKey is a raw API key (x-mf-api-key). Only set when using --api-key login path.
+	// APIKey is a raw API key (sent as x-evs-api-key). Only set when using --api-key login path.
 	APIKey string `json:"api_key,omitempty"`
 	// OrgID and UserID are cached from the exchange response for display purposes.
 	OrgID   string `json:"org_id,omitempty"`
