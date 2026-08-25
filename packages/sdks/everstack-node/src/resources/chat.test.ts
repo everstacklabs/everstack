@@ -4,10 +4,12 @@ import test from "node:test";
 import { Completions } from "./chat.js";
 
 test("chat completions forwards tool schemas", async () => {
-  let captured: any;
+  // Only the tool schema is asserted, so capture just that shape rather than
+  // restating the whole request type.
+  let captured: { tools?: { function: { parameters: unknown } }[] } | undefined;
   const raw = {
     async *chatCompletion(request: unknown) {
-      captured = request;
+      captured = request as typeof captured;
       yield {
         id: "completion-1",
         model: "gpt-5.6",
@@ -36,7 +38,7 @@ test("chat completions forwards tool schemas", async () => {
     ],
   });
 
-  assert.deepEqual(captured.tools[0].function.parameters, {
+  assert.deepEqual(captured?.tools?.[0]?.function.parameters, {
     type: "object",
     properties: { expression: { type: "string" } },
     required: ["expression"],
