@@ -18,4 +18,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "General-purpose chat model for instruction following, writing, and analysis"

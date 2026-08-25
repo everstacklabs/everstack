@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text","image","audio"]
   output: ["text"]
+
 notes: "Multimodal reasoning model for visual analysis, planning, and tool use"

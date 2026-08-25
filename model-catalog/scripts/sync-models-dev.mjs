@@ -29,6 +29,7 @@ const sourceProviders = {
   together: 'togetherai',
   'vertex-ai': 'google-vertex',
   xai: 'xai',
+  zai: 'zai',
 }
 
 // Direct providers can be reconciled against the complete current
@@ -48,6 +49,7 @@ const fullInventoryProviders = new Set([
   'perplexity',
   'qwen',
   'xai',
+  'zai',
 ])
 
 // Provider-compatible additions for deployment-scoped and meta providers.

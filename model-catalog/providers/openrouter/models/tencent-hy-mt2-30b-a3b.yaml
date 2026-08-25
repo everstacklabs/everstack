@@ -18,4 +18,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Tencent Hy reasoning model for coding, instruction following, and agent tasks"

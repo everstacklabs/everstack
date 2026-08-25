@@ -2,8 +2,8 @@
 # Auto-generated - DO NOT EDIT MANUALLY
 # Run: ./scripts/generate-manifest.sh to regenerate
 
-version: "2.5.0"
-generated_at: "2026-08-25T20:05:26Z"
+version: "2.6.0"
+generated_at: "2026-08-25T20:54:25Z"
 schema_version: "1.0"
 
 providers:
@@ -732,9 +732,31 @@ providers:
       - providers/xai/models/grok-build-0.1.yaml
       - providers/xai/models/grok-code-fast-1.yaml
 
+  - name: zai
+    files:
+      - providers/zai/provider.yaml
+      - providers/zai/categories.yaml
+      - providers/zai/templates.yaml
+    models:
+      - providers/zai/models/glm-4.5-air.yaml
+      - providers/zai/models/glm-4.5-flash.yaml
+      - providers/zai/models/glm-4.5.yaml
+      - providers/zai/models/glm-4.5v.yaml
+      - providers/zai/models/glm-4.6.yaml
+      - providers/zai/models/glm-4.6v.yaml
+      - providers/zai/models/glm-4.7-flash.yaml
+      - providers/zai/models/glm-4.7-flashx.yaml
+      - providers/zai/models/glm-4.7.yaml
+      - providers/zai/models/glm-5-turbo.yaml
+      - providers/zai/models/glm-5.1.yaml
+      - providers/zai/models/glm-5.2.yaml
+      - providers/zai/models/glm-5.3.yaml
+      - providers/zai/models/glm-5.yaml
+      - providers/zai/models/glm-5v-turbo.yaml
+
 # Statistics
 stats:
-  total_providers: 22
-  total_models: 570
-  static_providers: 15
+  total_providers: 23
+  total_models: 585
+  static_providers: 16
   meta_providers: 7

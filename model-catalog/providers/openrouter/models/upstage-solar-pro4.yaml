@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Flagship model for demanding analysis, coding, and production agent workflows"

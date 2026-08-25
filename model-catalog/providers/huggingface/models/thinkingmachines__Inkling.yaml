@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "Multimodal model for analyzing text, images, documents, and rich media"

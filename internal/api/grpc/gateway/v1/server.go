@@ -55,6 +55,7 @@ import (
 	_ "github.com/everstacklabs/everstack/internal/providers/together"
 	_ "github.com/everstacklabs/everstack/internal/providers/vertex_ai"
 	_ "github.com/everstacklabs/everstack/internal/providers/xai"
+	_ "github.com/everstacklabs/everstack/internal/providers/zai"
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	"github.com/everstacklabs/everstack/internal/telemetry"

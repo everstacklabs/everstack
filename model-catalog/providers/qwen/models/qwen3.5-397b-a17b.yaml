@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image","video","audio"]
   output: ["text"]
+
 notes: "Large open Qwen multimodal MoE for visual agents and long technical tasks"

@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image","video","audio"]
   output: ["text"]
+
 notes: "Qwen vision-language model for visual reasoning, documents, and agent tasks"

@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Nemotron model for efficient reasoning, coding, and specialized AI agents"

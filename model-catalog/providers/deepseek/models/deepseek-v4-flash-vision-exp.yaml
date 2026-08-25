@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "Experimental multimodal DeepSeek V4 Flash model for image understanding, coding, and agentic work"

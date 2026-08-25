@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "Efficient model for low-latency assistance, extraction, and routine automation"

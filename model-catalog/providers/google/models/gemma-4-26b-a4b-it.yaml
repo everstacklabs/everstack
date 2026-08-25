@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "Open Gemma instruction model for efficient chat and self-hosted deployments"

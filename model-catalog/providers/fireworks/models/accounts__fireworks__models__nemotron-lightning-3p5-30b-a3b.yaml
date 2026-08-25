@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Fast NVIDIA Nemotron MoE for reliable agentic tasks across enterprise workloads"

@@ -1,0 +1,27 @@
+name: "glm-4.5-air"
+display_name: "GLM-4.5-Air"
+family: "glm-air"
+status: "stable"
+release_date: "2025-07-28"
+
+cost:
+  input_per_1k: 0.0002
+  output_per_1k: 0.0011
+  cache_read_per_1k: 0.00003
+  cache_write_per_1k: 0
+
+limits:
+  max_tokens: 131072
+  max_completion_tokens: 98304
+
+capabilities:
+  - chat
+  - function_calling
+  - reasoning
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-04"
+notes: "Lighter GLM-4.5 variant for fast coding assistance and cheaper agents"

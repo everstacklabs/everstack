@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "Balanced Mistral model for enterprise assistants, multilingual work, and tools"

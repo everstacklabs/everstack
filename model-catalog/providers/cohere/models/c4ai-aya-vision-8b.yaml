@@ -19,4 +19,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "Compact open multilingual vision model for OCR and visual question answering"

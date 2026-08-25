@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "Largest Gemma 4 instruction model for open, self-hosted chat and reasoning"

@@ -20,4 +20,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Qwen instruction model for multilingual chat, reasoning, and tool use"

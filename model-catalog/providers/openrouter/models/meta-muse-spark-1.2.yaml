@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text","image","video","pdf","audio"]
   output: ["text"]
+
 notes: "Muse Spark 1.2 is a coding-focused update to Muse Spark 1.1 with improvements in code generation, complex debugging, codebase understanding, and end-to-end developer workflows."

@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text","image","pdf"]
   output: ["text"]
+
 notes: "Multi-agent model for routing expert agents across complex analytical tasks"

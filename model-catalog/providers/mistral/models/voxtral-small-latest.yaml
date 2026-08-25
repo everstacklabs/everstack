@@ -19,4 +19,5 @@ capabilities:
 modalities:
   input: ["text","audio"]
   output: ["text"]
+
 notes: "Instruct model with native audio input for speech understanding and tool use"

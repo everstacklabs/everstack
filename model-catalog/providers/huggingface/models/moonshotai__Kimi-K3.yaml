@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "Kimi multimodal agent model for visual understanding, coding, and planning"

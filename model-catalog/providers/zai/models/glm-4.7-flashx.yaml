@@ -1,0 +1,27 @@
+name: "glm-4.7-flashx"
+display_name: "GLM-4.7-FlashX"
+family: "glm-flash"
+status: "stable"
+release_date: "2026-01-19"
+
+cost:
+  input_per_1k: 0.00007
+  output_per_1k: 0.0004
+  cache_read_per_1k: 0.00001
+  cache_write_per_1k: 0
+
+limits:
+  max_tokens: 200000
+  max_completion_tokens: 131072
+
+capabilities:
+  - chat
+  - function_calling
+  - reasoning
+
+modalities:
+  input: ["text"]
+  output: ["text"]
+
+knowledge_cutoff: "2025-04"
+notes: "Efficient GLM model for fast reasoning, coding, and agent workflows"

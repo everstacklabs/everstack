@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text","image","pdf"]
   output: ["text"]
+
 notes: "Grok model for agentic tool use, reasoning, coding, and live assistance"

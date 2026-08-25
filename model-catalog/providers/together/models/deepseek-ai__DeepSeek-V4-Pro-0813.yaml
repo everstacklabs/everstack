@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "DeepSeek V4 Pro snapshot with million-token context and support for thinking and non-thinking modes"

@@ -22,4 +22,5 @@ capabilities:
 modalities:
   input: ["text","image"]
   output: ["text"]
+
 notes: "Fast DeepSeek model for efficient chat, coding help, and agent loops"

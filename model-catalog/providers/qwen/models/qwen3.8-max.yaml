@@ -23,4 +23,5 @@ capabilities:
 modalities:
   input: ["text","image","video","pdf"]
   output: ["text"]
+
 notes: "2.4-trillion-parameter MoE flagship for coding, professional work, multimodal understanding, and long-horizon agentic workflows"

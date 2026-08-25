@@ -21,4 +21,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Flagship GLM model for hybrid reasoning, coding, and agentic engineering"

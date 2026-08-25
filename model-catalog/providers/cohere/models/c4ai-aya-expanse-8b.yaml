@@ -18,4 +18,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Compact open multilingual model optimized for generation across 23 languages"

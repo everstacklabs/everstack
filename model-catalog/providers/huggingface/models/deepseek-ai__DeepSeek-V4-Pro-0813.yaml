@@ -20,4 +20,5 @@ capabilities:
 modalities:
   input: ["text"]
   output: ["text"]
+
 notes: "Flagship DeepSeek model for coding, reasoning, and agentic work"
