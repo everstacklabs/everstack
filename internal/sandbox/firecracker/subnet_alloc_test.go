@@ -104,7 +104,7 @@ func TestParseAssignedSubnets(t *testing.T) {
 	// Real `ip -4 -o addr show` shape from the node.
 	out := "" +
 		"1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever\n" +
-		"2: ens3    inet 192.0.2.10/24 scope global ens3\\       valid_lft forever\n" +
+		"2: ens3    inet 203.0.113.10/24 scope global ens3\\       valid_lft forever\n" +
 		"366: tap-f3a110d902a    inet 10.0.1.1/30 scope global tap-f3a110d902a\\       valid_lft forever\n" +
 		"401: tap-abc123    inet 10.0.7.1/30 scope global tap-abc123\\       valid_lft forever\n"
 	got := parseAssignedSubnets(out)

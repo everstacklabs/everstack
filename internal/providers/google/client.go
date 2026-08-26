@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
@@ -82,16 +83,16 @@ type geminiChatResp struct {
 		Content struct {
 			Parts []struct {
 				Text         string              `json:"text,omitempty"`
-				FunctionCall *geminiFunctionCall  `json:"functionCall,omitempty"`
+				FunctionCall *geminiFunctionCall `json:"functionCall,omitempty"`
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
 	UsageMetadata struct {
-		PromptTokenCount          int `json:"promptTokenCount"`
-		CandidatesTokenCount      int `json:"candidatesTokenCount"`
-		TotalTokenCount           int `json:"totalTokenCount"`
-		CachedContentTokenCount   int `json:"cachedContentTokenCount,omitempty"`
-		ThoughtTokenCount         int `json:"thoughtTokenCount,omitempty"`
+		PromptTokenCount        int `json:"promptTokenCount"`
+		CandidatesTokenCount    int `json:"candidatesTokenCount"`
+		TotalTokenCount         int `json:"totalTokenCount"`
+		CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
+		ThoughtTokenCount       int `json:"thoughtTokenCount,omitempty"`
 	} `json:"usageMetadata"`
 }
 
@@ -191,12 +192,14 @@ func convertTools(tools []gw.ToolDefinition) []geminiToolDecl {
 
 func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	genConfig := make(map[string]interface{})
-	if req.Sampling.Temperature > 0 {
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		genConfig["temperature"] = req.Sampling.Temperature
 	}
 	if req.Sampling.MaxTokens > 0 {
 		genConfig["maxOutputTokens"] = req.Sampling.MaxTokens
 	}
+	applySamplingWindow(genConfig, req.Sampling)
+	applyThinkingConfig(genConfig, req.Sampling)
 
 	geminiReq := geminiChatReq{
 		Contents:         convertMessages(req.Messages),
@@ -207,7 +210,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	body, _ := json.Marshal(geminiReq)
 	url := fmt.Sprintf("%s/models/%s:generateContent", p.cfg.BaseURL, req.Model)
 
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
 	defer cancel()
 
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
@@ -294,12 +297,14 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	genConfig := make(map[string]interface{})
-	if req.Sampling.Temperature > 0 {
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		genConfig["temperature"] = req.Sampling.Temperature
 	}
 	if req.Sampling.MaxTokens > 0 {
 		genConfig["maxOutputTokens"] = req.Sampling.MaxTokens
 	}
+	applySamplingWindow(genConfig, req.Sampling)
+	applyThinkingConfig(genConfig, req.Sampling)
 
 	geminiReq := geminiChatReq{
 		Contents:         convertMessages(req.Messages),
@@ -459,6 +464,35 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	}
 
 	return gw.EmbeddingsResponse{Embedding: geminiResp.Embedding.Values}, nil
+}
+
+// applySamplingWindow adds the nucleus and top-k controls Gemini accepts under
+// generationConfig. Both are camelCase there, unlike the OpenAI-shaped APIs.
+func applySamplingWindow(genConfig map[string]interface{}, sampling gw.SamplingParams) {
+	if sampling.TopP > 0 || sampling.TopPConfigured {
+		genConfig["topP"] = sampling.TopP
+	}
+	if sampling.TopK != nil {
+		genConfig["topK"] = *sampling.TopK
+	}
+}
+
+func applyThinkingConfig(config map[string]interface{}, sampling gw.SamplingParams) {
+	thinking := make(map[string]interface{})
+	if sampling.ReasoningEffort != "" {
+		thinking["thinkingLevel"] = strings.ToLower(strings.TrimSpace(sampling.ReasoningEffort))
+	} else if sampling.ReasoningBudget != nil {
+		thinking["thinkingBudget"] = *sampling.ReasoningBudget
+	} else if sampling.ReasoningEnabled != nil {
+		if *sampling.ReasoningEnabled {
+			thinking["thinkingBudget"] = -1
+		} else {
+			thinking["thinkingBudget"] = 0
+		}
+	}
+	if len(thinking) > 0 {
+		config["thinkingConfig"] = thinking
+	}
 }
 
 // SupportsModel checks if a model is supported

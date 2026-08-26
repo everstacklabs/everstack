@@ -7,13 +7,10 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/everstacklabs/everstack/internal/api/common"
-	http_util "github.com/everstacklabs/everstack/internal/api/http"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -27,81 +24,42 @@ const (
 // to open a WebSocket shell to the given sandbox.
 //
 // Two auth paths are supported:
-//  1. Same-origin (admin UI): browser sends Origin/Referer/Sec-Fetch-Site headers
-//     that prove the request comes from the same origin. These headers cannot be
-//     forged by cross-origin JavaScript.
-//  2. SSH key signature (CLI): query params ts, sig, fp, alg carry a signed message
-//     that is verified against the user's registered SSH public key.
+//  1. An already-authenticated caller that owns the sandbox. Upstream auth (the
+//     API-key middleware for CLI/SDK callers, the session cookie for the admin
+//     UI) puts a tenant on the request context; the sandbox's tenant must match.
+//  2. SSH key signature (CLI): query params ts, sig, fp, alg carry a signed
+//     message verified against the user's registered SSH public key.
+//
+// There used to be a third path: any request carrying `Sec-Fetch-Site:
+// same-origin`, a matching Origin/Referer, or a WebSocket Origin on the same
+// host was authorized outright. The comment claimed those headers "cannot be
+// forged by cross-origin JavaScript", which is true and irrelevant: the threat
+// is not a browser. Any HTTP client sets them freely.
+//
+// That made this an unauthenticated cross-tenant remote shell. The handlers
+// resolve the sandbox from a caller-supplied id with no tenant scoping
+// (GetBySandboxIDOrName is "first match wins" across every tenant in the shared
+// gateway process), so one forged header plus a sandbox id opened an
+// interactive shell inside another tenant's sandbox.
 func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID string) error {
-	// Path 1: same-origin browser request (admin UI)
-	if isSameOriginShellRequest(r) {
-		return nil
-	}
-
-	// Path 2: SSH key signature (CLI)
-	return s.verifySSHSignature(r, sandboxID, tenantID)
-}
-
-// isSameOriginShellRequest checks whether the request originates from the same
-// origin as the server. Mirrors the logic in api_key_interceptor.go but is
-// callable without an APIKeyInterceptor instance.
-func isSameOriginShellRequest(r *http.Request) bool {
-	dc := http_util.DomainContext(r.Context())
-	serverOrigin := dc.Origin()
-
-	// 1) Explicit Origin header match
-	if o := r.Header.Get(common.Origin); o != "" && o == serverOrigin {
-		return true
-	}
-	// 2) Referer matches server origin
-	if ref := r.Header.Get("Referer"); ref != "" && strings.HasPrefix(ref, serverOrigin+"/") {
-		return true
-	}
-	// 3) Sec-Fetch-Site header (cannot be spoofed by scripts)
-	// "same-site" covers dev setups where the admin UI (e.g. localhost:5173) and the
-	// API server (e.g. localhost:8089) share the same host but use different ports.
-	if sfs := r.Header.Get("Sec-Fetch-Site"); strings.EqualFold(sfs, "same-origin") || strings.EqualFold(sfs, "same-site") || strings.EqualFold(sfs, "none") {
-		return true
-	}
-
-	// 4) WebSocket upgrade: browsers send Origin but NOT Sec-Fetch-* headers on
-	// WebSocket connections. For same-host requests (e.g. localhost:5173 → localhost:8089),
-	// check that the Origin hostname matches the server hostname (port may differ in dev).
-	if isWebSocketUpgrade(r) {
-		if o := r.Header.Get(common.Origin); o != "" {
-			return sameHost(o, serverOrigin)
+	// Path 1: authenticated caller who owns this sandbox.
+	if callerTenant, err := s.resolveTenantID(r.Context(), ""); err == nil && callerTenant != "" {
+		if callerTenant == tenantID {
+			return nil
 		}
+		// Mirror requireSandboxOwnershipHTTP: do not confirm that another
+		// tenant's sandbox exists.
+		logger.WithFields(
+			"sandbox_id", sandboxID,
+			"caller_tenant", callerTenant,
+			"sandbox_tenant", tenantID,
+		).Warn("shell auth: cross-tenant attempt refused")
+		return fmt.Errorf("sandbox not found")
 	}
 
-	return false
-}
-
-// isWebSocketUpgrade returns true if the request is a WebSocket upgrade.
-func isWebSocketUpgrade(r *http.Request) bool {
-	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
-}
-
-// sameHost returns true if two origin URLs share the same hostname (ignoring port and scheme).
-func sameHost(a, b string) bool {
-	return extractHost(a) == extractHost(b)
-}
-
-// extractHost returns the hostname portion of an origin URL, stripping scheme and port.
-func extractHost(origin string) string {
-	// Strip scheme
-	h := origin
-	if idx := strings.Index(h, "://"); idx >= 0 {
-		h = h[idx+3:]
-	}
-	// Strip port
-	if idx := strings.LastIndex(h, ":"); idx >= 0 {
-		h = h[:idx]
-	}
-	// Strip trailing slash/path
-	if idx := strings.Index(h, "/"); idx >= 0 {
-		h = h[:idx]
-	}
-	return strings.ToLower(h)
+	// Path 2: SSH key signature (CLI), which carries its own proof of identity
+	// and is verified against the sandbox's tenant.
+	return s.verifySSHSignature(r, sandboxID, tenantID)
 }
 
 // verifySSHSignature validates the SSH key signature sent as query parameters.

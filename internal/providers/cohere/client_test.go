@@ -2,6 +2,7 @@ package cohere
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,26 @@ import (
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
+
+func TestChatRequestSerializesReasoningAndConfiguredZero(t *testing.T) {
+	t.Parallel()
+
+	zero := 0.0
+	budget := 500
+	payload, err := json.Marshal(cohereChatReq{
+		Model:       "command-a-reasoning-08-2025",
+		Temperature: &zero,
+		Thinking:    cohereThinkingFor(gw.SamplingParams{ReasoningBudget: &budget}),
+	})
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	for _, want := range []string{`"temperature":0`, `"thinking":{"token_budget":500}`} {
+		if !strings.Contains(string(payload), want) {
+			t.Fatalf("payload = %s, want %s", payload, want)
+		}
+	}
+}
 
 func TestChatParsesCohereV2ContentAndBilledUsage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

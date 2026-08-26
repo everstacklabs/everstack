@@ -42,7 +42,7 @@ import (
 // built before the inbound MCP provider so publish_site/list_sites can be
 // exposed there. When disabled it still returns a server that registers but
 // answers Unavailable, so self-hosted deployments are unaffected.
-func buildHostingServer(ctx context.Context, initRes *database.InitResult) (*hostingsvc.Server, bool) {
+func buildHostingServer(ctx context.Context, initRes *database.InitResult, embeddedDefaults *EmbeddedDefaults) (*hostingsvc.Server, bool) {
 	hostingCfg := hostingsvc.Config{
 		Bucket:         os.Getenv("EVS_HOSTING_R2_BUCKET"),
 		BaseDomain:     os.Getenv("EVS_HOSTING_BASE_DOMAIN"),
@@ -137,6 +137,10 @@ func buildHostingServer(ctx context.Context, initRes *database.InitResult) (*hos
 			}
 		}
 	}()
+
+	if embeddedDefaults != nil && embeddedDefaults.EmailCodeSender != nil {
+		hostingServer.SetCodeSender(embeddedDefaults.EmailCodeSender)
+	}
 
 	// Claim flow: find-or-create the user + org for a verified email,
 	// mirroring the self-hosted Register orchestration

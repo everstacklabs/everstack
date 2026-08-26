@@ -21,17 +21,27 @@ type ProviderConfig struct {
 
 // DefaultModel represents a model in the defaults
 type DefaultModel struct {
-	Name             string   `mapstructure:"name"`
-	DisplayName      string   `mapstructure:"display_name"`
-	ReleaseDate      string   `mapstructure:"release_date"`
-	AddedInVersion   string   `mapstructure:"added_in_version"`
-	Publisher        string   `mapstructure:"publisher"`
-	CanonicalModelID string   `mapstructure:"canonical_model_id"`
-	MaxTokens        int      `mapstructure:"max_tokens"`
-	InputCost        float64  `mapstructure:"input_cost_per_1k"`
-	OutputCost       float64  `mapstructure:"output_cost_per_1k"`
-	Capabilities     []string `mapstructure:"capabilities"`
-	Status           string   `mapstructure:"status"`
+	Name             string  `mapstructure:"name"`
+	DisplayName      string  `mapstructure:"display_name"`
+	ReleaseDate      string  `mapstructure:"release_date"`
+	AddedInVersion   string  `mapstructure:"added_in_version"`
+	Publisher        string  `mapstructure:"publisher"`
+	CanonicalModelID string  `mapstructure:"canonical_model_id"`
+	MaxTokens        int     `mapstructure:"max_tokens"`
+	InputCost        float64 `mapstructure:"input_cost_per_1k"`
+	OutputCost       float64 `mapstructure:"output_cost_per_1k"`
+	// Zero means the catalog does not price cache reads/writes for this model;
+	// callers fall back to a multiplier rather than charging nothing.
+	CacheReadCost    float64          `mapstructure:"cache_read_cost_per_1k"`
+	CacheWriteCost   float64          `mapstructure:"cache_write_cost_per_1k"`
+	Capabilities     []string         `mapstructure:"capabilities"`
+	Status           string           `mapstructure:"status"`
+	MaxOutputTokens  int              `mapstructure:"max_output_tokens"`
+	InputModalities  []string         `mapstructure:"input_modalities"`
+	OutputModalities []string         `mapstructure:"output_modalities"`
+	StructuredOutput bool             `mapstructure:"structured_output"`
+	Parameters       []ModelParameter `mapstructure:"parameters"`
+	Variants         []ModelVariant   `mapstructure:"variants"`
 }
 
 // ParseModelsDefaults parses defaults/models.yaml bytes into a ModelsConfig.
@@ -52,18 +62,19 @@ type APIKeyConfig struct {
 
 // ModelConfig represents a single model configuration
 type ModelConfig struct {
-	Provider         string               `mapstructure:"provider"`
-	Model            []string             `mapstructure:"model"`
-	APIKey           string               `mapstructure:"api_key"`  // Legacy: single key
-	APIKeys          []APIKeyConfig       `mapstructure:"api_keys"` // New: multiple keys with weights
-	BaseURL          string               `mapstructure:"base_url"`
-	MaxTokens        int                  `mapstructure:"max_tokens"`
-	Temperature      float64              `mapstructure:"temperature"`
-	TopP             float64              `mapstructure:"top_p"`
-	FrequencyPenalty float64              `mapstructure:"frequency_penalty"`
-	PresencePenalty  float64              `mapstructure:"presence_penalty"`
-	Stop             []string             `mapstructure:"stop"`
-	RateLimit        ModelRateLimitConfig `mapstructure:"rate_limit"`
+	Provider         string                       `mapstructure:"provider"`
+	Model            []string                     `mapstructure:"model"`
+	APIKey           string                       `mapstructure:"api_key"`  // Legacy: single key
+	APIKeys          []APIKeyConfig               `mapstructure:"api_keys"` // New: multiple keys with weights
+	BaseURL          string                       `mapstructure:"base_url"`
+	MaxTokens        int                          `mapstructure:"max_tokens"`
+	Temperature      float64                      `mapstructure:"temperature"`
+	TopP             float64                      `mapstructure:"top_p"`
+	FrequencyPenalty float64                      `mapstructure:"frequency_penalty"`
+	PresencePenalty  float64                      `mapstructure:"presence_penalty"`
+	Stop             []string                     `mapstructure:"stop"`
+	ModelParameters  map[string]map[string]string `mapstructure:"model_parameters"`
+	RateLimit        ModelRateLimitConfig         `mapstructure:"rate_limit"`
 	// Default model selection within gateway.models
 	Default      bool   `mapstructure:"default"`
 	DefaultAlias string `mapstructure:"default_alias"`

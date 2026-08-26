@@ -46,9 +46,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/audio/transcriptions": {
@@ -87,9 +85,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/audio/translations": {
@@ -128,9 +124,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/chat/completions": {
@@ -177,9 +171,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/embeddings": {
@@ -226,9 +218,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/gateway/activation-callback": {
@@ -267,9 +257,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/gateway/instance/activate": {
@@ -308,9 +296,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/gateway/instance/status": {
@@ -338,9 +324,7 @@
             }
           }
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/gateway/models": {
@@ -368,9 +352,7 @@
             }
           }
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/gateway/subscription-status-callback": {
@@ -409,9 +391,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/gateway/{id}": {
@@ -449,9 +429,7 @@
             }
           }
         ],
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/images/edits": {
@@ -490,9 +468,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/images/generations": {
@@ -531,9 +507,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/images/variations": {
@@ -572,9 +546,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/moderations": {
@@ -613,9 +585,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/rerank": {
@@ -654,9 +624,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/responses": {
@@ -733,9 +701,7 @@
             }
           }
         ],
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       },
       "post": {
         "summary": "Create a response (agentic loop with auto tool calling)",
@@ -781,9 +747,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/responses/{responseId}": {
@@ -832,9 +796,7 @@
             }
           }
         ],
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       },
       "delete": {
         "summary": "Delete a response",
@@ -872,9 +834,7 @@
             }
           }
         ],
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     },
     "/v1/responses/{responseId}/cancel": {
@@ -924,9 +884,7 @@
           },
           "required": true
         },
-        "tags": [
-          "GatewayService"
-        ]
+        "tags": ["GatewayService"]
       }
     }
   },
@@ -1081,9 +1039,7 @@
       },
       "protobufNullValue": {
         "type": "string",
-        "enum": [
-          "NULL_VALUE"
-        ],
+        "enum": ["NULL_VALUE"],
         "default": "NULL_VALUE",
         "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
       },

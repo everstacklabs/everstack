@@ -53,9 +53,7 @@
             }
           }
         ],
-        "tags": [
-          "McpService"
-        ]
+        "tags": ["McpService"]
       },
       "post": {
         "operationId": "McpService_RegisterMcpServer",
@@ -91,9 +89,7 @@
           },
           "required": true
         },
-        "tags": [
-          "McpService"
-        ]
+        "tags": ["McpService"]
       }
     },
     "/v1/mcp/servers/{id}": {
@@ -139,9 +135,7 @@
             }
           }
         ],
-        "tags": [
-          "McpService"
-        ]
+        "tags": ["McpService"]
       },
       "delete": {
         "operationId": "McpService_DeleteMcpServer",
@@ -185,9 +179,7 @@
             }
           }
         ],
-        "tags": [
-          "McpService"
-        ]
+        "tags": ["McpService"]
       },
       "patch": {
         "operationId": "McpService_UpdateMcpServer",
@@ -233,9 +225,7 @@
           },
           "required": true
         },
-        "tags": [
-          "McpService"
-        ]
+        "tags": ["McpService"]
       }
     },
     "/v1/mcp/servers/{id}/health": {
@@ -281,9 +271,7 @@
             }
           }
         ],
-        "tags": [
-          "McpService"
-        ]
+        "tags": ["McpService"]
       }
     },
     "/v1/mcp/servers/{serverId}/tools": {
@@ -329,9 +317,7 @@
             }
           }
         ],
-        "tags": [
-          "McpService"
-        ]
+        "tags": ["McpService"]
       }
     },
     "/v1/mcp/tools": {
@@ -391,9 +377,7 @@
             }
           }
         ],
-        "tags": [
-          "McpService"
-        ]
+        "tags": ["McpService"]
       }
     },
     "/v1/mcp/tools/call": {
@@ -431,9 +415,7 @@
           },
           "required": true
         },
-        "tags": [
-          "McpService"
-        ]
+        "tags": ["McpService"]
       }
     }
   },
@@ -489,9 +471,7 @@
       },
       "protobufNullValue": {
         "type": "string",
-        "enum": [
-          "NULL_VALUE"
-        ],
+        "enum": ["NULL_VALUE"],
         "default": "NULL_VALUE",
         "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
       },

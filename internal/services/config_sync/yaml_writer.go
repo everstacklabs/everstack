@@ -1,6 +1,7 @@
 package config_sync
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -73,19 +74,20 @@ func SyncToYAML(configPath string, configs []*provider_config.Configuration) err
 
 // ModelConfig represents a gateway model configuration for YAML output
 type ModelConfig struct {
-	Provider         string           `yaml:"provider"`
-	Model            []string         `yaml:"model"`
-	APIKey           string           `yaml:"api_key"`
-	BaseURL          string           `yaml:"base_url,omitempty"`
-	MaxTokens        int              `yaml:"max_tokens,omitempty"`
-	Default          bool             `yaml:"default,omitempty"`
-	DefaultAlias     string           `yaml:"default_alias,omitempty"`
-	Temperature      float64          `yaml:"temperature,omitempty"`
-	TopP             float64          `yaml:"top_p,omitempty"`
-	FrequencyPenalty float64          `yaml:"frequency_penalty,omitempty"`
-	PresencePenalty  float64          `yaml:"presence_penalty,omitempty"`
-	Stop             []string         `yaml:"stop,omitempty"`
-	RateLimit        *RateLimitConfig `yaml:"rate_limit,omitempty"`
+	Provider         string                       `yaml:"provider"`
+	Model            []string                     `yaml:"model"`
+	APIKey           string                       `yaml:"api_key"`
+	BaseURL          string                       `yaml:"base_url,omitempty"`
+	MaxTokens        int                          `yaml:"max_tokens,omitempty"`
+	Default          bool                         `yaml:"default,omitempty"`
+	DefaultAlias     string                       `yaml:"default_alias,omitempty"`
+	Temperature      float64                      `yaml:"temperature,omitempty"`
+	TopP             float64                      `yaml:"top_p,omitempty"`
+	FrequencyPenalty float64                      `yaml:"frequency_penalty,omitempty"`
+	PresencePenalty  float64                      `yaml:"presence_penalty,omitempty"`
+	Stop             []string                     `yaml:"stop,omitempty"`
+	ModelParameters  map[string]map[string]string `yaml:"model_parameters,omitempty"`
+	RateLimit        *RateLimitConfig             `yaml:"rate_limit,omitempty"`
 }
 
 // RateLimitConfig for YAML output
@@ -144,12 +146,17 @@ func configsToModels(configs []*provider_config.Configuration) []ModelConfig {
 		if val, ok := config.CustomSettings["top_p"]; ok {
 			fmt.Sscanf(val, "%f", &model.TopP)
 		}
+		if val, ok := config.CustomSettings[modelParametersSetting]; ok {
+			_ = json.Unmarshal([]byte(val), &model.ModelParameters)
+		}
 
 		models = append(models, model)
 	}
 
 	return models
 }
+
+const modelParametersSetting = "model_parameters"
 
 // findOrCreateNode finds or creates a node in the YAML tree
 func findOrCreateNode(root *yaml.Node, key string) (*yaml.Node, error) {

@@ -34,6 +34,10 @@ export const config = [
       ...pluginReactHooks.configs.recommended.rules,
       // React scope no longer necessary with new JSX transform.
       "react/react-in-jsx-scope": "off",
+      // Every package using this config is TypeScript, and TypeScript already
+      // checks props. react/prop-types only understands runtime PropTypes, so
+      // on a typed component it reports destructured props as unvalidated.
+      "react/prop-types": "off",
     },
   },
 ];

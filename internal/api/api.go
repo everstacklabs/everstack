@@ -722,7 +722,9 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 	type frameChoice struct {
 		Message struct {
 			Content []struct {
-				Text string `json:"text"`
+				Text              string `json:"text"`
+				ProviderJSON      string `json:"provider_json"`
+				ProviderJSONCamel string `json:"providerJson"`
 			} `json:"content"`
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
@@ -736,6 +738,7 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 	}
 
 	texts := map[int]*strings.Builder{}
+	providerContent := map[int][]interface{}{}
 	finish := map[int]string{}
 	var id, model string
 	var created, usage json.RawMessage
@@ -777,6 +780,13 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 			}
 			for _, part := range c.Message.Content {
 				texts[i].WriteString(part.Text)
+				raw := part.ProviderJSON
+				if raw == "" {
+					raw = part.ProviderJSONCamel
+				}
+				if native, ok := decodeProviderJSON(raw); ok {
+					providerContent[i] = append(providerContent[i], native)
+				}
 			}
 			if c.FinishReason != "" {
 				finish[i] = c.FinishReason
@@ -802,9 +812,18 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 		if fr == "" {
 			fr = "stop"
 		}
+		message := map[string]interface{}{
+			"role":    "assistant",
+			"content": texts[i].String(),
+		}
+		if len(providerContent[i]) > 0 {
+			// Everstack extension: clients replay this opaque provider-native
+			// content on the next assistant message as `provider_content`.
+			message["provider_content"] = providerContent[i]
+		}
 		choices = append(choices, map[string]interface{}{
 			"index":         i,
-			"message":       map[string]interface{}{"role": "assistant", "content": texts[i].String()},
+			"message":       message,
 			"finish_reason": fr,
 		})
 	}
@@ -826,6 +845,56 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return b, true
+}
+
+func decodeProviderJSON(raw string) (interface{}, bool) {
+	if raw == "" || !json.Valid([]byte(raw)) {
+		return nil, false
+	}
+	var value interface{}
+	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		return nil, false
+	}
+	return value, true
+}
+
+func providerContentToProtoParts(value interface{}) []map[string]interface{} {
+	items, ok := value.([]interface{})
+	if !ok {
+		return nil
+	}
+
+	parts := make([]map[string]interface{}, 0, len(items))
+	for _, item := range items {
+		var raw []byte
+		if serialized, ok := item.(string); ok && json.Valid([]byte(serialized)) {
+			raw = []byte(serialized)
+		} else {
+			encoded, err := json.Marshal(item)
+			if err != nil {
+				continue
+			}
+			raw = encoded
+		}
+
+		var metadata map[string]interface{}
+		_ = json.Unmarshal(raw, &metadata)
+		partType, _ := metadata["type"].(string)
+		if partType == "" {
+			partType = "provider"
+		}
+		part := map[string]interface{}{
+			"type":          partType,
+			"provider_json": string(raw),
+		}
+		if partType == "text" {
+			if text, ok := metadata["text"].(string); ok {
+				part["text"] = text
+			}
+		}
+		parts = append(parts, part)
+	}
+	return parts
 }
 
 // parseCreatedUnix coerces the proto "created" field (which may be a JSON string
@@ -891,8 +960,22 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 				}
 			}
 
-			// Transform content: if it's a string, convert to ContentPart array
-			if content, ok := msgMap["content"].(string); ok {
+			// `provider_content` is an Everstack extension for replaying opaque
+			// provider-native reasoning chunks. When present it is authoritative
+			// because it already contains the normalized text content as native
+			// provider chunks.
+			providerReplayApplied := false
+			if providerContent, exists := msgMap["provider_content"]; exists {
+				delete(msgMap, "provider_content")
+				modified = true
+				if parts := providerContentToProtoParts(providerContent); len(parts) > 0 {
+					msgMap["content"] = parts
+					providerReplayApplied = true
+				}
+			}
+
+			// Transform content: if it's a string, convert to ContentPart array.
+			if content, ok := msgMap["content"].(string); ok && !providerReplayApplied {
 				// Convert string content to array of ContentPart
 				msgMap["content"] = []map[string]interface{}{
 					{
@@ -901,7 +984,7 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 					},
 				}
 				modified = true
-			} else if contentArr, ok := msgMap["content"].([]interface{}); ok {
+			} else if contentArr, ok := msgMap["content"].([]interface{}); ok && !providerReplayApplied {
 				// Content is already an array, ensure each part has the right format
 				for j, part := range contentArr {
 					if partMap, ok := part.(map[string]interface{}); ok {
@@ -930,6 +1013,43 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 			"mode": toolChoice,
 		}
 		modified = true
+	}
+
+	// The protobuf request groups sampling controls under "sampling", while the
+	// OpenAI-compatible surface keeps them at the top level. Move every
+	// supported field by key presence rather than value so explicit zeroes such
+	// as temperature=0 and top_p=0 survive the transform.
+	sampling, _ := reqData["sampling"].(map[string]interface{})
+	for _, key := range []string{
+		"temperature",
+		"top_p",
+		"max_tokens",
+		"max_completion_tokens",
+		"stop",
+		"frequency_penalty",
+		"presence_penalty",
+		"reasoning_effort",
+		"reasoning_budget_tokens",
+		"reasoning_enabled",
+	} {
+		value, exists := reqData[key]
+		if !exists {
+			continue
+		}
+		if sampling == nil {
+			sampling = make(map[string]interface{})
+		}
+		if key == "stop" {
+			if scalar, ok := value.(string); ok {
+				value = []string{scalar}
+			}
+		}
+		sampling[key] = value
+		delete(reqData, key)
+		modified = true
+	}
+	if sampling != nil {
+		reqData["sampling"] = sampling
 	}
 
 	if modified {

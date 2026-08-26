@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	"io"
 	"net/http"
 	"os"
@@ -765,7 +766,7 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 		// Internal service-to-service call — bypass gateway auth via same-origin indicator.
 		// The HTTP middleware accepts this and marks the request as TenantAuthenticated;
 		// the gRPC-gateway also forwards it so the Connect interceptor can accept it.
-		httpReq.Header.Set("Sec-Fetch-Site", "same-origin")
+		internalauth.SetHeader(httpReq.Header)
 	}
 	// Always pass the run's tenant_id so the gateway's provider-config /
 	// metrics path resolves to the correct tenant. Without this, the
