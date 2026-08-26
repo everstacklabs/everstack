@@ -195,28 +195,11 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			int64(resp.Usage.TotalTokens),
 		)
 
-		// Record detailed token breakdown if available
-		var promptBreakdown, completionBreakdown *attrs.TokenBreakdown
-		if resp.Usage.PromptDetails != nil {
-			promptBreakdown = &attrs.TokenBreakdown{
-				CachedTokens:     int64(resp.Usage.PromptDetails.CachedTokens),
-				CacheReadTokens:  int64(resp.Usage.PromptDetails.CacheReadTokens),
-				CacheWriteTokens: int64(resp.Usage.PromptDetails.CacheWriteTokens),
-				ReasoningTokens:  int64(resp.Usage.PromptDetails.ReasoningTokens),
-				AudioTokens:      int64(resp.Usage.PromptDetails.AudioTokens),
-				ImageTokens:      int64(resp.Usage.PromptDetails.ImageTokens),
-				TextTokens:       int64(resp.Usage.PromptDetails.TextTokens),
-			}
-		}
-		if resp.Usage.CompletionDetails != nil {
-			completionBreakdown = &attrs.TokenBreakdown{
-				CachedTokens:    int64(resp.Usage.CompletionDetails.CachedTokens),
-				ReasoningTokens: int64(resp.Usage.CompletionDetails.ReasoningTokens),
-				AudioTokens:     int64(resp.Usage.CompletionDetails.AudioTokens),
-				ImageTokens:     int64(resp.Usage.CompletionDetails.ImageTokens),
-				TextTokens:      int64(resp.Usage.CompletionDetails.TextTokens),
-			}
-		}
+		// Record detailed token breakdown if available. This shares
+		// tokenBreakdowns with the streaming path deliberately: the copy
+		// that used to live here had drifted and dropped
+		// CacheRead/CacheWrite from the completion details.
+		promptBreakdown, completionBreakdown := tokenBreakdowns(&resp.Usage)
 
 		// Estimate per-message token counts when detailed granularity is enabled
 		var perMessageTokens []int
