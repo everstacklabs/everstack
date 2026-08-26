@@ -81,6 +81,7 @@ func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewa
 	if bundle == nil {
 		return connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("response: no providers configured for this tenant"))
 	}
+	s.requestDefaultsForModel(ctx, gwReq.Model).applyResponse(&gwReq)
 
 	// Find a provider that supports the Responses API
 	provider, providerName, ok := bundle.reg.FindResponsesProvider()
@@ -231,9 +232,12 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		Messages: messages,
 		Tools:    tools,
 		Sampling: gw.SamplingParams{
-			Temperature: req.Temperature,
-			TopP:        req.TopP,
-			MaxTokens:   req.MaxOutputTokens,
+			Temperature:           req.Temperature,
+			TemperatureConfigured: req.TemperatureConfigured,
+			TopP:                  req.TopP,
+			TopPConfigured:        req.TopPConfigured,
+			MaxTokens:             req.MaxOutputTokens,
+			ReasoningEffort:       reasoningEffort(req.Reasoning),
 		},
 		// The fallback loop uses unary provider.Chat calls internally.
 		Stream:     false,
@@ -399,6 +403,13 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	}
 	globalResponseStore.Set(responseID, response)
 	return stream.Send(convertResponseToProto(response))
+}
+
+func reasoningEffort(reasoning *gw.ReasoningConfig) string {
+	if reasoning == nil {
+		return ""
+	}
+	return reasoning.Effort
 }
 
 // processChatCompletionInternal is a wrapper to call the internal chat completion.
@@ -636,16 +647,19 @@ func (s *Server) ListResponses(ctx context.Context, req *connect.Request[gateway
 
 func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.CreateResponseRequest {
 	req := gw.CreateResponseRequest{
-		Model:              msg.Model,
-		Instructions:       msg.Instructions,
-		ParallelToolCalls:  msg.ParallelToolCalls,
-		MaxOutputTokens:    int(msg.MaxOutputTokens),
-		Temperature:        float64(msg.Temperature),
-		TopP:               float64(msg.TopP),
-		Store:              msg.Store,
-		PreviousResponseID: msg.PreviousResponseId,
-		Stream:             msg.Stream,
-		Metadata:           msg.Metadata,
+		Model:                 msg.Model,
+		Instructions:          msg.Instructions,
+		ParallelToolCalls:     msg.ParallelToolCalls,
+		MaxOutputTokens:       int(msg.GetMaxOutputTokens()),
+		MaxOutputConfigured:   msg.MaxOutputTokens != nil,
+		Temperature:           float64(msg.GetTemperature()),
+		TemperatureConfigured: msg.Temperature != nil,
+		TopP:                  float64(msg.GetTopP()),
+		TopPConfigured:        msg.TopP != nil,
+		Store:                 msg.Store,
+		PreviousResponseID:    msg.PreviousResponseId,
+		Stream:                msg.Stream,
+		Metadata:              msg.Metadata,
 	}
 
 	// Convert inputs

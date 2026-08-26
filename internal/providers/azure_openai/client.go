@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -65,14 +66,19 @@ type azureChatRequest struct {
 	Messages            []azureChatMessage     `json:"messages"`
 	Tools               []azureTool            `json:"tools,omitempty"`
 	ToolChoice          interface{}            `json:"tool_choice,omitempty"`
-	Temperature         float64                `json:"temperature,omitempty"`
-	TopP                float64                `json:"top_p,omitempty"`
+	Temperature         *float64               `json:"temperature,omitempty"`
+	TopP                *float64               `json:"top_p,omitempty"`
 	MaxTokens           int                    `json:"max_tokens,omitempty"`
 	MaxCompletionTokens int                    `json:"max_completion_tokens,omitempty"`
 	Stop                []string               `json:"stop,omitempty"`
 	Stream              bool                   `json:"stream,omitempty"`
 	StreamOptions       *azureStreamOptions    `json:"stream_options,omitempty"`
 	Metadata            map[string]interface{} `json:"metadata,omitempty"`
+	ReasoningEffort     string                 `json:"reasoning_effort,omitempty"`
+	FrequencyPenalty    float64                `json:"frequency_penalty,omitempty"`
+	PresencePenalty     float64                `json:"presence_penalty,omitempty"`
+	Seed                *int64                 `json:"seed,omitempty"`
+	Verbosity           string                 `json:"verbosity,omitempty"`
 }
 
 type azureStreamOptions struct {
@@ -155,7 +161,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	payload := toAzureChatRequest(req)
 	buf, _ := json.Marshal(payload)
 
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
 	defer cancel()
 
 	endpoint, err := p.chatEndpoint(req.Model)
@@ -470,12 +476,17 @@ func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 
 	azureReq := azureChatRequest{
 		Messages:            msgs,
-		Temperature:         req.Sampling.Temperature,
-		TopP:                req.Sampling.TopP,
+		Temperature:         optionalTemperature(req.Sampling),
+		TopP:                optionalTopP(req.Sampling),
 		MaxTokens:           maxTokens,
 		MaxCompletionTokens: maxCompletionTokens,
 		Stop:                req.Sampling.Stop,
 		Metadata:            req.Metadata,
+		ReasoningEffort:     req.Sampling.ReasoningEffort,
+		FrequencyPenalty:    req.Sampling.FrequencyPenalty,
+		PresencePenalty:     req.Sampling.PresencePenalty,
+		Seed:                req.Sampling.Seed,
+		Verbosity:           req.Sampling.Verbosity,
 	}
 	for _, t := range req.Tools {
 		azureReq.Tools = append(azureReq.Tools, azureTool{
@@ -491,6 +502,22 @@ func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {
 		azureReq.ToolChoice = req.ToolChoice
 	}
 	return azureReq
+}
+
+func optionalTemperature(sampling gw.SamplingParams) *float64 {
+	if !sampling.TemperatureConfigured && sampling.Temperature == 0 {
+		return nil
+	}
+	value := sampling.Temperature
+	return &value
+}
+
+func optionalTopP(sampling gw.SamplingParams) *float64 {
+	if !sampling.TopPConfigured && sampling.TopP == 0 {
+		return nil
+	}
+	value := sampling.TopP
+	return &value
 }
 
 func (p *Provider) chatEndpoint(model string) (string, error) {

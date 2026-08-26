@@ -1,19 +1,54 @@
 package v1
 
 import (
+	"encoding/json"
+
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
 func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequest {
+	sampling := in.GetSampling()
+	var reasoningBudget *int
+	var reasoningEnabled *bool
+	if sampling != nil && sampling.ReasoningBudgetTokens != nil {
+		value := int(sampling.GetReasoningBudgetTokens())
+		reasoningBudget = &value
+	}
+	if sampling != nil {
+		reasoningEnabled = sampling.ReasoningEnabled
+	}
+	var topK *int
+	if sampling != nil && sampling.TopK != nil {
+		value := int(sampling.GetTopK())
+		topK = &value
+	}
+	var seed *int64
+	if sampling != nil && sampling.Seed != nil {
+		value := sampling.GetSeed()
+		seed = &value
+	}
 	out := gw.ChatCompletionRequest{
 		Model: in.GetModel(),
 		Sampling: gw.SamplingParams{
-			Temperature: float64(in.GetSampling().GetTemperature()),
-			TopP:        float64(in.GetSampling().GetTopP()),
-			MaxTokens:   int(in.GetSampling().GetMaxTokens()),
-			Stop:        in.GetSampling().GetStop(),
+			Temperature:           float64(sampling.GetTemperature()),
+			TemperatureConfigured: sampling != nil && sampling.Temperature != nil,
+			TopP:                  float64(sampling.GetTopP()),
+			TopPConfigured:        sampling != nil && sampling.TopP != nil,
+			MaxTokens:             int(sampling.GetMaxTokens()),
+			MaxCompletionTokens:   int(sampling.GetMaxCompletionTokens()),
+			Stop:                  sampling.GetStop(),
+			FrequencyPenalty:      float64(sampling.GetFrequencyPenalty()),
+			FrequencyConfigured:   sampling != nil && sampling.FrequencyPenalty != nil,
+			PresencePenalty:       float64(sampling.GetPresencePenalty()),
+			PresenceConfigured:    sampling != nil && sampling.PresencePenalty != nil,
+			ReasoningEffort:       sampling.GetReasoningEffort(),
+			ReasoningBudget:       reasoningBudget,
+			ReasoningEnabled:      reasoningEnabled,
+			TopK:                  topK,
+			Seed:                  seed,
+			Verbosity:             sampling.GetVerbosity(),
 		},
 		Stream:   in.GetStream(),
 		Metadata: convertMetadata(in.GetMetadata()),
@@ -30,13 +65,23 @@ func toGatewayRequest(in *gatewaypb.ChatCompletionRequest) gw.ChatCompletionRequ
 					t = "image_url"
 				}
 			}
+			part := gw.ContentPart{Type: t}
 			switch t {
 			case "text":
 				txt := p.GetText()
-				parts = append(parts, gw.ContentPart{Type: "text", Text: &txt})
+				part.Text = &txt
 			case "image_url":
 				u := p.GetImageUrl()
-				parts = append(parts, gw.ContentPart{Type: "image_url", ImageURL: &u})
+				part.ImageURL = &u
+			}
+			if raw := p.GetProviderJson(); raw != "" {
+				providerJSON := json.RawMessage(raw)
+				if json.Valid(providerJSON) {
+					part.ProviderJSON = &providerJSON
+				}
+			}
+			if part.Text != nil || part.ImageURL != nil || part.ProviderJSON != nil {
+				parts = append(parts, part)
 			}
 		}
 		msg := gw.NewMessage(mapRoleFromProto(m.GetRole()), parts...)
@@ -167,22 +212,12 @@ func toProtoChunk(chunk gw.ChatResponseChunk) *gatewaypb.ChatResponseChunk {
 // toProtoResponseFromChunk converts a streaming chunk into a minimal
 // ChatCompletionResponse by concatenating text deltas into a single message.
 func toProtoResponseFromChunk(ch gw.ChatResponseChunk) *gatewaypb.ChatCompletionResponse {
-	// Aggregate text from deltas
-	text := ""
+	var parts []gw.ContentPart
 	for _, d := range ch.Choices {
-		for _, p := range d.Delta.Content {
-			if p.Type == "text" && p.Text != nil {
-				text += *p.Text
-			}
-		}
+		parts = append(parts, d.Delta.Content...)
 	}
 
-	msg := &gatewaypb.Message{
-		Role: gatewaypb.Role_ROLE_ASSISTANT,
-		Content: []*gatewaypb.ContentPart{
-			{Type: "text", Data: &gatewaypb.ContentPart_Text{Text: text}},
-		},
-	}
+	msg := toProtoMessage(gw.NewMessage(gw.RoleAssistant, parts...))
 
 	choice := &gatewaypb.Choice{
 		Index:   0,
@@ -212,6 +247,9 @@ func toProtoMessage(m gw.Message) *gatewaypb.Message {
 			if p.ImageURL != nil {
 				cp.Data = &gatewaypb.ContentPart_ImageUrl{ImageUrl: *p.ImageURL}
 			}
+		}
+		if p.ProviderJSON != nil && json.Valid(*p.ProviderJSON) {
+			cp.ProviderJson = string(*p.ProviderJSON)
 		}
 		pm.Content = append(pm.Content, cp)
 	}

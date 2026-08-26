@@ -40,6 +40,8 @@ func (s *Server) ConfigureProvider(ctx context.Context, req *connect.Request[pro
 		TenantID:       tenantID,
 		ProviderName:   req.Msg.ProviderName,
 		APIKey:         req.Msg.ApiKey,
+		APIKeyName:     req.Msg.ApiKeyName,
+		APIKeyWeight:   int(req.Msg.ApiKeyWeight),
 		EnabledModels:  req.Msg.EnabledModels,
 		CustomBaseURL:  customBaseURL,
 		CustomSettings: req.Msg.CustomSettings,

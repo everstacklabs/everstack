@@ -53,6 +53,23 @@ The gateway translates between the OpenAI chat completions format and each provi
 
 Custom model mappings let you define aliases like `model: "fast"` that resolve to any provider and model combination, with optional parameter overrides.
 
+### Replaying provider-native reasoning
+
+Some providers require their native reasoning chunks to be sent back unchanged on the next turn. For those models, Everstack adds an optional `provider_content` field to the assistant message while keeping the standard OpenAI-compatible `content` string:
+
+```json
+{
+  "role": "assistant",
+  "content": "The user-facing answer",
+  "provider_content": [
+    { "type": "thinking", "thinking": [] },
+    { "type": "text", "text": "The user-facing answer" }
+  ]
+}
+```
+
+Treat `provider_content` as opaque. Store it with the assistant message and include it unchanged on the next `/v1/chat/completions` request. For streaming responses, each `delta.provider_content` array contains the native chunks for that event; concatenate those arrays in arrival order. Providers that do not require native replay omit the field. This extension preserves [Mistral reasoning content across conversation turns](https://docs.mistral.ai/studio-api/conversations/reasoning) without changing the normal `content` field used for display.
+
 ## When to use the gateway
 
 Use the gateway when you want:
