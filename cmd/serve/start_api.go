@@ -558,6 +558,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		cookieSessionAuthDB = initRes.Primary.RW
 	}
 
+	if managedGateway && cookieSessionAuthDB != nil {
+		enterprise.SetPlanTierResolver(enterprise.NewDBPlanTierResolver(cookieSessionAuthDB, time.Minute))
+	}
+
 	// Initialize CQRS system and inject into context for downstream services/middleware
 	if initRes != nil && initRes.Primary != nil {
 		var sys *cqrs.System
