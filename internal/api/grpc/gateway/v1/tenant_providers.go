@@ -27,10 +27,11 @@ import (
 // bundles the registry/router for tenant A is stable for the lifetime of a
 // request even while tenant B's request reloads its own bundle in parallel.
 type tenantBundle struct {
-	reg             *gw.Registry
-	router          *gw.Router
-	samplingConfigs map[string]gw.SamplingParams
-	loadedAt        time.Time
+	reg              *gw.Registry
+	router           *gw.Router
+	providerDefaults map[string]modelRequestDefaults
+	modelDefaults    map[string]modelRequestDefaults
+	loadedAt         time.Time
 }
 
 // tenantBundleCache holds a per-tenant bundle keyed by the tenant identity.
@@ -166,14 +167,24 @@ func (s *Server) routerFor(ctx context.Context) *gw.Router {
 	return b.router
 }
 
-// samplingConfigFor returns the per-provider sampling overrides for the
-// request's tenant, or an empty map if the tenant has none configured.
-func (s *Server) samplingConfigFor(ctx context.Context, providerName string) (gw.SamplingParams, bool) {
+// providerDefaultsFor returns the provider-wide request defaults for the
+// request's tenant: the values that apply to every model under that provider
+// unless the model overrides them.
+func (s *Server) providerDefaultsFor(ctx context.Context, providerName string) (modelRequestDefaults, bool) {
 	b := s.providersFor(ctx)
-	if b == nil || len(b.samplingConfigs) == 0 {
-		return gw.SamplingParams{}, false
+	if b == nil || len(b.providerDefaults) == 0 {
+		return modelRequestDefaults{}, false
 	}
-	v, ok := b.samplingConfigs[providerName]
+	v, ok := b.providerDefaults[providerName]
+	return v, ok
+}
+
+func (s *Server) modelDefaultsFor(ctx context.Context, providerName, modelName string) (modelRequestDefaults, bool) {
+	b := s.providersFor(ctx)
+	if b == nil || len(b.modelDefaults) == 0 {
+		return modelRequestDefaults{}, false
+	}
+	v, ok := b.modelDefaults[modelDefaultsKey(providerName, modelName)]
 	return v, ok
 }
 

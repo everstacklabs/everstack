@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
@@ -67,12 +68,14 @@ type dsToolFuncDef struct {
 }
 
 type dsChatReq struct {
-	Model       string      `json:"model"`
-	Messages    []dsMessage `json:"messages"`
-	Tools       []dsTool    `json:"tools,omitempty"`
-	Temperature float64     `json:"temperature,omitempty"`
-	MaxTokens   int         `json:"max_tokens,omitempty"`
-	Stream      bool        `json:"stream,omitempty"`
+	Model           string      `json:"model"`
+	Messages        []dsMessage `json:"messages"`
+	Tools           []dsTool    `json:"tools,omitempty"`
+	Temperature     *float64    `json:"temperature,omitempty"`
+	TopP            *float64    `json:"top_p,omitempty"`
+	MaxTokens       int         `json:"max_tokens,omitempty"`
+	ReasoningEffort string      `json:"reasoning_effort,omitempty"`
+	Stream          bool        `json:"stream,omitempty"`
 }
 
 type dsChatResp struct {
@@ -155,15 +158,21 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		Messages: convertMessages(req.Messages),
 		Tools:    convertTools(req.Tools),
 	}
-	if req.Sampling.Temperature > 0 {
-		dsReq.Temperature = req.Sampling.Temperature
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
+		temperature := req.Sampling.Temperature
+		dsReq.Temperature = &temperature
+	}
+	if req.Sampling.TopP > 0 || req.Sampling.TopPConfigured {
+		topP := req.Sampling.TopP
+		dsReq.TopP = &topP
 	}
 	if req.Sampling.MaxTokens > 0 {
 		dsReq.MaxTokens = req.Sampling.MaxTokens
 	}
+	dsReq.ReasoningEffort = req.Sampling.ReasoningEffort
 
 	body, _ := json.Marshal(dsReq)
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
 	defer cancel()
 
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
@@ -232,12 +241,18 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		Tools:    convertTools(req.Tools),
 		Stream:   true,
 	}
-	if req.Sampling.Temperature > 0 {
-		dsReq.Temperature = req.Sampling.Temperature
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
+		temperature := req.Sampling.Temperature
+		dsReq.Temperature = &temperature
+	}
+	if req.Sampling.TopP > 0 || req.Sampling.TopPConfigured {
+		topP := req.Sampling.TopP
+		dsReq.TopP = &topP
 	}
 	if req.Sampling.MaxTokens > 0 {
 		dsReq.MaxTokens = req.Sampling.MaxTokens
 	}
+	dsReq.ReasoningEffort = req.Sampling.ReasoningEffort
 
 	body, _ := json.Marshal(dsReq)
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))

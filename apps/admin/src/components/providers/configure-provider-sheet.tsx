@@ -21,6 +21,10 @@ import {
   useToggleAPIKey,
   useDeleteProviderAPIKey,
 } from '@/hooks/vault/use-provider-api-keys'
+import type { ModelMetadata } from '@everstack/proto/everstack/providers/providers_pb'
+import type { CustomModel } from '@everstack/proto/everstack/providers/model_discovery_pb'
+import type { ModelParameter } from '@everstack/proto/everstack/providers/providers_pb'
+import { ParameterControl } from './parameter-control'
 
 const {
   Sheet,
@@ -36,7 +40,6 @@ const {
   TabsList,
   TabsTrigger,
   TabsContent,
-  Slider,
   InputWithIcon,
   Checkbox,
   Select,
@@ -50,6 +53,105 @@ interface ConfigureProviderSheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   providerName: string | null
+}
+
+type ModelParameterValues = Record<string, Record<string, string>>
+
+const MODEL_PARAMETERS_SETTING = 'model_parameters'
+const REASONING_PARAMETER_KEYS = [
+  'reasoning_effort',
+  'reasoning_budget_tokens',
+  'reasoning_enabled',
+] as const
+
+function isReasoningParameterKey(key: string) {
+  return (REASONING_PARAMETER_KEYS as readonly string[]).includes(key)
+}
+// The request parameters a provider-wide default may set, mirroring the
+// backend's providerParameterKeys. Which of these a given provider actually
+// shows is decided by its catalog; this list only says which custom_settings
+// keys belong to the parameter tier at all, so that reading and writing them
+// stay symmetric and unrelated settings are left alone.
+function parseModelParameterValues(value?: string): ModelParameterValues {
+  if (!value) return {}
+  try {
+    const parsed = JSON.parse(value)
+    return parsed && typeof parsed === 'object'
+      ? (parsed as ModelParameterValues)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+// The gateway seeds a placeholder "config" model for providers configured
+// entirely from YAML. It is not a real model and must not reach the picker.
+function isSyntheticModelName(name: string) {
+  return name.trim().toLowerCase() === 'config'
+}
+
+const PROVIDER_PARAMETER_KEYS = [
+  'max_output_tokens',
+  'temperature',
+  'top_p',
+  'top_k',
+  'frequency_penalty',
+  'presence_penalty',
+  'seed',
+  'verbosity',
+  'reasoning_effort',
+  'reasoning_budget_tokens',
+  'reasoning_enabled',
+] as const
+
+// `max_tokens` is what this tier called the output cap before the model tier
+// named the same control `max_output_tokens`. Read either, write the latter.
+const LEGACY_MAX_TOKENS_KEY = 'max_tokens'
+
+function readProviderParameters(
+  customSettings: Record<string, string> | undefined,
+): Record<string, string> {
+  const values: Record<string, string> = {}
+  for (const key of PROVIDER_PARAMETER_KEYS) {
+    const value = customSettings?.[key]
+    if (value !== undefined && value !== '') values[key] = value
+  }
+  const legacyMaxTokens = customSettings?.[LEGACY_MAX_TOKENS_KEY]
+  if (legacyMaxTokens && !values.max_output_tokens) {
+    values.max_output_tokens = legacyMaxTokens
+  }
+  return values
+}
+
+/**
+ * Every control any enabled model accepts, deduplicated, with the widest
+ * bounds offered for each. A provider-wide value only reaches the models that
+ * declare that control - the gateway drops it for the rest - so showing the
+ * union costs nothing and setting one control does not require every model to
+ * agree on it.
+ */
+function providerTierParameters(
+  models: { name: string; parameters: ModelParameter[] }[],
+): ModelParameter[] {
+  const byKey = new Map<string, ModelParameter>()
+  for (const model of models) {
+    for (const parameter of model.parameters) {
+      const seen = byKey.get(parameter.key)
+      if (!seen) {
+        byKey.set(parameter.key, parameter)
+        continue
+      }
+      byKey.set(parameter.key, {
+        ...seen,
+        hasMinValue: seen.hasMinValue && parameter.hasMinValue,
+        minValue: Math.min(seen.minValue, parameter.minValue),
+        hasMaxValue: seen.hasMaxValue && parameter.hasMaxValue,
+        maxValue: Math.max(seen.maxValue, parameter.maxValue),
+        options: Array.from(new Set([...seen.options, ...parameter.options])),
+      })
+    }
+  }
+  return Array.from(byKey.values())
 }
 
 export function ConfigureProviderSheet({
@@ -66,16 +168,15 @@ export function ConfigureProviderSheet({
   const [defaultModel, setDefaultModel] = useState<string>('')
   const [selectedModels, setSelectedModels] = useState<Set<string>>(new Set())
 
-  // Parameters Settings
-  const [maxTokens, setMaxTokens] = useState(4096)
-  const [temperature, setTemperature] = useState<number | undefined>(undefined)
-  const [topP, setTopP] = useState<number | undefined>(undefined)
-  const [frequencyPenalty, setFrequencyPenalty] = useState<number | undefined>(
-    undefined,
-  )
-  const [presencePenalty, setPresencePenalty] = useState<number | undefined>(
-    undefined,
-  )
+  // Model-scoped request defaults
+  const [parameterModel, setParameterModel] = useState('')
+  const [modelParameterValues, setModelParameterValues] =
+    useState<ModelParameterValues>({})
+  // Provider-wide defaults: one set of values applied to every model under
+  // this provider unless that model overrides the same control.
+  const [providerParameterValues, setProviderParameterValues] = useState<
+    Record<string, string>
+  >({})
 
   // UI State
   const [discoveryDialogOpen, setDiscoveryDialogOpen] = useState(false)
@@ -111,8 +212,12 @@ export function ConfigureProviderSheet({
   const supportsDiscovery = catalog?.supportsModelDiscovery === true
 
   // 1. Deduplicate Catalog Models
-  const uniqueCatalogModelsMap = new Map()
-  ;(catalog?.models || []).forEach((m) => uniqueCatalogModelsMap.set(m.name, m))
+  const uniqueCatalogModelsMap = new Map<string, ModelMetadata>()
+  ;(catalog?.models || []).forEach((m) => {
+    if (isSyntheticModelName(m.name)) return
+    if (m.status === 'deprecated' && !selectedModels.has(m.name)) return
+    uniqueCatalogModelsMap.set(m.name, m)
+  })
   const uniqueCatalogModelsList = Array.from(uniqueCatalogModelsMap.values())
 
   // 2. Build Set of keys that will be rendered
@@ -121,8 +226,9 @@ export function ConfigureProviderSheet({
   )
 
   // 3. Deduplicate Custom Models and filter out collisions
-  const uniqueCustomModelsMap = new Map()
+  const uniqueCustomModelsMap = new Map<string, CustomModel>()
   ;(customModelsData?.models || []).forEach((m) => {
+    if (isSyntheticModelName(m.modelName)) return
     // Only add if not in catalog AND not already in custom map
     if (!renderedCatalogKeys.has(m.modelName)) {
       uniqueCustomModelsMap.set(m.modelName, m)
@@ -154,25 +260,25 @@ export function ConfigureProviderSheet({
       // General
       setCustomBaseUrl(configuration?.customBaseUrl || catalog?.baseUrl || '')
       setIsDefaultProvider(configuration?.customSettings?.default === 'true')
-      setDefaultModel(configuration?.customSettings?.default_alias || '')
-      setSelectedModels(new Set(configuration?.enabledModels || []))
-
-      // Parameters
-      setMaxTokens(
-        parseInt(configuration?.customSettings?.max_tokens || '4096'),
+      const enabledModels = (configuration?.enabledModels || []).filter(
+        (modelName) => !isSyntheticModelName(modelName),
       )
-
-      const temp = configuration?.customSettings?.temperature
-      setTemperature(temp ? parseFloat(temp) : undefined)
-
-      const tp = configuration?.customSettings?.top_p
-      setTopP(tp ? parseFloat(tp) : undefined)
-
-      const fp = configuration?.customSettings?.frequency_penalty
-      setFrequencyPenalty(fp ? parseFloat(fp) : undefined)
-
-      const pp = configuration?.customSettings?.presence_penalty
-      setPresencePenalty(pp ? parseFloat(pp) : undefined)
+      const configuredDefaultModel =
+        configuration?.customSettings?.default_alias || ''
+      const validDefaultModel = enabledModels.includes(configuredDefaultModel)
+        ? configuredDefaultModel
+        : enabledModels[0] || ''
+      setDefaultModel(validDefaultModel)
+      setSelectedModels(new Set(enabledModels))
+      setParameterModel(validDefaultModel)
+      setModelParameterValues(
+        parseModelParameterValues(
+          configuration?.customSettings?.[MODEL_PARAMETERS_SETTING],
+        ),
+      )
+      setProviderParameterValues(
+        readProviderParameters(configuration?.customSettings),
+      )
 
       // UI
       setShowAddKeyForm(false)
@@ -209,19 +315,23 @@ export function ConfigureProviderSheet({
         const modelsToUse =
           selectedModels.size > 0
             ? Array.from(selectedModels)
-            : catalog?.models?.[0]?.name
-              ? [catalog.models[0].name]
+            : uniqueCatalogModelsList[0]?.name
+              ? [uniqueCatalogModelsList[0].name]
               : []
 
-        const customSettings: Record<string, string> = {
-          max_tokens: maxTokens.toString(),
-        }
+        const customSettings: Record<string, string> = {}
         if (isDefaultProvider) customSettings.default = 'true'
         if (defaultModel) customSettings.default_alias = defaultModel
+        if (Object.keys(modelParameterValues).length > 0) {
+          customSettings[MODEL_PARAMETERS_SETTING] =
+            JSON.stringify(modelParameterValues)
+        }
 
         const configureResult = await configureProviderMutation.mutateAsync({
           providerName: providerName!,
           apiKey: newKeyValue.trim(),
+          apiKeyName: newKeyName.trim(),
+          apiKeyWeight: newKeyWeight,
           enabledModels: modelsToUse,
           customBaseUrl: customBaseUrl.trim() || catalog?.baseUrl || undefined,
           customSettings,
@@ -236,12 +346,14 @@ export function ConfigureProviderSheet({
 
       if (!configId) throw new Error('Provider configuration ID is missing')
 
-      await addKeyMutation.mutateAsync({
-        providerConfigId: configId,
-        keyName: newKeyName.trim(),
-        apiKey: newKeyValue.trim(),
-        weight: newKeyWeight,
-      })
+      if (!isInitialSetup) {
+        await addKeyMutation.mutateAsync({
+          providerConfigId: configId,
+          keyName: newKeyName.trim(),
+          apiKey: newKeyValue.trim(),
+          weight: newKeyWeight,
+        })
+      }
 
       await queryClient.invalidateQueries({ queryKey: providerKeys.all })
 
@@ -313,21 +425,39 @@ export function ConfigureProviderSheet({
       return
     }
 
-    // Build custom settings
+    // Rebuild custom_settings from what the sheet owns: the provider-wide
+    // parameter tier, the model tier, and the default-provider flags. Anything
+    // else a configuration carries is preserved untouched.
     const customSettings: Record<string, string> = {
-      max_tokens: maxTokens.toString(),
+      ...(configuration?.customSettings || {}),
+    }
+    delete customSettings.default
+    delete customSettings.default_alias
+    delete customSettings[MODEL_PARAMETERS_SETTING]
+    delete customSettings[LEGACY_MAX_TOKENS_KEY]
+    for (const key of PROVIDER_PARAMETER_KEYS) delete customSettings[key]
+    for (const [key, value] of Object.entries(providerParameterValues)) {
+      if (value !== '') customSettings[key] = value
     }
 
     if (isDefaultProvider) customSettings.default = 'true'
     if (defaultModel) customSettings.default_alias = defaultModel
-
-    if (temperature !== undefined)
-      customSettings.temperature = temperature.toString()
-    if (topP !== undefined) customSettings.top_p = topP.toString()
-    if (frequencyPenalty !== undefined)
-      customSettings.frequency_penalty = frequencyPenalty.toString()
-    if (presencePenalty !== undefined)
-      customSettings.presence_penalty = presencePenalty.toString()
+    const configuredModelParameters = Object.fromEntries(
+      Object.entries(modelParameterValues)
+        .filter(([modelName]) => selectedModels.has(modelName))
+        .map(([modelName, values]) => [
+          modelName,
+          Object.fromEntries(
+            Object.entries(values).filter(([, value]) => value !== ''),
+          ),
+        ])
+        .filter(([, values]) => Object.keys(values).length > 0),
+    )
+    if (Object.keys(configuredModelParameters).length > 0) {
+      customSettings[MODEL_PARAMETERS_SETTING] = JSON.stringify(
+        configuredModelParameters,
+      )
+    }
 
     const params: ConfigureProviderParams = {
       providerName,
@@ -357,19 +487,29 @@ export function ConfigureProviderSheet({
     if (newSet.has(modelName)) {
       newSet.delete(modelName)
       if (defaultModel === modelName) setDefaultModel('')
+      if (parameterModel === modelName) {
+        setParameterModel(Array.from(newSet)[0] || '')
+      }
     } else {
       newSet.add(modelName)
       if (newSet.size === 1) setDefaultModel(modelName)
+      if (!parameterModel) setParameterModel(modelName)
     }
     setSelectedModels(newSet)
   }
 
   const selectAllModels = () => {
-    if (catalog?.models) {
-      const allModels = new Set(catalog.models.map((m) => m.name))
+    if (uniqueCatalogModelsList.length > 0) {
+      const allModels = new Set(
+        uniqueCatalogModelsList.map((model) => model.name),
+      )
+      const firstModel = uniqueCatalogModelsList[0].name
       setSelectedModels(allModels)
       if (!defaultModel && allModels.size > 0) {
-        setDefaultModel(Array.from(allModels)[0])
+        setDefaultModel(firstModel)
+      }
+      if (!parameterModel) {
+        setParameterModel(firstModel)
       }
     }
   }
@@ -377,14 +517,104 @@ export function ConfigureProviderSheet({
   const deselectAllModels = () => {
     setSelectedModels(new Set())
     setDefaultModel('')
+    setParameterModel('')
   }
 
   const resetParameterDefaults = () => {
-    setMaxTokens(parseInt(configuration?.customSettings?.max_tokens || '4096'))
-    setTemperature(undefined)
-    setTopP(undefined)
-    setFrequencyPenalty(undefined)
-    setPresencePenalty(undefined)
+    if (!parameterModel) return
+    setModelParameterValues((current) => {
+      const next = { ...current }
+      delete next[parameterModel]
+      return next
+    })
+  }
+
+  const setModelParameter = (
+    modelName: string,
+    key: string,
+    value?: string,
+  ) => {
+    setModelParameterValues((current) => {
+      const values = { ...(current[modelName] || {}) }
+      if (value && isReasoningParameterKey(key)) {
+        const conflicts =
+          providerName === 'anthropic'
+            ? key === 'reasoning_budget_tokens'
+              ? ['reasoning_enabled']
+              : key === 'reasoning_enabled'
+                ? ['reasoning_budget_tokens']
+                : []
+            : REASONING_PARAMETER_KEYS.filter(
+                (reasoningKey) => reasoningKey !== key,
+              )
+        for (const conflict of conflicts) delete values[conflict]
+      }
+      if (value === undefined || value === '') delete values[key]
+      else values[key] = value
+
+      const next = { ...current }
+      if (Object.keys(values).length === 0) delete next[modelName]
+      else next[modelName] = values
+      return next
+    })
+  }
+
+  const selectedParameterModel = uniqueCatalogModelsList.find(
+    (model) => model.name === parameterModel,
+  )
+
+  // Which provider-wide controls exist is a property of the provider the sheet
+  // is open on, via the models enabled under it.
+  const providerParameters = providerTierParameters(
+    uniqueCatalogModelsList.filter((model) => selectedModels.has(model.name)),
+  )
+
+  const setProviderParameter = (key: string, value?: string) => {
+    setProviderParameterValues((current) => {
+      const next = { ...current }
+      if (value === undefined || value === '') delete next[key]
+      else next[key] = value
+      return next
+    })
+  }
+
+  const resetProviderDefaults = () => setProviderParameterValues({})
+
+  const selectedVariantFor = (
+    model: (typeof uniqueCatalogModelsList)[number],
+  ) =>
+    model.variants.find((variant) =>
+      Object.entries(variant.parameters).every(
+        ([key, value]) => modelParameterValues[model.name]?.[key] === value,
+      ),
+    )?.id || '__default__'
+
+  const setModelVariant = (
+    model: (typeof uniqueCatalogModelsList)[number],
+    variantID: string,
+  ) => {
+    const variantKeys = new Set(
+      model.variants.flatMap((variant) => Object.keys(variant.parameters)),
+    )
+    setModelParameterValues((current) => {
+      const values = { ...(current[model.name] || {}) }
+      for (const key of variantKeys) delete values[key]
+      const variant = model.variants.find((item) => item.id === variantID)
+      if (variant) {
+        const selectsReasoning = Object.keys(variant.parameters).some((key) =>
+          isReasoningParameterKey(key),
+        )
+        if (selectsReasoning && providerName !== 'anthropic') {
+          for (const key of REASONING_PARAMETER_KEYS) delete values[key]
+        }
+        Object.assign(values, variant.parameters)
+      }
+
+      const next = { ...current }
+      if (Object.keys(values).length === 0) delete next[model.name]
+      else next[model.name] = values
+      return next
+    })
   }
 
   return (
@@ -400,7 +630,7 @@ export function ConfigureProviderSheet({
               <span>Configure {catalog?.displayName || providerName}</span>
             </SheetTitle>
             <SheetDescription className="text-white/60 light:text-black/60 mt-1 text-xs">
-              Manage API keys, models, and global parameters.
+              Manage credentials, routing, models, and model-specific defaults.
             </SheetDescription>
           </SheetHeader>
 
@@ -562,17 +792,32 @@ export function ConfigureProviderSheet({
                       </div>
                     </div>
 
-                    {/* Base URL */}
-                    <div className="space-y-2">
-                      <Label
-                        htmlFor="baseUrl"
-                        className="text-white light:text-brand-main-50"
-                      >
-                        Base URL{' '}
-                        <span className="text-red-400 light:text-red-600">
-                          *
-                        </span>
-                      </Label>
+                    {/* Endpoint */}
+                    <div className="rounded border border-brand-main-600/60 bg-brand-main-800/30 p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <Label
+                            htmlFor="baseUrl"
+                            className="text-white light:text-brand-main-50"
+                          >
+                            API endpoint
+                          </Label>
+                          <p className="mt-0.5 text-xs text-white/55 light:text-black/55">
+                            Override this only for a compatible proxy or private
+                            endpoint.
+                          </p>
+                        </div>
+                        {catalog?.baseUrl &&
+                          customBaseUrl !== catalog.baseUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setCustomBaseUrl(catalog.baseUrl)}
+                              className="text-xs text-blue-400 hover:text-blue-300 light:text-blue-600"
+                            >
+                              Use provider default
+                            </button>
+                          )}
+                      </div>
                       <Input
                         id="baseUrl"
                         type="url"
@@ -584,10 +829,100 @@ export function ConfigureProviderSheet({
                         className="bg-brand-main-700 border-brand-main-500 text-white light:text-brand-main-50 placeholder:text-white/55 light:placeholder:text-black/55"
                         required
                       />
-                      <p className="text-xs text-white/65 light:text-black/65">
-                        Default: {catalog?.baseUrl}
-                      </p>
+                      <div className="flex items-center gap-3 text-[11px] text-white/50 light:text-black/50">
+                        {catalog?.apiVersion && (
+                          <span>API version {catalog.apiVersion}</span>
+                        )}
+                        <span>
+                          {catalog?.providerType === 'meta'
+                            ? 'Runtime model discovery'
+                            : 'Catalog-managed models'}
+                        </span>
+                      </div>
                     </div>
+
+                    {/* Routing defaults */}
+                    <div className="rounded border border-brand-main-600/60 bg-brand-main-800/30 p-4 space-y-4">
+                      <div className="flex items-start gap-3">
+                        <Checkbox
+                          id="isDefaultProvider"
+                          checked={isDefaultProvider}
+                          onCheckedChange={() =>
+                            setIsDefaultProvider(!isDefaultProvider)
+                          }
+                        />
+                        <div className="min-w-0 flex-1">
+                          <Label
+                            htmlFor="isDefaultProvider"
+                            className="text-white light:text-brand-main-50 cursor-pointer font-medium"
+                          >
+                            Use as the default provider
+                          </Label>
+                          <p className="text-xs text-white/50 light:text-black/50 mt-0.5">
+                            Used when a request does not specify a provider
+                            route.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 border-t border-brand-main-600/40 pt-4">
+                        <Label
+                          htmlFor="defaultModel"
+                          className="text-white light:text-brand-main-50 text-xs"
+                        >
+                          Default model
+                        </Label>
+                        <Select
+                          value={defaultModel || '__none__'}
+                          onValueChange={(value) =>
+                            setDefaultModel(value === '__none__' ? '' : value)
+                          }
+                        >
+                          <SelectTrigger
+                            id="defaultModel"
+                            className="w-full border-brand-main-500 bg-brand-main-700 text-white light:text-brand-main-50"
+                          >
+                            <SelectValue placeholder="No default model" />
+                          </SelectTrigger>
+                          <SelectContent className="border-brand-main-600 bg-brand-main-900 text-white">
+                            <SelectItem value="__none__">
+                              No default model
+                            </SelectItem>
+                            {Array.from(selectedModels).map((modelName) => (
+                              <SelectItem key={modelName} value={modelName}>
+                                {modelName}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {selectedModels.size === 0 && (
+                          <p className="text-xs text-white/50 light:text-black/50">
+                            Enable a model in the Models tab first.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Supported surface */}
+                    {catalog?.capabilities && (
+                      <div className="space-y-2">
+                        <Label className="text-white light:text-brand-main-50">
+                          Supported surface
+                        </Label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.entries(catalog.capabilities)
+                            .filter(([, supported]) => supported)
+                            .map(([capability]) => (
+                              <span
+                                key={capability}
+                                className="rounded border border-brand-main-500 bg-brand-main-800 px-2 py-1 text-[10px] capitalize text-white/65 light:text-black/65"
+                              >
+                                {capability.replaceAll('_', ' ')}
+                              </span>
+                            ))}
+                        </div>
+                      </div>
+                    )}
                   </TabsContent>
 
                   <TabsContent
@@ -711,58 +1046,121 @@ export function ConfigureProviderSheet({
                                 )}
                               </div>
                             </div>
-                            <div className="flex-1 min-w-0 pointer-events-none">
-                              <div className="flex items-center gap-1.5">
-                                <div className="text-white light:text-brand-main-50 font-medium text-sm truncate">
-                                  {model.displayName}
-                                </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="pointer-events-none">
+                                <div className="flex items-center gap-1.5">
+                                  <div className="text-white light:text-brand-main-50 font-medium text-sm truncate">
+                                    {model.displayName}
+                                  </div>
 
-                                {model.freshness === 'new' && (
-                                  <span className="rounded bg-brand-secondary-500/15 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider text-brand-secondary-300">
-                                    New
-                                  </span>
-                                )}
-                                {model.status && model.status !== 'stable' && (
-                                  <span
-                                    className={cn(
-                                      'text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-medium',
-                                      model.status === 'deprecated'
-                                        ? 'bg-red-500/20 text-red-400 light:text-red-600'
-                                        : model.status === 'beta'
-                                          ? 'bg-yellow-500/20 text-yellow-400 light:text-yellow-700'
-                                          : model.status === 'preview'
-                                            ? 'bg-blue-500/20 text-blue-400 light:text-blue-600'
-                                            : 'bg-white/10 light:bg-black/10 text-white/60 light:text-black/60',
+                                  {model.freshness === 'new' && (
+                                    <span className="rounded bg-brand-secondary-500/15 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider text-brand-secondary-300">
+                                      New
+                                    </span>
+                                  )}
+                                  {model.status &&
+                                    model.status !== 'stable' && (
+                                      <span
+                                        className={cn(
+                                          'text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider font-medium',
+                                          model.status === 'deprecated'
+                                            ? 'bg-red-500/20 text-red-400 light:text-red-600'
+                                            : model.status === 'beta'
+                                              ? 'bg-yellow-500/20 text-yellow-400 light:text-yellow-700'
+                                              : model.status === 'preview'
+                                                ? 'bg-blue-500/20 text-blue-400 light:text-blue-600'
+                                                : 'bg-white/10 light:bg-black/10 text-white/60 light:text-black/60',
+                                        )}
+                                      >
+                                        {model.status}
+                                      </span>
                                     )}
+                                  {model.variants.length > 0 && (
+                                    <span
+                                      className="max-w-48 truncate rounded bg-violet-500/15 px-1.5 py-0.5 text-[9px] text-violet-300"
+                                      title={model.variants
+                                        .map((variant) => variant.description)
+                                        .join('\n')}
+                                    >
+                                      {model.variants
+                                        .map((variant) => variant.id)
+                                        .join(' · ')}
+                                    </span>
+                                  )}
+                                  {model.structuredOutput && (
+                                    <span className="rounded bg-cyan-500/10 px-1.5 py-0.5 text-[9px] text-cyan-300">
+                                      Structured
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      handleCopy(model.name)
+                                    }}
+                                    className="invisible group-hover/model:visible rounded p-1 pointer-events-auto hover:bg-white/10 light:hover:bg-black/10"
+                                    title="Copy model name"
                                   >
-                                    {model.status}
-                                  </span>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    handleCopy(model.name)
-                                  }}
-                                  className="invisible group-hover/model:visible p-1 hover:bg-white/20 light:hover:bg-black/20 rounded flex-shrink-0 transition-all pointer-events-auto"
-                                  title="Copy model name"
-                                >
-                                  <Iconify.Icon
-                                    icon="heroicons:clipboard-document"
-                                    className="size-3.5 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50"
-                                  />
-                                </button>
+                                    <Iconify.Icon
+                                      icon="heroicons:clipboard-document"
+                                      className="size-3.5 text-white/60 light:text-black/60"
+                                    />
+                                  </button>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-xs text-white/65 light:text-black/65 truncate font-mono">
+                                    {model.name}
+                                  </p>
+                                  <div className="flex gap-2 text-[10px] text-white/55 light:text-black/55 whitespace-nowrap">
+                                    {model.maxOutputTokens > 0 && (
+                                      <span>
+                                        {model.maxOutputTokens.toLocaleString()}{' '}
+                                        output
+                                      </span>
+                                    )}
+                                    {model.maxTokens > 0 && (
+                                      <span>
+                                        {model.maxTokens.toLocaleString()} ctx
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
-                              <div className="flex items-center justify-between gap-2">
-                                <p className="text-xs text-white/65 light:text-black/65 truncate font-mono">
-                                  {model.name}
-                                </p>
-                                {model.maxTokens && (
-                                  <span className="text-[10px] text-white/55 light:text-black/55 whitespace-nowrap">
-                                    {model.maxTokens.toLocaleString()} ctx
-                                  </span>
+
+                              {selectedModels.has(model.name) &&
+                                model.variants.length > 0 && (
+                                  <div
+                                    className="mt-2 flex items-center gap-2 border-t border-brand-secondary-500/20 pt-2"
+                                    onClick={(event) => event.stopPropagation()}
+                                  >
+                                    <span className="text-[10px] uppercase tracking-wider text-white/50 light:text-black/50">
+                                      Variant
+                                    </span>
+                                    <Select
+                                      value={selectedVariantFor(model)}
+                                      onValueChange={(value) =>
+                                        setModelVariant(model, value)
+                                      }
+                                    >
+                                      <SelectTrigger className="h-7 flex-1 border-brand-main-500 bg-brand-main-700 text-xs text-white light:text-brand-main-50">
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                      <SelectContent className="border-brand-main-600 bg-brand-main-900 text-white">
+                                        <SelectItem value="__default__">
+                                          Provider default
+                                        </SelectItem>
+                                        {model.variants.map((variant) => (
+                                          <SelectItem
+                                            key={variant.id}
+                                            value={variant.id}
+                                          >
+                                            {variant.displayName}
+                                          </SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  </div>
                                 )}
-                              </div>
                             </div>
                           </div>
                         ))}
@@ -862,54 +1260,122 @@ export function ConfigureProviderSheet({
                         </p>
                       )}
                     </div>
+                  </TabsContent>
 
-                    {/* Default Provider & Model */}
-                    <div className="shrink-0 p-4 rounded bg-brand-main-800/30 border border-brand-main-600/50 space-y-4">
+                  <TabsContent
+                    value="parameters"
+                    className="space-y-5 mt-0 h-full overflow-y-auto scrollbar-macos"
+                  >
+                    <div className="rounded border border-blue-500/20 bg-blue-500/10 p-4 text-sm text-blue-200 light:text-blue-700">
                       <div className="flex items-start gap-3">
-                        <Checkbox
-                          id="isDefaultProvider"
-                          checked={isDefaultProvider}
-                          onCheckedChange={() =>
-                            setIsDefaultProvider(!isDefaultProvider)
-                          }
+                        <Iconify.Icon
+                          icon="heroicons:information-circle"
+                          className="size-5 shrink-0 mt-0.5"
                         />
-                        <div>
-                          <Label
-                            htmlFor="isDefaultProvider"
-                            className="text-white light:text-brand-main-50 cursor-pointer font-medium"
-                          >
-                            Set as default provider
-                          </Label>
-                          <p className="text-xs text-white/50 light:text-black/50 mt-0.5">
-                            Used when no specific provider is requested.
-                          </p>
-                        </div>
+                        <p className="flex-1">
+                          Provider defaults apply to every model that does not
+                          set the same control itself, and only to the models
+                          that accept it. A model overrides them control by
+                          control, and a request overrides both.
+                        </p>
                       </div>
+                    </div>
 
-                      {selectedModels.size > 0 && (
-                        <div className="space-y-2  border-t border-brand-main-600/30">
-                          <Label
-                            htmlFor="defaultModel"
-                            className="text-white light:text-brand-main-50 text-xs"
-                          >
-                            Default Model (Optional)
-                          </Label>
+                    {selectedModels.size === 0 ? (
+                      <div className="flex min-h-56 flex-col items-center justify-center rounded border border-dashed border-brand-main-600 text-center">
+                        <Iconify.Icon
+                          icon="heroicons:cube-transparent"
+                          className="mb-2 size-7 text-white/35 light:text-black/35"
+                        />
+                        <p className="text-sm text-white/65 light:text-black/65">
+                          No models enabled
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('models')}
+                          className="mt-1 text-xs text-blue-400 light:text-blue-600"
+                        >
+                          Choose models
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-white light:text-brand-main-50">
+                              Provider defaults
+                            </Label>
+                            {Object.keys(providerParameterValues).length >
+                              0 && (
+                              <button
+                                type="button"
+                                onClick={resetProviderDefaults}
+                                className="text-xs text-white/55 hover:text-white/80 light:text-black/55 light:hover:text-black/80"
+                              >
+                                Reset provider
+                              </button>
+                            )}
+                          </div>
+
+                          {providerParameters.length > 0 ? (
+                            <div className="space-y-3">
+                              {providerParameters.map((parameter) => (
+                                <ParameterControl
+                                  key={parameter.key}
+                                  parameter={parameter}
+                                  value={
+                                    providerParameterValues[parameter.key] || ''
+                                  }
+                                  onChange={(value) =>
+                                    setProviderParameter(parameter.key, value)
+                                  }
+                                  fallbackLabel="Provider default"
+                                  setLabel="Applies to all models"
+                                />
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="rounded border border-dashed border-brand-main-600 p-6 text-center">
+                              <p className="text-sm text-white/60 light:text-black/60">
+                                No catalog-backed controls for these models.
+                              </p>
+                              <p className="mt-1 text-xs text-white/40 light:text-black/40">
+                                Pass parameters with each request instead.
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="h-px bg-brand-main-600/60" />
+
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-white light:text-brand-main-50">
+                              Configure model
+                            </Label>
+                            {parameterModel &&
+                              modelParameterValues[parameterModel] && (
+                                <button
+                                  type="button"
+                                  onClick={resetParameterDefaults}
+                                  className="text-xs text-white/55 hover:text-white/80 light:text-black/55 light:hover:text-black/80"
+                                >
+                                  Reset model
+                                </button>
+                              )}
+                          </div>
                           <Select
-                            value={defaultModel || '__none__'}
-                            onValueChange={(value) =>
-                              setDefaultModel(value === '__none__' ? '' : value)
+                            value={
+                              parameterModel ||
+                              Array.from(selectedModels)[0] ||
+                              ''
                             }
+                            onValueChange={setParameterModel}
                           >
-                            <SelectTrigger
-                              id="defaultModel"
-                              className="w-full border-brand-main-500 bg-brand-main-700 text-white light:text-brand-main-50"
-                            >
-                              <SelectValue placeholder="No default model" />
+                            <SelectTrigger className="w-full border-brand-main-500 bg-brand-main-700 text-white light:text-brand-main-50">
+                              <SelectValue placeholder="Select a model" />
                             </SelectTrigger>
                             <SelectContent className="border-brand-main-600 bg-brand-main-900 text-white">
-                              <SelectItem value="__none__">
-                                No default model
-                              </SelectItem>
                               {Array.from(selectedModels).map((modelName) => (
                                 <SelectItem key={modelName} value={modelName}>
                                   {modelName}
@@ -918,251 +1384,90 @@ export function ConfigureProviderSheet({
                             </SelectContent>
                           </Select>
                         </div>
-                      )}
-                    </div>
-                  </TabsContent>
 
-                  <TabsContent
-                    value="parameters"
-                    className="space-y-8 mt-0 h-full overflow-y-auto scrollbar-macos"
-                  >
-                    <div className="p-4 rounded bg-blue-500/10 border border-blue-500/20 text-blue-200 light:text-blue-600 text-sm">
-                      <div className="flex items-start gap-3">
-                        <Iconify.Icon
-                          icon="heroicons:information-circle"
-                          className="size-5 shrink-0 mt-0.5"
-                        />
-                        <p className="flex-1">
-                          These settings act as <strong>global defaults</strong>{' '}
-                          for this provider. They can be overridden by
-                          individual requests.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={resetParameterDefaults}
-                          className="text-xs text-blue-200/70 light:text-blue-600/70 hover:text-blue-100 light:hover:text-blue-900 transition-colors whitespace-nowrap"
-                        >
-                          Reset all
-                        </button>
-                      </div>
-                    </div>
+                        {selectedParameterModel ? (
+                          <>
+                            <div className="flex flex-wrap items-center gap-2 rounded border border-brand-main-600/60 bg-brand-main-800/30 p-3 text-[11px] text-white/55 light:text-black/55">
+                              <span>
+                                {selectedParameterModel.maxTokens.toLocaleString()}{' '}
+                                context
+                              </span>
+                              {selectedParameterModel.maxOutputTokens > 0 && (
+                                <>
+                                  <span className="text-white/20">•</span>
+                                  <span>
+                                    {selectedParameterModel.maxOutputTokens.toLocaleString()}{' '}
+                                    max output
+                                  </span>
+                                </>
+                              )}
+                              {selectedParameterModel.structuredOutput && (
+                                <>
+                                  <span className="text-white/20">•</span>
+                                  <span>Structured output</span>
+                                </>
+                              )}
+                              {selectedParameterModel.inputModalities.map(
+                                (modality) => (
+                                  <span
+                                    key={modality}
+                                    className="rounded bg-white/5 px-1.5 py-0.5 capitalize light:bg-black/5"
+                                  >
+                                    {modality}
+                                  </span>
+                                ),
+                              )}
+                            </div>
 
-                    {/* Max Tokens */}
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-white light:text-brand-main-50">
-                          Max Tokens
-                        </Label>
-                        <span className="text-sm font-mono text-blue-400 light:text-blue-600 bg-blue-400/10 px-2 py-0.5 rounded">
-                          {maxTokens}
-                        </span>
-                      </div>
-                      <div className="space-y-1">
-                        <Slider
-                          value={[maxTokens]}
-                          min={1}
-                          max={32000}
-                          step={1}
-                          onValueChange={([v]) => setMaxTokens(v)}
-                          className="py-2"
-                        />
-                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
-                          <span>1</span>
-                          <span>32,000</span>
-                        </div>
-                      </div>
-                      <p className="text-xs text-white/65 light:text-black/65">
-                        Maximum number of tokens to generate.
-                      </p>
-                    </div>
-
-                    {/* Temperature */}
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-white light:text-brand-main-50">
-                          Temperature
-                        </Label>
-                        <div className="flex items-center gap-2">
-                          {temperature !== undefined && (
-                            <button
-                              type="button"
-                              onClick={() => setTemperature(undefined)}
-                              className="text-xs text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80"
-                            >
-                              Reset
-                            </button>
-                          )}
-                          <span
-                            className={cn(
-                              'text-sm font-mono px-2 py-0.5 rounded',
-                              temperature !== undefined
-                                ? 'text-blue-400 light:text-blue-600 bg-blue-400/10'
-                                : 'text-white/60 light:text-black/60 bg-white/5 light:bg-black/5',
+                            {selectedParameterModel.parameters.length > 0 ? (
+                              <div className="space-y-3">
+                                {selectedParameterModel.parameters.map(
+                                  (parameter) => (
+                                    <ParameterControl
+                                      key={parameter.key}
+                                      parameter={parameter}
+                                      value={
+                                        modelParameterValues[parameterModel]?.[
+                                          parameter.key
+                                        ] || ''
+                                      }
+                                      onChange={(value) =>
+                                        setModelParameter(
+                                          parameterModel,
+                                          parameter.key,
+                                          value,
+                                        )
+                                      }
+                                      fallbackLabel={
+                                        providerParameterValues[parameter.key]
+                                          ? 'Provider default'
+                                          : 'Catalog default'
+                                      }
+                                      setLabel="Model override"
+                                    />
+                                  ),
+                                )}
+                              </div>
+                            ) : (
+                              <div className="rounded border border-dashed border-brand-main-600 p-8 text-center">
+                                <p className="text-sm text-white/60 light:text-black/60">
+                                  No catalog-backed defaults are available for
+                                  this model.
+                                </p>
+                                <p className="mt-1 text-xs text-white/40 light:text-black/40">
+                                  Pass model-specific parameters with each
+                                  request.
+                                </p>
+                              </div>
                             )}
-                          >
-                            {temperature ?? 'Default'}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="space-y-1">
-                        <Slider
-                          value={[temperature ?? 1]}
-                          min={0}
-                          max={2}
-                          step={0.1}
-                          onValueChange={([v]) => setTemperature(v)}
-                          className={cn(
-                            'py-2',
-                            temperature === undefined && 'opacity-50',
-                          )}
-                        />
-                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
-                          <span>Precise (0)</span>
-                          <span>Creative (2)</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Top P */}
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-white light:text-brand-main-50">
-                          Top P
-                        </Label>
-                        <div className="flex items-center gap-2">
-                          {topP !== undefined && (
-                            <button
-                              type="button"
-                              onClick={() => setTopP(undefined)}
-                              className="text-xs text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80"
-                            >
-                              Reset
-                            </button>
-                          )}
-                          <span
-                            className={cn(
-                              'text-sm font-mono px-2 py-0.5 rounded',
-                              topP !== undefined
-                                ? 'text-blue-400 light:text-blue-600 bg-blue-400/10'
-                                : 'text-white/60 light:text-black/60 bg-white/5 light:bg-black/5',
-                            )}
-                          >
-                            {topP ?? 'Default'}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="space-y-1">
-                        <Slider
-                          value={[topP ?? 1]}
-                          min={0}
-                          max={1}
-                          step={0.05}
-                          onValueChange={([v]) => setTopP(v)}
-                          className={cn(
-                            'py-2',
-                            topP === undefined && 'opacity-50',
-                          )}
-                        />
-                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
-                          <span>0</span>
-                          <span>1</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Frequency Penalty */}
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-white light:text-brand-main-50">
-                          Frequency Penalty
-                        </Label>
-                        <div className="flex items-center gap-2">
-                          {frequencyPenalty !== undefined && (
-                            <button
-                              type="button"
-                              onClick={() => setFrequencyPenalty(undefined)}
-                              className="text-xs text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80"
-                            >
-                              Reset
-                            </button>
-                          )}
-                          <span
-                            className={cn(
-                              'text-sm font-mono px-2 py-0.5 rounded',
-                              frequencyPenalty !== undefined
-                                ? 'text-blue-400 light:text-blue-600 bg-blue-400/10'
-                                : 'text-white/60 light:text-black/60 bg-white/5 light:bg-black/5',
-                            )}
-                          >
-                            {frequencyPenalty ?? 'Default'}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="space-y-1">
-                        <Slider
-                          value={[frequencyPenalty ?? 0]}
-                          min={-2}
-                          max={2}
-                          step={0.1}
-                          onValueChange={([v]) => setFrequencyPenalty(v)}
-                          className={cn(
-                            'py-2',
-                            frequencyPenalty === undefined && 'opacity-50',
-                          )}
-                        />
-                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
-                          <span>Repetitive (-2)</span>
-                          <span>Varied (2)</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Presence Penalty */}
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-white light:text-brand-main-50">
-                          Presence Penalty
-                        </Label>
-                        <div className="flex items-center gap-2">
-                          {presencePenalty !== undefined && (
-                            <button
-                              type="button"
-                              onClick={() => setPresencePenalty(undefined)}
-                              className="text-xs text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80"
-                            >
-                              Reset
-                            </button>
-                          )}
-                          <span
-                            className={cn(
-                              'text-sm font-mono px-2 py-0.5 rounded',
-                              presencePenalty !== undefined
-                                ? 'text-blue-400 light:text-blue-600 bg-blue-400/10'
-                                : 'text-white/60 light:text-black/60 bg-white/5 light:bg-black/5',
-                            )}
-                          >
-                            {presencePenalty ?? 'Default'}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="space-y-1">
-                        <Slider
-                          value={[presencePenalty ?? 0]}
-                          min={-2}
-                          max={2}
-                          step={0.1}
-                          onValueChange={([v]) => setPresencePenalty(v)}
-                          className={cn(
-                            'py-2',
-                            presencePenalty === undefined && 'opacity-50',
-                          )}
-                        />
-                        <div className="flex justify-between text-xs text-white/55 light:text-black/55">
-                          <span>Focused (-2)</span>
-                          <span>New Topics (2)</span>
-                        </div>
-                      </div>
-                    </div>
+                          </>
+                        ) : (
+                          <div className="rounded border border-dashed border-brand-main-600 p-8 text-center text-sm text-white/60 light:text-black/60">
+                            This custom model has no parameter metadata yet.
+                          </div>
+                        )}
+                      </>
+                    )}
                   </TabsContent>
                 </div>
               </Tabs>

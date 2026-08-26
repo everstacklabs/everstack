@@ -96,6 +96,9 @@ type CatalogModelConfig struct {
 	Limits           CatalogLimits     `yaml:"limits"`
 	Capabilities     []string          `yaml:"capabilities"`
 	Modalities       CatalogModalities `yaml:"modalities"`
+	Parameters       []ModelParameter  `yaml:"parameters"`
+	Variants         []ModelVariant    `yaml:"variants"`
+	StructuredOutput bool              `yaml:"structured_output"`
 }
 
 // CatalogCost represents model cost configuration.
@@ -121,6 +124,31 @@ type CatalogLimits struct {
 type CatalogModalities struct {
 	Input  []string `yaml:"input"`
 	Output []string `yaml:"output"`
+}
+
+// ModelParameter describes a request parameter supported by one specific
+// model. Keeping this metadata at model scope prevents provider-wide defaults
+// from exposing controls that a particular model rejects.
+type ModelParameter struct {
+	Key               string   `yaml:"key" mapstructure:"key"`
+	DisplayName       string   `yaml:"display_name" mapstructure:"display_name"`
+	Type              string   `yaml:"type" mapstructure:"type"`
+	Options           []string `yaml:"options,omitempty" mapstructure:"options"`
+	MinValue          float64  `yaml:"min_value,omitempty" mapstructure:"min_value"`
+	MaxValue          float64  `yaml:"max_value,omitempty" mapstructure:"max_value"`
+	HasMinValue       bool     `yaml:"has_min_value,omitempty" mapstructure:"has_min_value"`
+	HasMaxValue       bool     `yaml:"has_max_value,omitempty" mapstructure:"has_max_value"`
+	RequiresStreaming bool     `yaml:"requires_streaming,omitempty" mapstructure:"requires_streaming"`
+}
+
+// ModelVariant is a named, selectable preset for a model. models.dev effort
+// levels are represented as variants whose parameter map contains the
+// normalized reasoning_effort value.
+type ModelVariant struct {
+	ID          string            `yaml:"id" mapstructure:"id"`
+	DisplayName string            `yaml:"display_name" mapstructure:"display_name"`
+	Description string            `yaml:"description,omitempty" mapstructure:"description"`
+	Parameters  map[string]string `yaml:"parameters" mapstructure:"parameters"`
 }
 
 // LoadCatalogFromDirectory loads the model catalog from the hierarchical directory structure
@@ -281,6 +309,12 @@ func buildLegacyModelsProvider(provider *CatalogProviderConfig, models []Catalog
 			"output_cost_per_1k": m.Cost.OutputPer1k,
 			"capabilities":       m.Capabilities,
 			"status":             m.Status,
+			"max_output_tokens":  m.Limits.MaxCompletionTokens,
+			"input_modalities":   m.Modalities.Input,
+			"output_modalities":  m.Modalities.Output,
+			"structured_output":  m.StructuredOutput,
+			"parameters":         m.Parameters,
+			"variants":           m.Variants,
 		}
 		// Emitted only when priced, so a missing rate stays distinguishable
 		// from a genuine zero and consumers can pick their fallback.

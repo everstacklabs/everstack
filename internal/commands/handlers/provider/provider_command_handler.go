@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -107,6 +108,7 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 	config := &provider_config.Configuration{
 		ProviderName:    cmd.ProviderName,
 		APIKeyEncrypted: apiKey,
+		APIKeySource:    "ui",
 		EnabledModels:   cmd.EnabledModels,
 		CustomBaseURL:   cmd.CustomBaseURL,
 		CustomSettings:  cmd.CustomSettings,
@@ -115,6 +117,9 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 
 	if existingConfig != nil {
 		config.ID = existingConfig.ID
+		if strings.TrimSpace(cmd.APIKey) == "" {
+			config.APIKeySource = existingConfig.APIKeySource
+		}
 	} else {
 		config.ID = uuid.New().String()
 	}
@@ -123,7 +128,27 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 		return nil, fmt.Errorf("failed to save configuration: %w", err)
 	}
 
-	if apiKey != "" {
+	if inputKey != "" && cmd.APIKeyName != "" {
+		weight := cmd.APIKeyWeight
+		if weight <= 0 {
+			weight = 1
+		}
+		initialKey := &provider_api_keys.ProviderAPIKey{
+			ID:               uuid.New().String(),
+			ProviderConfigID: config.ID,
+			KeyName:          strings.TrimSpace(cmd.APIKeyName),
+			KeyEncrypted:     inputKey,
+			Weight:           weight,
+			IsActive:         true,
+			Source:           "manual",
+			RateLimitData:    make(map[string]interface{}),
+			CreatedAt:        time.Now(),
+			UpdatedAt:        time.Now(),
+		}
+		if err := h.apiKeyRepo.Create(ctx, initialKey); err != nil {
+			return nil, fmt.Errorf("failed to save initial API key: %w", err)
+		}
+	} else if inputKey != "" {
 		configKey := &provider_api_keys.ProviderAPIKey{
 			ProviderConfigID: config.ID,
 			KeyName:          "Config API Key",
@@ -132,7 +157,8 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 			IsActive:         true,
 			Source:           "config",
 		}
-		if err := h.apiKeyRepo.UpsertConfigKey(ctx, configKey); err != nil {
+		err := h.apiKeyRepo.UpsertConfigKey(ctx, configKey)
+		if err != nil && !errors.Is(err, provider_api_keys.ErrConfigKeyDuplicatesManual) {
 			return nil, fmt.Errorf("failed to sync configuration API key: %w", err)
 		}
 	}

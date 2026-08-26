@@ -7,6 +7,27 @@ import "protoc-gen-openapiv2/options/annotations.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1;providers";
 
+// ModelParameter describes a request parameter supported by one model.
+message ModelParameter {
+  string key = 1;
+  string display_name = 2;
+  string type = 3; // "integer", "number", "enum", or "boolean"
+  repeated string options = 4;
+  double min_value = 5;
+  double max_value = 6;
+  bool has_min_value = 7;
+  bool has_max_value = 8;
+  bool requires_streaming = 9;
+}
+
+// ModelVariant is a named preset such as low, medium, high, or xhigh effort.
+message ModelVariant {
+  string id = 1;
+  string display_name = 2;
+  string description = 3;
+  map<string, string> parameters = 4;
+}
+
 // ModelMetadata represents metadata about a specific model from the catalog
 message ModelMetadata {
   string name = 1;
@@ -18,6 +39,12 @@ message ModelMetadata {
   string status = 7; // e.g., "stable", "beta", "deprecated"
   string freshness = 8; // "new" when added in the latest catalog release
   string added_in_version = 9;
+  int64 max_output_tokens = 10;
+  repeated string input_modalities = 11;
+  repeated string output_modalities = 12;
+  bool structured_output = 13;
+  repeated ModelParameter parameters = 14;
+  repeated ModelVariant variants = 15;
 }
 
 // ModelFamily represents a family of models with common characteristics
@@ -127,6 +154,8 @@ message ConfigureProviderRequest {
   repeated string enabled_models = 3;
   string custom_base_url = 4; // Optional
   map<string, string> custom_settings = 5; // Optional
+  string api_key_name = 6; // Optional name for an initial UI-managed key
+  int32 api_key_weight = 7; // Defaults to 1
 }
 
 // ConfigureProviderResponse - response after configuring provider

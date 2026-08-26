@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/services/provider_catalog"
 	providerspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1"
 )
@@ -80,6 +81,43 @@ func convertModels(models []provider_catalog.ModelMetadata) []*providerspb.Model
 			Status:           model.Status,
 			Freshness:        modelFreshness(model.AddedInVersion),
 			AddedInVersion:   model.AddedInVersion,
+			MaxOutputTokens:  model.MaxOutputTokens,
+			InputModalities:  model.InputModalities,
+			OutputModalities: model.OutputModalities,
+			StructuredOutput: model.StructuredOutput,
+			Parameters:       convertModelParameters(model.Parameters),
+			Variants:         convertModelVariants(model.Variants),
+		})
+	}
+	return result
+}
+
+func convertModelParameters(parameters []validator.ModelParameter) []*providerspb.ModelParameter {
+	result := make([]*providerspb.ModelParameter, 0, len(parameters))
+	for _, parameter := range parameters {
+		result = append(result, &providerspb.ModelParameter{
+			Key:               parameter.Key,
+			DisplayName:       parameter.DisplayName,
+			Type:              parameter.Type,
+			Options:           parameter.Options,
+			MinValue:          parameter.MinValue,
+			MaxValue:          parameter.MaxValue,
+			HasMinValue:       parameter.HasMinValue,
+			HasMaxValue:       parameter.HasMaxValue,
+			RequiresStreaming: parameter.RequiresStreaming,
+		})
+	}
+	return result
+}
+
+func convertModelVariants(variants []validator.ModelVariant) []*providerspb.ModelVariant {
+	result := make([]*providerspb.ModelVariant, 0, len(variants))
+	for _, variant := range variants {
+		result = append(result, &providerspb.ModelVariant{
+			Id:          variant.ID,
+			DisplayName: variant.DisplayName,
+			Description: variant.Description,
+			Parameters:  variant.Parameters,
 		})
 	}
 	return result

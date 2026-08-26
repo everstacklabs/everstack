@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
@@ -45,9 +46,9 @@ type qwenMessage struct {
 }
 
 type qwenToolCall struct {
-	ID       string             `json:"id"`
-	Type     string             `json:"type"`
-	Function qwenToolCallFunc   `json:"function"`
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function qwenToolCallFunc `json:"function"`
 }
 
 type qwenToolCallFunc struct {
@@ -70,9 +71,12 @@ type qwenChatReq struct {
 	Model          string        `json:"model"`
 	Messages       []qwenMessage `json:"messages"`
 	Tools          []qwenTool    `json:"tools,omitempty"`
-	Temperature    float64       `json:"temperature,omitempty"`
+	Temperature    *float64      `json:"temperature,omitempty"`
+	TopP           *float64      `json:"top_p,omitempty"`
+	TopK           *int          `json:"top_k,omitempty"`
 	MaxTokens      int           `json:"max_tokens,omitempty"`
 	EnableThinking *bool         `json:"enable_thinking,omitempty"`
+	ThinkingBudget *int          `json:"thinking_budget,omitempty"`
 	Stream         bool          `json:"stream,omitempty"`
 }
 
@@ -171,26 +175,29 @@ func convertTools(tools []gw.ToolDefinition) []qwenTool {
 // --- Chat (non-streaming) ---
 
 func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
-	// Qwen thinking models (qwen3-*) require enable_thinking to be explicitly
-	// set to false for non-streaming calls, otherwise the API returns
-	// "parameter.enable_thinking must be set to false for non-streaming calls".
-	thinkingDisabled := false
 	qwenReq := qwenChatReq{
-		Model:          req.Model,
-		Messages:       convertMessages(req.Messages),
-		Tools:          convertTools(req.Tools),
-		EnableThinking: &thinkingDisabled,
+		Model:    req.Model,
+		Messages: convertMessages(req.Messages),
+		Tools:    convertTools(req.Tools),
 	}
 
-	if req.Sampling.Temperature > 0 {
-		qwenReq.Temperature = req.Sampling.Temperature
+	if qwenReasoningRequiresStreaming(req.Model) && qwenReasoningRequested(req.Sampling) {
+		return gw.ChatCompletionResponse{}, fmt.Errorf(
+			"qwen model %q supports reasoning only with streaming requests",
+			req.Model,
+		)
 	}
-	if req.Sampling.MaxTokens > 0 {
-		qwenReq.MaxTokens = req.Sampling.MaxTokens
+	applyQwenSampling(&qwenReq, req.Sampling)
+	if qwenReasoningRequiresStreaming(req.Model) && qwenReq.EnableThinking == nil {
+		// These open Qwen models default to thinking, but Alibaba rejects
+		// thinking during synchronous calls. Disable it only for the affected
+		// models; newer commercial models retain their provider default.
+		enabled := false
+		qwenReq.EnableThinking = &enabled
 	}
 
 	body, _ := json.Marshal(qwenReq)
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 30*time.Second))
 	defer cancel()
 
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
@@ -268,12 +275,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		Tools:    convertTools(req.Tools),
 		Stream:   true,
 	}
-	if req.Sampling.Temperature > 0 {
-		qReq.Temperature = req.Sampling.Temperature
-	}
-	if req.Sampling.MaxTokens > 0 {
-		qReq.MaxTokens = req.Sampling.MaxTokens
-	}
+	applyQwenSampling(&qReq, req.Sampling)
 
 	body, _ := json.Marshal(qReq)
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
@@ -442,6 +444,69 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		}
 	}
 	return nil
+}
+
+func applyQwenSampling(request *qwenChatReq, sampling gw.SamplingParams) {
+	if sampling.Temperature > 0 || sampling.TemperatureConfigured {
+		temperature := sampling.Temperature
+		request.Temperature = &temperature
+	}
+	if sampling.TopP > 0 || sampling.TopPConfigured {
+		topP := sampling.TopP
+		request.TopP = &topP
+	}
+	if sampling.TopK != nil {
+		topK := *sampling.TopK
+		request.TopK = &topK
+	}
+	if sampling.MaxTokens > 0 {
+		request.MaxTokens = sampling.MaxTokens
+	}
+
+	if sampling.ReasoningBudget != nil {
+		enabled := true
+		request.EnableThinking = &enabled
+		request.ThinkingBudget = sampling.ReasoningBudget
+		return
+	}
+	if sampling.ReasoningEnabled != nil {
+		request.EnableThinking = sampling.ReasoningEnabled
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(sampling.ReasoningEffort)) {
+	case "none":
+		enabled := false
+		request.EnableThinking = &enabled
+		return
+	case "minimal", "low", "medium", "high", "xhigh", "max":
+		enabled := true
+		request.EnableThinking = &enabled
+		return
+	}
+}
+
+func qwenReasoningRequiresStreaming(model string) bool {
+	switch strings.ToLower(strings.TrimSpace(model)) {
+	case "qwen3-235b-a22b", "qwen3-32b":
+		return true
+	default:
+		return false
+	}
+}
+
+func qwenReasoningRequested(sampling gw.SamplingParams) bool {
+	if sampling.ReasoningBudget != nil {
+		return true
+	}
+	if sampling.ReasoningEnabled != nil {
+		return *sampling.ReasoningEnabled
+	}
+	switch strings.ToLower(strings.TrimSpace(sampling.ReasoningEffort)) {
+	case "", "none":
+		return false
+	default:
+		return true
+	}
 }
 
 // --- Embeddings ---

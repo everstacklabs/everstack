@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
@@ -57,10 +58,16 @@ type openaiMessage struct {
 }
 
 type openaiChatReq struct {
-	Model       string          `json:"model"`
-	Messages    []openaiMessage `json:"messages"`
-	Temperature float64         `json:"temperature,omitempty"`
-	MaxTokens   int             `json:"max_tokens,omitempty"`
+	Model            string          `json:"model"`
+	Messages         []openaiMessage `json:"messages"`
+	Temperature      *float64        `json:"temperature,omitempty"`
+	TopP             *float64        `json:"top_p,omitempty"`
+	MaxTokens        int             `json:"max_tokens,omitempty"`
+	ReasoningEffort  string          `json:"reasoning_effort,omitempty"`
+	FrequencyPenalty float64         `json:"frequency_penalty,omitempty"`
+	PresencePenalty  float64         `json:"presence_penalty,omitempty"`
+	TopK             *int            `json:"top_k,omitempty"`
+	Seed             *int64          `json:"seed,omitempty"`
 }
 
 type openaiChatResp struct {
@@ -76,6 +83,14 @@ type openaiChatResp struct {
 		CompletionTokens int `json:"completion_tokens"`
 		TotalTokens      int `json:"total_tokens"`
 	} `json:"usage"`
+}
+
+func optionalTopP(sampling gw.SamplingParams) *float64 {
+	if !sampling.TopPConfigured && sampling.TopP == 0 {
+		return nil
+	}
+	value := sampling.TopP
+	return &value
 }
 
 // Chat sends a chat completion request (OpenAI-compatible format)
@@ -100,15 +115,22 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		Messages: messages,
 	}
 
-	if req.Sampling.Temperature > 0 {
-		openaiReq.Temperature = req.Sampling.Temperature
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
+		temperature := req.Sampling.Temperature
+		openaiReq.Temperature = &temperature
 	}
 	if req.Sampling.MaxTokens > 0 {
 		openaiReq.MaxTokens = req.Sampling.MaxTokens
 	}
+	openaiReq.TopP = optionalTopP(req.Sampling)
+	openaiReq.ReasoningEffort = req.Sampling.ReasoningEffort
+	openaiReq.TopK = req.Sampling.TopK
+	openaiReq.Seed = req.Sampling.Seed
+	openaiReq.FrequencyPenalty = req.Sampling.FrequencyPenalty
+	openaiReq.PresencePenalty = req.Sampling.PresencePenalty
 
 	body, _ := json.Marshal(openaiReq)
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
 	defer cancel()
 
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
@@ -222,12 +244,19 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		},
 		Stream: true,
 	}
-	if req.Sampling.Temperature > 0 {
-		oReq.Temperature = req.Sampling.Temperature
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
+		temperature := req.Sampling.Temperature
+		oReq.Temperature = &temperature
 	}
 	if req.Sampling.MaxTokens > 0 {
 		oReq.MaxTokens = req.Sampling.MaxTokens
 	}
+	oReq.TopP = optionalTopP(req.Sampling)
+	oReq.ReasoningEffort = req.Sampling.ReasoningEffort
+	oReq.TopK = req.Sampling.TopK
+	oReq.Seed = req.Sampling.Seed
+	oReq.FrequencyPenalty = req.Sampling.FrequencyPenalty
+	oReq.PresencePenalty = req.Sampling.PresencePenalty
 
 	body, _ := json.Marshal(oReq)
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))

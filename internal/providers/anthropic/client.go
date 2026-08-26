@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -118,13 +119,26 @@ type claudeTool struct {
 }
 
 type messagesReq struct {
-	Model       string       `json:"model"`
-	Messages    []msg        `json:"messages"`
-	Tools       []claudeTool `json:"tools,omitempty"`
-	ToolChoice  interface{}  `json:"tool_choice,omitempty"`
-	Stream      bool         `json:"stream,omitempty"`
-	MaxTokens   int          `json:"max_tokens,omitempty"`
-	Temperature float64      `json:"temperature,omitempty"`
+	Model        string                `json:"model"`
+	Messages     []msg                 `json:"messages"`
+	Tools        []claudeTool          `json:"tools,omitempty"`
+	ToolChoice   interface{}           `json:"tool_choice,omitempty"`
+	Stream       bool                  `json:"stream,omitempty"`
+	MaxTokens    int                   `json:"max_tokens,omitempty"`
+	Temperature  *float64              `json:"temperature,omitempty"`
+	TopP         *float64              `json:"top_p,omitempty"`
+	TopK         *int                  `json:"top_k,omitempty"`
+	OutputConfig *claudeOutputConfig   `json:"output_config,omitempty"`
+	Thinking     *claudeThinkingConfig `json:"thinking,omitempty"`
+}
+
+type claudeOutputConfig struct {
+	Effort string `json:"effort,omitempty"`
+}
+
+type claudeThinkingConfig struct {
+	Type         string `json:"type"`
+	BudgetTokens int    `json:"budget_tokens,omitempty"`
 }
 
 type contentBlock struct {
@@ -169,8 +183,32 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 	default:
 		out.MaxTokens = 8192 // Anthropic API requires max_tokens
 	}
-	if req.Sampling.Temperature > 0 {
-		out.Temperature = req.Sampling.Temperature
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
+		temperature := req.Sampling.Temperature
+		out.Temperature = &temperature
+	}
+	if req.Sampling.TopP > 0 || req.Sampling.TopPConfigured {
+		topP := req.Sampling.TopP
+		out.TopP = &topP
+	}
+	if req.Sampling.TopK != nil {
+		topK := *req.Sampling.TopK
+		out.TopK = &topK
+	}
+	if req.Sampling.ReasoningEffort != "" {
+		out.OutputConfig = &claudeOutputConfig{Effort: req.Sampling.ReasoningEffort}
+	}
+	if req.Sampling.ReasoningBudget != nil && *req.Sampling.ReasoningBudget > 0 {
+		out.Thinking = &claudeThinkingConfig{
+			Type:         "enabled",
+			BudgetTokens: *req.Sampling.ReasoningBudget,
+		}
+	} else if req.Sampling.ReasoningEnabled != nil {
+		if *req.Sampling.ReasoningEnabled {
+			out.Thinking = &claudeThinkingConfig{Type: "adaptive"}
+		} else {
+			out.Thinking = &claudeThinkingConfig{Type: "disabled"}
+		}
 	}
 
 	// Convert tools
@@ -370,7 +408,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 	b, _ := json.Marshal(wire)
 	// Apply a per-request timeout for the unary call
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
 	defer cancel()
 	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(b))
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -507,9 +545,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	// Track streaming tool calls: index → accumulated data
 	type streamingToolCall struct {
-		ID        string
-		Name      string
-		ArgsJSON  strings.Builder
+		ID       string
+		Name     string
+		ArgsJSON strings.Builder
 	}
 	var activeToolCalls []streamingToolCall
 	var currentBlockIndex int

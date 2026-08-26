@@ -18,6 +18,29 @@ type ModelDefinition struct {
 	Status              string   `yaml:"status"`
 	Family              string   `yaml:"family,omitempty"`
 	ContextLength       int      `yaml:"context_length,omitempty"`
+	// Parameters are the request controls this model accepts. The gateway
+	// uses them to decide whether a provider-wide default may be applied to
+	// this model, so a control the model rejects is never sent to it.
+	Parameters []ModelParameterDefinition `yaml:"parameters,omitempty"`
+}
+
+// ModelParameterDefinition names one request control a model accepts. Only the
+// key matters to the gateway; the display metadata is for the Admin UI, which
+// reads the catalog over the providers API rather than through this cache.
+type ModelParameterDefinition struct {
+	Key string `yaml:"key"`
+}
+
+// SupportsParameter reports whether the model declares the named request
+// control. A model with no declared parameters returns false for everything;
+// callers decide what an unknown model means for them.
+func (m *ModelDefinition) SupportsParameter(key string) bool {
+	for _, parameter := range m.Parameters {
+		if parameter.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 // ProviderDefinition represents a provider in the catalog
