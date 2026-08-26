@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
 func TestClauseCompilerFields(t *testing.T) {
@@ -56,17 +58,33 @@ func TestClauseCompilerFields(t *testing.T) {
 			wantCondition: wantAny(fmt.Sprintf("%s = ?", correlationSQL())),
 			wantArgs:      []any{tenantID, tenantID, "corr-1"},
 		},
+		// otel_traces stores a span status as "Ok"/"Error"/"Unset" from the
+		// collector and as the enum name from the Everstack OTLP handler.
+		// Binding one literal to `StatusCode = ?` matched neither reliably,
+		// so a status filter has to compile to a membership test.
 		{
 			name:          "status OK",
 			clause:        TraceFilterClause{Scope: ScopeAny, Field: "status", Op: OpEq, Value: "OK"},
-			wantCondition: wantAny("StatusCode = ?"),
-			wantArgs:      []any{tenantID, tenantID, "STATUS_CODE_OK"},
+			wantCondition: wantAny(otelstatus.IsOK(otelstatus.Column)),
+			wantArgs:      []any{tenantID, tenantID},
 		},
 		{
 			name:          "status ERROR",
 			clause:        TraceFilterClause{Scope: ScopeAny, Field: "status", Op: OpEq, Value: "ERROR"},
-			wantCondition: wantAny("StatusCode = ?"),
-			wantArgs:      []any{tenantID, tenantID, "STATUS_CODE_ERROR"},
+			wantCondition: wantAny(otelstatus.IsError(otelstatus.Column)),
+			wantArgs:      []any{tenantID, tenantID},
+		},
+		{
+			name:          "status not ERROR keeps unset spans",
+			clause:        TraceFilterClause{Scope: ScopeAny, Field: "status", Op: OpNe, Value: "ERROR"},
+			wantCondition: wantAny(otelstatus.IsNotError(otelstatus.Column)),
+			wantArgs:      []any{tenantID, tenantID},
+		},
+		{
+			name:          "status not OK drops unset spans",
+			clause:        TraceFilterClause{Scope: ScopeAny, Field: "status", Op: OpNe, Value: "OK"},
+			wantCondition: wantAny(otelstatus.IsNotOK(otelstatus.Column)),
+			wantArgs:      []any{tenantID, tenantID},
 		},
 		{
 			name:          "tool name",

@@ -3,6 +3,8 @@ package traces
 import (
 	"strings"
 	"testing"
+
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
 // TestLatestSuccessfulGenExpr pins the shape of the multi-provider attribution
@@ -25,8 +27,12 @@ func TestLatestSuccessfulGenExpr(t *testing.T) {
 		if !strings.Contains(tc.expr, "anyIf(") {
 			t.Errorf("%s: missing anyIf fallback tier", tc.name)
 		}
-		if !strings.Contains(tc.expr, "StatusCode != 'STATUS_CODE_ERROR'") {
-			t.Errorf("%s: success tier must exclude errored spans", tc.name)
+		// The success tier must exclude errored spans under EITHER stored
+		// status spelling. Pinning the enum name alone is what let the
+		// short "Error" form -- the only one gateway spans carry -- slip
+		// through the "successful generation" tier unnoticed.
+		if !strings.Contains(tc.expr, otelstatus.IsNotError(otelstatus.Column)) {
+			t.Errorf("%s: success tier must exclude errored spans, got %q", tc.name, tc.expr)
 		}
 		if !strings.Contains(tc.expr, "(Timestamp, SpanId)") {
 			t.Errorf("%s: must order by (Timestamp, SpanId) for a total order", tc.name)

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
 type ClauseScope string
@@ -141,11 +143,11 @@ func compileClausePredicate(clause TraceFilterClause) (string, []any, error) {
 		}
 		return fmt.Sprintf("toInt64OrZero(%s) %s ?", expr, sqlOp), []any{value}, nil
 	case clauseFieldStatus:
-		value, err := statusCodeValue(clause.Value)
+		predicate, err := statusCodePredicate(expr, clause.Op, clause.Value)
 		if err != nil {
 			return "", nil, err
 		}
-		return fmt.Sprintf("%s %s ?", expr, sqlOp), []any{value}, nil
+		return predicate, nil, nil
 	default:
 		return fmt.Sprintf("%s %s ?", expr, sqlOp), []any{clause.Value}, nil
 	}
@@ -209,13 +211,41 @@ func clauseSQLOp(op ClauseOp) (string, error) {
 	}
 }
 
-func statusCodeValue(value string) (string, error) {
+// statusCodePredicate renders a status filter as a membership test instead of
+// a literal comparison.
+//
+// otel_traces stores a span's status under two spellings depending on the
+// ingest path (see internal/telemetry/otelstatus), and gateway-produced spans
+// only ever carry the short one. Binding the enum name as a parameter to
+// `StatusCode = ?` therefore matched nothing, so `status = ERROR` silently
+// returned an empty result set instead of the failing traces.
+//
+// Only equality is meaningful for a status, and the two negations are not
+// symmetric: `status != ERROR` must keep spans with no status at all, whereas
+// `status != OK` must drop them. IsNotError and IsNotOK encode that split.
+func statusCodePredicate(expr string, op ClauseOp, value string) (string, error) {
+	var wantError bool
 	switch strings.ToUpper(strings.TrimSpace(value)) {
 	case "OK", "STATUS_CODE_OK":
-		return "STATUS_CODE_OK", nil
+		wantError = false
 	case "ERROR", "STATUS_CODE_ERROR":
-		return "STATUS_CODE_ERROR", nil
+		wantError = true
 	default:
 		return "", fmt.Errorf("status trace filter value %q must be OK or ERROR", value)
+	}
+
+	switch op {
+	case OpEq:
+		if wantError {
+			return otelstatus.IsError(expr), nil
+		}
+		return otelstatus.IsOK(expr), nil
+	case OpNe:
+		if wantError {
+			return otelstatus.IsNotError(expr), nil
+		}
+		return otelstatus.IsNotOK(expr), nil
+	default:
+		return "", fmt.Errorf("status trace filter supports only = and !=, got %q", op)
 	}
 }

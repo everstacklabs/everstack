@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
 // BatchAnalyticsHandler provides pre-aggregated trace analytics
@@ -151,7 +152,7 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			max(Timestamp) as end_time,
 			toInt64(sum(Duration)) as total_duration_ns,
 			count(*) as total_observations,
-			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
+			countIf(`+otelstatus.IsError(otelstatus.Column)+`) as error_count,
 			
 			-- Performance percentiles
 			toInt64(quantile(0.50)(Duration)) as p50_latency_ns,
