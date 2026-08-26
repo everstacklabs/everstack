@@ -200,15 +200,16 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	// Load whitelisted models from catalog service for optional validation.
 	// In shared/cloud mode, DB provider configuration is the runtime source of truth,
 	// so we do NOT gate enabled_models by catalog whitelist.
+	//
+	// Both of these are server-scoped values and must be resolved the way
+	// isSharedMode() already resolves shared mode: from the server context,
+	// falling back from the request context. See catalogServiceFor.
 	var allowed map[string]map[string]struct{}
 	var catalogCache *catalogsvc.Cache
-	if sharedMode, _ := ctx.Value(contextkeys.SharedGatewayMode).(bool); sharedMode {
-	}
-	if catalogSvcAny := ctx.Value(contextkeys.CatalogService); catalogSvcAny != nil {
-		if catalogSvc, ok := catalogSvcAny.(*catalogsvc.Service); ok {
-			allowed = catalogSvc.GetModelWhitelist()
-			catalogCache = catalogSvc.GetCache()
-		}
+	enforceCatalogWhitelist := !s.isSharedMode()
+	if catalogSvc := s.catalogServiceFor(ctx); catalogSvc != nil {
+		allowed = catalogSvc.GetModelWhitelist()
+		catalogCache = catalogSvc.GetCache()
 	}
 
 	// Build aggregated inputs from database configs
@@ -657,6 +658,11 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 		baseURL = *matchingConfig.CustomBaseURL
 	}
 
+	var rotationCatalog *catalogsvc.Cache
+	if catalogSvc := s.catalogServiceFor(ctx); catalogSvc != nil {
+		rotationCatalog = catalogSvc.GetCache()
+	}
+
 	aggInput := factory.AggregatedInput{
 		Provider:          matchingConfig.ProviderName,
 		Models:            matchingConfig.EnabledModels,
@@ -664,6 +670,7 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 		APIKey:            "", // Not used with multi-key path
 		APIKeys:           apiKeys,
 		StickyKey:         stickyKey,
+		CatalogCache:      rotationCatalog,
 		CompactConfig:     compactConfigFromFeatures(s.feat),
 		SummarizerResolve: factory.SummarizerResolver(s.makeCompactSummarizerResolver()),
 	}
@@ -710,4 +717,38 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 		return true, availableKeys[0].ID
 	}
 	return true, ""
+}
+
+// catalogServiceFor resolves the model catalog for a provider bootstrap.
+//
+// The catalog service is installed once on the server context at startup
+// (cmd/serve/start_api.go). Request contexts do NOT inherit it -- gRPC and
+// Connect build each request context from scratch, which is exactly why the
+// chat processor has to copy contextkeys.ProviderRepo across by hand.
+//
+// In shared multi-tenant mode EnsureProvidersForRequest rebuilds a tenant's
+// provider bundle from the REQUEST context, so a ctx-only lookup found no
+// catalog and every per-tenant bundle was built with CatalogCache = nil.
+// TracingMiddleware only constructs a CostCalculator when that cache is
+// non-nil, so provider spans for those tenants carried no llm.cost.total at
+// all and the public catalog reported a flat zero cost for them --
+// Anthropic's entire production footprint, in practice. The same nil cache
+// also forced setModelMetricsIdentity onto its derived publisher/canonical
+// fallback instead of the catalog's own identity.
+//
+// Resolving from the request context first keeps a caller's explicit override
+// working (the boot path passes the server context itself); the s.ctx
+// fallback is what makes per-request bootstraps correct.
+func (s *Server) catalogServiceFor(ctx context.Context) *catalogsvc.Service {
+	if ctx != nil {
+		if svc, ok := ctx.Value(contextkeys.CatalogService).(*catalogsvc.Service); ok && svc != nil {
+			return svc
+		}
+	}
+	if s != nil && s.ctx != nil {
+		if svc, ok := s.ctx.Value(contextkeys.CatalogService).(*catalogsvc.Service); ok && svc != nil {
+			return svc
+		}
+	}
+	return nil
 }
