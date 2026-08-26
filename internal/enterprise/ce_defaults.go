@@ -57,6 +57,7 @@ var ceFeatures = map[string]bool{
 	"evaluations":         true, // free plan grants DATASET_ITEMS/EVAL_RUNS limits
 	"alerts":              false,
 	"sandbox_firecracker": true,
+	"sandbox_kubernetes":  true, // backend choice is the operator's, not a paywall
 	"memory_external":     false,
 }
 
