@@ -3028,9 +3028,18 @@ func (m *SandboxManager) ListInstancesForTenant(tenantID string) []*Instance {
 	return out
 }
 
-func (m *SandboxManager) StopTenantSandboxes(ctx context.Context, tenantID string) error {
+// StopTenantSandboxes stops every running sandbox for one managed tenant and
+// reports how many it actually stopped. Billing enforcement uses this when the
+// central service refuses compute for the organization.
+//
+// The count matters to the caller: enforcement runs on a timer and re-evaluates
+// a refused tenant on every tick, so "stopped nothing because nothing was
+// running" and "stopped four sandboxes" have to be distinguishable. Returning
+// only an error made both look identical and turned a steady-state tenant into
+// one log line per tick forever.
+func (m *SandboxManager) StopTenantSandboxes(ctx context.Context, tenantID string) (int, error) {
 	if m == nil || strings.TrimSpace(tenantID) == "" {
-		return nil
+		return 0, nil
 	}
 	sandboxIDs := make(map[string]struct{})
 	for _, inst := range m.ListInstancesForTenant(tenantID) {
@@ -3049,7 +3058,7 @@ func (m *SandboxManager) StopTenantSandboxes(ctx context.Context, tenantID strin
 				COALESCE(lifecycle_state, '') = 'running'
 				OR COALESCE(status, '') = 'running'
 			  )`, tenantID); err != nil {
-			return fmt.Errorf("list running tenant sandboxes: %w", err)
+			return 0, fmt.Errorf("list running tenant sandboxes: %w", err)
 		}
 		for _, sandboxID := range persistedIDs {
 			sandboxIDs[sandboxID] = struct{}{}
@@ -3057,12 +3066,15 @@ func (m *SandboxManager) StopTenantSandboxes(ctx context.Context, tenantID strin
 	}
 
 	var stopErrors []error
+	stopped := 0
 	for sandboxID := range sandboxIDs {
 		if err := m.StopSandbox(ctx, sandboxID); err != nil {
 			stopErrors = append(stopErrors, fmt.Errorf("stop sandbox %s: %w", sandboxID, err))
+			continue
 		}
+		stopped++
 	}
-	return errors.Join(stopErrors...)
+	return stopped, errors.Join(stopErrors...)
 }
 
 // GetInstance returns the sandbox instance for a session, if any.
