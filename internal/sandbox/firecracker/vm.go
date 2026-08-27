@@ -152,6 +152,13 @@ func CreateVM(cfg FirecrackerConfig, id string, instanceCfg sandbox.InstanceConf
 	_ = os.Remove(socketPath)
 	_ = os.Remove(vsockPath)
 
+	// Refuse before allocating anything if the store is nearly full.
+	// Placed ahead of the clone so a rejected create leaves no partial
+	// rootfs behind to be reaped later.
+	if err := checkDiskHeadroom(cfg.WorkDir, cfg.MinFreeDiskMB); err != nil {
+		return nil, err
+	}
+
 	// Create copy-on-write rootfs overlay
 	rootfsPath, err := createRootfsOverlay(cfg.RootfsDir, vmWorkDir, instanceCfg.Image, instanceCfg.DiskMB)
 	if err != nil {
