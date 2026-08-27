@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"github.com/everstacklabs/everstack/internal/lib/httpcors"
 	"net/http"
 
 	"connectrpc.com/connect"
@@ -252,5 +253,15 @@ func getClientIP(header http.Header) string {
 	return ""
 }
 
+// corsMiddleware applies the shared credentialed-CORS policy.
+//
+// This used to reflect any Origin back with Access-Control-Allow-Credentials
+// set, which let any site on the internet make authenticated cross-origin
+// requests with the victim's cookies and read the responses. See
+// internal/lib/httpcors.
 func corsMiddleware(next http.Handler) http.Handler {
+	return corsPolicy.Middleware(next)
 }
+
+// corsPolicy is resolved once at process start from the environment.
+var corsPolicy = httpcors.PolicyFromEnv()
