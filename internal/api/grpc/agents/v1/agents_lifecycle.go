@@ -1484,15 +1484,24 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 	if rm.SandboxImage.Valid && rm.SandboxImage.String != "" {
 		image = rm.SandboxImage.String
 	}
-	cpuLimit := 1.0
+	// Fall back to the canonical default rather than to hand-picked
+	// numbers. These three used to be 1.0 / 512 / 2048, which predates
+	// managed machine profiles and matches none of them, so on managed
+	// runtimes every persistent agent with unset sizing columns failed
+	// reprovisioning with ErrUnsupportedSandboxSize forever. Sourcing
+	// the fallback from DefaultSandboxConfig keeps it a valid profile
+	// (nano) by construction, and keeps it that way if the profile
+	// table ever changes.
+	defaults := sandbox.DefaultSandboxConfig()
+	cpuLimit := defaults.CPULimit
 	if rm.SandboxCPULimit.Valid && rm.SandboxCPULimit.Float64 > 0 {
 		cpuLimit = rm.SandboxCPULimit.Float64
 	}
-	var memoryMB int64 = 512
+	memoryMB := defaults.MemoryMB
 	if rm.SandboxMemoryMB.Valid && rm.SandboxMemoryMB.Int32 > 0 {
 		memoryMB = int64(rm.SandboxMemoryMB.Int32)
 	}
-	var diskMB int64 = 2048
+	diskMB := defaults.DiskMB
 	if rm.SandboxDiskMB.Valid && rm.SandboxDiskMB.Int32 > 0 {
 		diskMB = int64(rm.SandboxDiskMB.Int32)
 	}
