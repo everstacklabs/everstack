@@ -97,14 +97,16 @@ func (s *Service) syncToDatabase(ctx context.Context, modelsYAML, providersYAML 
 	for providerName, providerModels := range modelsConfig.Providers {
 		for _, model := range providerModels.Models {
 			catalogModels = append(catalogModels, &CatalogModel{
-				ProviderName:    providerName,
-				ModelName:       model.Name,
-				DisplayName:     model.DisplayName,
-				MaxTokens:       model.MaxTokens,
-				InputCostPer1k:  model.InputCostPer1k,
-				OutputCostPer1k: model.OutputCostPer1k,
-				Capabilities:    model.Capabilities,
-				Status:          model.Status,
+				ProviderName:        providerName,
+				ModelName:           model.Name,
+				DisplayName:         model.DisplayName,
+				MaxTokens:           model.MaxTokens,
+				InputCostPer1k:      model.InputCostPer1k,
+				OutputCostPer1k:     model.OutputCostPer1k,
+				CacheReadCostPer1k:  model.CacheReadCostPer1k,
+				CacheWriteCostPer1k: model.CacheWriteCostPer1k,
+				Capabilities:        model.Capabilities,
+				Status:              model.Status,
 			})
 		}
 	}
@@ -175,13 +177,15 @@ func convertModelsToYAML(models []*CatalogModel) ([]byte, error) {
 	providerModels := make(map[string][]ModelDefinition)
 	for _, model := range models {
 		providerModels[model.ProviderName] = append(providerModels[model.ProviderName], ModelDefinition{
-			Name:            model.ModelName,
-			DisplayName:     model.DisplayName,
-			MaxTokens:       model.MaxTokens,
-			InputCostPer1k:  model.InputCostPer1k,
-			OutputCostPer1k: model.OutputCostPer1k,
-			Capabilities:    model.Capabilities,
-			Status:          model.Status,
+			Name:                model.ModelName,
+			DisplayName:         model.DisplayName,
+			MaxTokens:           model.MaxTokens,
+			InputCostPer1k:      model.InputCostPer1k,
+			OutputCostPer1k:     model.OutputCostPer1k,
+			CacheReadCostPer1k:  model.CacheReadCostPer1k,
+			CacheWriteCostPer1k: model.CacheWriteCostPer1k,
+			Capabilities:        model.Capabilities,
+			Status:              model.Status,
 		})
 	}
 

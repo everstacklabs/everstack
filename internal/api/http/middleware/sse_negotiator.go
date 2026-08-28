@@ -224,12 +224,16 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 				idx = int(v)
 			}
 			text := ""
+			var providerContent []interface{}
 			if msg, ok := ch["message"].(map[string]interface{}); ok {
 				if content, ok := msg["content"].([]interface{}); ok {
 					for _, p := range content {
 						if part, ok := p.(map[string]interface{}); ok {
 							if t, ok := part["text"].(string); ok {
 								text += t
+							}
+							if native, ok := providerContentValue(part); ok {
+								providerContent = append(providerContent, native)
 							}
 						}
 					}
@@ -240,6 +244,9 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 				if c, ok := delta["content"].(string); ok {
 					text = c
 				}
+				if native, ok := delta["provider_content"].([]interface{}); ok {
+					providerContent = append(providerContent, native...)
+				}
 			}
 
 			delta := map[string]interface{}{}
@@ -249,6 +256,12 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 			}
 			if text != "" {
 				delta["content"] = text
+			}
+			if len(providerContent) > 0 {
+				// Everstack extension: accumulate these opaque native chunks and
+				// send them back on the next assistant message as
+				// `provider_content`.
+				delta["provider_content"] = providerContent
 			}
 
 			var finish interface{}
@@ -281,6 +294,21 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 		return []byte(line)
 	}
 	return b
+}
+
+func providerContentValue(part map[string]interface{}) (interface{}, bool) {
+	raw, _ := part["provider_json"].(string)
+	if raw == "" {
+		raw, _ = part["providerJson"].(string)
+	}
+	if raw == "" || !json.Valid([]byte(raw)) {
+		return nil, false
+	}
+	var value interface{}
+	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		return nil, false
+	}
+	return value, true
 }
 
 // openAIErrorFromFrame returns an OpenAI-shaped error body when the frame is

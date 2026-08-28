@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
@@ -41,10 +42,10 @@ func (p *Provider) Name() string {
 // --- Wire types (OpenAI-compatible) ---
 
 type mMessage struct {
-	Role       string      `json:"role"`
-	Content    string      `json:"content,omitempty"`
-	ToolCalls  []mToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string      `json:"tool_call_id,omitempty"`
+	Role       string          `json:"role"`
+	Content    json.RawMessage `json:"content,omitempty"`
+	ToolCalls  []mToolCall     `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
 }
 
 type mToolCall struct {
@@ -70,12 +71,14 @@ type mToolFuncDef struct {
 }
 
 type mChatReq struct {
-	Model       string     `json:"model"`
-	Messages    []mMessage `json:"messages"`
-	Tools       []mTool    `json:"tools,omitempty"`
-	Temperature float64    `json:"temperature,omitempty"`
-	MaxTokens   int        `json:"max_tokens,omitempty"`
-	Stream      bool       `json:"stream,omitempty"`
+	Model           string     `json:"model"`
+	Messages        []mMessage `json:"messages"`
+	Tools           []mTool    `json:"tools,omitempty"`
+	Temperature     *float64   `json:"temperature,omitempty"`
+	TopP            *float64   `json:"top_p,omitempty"`
+	MaxTokens       int        `json:"max_tokens,omitempty"`
+	ReasoningEffort string     `json:"reasoning_effort,omitempty"`
+	Stream          bool       `json:"stream,omitempty"`
 }
 
 type mChatResp struct {
@@ -83,8 +86,8 @@ type mChatResp struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content   string      `json:"content"`
-			ToolCalls []mToolCall `json:"tool_calls,omitempty"`
+			Content   json.RawMessage `json:"content"`
+			ToolCalls []mToolCall     `json:"tool_calls,omitempty"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage struct {
@@ -104,12 +107,7 @@ func convertMessages(msgs []gw.Message) []mMessage {
 		if m.ToolCallID != "" {
 			mm.ToolCallID = m.ToolCallID
 			mm.Role = "tool"
-			for _, c := range m.Content {
-				if c.Type == "text" && c.Text != nil {
-					mm.Content = *c.Text
-					break
-				}
-			}
+			mm.Content = mistralOutboundContent(m.Content)
 			out = append(out, mm)
 			continue
 		}
@@ -123,15 +121,99 @@ func convertMessages(msgs []gw.Message) []mMessage {
 			}
 		}
 
-		for _, c := range m.Content {
-			if c.Type == "text" && c.Text != nil {
-				mm.Content = *c.Text
-				break
-			}
-		}
+		mm.Content = mistralOutboundContent(m.Content)
 		out = append(out, mm)
 	}
 	return out
+}
+
+func mistralOutboundContent(parts []gw.ContentPart) json.RawMessage {
+	hasNativeChunks := false
+	for _, part := range parts {
+		if part.ProviderJSON != nil && json.Valid(*part.ProviderJSON) {
+			hasNativeChunks = true
+			break
+		}
+	}
+
+	if !hasNativeChunks {
+		var text strings.Builder
+		for _, part := range parts {
+			if part.Type == "text" && part.Text != nil {
+				text.WriteString(*part.Text)
+			}
+		}
+		encoded, _ := json.Marshal(text.String())
+		return encoded
+	}
+
+	chunks := make([]json.RawMessage, 0, len(parts))
+	for _, part := range parts {
+		if part.ProviderJSON != nil && json.Valid(*part.ProviderJSON) {
+			chunks = append(chunks, append(json.RawMessage(nil), (*part.ProviderJSON)...))
+			continue
+		}
+		if part.Type == "text" && part.Text != nil {
+			encoded, _ := json.Marshal(map[string]string{
+				"type": "text",
+				"text": *part.Text,
+			})
+			chunks = append(chunks, encoded)
+		}
+	}
+	encoded, _ := json.Marshal(chunks)
+	return encoded
+}
+
+func mistralContentParts(content json.RawMessage, preserveStreamText bool) []gw.ContentPart {
+	if len(content) == 0 || bytes.Equal(bytes.TrimSpace(content), []byte("null")) {
+		return nil
+	}
+
+	var plain string
+	if err := json.Unmarshal(content, &plain); err == nil {
+		part := gw.Text(plain)
+		if preserveStreamText {
+			native, _ := json.Marshal(map[string]string{
+				"type": "text",
+				"text": plain,
+			})
+			part.ProviderJSON = rawMessagePointer(native)
+		}
+		return []gw.ContentPart{part}
+	}
+
+	var chunks []json.RawMessage
+	if err := json.Unmarshal(content, &chunks); err != nil {
+		return nil
+	}
+
+	parts := make([]gw.ContentPart, 0, len(chunks))
+	for _, chunk := range chunks {
+		var metadata struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(chunk, &metadata); err != nil {
+			continue
+		}
+		native := append(json.RawMessage(nil), chunk...)
+		part := gw.ContentPart{
+			Type:         metadata.Type,
+			ProviderJSON: &native,
+		}
+		if metadata.Type == "text" {
+			text := metadata.Text
+			part.Text = &text
+		}
+		parts = append(parts, part)
+	}
+	return parts
+}
+
+func rawMessagePointer(value json.RawMessage) *json.RawMessage {
+	cloned := append(json.RawMessage(nil), value...)
+	return &cloned
 }
 
 func convertTools(tools []gw.ToolDefinition) []mTool {
@@ -158,15 +240,21 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		Messages: convertMessages(req.Messages),
 		Tools:    convertTools(req.Tools),
 	}
-	if req.Sampling.Temperature > 0 {
-		mReq.Temperature = req.Sampling.Temperature
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
+		temperature := req.Sampling.Temperature
+		mReq.Temperature = &temperature
+	}
+	if req.Sampling.TopP > 0 || req.Sampling.TopPConfigured {
+		topP := req.Sampling.TopP
+		mReq.TopP = &topP
 	}
 	if req.Sampling.MaxTokens > 0 {
 		mReq.MaxTokens = req.Sampling.MaxTokens
 	}
+	mReq.ReasoningEffort = req.Sampling.ReasoningEffort
 
 	body, _ := json.Marshal(mReq)
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
 	defer cancel()
 
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
@@ -202,10 +290,10 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		return gw.ChatCompletionResponse{}, err
 	}
 
-	var content string
+	var contentParts []gw.ContentPart
 	var toolCalls []gw.ToolCall
 	if len(mResp.Choices) > 0 {
-		content = mResp.Choices[0].Message.Content
+		contentParts = mistralContentParts(mResp.Choices[0].Message.Content, false)
 		for _, tc := range mResp.Choices[0].Message.ToolCalls {
 			toolCalls = append(toolCalls, gw.ToolCall{
 				ID: tc.ID, Type: tc.Type,
@@ -214,7 +302,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		}
 	}
 
-	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(content))
+	msg := gw.NewMessage(gw.RoleAssistant, contentParts...)
 	msg.ToolCalls = toolCalls
 
 	usage := gw.Usage{
@@ -235,12 +323,18 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		Tools:    convertTools(req.Tools),
 		Stream:   true,
 	}
-	if req.Sampling.Temperature > 0 {
-		mReq.Temperature = req.Sampling.Temperature
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
+		temperature := req.Sampling.Temperature
+		mReq.Temperature = &temperature
+	}
+	if req.Sampling.TopP > 0 || req.Sampling.TopPConfigured {
+		topP := req.Sampling.TopP
+		mReq.TopP = &topP
 	}
 	if req.Sampling.MaxTokens > 0 {
 		mReq.MaxTokens = req.Sampling.MaxTokens
 	}
+	mReq.ReasoningEffort = req.Sampling.ReasoningEffort
 
 	body, _ := json.Marshal(mReq)
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
@@ -299,7 +393,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				Choices []struct {
 					Index int `json:"index"`
 					Delta struct {
-						Content   string `json:"content"`
+						Content   json.RawMessage `json:"content"`
 						ToolCalls []struct {
 							Index    int    `json:"index"`
 							ID       string `json:"id,omitempty"`
@@ -355,26 +449,25 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					}
 				}
 
-				if ch.Delta.Content != "" {
-					chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
-						Index: ch.Index, Delta: gw.NewMessage(gw.RoleAssistant, gw.Text(ch.Delta.Content)), FinishReason: ch.FinishReason,
-					})
-				}
-
+				parts := mistralContentParts(ch.Delta.Content, true)
+				msg := gw.NewMessage(gw.RoleAssistant, parts...)
 				if ch.FinishReason != "" && len(pendingCalls) > 0 {
-					var toolCalls []gw.ToolCall
 					for _, pc := range pendingCalls {
-						toolCalls = append(toolCalls, gw.ToolCall{
+						msg.ToolCalls = append(msg.ToolCalls, gw.ToolCall{
 							ID: pc.ID, Type: pc.Type,
 							Function: gw.ToolCallFunction{Name: pc.Name, Arguments: pc.Arguments.String()},
 						})
 					}
-					msg := gw.NewMessage(gw.RoleAssistant, gw.Text(""))
-					msg.ToolCalls = toolCalls
+					pendingCalls = make(map[int]*pendingToolCall)
+				}
+
+				// Mistral commonly sends finish_reason on a terminal frame with
+				// no content. Forward that frame so the runtime can distinguish
+				// stop, length, and tool-call completion reliably.
+				if len(parts) > 0 || len(msg.ToolCalls) > 0 || ch.FinishReason != "" {
 					chunk.Choices = append(chunk.Choices, gw.ChoiceDelta{
 						Index: ch.Index, Delta: msg, FinishReason: ch.FinishReason,
 					})
-					pendingCalls = make(map[int]*pendingToolCall)
 				}
 			}
 
@@ -390,6 +483,19 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		}
 	}
 	return nil
+}
+
+// mistralFinalText accepts both the normal string content and the chunked
+// response used by adjustable-reasoning models. Thinking chunks are
+// intentionally omitted from Everstack's user-facing assistant text.
+func mistralFinalText(content json.RawMessage) string {
+	var final strings.Builder
+	for _, part := range mistralContentParts(content, false) {
+		if part.Type == "text" && part.Text != nil {
+			final.WriteString(*part.Text)
+		}
+	}
+	return final.String()
 }
 
 // Embed generates embeddings using Mistral

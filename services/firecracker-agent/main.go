@@ -30,6 +30,8 @@
 //	FC_KERNEL            Kernel image path (default: /var/lib/everstack/vmlinux.bin)
 //	FC_ROOTFS_DIR        Rootfs directory (default: /var/lib/everstack/rootfs)
 //	FC_WORK_DIR          VM work directory (default: /var/lib/everstack/vms)
+//	FC_MIN_FREE_DISK_MB  Free space the VM store must retain before a new
+//	                     microVM is admitted (default: 2048, 0 disables)
 //	FC_POOL_MIN_SIZE     Minimum warm VMs (default: 2)
 //	FC_POOL_MAX_SIZE     Maximum warm VMs (default: 10)
 //	FC_POOL_MAX_TOTAL    Hard cap on total VMs (default: 50)
@@ -97,6 +99,7 @@ func main() {
 			VCPUs:     1,
 			TimeoutMs: 30000,
 		},
+		MinFreeDiskMB: int64(envInt("FC_MIN_FREE_DISK_MB", firecracker.DefaultMinFreeDiskMB)),
 	}
 
 	lis, err := net.Listen("tcp", addr)

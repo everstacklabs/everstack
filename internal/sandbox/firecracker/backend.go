@@ -68,6 +68,12 @@ type FirecrackerConfig struct {
 	WorkDir    string       // Per-VM working directory base (default: /var/lib/everstack/vms/)
 	Pool       VMPoolConfig // Warm VM pool settings
 	VM         VMDefaults   // Default VM resource limits
+
+	// MinFreeDiskMB is the headroom the VM store must keep before a new
+	// microVM is admitted. 0 disables the check.
+	// See DefaultMinFreeDiskMB for why over-committed thin disks need a
+	// floor rather than promise-based accounting.
+	MinFreeDiskMB int64
 }
 
 // VMDefaults holds default resource limits for VMs.
@@ -90,6 +96,7 @@ func DefaultFirecrackerConfig() FirecrackerConfig {
 			VCPUs:     1,
 			TimeoutMs: 30000,
 		},
+		MinFreeDiskMB: DefaultMinFreeDiskMB,
 	}
 }
 

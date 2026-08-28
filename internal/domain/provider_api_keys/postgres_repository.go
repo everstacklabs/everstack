@@ -271,8 +271,57 @@ func (r *PostgresRepository) fromDB(dbKey *dbProviderAPIKey) (*ProviderAPIKey, e
 	}, nil
 }
 
-// UpsertConfigKey upserts a config-sourced API key (special handling)
+func (r *PostgresRepository) configKeyDuplicatesManual(ctx context.Context, key *ProviderAPIKey) (bool, error) {
+	const query = `
+		SELECT EXISTS (
+			SELECT 1 FROM provider_api_keys
+			WHERE provider_config_id = $1
+			  AND source = 'manual'
+			  AND key_encrypted = $2
+		)
+	`
+	var duplicate bool
+	if err := r.db.GetContext(ctx, &duplicate, query, key.ProviderConfigID, key.KeyEncrypted); err != nil {
+		return false, fmt.Errorf("failed to check for a duplicate manual key: %w", err)
+	}
+	return duplicate, nil
+}
+
+// dropDuplicateConfigKeys removes config rows for this provider config whose
+// credential a manual row already holds. It covers the case where the duplicate
+// was written before this guard existed, or where the user added their key
+// manually after a config row had already been seeded with it.
+func (r *PostgresRepository) dropDuplicateConfigKeys(ctx context.Context, providerConfigID string) error {
+	const query = `
+		DELETE FROM provider_api_keys AS config_key
+		USING provider_api_keys AS manual_key
+		WHERE config_key.provider_config_id = $1
+		  AND manual_key.provider_config_id = config_key.provider_config_id
+		  AND config_key.key_encrypted = manual_key.key_encrypted
+		  AND config_key.source = 'config'
+		  AND manual_key.source = 'manual'
+	`
+	if _, err := r.db.ExecContext(ctx, query, providerConfigID); err != nil {
+		return fmt.Errorf("failed to drop duplicate config API keys: %w", err)
+	}
+	return nil
+}
+
 func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderAPIKey) error {
+	if err := r.dropDuplicateConfigKeys(ctx, key.ProviderConfigID); err != nil {
+		return err
+	}
+	duplicate, err := r.configKeyDuplicatesManual(ctx, key)
+	if err != nil {
+		return err
+	}
+	if duplicate {
+		// The user already manages this credential. Seeding a second,
+		// platform-owned row for it would be the "Config API Key" that shows
+		// up alongside every key someone adds through the UI.
+		return ErrConfigKeyDuplicatesManual
+	}
+
 	// Upsert: update if exists with same provider_config_id and source='config', otherwise insert
 	query := `
 		INSERT INTO provider_api_keys 
@@ -306,11 +355,10 @@ func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderA
 		UpdatedAt time.Time `db:"updated_at"`
 	}
 
-	err := r.db.GetContext(ctx, &returned, query,
+	if err := r.db.GetContext(ctx, &returned, query,
 		key.ID, key.ProviderConfigID, key.KeyName, key.KeyEncrypted,
 		key.Weight, key.IsActive, now, now,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("failed to upsert config API key: %w", err)
 	}
 
