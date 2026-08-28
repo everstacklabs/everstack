@@ -3,7 +3,7 @@
 # Run: ./scripts/generate-manifest.sh to regenerate
 
 version: "2.7.0"
-generated_at: "2026-08-25T21:07:43Z"
+generated_at: "2026-08-26T06:59:55Z"
 schema_version: "1.0"
 
 providers:
@@ -28,6 +28,7 @@ providers:
       - providers/anthropic/models/claude-haiku-4-5.yaml
       - providers/anthropic/models/claude-instant-1.2.yaml
       - providers/anthropic/models/claude-opus-4-1-20250805.yaml
+      - providers/anthropic/models/claude-opus-4-1.yaml
       - providers/anthropic/models/claude-opus-4-20250514.yaml
       - providers/anthropic/models/claude-opus-4-5-20251101.yaml
       - providers/anthropic/models/claude-opus-4-5.yaml
@@ -770,6 +771,6 @@ providers:
 # Statistics
 stats:
   total_providers: 24
-  total_models: 591
+  total_models: 592
   static_providers: 17
   meta_providers: 7

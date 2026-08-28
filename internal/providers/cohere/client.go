@@ -12,6 +12,7 @@ import (
 	"time"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
@@ -71,9 +72,17 @@ type cohereChatReq struct {
 	Model       string          `json:"model"`
 	Messages    []cohereMessage `json:"messages"`
 	Tools       []cohereToolDef `json:"tools,omitempty"`
-	Temperature float64         `json:"temperature,omitempty"`
+	Temperature *float64        `json:"temperature,omitempty"`
+	P           *float64        `json:"p,omitempty"`
+	K           *int            `json:"k,omitempty"`
 	MaxTokens   int             `json:"max_tokens,omitempty"`
+	Thinking    *cohereThinking `json:"thinking,omitempty"`
 	Stream      bool            `json:"stream,omitempty"`
+}
+
+type cohereThinking struct {
+	Type        string `json:"type,omitempty"`
+	TokenBudget *int   `json:"token_budget,omitempty"`
 }
 
 type cohereChatResp struct {
@@ -111,15 +120,25 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		Tools:    tools,
 	}
 
-	if req.Sampling.Temperature > 0 {
-		cohereReq.Temperature = req.Sampling.Temperature
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
+		temperature := req.Sampling.Temperature
+		cohereReq.Temperature = &temperature
+	}
+	if req.Sampling.TopP > 0 || req.Sampling.TopPConfigured {
+		p := req.Sampling.TopP
+		cohereReq.P = &p
+	}
+	if req.Sampling.TopK != nil {
+		k := *req.Sampling.TopK
+		cohereReq.K = &k
 	}
 	if req.Sampling.MaxTokens > 0 {
 		cohereReq.MaxTokens = req.Sampling.MaxTokens
 	}
+	cohereReq.Thinking = cohereThinkingFor(req.Sampling)
 
 	body, _ := json.Marshal(cohereReq)
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
 	defer cancel()
 
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/v2/chat", bytes.NewReader(body))
@@ -212,12 +231,22 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		Stream:   true,
 	}
 
-	if req.Sampling.Temperature > 0 {
-		cohereReq.Temperature = req.Sampling.Temperature
+	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
+		temperature := req.Sampling.Temperature
+		cohereReq.Temperature = &temperature
+	}
+	if req.Sampling.TopP > 0 || req.Sampling.TopPConfigured {
+		p := req.Sampling.TopP
+		cohereReq.P = &p
+	}
+	if req.Sampling.TopK != nil {
+		k := *req.Sampling.TopK
+		cohereReq.K = &k
 	}
 	if req.Sampling.MaxTokens > 0 {
 		cohereReq.MaxTokens = req.Sampling.MaxTokens
 	}
+	cohereReq.Thinking = cohereThinkingFor(req.Sampling)
 
 	body, _ := json.Marshal(cohereReq)
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/v2/chat", bytes.NewReader(body))
@@ -410,6 +439,28 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	}
 
 	return nil
+}
+
+func cohereThinkingFor(sampling gw.SamplingParams) *cohereThinking {
+	if sampling.ReasoningBudget != nil {
+		return &cohereThinking{TokenBudget: sampling.ReasoningBudget}
+	}
+	if sampling.ReasoningEnabled != nil {
+		if *sampling.ReasoningEnabled {
+			return &cohereThinking{Type: "enabled"}
+		}
+		return &cohereThinking{Type: "disabled"}
+	}
+	switch strings.ToLower(strings.TrimSpace(sampling.ReasoningEffort)) {
+	case "none":
+		return &cohereThinking{Type: "disabled"}
+	case "minimal", "low", "medium", "high", "xhigh", "max":
+		// Cohere v2 exposes reasoning as a thinking mode rather than graded
+		// effort. Any non-none normalized level enables the model's reasoning.
+		return &cohereThinking{Type: "enabled"}
+	default:
+		return nil
+	}
 }
 
 // convertMessages transforms gateway messages to Cohere v2 format.

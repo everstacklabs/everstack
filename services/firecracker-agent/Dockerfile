@@ -24,7 +24,11 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
 
 FROM alpine:3.20
 
-RUN apk add --no-cache ca-certificates iptables iproute2
+# e2fsprogs-extra carries resize2fs, which the agent shells out to when a
+# sandbox asks for more disk than base.ext4 provides. Without it the
+# agent still boots VMs, it just provisions them at the base size and
+# logs loudly (see applyDiskSize).
+RUN apk add --no-cache ca-certificates iptables iproute2 e2fsprogs e2fsprogs-extra
 
 COPY --from=builder /firecracker-agent /usr/local/bin/firecracker-agent
 

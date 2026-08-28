@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
@@ -117,5 +118,43 @@ func TestCheckPlanLimitExplicitValues(t *testing.T) {
 	}}
 	if err := CheckPlanLimit(ctx, nil, mon, UsageTypeAgents, "SELECT 1", nil, 3, "agent"); err != nil {
 		t.Fatalf("type omitted from a non-empty list must mean unlimited: %v", err)
+	}
+}
+
+// The gateway pod never receives tenant config, so an identified cloud tenant
+// reached the CE fallback below the config check and paying customers were held
+// to free-plan caps. Workflow creation was the live caller
+// (internal/api/grpc/workflows/v1/workflows.go). Recognising the verified
+// managed principal closes that second route to the same rule.
+func TestShouldEnforceCELimitsManagedGatewayWithoutTenantConfig(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds never enforce CE limits")
+	}
+	SetManagedGateway(true)
+	t.Cleanup(func() { SetManagedGateway(false) })
+
+	verified := verifiedTenantCtx("tenant-abc")
+	if ShouldEnforceCELimits(verified, nil) {
+		t.Fatal("a verified cloud tenant must not be held to CE caps (nil monitor)")
+	}
+	if ShouldEnforceCELimits(verified, stubMonitor{}) {
+		t.Fatal("a verified cloud tenant must not be held to CE caps (no license state)")
+	}
+}
+
+// The loosening must not extend to a spoofable header, or anyone could shed CE
+// caps by setting x-tenant-id.
+func TestShouldEnforceCELimitsIgnoresSpoofableTenantHeader(t *testing.T) {
+	if IsDev() || Edition() != "ce" {
+		t.Skip("needs a CE build to observe the enforcing branch")
+	}
+	SetManagedGateway(true)
+	t.Cleanup(func() { SetManagedGateway(false) })
+
+	spoofed := contextkeys.WithTenantAuthenticated(
+		contextkeys.WithTenantID(context.Background(), "tenant-spoofed"),
+	)
+	if !ShouldEnforceCELimits(spoofed, nil) {
+		t.Fatal("a bare tenant header must not shed CE limits")
 	}
 }

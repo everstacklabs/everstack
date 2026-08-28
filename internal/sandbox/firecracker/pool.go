@@ -3,8 +3,11 @@ package firecracker
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -81,6 +84,9 @@ type VMPool struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	// baseSize caches the stat of base.ext4; see baseRootfsSize.
+	baseSize atomic.Int64
 }
 
 // MaxTotal returns the configured hard cap on warm + active VMs.
@@ -91,6 +97,33 @@ func (p *VMPool) MaxTotal() int {
 		return 0
 	}
 	return p.config.Pool.MaxTotal
+}
+
+// baseRootfsSize returns the size of the pool's base rootfs image, which
+// is what a warm VM's disk is, since warm VMs are pre-booted before any
+// request's DiskMB is known.
+//
+// Cached after the first successful stat: the file is written once at
+// pod startup by the rootfs-build init container and never changes
+// underneath a running agent.
+//
+// Returns 0 when the image cannot be stat'd. That is the safe direction:
+// callers compare a requested size against it, so 0 makes every
+// disk-specifying request cold-start rather than risk handing out a warm
+// VM that is smaller than what was asked for.
+func (p *VMPool) baseRootfsSize() int64 {
+	if p == nil {
+		return 0
+	}
+	if sz := p.baseSize.Load(); sz != 0 {
+		return sz
+	}
+	info, err := os.Stat(filepath.Join(p.config.RootfsDir, "base.ext4"))
+	if err != nil {
+		return 0
+	}
+	p.baseSize.Store(info.Size())
+	return info.Size()
 }
 
 // NewVMPool creates and optionally warms a VM pool.
@@ -140,8 +173,14 @@ func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.Instance
 	// Determine if requested resources match the pool's default VM size.
 	// Warm VMs are booted with config.VM defaults; if the request asks for
 	// different CPU/memory, we must cold-start to get the right size.
+	// DiskMB counts too: warm VMs are booted from an un-grown clone of
+	// base.ext4, and the disk cannot be resized once firecracker has
+	// the drive open. Handing a warm VM to a request that asked for
+	// more disk would silently under-provision it (and still bill for
+	// the larger size), so those requests cold-start.
 	needsCustomSize := (config.CPULimit > 0 && int(config.CPULimit) != p.config.VM.VCPUs) ||
-		(config.MemoryMB > 0 && config.MemoryMB != p.config.VM.MemoryMB)
+		(config.MemoryMB > 0 && config.MemoryMB != p.config.VM.MemoryMB) ||
+		(config.DiskMB > 0 && config.DiskMB*1024*1024 > p.baseRootfsSize())
 	needsCustomNetwork := config.NetworkMode != sandbox.NetworkAllow || len(config.AllowedHosts) > 0
 
 	// Try warm VM first (only if default size matches)

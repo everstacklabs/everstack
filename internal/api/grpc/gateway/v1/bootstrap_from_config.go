@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -136,42 +137,102 @@ func (s *Server) bootstrapFromConfig() {
 	s.installBundle("", &tenantBundle{reg: reg, router: router})
 }
 
-func (s *Server) samplingForModel(ctx context.Context, model string) gw.SamplingParams {
-	var out gw.SamplingParams
-
-	// First, check if we have DB sampling configs for this model's provider.
+func (s *Server) requestDefaultsForModel(ctx context.Context, model string) modelRequestDefaults {
+	// First, check model-scoped DB defaults for the resolved provider/model.
 	// In shared multi-tenant mode the per-tenant bundle owns the sampling
 	// overrides so two tenants can have different defaults.
 	if router := s.routerFor(ctx); router != nil {
 		_, route, err := router.Resolve(model)
 		if err == nil {
-			if dbConfig, ok := s.samplingConfigFor(ctx, route.ProviderName); ok {
-				out = dbConfig
-				logger.Debugf("gateway: using DB sampling config for model %s (provider %s): max_tokens=%d",
-					model, route.ProviderName, out.MaxTokens)
-				return out
+			providerDefaults, hasProvider := s.providerDefaultsFor(ctx, route.ProviderName)
+			modelDefaults, hasModel := s.modelDefaultsFor(ctx, route.ProviderName, route.ModelName)
+			// The tiers compose: the model's values win control by control,
+			// anything it leaves unset falls back to the provider's, and the
+			// provider's only reach controls this model actually accepts.
+			if hasModel || hasProvider {
+				providerDefaults = providerDefaults.restrictedTo(
+					s.modelParameterSupport(route.ProviderName, route.ModelName),
+				)
+				return modelDefaults.overlay(providerDefaults)
 			}
 		}
 	}
 
 	// Fallback to YAML config if no DB config found
 	if s.cfg == nil {
-		return out
+		return modelRequestDefaults{}
 	}
 	for _, mc := range s.cfg.Models {
 		for _, m := range mc.Model {
 			if strings.EqualFold(m, model) {
-				out.Temperature = mc.Temperature
-				out.TopP = mc.TopP
-				out.MaxTokens = mc.MaxTokens
-				out.Stop = mc.Stop
-				logger.Debugf("gateway: using YAML sampling config for model %s: max_tokens=%d",
-					model, out.MaxTokens)
-				return out
+				providerDefaults := defaultsFromLegacySampling(gw.SamplingParams{
+					Temperature:      mc.Temperature,
+					TopP:             mc.TopP,
+					MaxTokens:        mc.MaxTokens,
+					FrequencyPenalty: mc.FrequencyPenalty,
+					PresencePenalty:  mc.PresencePenalty,
+				})
+				if values, ok := modelParametersForName(mc.ModelParameters, m); ok {
+					defaults, err := parseOneModelRequestDefaults(values)
+					if err != nil {
+						logger.Warnf("gateway: ignoring invalid model parameters for %s/%s: %v", mc.Provider, m, err)
+					} else {
+						return defaults.overlay(providerDefaults)
+					}
+				}
+				return providerDefaults
 			}
 		}
 	}
-	return out
+	return modelRequestDefaults{}
+}
+
+// modelParameterSupport reports which request controls one model accepts,
+// from the catalog. A model the catalog does not describe - a custom or
+// runtime-discovered one - reports every control as supported: there is no
+// basis to filter it, and the values were set deliberately.
+func (s *Server) modelParameterSupport(providerName, modelName string) func(string) bool {
+	supportsEverything := func(string) bool { return true }
+	if s.ctx == nil {
+		return supportsEverything
+	}
+	catalogSvcAny := s.ctx.Value(contextkeys.CatalogService)
+	if catalogSvcAny == nil {
+		return supportsEverything
+	}
+	catalogSvc, ok := catalogSvcAny.(*catalogsvc.Service)
+	if !ok || catalogSvc == nil {
+		return supportsEverything
+	}
+	cache := catalogSvc.GetCache()
+	if cache == nil {
+		return supportsEverything
+	}
+	model, found := cache.GetModel(providerName, modelName)
+	if !found || model == nil || len(model.Parameters) == 0 {
+		return supportsEverything
+	}
+	return model.SupportsParameter
+}
+
+func defaultsFromLegacySampling(sampling gw.SamplingParams) modelRequestDefaults {
+	var defaults modelRequestDefaults
+	if sampling.MaxTokens > 0 {
+		defaults.MaxOutputTokens = &sampling.MaxTokens
+	}
+	if sampling.Temperature != 0 {
+		defaults.Temperature = &sampling.Temperature
+	}
+	if sampling.TopP != 0 {
+		defaults.TopP = &sampling.TopP
+	}
+	if sampling.FrequencyPenalty != 0 {
+		defaults.FrequencyPenalty = &sampling.FrequencyPenalty
+	}
+	if sampling.PresencePenalty != 0 {
+		defaults.PresencePenalty = &sampling.PresencePenalty
+	}
+	return defaults
 }
 
 // bootstrapFromDatabase loads provider configurations for the request's
@@ -195,7 +256,8 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	modelMap := map[string]string{}
 	modelRoutes := map[string]gw.ModelRoute{}
 	aggregated := make(map[string]*factory.AggregatedInput)
-	dbSamplingConfigs := make(map[string]gw.SamplingParams)
+	dbProviderDefaults := make(map[string]modelRequestDefaults)
+	dbModelDefaults := make(map[string]modelRequestDefaults)
 
 	// Load whitelisted models from catalog service for optional validation.
 	// In shared/cloud mode, DB provider configuration is the runtime source of truth,
@@ -261,39 +323,27 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		// Add models
 		agg.Models = append(agg.Models, filtered...)
 
-		// Parse sampling configs from custom_settings
+		// Provider-wide defaults: one set of values that applies to every model
+		// under this provider unless the model overrides it. Parsed by the same
+		// code as the model tier so both understand the same controls.
 		if len(config.CustomSettings) > 0 {
-			var samplingParams gw.SamplingParams
-
-			// Parse max_tokens
-			if maxTokensStr, ok := config.CustomSettings["max_tokens"]; ok {
-				var maxTokens int
-				if _, err := fmt.Sscanf(maxTokensStr, "%d", &maxTokens); err == nil && maxTokens > 0 {
-					samplingParams.MaxTokens = maxTokens
-				}
+			providerDefaults, err := parseProviderRequestDefaults(config.CustomSettings)
+			if err != nil {
+				logger.Warnf("gateway: ignoring invalid provider defaults for %s: %v", provider, err)
+			} else if providerDefaults != (modelRequestDefaults{}) {
+				dbProviderDefaults[provider] = providerDefaults
+				logger.Debugf("gateway: loaded provider defaults for %s", provider)
 			}
 
-			// Parse temperature
-			if tempStr, ok := config.CustomSettings["temperature"]; ok {
-				var temperature float64
-				if _, err := fmt.Sscanf(tempStr, "%f", &temperature); err == nil {
-					samplingParams.Temperature = temperature
+			if rawModelDefaults, ok := config.CustomSettings[modelParametersSetting]; ok {
+				parsed, err := parseModelRequestDefaults(provider, rawModelDefaults)
+				if err != nil {
+					logger.Warnf("gateway: ignoring invalid model defaults for provider %s: %v", provider, err)
+				} else {
+					for key, defaults := range parsed {
+						dbModelDefaults[key] = defaults
+					}
 				}
-			}
-
-			// Parse top_p
-			if topPStr, ok := config.CustomSettings["top_p"]; ok {
-				var topP float64
-				if _, err := fmt.Sscanf(topPStr, "%f", &topP); err == nil {
-					samplingParams.TopP = topP
-				}
-			}
-
-			// Store sampling config if any params were set
-			if samplingParams.MaxTokens > 0 || samplingParams.Temperature > 0 || samplingParams.TopP > 0 {
-				dbSamplingConfigs[provider] = samplingParams
-				logger.Debugf("gateway: loaded sampling config for provider %s: max_tokens=%d, temperature=%.2f, top_p=%.2f",
-					provider, samplingParams.MaxTokens, samplingParams.Temperature, samplingParams.TopP)
 			}
 		}
 
@@ -383,9 +433,10 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	}
 
 	return &tenantBundle{
-		reg:             reg,
-		router:          router,
-		samplingConfigs: dbSamplingConfigs,
+		reg:              reg,
+		router:           router,
+		providerDefaults: dbProviderDefaults,
+		modelDefaults:    dbModelDefaults,
 	}, nil
 }
 
@@ -449,7 +500,10 @@ func (s *Server) seedDatabaseFromYAML(ctx context.Context, providerRepo *provide
 				IsActive:         true,
 				Source:           "config",
 			}
-			if err := apiKeyRepo.UpsertConfigKey(ctx, apiKey); err != nil {
+			err := apiKeyRepo.UpsertConfigKey(ctx, apiKey)
+			if errors.Is(err, provider_api_keys.ErrConfigKeyDuplicatesManual) {
+				logger.Infof("gateway: provider %s already has this credential as a user-managed key, not seeding a config key", config.ProviderName)
+			} else if err != nil {
 				logger.Errorf("gateway: failed to seed API key for %s: %v", config.ProviderName, err)
 			}
 		}
@@ -709,6 +763,10 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 		modelToProvider[strings.ToLower(model)] = matchingConfig.ProviderName
 	}
 	newRouter := gw.NewRouter(newReg, modelToProvider)
+	if current := s.providersFor(ctx); current != nil {
+		rotatedBundle.providerDefaults = current.providerDefaults
+		rotatedBundle.modelDefaults = current.modelDefaults
+	}
 
 	logger.Infof("gateway: successfully rotated keys for provider %s", matchingConfig.ProviderName)
 
