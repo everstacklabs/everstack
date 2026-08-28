@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	providerutil "github.com/everstacklabs/everstack/internal/providers"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -139,8 +140,8 @@ type oaChatRequest struct {
 	Messages            []oaChatMessage        `json:"messages"`
 	Tools               []oaTool               `json:"tools,omitempty"`
 	ToolChoice          interface{}            `json:"tool_choice,omitempty"`
-	Temperature         float64                `json:"temperature,omitempty"`
-	TopP                float64                `json:"top_p,omitempty"`
+	Temperature         *float64               `json:"temperature,omitempty"`
+	TopP                *float64               `json:"top_p,omitempty"`
 	MaxTokens           int                    `json:"max_tokens,omitempty"`
 	MaxCompletionTokens int                    `json:"max_completion_tokens,omitempty"`
 	Stop                []string               `json:"stop,omitempty"`
@@ -148,6 +149,11 @@ type oaChatRequest struct {
 	StreamOptions       *oaStreamOptions       `json:"stream_options,omitempty"`
 	Store               bool                   `json:"store,omitempty"`
 	Metadata            map[string]interface{} `json:"metadata,omitempty"`
+	ReasoningEffort     string                 `json:"reasoning_effort,omitempty"`
+	FrequencyPenalty    *float64               `json:"frequency_penalty,omitempty"`
+	PresencePenalty     *float64               `json:"presence_penalty,omitempty"`
+	Seed                *int64                 `json:"seed,omitempty"`
+	Verbosity           string                 `json:"verbosity,omitempty"`
 }
 
 type oaStreamOptions struct {
@@ -167,9 +173,9 @@ type oaStreamToolCall struct {
 type oaChatChoice struct {
 	Index   int `json:"index"`
 	Message struct {
-		Role      string         `json:"role"`
-		Content   interface{}    `json:"content"` // string or []parts or null
-		ToolCalls []oaToolCall   `json:"tool_calls,omitempty"`
+		Role      string       `json:"role"`
+		Content   interface{}  `json:"content"` // string or []parts or null
+		ToolCalls []oaToolCall `json:"tool_calls,omitempty"`
 	} `json:"message"`
 	FinishReason string `json:"finish_reason"`
 }
@@ -225,15 +231,34 @@ type oaResponsesTool struct {
 }
 
 type oaResponsesRequest struct {
-	Model           string                `json:"model"`
-	Input           interface{}           `json:"input"`                      // string or []oaResponsesInputItem
-	Instructions    string                `json:"instructions,omitempty"`     // system prompt
-	MaxOutputTokens int                   `json:"max_output_tokens,omitempty"`
-	Temperature     float64               `json:"temperature,omitempty"`
-	TopP            float64               `json:"top_p,omitempty"`
-	Tools           []oaResponsesTool     `json:"tools,omitempty"`
-	Stream          bool                  `json:"stream,omitempty"`
+	Model           string                 `json:"model"`
+	Input           interface{}            `json:"input"`                  // string or []oaResponsesInputItem
+	Instructions    string                 `json:"instructions,omitempty"` // system prompt
+	MaxOutputTokens int                    `json:"max_output_tokens,omitempty"`
+	Temperature     *float64               `json:"temperature,omitempty"`
+	TopP            *float64               `json:"top_p,omitempty"`
+	Tools           []oaResponsesTool      `json:"tools,omitempty"`
+	Stream          bool                   `json:"stream,omitempty"`
 	Metadata        map[string]interface{} `json:"metadata,omitempty"`
+	Reasoning       *oaReasoningConfig     `json:"reasoning,omitempty"`
+	Text            *oaResponsesTextConfig `json:"text,omitempty"`
+}
+
+// oaResponsesTextConfig carries the Responses API's text options. Verbosity
+// lives here rather than at the top level, unlike Chat Completions.
+type oaResponsesTextConfig struct {
+	Verbosity string `json:"verbosity,omitempty"`
+}
+
+func responsesTextConfig(sampling gw.SamplingParams) *oaResponsesTextConfig {
+	if sampling.Verbosity == "" {
+		return nil
+	}
+	return &oaResponsesTextConfig{Verbosity: sampling.Verbosity}
+}
+
+type oaReasoningConfig struct {
+	Effort string `json:"effort,omitempty"`
 }
 
 // oaResponsesOutputContent represents a content item within a Responses API output message.
@@ -255,23 +280,23 @@ type oaResponsesOutputItem struct {
 }
 
 type oaResponsesUsage struct {
-	InputTokens        int `json:"input_tokens"`
-	OutputTokens       int `json:"output_tokens"`
-	TotalTokens        int `json:"total_tokens"`
+	InputTokens         int `json:"input_tokens"`
+	OutputTokens        int `json:"output_tokens"`
+	TotalTokens         int `json:"total_tokens"`
 	OutputTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens,omitempty"`
 	} `json:"output_tokens_details,omitempty"`
 }
 
 type oaResponsesResponse struct {
-	ID        string                  `json:"id"`
-	CreatedAt float64                 `json:"created_at"`
-	Model     string                  `json:"model"`
-	Status    string                  `json:"status"` // "completed", "failed", "incomplete"
-	Output    []oaResponsesOutputItem `json:"output"`
-	OutputText string                 `json:"output_text"`
-	Usage     oaResponsesUsage        `json:"usage"`
-	Error     *struct {
+	ID         string                  `json:"id"`
+	CreatedAt  float64                 `json:"created_at"`
+	Model      string                  `json:"model"`
+	Status     string                  `json:"status"` // "completed", "failed", "incomplete"
+	Output     []oaResponsesOutputItem `json:"output"`
+	OutputText string                  `json:"output_text"`
+	Usage      oaResponsesUsage        `json:"usage"`
+	Error      *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 	} `json:"error,omitempty"`
@@ -291,6 +316,38 @@ func (p *Provider) isResponsesModel(model string) bool {
 		return true
 	}
 	return false
+}
+
+func optionalTemperature(sampling gw.SamplingParams) *float64 {
+	if !sampling.TemperatureConfigured && sampling.Temperature == 0 {
+		return nil
+	}
+	value := sampling.Temperature
+	return &value
+}
+
+func optionalTopP(sampling gw.SamplingParams) *float64 {
+	if !sampling.TopPConfigured && sampling.TopP == 0 {
+		return nil
+	}
+	value := sampling.TopP
+	return &value
+}
+
+func optionalFrequencyPenalty(sampling gw.SamplingParams) *float64 {
+	if !sampling.FrequencyConfigured && sampling.FrequencyPenalty == 0 {
+		return nil
+	}
+	value := sampling.FrequencyPenalty
+	return &value
+}
+
+func optionalPresencePenalty(sampling gw.SamplingParams) *float64 {
+	if !sampling.PresenceConfigured && sampling.PresencePenalty == 0 {
+		return nil
+	}
+	value := sampling.PresencePenalty
+	return &value
 }
 
 // messagesToResponsesInput converts gateway messages to Responses API input format.
@@ -475,14 +532,19 @@ func toOAChatRequest(req gw.ChatCompletionRequest) oaChatRequest {
 	oaReq := oaChatRequest{
 		Model:               req.Model,
 		Messages:            msgs,
-		Temperature:         req.Sampling.Temperature,
-		TopP:                req.Sampling.TopP,
+		Temperature:         optionalTemperature(req.Sampling),
+		TopP:                optionalTopP(req.Sampling),
 		MaxTokens:           maxTokens,
 		MaxCompletionTokens: maxCompletionTokens,
 		Stop:                req.Sampling.Stop,
 		Stream:              req.Stream,
 		Store:               store,
 		Metadata:            sanitizeMetadata(req.Metadata),
+		ReasoningEffort:     req.Sampling.ReasoningEffort,
+		FrequencyPenalty:    optionalFrequencyPenalty(req.Sampling),
+		PresencePenalty:     optionalPresencePenalty(req.Sampling),
+		Seed:                req.Sampling.Seed,
+		Verbosity:           req.Sampling.Verbosity,
 	}
 
 	// Convert tools
@@ -522,7 +584,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	buf, _ := json.Marshal(payload)
 
 	// Apply a per-request timeout for the unary call to avoid long hangs
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
 	if err != nil {
@@ -569,8 +631,9 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 		Model:        req.Model,
 		Input:        input,
 		Instructions: instructions,
-		Temperature:  req.Sampling.Temperature,
-		TopP:         req.Sampling.TopP,
+		Temperature:  optionalTemperature(req.Sampling),
+		TopP:         optionalTopP(req.Sampling),
+		Text:         responsesTextConfig(req.Sampling),
 		Metadata:     sanitizeMetadata(req.Metadata),
 	}
 	// Determine max output tokens
@@ -578,6 +641,9 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 		payload.MaxOutputTokens = req.Sampling.MaxCompletionTokens
 	} else if req.Sampling.MaxTokens > 0 {
 		payload.MaxOutputTokens = req.Sampling.MaxTokens
+	}
+	if req.Sampling.ReasoningEffort != "" {
+		payload.Reasoning = &oaReasoningConfig{Effort: req.Sampling.ReasoningEffort}
 	}
 	// Convert tools
 	for _, t := range req.Tools {
@@ -768,7 +834,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				Choices []struct {
 					Index int `json:"index"`
 					Delta struct {
-						Content   interface{}       `json:"content"`
+						Content   interface{}        `json:"content"`
 						ToolCalls []oaStreamToolCall `json:"tool_calls,omitempty"`
 					} `json:"delta"`
 					FinishReason string `json:"finish_reason"`
@@ -879,8 +945,9 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 		Model:        req.Model,
 		Input:        input,
 		Instructions: instructions,
-		Temperature:  req.Sampling.Temperature,
-		TopP:         req.Sampling.TopP,
+		Temperature:  optionalTemperature(req.Sampling),
+		TopP:         optionalTopP(req.Sampling),
+		Text:         responsesTextConfig(req.Sampling),
 		Stream:       true,
 		Metadata:     sanitizeMetadata(req.Metadata),
 	}
@@ -888,6 +955,9 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 		payload.MaxOutputTokens = req.Sampling.MaxCompletionTokens
 	} else if req.Sampling.MaxTokens > 0 {
 		payload.MaxOutputTokens = req.Sampling.MaxTokens
+	}
+	if req.Sampling.ReasoningEffort != "" {
+		payload.Reasoning = &oaReasoningConfig{Effort: req.Sampling.ReasoningEffort}
 	}
 	for _, t := range req.Tools {
 		payload.Tools = append(payload.Tools, oaResponsesTool{
@@ -1028,10 +1098,10 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 		return onChunk(chunk)
 	}
 
-		emitToolCallsChunk := func(calls []gw.ToolCall) error {
-			if len(calls) == 0 {
-				return nil
-			}
+	emitToolCallsChunk := func(calls []gw.ToolCall) error {
+		if len(calls) == 0 {
+			return nil
+		}
 		chunk := gw.ChatResponseChunk{
 			ID:    responseID,
 			Model: responseModel,
@@ -1078,51 +1148,51 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 		return b.String()
 	}
 
-		mergeToolCalls := func(finalCalls []gw.ToolCall) []gw.ToolCall {
+	mergeToolCalls := func(finalCalls []gw.ToolCall) []gw.ToolCall {
 		mergedByID := make(map[string]gw.ToolCall, len(finalCalls)+len(toolCallsByID))
 		order := make([]string, 0, len(finalCalls)+len(toolCallsByID))
 		seenOrder := make(map[string]struct{}, len(finalCalls)+len(toolCallsByID))
 		noIDCalls := make([]gw.ToolCall, 0, 1)
 
-			for _, tc := range finalCalls {
-				tc.ID = strings.TrimSpace(tc.ID)
-				tc.Function.Name = strings.TrimSpace(tc.Function.Name)
-				if tc.ID == "" {
-					noIDCalls = append(noIDCalls, tc)
-					continue
-				}
-				if tc.Function.Name == "" {
-					logger.WithFields("call_id", tc.ID).Warn("responses stream: dropping final tool call with empty name")
-					continue
-				}
-				mergedByID[tc.ID] = tc
-				if _, seen := seenOrder[tc.ID]; !seen {
+		for _, tc := range finalCalls {
+			tc.ID = strings.TrimSpace(tc.ID)
+			tc.Function.Name = strings.TrimSpace(tc.Function.Name)
+			if tc.ID == "" {
+				noIDCalls = append(noIDCalls, tc)
+				continue
+			}
+			if tc.Function.Name == "" {
+				logger.WithFields("call_id", tc.ID).Warn("responses stream: dropping final tool call with empty name")
+				continue
+			}
+			mergedByID[tc.ID] = tc
+			if _, seen := seenOrder[tc.ID]; !seen {
 				order = append(order, tc.ID)
 				seenOrder[tc.ID] = struct{}{}
 			}
 		}
 
-			for _, id := range toolCallOrder {
-				canonicalID := resolveToolCallID(id)
-				streamed := toolCallsByID[canonicalID]
-				if streamed == nil {
-					continue
-				}
+		for _, id := range toolCallOrder {
+			canonicalID := resolveToolCallID(id)
+			streamed := toolCallsByID[canonicalID]
+			if streamed == nil {
+				continue
+			}
 
-				current, exists := mergedByID[canonicalID]
-				if !exists {
-					if strings.TrimSpace(streamed.Function.Name) == "" {
-						logger.WithFields("call_id", canonicalID).
-							Warn("responses stream: dropping streamed tool call with empty name")
-						continue
-					}
-					mergedByID[canonicalID] = *streamed
-					if _, seen := seenOrder[canonicalID]; !seen {
-						order = append(order, canonicalID)
-						seenOrder[canonicalID] = struct{}{}
-					}
+			current, exists := mergedByID[canonicalID]
+			if !exists {
+				if strings.TrimSpace(streamed.Function.Name) == "" {
+					logger.WithFields("call_id", canonicalID).
+						Warn("responses stream: dropping streamed tool call with empty name")
 					continue
 				}
+				mergedByID[canonicalID] = *streamed
+				if _, seen := seenOrder[canonicalID]; !seen {
+					order = append(order, canonicalID)
+					seenOrder[canonicalID] = struct{}{}
+				}
+				continue
+			}
 
 			if current.Type == "" {
 				current.Type = streamed.Type
@@ -1135,14 +1205,14 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 					current.Function.Arguments = streamed.Function.Arguments
 				}
 			}
-				if strings.TrimSpace(current.Function.Name) == "" {
-					logger.WithFields("call_id", canonicalID).
-						Warn("responses stream: dropping merged tool call with empty name")
-					delete(mergedByID, canonicalID)
-					continue
-				}
-				mergedByID[canonicalID] = current
+			if strings.TrimSpace(current.Function.Name) == "" {
+				logger.WithFields("call_id", canonicalID).
+					Warn("responses stream: dropping merged tool call with empty name")
+				delete(mergedByID, canonicalID)
+				continue
 			}
+			mergedByID[canonicalID] = current
+		}
 
 		merged := make([]gw.ToolCall, 0, len(order)+len(noIDCalls))
 		for _, id := range order {
@@ -1257,42 +1327,42 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 			emittedTextDelta = true
 			return false, emitTextChunk(payload.Text)
 
-			case "response.function_call_arguments.delta", "response.function_call_arguments.done":
-				var payload struct {
-					ItemID         string `json:"item_id"`
-					CallID         string `json:"call_id"`
-					Name           string `json:"name"`
-					FunctionName   string `json:"function_name"`
-					Delta          string `json:"delta"`
-					Arguments      string `json:"arguments"`
-					ArgumentsDelta string `json:"arguments_delta"`
-				}
-				if err := json.Unmarshal([]byte(data), &payload); err != nil {
-					return false, nil
-				}
-				itemID := strings.TrimSpace(payload.ItemID)
-				callID := strings.TrimSpace(payload.CallID)
-				if itemID != "" && callID != "" && itemID != callID {
-					mergeToolCallAliases(itemID, callID)
-				}
-				targetID := callID
-				if targetID == "" {
-					targetID = itemID
-				}
-				tc := ensureToolCall(targetID)
-				if tc == nil {
-					return false, nil
-				}
-				name := strings.TrimSpace(payload.Name)
-				if name == "" {
-					name = strings.TrimSpace(payload.FunctionName)
-				}
-				if name != "" {
-					tc.Function.Name = name
-				}
-				args := payload.Delta
-				if args == "" {
-					args = payload.ArgumentsDelta
+		case "response.function_call_arguments.delta", "response.function_call_arguments.done":
+			var payload struct {
+				ItemID         string `json:"item_id"`
+				CallID         string `json:"call_id"`
+				Name           string `json:"name"`
+				FunctionName   string `json:"function_name"`
+				Delta          string `json:"delta"`
+				Arguments      string `json:"arguments"`
+				ArgumentsDelta string `json:"arguments_delta"`
+			}
+			if err := json.Unmarshal([]byte(data), &payload); err != nil {
+				return false, nil
+			}
+			itemID := strings.TrimSpace(payload.ItemID)
+			callID := strings.TrimSpace(payload.CallID)
+			if itemID != "" && callID != "" && itemID != callID {
+				mergeToolCallAliases(itemID, callID)
+			}
+			targetID := callID
+			if targetID == "" {
+				targetID = itemID
+			}
+			tc := ensureToolCall(targetID)
+			if tc == nil {
+				return false, nil
+			}
+			name := strings.TrimSpace(payload.Name)
+			if name == "" {
+				name = strings.TrimSpace(payload.FunctionName)
+			}
+			if name != "" {
+				tc.Function.Name = name
+			}
+			args := payload.Delta
+			if args == "" {
+				args = payload.ArgumentsDelta
 			}
 			if args != "" {
 				tc.Function.Arguments += args
@@ -1304,7 +1374,7 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 			}
 			return false, nil
 
-			case "response.output_item.added", "response.output_item.done":
+		case "response.output_item.added", "response.output_item.done":
 			var wrapped struct {
 				Item oaResponsesOutputItem `json:"item"`
 			}
@@ -1317,17 +1387,17 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 			if item.Type != "function_call" {
 				return false, nil
 			}
-				itemID := strings.TrimSpace(item.ID)
-				callID := strings.TrimSpace(item.CallID)
-				if itemID != "" && callID != "" && itemID != callID {
-					mergeToolCallAliases(itemID, callID)
-				}
-				if callID == "" {
-					callID = itemID
-				}
-				tc := ensureToolCall(callID)
-				if tc == nil {
-					return false, nil
+			itemID := strings.TrimSpace(item.ID)
+			callID := strings.TrimSpace(item.CallID)
+			if itemID != "" && callID != "" && itemID != callID {
+				mergeToolCallAliases(itemID, callID)
+			}
+			if callID == "" {
+				callID = itemID
+			}
+			tc := ensureToolCall(callID)
+			if tc == nil {
+				return false, nil
 			}
 			if item.Name != "" {
 				tc.Function.Name = item.Name

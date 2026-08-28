@@ -360,6 +360,14 @@ func convertModelToLegacy(
 		if v, ok := cost["output_per_1k"]; ok {
 			legacy["output_cost_per_1k"] = v
 		}
+		// Optional: absent for providers that do not price cache reads, and
+		// for catalogs synced before these fields existed.
+		if v, ok := cost["cache_read_per_1k"]; ok {
+			legacy["cache_read_cost_per_1k"] = v
+		}
+		if v, ok := cost["cache_write_per_1k"]; ok {
+			legacy["cache_write_cost_per_1k"] = v
+		}
 	}
 
 	// Handle limits

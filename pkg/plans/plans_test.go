@@ -255,3 +255,100 @@ func TestChannelLimitsPerTier(t *testing.T) {
 		}
 	}
 }
+
+// TestPlanLadderNeverGoesBackwards pins the one property a pricing ladder must
+// have: paying more never takes something away.
+//
+// basic shipped with evaluations disabled while free, pro and enterprise all
+// enabled it, and while basic itself provisioned fifty eval runs, fifty
+// thousand dataset items and five annotation queues. The flag contradicted the
+// limits either side of it, and the table is about to be published, so the
+// invariant is now pinned rather than left to review.
+func TestPlanLadderNeverGoesBackwards(t *testing.T) {
+	config, err := plans.Embedded()
+	if err != nil {
+		t.Fatalf("Embedded() error = %v", err)
+	}
+
+	ladder := []string{"free", "basic", "pro", "enterprise"}
+
+	type tierPlan struct {
+		tier string
+		plan *plans.Plan
+	}
+	ordered := make([]tierPlan, 0, len(ladder))
+	for _, tier := range ladder {
+		plan, ok := config.GetPlan(tier)
+		if !ok {
+			t.Fatalf("embedded plans have no %s tier", tier)
+		}
+		ordered = append(ordered, tierPlan{tier: tier, plan: plan})
+	}
+
+	featuresOf := func(p *plans.Plan) map[string]bool {
+		out := make(map[string]bool, len(p.Features))
+		for _, f := range p.Features {
+			out[f.Name] = f.Enabled
+		}
+		return out
+	}
+	limitsOf := func(p *plans.Plan) map[string]int64 {
+		out := make(map[string]int64, len(p.UsageLimits))
+		for _, l := range p.UsageLimits {
+			out[l.Type] = l.Value
+		}
+		return out
+	}
+
+	for i := 1; i < len(ordered); i++ {
+		lower, higher := ordered[i-1], ordered[i]
+
+		lowerFeatures, higherFeatures := featuresOf(lower.plan), featuresOf(higher.plan)
+		for name, enabled := range lowerFeatures {
+			if !enabled {
+				continue
+			}
+			// A feature the higher tier does not mention is not a regression;
+			// only an explicit false is.
+			if present, ok := higherFeatures[name]; ok && !present {
+				t.Errorf(
+					"feature %q is enabled on %s but disabled on the more expensive %s tier",
+					name, lower.tier, higher.tier,
+				)
+			}
+		}
+
+		lowerLimits, higherLimits := limitsOf(lower.plan), limitsOf(higher.plan)
+		for name, lowerValue := range lowerLimits {
+			higherValue, ok := higherLimits[name]
+			if !ok {
+				continue
+			}
+			// -1 is unlimited, so it may only be followed by unlimited.
+			if lowerValue == -1 {
+				if higherValue != -1 {
+					t.Errorf(
+						"limit %s is unlimited on %s but capped at %d on the more expensive %s tier",
+						name, lower.tier, higherValue, higher.tier,
+					)
+				}
+				continue
+			}
+			if higherValue != -1 && higherValue < lowerValue {
+				t.Errorf(
+					"limit %s drops from %d on %s to %d on the more expensive %s tier",
+					name, lowerValue, lower.tier, higherValue, higher.tier,
+				)
+			}
+		}
+
+		if higher.plan.SeatLimit != 0 && higher.plan.SeatLimit < lower.plan.SeatLimit {
+			t.Errorf("seat limit drops from %d on %s to %d on %s",
+				lower.plan.SeatLimit, lower.tier, higher.plan.SeatLimit, higher.tier)
+		}
+		if higher.plan.InstanceLimit != 0 && higher.plan.InstanceLimit < lower.plan.InstanceLimit {
+			t.Errorf("instance limit drops from %d on %s to %d on %s",
+				lower.plan.InstanceLimit, lower.tier, higher.plan.InstanceLimit, higher.tier)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package config_sync
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -53,6 +54,16 @@ func LoadFromGatewayConfig(cfg *validator.GatewayConfig) ([]*provider_config.Con
 		}
 		if modelConfig.DefaultAlias != "" {
 			config.CustomSettings["default_alias"] = modelConfig.DefaultAlias
+		}
+		if err := mergeModelParametersSetting(
+			config.CustomSettings,
+			modelConfig.ModelParameters,
+		); err != nil {
+			return nil, fmt.Errorf(
+				"failed to merge model parameters for provider %s: %w",
+				provider,
+				err,
+			)
 		}
 	}
 
@@ -128,6 +139,16 @@ func LoadFromYAML(configPath string) ([]*provider_config.Configuration, error) {
 		if modelConfig.TopP > 0 {
 			config.CustomSettings["top_p"] = fmt.Sprintf("%f", modelConfig.TopP)
 		}
+		if err := mergeModelParametersSetting(
+			config.CustomSettings,
+			modelConfig.ModelParameters,
+		); err != nil {
+			return nil, fmt.Errorf(
+				"failed to merge model parameters for provider %s: %w",
+				provider,
+				err,
+			)
+		}
 	}
 
 	// Convert map to slice
@@ -137,6 +158,36 @@ func LoadFromYAML(configPath string) ([]*provider_config.Configuration, error) {
 	}
 
 	return configs, nil
+}
+
+func mergeModelParametersSetting(
+	settings map[string]string,
+	incoming map[string]map[string]string,
+) error {
+	if len(incoming) == 0 {
+		return nil
+	}
+
+	merged := make(map[string]map[string]string)
+	if raw := settings[modelParametersSetting]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &merged); err != nil {
+			return fmt.Errorf("decode existing %s: %w", modelParametersSetting, err)
+		}
+	}
+	for modelName, parameters := range incoming {
+		values := make(map[string]string, len(parameters))
+		for key, value := range parameters {
+			values[key] = value
+		}
+		merged[modelName] = values
+	}
+
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", modelParametersSetting, err)
+	}
+	settings[modelParametersSetting] = string(encoded)
+	return nil
 }
 
 // GetYAMLModifiedTime returns the last modification time of the YAML file

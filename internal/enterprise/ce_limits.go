@@ -7,6 +7,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
@@ -41,6 +42,13 @@ func ShouldEnforceCELimits(ctx context.Context, monitor LicenseMonitor) bool {
 	}
 	if tenant.ConfigFromContext(ctx) != nil {
 		return false // managed tenant: cloud plan enforcement, not CE fallback
+	}
+	// Same rule, reached the other way. On a managed gateway tenant config is
+	// never populated, so an identified cloud tenant fell through to the CE
+	// fallback below and paying customers were held to free-plan caps. This is
+	// purely a loosening, so it applies in shadow mode too.
+	if ManagedGateway() && contextkeys.HasVerifiedTenantPrincipal(ctx) {
+		return false
 	}
 	if Edition() == "ce" {
 		return true

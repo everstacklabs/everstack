@@ -12,6 +12,8 @@ type ConfigureProviderCommand struct {
 	TenantID       string
 	ProviderName   string
 	APIKey         string
+	APIKeyName     string
+	APIKeyWeight   int
 	EnabledModels  []string
 	CustomBaseURL  *string
 	CustomSettings map[string]string

@@ -162,29 +162,21 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	norm := toGatewayRequest(req)
 	norm.Model = model
+	if err := validateOutputTokenLimits(req.GetSampling()); err != nil {
+		normSpan.End()
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
-	// Apply sampling params: database/config settings always take precedence if set
-	configSampling := base.samplingForModel(ctx, norm.Model)
-	configApplied := false
-	if configSampling.Temperature != 0 {
-		norm.Sampling.Temperature = configSampling.Temperature
-		configApplied = true
-	}
-	if configSampling.TopP != 0 {
-		norm.Sampling.TopP = configSampling.TopP
-		configApplied = true
-	}
-	if configSampling.MaxTokens != 0 {
-		norm.Sampling.MaxTokens = configSampling.MaxTokens
-		configApplied = true
-	}
-	if configSampling.MaxCompletionTokens != 0 {
-		norm.Sampling.MaxCompletionTokens = int(configSampling.MaxCompletionTokens)
-		configApplied = true
-	}
-	if len(configSampling.Stop) > 0 {
-		norm.Sampling.Stop = configSampling.Stop
-		configApplied = true
+	// Apply model-scoped defaults. Pointer-backed config values preserve valid
+	// zeroes such as temperature=0.
+	requestSampling := norm.Sampling
+	configApplied := base.requestDefaultsForModel(ctx, model).applySampling(&norm.Sampling)
+	requestForModel := func(alias string) gw.ChatCompletionRequest {
+		attempt := norm
+		attempt.Model = alias
+		attempt.Sampling = requestSampling
+		base.requestDefaultsForModel(ctx, alias).applySampling(&attempt.Sampling)
+		return attempt
 	}
 	// Presence-based defaulting: request overrides; else default to features
 	// Check RuntimeConfigService first for hot-reload support, fall back to static config
@@ -420,7 +412,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		recordStreamUsage := func() {
 			if streamUsage != nil {
 				streamProvider := base.getProviderForModel(ctx, streamModel)
-				costDetails := metrics.CalculateCost(streamProvider, streamModel, streamUsage.PromptTokens, streamUsage.CompletionTokens, 0)
+				costDetails := metrics.CalculateCost(streamProvider, streamModel, streamUsage.PromptTokens, streamUsage.CompletionTokens, streamUsage.CacheReadCount())
 
 				// Set attributes on root span for dashboard queries
 				span.SetAttributes(
@@ -460,8 +452,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					if step.TimeoutMs > 0 {
 						tx, cancel = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
 					}
-					r := norm
-					r.Model = alias
+					r := requestForModel(alias)
 					err := gw.HandleChatStream(tx, base.routerFor(ctx), r, captureSend)
 					elapsed := time.Since(start)
 					if cancel != nil {
@@ -511,8 +502,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							if step.TimeoutMs > 0 {
 								tx2, cancel2 = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
 							}
-							r2 := norm
-							r2.Model = alias
+							r2 := requestForModel(alias)
 							err = gw.HandleChatStream(tx2, base.routerFor(ctx), r2, captureSend)
 							if cancel2 != nil {
 								cancel2()
@@ -985,7 +975,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		attrs.SetTraceOutput(span, resp.Choices)
 
 		// Calculate and set cost details using the resolved provider (respProvider resolved above)
-		costDetails := metrics.CalculateCost(respProvider, resp.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, 0)
+		costDetails := metrics.CalculateCost(respProvider, resp.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.CacheReadCount())
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
 		meter.record(resp.KeySource, costDetails.EstimatedUSD)
@@ -1236,8 +1226,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				al := alias
 				attemptNum := int(fallbackAttempts) + i + 1
 				go func(attemptIdx int) {
-					r := norm
-					r.Model = al
+					r := requestForModel(al)
 
 					// Create fallback span for this parallel attempt if tracing is enabled
 					var fallbackCtx context.Context = tx
@@ -1313,8 +1302,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					tx, cancel = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
 				}
 				start := time.Now()
-				r := norm
-				r.Model = alias
+				r := requestForModel(alias)
 
 				// Create fallback span if tracing is enabled
 				cfg := telemetry.GetGlobalTracingConfig()
@@ -1420,6 +1408,19 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	// return original error if all failed
 	return err
+}
+
+func validateOutputTokenLimits(sampling *gatewaypb.SamplingParams) error {
+	if sampling == nil {
+		return nil
+	}
+	if sampling.MaxTokens != nil && sampling.GetMaxTokens() <= 0 {
+		return errors.New("max_tokens must be greater than 0")
+	}
+	if sampling.MaxCompletionTokens != nil && sampling.GetMaxCompletionTokens() <= 0 {
+		return errors.New("max_completion_tokens must be greater than 0")
+	}
+	return nil
 }
 
 // Shared handler for Embeddings across Connect & gRPC

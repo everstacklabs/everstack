@@ -264,6 +264,9 @@ func (p *Provider) buildRequest(req gw.ChatCompletionRequest, stream bool) ([]by
 	if req.Sampling.TopP > 0 {
 		genConfig["topP"] = req.Sampling.TopP
 	}
+	if req.Sampling.TopK != nil {
+		genConfig["topK"] = *req.Sampling.TopK
+	}
 	vr := vertexRequest{Contents: convertMessages(req.Messages), Tools: convertTools(req.Tools), GenerationConfig: genConfig}
 	body, _ := json.Marshal(vr)
 	endpoint, err := buildEndpoint(p.cfg.BaseURL, req.Model, stream)
