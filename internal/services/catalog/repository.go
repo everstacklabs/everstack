@@ -42,14 +42,17 @@ type CatalogProvider struct {
 
 // CatalogModel represents a model from the catalog
 type CatalogModel struct {
-	ID                  string                 `db:"id"`
-	ProviderName        string                 `db:"provider_name"`
-	ModelName           string                 `db:"model_name"`
-	DisplayName         string                 `db:"display_name"`
-	MaxTokens           int                    `db:"max_tokens"`
-	MaxCompletionTokens int                    `db:"max_completion_tokens"`
-	InputCostPer1k      float64                `db:"input_cost_per_1k"`
-	OutputCostPer1k     float64                `db:"output_cost_per_1k"`
+	ID                  string  `db:"id"`
+	ProviderName        string  `db:"provider_name"`
+	ModelName           string  `db:"model_name"`
+	DisplayName         string  `db:"display_name"`
+	MaxTokens           int     `db:"max_tokens"`
+	MaxCompletionTokens int     `db:"max_completion_tokens"`
+	InputCostPer1k      float64 `db:"input_cost_per_1k"`
+	OutputCostPer1k     float64 `db:"output_cost_per_1k"`
+	// Zero means the catalog does not price cache reads/writes for this model.
+	CacheReadCostPer1k  float64                `db:"cache_read_cost_per_1k"`
+	CacheWriteCostPer1k float64                `db:"cache_write_cost_per_1k"`
 	Capabilities        []string               `db:"-"` // Handled separately as JSONB
 	Status              string                 `db:"status"`
 	Config              map[string]interface{} `db:"-"` // Handled separately as JSONB
@@ -156,7 +159,8 @@ func (r *Repository) GetProvider(ctx context.Context, name string) (*CatalogProv
 func (r *Repository) GetAllModels(ctx context.Context) ([]*CatalogModel, error) {
 	query := `
 		SELECT id, provider_name, model_name, display_name, max_tokens, max_completion_tokens,
-		       input_cost_per_1k, output_cost_per_1k, capabilities, status, config,
+		       input_cost_per_1k, output_cost_per_1k, cache_read_cost_per_1k, cache_write_cost_per_1k,
+		       capabilities, status, config,
 		       created_at, updated_at
 		FROM catalog_models
 		ORDER BY provider_name ASC, model_name ASC
@@ -183,7 +187,8 @@ func (r *Repository) GetAllModels(ctx context.Context) ([]*CatalogModel, error) 
 func (r *Repository) GetModelsByProvider(ctx context.Context, providerName string) ([]*CatalogModel, error) {
 	query := `
 		SELECT id, provider_name, model_name, display_name, max_tokens, max_completion_tokens,
-		       input_cost_per_1k, output_cost_per_1k, capabilities, status, config,
+		       input_cost_per_1k, output_cost_per_1k, cache_read_cost_per_1k, cache_write_cost_per_1k,
+		       capabilities, status, config,
 		       created_at, updated_at
 		FROM catalog_models
 		WHERE provider_name = $1
@@ -211,7 +216,8 @@ func (r *Repository) GetModelsByProvider(ctx context.Context, providerName strin
 func (r *Repository) GetModel(ctx context.Context, providerName, modelName string) (*CatalogModel, error) {
 	query := `
 		SELECT id, provider_name, model_name, display_name, max_tokens, max_completion_tokens,
-		       input_cost_per_1k, output_cost_per_1k, capabilities, status, config,
+		       input_cost_per_1k, output_cost_per_1k, cache_read_cost_per_1k, cache_write_cost_per_1k,
+		       capabilities, status, config,
 		       created_at, updated_at
 		FROM catalog_models
 		WHERE provider_name = $1 AND model_name = $2
@@ -292,8 +298,9 @@ func (r *Repository) SyncCatalog(ctx context.Context, providers []*CatalogProvid
 		query := `
 			INSERT INTO catalog_models 
 			(id, provider_name, model_name, display_name, max_tokens, max_completion_tokens,
-			 input_cost_per_1k, output_cost_per_1k, capabilities, status, config, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			 input_cost_per_1k, output_cost_per_1k, cache_read_cost_per_1k, cache_write_cost_per_1k,
+			 capabilities, status, config, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		`
 		now := time.Now()
 		_, err := tx.ExecContext(ctx, query,
@@ -305,6 +312,8 @@ func (r *Repository) SyncCatalog(ctx context.Context, providers []*CatalogProvid
 			model.MaxCompletionTokens,
 			model.InputCostPer1k,
 			model.OutputCostPer1k,
+			model.CacheReadCostPer1k,
+			model.CacheWriteCostPer1k,
 			model.CapabilitiesJSON,
 			model.Status,
 			model.ConfigJSON,

@@ -46,6 +46,10 @@ func TestChatUsesDeploymentPathAndTools(t *testing.T) {
 	p := NewProvider(Config{APIKey: "secret", BaseURL: ts.URL, APIVersion: "2024-10-21"})
 	resp, err := p.Chat(context.Background(), gw.ChatCompletionRequest{
 		Model: "gpt-4o",
+		Sampling: gw.SamplingParams{
+			TopP:           0,
+			TopPConfigured: true,
+		},
 		Messages: []gw.Message{{
 			Role:    gw.RoleUser,
 			Content: []gw.ContentPart{gw.Text("hi")},
@@ -65,6 +69,9 @@ func TestChatUsesDeploymentPathAndTools(t *testing.T) {
 	}
 	if len(gotBody.Tools) != 1 || gotBody.Tools[0].Function.Name != "lookup" {
 		t.Fatalf("expected tools in request body")
+	}
+	if gotBody.TopP == nil || *gotBody.TopP != 0 {
+		t.Fatalf("top_p = %v, want configured zero", gotBody.TopP)
 	}
 	if resp.Model != "gpt-4o" || len(resp.Choices) != 1 {
 		t.Fatalf("unexpected response: %+v", resp)

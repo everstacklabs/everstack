@@ -1,7 +1,7 @@
-import { loader } from 'fumadocs-core/source';
-import { docs } from 'fumadocs-mdx:collections/server';
-import { createElement, type ReactElement } from 'react';
-import { icons as lucideIcons } from 'lucide-react';
+import { docs } from "fumadocs-mdx:collections/server";
+import { loader } from "fumadocs-core/source";
+import { icons as lucideIcons } from "lucide-react";
+import { createElement, type ReactElement } from "react";
 import {
   AnthropicIcon,
   ClaudeIcon,
@@ -11,7 +11,7 @@ import {
   MoonshotIcon,
   OpenAIIcon,
   ZhipuIcon,
-} from '@/components/provider-icons';
+} from "@/components/provider-icons";
 
 // Coding-agent / provider brand logos usable as a page's `icon` (renders in the
 // sidebar tree and breadcrumb). Any name not listed here falls back to a Lucide
@@ -29,7 +29,7 @@ const providerIcons: Record<string, () => ReactElement> = {
 
 export const source = loader({
   source: docs.toFumadocsSource(),
-  baseUrl: '/',
+  baseUrl: "/",
   icon(icon) {
     if (!icon) return undefined;
     const Provider = providerIcons[icon];
@@ -38,8 +38,8 @@ export const source = loader({
     // components directly at their default 16px.
     if (Provider) {
       return createElement(
-        'span',
-        { className: 'inline-flex items-center [&>img]:size-3.5' },
+        "span",
+        { className: "inline-flex items-center [&>img]:size-3.5" },
         createElement(Provider),
       );
     }

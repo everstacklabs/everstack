@@ -23,6 +23,7 @@ import { Button } from '@everstack/ui/components'
 import { ContextSelector } from '@/components/home/context-selector'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { cn } from '@/lib/utils'
+import { EverstackLogo } from '@/components/brand/everstack-logo'
 
 export const Route = createFileRoute('/chat')({
   component: ChatPage,
@@ -267,7 +268,7 @@ function NewChatView({
       <div className="w-full max-w-2xl px-6 space-y-6">
         {/* Logo + heading */}
         <div className="text-center space-y-2">
-          <img src="/everstack-logo.svg" alt="Everstack" className="h-10 mx-auto mb-4" />
+          <EverstackLogo className="mx-auto mb-4 h-10" />
           <h1 className="text-2xl font-semibold text-white light:text-brand-main-50">How can I help you?</h1>
           <p className="text-sm text-white/40 light:text-black/40">Manage agents, query traces, and control your platform.</p>
         </div>

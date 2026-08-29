@@ -12,6 +12,21 @@
  */
 import { AXIS, panelColors } from './theme.js'
 
+/**
+ * The subset of an ECharts tooltip callback parameter this module reads.
+ * ECharts leaves the callback argument untyped at its public boundary because
+ * the shape varies per series type, so narrow it to the fields we touch.
+ */
+export interface EChartsTooltipParam {
+    value?: number | string | (number | string)[]
+    seriesName?: string
+    color?: string
+    name?: string
+    axisValue?: number | string
+    axisValueLabel?: string
+    data?: unknown
+}
+
 /** One series datum, normalised across `axis` and `item` triggers. */
 interface TipRow {
     name: string
@@ -28,7 +43,7 @@ export interface BrandTooltipOptions {
      * Format each row value. Receives the numeric value, the series name, and
      * the raw ECharts param (use `param.data` to reach a richer datum object).
      */
-    valueFormatter?: (value: number, name: string, param: any) => string
+    valueFormatter?: (value: number, name: string, param: EChartsTooltipParam) => string
     /** Hide rows whose value is null/0 (e.g. empty buckets). */
     hideZero?: boolean
 }
@@ -41,7 +56,7 @@ function esc(s: string): string {
     )
 }
 
-function rowValue(p: any): number {
+function rowValue(p: EChartsTooltipParam): number {
     const v = Array.isArray(p?.value) ? p.value[p.value.length - 1] : p?.value
     return typeof v === 'number' ? v : Number(v ?? 0)
 }
@@ -69,18 +84,18 @@ export function brandTooltip(opts: BrandTooltipOptions = {}): Record<string, unk
             type: trigger === 'axis' ? 'line' : 'none',
             lineStyle: { color: AXIS.crosshair, width: 1 },
         },
-        formatter: (params: any) => {
-            const list: any[] = Array.isArray(params) ? params : [params]
+        formatter: (params: EChartsTooltipParam | EChartsTooltipParam[]) => {
+            const list: EChartsTooltipParam[] = Array.isArray(params) ? params : [params]
             if (list.length === 0) return ''
 
             const panel = panelColors()
 
             const headerRaw = list[0]?.axisValueLabel ?? list[0]?.axisValue ?? list[0]?.name
             const header = headerFormatter
-                ? headerFormatter(list[0]?.axisValue ?? headerRaw)
+                ? headerFormatter(list[0]?.axisValue ?? headerRaw ?? '')
                 : esc(String(headerRaw ?? ''))
 
-            const rows: (TipRow & { param: any })[] = list
+            const rows: (TipRow & { param: EChartsTooltipParam })[] = list
                 .map((p) => ({
                     name: p.seriesName ?? '',
                     color: p.color ?? AXIS.label,

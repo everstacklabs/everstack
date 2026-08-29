@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { AuthLayout } from '@/components/layout/auth-layout'
+import { EverstackLogo } from '@/components/brand/everstack-logo'
 import { useSession, useAcceptInvitation } from '@/hooks/auth'
 import { ui } from '@everstack/ui'
 

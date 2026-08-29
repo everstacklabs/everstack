@@ -9,6 +9,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
 // sessionIDExpr / userIDExpr coalesce the session/user id across the
@@ -128,7 +129,7 @@ func (a *Aggregator) RunSessionAggregation(ctx context.Context) error {
 			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.input']))) as total_input_tokens,
 			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.output']))) as total_output_tokens,
 			sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) as total_cost,
-			toUInt32(countIf(StatusCode = 'STATUS_CODE_ERROR')) as error_count,
+			toUInt32(countIf(`+otelstatus.IsError(otelstatus.Column)+`)) as error_count,
 			groupUniqArray(SpanAttributes['model.requested']) as models,
 			[] as tags,
 			anyIf(ResourceAttributes['deployment.environment'], ResourceAttributes['deployment.environment'] != '') as environment,
@@ -215,10 +216,10 @@ func (a *Aggregator) RunMetricsBackfill(ctx context.Context) error {
 				1, 0
 			)) as request_count,
 
-			-- Gateway error count: same set, gated on STATUS_CODE_ERROR.
+			-- Gateway error count: same set, gated on an error span status.
 			toUInt64(if(
 				SpanName IN ('gateway.chat.completion', 'gateway.embeddings')
-				AND StatusCode = 'STATUS_CODE_ERROR',
+				AND ` + otelstatus.IsError(otelstatus.Column) + `,
 				1, 0
 			)) as error_count,
 
@@ -285,7 +286,7 @@ func (a *Aggregator) RunUserAggregation(ctx context.Context) error {
 			toUInt32(count(DISTINCT TraceId)) as trace_count,
 			toUInt64(sum(toInt64OrZero(SpanAttributes['llm.tokens.total']))) as total_tokens,
 			sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) as total_cost,
-			countIf(StatusCode = 'STATUS_CODE_ERROR') / greatest(count(), 1) as error_rate,
+			countIf(`+otelstatus.IsError(otelstatus.Column)+`) / greatest(count(), 1) as error_rate,
 			toUInt64(avg(toInt64(Duration))) as avg_latency_ns,
 			now64(3) as updated_at
 		FROM otel_traces

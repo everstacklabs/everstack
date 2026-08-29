@@ -918,13 +918,8 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			state.LastAssistantText = ""
 			if len(resp.Choices) > 0 {
 				state.FinishReason = resp.Choices[0].FinishReason
-				for _, part := range resp.Choices[0].Message.Content {
-					if part.Text != nil && strings.TrimSpace(*part.Text) != "" {
-						state.LastAssistantText = *part.Text
-						hasText = true
-						break
-					}
-				}
+				state.LastAssistantText = messageText(resp.Choices[0].Message)
+				hasText = strings.TrimSpace(state.LastAssistantText) != ""
 
 				// Empty response guard: if the LLM returned finish_reason=stop
 				// with no text and no tool calls, it's a degenerate response.
@@ -2052,13 +2047,13 @@ func messageMentionsAnyURL(text string, urls []string) bool {
 }
 
 func messageText(msg gw.Message) string {
-	var parts []string
+	var text strings.Builder
 	for _, part := range msg.Content {
 		if part.Text != nil {
-			parts = append(parts, *part.Text)
+			text.WriteString(*part.Text)
 		}
 	}
-	return strings.Join(parts, "\n")
+	return text.String()
 }
 
 func hasPriorUserTurn(messages []gw.Message) bool {

@@ -6,7 +6,6 @@
  */
 
 import type {
-    ContentPart,
     FinishReason,
     MessageContent,
     ResponseFormat,

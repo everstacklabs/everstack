@@ -25,8 +25,10 @@ We will acknowledge your report within 48 hours and provide a timeline for a fix
 
 When deploying Everstack:
 
-- Always use TLS in production
-- Rotate API keys regularly
-- Keep your instance updated to the latest version
-- Use strong database credentials
-- Enable authentication (builtin auth is enabled by default)
+- Always use TLS in production.
+- Rotate API keys regularly.
+- Keep your instance updated to the latest supported version.
+- Use strong, unique database and API-key hash secrets.
+- Enable built-in authentication or OIDC before exposing the dashboard. The
+  local quickstart intentionally sets `EVS_AUTH_MODE=none` and is not a
+  production security profile.

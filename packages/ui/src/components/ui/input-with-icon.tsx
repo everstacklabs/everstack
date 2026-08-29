@@ -35,7 +35,7 @@ const InputWithIcon = React.forwardRef<HTMLDivElement, InputWithIconProps>(
                 {icon && iconPosition === "left" && (
                     <div className={cn("shrink-0", iconClassName)}>
                         {React.isValidElement(icon) && iconSize
-                            ? React.cloneElement(icon as React.ReactElement<any>, {
+                            ? React.cloneElement(icon as React.ReactElement<{ size?: number }>, {
                                 size: iconSize,
                             })
                             : icon}
@@ -53,7 +53,7 @@ const InputWithIcon = React.forwardRef<HTMLDivElement, InputWithIconProps>(
                 {icon && iconPosition === "right" && (
                     <div className={cn("shrink-0", iconClassName)}>
                         {React.isValidElement(icon) && iconSize
-                            ? React.cloneElement(icon as React.ReactElement<any>, {
+                            ? React.cloneElement(icon as React.ReactElement<{ size?: number }>, {
                                 size: iconSize,
                             })
                             : icon}

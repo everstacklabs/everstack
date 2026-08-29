@@ -2,6 +2,7 @@ package config_sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -107,9 +108,13 @@ func (r *Reconciler) loadYAMLToDatabase(ctx context.Context) error {
 				Source:           "config",
 			}
 
-			if err := apiKeyRepo.UpsertConfigKey(ctx, configKey); err != nil {
+			err := apiKeyRepo.UpsertConfigKey(ctx, configKey)
+			switch {
+			case errors.Is(err, provider_api_keys.ErrConfigKeyDuplicatesManual):
+				logger.Infof("config_sync: provider %s already has this credential as a user-managed key, not seeding a config key", config.ProviderName)
+			case err != nil:
 				logger.Errorf("config_sync: failed to sync config API key for %s: %v", config.ProviderName, err)
-			} else {
+			default:
 				logger.Infof("config_sync: successfully synced API key %s for provider %s", configKey.ID, config.ProviderName)
 				// Publish event on successful sync
 				if r.eventBus != nil {

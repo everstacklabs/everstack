@@ -2,6 +2,7 @@ package traces
 
 import (
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 	"regexp"
 	"strings"
 )
@@ -267,7 +268,7 @@ const isGenerationSpanSQL = "(SpanName LIKE 'provider.%' OR SpanAttributes['obse
 // the two argMaxIf calls pick an identical row.
 func latestSuccessfulGenExpr(frag, providerFrag, modelFrag string) string {
 	hasAttr := fmt.Sprintf("(%s != '' OR %s != '')", providerFrag, modelFrag)
-	okCond := fmt.Sprintf("%s AND StatusCode != 'STATUS_CODE_ERROR' AND %s", isGenerationSpanSQL, hasAttr)
+	okCond := fmt.Sprintf("%s AND %s AND %s", isGenerationSpanSQL, otelstatus.IsNotError(otelstatus.Column), hasAttr)
 	anyGenCond := fmt.Sprintf("%s AND %s", isGenerationSpanSQL, hasAttr)
 	const order = "(Timestamp, SpanId)"
 	return fmt.Sprintf(

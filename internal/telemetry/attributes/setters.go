@@ -389,7 +389,13 @@ func SetLLMStreamMetrics(span trace.Span, chunkCount int, firstChunkLatencyMs, t
 		}
 	}
 
-	if firstChunkLatencyMs > 0 {
+	// Record TTFT for any stream that actually produced a chunk, including a
+	// sub-millisecond one. The guard used to be `firstChunkLatencyMs > 0`,
+	// which silently dropped the sample when the first chunk arrived inside
+	// the same millisecond as the request -- a genuine 0 ms TTFT became
+	// indistinguishable from "this was not a stream", and the model-metrics
+	// view counts a sample by the attribute's presence.
+	if chunkCount > 0 && firstChunkLatencyMs >= 0 {
 		attrs = append(attrs, attribute.Int64(LLMStreamTimeToFirstTokenMs, firstChunkLatencyMs))
 	}
 
