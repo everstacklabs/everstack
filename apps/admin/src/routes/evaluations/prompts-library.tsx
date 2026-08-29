@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -14,10 +14,16 @@ import { Button, Loader, toast } from '@everstack/ui/components'
 import { Trash2 } from 'lucide-react'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { ui } from '@everstack/ui'
+import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
 import type { Prompt } from '@/server/prompts'
+import { Trophy } from 'lucide-react'
 
 const {
     Badge,
+    Card,
+    CardContent,
+    CardHeader,
+    CardTitle,
     Input,
     Label,
     Sheet,
@@ -26,8 +32,19 @@ const {
     SheetHeader,
     SheetTitle,
     SheetBody,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
     Textarea,
 } = ui
+
+const VERDICT_RANGE_OPTIONS = [
+    { label: 'Last 24 h', valueMs: 24 * 60 * 60 * 1000 },
+    { label: 'Last 7 d', valueMs: 7 * 24 * 60 * 60 * 1000 },
+    { label: 'Last 30 d', valueMs: 30 * 24 * 60 * 60 * 1000 },
+]
 
 export const Route = createFileRoute('/evaluations/prompts-library')({
     component: EvaluationsPromptsLibraryPage,
@@ -209,4 +226,129 @@ function PromptsLibraryContent() {
         },
     ]
 
+}
+
+type PromptVerdictBreakdown = {
+    dimension: string
+    entries: Array<{
+        groupKey: string
+        rates?: {
+            winRate: number
+            failRate: number
+            drawRate: number
+            noChangeRate: number
+            sampleSize: bigint
+        }
+    }>
+}
+
+function PromptVerdictPanel() {
+    const [rangeMs, setRangeMs] = useState(VERDICT_RANGE_OPTIONS[2].valueMs)
+    const filters = useMemo(() => {
+        const now = Date.now()
+        return {
+            startTime: new Date(now - rangeMs).toISOString(),
+            endTime: new Date(now).toISOString(),
+            groupBy: ['prompt_template_id', 'prompt_version'],
+        }
+    }, [rangeMs])
+    const { data, isLoading } = useOutcomeDashboard(filters)
+    const breakdowns = data?.verdictBreakdowns ?? []
+
+    return (
+        <Card className="m-3 mb-0 shrink-0 border-brand-main-600 bg-brand-main-900/50">
+            <CardHeader className="!pb-2">
+                <div className="flex items-center justify-between gap-3">
+                    <div>
+                        <CardTitle className="flex items-center gap-2 text-sm font-medium text-white">
+                            <Trophy className="h-4 w-4" />
+                            Verdict rates by prompt
+                        </CardTitle>
+                        <p className="mt-1 text-xs text-white/50">
+                            Compare win, fail, draw, and no-change rates by prompt template and version.
+                        </p>
+                    </div>
+                    <Select value={String(rangeMs)} onValueChange={(value) => setRangeMs(Number(value))}>
+                        <SelectTrigger className="w-32">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {VERDICT_RANGE_OPTIONS.map((option) => (
+                                <SelectItem key={option.valueMs} value={String(option.valueMs)}>
+                                    {option.label}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+            </CardHeader>
+            <CardContent className="grid gap-4 !pt-0 lg:grid-cols-2">
+                <VerdictBreakdownTable
+                    title="By prompt version"
+                    breakdown={breakdowns.find((item) => item.dimension === 'prompt_version')}
+                    isLoading={isLoading}
+                />
+                <VerdictBreakdownTable
+                    title="By prompt template"
+                    breakdown={breakdowns.find((item) => item.dimension === 'prompt_template_id')}
+                    isLoading={isLoading}
+                />
+            </CardContent>
+        </Card>
+    )
+}
+
+function VerdictBreakdownTable({
+    title,
+    breakdown,
+    isLoading,
+}: {
+    title: string
+    breakdown?: PromptVerdictBreakdown
+    isLoading: boolean
+}) {
+    if (isLoading) {
+        return <div className="text-xs text-white/40">Loading verdicts...</div>
+    }
+    const entries = breakdown?.entries ?? []
+    if (entries.length === 0) {
+        return (
+            <div className="text-xs text-white/40">
+                <span className="font-medium text-white/60">{title}:</span> no labeled verdicts in this window.
+            </div>
+        )
+    }
+    return (
+        <div className="overflow-x-auto">
+            <div className="mb-2 text-xs font-medium text-white/60">{title}</div>
+            <table className="w-full text-xs">
+                <thead>
+                    <tr className="text-left text-white/40">
+                        <th className="py-1 pr-3 font-medium">Key</th>
+                        <th className="py-1 pr-3 text-right font-medium">Win</th>
+                        <th className="py-1 pr-3 text-right font-medium">Fail</th>
+                        <th className="py-1 pr-3 text-right font-medium">Draw</th>
+                        <th className="py-1 pr-3 text-right font-medium">No change</th>
+                        <th className="py-1 pl-3 text-right font-medium">Sample</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {entries.map((entry) => (
+                        <tr key={entry.groupKey} className="border-t border-brand-main-700/40">
+                            <td className="py-1.5 pr-3"><Badge variant="secondary">{entry.groupKey}</Badge></td>
+                            <td className="py-1.5 pr-3 text-right text-white">{formatVerdictRate(entry.rates?.winRate)}</td>
+                            <td className="py-1.5 pr-3 text-right text-white/80">{formatVerdictRate(entry.rates?.failRate)}</td>
+                            <td className="py-1.5 pr-3 text-right text-white/80">{formatVerdictRate(entry.rates?.drawRate)}</td>
+                            <td className="py-1.5 pr-3 text-right text-white/80">{formatVerdictRate(entry.rates?.noChangeRate)}</td>
+                            <td className="py-1.5 pl-3 text-right text-white/40">{Number(entry.rates?.sampleSize ?? 0).toLocaleString()}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    )
+}
+
+function formatVerdictRate(value?: number): string {
+    return typeof value === 'number' && Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : '-'
 }

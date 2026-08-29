@@ -585,6 +585,19 @@ const (
 	AgentTurnSandboxTools    = "agent.turn.sandbox_tool_calls"
 	AgentTurnNonSandboxTools = "agent.turn.non_sandbox_tool_calls"
 	AgentTurnToolErrors      = "agent.turn.tool_errors"
+
+	// Per-turn outcome snapshot attributes — the inputs that produced the
+	// turn's decision. Used by the verdict-rates breakdown queries (Phase 0c)
+	// to slice outcomes by model + prompt template version + context size.
+	AgentTurnPromptTemplateID    = "agent.turn.prompt_template_id"
+	AgentTurnPromptVersion       = "agent.turn.prompt_version"
+	AgentTurnReasoningTextHash   = "agent.turn.reasoning_text_hash"
+	AgentTurnContextBytesAtStart = "agent.turn.context_bytes_at_decision"
+	// AgentTurnToolResultSummary is a compact "ok=N err=M" string per tool
+	// name, computed from the turn's emitted tool spans. Cardinality stays
+	// bounded by the per-turn tool name set, not per-call.
+	AgentTurnToolResultSummary = "agent.turn.tool_result_summary"
+
 	AgentSessionReadyMs      = "agent.session_ready_ms"
 	AgentMode                = "agent.mode"
 	AgentTaskPermissionMode  = "agent.task_permission_mode"

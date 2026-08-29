@@ -52,6 +52,19 @@ export interface TraceEmitConfig {
   headers?: Record<string, string>;
 }
 
+/**
+ * Canonical fix-attempt verdict values.
+ *
+ * - `win`:        attempt achieved its goal (test passed, bug fixed)
+ * - `fail`:       change was made but the goal was not reached
+ * - `draw`:       change was made, behavioral outcome unchanged
+ * - `no_change`:  no edit emitted (loop / refusal / wasted iterations)
+ */
+export type FixAttemptVerdict = "win" | "fail" | "draw" | "no_change";
+
+/** Reserved score name validated server-side. */
+export const FIX_ATTEMPT_VERDICT_NAME = "fix_attempt_verdict";
+
 type TracesClient = Client<typeof TracesService>;
 
 type MethodInput<K extends keyof TracesClient> = Parameters<TracesClient[K]>[0];
@@ -155,6 +168,47 @@ export class Traces {
       request: MethodInput<"deleteScore">,
       options?: MethodOptions<"deleteScore">,
     ) => this._call("deleteScore", request, options),
+
+    /**
+     * One-line helper to label a trace with the canonical fix-attempt
+     * verdict (`win` | `fail` | `draw` | `no_change`). Wraps `create()`
+     * with the reserved score name and `CATEGORICAL` data type so the
+     * server validator accepts it.
+     *
+     * @example
+     * ```typescript
+     * // After running your test suite against the agent's output:
+     * await client.traces.scores.verdict({
+     *   traceId,
+     *   verdict: testsPass ? "win" : "fail",
+     *   source: "API",
+     *   comment: "ci-run #4821",
+     * });
+     * ```
+     */
+    verdict: (
+      input: {
+        traceId: string;
+        verdict: FixAttemptVerdict;
+        source?: "ANNOTATION" | "API" | "EVAL";
+        observationId?: string;
+        comment?: string;
+      },
+      options?: MethodOptions<"createScore">,
+    ) =>
+      this._call(
+        "createScore",
+        {
+          traceId: input.traceId,
+          name: FIX_ATTEMPT_VERDICT_NAME,
+          dataType: "CATEGORICAL",
+          source: input.source ?? "API",
+          stringValue: input.verdict,
+          observationId: input.observationId,
+          comment: input.comment,
+        } as MethodInput<"createScore">,
+        options,
+      ),
   };
 
   /**

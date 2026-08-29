@@ -126,6 +126,35 @@ type OutcomeDashboardResult struct {
 	TotalEvaluations     uint64                `json:"total_evaluations"`
 	UniqueSessions       uint64                `json:"unique_sessions"`
 	Scores               []OutcomeScoreSummary `json:"scores"`
+	// VerdictRates holds the overall fix_attempt_verdict win/fail/draw/no_change
+	// distribution over the same filter window.
+	VerdictRates VerdictRates `json:"verdict_rates"`
+	// VerdictBreakdowns slices verdict rates by each requested group_by
+	// dimension (model, provider, prompt_template_id, prompt_version, tool_name).
+	VerdictBreakdowns []VerdictBreakdown `json:"verdict_breakdowns,omitempty"`
+}
+
+// VerdictRates is the canonical fix_attempt_verdict distribution.
+// SampleSize is the total number of verdict rows used to compute the rates.
+type VerdictRates struct {
+	WinRate      float64 `json:"win_rate"`
+	FailRate     float64 `json:"fail_rate"`
+	DrawRate     float64 `json:"draw_rate"`
+	NoChangeRate float64 `json:"no_change_rate"`
+	SampleSize   uint64  `json:"sample_size"`
+}
+
+// VerdictBreakdownEntry is one row in a faceted verdict breakdown.
+type VerdictBreakdownEntry struct {
+	GroupKey string       `json:"group_key"`
+	Rates    VerdictRates `json:"rates"`
+}
+
+// VerdictBreakdown groups VerdictBreakdownEntries by the dimension they were
+// sliced on.
+type VerdictBreakdown struct {
+	Dimension string                  `json:"dimension"`
+	Entries   []VerdictBreakdownEntry `json:"entries"`
 }
 
 // OutcomeScoreSummary provides stats for a single score name

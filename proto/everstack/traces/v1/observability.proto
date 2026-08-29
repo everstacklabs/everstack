@@ -263,16 +263,48 @@ message OutcomeScoreSummary {
   double pass_rate = 9;       // for boolean scores: rate of true
 }
 
+// VerdictRates breaks down fix_attempt_verdict categorical scores into the
+// canonical four buckets. Used for per-model/per-prompt outcome comparison.
+// sample_size is the row count over which the rates were computed.
+message VerdictRates {
+  double win_rate = 1;
+  double fail_rate = 2;
+  double draw_rate = 3;
+  double no_change_rate = 4;
+  int64  sample_size = 5;
+}
+
+// VerdictBreakdownEntry is one row in a faceted verdict breakdown — for
+// example "model=claude-opus-4-7 → {win:0.62, fail:0.31, draw:0.05, no_change:0.02}".
+message VerdictBreakdownEntry {
+  string group_key = 1;        // e.g. "claude-opus-4-7"
+  VerdictRates rates = 2;
+}
+
+// VerdictBreakdown groups VerdictBreakdownEntries by the dimension they were
+// sliced on (model, provider, prompt_template_id, prompt_version, tool_name).
+message VerdictBreakdown {
+  string dimension = 1;                          // the group_by dimension
+  repeated VerdictBreakdownEntry entries = 2;
+}
+
 // ── Outcome Dashboard Request/Response ──
 
 message GetOutcomeDashboardRequest {
   MetricsFilter filter = 1;
   string agent_id = 2;        // optional: scope to specific agent
+  // group_by accepts: "model", "provider", "prompt_template_id",
+  // "prompt_version", "tool_name". Empty list = overall only.
+  repeated string group_by = 3;
 }
 
 message GetOutcomeDashboardResponse {
   OutcomeDashboard dashboard = 1;
   repeated OutcomeScoreSummary scores = 2;
+  // Overall fix_attempt_verdict rates across the filter window.
+  VerdictRates verdict_rates = 3;
+  // Faceted verdict rates per dimension requested via group_by.
+  repeated VerdictBreakdown verdict_breakdowns = 4;
 }
 
 // ── Outcome Time Series Request/Response ──
@@ -283,6 +315,9 @@ message GetOutcomeTimeSeriesRequest {
   string aggregation = 3;      // "avg", "rate_true", "rate_false", "count"
   string granularity = 4;      // "minute", "hour", "day"
   string agent_id = 5;         // optional
+  // group_by accepts: "model", "provider", "prompt_template_id",
+  // "prompt_version", "tool_name". Empty = single series.
+  string group_by = 6;
 }
 
 message GetOutcomeTimeSeriesResponse {

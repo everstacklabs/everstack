@@ -28,6 +28,13 @@
 //	1  — usage / network / server error
 //	2  — eval completed but failed threshold check
 //	3  — eval completed but regressed against baseline
+//
+// Verdict gating:
+//
+//	--threshold-verdict win:0.85       requires win_rate >= 0.85
+//	--threshold-verdict draw:0.10      requires draw_rate <= 0.10
+//	--threshold-verdict fail:0.05      requires fail_rate <= 0.05
+//	--threshold-verdict no_change:0.20 requires no_change_rate <= 0.20
 package main
 
 import (
@@ -111,6 +118,8 @@ func runCmd(args []string) int {
 	fs.Var(&scorerIDs, "scorer", "Score config id (repeat for multiple)")
 	thresholds := stringSliceFlag{}
 	fs.Var(&thresholds, "threshold", `Threshold predicate "name=value" or "name>=value" (repeat)`)
+	verdictThresholds := stringSliceFlag{}
+	fs.Var(&verdictThresholds, "threshold-verdict", `fix_attempt_verdict gate "bucket:rate" (win|fail|draw|no_change); repeatable`)
 	baseline := fs.String("baseline", "", "Baseline eval-run id to diff against (optional)")
 	name := fs.String("name", "", "Eval run name (defaults to timestamped)")
 	apiKey := fs.String("api-key", os.Getenv("EVERSTACK_API_KEY"), "API key")
@@ -133,6 +142,11 @@ func runCmd(args []string) int {
 	parsedThresholds, err := parseThresholds(thresholds)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "threshold parse error: %v\n", err)
+		return exitUsageOrServer
+	}
+	parsedVerdictThresholds, err := parseVerdictThresholds(verdictThresholds)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "verdict threshold parse error: %v\n", err)
 		return exitUsageOrServer
 	}
 
@@ -196,7 +210,7 @@ func runCmd(args []string) int {
 		logf("  status=%s completed=%d failed=%d total=%d",
 			status, run.GetCompletedItems(), run.GetFailedItems(), run.GetTotalItems())
 		if status == "completed" || status == "failed" || status == "cancelled" {
-			return gateOnResult(ctx, evalClient, run, parsedThresholds, *baseline, *markdownSummaryPath, logf)
+			return gateOnResult(ctx, evalClient, run, parsedThresholds, parsedVerdictThresholds, *baseline, *markdownSummaryPath, logf)
 		}
 		time.Sleep(*pollInterval)
 	}
@@ -215,6 +229,43 @@ type thresholdResult struct {
 	got     float64
 	present bool
 	passed  bool
+}
+
+type verdictPredicate struct {
+	bucket string
+	rate   float64
+}
+
+func parseVerdictThresholds(specs []string) ([]verdictPredicate, error) {
+	out := make([]verdictPredicate, 0, len(specs))
+	for _, spec := range specs {
+		parts := strings.SplitN(spec, ":", 2)
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("invalid verdict threshold %q (expected bucket:rate)", spec)
+		}
+		bucket := strings.TrimSpace(parts[0])
+		switch bucket {
+		case "win", "fail", "draw", "no_change":
+		default:
+			return nil, fmt.Errorf("invalid verdict bucket %q (allowed: win, fail, draw, no_change)", bucket)
+		}
+		rate, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid rate in %q: %w", spec, err)
+		}
+		if rate < 0 || rate > 1 {
+			return nil, fmt.Errorf("rate must be in [0,1], got %v", rate)
+		}
+		out = append(out, verdictPredicate{bucket: bucket, rate: rate})
+	}
+	return out, nil
+}
+
+func evalVerdictPredicate(predicate verdictPredicate, actual float64) bool {
+	if predicate.bucket == "win" {
+		return actual >= predicate.rate
+	}
+	return actual <= predicate.rate
 }
 
 func parseThresholds(specs []string) ([]thresholdPredicate, error) {
@@ -259,6 +310,7 @@ func gateOnResult(
 	client datasetsconnect.EvalServiceClient,
 	run *datasetspb.EvalRun,
 	thresholds []thresholdPredicate,
+	verdictThresholds []verdictPredicate,
 	baseline string,
 	markdownSummaryPath string,
 	logf func(string, ...interface{}),
@@ -280,6 +332,28 @@ func gateOnResult(
 			fail = true
 		} else {
 			logf("PASS %s: got %.4f %s %.4f", r.scorer, r.got, r.op, r.want)
+		}
+	}
+
+	if len(verdictThresholds) > 0 {
+		rates, ok := extractVerdictRates(run)
+		if !ok {
+			fmt.Fprintf(os.Stderr, "verdict thresholds specified but run.score_summary[%q] is missing; label traces and re-run\n", verdictScoreName)
+			fail = true
+		} else {
+			for _, predicate := range verdictThresholds {
+				actual := rates[predicate.bucket]
+				op := "<="
+				if predicate.bucket == "win" {
+					op = ">="
+				}
+				if evalVerdictPredicate(predicate, actual) {
+					logf("PASS verdict.%s: got %.4f %s %.4f", predicate.bucket, actual, op, predicate.rate)
+				} else {
+					fmt.Fprintf(os.Stderr, "FAIL verdict.%s: got %.4f, want %s %.4f\n", predicate.bucket, actual, op, predicate.rate)
+					fail = true
+				}
+			}
 		}
 	}
 	if fail {
@@ -365,6 +439,26 @@ func evalOp(op string, got, want float64) bool {
 	default:
 		return got == want
 	}
+}
+
+const verdictScoreName = "fix_attempt_verdict"
+
+func extractVerdictRates(run *datasetspb.EvalRun) (map[string]float64, bool) {
+	summary := run.GetScoreSummary()
+	if summary == nil {
+		return nil, false
+	}
+	field, ok := summary.GetFields()[verdictScoreName]
+	if !ok || field == nil || field.GetStructValue() == nil {
+		return nil, false
+	}
+	rates := map[string]float64{}
+	for _, bucket := range []string{"win", "fail", "draw", "no_change"} {
+		if value := field.GetStructValue().GetFields()[bucket]; value != nil {
+			rates[bucket] = value.GetNumberValue()
+		}
+	}
+	return rates, len(rates) > 0
 }
 
 // extractScoreSummary pulls per-scorer mean values out of the EvalRun.

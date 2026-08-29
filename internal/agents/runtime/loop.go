@@ -422,6 +422,10 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		turnSpan.SetAttributes(attribute.String(attrs.ModelRequested, input.Model))
 	}
 
+	// Capture the conversation-bytes-at-decision before this turn appends
+	// any tool results; this is the input-side context size the LLM saw.
+	turnContextBytesAtStart := approxMessagesBytes(state.Messages)
+
 	defer func() {
 		attrs.SetAgentTurnMetrics(turnSpan,
 			int(state.IterationCount),
@@ -438,6 +442,14 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			turnToolCalls-turnSandboxToolCalls,
 			turnToolErrors,
 		)
+		attrs.SetAgentTurnSnapshot(turnSpan, attrs.AgentTurnSnapshot{
+			ContextBytesAtStart: turnContextBytesAtStart,
+			ToolResultSummary:   summarizeToolResults(state.ToolResults),
+			// PromptTemplateID, PromptVersion, ReasoningTextHash intentionally
+			// left blank — populated by a follow-up PR when prompt-template
+			// resolution + reasoning-text capture land. Empty values are
+			// skipped by the setter.
+		})
 		turnSpan.End()
 	}()
 	// Replace turnCtx with span context so child spans are nested under the turn
@@ -1948,6 +1960,69 @@ func finishReasonFromContext(ctx context.Context) string {
 
 func isSandboxToolName(name string) bool {
 	return strings.HasPrefix(name, "sandbox_")
+}
+
+// approxMessagesBytes returns a cheap upper bound on the bytes of context the
+// LLM sees this turn. We only count message text — not media attachments or
+// tool schemas — because the goal is to slice outcome rates by "did the agent
+// have too much context to decide well?", and text dominates that signal in
+// practice. Used by SetAgentTurnSnapshot for verdict-rate breakdowns.
+func approxMessagesBytes(msgs []gw.Message) int64 {
+	var total int64
+	for _, m := range msgs {
+		total += int64(len(m.Role))
+		for _, part := range m.Content {
+			if part.Text != nil {
+				total += int64(len(*part.Text))
+			}
+		}
+	}
+	return total
+}
+
+// summarizeToolResults builds a compact "tool_name=ok:N,err:M" comma-joined
+// string from the turn's tool-result map. Cardinality is bounded by the per-
+// turn tool name set (typically <10), so the resulting attribute stays
+// queryable in ClickHouse without blowing up the high-cardinality budget.
+func summarizeToolResults(results map[string]ToolResultMeta) string {
+	if len(results) == 0 {
+		return ""
+	}
+	type counter struct{ ok, err int }
+	counts := make(map[string]*counter)
+	for _, r := range results {
+		// Tool name lives on the originating tool call, not the result;
+		// callers typically include it in Result. Fall back to "tool" if
+		// upstream code doesn't tag the result with a name.
+		name := r.Result
+		if idx := strings.IndexByte(name, ':'); idx > 0 {
+			name = name[:idx]
+		}
+		if name == "" {
+			name = "tool"
+		}
+		c, ok := counts[name]
+		if !ok {
+			c = &counter{}
+			counts[name] = c
+		}
+		if r.Success {
+			c.ok++
+		} else {
+			c.err++
+		}
+	}
+	names := make([]string, 0, len(counts))
+	for n := range counts {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		c := counts[n]
+		parts = append(parts, fmt.Sprintf("%s=ok:%d,err:%d", n, c.ok, c.err))
+	}
+	return strings.Join(parts, ",")
 }
 
 func sortedURLs(set map[string]struct{}) []string {
