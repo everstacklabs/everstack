@@ -122,7 +122,7 @@ export function HomePage() {
       <div className="w-full max-w-2xl px-6 space-y-6 -mt-8">
         {/* Logo + greeting */}
         <div className="text-center space-y-2">
-          <EverstackLogo className="mx-auto mb-4 h-10" />
+          <EverstackLogo className="mx-auto mb-4" />
           <h1 className="text-2xl font-semibold text-white light:text-brand-main-50">
             {userName ? `Hello ${userName}` : 'How can I help you?'}
           </h1>

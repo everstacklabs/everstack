@@ -268,7 +268,7 @@ function NewChatView({
       <div className="w-full max-w-2xl px-6 space-y-6">
         {/* Logo + heading */}
         <div className="text-center space-y-2">
-          <EverstackLogo className="mx-auto mb-4 h-10" />
+          <EverstackLogo className="mx-auto mb-4" />
           <h1 className="text-2xl font-semibold text-white light:text-brand-main-50">How can I help you?</h1>
           <p className="text-sm text-white/40 light:text-black/40">Manage agents, query traces, and control your platform.</p>
         </div>
