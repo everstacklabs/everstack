@@ -7,10 +7,10 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/gorilla/mux"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/http/handlers"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/gorilla/mux"
 	"github.com/spf13/viper"
 )
 
@@ -48,7 +48,8 @@ func startGatewayServer(ctx context.Context, config *validator.Config, configPat
 		router.HandleFunc("/debug/fastpath/stats", handlers.FastPathStatsHandler).Methods("GET")
 		router.HandleFunc("/debug/fastpath/health", handlers.FastPathHealthHandler).Methods("GET")
 	}
-	_, err = startAPI(ctx, config, configPath, embeddedDefaults, router)
+	runtime := &GatewayAPIRuntime{}
+	_, err = startAPI(ctx, config, configPath, embeddedDefaults, router, runtime)
 	if err != nil {
 		return err
 	}
@@ -65,5 +66,5 @@ func startGatewayServer(ctx context.Context, config *validator.Config, configPat
 		}
 		close(server)
 	}
-	return listenAndServe(ctx, router, uint16(config.Server.Config.Port), uint16(config.Server.Config.ExternalPort), tlsConfig, shutdown)
+	return listenAndServe(ctx, router, uint16(config.Server.Config.Port), uint16(config.Server.Config.ExternalPort), tlsConfig, shutdown, runtime.managedStorageDefaults)
 }

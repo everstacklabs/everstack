@@ -353,7 +353,36 @@ func buildDirectExportConfig(config *validator.Config) telemetry.DirectExportCon
 // StartAPI is the exported entry point for building the gateway API.
 // It can be called by the cloud control plane with a pre-opened SharedDB.
 func StartAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
-	return startAPI(ctx, config, configPath, embeddedDefaults, router)
+	apis, _, err := StartAPIWithRuntime(ctx, config, configPath, embeddedDefaults, router)
+	return apis, err
+}
+
+// GatewayAPIRuntime exposes request wrappers configured while building the
+// gateway API. Embedders that serve the router themselves must install these
+// wrappers after their tenant-authentication middleware.
+type GatewayAPIRuntime struct {
+	managedStorageDefaults storagepkg.ManagedDefaultEnsurer
+}
+
+// StartAPIWithRuntime builds the gateway API and returns the request runtime
+// needed by embedders such as the shared cloud control plane.
+func StartAPIWithRuntime(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, *GatewayAPIRuntime, error) {
+	runtime := &GatewayAPIRuntime{}
+	apis, err := startAPI(ctx, config, configPath, embeddedDefaults, router, runtime)
+	if err != nil {
+		return nil, nil, err
+	}
+	return apis, runtime, nil
+}
+
+// WrapManagedStorageTenantBootstrap provisions a stable managed default after
+// an upstream middleware has established a verified tenant context.
+func (r *GatewayAPIRuntime) WrapManagedStorageTenantBootstrap(next http.Handler) http.Handler {
+	var defaults storagepkg.ManagedDefaultEnsurer
+	if r != nil {
+		defaults = r.managedStorageDefaults
+	}
+	return newManagedStorageTenantBootstrap(defaults).Wrap(next)
 }
 
 // isManagedGateway reports whether this process is a managed/cloud gateway
@@ -381,7 +410,7 @@ func gatewayRuntimeContext(ctx context.Context, sharedMode bool) (context.Contex
 	return ctx, managedGateway
 }
 
-func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router) (*api.API, error) {
+func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router, runtime *GatewayAPIRuntime) (*api.API, error) {
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
 	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
@@ -2866,6 +2895,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	if managedStorage != nil {
 		storageServer.SetManagedStorage(managedStorage.defaults, managedStorage.resolver)
+		if runtime != nil {
+			runtime.managedStorageDefaults = managedStorage.defaults
+		}
 		logger.WithFields("cell_id", managedStorage.cellID).Info("managed storage: Everstack Storage default enabled")
 	}
 	storageUploadReconciler := storagepkg.NewUploadReconciler(
@@ -3573,55 +3605,6 @@ func supportsCatalogProjection(primary *database.Conn) bool {
 }
 
 // legacy loader removed; activation now uses services/config/config.yaml
-
-func listenAndServe(ctx context.Context, router *mux.Router, port uint16, externalPort uint16, tlsConfig *tls.Config, shutdown <-chan os.Signal) error {
-	http2Server := &http2.Server{}
-	// Cookie-session enrichment must wrap the WHOLE handler tree, not
-	// be installed via router.Use(). gorilla/mux's Use() does not
-	// propagate to subrouters, and Connect-RPC services register on
-	// subrouters created via router.PathPrefix(...).Subrouter() in
-	// internal/api/api.go's RegisterHandlerPrefixes. Without this
-	// wrap, calls to /everstack.agents.v1.AgentsService/* never see
-	// the middleware → cloud_user_id stays empty → resolveUserID
-	// falls through to "admin" on every cookie-authenticated request.
-	cookieAuth := cookieSessionAuthMiddleware(func() *sqlx.DB { return cookieSessionAuthDB })
-	wrapped := withInFlight(http_mw.CallDurationHandler(cookieAuth(router)))
-	http1Server := &http.Server{Handler: h2c.NewHandler(wrapped, http2Server), TLSConfig: tlsConfig}
-
-	lc := internalnet.ListenConfig()
-	lis, err := lc.Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
-		return fmt.Errorf("tcp listener on %d failed: %w", port, err)
-	}
-
-	errCh := make(chan error)
-
-	go func() {
-		logger.Debugf("Port: %d, ExternalPort: %d", port, externalPort)
-		if externalPort != 0 && externalPort != port {
-			logger.Infof("server is listening on [::]:%d", externalPort)
-		} else {
-			logger.Infof("server is listening on %s", lis.Addr().String())
-		}
-		if tlsConfig != nil {
-			// we don't need to pass the files here, because we already initialized the TLS config on the server
-			errCh <- http1Server.ServeTLS(lis, "", "")
-		} else {
-			errCh <- http1Server.Serve(lis)
-		}
-	}()
-
-	select {
-	case err := <-errCh:
-		return fmt.Errorf("error starting server: %w", err)
-	case <-shutdown:
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		return shutdownServer(ctx, http1Server)
-	case <-ctx.Done():
-		return shutdownServer(ctx, http1Server)
-	}
-}
 
 func shutdownServer(ctx context.Context, server *http.Server) error {
 	// Shut down sandbox proxy first (before agents, so in-flight proxy requests drain)
