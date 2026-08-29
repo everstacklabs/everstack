@@ -15,6 +15,14 @@ describe('EverstackLogo', () => {
     expect(logo.style.height).toBe('32px')
   })
 
+  it('uses an explicit compact mark size', () => {
+    const { getByRole } = render(<EverstackLogo size="sm" />)
+    const logo = getByRole('img', { name: 'Everstack' })
+
+    expect(logo.style.width).toBe('23px')
+    expect(logo.style.height).toBe('24px')
+  })
+
   it('uses an explicit compact wordmark size', () => {
     const { getByRole } = render(
       <EverstackLogo variant="wordmark" size="sm" />,
