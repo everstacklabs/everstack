@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useEffect, useRef, useState } from 'react';
-import mermaid from 'mermaid';
+import mermaid from "mermaid";
+import { useEffect, useRef, useState } from "react";
 
 let initialized = false;
 
@@ -10,19 +10,19 @@ function initMermaid() {
   initialized = true;
   mermaid.initialize({
     startOnLoad: false,
-    theme: 'dark',
+    theme: "dark",
     themeVariables: {
-      primaryColor: '#1e293b',
-      primaryTextColor: '#e2e8f0',
-      primaryBorderColor: '#475569',
-      lineColor: '#64748b',
-      secondaryColor: '#0f172a',
-      tertiaryColor: '#1e293b',
-      fontFamily: 'ui-sans-serif, system-ui, sans-serif',
-      fontSize: '14px',
+      primaryColor: "#1e293b",
+      primaryTextColor: "#e2e8f0",
+      primaryBorderColor: "#475569",
+      lineColor: "#64748b",
+      secondaryColor: "#0f172a",
+      tertiaryColor: "#1e293b",
+      fontFamily: "ui-sans-serif, system-ui, sans-serif",
+      fontSize: "14px",
     },
     flowchart: {
-      curve: 'monotoneX',
+      curve: "monotoneX",
       padding: 16,
       htmlLabels: true,
     },
@@ -36,7 +36,7 @@ let counter = 0;
 
 export function Mermaid({ chart }: { chart: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [svg, setSvg] = useState<string>('');
+  const [svg, setSvg] = useState<string>("");
   const idRef = useRef(`mermaid-${counter++}`);
 
   useEffect(() => {
@@ -50,7 +50,7 @@ export function Mermaid({ chart }: { chart: string }) {
         if (!cancelled) setSvg(rendered);
       })
       .catch((err) => {
-        console.error('Mermaid render error:', err);
+        console.error("Mermaid render error:", err);
       });
 
     return () => {

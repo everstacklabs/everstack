@@ -208,13 +208,13 @@ message CreateResponseRequest {
   ReasoningConfig reasoning = 9;
 
   // Maximum number of output tokens
-  int32 max_output_tokens = 10;
+  optional int32 max_output_tokens = 10;
 
   // Sampling temperature (0 to 2, default 1)
-  float temperature = 11;
+  optional float temperature = 11;
 
   // Top-p sampling (0 to 1, default 1)
-  float top_p = 12;
+  optional float top_p = 12;
 
   // Truncation strategy for long contexts
   TruncationStrategy truncation = 13;

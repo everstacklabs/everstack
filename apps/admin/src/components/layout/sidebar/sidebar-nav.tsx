@@ -24,6 +24,7 @@ import React, {
     type ReactNode,
 } from 'react'
 import { SideNavContext } from '../main-nav'
+import { EverstackLogo } from '@/components/brand/everstack-logo'
 
 const { Tooltip, TooltipProvider } = ui
 

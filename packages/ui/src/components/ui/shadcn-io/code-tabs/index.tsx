@@ -51,13 +51,19 @@ function CodeTabsContent({
     string
   >>(codes); // Start with raw codes for instant rendering
 
+  const themeLight = themes.light;
+  const themeDark = themes.dark;
+
   React.useEffect(() => {
     async function loadHighlightedCode() {
       try {
         const newHighlightedCodes: Record<string, string> = {};
 
         for (const [command, val] of Object.entries(codes)) {
-          const highlighted = await highlightClientCode(val, lang, themes);
+          const highlighted = await highlightClientCode(val, lang, {
+            light: themeLight,
+            dark: themeDark,
+          });
 
           newHighlightedCodes[command] = highlighted ?? val;
         }
@@ -68,7 +74,7 @@ function CodeTabsContent({
       }
     }
     loadHighlightedCode();
-  }, [resolvedTheme, lang, themes.light, themes.dark, codes]);
+  }, [resolvedTheme, lang, themeLight, themeDark, codes]);
 
   return (
     <>

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
 // CHStore aggregates error spans in `otel_traces` into issue groups.
@@ -72,11 +73,11 @@ type TrendPoint struct {
 }
 
 // errorStatusClause matches an error span regardless of which OTel-status
-// spelling the writer used. The collector here writes the short "Error", while
-// other parts of the codebase emit "ERROR" or the enum name
-// "STATUS_CODE_ERROR"; ClickHouse "=" is case-sensitive, so we lower-case and
-// compare against every known form.
-const errorStatusClause = "lower(StatusCode) IN ('error', 'status_code_error')"
+// spelling the writer used. The predicate itself now lives in
+// internal/telemetry/otelstatus so every reader of otel_traces shares one
+// definition; this alias is kept because the SQL below reads better with a
+// short local name.
+var errorStatusClause = otelstatus.IsError(otelstatus.Column)
 
 // issueSource is the unioned, tenant- and time-scoped set of error events that
 // feed the issue aggregation. It has two branches:

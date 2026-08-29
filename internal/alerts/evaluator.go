@@ -10,6 +10,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 	"github.com/google/uuid"
 )
 
@@ -441,9 +442,9 @@ func metricSelectExprRaw(metric string) (string, error) {
 	switch metric {
 	// ─── Error metrics ───────────────────────────────────────────────
 	case "error_rate":
-		return "countIf(StatusCode = 'STATUS_CODE_ERROR') / greatest(count(), 1)", nil
+		return "countIf(" + otelstatus.IsError(otelstatus.Column) + ") / greatest(count(), 1)", nil
 	case "error_count":
-		return "toFloat64(countIf(StatusCode = 'STATUS_CODE_ERROR'))", nil
+		return "toFloat64(countIf(" + otelstatus.IsError(otelstatus.Column) + "))", nil
 
 	// ─── Latency metrics ─────────────────────────────────────────────
 	case "avg_latency_ms":

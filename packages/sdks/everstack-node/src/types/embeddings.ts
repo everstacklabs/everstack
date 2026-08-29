@@ -2,8 +2,6 @@
  * Embeddings types
  */
 
-import type { Usage } from "./common.js";
-
 /**
  * Input for embeddings (single string or array)
  */

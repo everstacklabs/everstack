@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
 // TraceByIDHandler retrieves all spans for a specific trace
@@ -382,7 +383,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 				maxIf(Duration, ParentSpanId = ''),
 				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
 			)) as total_duration,
-			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
+			countIf(`+otelstatus.IsError(otelstatus.Column)+`) as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
 			argMaxIf(coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.resolved'], ''), ''), Timestamp, SpanAttributes['model.served'] != '' OR SpanAttributes['model.resolved'] != '') as served_model,
@@ -600,7 +601,7 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 				maxIf(Duration, ParentSpanId = ''),
 				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
 			)) as total_duration,
-			countIf(StatusCode = 'STATUS_CODE_ERROR') as error_count,
+			countIf(`+otelstatus.IsError(otelstatus.Column)+`) as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
 			argMaxIf(coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.resolved'], ''), ''), Timestamp, SpanAttributes['model.served'] != '' OR SpanAttributes['model.resolved'] != '') as served_model,

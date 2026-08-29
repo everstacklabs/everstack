@@ -53,9 +53,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "delete": {
         "operationId": "AgentsService_DeleteAgentTrigger",
@@ -99,9 +97,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "patch": {
         "operationId": "AgentsService_UpdateAgentTrigger",
@@ -147,9 +143,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agent-triggers/{id}/test": {
@@ -197,9 +191,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agent-triggers/{triggerId}/executions": {
@@ -263,9 +255,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents": {
@@ -351,9 +341,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "post": {
         "summary": "Agent CRUD",
@@ -390,9 +378,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/import/opencode": {
@@ -430,9 +416,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/memories/{memoryId}": {
@@ -478,9 +462,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "patch": {
         "operationId": "AgentsService_UpdateAgentMemory",
@@ -526,9 +508,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/memories/{memoryId}/deactivate": {
@@ -576,9 +556,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/memory/setup": {
@@ -617,9 +595,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/reviews": {
@@ -700,9 +676,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/reviews/{reviewId}": {
@@ -748,9 +722,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/reviews/{reviewId}/submit": {
@@ -799,9 +771,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/sessions": {
@@ -884,9 +854,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "post": {
         "summary": "Session management",
@@ -923,9 +891,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/sessions/{id}": {
@@ -971,9 +937,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/sessions/{sessionId}/cancel": {
@@ -1021,9 +985,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/sessions/{sessionId}/complete": {
@@ -1071,9 +1033,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/sessions/{sessionId}/spawn-nodes": {
@@ -1137,9 +1097,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/sessions/{sessionId}/steer": {
@@ -1187,9 +1145,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/sessions/{sessionId}/turns": {
@@ -1238,9 +1194,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/sessions/{sessionId}/turns/stream": {
@@ -1298,9 +1252,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/spawn-trees/{treeId}": {
@@ -1347,9 +1299,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/{agentId}/deploy": {
@@ -1397,9 +1347,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/{agentId}/deployments": {
@@ -1463,9 +1411,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/{agentId}/memories": {
@@ -1553,9 +1499,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "post": {
         "operationId": "AgentsService_CreateAgentMemory",
@@ -1601,9 +1545,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/{agentId}/triggers": {
@@ -1649,9 +1591,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "post": {
         "operationId": "AgentsService_CreateAgentTrigger",
@@ -1697,9 +1637,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/{id}": {
@@ -1745,9 +1683,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "delete": {
         "operationId": "AgentsService_DeleteAgent",
@@ -1791,9 +1727,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "patch": {
         "operationId": "AgentsService_UpdateAgent",
@@ -1839,9 +1773,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/agents/{id}/export/opencode": {
@@ -1887,9 +1819,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/deployments/keys/{keyId}": {
@@ -1935,9 +1865,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/deployments/{deploymentId}/invocations": {
@@ -2001,9 +1929,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/deployments/{deploymentId}/keys": {
@@ -2049,9 +1975,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "post": {
         "operationId": "AgentsService_CreateDeploymentKey",
@@ -2097,9 +2021,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/deployments/{id}": {
@@ -2145,9 +2067,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "patch": {
         "operationId": "AgentsService_UpdateDeployment",
@@ -2193,9 +2113,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/integrations/github/installations": {
@@ -2233,9 +2151,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/integrations/github/installations/link": {
@@ -2273,9 +2189,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/integrations/github/installations/{installationId}": {
@@ -2322,9 +2236,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/integrations/github/installations/{installationId}/repos": {
@@ -2397,9 +2309,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/integrations/github/installations/{installationId}/repos/{owner}/{repo}/branches": {
@@ -2480,9 +2390,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox": {
@@ -2521,9 +2429,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/crons": {
@@ -2587,9 +2493,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "post": {
         "summary": "Crons",
@@ -2626,9 +2530,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/crons/{id}": {
@@ -2675,9 +2577,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "patch": {
         "operationId": "AgentsService_UpdateCron",
@@ -2724,9 +2624,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/instances": {
@@ -2798,9 +2696,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/instances/{sandboxId}": {
@@ -2846,9 +2742,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/overview": {
@@ -2886,9 +2780,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/recreate": {
@@ -2926,9 +2818,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/templates": {
@@ -2957,9 +2847,7 @@
             }
           }
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/templates/{templateId}": {
@@ -2998,9 +2886,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/triggers": {
@@ -3073,9 +2959,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/webhooks": {
@@ -3139,9 +3023,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "post": {
         "summary": "Webhooks",
@@ -3178,9 +3060,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/webhooks/{id}": {
@@ -3227,9 +3107,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sandboxId}/events": {
@@ -3302,9 +3180,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sandboxId}/executions": {
@@ -3368,9 +3244,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sandboxId}/revive": {
@@ -3418,9 +3292,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sandboxId}/ssh/access": {
@@ -3468,9 +3340,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sandboxId}/ssh/access/{userId}": {
@@ -3524,9 +3394,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sandboxId}/ssh/info": {
@@ -3572,9 +3440,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sandboxId}/stop": {
@@ -3622,9 +3488,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sandboxId}/terminate": {
@@ -3672,9 +3536,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sessionId}": {
@@ -3720,9 +3582,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sessionId}/ports": {
@@ -3768,9 +3628,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "post": {
         "summary": "Port Exposure",
@@ -3817,9 +3675,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sessionId}/ports/detect": {
@@ -3865,9 +3721,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sessionId}/ports/{port}": {
@@ -3922,9 +3776,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/sandbox/{sessionId}/stats": {
@@ -3970,9 +3822,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/settings/ssh-keys": {
@@ -4018,9 +3868,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       },
       "post": {
         "operationId": "AgentsService_AddSSHKey",
@@ -4056,9 +3904,7 @@
           },
           "required": true
         },
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     },
     "/v1/settings/ssh-keys/{keyId}": {
@@ -4105,9 +3951,7 @@
             }
           }
         ],
-        "tags": [
-          "AgentsService"
-        ]
+        "tags": ["AgentsService"]
       }
     }
   },
@@ -4601,9 +4445,7 @@
       },
       "protobufNullValue": {
         "type": "string",
-        "enum": [
-          "NULL_VALUE"
-        ],
+        "enum": ["NULL_VALUE"],
         "default": "NULL_VALUE",
         "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
       },

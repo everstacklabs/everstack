@@ -21,6 +21,8 @@ import (
 //	dev build                  -> unlimited
 //	managed tenant, plan known -> that plan's limits (from pkg/plans)
 //	managed tenant, plan nil   -> unlimited (legacy bypass, incremental rollout)
+//	managed tenant, tier resolved, shadow on  -> unlimited, limits logged
+//	managed tenant, tier resolved, shadow off -> that plan's limits
 //	active license             -> the license state's limits (grace included)
 //	otherwise                  -> CE limits (= free plan)
 //

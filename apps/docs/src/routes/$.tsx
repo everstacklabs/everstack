@@ -1,4 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
+import { File, Files, Folder } from "fumadocs-ui/components/files";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { TypeTable } from "fumadocs-ui/components/type-table";
 import { DocsLayout } from "fumadocs-ui/layouts/docs";
 import {
   DocsBody,
@@ -7,27 +12,22 @@ import {
   DocsTitle,
 } from "fumadocs-ui/layouts/docs/page";
 import defaultMdxComponents from "fumadocs-ui/mdx";
-import { Tab, Tabs } from "fumadocs-ui/components/tabs";
-import { Step, Steps } from "fumadocs-ui/components/steps";
-import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
-import { File, Files, Folder } from "fumadocs-ui/components/files";
-import { TypeTable } from "fumadocs-ui/components/type-table";
-import { APIPlayground } from "@/components/api-playground";
-import { addMethodBadges } from "@/components/method-badge";
-import {
-  APILayout,
-  APIHeader,
-  APIContent,
-  APITryIt,
-  APIRequest,
-  APIResponse,
-} from "@/components/api-layout";
-import { Mermaid } from "@/components/mermaid";
-import * as ProviderIcons from "@/components/provider-icons";
-import { source } from "@/lib/source";
-import { baseOptions } from "@/lib/layout.shared";
 import { BookOpen, Boxes, Code, Rocket, Terminal } from "lucide-react";
 import { type ComponentType, useMemo } from "react";
+import {
+  APIContent,
+  APIHeader,
+  APILayout,
+  APIRequest,
+  APIResponse,
+  APITryIt,
+} from "@/components/api-layout";
+import { APIPlayground } from "@/components/api-playground";
+import { Mermaid } from "@/components/mermaid";
+import { addMethodBadges } from "@/components/method-badge";
+import * as ProviderIcons from "@/components/provider-icons";
+import { baseOptions } from "@/lib/layout.shared";
+import { source } from "@/lib/source";
 
 export const Route = createFileRoute("/$")({
   component: Page,
@@ -83,8 +83,7 @@ function Page() {
   }
 
   const MDX = page.data.body as ComponentType<{
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    components?: Record<string, any>;
+    components?: Record<string, ComponentType<Record<string, unknown>>>;
   }>;
   const isFull = (page.data as { full?: boolean }).full === true;
   const includeRoot = !ROOT_INDEX_URLS.has(page.url);
@@ -96,8 +95,7 @@ function Page() {
       sidebar={{
         tabs: {
           transform(option) {
-            const iconClass =
-              "w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5";
+            const iconClass = "w-6 h-6 mt-1.5 lg:w-4.5 lg:h-4.5 lg:mt-0.5";
             const icons: Record<string, React.ReactNode> = {
               "getting-started": <BookOpen className={iconClass} />,
               sdks: <Boxes className={iconClass} />,

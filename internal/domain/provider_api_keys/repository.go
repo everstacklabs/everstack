@@ -2,8 +2,16 @@ package provider_api_keys
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrConfigKeyDuplicatesManual is returned by UpsertConfigKey when a
+// user-managed key already holds the same credential for that provider
+// configuration. It reports that no config key was written, which is the
+// intended outcome rather than a failure: the credential is already served by
+// the row its owner controls.
+var ErrConfigKeyDuplicatesManual = errors.New("config API key duplicates a user-managed key")
 
 // ProviderAPIKey represents a single API key for a provider configuration
 type ProviderAPIKey struct {
@@ -39,7 +47,9 @@ type Repository interface {
 	// GetByID retrieves a single API key by ID
 	GetByID(ctx context.Context, id string) (*ProviderAPIKey, error)
 
-	// UpsertConfigKey upserts a config-sourced API key (special handling)
+	// UpsertConfigKey upserts a config-sourced API key (special handling).
+	// It returns ErrConfigKeyDuplicatesManual, and writes nothing, when a
+	// user-managed key already holds the same credential.
 	UpsertConfigKey(ctx context.Context, key *ProviderAPIKey) error
 
 	// DeactivateConfigKeys marks all config-sourced keys as inactive for a provider

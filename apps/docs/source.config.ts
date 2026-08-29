@@ -1,8 +1,8 @@
-import { defineConfig, defineDocs } from 'fumadocs-mdx/config';
-import { remarkMdxMermaid } from 'fumadocs-core/mdx-plugins';
+import { remarkMdxMermaid } from "fumadocs-core/mdx-plugins";
+import { defineConfig, defineDocs } from "fumadocs-mdx/config";
 
 export const docs = defineDocs({
-  dir: 'content/docs',
+  dir: "content/docs",
   docs: {
     postprocess: {
       includeProcessedMarkdown: true,
@@ -15,8 +15,8 @@ export default defineConfig({
     remarkPlugins: [remarkMdxMermaid],
     rehypeCodeOptions: {
       themes: {
-        light: 'github-light-default',
-        dark: 'one-dark-pro',
+        light: "github-light-default",
+        dark: "one-dark-pro",
       },
     },
   },

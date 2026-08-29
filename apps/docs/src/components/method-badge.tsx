@@ -1,4 +1,4 @@
-import type { Root, Node } from "fumadocs-core/page-tree";
+import type { Node, Root } from "fumadocs-core/page-tree";
 import { createElement } from "react";
 
 const METHOD_STYLES: Record<string, string> = {

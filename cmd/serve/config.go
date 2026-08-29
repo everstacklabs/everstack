@@ -68,6 +68,13 @@ type EmbeddedDefaults struct {
 	// Used by the cloud control plane to inject WorkOS-based authentication.
 	// When nil, the builtin self-hosted auth (email/password + magic link) is used.
 	AuthProvider AuthProvider
+
+	// EmailCodeSender delivers the evs.run site-claim verification code.
+	// Community builds ship no outbound email provider, so this is nil and the
+	// hosting server falls back to logging the code; the cloud control plane
+	// injects a provider-backed sender. Routing delivery through this slot is
+	// what keeps cmd/ free of any import from services/.
+	EmailCodeSender func(ctx context.Context, to, code string) error
 }
 
 func managedBillingUsageURL(defaults *EmbeddedDefaults) string {

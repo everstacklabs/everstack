@@ -543,6 +543,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				"traces_enabled", tracesEnabled,
 				"tracing_config_present", otelCfg.TracingConfig != nil,
 			).Info("OpenTelemetry initialized")
+
+			// Keep one span per minute flowing into otel_traces even with
+			// zero traffic, so pipeline-freshness alerts fire on real
+			// ingestion breakage rather than on an idle environment.
+			if tracesEnabled {
+				stopHeartbeat := telemetry.StartHeartbeat(tel, telemetry.DefaultHeartbeatInterval)
+				base := globalOTELShutdown
+				globalOTELShutdown = func() {
+					stopHeartbeat()
+					base()
+				}
+			}
 		}
 	}
 
@@ -585,6 +597,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
+	}
+
+	if managedGateway && cookieSessionAuthDB != nil {
+		enterprise.SetPlanTierResolver(enterprise.NewDBPlanTierResolver(cookieSessionAuthDB, time.Minute))
 	}
 
 	// Initialize CQRS system and inject into context for downstream services/middleware
@@ -2724,7 +2740,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// unconditional: when EVS_HOSTING_R2_* is unset, buildHostingServer returns
 	// a server that answers Unavailable rather than nothing at all, which is a
 	// far better signal than a 404 for a service that is supposed to exist.
-	hostingServer, hostingEnabled := buildHostingServer(ctx, initRes)
+	hostingServer, hostingEnabled := buildHostingServer(ctx, initRes, embeddedDefaults)
 	if err := apis.RegisterService(ctx, hostingServer); err != nil {
 		return nil, err
 	}

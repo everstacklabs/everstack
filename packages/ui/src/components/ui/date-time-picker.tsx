@@ -7,7 +7,6 @@ import { Label } from "./label"
 import { Button } from "./button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select"
 import type { DateRange } from "react-day-picker"
-import { Popover, PopoverContent, PopoverTrigger } from "./popover"
 import { z } from "zod"
 
 // Validation schemas
@@ -16,14 +15,6 @@ const timeObjectSchema = z.object({
     minute: z.number().min(0).max(59),
     second: z.number().min(0).max(59),
     period: z.enum(['AM', 'PM'])
-})
-
-const dateRangeSchema = z.object({
-    from: z.date(),
-    to: z.date()
-}).refine((data) => data.to >= data.from, {
-    message: "End date must be after start date",
-    path: ["to"]
 })
 
 // Function to validate that a date + time combination is not in the future
@@ -118,7 +109,7 @@ export function DateTimePicker({
         try {
             timeObjectSchema.parse(timeObj)
             return null
-        } catch (error) {
+        } catch {
             return "Invalid time format"
         }
     }

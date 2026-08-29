@@ -13,7 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
-	"github.com/everstacklabs/everstack/internal/telemetry/cost"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/tokens"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -27,14 +27,14 @@ var globalTokenEstimator = tokens.NewEstimator()
 type TracingMiddleware struct {
 	provider          gw.Provider
 	catalogCache      *catalog.Cache
-	costCalculator    *cost.Calculator
+	costCalculator    *metrics.CostCalculator
 	selectedKeyID     string
 	selectedKeyName   string
 	selectedKeySource string
 }
 
 // SetCostCalculator sets the cost calculator for the middleware
-func (m *TracingMiddleware) SetCostCalculator(calc *cost.Calculator) {
+func (m *TracingMiddleware) SetCostCalculator(calc *metrics.CostCalculator) {
 	m.costCalculator = calc
 }
 
@@ -50,7 +50,7 @@ func NewMiddlewareWithCatalog(provider gw.Provider, catalogCache *catalog.Cache)
 	return &TracingMiddleware{
 		provider:       provider,
 		catalogCache:   catalogCache,
-		costCalculator: cost.NewCalculator(catalogCache),
+		costCalculator: metrics.NewCostCalculatorFromCache(catalogCache),
 	}
 }
 
@@ -66,7 +66,7 @@ func NewMiddlewareWithKey(provider gw.Provider, catalogCache *catalog.Cache, key
 		selectedKeySource: keySource,
 	}
 	if catalogCache != nil {
-		m.costCalculator = cost.NewCalculator(catalogCache)
+		m.costCalculator = metrics.NewCostCalculatorFromCache(catalogCache)
 	}
 	return m
 }
@@ -195,28 +195,11 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			int64(resp.Usage.TotalTokens),
 		)
 
-		// Record detailed token breakdown if available
-		var promptBreakdown, completionBreakdown *attrs.TokenBreakdown
-		if resp.Usage.PromptDetails != nil {
-			promptBreakdown = &attrs.TokenBreakdown{
-				CachedTokens:     int64(resp.Usage.PromptDetails.CachedTokens),
-				CacheReadTokens:  int64(resp.Usage.PromptDetails.CacheReadTokens),
-				CacheWriteTokens: int64(resp.Usage.PromptDetails.CacheWriteTokens),
-				ReasoningTokens:  int64(resp.Usage.PromptDetails.ReasoningTokens),
-				AudioTokens:      int64(resp.Usage.PromptDetails.AudioTokens),
-				ImageTokens:      int64(resp.Usage.PromptDetails.ImageTokens),
-				TextTokens:       int64(resp.Usage.PromptDetails.TextTokens),
-			}
-		}
-		if resp.Usage.CompletionDetails != nil {
-			completionBreakdown = &attrs.TokenBreakdown{
-				CachedTokens:    int64(resp.Usage.CompletionDetails.CachedTokens),
-				ReasoningTokens: int64(resp.Usage.CompletionDetails.ReasoningTokens),
-				AudioTokens:     int64(resp.Usage.CompletionDetails.AudioTokens),
-				ImageTokens:     int64(resp.Usage.CompletionDetails.ImageTokens),
-				TextTokens:      int64(resp.Usage.CompletionDetails.TextTokens),
-			}
-		}
+		// Record detailed token breakdown if available. This shares
+		// tokenBreakdowns with the streaming path deliberately: the copy
+		// that used to live here had drifted and dropped
+		// CacheRead/CacheWrite from the completion details.
+		promptBreakdown, completionBreakdown := tokenBreakdowns(&resp.Usage)
 
 		// Estimate per-message token counts when detailed granularity is enabled
 		var perMessageTokens []int
@@ -230,14 +213,15 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 		// Calculate costs if calculator is available
 		if m.costCalculator != nil {
-			breakdown := m.costCalculator.Calculate(
+			breakdown := m.costCalculator.CalculateCost(
 				m.provider.Name(),
 				resp.Model,
-				int64(resp.Usage.PromptTokens),
-				int64(resp.Usage.CompletionTokens),
+				resp.Usage.PromptTokens,
+				resp.Usage.CompletionTokens,
+				resp.Usage.CacheReadCount(),
 			)
 
-			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.TotalCost)
+			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.EstimatedUSD)
 
 			// Also set usage_details JSON for consistency with cost_details
 			usageDetailsJSON := attrs.SerializeToJSON(map[string]int64{
@@ -253,7 +237,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			attrs.SetTokenEfficiency(span,
 				int64(resp.Usage.TotalTokens),
 				latencyMs,
-				breakdown.TotalCost,
+				breakdown.EstimatedUSD,
 			)
 
 			// Also record latency
@@ -450,13 +434,14 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			if model == "" {
 				model = req.Model
 			}
-			breakdown := m.costCalculator.Calculate(
+			breakdown := m.costCalculator.CalculateCost(
 				m.provider.Name(),
 				model,
-				int64(streamUsage.PromptTokens),
-				int64(streamUsage.CompletionTokens),
+				streamUsage.PromptTokens,
+				streamUsage.CompletionTokens,
+				streamUsage.CacheReadCount(),
 			)
-			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.TotalCost)
+			attrs.SetLLMCost(span, breakdown.InputCost, breakdown.OutputCost, breakdown.EstimatedUSD)
 		}
 	}
 	if streamModel != "" {
@@ -596,13 +581,14 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 
 	// Calculate and record costs if calculator available
 	if m.costCalculator != nil {
-		breakdown := m.costCalculator.Calculate(
+		breakdown := m.costCalculator.CalculateCost(
 			m.provider.Name(),
 			req.Model,
-			int64(resp.Usage.PromptTokens),
+			resp.Usage.PromptTokens,
 			0, // No output tokens for embeddings
+			0, // Embeddings are not served from a prompt cache
 		)
-		attrs.SetLLMCost(span, breakdown.InputCost, 0, breakdown.TotalCost)
+		attrs.SetLLMCost(span, breakdown.InputCost, 0, breakdown.EstimatedUSD)
 	}
 
 	// Record token usage
