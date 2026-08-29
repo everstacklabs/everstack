@@ -1,7 +1,3 @@
-<div align="center">
-  <a href="https://github.com/everstacklabs/everstack">
-    <img src="apps/admin/public/everstack-logo.svg" alt="Everstack" width="112" />
-  </a>
 
   <h1>Everstack</h1>
 
