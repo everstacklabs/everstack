@@ -183,18 +183,6 @@ function DeviceAuthorizationPage() {
 }
 
 function DeviceShell({ children }: { children: ReactNode }) {
-  return (
-    <AuthLayout>
-      <main className="w-full max-w-md">
-        <div className="mb-6 flex justify-center">
-          <EverstackLogo variant="wordmark" className="h-9" />
-        </div>
-        <section className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-6 shadow-2xl shadow-black/20 light:border-zinc-200 light:bg-white sm:p-7">
-          {children}
-        </section>
-      </main>
-    </AuthLayout>
-  )
 }
 
 function PermissionRow({ label }: { label: string }) {

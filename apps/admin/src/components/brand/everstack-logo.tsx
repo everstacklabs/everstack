@@ -15,6 +15,7 @@ export function EverstackLogo({
   className,
   ...props
 }: EverstackLogoProps) {
-  const asset = variant === 'mark' ? 'everstack-mark' : 'everstack-wordmark'
+  const isMark = variant === 'mark'
+  const asset = isMark ? 'everstack-mark' : 'everstack-wordmark'
 
 }
