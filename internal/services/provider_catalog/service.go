@@ -13,15 +13,21 @@ import (
 
 // ModelMetadata represents metadata about a specific model
 type ModelMetadata struct {
-	Name            string
-	DisplayName     string
-	MaxTokens       int64
-	Capabilities    []string
-	InputCostPer1K  float64
-	OutputCostPer1K float64
-	Status          string
-	ReleaseDate     string
-	AddedInVersion  string
+	Name             string
+	DisplayName      string
+	MaxTokens        int64
+	MaxOutputTokens  int64
+	Capabilities     []string
+	InputModalities  []string
+	OutputModalities []string
+	StructuredOutput bool
+	Parameters       []validator.ModelParameter
+	Variants         []validator.ModelVariant
+	InputCostPer1K   float64
+	OutputCostPer1K  float64
+	Status           string
+	ReleaseDate      string
+	AddedInVersion   string
 }
 
 // ModelFamily represents a family of models
@@ -267,15 +273,21 @@ func (s *Service) buildCatalog() error {
 		// Convert models
 		for _, model := range providerConfig.Models {
 			entry.Models = append(entry.Models, ModelMetadata{
-				Name:            model.Name,
-				DisplayName:     model.DisplayName,
-				MaxTokens:       int64(model.MaxTokens),
-				Capabilities:    model.Capabilities,
-				InputCostPer1K:  model.InputCost,
-				OutputCostPer1K: model.OutputCost,
-				Status:          model.Status,
-				ReleaseDate:     model.ReleaseDate,
-				AddedInVersion:  model.AddedInVersion,
+				Name:             model.Name,
+				DisplayName:      model.DisplayName,
+				MaxTokens:        int64(model.MaxTokens),
+				MaxOutputTokens:  int64(model.MaxOutputTokens),
+				Capabilities:     model.Capabilities,
+				InputModalities:  model.InputModalities,
+				OutputModalities: model.OutputModalities,
+				StructuredOutput: model.StructuredOutput,
+				Parameters:       model.Parameters,
+				Variants:         model.Variants,
+				InputCostPer1K:   model.InputCost,
+				OutputCostPer1K:  model.OutputCost,
+				Status:           model.Status,
+				ReleaseDate:      model.ReleaseDate,
+				AddedInVersion:   model.AddedInVersion,
 			})
 		}
 		sortModelsByReleaseDate(entry.Models)

@@ -24,6 +24,7 @@ message ContentPart {
     string tool_call_id = 5;
     string function_call = 6;
   }
+  string provider_json = 7;
 }
 
 // Tool call function details
@@ -71,11 +72,19 @@ message Message {
 }
 
 message SamplingParams {
-  float temperature = 1;
-  float top_p = 2;
-  int32 max_tokens = 3;
+  optional float temperature = 1;
+  optional float top_p = 2;
+  optional int32 max_tokens = 3;
   repeated string stop = 4;
-  int32 max_completion_tokens = 5;
+  optional int32 max_completion_tokens = 5;
+  optional string reasoning_effort = 6;
+  optional int32 reasoning_budget_tokens = 7;
+  optional bool reasoning_enabled = 8;
+  optional float frequency_penalty = 9;
+  optional float presence_penalty = 10;
+  optional int32 top_k = 11;
+  optional int64 seed = 12;
+  optional string verbosity = 13;
 }
 
 message Usage {

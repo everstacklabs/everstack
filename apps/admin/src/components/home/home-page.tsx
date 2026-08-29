@@ -18,6 +18,7 @@ import { createSession } from '@/server/agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
 import { LaunchCenter } from '@/components/onboarding/launch-center'
 import { useOnboarding } from '@/hooks/use-onboarding'
+import { EverstackLogo } from '@/components/brand/everstack-logo'
 
 const quickTopics = [
   { label: 'Agents', icon: 'lucide:bot' },
@@ -121,11 +122,7 @@ export function HomePage() {
       <div className="w-full max-w-2xl px-6 space-y-6 -mt-8">
         {/* Logo + greeting */}
         <div className="text-center space-y-2">
-          <img
-            src="/everstack-logo.svg"
-            alt="Everstack"
-            className="h-10 mx-auto mb-4"
-          />
+          <EverstackLogo className="mx-auto mb-4 h-10" />
           <h1 className="text-2xl font-semibold text-white light:text-brand-main-50">
             {userName ? `Hello ${userName}` : 'How can I help you?'}
           </h1>

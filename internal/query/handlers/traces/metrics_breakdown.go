@@ -9,6 +9,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
 // MetricsBreakdownHandler queries Top-N metric breakdowns.
@@ -355,7 +356,7 @@ func breakdownTraceNameMetric(metric string) (string, error) {
 	case "requests":
 		return "count() * 1.0", nil
 	case "errors":
-		return "countIf(StatusCode = 'STATUS_CODE_ERROR') * 1.0", nil
+		return "countIf(" + otelstatus.IsError(otelstatus.Column) + ") * 1.0", nil
 	case "cost":
 		return fmt.Sprintf("sum(%s)", costSQL()), nil
 	case "tokens":

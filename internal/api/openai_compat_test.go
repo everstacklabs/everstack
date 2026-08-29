@@ -2,10 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func TestProtoErrorToOpenAI(t *testing.T) {
@@ -188,6 +192,39 @@ func TestSSESniffWriterBufferedFallback(t *testing.T) {
 	}
 }
 
+func TestProtoChatCompletionToOpenAIPreservesProviderContent(t *testing.T) {
+	t.Parallel()
+
+	frames := `{"result":{"id":"chat_1","model":"mistral-small-latest","choices":[{"message":{"content":[{"provider_json":"{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"trace\"}]}"},{"text":"final ","provider_json":"{\"type\":\"text\",\"text\":\"final \"}"}]}}]}}
+{"result":{"choices":[{"message":{"content":[{"text":"answer","provider_json":"{\"type\":\"text\",\"text\":\"answer\"}"}]},"finish_reason":"stop"}]}}
+`
+	out, ok := protoChatCompletionToOpenAI([]byte(frames))
+	if !ok {
+		t.Fatal("conversion failed")
+	}
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content         string                   `json:"content"`
+				ProviderContent []map[string]interface{} `json:"provider_content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("output not JSON: %v", err)
+	}
+	if len(parsed.Choices) != 1 || parsed.Choices[0].Message.Content != "final answer" {
+		t.Fatalf("unexpected normalized content: %+v", parsed.Choices)
+	}
+	providerContent := parsed.Choices[0].Message.ProviderContent
+	if len(providerContent) != 3 ||
+		providerContent[0]["type"] != "thinking" ||
+		providerContent[1]["text"] != "final " ||
+		providerContent[2]["text"] != "answer" {
+		t.Fatalf("provider_content was not preserved in order: %#v", providerContent)
+	}
+}
+
 func TestSSESniffWriterBufferedError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s := &sseSniffWriter{w: rec}
@@ -202,5 +239,95 @@ func TestSSESniffWriterBufferedError(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "invalid_request_error") {
 		t.Fatalf("body = %q", rec.Body.String())
+	}
+}
+
+func TestTransformChatCompletionRequestReplaysProviderContent(t *testing.T) {
+	t.Parallel()
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{
+		"model": "mistral-small-latest",
+		"messages": [{
+			"role": "assistant",
+			"content": "final answer",
+			"provider_content": [
+				{"type":"thinking","thinking":[{"type":"text","text":"trace"}]},
+				{"type":"text","text":"final answer"}
+			]
+		}]
+	}`))
+
+	transformed := transformChatCompletionRequest(request)
+	body, err := io.ReadAll(transformed.Body)
+	if err != nil {
+		t.Fatalf("ReadAll() error = %v", err)
+	}
+	var protoRequest gatewaypb.ChatCompletionRequest
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: false}).Unmarshal(body, &protoRequest); err != nil {
+		t.Fatalf("transformed body is not a ChatCompletionRequest: %v\n%s", err, body)
+	}
+	if len(protoRequest.GetMessages()) != 1 {
+		t.Fatalf("messages = %d, want 1", len(protoRequest.GetMessages()))
+	}
+	parts := protoRequest.GetMessages()[0].GetContent()
+	if len(parts) != 2 {
+		t.Fatalf("content parts = %d, want 2", len(parts))
+	}
+	if parts[0].GetType() != "thinking" || parts[0].GetProviderJson() == "" {
+		t.Fatalf("thinking chunk was not retained: %#v", parts[0])
+	}
+	if parts[1].GetText() != "final answer" || parts[1].GetProviderJson() == "" {
+		t.Fatalf("text chunk was not retained: %#v", parts[1])
+	}
+}
+
+func TestTransformChatCompletionRequestMovesSamplingWithPresence(t *testing.T) {
+	t.Parallel()
+
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{
+		"model": "gpt-5.6",
+		"messages": [{"role": "user", "content": "hello"}],
+		"temperature": 0,
+		"top_p": 0,
+		"max_tokens": 0,
+		"max_completion_tokens": 4096,
+		"stop": "done",
+		"frequency_penalty": 0,
+		"presence_penalty": 0,
+		"reasoning_effort": "low",
+		"reasoning_budget_tokens": 0,
+		"reasoning_enabled": false
+	}`))
+
+	transformed := transformChatCompletionRequest(request)
+	body, err := io.ReadAll(transformed.Body)
+	if err != nil {
+		t.Fatalf("ReadAll() error = %v", err)
+	}
+
+	var protoRequest gatewaypb.ChatCompletionRequest
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: false}).Unmarshal(body, &protoRequest); err != nil {
+		t.Fatalf("transformed body is not a ChatCompletionRequest: %v\n%s", err, body)
+	}
+	sampling := protoRequest.GetSampling()
+	if sampling == nil {
+		t.Fatal("sampling is nil")
+	}
+	if sampling.Temperature == nil || sampling.GetTemperature() != 0 ||
+		sampling.TopP == nil || sampling.GetTopP() != 0 ||
+		sampling.MaxTokens == nil || sampling.GetMaxTokens() != 0 ||
+		sampling.FrequencyPenalty == nil || sampling.GetFrequencyPenalty() != 0 ||
+		sampling.PresencePenalty == nil || sampling.GetPresencePenalty() != 0 {
+		t.Fatalf("zero-valued sampling presence was lost: %#v", sampling)
+	}
+	if sampling.GetMaxCompletionTokens() != 4096 ||
+		len(sampling.GetStop()) != 1 ||
+		sampling.GetStop()[0] != "done" ||
+		sampling.GetReasoningEffort() != "low" ||
+		sampling.ReasoningBudgetTokens == nil ||
+		sampling.GetReasoningBudgetTokens() != 0 ||
+		sampling.ReasoningEnabled == nil ||
+		sampling.GetReasoningEnabled() {
+		t.Fatalf("sampling values were not transformed: %#v", sampling)
 	}
 }

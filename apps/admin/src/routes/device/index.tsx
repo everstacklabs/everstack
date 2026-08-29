@@ -10,6 +10,7 @@ import { createAuthClient } from '@everstack/admin-core'
 import { ui } from '@everstack/ui'
 import { Icon } from '@iconify/react'
 import { AuthLayout } from '@/components/layout/auth-layout'
+import { EverstackLogo } from '@/components/brand/everstack-logo'
 import { useSession } from '@/hooks/auth'
 
 const { Button, Input, Label } = ui
@@ -186,7 +187,7 @@ function DeviceShell({ children }: { children: ReactNode }) {
     <AuthLayout>
       <main className="w-full max-w-md">
         <div className="mb-6 flex justify-center">
-          <img src="/everstack-logo.svg" alt="Everstack" className="h-9" />
+          <EverstackLogo variant="wordmark" className="h-9" />
         </div>
         <section className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-6 shadow-2xl shadow-black/20 light:border-zinc-200 light:bg-white sm:p-7">
           {children}

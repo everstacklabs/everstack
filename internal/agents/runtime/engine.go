@@ -233,16 +233,9 @@ func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult
 		choice := resp.Choices[0]
 		result.FinishReason = choice.FinishReason
 
-		// Extract text content
-		var textParts []string
-		for _, part := range choice.Message.Content {
-			if part.Text != nil {
-				textParts = append(textParts, *part.Text)
-			}
-		}
-		if len(textParts) > 0 {
-			result.AssistantOutput = textParts[0]
-		}
+		// A provider may preserve its native reasoning chunks as multiple
+		// content parts. Concatenate every user-facing text part in order.
+		result.AssistantOutput = messageText(choice.Message)
 
 		// Extract tool calls if present
 		if len(choice.Message.ToolCalls) > 0 {
@@ -454,6 +447,16 @@ func samplingParamsFromConfig(config map[string]interface{}) gw.SamplingParams {
 	if topP, ok := numericConfigValue(config, "top_p"); ok {
 		sampling.TopP = topP
 	}
+	if effort, ok := stringConfigValue(config, "reasoning_effort"); ok {
+		sampling.ReasoningEffort = strings.TrimSpace(effort)
+	}
+	if budget, ok := numericConfigValue(config, "reasoning_budget_tokens"); ok && budget >= 0 {
+		value := int(budget)
+		sampling.ReasoningBudget = &value
+	}
+	if enabled, ok := config["reasoning_enabled"].(bool); ok {
+		sampling.ReasoningEnabled = &enabled
+	}
 	return sampling
 }
 
@@ -508,6 +511,7 @@ func (e *Engine) ExecuteTurnStream(ctx context.Context, provider gw.ChatProvider
 	var accumulated gw.ChatCompletionResponse
 	var textBuilder strings.Builder
 	var toolCalls []gw.ToolCall
+	var providerParts []gw.ContentPart
 
 	err := provider.ChatStream(ctx, req, func(chunk gw.ChatResponseChunk) error {
 		// Accumulate model and ID
@@ -525,6 +529,12 @@ func (e *Engine) ExecuteTurnStream(ctx context.Context, provider gw.ChatProvider
 				for _, part := range delta.Delta.Content {
 					if part.Text != nil {
 						text += *part.Text
+					}
+					if part.ProviderJSON != nil {
+						native := append(json.RawMessage(nil), (*part.ProviderJSON)...)
+						cloned := part
+						cloned.ProviderJSON = &native
+						providerParts = append(providerParts, cloned)
 					}
 				}
 				if text != "" {
@@ -596,7 +606,9 @@ func (e *Engine) ExecuteTurnStream(ctx context.Context, provider gw.ChatProvider
 	}
 
 	finalText := textBuilder.String()
-	if finalText != "" {
+	if len(providerParts) > 0 {
+		accumulated.Choices[0].Message.Content = providerParts
+	} else if finalText != "" {
 		accumulated.Choices[0].Message.Content = []gw.ContentPart{{
 			Type: "text",
 			Text: strPtr(finalText),

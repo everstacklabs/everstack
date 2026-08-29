@@ -514,6 +514,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				"traces_enabled", tracesEnabled,
 				"tracing_config_present", otelCfg.TracingConfig != nil,
 			).Info("OpenTelemetry initialized")
+
+			// Keep one span per minute flowing into otel_traces even with
+			// zero traffic, so pipeline-freshness alerts fire on real
+			// ingestion breakage rather than on an idle environment.
+			if tracesEnabled {
+				stopHeartbeat := telemetry.StartHeartbeat(tel, telemetry.DefaultHeartbeatInterval)
+				base := globalOTELShutdown
+				globalOTELShutdown = func() {
+					stopHeartbeat()
+					base()
+				}
+			}
 		}
 	}
 
@@ -556,6 +568,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
+	}
+
+	if managedGateway && cookieSessionAuthDB != nil {
+		enterprise.SetPlanTierResolver(enterprise.NewDBPlanTierResolver(cookieSessionAuthDB, time.Minute))
 	}
 
 	// Initialize CQRS system and inject into context for downstream services/middleware

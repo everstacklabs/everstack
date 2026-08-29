@@ -1,6 +1,9 @@
 package gateway
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // MessageRole represents who authored a message in a conversation.
 type MessageRole string
@@ -22,6 +25,9 @@ type ContentPart struct {
 	FileID       *string `json:"file_id,omitempty"`
 	ToolCallID   *string `json:"tool_call_id,omitempty"`
 	FunctionCall *string `json:"function_call,omitempty"`
+	// ProviderJSON preserves a provider-native content chunk for replay while
+	// normalized consumers continue to use Type/Text for display.
+	ProviderJSON *json.RawMessage `json:"provider_json,omitempty"`
 }
 
 // ToolCall represents a tool call from the model.
@@ -47,13 +53,26 @@ type Message struct {
 
 // SamplingParams configures how models should sample tokens.
 type SamplingParams struct {
-	Temperature         float64  `json:"temperature,omitempty"`
-	TopP                float64  `json:"top_p,omitempty"`
-	MaxTokens           int      `json:"max_tokens,omitempty"`
-	MaxCompletionTokens int      `json:"max_completion_tokens,omitempty"`
-	Stop                []string `json:"stop,omitempty"`
-	FrequencyPenalty    float64  `json:"frequency_penalty,omitempty"`
-	PresencePenalty     float64  `json:"presence_penalty,omitempty"`
+	Temperature           float64  `json:"temperature,omitempty"`
+	TemperatureConfigured bool     `json:"-"`
+	TopP                  float64  `json:"top_p,omitempty"`
+	TopPConfigured        bool     `json:"-"`
+	MaxTokens             int      `json:"max_tokens,omitempty"`
+	MaxCompletionTokens   int      `json:"max_completion_tokens,omitempty"`
+	Stop                  []string `json:"stop,omitempty"`
+	FrequencyPenalty      float64  `json:"frequency_penalty,omitempty"`
+	FrequencyConfigured   bool     `json:"-"`
+	PresencePenalty       float64  `json:"presence_penalty,omitempty"`
+	PresenceConfigured    bool     `json:"-"`
+	ReasoningEffort       string   `json:"reasoning_effort,omitempty"`
+	ReasoningBudget       *int     `json:"reasoning_budget_tokens,omitempty"`
+	ReasoningEnabled      *bool    `json:"reasoning_enabled,omitempty"`
+	// TopK and Seed are pointers because zero is a meaningful value the
+	// provider must be told about, not an absent setting.
+	TopK *int   `json:"top_k,omitempty"`
+	Seed *int64 `json:"seed,omitempty"`
+	// Verbosity is GPT-5's output-length hint: "low", "medium" or "high".
+	Verbosity string `json:"verbosity,omitempty"`
 }
 
 // TokenDetails provides detailed breakdown of token usage.
@@ -92,6 +111,24 @@ type Usage struct {
 	// Detailed breakdown (optional, provider-specific)
 	PromptDetails     *TokenDetails `json:"prompt_tokens_details,omitempty"`
 	CompletionDetails *TokenDetails `json:"completion_tokens_details,omitempty"`
+}
+
+// CacheReadCount reports how many prompt tokens were served from the provider's
+// cache, or zero when the provider does not report caching.
+//
+// Cost calculation needs this: cache reads are priced far below fresh input
+// (a tenth of the input rate at most providers, a fiftieth at DeepSeek), so a
+// caller that passes zero here bills every cached token at the full input rate.
+func (u *Usage) CacheReadCount() int {
+	if u == nil || u.PromptDetails == nil {
+		return 0
+	}
+	// Prefer the explicit read count; fall back to the legacy aggregate for
+	// providers still reporting only CachedTokens.
+	if u.PromptDetails.CacheReadTokens > 0 {
+		return u.PromptDetails.CacheReadTokens
+	}
+	return u.PromptDetails.CachedTokens
 }
 
 // Choice represents a single non-streaming choice from the model.
@@ -596,23 +633,29 @@ type TruncationStrategy struct {
 
 // CreateResponseRequest represents a Responses API request.
 type CreateResponseRequest struct {
-	Model              string              `json:"model"`
-	Instructions       string              `json:"instructions,omitempty"`
-	Input              []ResponseInput     `json:"input,omitempty"`
-	Tools              []ToolDefinition    `json:"tools,omitempty"`
-	BuiltinTools       []BuiltInToolConfig `json:"builtin_tools,omitempty"`
-	ToolChoice         interface{}         `json:"tool_choice,omitempty"`
-	ParallelToolCalls  bool                `json:"parallel_tool_calls,omitempty"`
-	Text               *ResponseTextConfig `json:"text,omitempty"`
-	Reasoning          *ReasoningConfig    `json:"reasoning,omitempty"`
-	MaxOutputTokens    int                 `json:"max_output_tokens,omitempty"`
-	Temperature        float64             `json:"temperature,omitempty"`
-	TopP               float64             `json:"top_p,omitempty"`
-	Truncation         *TruncationStrategy `json:"truncation,omitempty"`
-	Store              bool                `json:"store,omitempty"`
-	PreviousResponseID string              `json:"previous_response_id,omitempty"`
-	Stream             bool                `json:"stream,omitempty"`
-	Metadata           map[string]string   `json:"metadata,omitempty"`
+	Model             string              `json:"model"`
+	Instructions      string              `json:"instructions,omitempty"`
+	Input             []ResponseInput     `json:"input,omitempty"`
+	Tools             []ToolDefinition    `json:"tools,omitempty"`
+	BuiltinTools      []BuiltInToolConfig `json:"builtin_tools,omitempty"`
+	ToolChoice        interface{}         `json:"tool_choice,omitempty"`
+	ParallelToolCalls bool                `json:"parallel_tool_calls,omitempty"`
+	Text              *ResponseTextConfig `json:"text,omitempty"`
+	Reasoning         *ReasoningConfig    `json:"reasoning,omitempty"`
+	MaxOutputTokens   int                 `json:"max_output_tokens,omitempty"`
+	// *Configured track whether the caller set the value explicitly, so a
+	// model-scoped variant can supply a default without overriding an
+	// explicit zero.
+	MaxOutputConfigured   bool                `json:"-"`
+	Temperature           float64             `json:"temperature,omitempty"`
+	TemperatureConfigured bool                `json:"-"`
+	TopP                  float64             `json:"top_p,omitempty"`
+	TopPConfigured        bool                `json:"-"`
+	Truncation            *TruncationStrategy `json:"truncation,omitempty"`
+	Store                 bool                `json:"store,omitempty"`
+	PreviousResponseID    string              `json:"previous_response_id,omitempty"`
+	Stream                bool                `json:"stream,omitempty"`
+	Metadata              map[string]string   `json:"metadata,omitempty"`
 }
 
 // ResponseOutputItem represents an output item from a response.

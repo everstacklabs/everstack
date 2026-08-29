@@ -66,6 +66,27 @@ func TestTransformToOpenAIChunkUsage(t *testing.T) {
 	}
 }
 
+func TestTransformToOpenAIChunkPreservesProviderContent(t *testing.T) {
+	t.Parallel()
+
+	s := &sseWriter{format: "openai"}
+	chunk := decodeChunk(t, s.transformToOpenAIChunk(
+		`{"result":{"id":"chat_1","choices":[{"message":{"content":[{"provider_json":"{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"trace\"}]}"},{"text":"answer","provider_json":"{\"type\":\"text\",\"text\":\"answer\"}"}]}}]}}`))
+	choices := chunk["choices"].([]interface{})
+	delta := choices[0].(map[string]interface{})["delta"].(map[string]interface{})
+	if delta["content"] != "answer" {
+		t.Fatalf("content = %v, want answer", delta["content"])
+	}
+	providerContent, ok := delta["provider_content"].([]interface{})
+	if !ok || len(providerContent) != 2 {
+		t.Fatalf("provider_content = %#v, want two native chunks", delta["provider_content"])
+	}
+	first := providerContent[0].(map[string]interface{})
+	if first["type"] != "thinking" {
+		t.Fatalf("first native chunk = %#v, want thinking", first)
+	}
+}
+
 func TestTransformToOpenAIChunkErrorFrame(t *testing.T) {
 	s := &sseWriter{format: "openai"}
 

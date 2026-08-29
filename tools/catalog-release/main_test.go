@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -137,15 +138,34 @@ func TestRunValidateRejectsUnknownLatestChangelogModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changelog = bytes.Replace(
-		changelog,
-		[]byte(`provider: anthropic, model: "claude-fable-5"`),
-		[]byte(`provider: anthropic, model: "missing-pipeline-model"`),
-		1,
-	)
+	// Rewrite the FIRST new_models entry in the file rather than a named
+	// model. changelog.yaml is ordered newest-first, so the first entry always
+	// belongs to the release version.txt names, which is the only one
+	// validation inspects. Naming a specific model coupled this test to that
+	// model still being part of the newest release, and it broke as soon as a
+	// release shipped without it.
+	entry := regexp.MustCompile(`(?m)^(\s*- \{ provider: )([A-Za-z0-9_.-]+)(, model: )"[^"]+"`)
+	loc := entry.FindSubmatchIndex(changelog)
+	if loc == nil {
+		t.Fatal("changelog has no new_models entry to rewrite")
+	}
+	provider := string(changelog[loc[4]:loc[5]])
+	rewritten := make([]byte, 0, len(changelog)+32)
+	rewritten = append(rewritten, changelog[:loc[2]]...)
+	rewritten = append(rewritten, changelog[loc[2]:loc[3]]...)
+	rewritten = append(rewritten, provider...)
+	rewritten = append(rewritten, changelog[loc[6]:loc[7]]...)
+	rewritten = append(rewritten, []byte(`"missing-pipeline-model"`)...)
+	rewritten = append(rewritten, changelog[loc[1]:]...)
+	changelog = rewritten
+
 	if err := os.WriteFile(changelogPath, changelog, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	wantMessage := fmt.Sprintf(
+		`latest changelog model %q does not exist`,
+		provider+"/missing-pipeline-model",
+	)
 
 	err = run(
 		context.Background(),
@@ -155,8 +175,8 @@ func TestRunValidateRejectsUnknownLatestChangelogModel(t *testing.T) {
 		io.Discard,
 		nil,
 	)
-	if err == nil || !strings.Contains(err.Error(), `latest changelog model "anthropic/missing-pipeline-model" does not exist`) {
-		t.Fatalf("run() error = %v, want unknown changelog model rejection", err)
+	if err == nil || !strings.Contains(err.Error(), wantMessage) {
+		t.Fatalf("run() error = %v, want %s", err, wantMessage)
 	}
 }
 
