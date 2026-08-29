@@ -37,6 +37,7 @@ func (r *ClickHouseRepository) LoadReport(ctx context.Context, query Query) (Raw
 		if err := rows.Scan(
 			&bucket.Period,
 			&bucket.TenantCount,
+			&bucket.ExternalTenantCount,
 			&bucket.Metrics.Requests,
 			&bucket.Metrics.Errors,
 			&bucket.Metrics.InputTokens,
@@ -90,6 +91,7 @@ func (r *ClickHouseRepository) LoadBreakdown(
 			&bucket.Period,
 			&bucket.Key,
 			&bucket.TenantCount,
+			&bucket.ExternalTenantCount,
 			&bucket.Metrics.Requests,
 			&bucket.Metrics.Errors,
 			&bucket.Metrics.InputTokens,
@@ -156,10 +158,16 @@ func buildReportSQL(query Query) (string, []any, error) {
 		args = append(args, query.Key)
 	}
 
+	externalExpr, externalArgs := externalTenantExpr(query.FirstPartyTenants)
+	// The expression sits in the SELECT list, so its bind parameters must come
+	// before the WHERE clause's in the positional argument slice.
+	args = append(externalArgs, args...)
+
 	sqlQuery := fmt.Sprintf(`
 		SELECT
 			%s AS bucket,
 			uniqExact(tenant_id) AS tenant_count,
+			%s AS external_tenant_count,
 			sum(request_count) AS requests,
 			sum(error_count) AS errors,
 			sum(input_tokens) AS input_tokens,
@@ -178,7 +186,7 @@ func buildReportSQL(query Query) (string, []any, error) {
 		WHERE %s
 		GROUP BY bucket
 		ORDER BY bucket ASC
-	`, bucket, strings.Join(conditions, " AND "))
+	`, bucket, externalExpr, strings.Join(conditions, " AND "))
 	return sqlQuery, args, nil
 }
 
@@ -201,6 +209,10 @@ func buildBreakdownSQL(query BreakdownQuery) (string, []any, error) {
 	args = append(args, query.EndTime, query.Provider)
 	conditions = append(conditions, "canonical_model_id != ''")
 
+	externalExpr, externalArgs := externalTenantExpr(query.FirstPartyTenants)
+	// SELECT-list binds precede WHERE binds in the positional slice.
+	args = append(externalArgs, args...)
+
 	sqlQuery := fmt.Sprintf(`
 		SELECT
 			%s AS bucket,
@@ -210,6 +222,7 @@ func buildBreakdownSQL(query BreakdownQuery) (string, []any, error) {
 				''
 			) AS series_key,
 			uniqExact(tenant_id) AS tenant_count,
+			%s AS external_tenant_count,
 			sum(request_count) AS requests,
 			sum(error_count) AS errors,
 			sum(input_tokens) AS input_tokens,
@@ -228,7 +241,7 @@ func buildBreakdownSQL(query BreakdownQuery) (string, []any, error) {
 		WHERE %s
 		GROUP BY bucket, series_key
 		ORDER BY bucket ASC, series_key ASC
-	`, bucket, strings.Join(conditions, " AND "))
+	`, bucket, externalExpr, strings.Join(conditions, " AND "))
 	return sqlQuery, args, nil
 }
 
@@ -256,4 +269,18 @@ func reportBucket(interval Interval) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported metrics interval %q", interval)
 	}
+}
+
+// externalTenantExpr renders the count of contributing tenants that are NOT
+// operated by Everstack. When no first-party tenants are configured the
+// carve-out is off, so it renders a constant rather than binding an empty
+// array: ClickHouse never has to reason about an Array(Nothing) literal, and
+// the value is unused by the caller in that case.
+func externalTenantExpr(firstParty []string) (string, []any) {
+	if len(firstParty) == 0 {
+		return "uniqExact(tenant_id)", nil
+	}
+	// The list is operator config, never caller input, and is bound as a
+	// single array parameter rather than interpolated into the statement.
+	return "uniqExactIf(tenant_id, NOT has(?, lowerUTF8(tenant_id)))", []any{firstParty}
 }

@@ -80,6 +80,9 @@ type Query struct {
 	// deliberately not part of the public wire contract.
 	StartTime time.Time
 	EndTime   time.Time
+	// FirstPartyTenants is injected by Service from operator config. It is
+	// never accepted from a caller.
+	FirstPartyTenants []string
 }
 
 type CompareQuery struct {
@@ -100,6 +103,9 @@ type BreakdownQuery struct {
 	// StartTime and EndTime are resolved by Service after validation.
 	StartTime time.Time
 	EndTime   time.Time
+	// FirstPartyTenants is injected by Service from operator config. It is
+	// never accepted from a caller.
+	FirstPartyTenants []string
 }
 
 // Metrics is the additive representation stored in the internal hourly fact
@@ -124,7 +130,10 @@ type Metrics struct {
 type Bucket struct {
 	Period      time.Time
 	TenantCount uint64
-	Metrics     Metrics
+	// ExternalTenantCount is how many of TenantCount are NOT first-party.
+	// Zero with a non-zero TenantCount means the bucket is pure first-party.
+	ExternalTenantCount uint64
+	Metrics             Metrics
 }
 
 type RawReport struct {
@@ -136,7 +145,9 @@ type BreakdownBucket struct {
 	Period      time.Time
 	Key         string
 	TenantCount uint64
-	Metrics     Metrics
+	// ExternalTenantCount mirrors Bucket.ExternalTenantCount.
+	ExternalTenantCount uint64
+	Metrics             Metrics
 }
 
 type RawBreakdown struct {
@@ -156,7 +167,14 @@ type Config struct {
 	// self-expiring managed-cloud validation window. NewService rejects
 	// windows longer than MaximumTestingThresholdWindow.
 	TestingThresholdsUntil time.Time
-	Now                    func() time.Time
+	// FirstPartyTenants lists tenant ids operated by Everstack itself. A
+	// bucket built exclusively from these tenants is self-disclosure, not a
+	// disclosure about somebody else, so it bypasses the k-anonymity floor.
+	// The moment a bucket also contains a tenant outside this list the normal
+	// floor applies again, so no customer is ever revealed by the carve-out.
+	// Empty (the default) makes the carve-out inert.
+	FirstPartyTenants []string
+	Now               func() time.Time
 }
 
 type Service struct {
@@ -177,7 +195,67 @@ func NewService(repository Repository, config Config) *Service {
 		config.TestingThresholdsUntil = testingUntil
 	}
 	config.MinimumTenants, config.MinimumRequests = effectiveThresholds(config, now)
+	config.FirstPartyTenants = normalizeTenantIDs(config.FirstPartyTenants)
 	return &Service{repository: repository, config: config}
+}
+
+// normalizeTenantIDs lower-cases, trims, drops blanks and de-duplicates the
+// operator-supplied first-party tenant list so bucket comparisons in
+// ClickHouse are stable regardless of how the ids were written down.
+func normalizeTenantIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		trimmed := strings.ToLower(strings.TrimSpace(id))
+		if trimmed == "" {
+			continue
+		}
+		if _, duplicate := seen[trimmed]; duplicate {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
+}
+
+// bucketEligibility decides whether a bucket may appear in a public response.
+//
+// Two independent ways to qualify:
+//
+//   - k-anonymity: enough distinct tenants AND enough requests that no single
+//     tenant's behaviour is recoverable from the aggregate.
+//   - first-party self-disclosure: every contributing tenant is operated by
+//     Everstack, so publishing the bucket reveals only Everstack's own usage.
+//
+// The second returns true for firstParty so callers can label the result.
+// A bucket mixing first-party and customer tenants only ever qualifies via
+// the floor, which is what keeps a customer from being exposed by proximity.
+// carveOutEnabled must be false whenever the operator configured no
+// first-party tenants. ExternalTenantCount is zero-valued for any repository
+// that does not populate it, so an ungated carve-out would fail open and
+// publish every bucket. The gate makes the default fail closed.
+func bucketEligibility(
+	carveOutEnabled bool,
+	tenantCount, externalTenantCount, requests, minimumTenants, minimumRequests uint64,
+) (eligible bool, firstParty bool) {
+	if tenantCount == 0 || requests == 0 {
+		return false, false
+	}
+	if tenantCount >= minimumTenants && requests >= minimumRequests {
+		return true, false
+	}
+	if carveOutEnabled && externalTenantCount == 0 {
+		return true, true
+	}
+	return false, false
 }
 
 func effectiveThresholds(config Config, now time.Time) (uint64, uint64) {
@@ -235,6 +313,9 @@ type Coverage struct {
 	SampleRequests      uint64 `json:"sample_requests"`
 	MinimumTenants      uint64 `json:"minimum_tenants"`
 	MinimumRequests     uint64 `json:"minimum_requests"`
+	// FirstPartyBuckets counts eligible buckets that only cleared the floor
+	// because every contributing tenant is first-party.
+	FirstPartyBuckets uint64 `json:"first_party_buckets"`
 }
 
 type Report struct {
@@ -303,6 +384,8 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 		return Report{}, err
 	}
 	minimumTenants, minimumRequests := effectiveThresholds(s.config, now)
+	resolved.FirstPartyTenants = s.config.FirstPartyTenants
+	carveOut := len(s.config.FirstPartyTenants) > 0
 
 	raw, err := s.repository.LoadReport(ctx, resolved)
 	if err != nil {
@@ -334,10 +417,20 @@ func (s *Service) Report(ctx context.Context, query Query) (Report, error) {
 	var cumulativeSuccesses uint64
 	var cumulativeNonReasoning uint64
 	for _, bucket := range buckets {
-		if bucket.TenantCount < minimumTenants ||
-			bucket.Metrics.Requests < minimumRequests {
+		eligible, firstParty := bucketEligibility(
+			carveOut,
+			bucket.TenantCount,
+			bucket.ExternalTenantCount,
+			bucket.Metrics.Requests,
+			minimumTenants,
+			minimumRequests,
+		)
+		if !eligible {
 			result.Coverage.SuppressedBuckets++
 			continue
+		}
+		if firstParty {
+			result.Coverage.FirstPartyBuckets++
 		}
 
 		if result.DataSince.IsZero() {
@@ -443,6 +536,8 @@ func (s *Service) ProviderModelBreakdown(
 
 	now := s.config.Now().UTC()
 	minimumTenants, minimumRequests := effectiveThresholds(s.config, now)
+	resolved.FirstPartyTenants = s.config.FirstPartyTenants
+	carveOut := len(s.config.FirstPartyTenants) > 0
 	raw, err := s.repository.LoadBreakdown(ctx, resolved)
 	if err != nil {
 		return Breakdown{}, fmt.Errorf("load provider model breakdown: %w", err)
@@ -476,10 +571,20 @@ func (s *Service) ProviderModelBreakdown(
 	totalsByKey := make(map[string]float64)
 	dataThroughByKey := make(map[string]time.Time)
 	for _, bucket := range buckets {
-		if bucket.TenantCount < minimumTenants ||
-			bucket.Metrics.Requests < minimumRequests {
+		eligible, firstParty := bucketEligibility(
+			carveOut,
+			bucket.TenantCount,
+			bucket.ExternalTenantCount,
+			bucket.Metrics.Requests,
+			minimumTenants,
+			minimumRequests,
+		)
+		if !eligible {
 			result.Coverage.SuppressedBuckets++
 			continue
+		}
+		if firstParty {
+			result.Coverage.FirstPartyBuckets++
 		}
 
 		period := bucket.Period.UTC()
