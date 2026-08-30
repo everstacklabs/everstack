@@ -5,18 +5,23 @@ export function baseOptions(): BaseLayoutProps {
     nav: {
       title: (
         <>
-          <span role="img" aria-label="Everstack" className="inline-grid h-7 shrink-0">
+          <span
+            role="img"
+            aria-label="Everstack"
+            className="relative inline-block shrink-0 overflow-hidden"
+            style={{ width: 23, height: 24 }}
+          >
             <img
               src={`${import.meta.env.BASE_URL}everstack-mark-dark.png`}
               alt=""
               aria-hidden="true"
-              className="col-start-1 row-start-1 h-full w-auto dark:hidden"
+              className="absolute inset-0 size-full object-contain dark:hidden"
             />
             <img
               src={`${import.meta.env.BASE_URL}everstack-mark-light.png`}
               alt=""
               aria-hidden="true"
-              className="col-start-1 row-start-1 hidden h-full w-auto dark:block"
+              className="absolute inset-0 size-full object-contain hidden dark:block"
             />
           </span>
           <span>Everstack</span>
