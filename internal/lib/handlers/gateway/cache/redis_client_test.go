@@ -71,7 +71,7 @@ func TestRedisFailoverOptionsUsePasswordForRedisAndSentinel(t *testing.T) {
 		PoolSize:           12,
 	}
 
-	opts := newRedisFailoverOptions(cfg, cfg.PoolSize)
+	opts := newRedisFailoverOptions(cfg, cfg.PoolSize, nil)
 	if opts.Password != cfg.Password {
 		t.Fatalf("Redis password = %q, want configured password", opts.Password)
 	}

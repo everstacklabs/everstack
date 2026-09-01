@@ -3,6 +3,7 @@ package cache
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/redistls"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -48,6 +50,14 @@ func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	tlsConfig, err := redistls.Load(redistls.Config{
+		Enabled:    cfg.TLSEnabled,
+		CAFile:     cfg.TLSCAFile,
+		ServerName: cfg.TLSServerName,
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"address", cfg.Address,
@@ -64,13 +74,14 @@ func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
 
 	var client *redis.Client
 	if mode == redisConnectionSentinel {
-		client = redis.NewFailoverClient(newRedisFailoverOptions(cfg, poolSize))
+		client = redis.NewFailoverClient(newRedisFailoverOptions(cfg, poolSize, tlsConfig))
 	} else {
 		client = redis.NewClient(&redis.Options{
-			Addr:     cfg.Address,
-			Password: cfg.Password,
-			DB:       cfg.DB,
-			PoolSize: poolSize,
+			Addr:      cfg.Address,
+			Password:  cfg.Password,
+			DB:        cfg.DB,
+			PoolSize:  poolSize,
+			TLSConfig: tlsConfig,
 		})
 	}
 
@@ -105,7 +116,7 @@ func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
 	return rc, nil
 }
 
-func newRedisFailoverOptions(cfg validator.RedisCacheConfig, poolSize int) *redis.FailoverOptions {
+func newRedisFailoverOptions(cfg validator.RedisCacheConfig, poolSize int, tlsConfig *tls.Config) *redis.FailoverOptions {
 	return &redis.FailoverOptions{
 		MasterName:       cfg.SentinelMasterName,
 		SentinelAddrs:    cfg.SentinelAddresses,
@@ -113,6 +124,7 @@ func newRedisFailoverOptions(cfg validator.RedisCacheConfig, poolSize int) *redi
 		SentinelPassword: cfg.Password,
 		DB:               cfg.DB,
 		PoolSize:         poolSize,
+		TLSConfig:        tlsConfig,
 	}
 }
 

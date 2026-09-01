@@ -166,6 +166,22 @@ var EnvVarRegistry = []EnvVar{
 		Description: "Comma-separated Redis Sentinel addresses",
 	},
 	{
+		ConfigKey:    "cache.redis.tls_enabled",
+		EnvName:      "EVS_CACHE_REDIS_TLS_ENABLED",
+		Description:  "Require verified TLS for Redis and Sentinel",
+		DefaultValue: "false",
+	},
+	{
+		ConfigKey:   "cache.redis.tls_ca_file",
+		EnvName:     "EVS_CACHE_REDIS_TLS_CA_FILE",
+		Description: "PEM CA file used to verify Redis and Sentinel",
+	},
+	{
+		ConfigKey:   "cache.redis.tls_server_name",
+		EnvName:     "EVS_CACHE_REDIS_TLS_SERVER_NAME",
+		Description: "Stable TLS server name presented by Redis and Sentinel",
+	},
+	{
 		ConfigKey:    "cache.redis.db",
 		EnvName:      "EVS_CACHE_REDIS_DB",
 		Description:  "Redis database number",

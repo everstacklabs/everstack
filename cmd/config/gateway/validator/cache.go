@@ -27,6 +27,9 @@ type RedisCacheConfig struct {
 	PoolSize           int           `mapstructure:"pool_size"`
 	SentinelMasterName string        `mapstructure:"sentinel_master_name"`
 	SentinelAddresses  []string      `mapstructure:"sentinel_addresses"`
+	TLSEnabled         bool          `mapstructure:"tls_enabled"`
+	TLSCAFile          string        `mapstructure:"tls_ca_file"`
+	TLSServerName      string        `mapstructure:"tls_server_name"`
 
 	// RedisSearch configuration for vector similarity
 	Search RedisSearchConfig `mapstructure:"search"`
