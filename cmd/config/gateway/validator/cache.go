@@ -20,11 +20,13 @@ type MemoryCacheConfig struct {
 
 // RedisCacheConfig configures Redis-based caching
 type RedisCacheConfig struct {
-	Address  string        `mapstructure:"address"`
-	Password string        `mapstructure:"password"`
-	DB       int           `mapstructure:"db"`
-	TTL      time.Duration `mapstructure:"ttl"`
-	PoolSize int           `mapstructure:"pool_size"`
+	Address            string        `mapstructure:"address"`
+	Password           string        `mapstructure:"password"`
+	DB                 int           `mapstructure:"db"`
+	TTL                time.Duration `mapstructure:"ttl"`
+	PoolSize           int           `mapstructure:"pool_size"`
+	SentinelMasterName string        `mapstructure:"sentinel_master_name"`
+	SentinelAddresses  []string      `mapstructure:"sentinel_addresses"`
 
 	// RedisSearch configuration for vector similarity
 	Search RedisSearchConfig `mapstructure:"search"`

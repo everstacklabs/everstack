@@ -20,9 +20,33 @@ type RedisClient struct {
 	connected atomic.Bool
 }
 
+type redisConnectionMode string
+
+const (
+	redisConnectionDirect   redisConnectionMode = "direct"
+	redisConnectionSentinel redisConnectionMode = "sentinel"
+)
+
+func connectionMode(cfg validator.RedisCacheConfig) (redisConnectionMode, error) {
+	hasMaster := strings.TrimSpace(cfg.SentinelMasterName) != ""
+	hasSentinels := len(cfg.SentinelAddresses) > 0
+	if hasMaster != hasSentinels {
+		return "", fmt.Errorf("redis sentinel master name and addresses must be configured together")
+	}
+	if hasMaster {
+		return redisConnectionSentinel, nil
+	}
+	if strings.TrimSpace(cfg.Address) == "" {
+		return "", fmt.Errorf("redis address is required when Sentinel is not configured")
+	}
+	return redisConnectionDirect, nil
+}
+
 // NewRedisClient creates a new Redis client with the given configuration
 func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
-	if cfg.Address == "" {
+	mode, err := connectionMode(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	logger.WithFields(
@@ -38,11 +62,24 @@ func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
 		poolSize = 100
 	}
 
+	var client *redis.Client
+	if mode == redisConnectionSentinel {
+		client = redis.NewFailoverClient(newRedisFailoverOptions(cfg, poolSize))
+	} else {
+		client = redis.NewClient(&redis.Options{
+			Addr:     cfg.Address,
+			Password: cfg.Password,
+			DB:       cfg.DB,
+			PoolSize: poolSize,
+		})
+	}
+
 	// Test connection
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	if err := client.Ping(ctx).Err(); err != nil {
+		return nil, fmt.Errorf("redis %s connection failed: %w", mode, err)
 	}
 
 	rc := &RedisClient{
@@ -66,6 +103,17 @@ func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
 	}
 
 	return rc, nil
+}
+
+func newRedisFailoverOptions(cfg validator.RedisCacheConfig, poolSize int) *redis.FailoverOptions {
+	return &redis.FailoverOptions{
+		MasterName:       cfg.SentinelMasterName,
+		SentinelAddrs:    cfg.SentinelAddresses,
+		Password:         cfg.Password,
+		SentinelPassword: cfg.Password,
+		DB:               cfg.DB,
+		PoolSize:         poolSize,
+	}
 }
 
 // validateRedisSearch checks if the RedisSearch module is loaded
