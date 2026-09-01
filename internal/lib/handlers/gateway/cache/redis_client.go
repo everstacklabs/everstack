@@ -260,7 +260,7 @@ func (rc *RedisClient) IsConnected() bool {
 
 // Ping checks if the Redis connection is alive
 func (rc *RedisClient) Ping(ctx context.Context) error {
-	if !rc.connected.Load() {
+	if rc == nil || rc.client == nil {
 		return fmt.Errorf("redis client not connected")
 	}
 
@@ -268,6 +268,7 @@ func (rc *RedisClient) Ping(ctx context.Context) error {
 		rc.connected.Store(false)
 		return fmt.Errorf("redis ping failed: %w", err)
 	}
+	rc.connected.Store(true)
 
 	return nil
 }

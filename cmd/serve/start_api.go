@@ -215,6 +215,26 @@ func databaseDependencyChecks(config *validator.Config) []api.DependencyCheck {
 	}
 }
 
+func gatewayDependencyChecks(config *validator.Config, redisClient *cache.RedisClient) []api.DependencyCheck {
+	checks := databaseDependencyChecks(config)
+	if config == nil || config.Cache == nil || !config.Cache.Redis.Required {
+		return checks
+	}
+	checks = append(checks, api.DependencyCheck{
+		Name:     "redis",
+		Required: true,
+		Check: func(ctx context.Context) error {
+			if redisClient == nil {
+				return errors.New("required Redis client is not initialized")
+			}
+			pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			return redisClient.Ping(pingCtx)
+		},
+	})
+	return checks
+}
+
 func newStorageCredentialStore(db *sqlx.DB, config *validator.Config) (storagecredentials.Store, error) {
 	if db == nil {
 		return nil, storagecredentials.ErrStoreNotConfigured
@@ -606,10 +626,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Initialize Redis client early if configured (shared across components)
 	// This prevents duplicate Redis connections for license monitoring and caching
 	var redisClient *cache.RedisClient
-	if config != nil && config.Cache != nil && config.Cache.Type == "redis" && config.Cache.Redis.Address != "" {
+	redisRequired := config != nil && config.Cache != nil && config.Cache.Redis.Required
+	if redisRequired && !strings.EqualFold(strings.TrimSpace(config.Cache.Type), "redis") {
+		return nil, errors.New("Redis is required but cache.type is not redis")
+	}
+	if config != nil && config.Cache != nil && strings.EqualFold(strings.TrimSpace(config.Cache.Type), "redis") {
 		var err error
 		redisClient, err = cache.NewRedisClient(config.Cache.Redis)
 		if err != nil {
+			if redisRequired {
+				return nil, fmt.Errorf("required Redis initialization failed: %w", err)
+			}
 			logger.WithError(err).Warn("Failed to connect to Redis, continuing with in-memory storage")
 		} else {
 			logger.Info("Redis client connected for usage persistence")
@@ -1459,7 +1486,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Transactional dependencies participate in readiness. Optional analytics
 	// dependencies remain visible at /debug/health/dependencies but do not take
 	// customer APIs out of service.
-	apis.SetDependencies(databaseDependencyChecks(config))
+	apis.SetDependencies(gatewayDependencyChecks(config, redisClient))
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
 	serviceRegistry := registry.New(registry.AuthPolicy{

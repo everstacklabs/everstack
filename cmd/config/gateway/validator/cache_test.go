@@ -10,6 +10,7 @@ import (
 func TestLoadConfigDecodesRedisSentinelEnvironment(t *testing.T) {
 	t.Setenv("EVS_CACHE_REDIS_SENTINEL_MASTER_NAME", "everstack")
 	t.Setenv("EVS_CACHE_REDIS_SENTINEL_ADDRESSES", "redis-0:26379,redis-1:26379,redis-2:26379")
+	t.Setenv("EVS_CACHE_REDIS_REQUIRED", "true")
 	t.Setenv("EVS_CACHE_REDIS_TLS_ENABLED", "true")
 	t.Setenv("EVS_CACHE_REDIS_TLS_CA_FILE", "/etc/everstack/redis-tls/ca.crt")
 	t.Setenv("EVS_CACHE_REDIS_TLS_SERVER_NAME", "ha-data-redis")
@@ -32,5 +33,8 @@ func TestLoadConfigDecodesRedisSentinelEnvironment(t *testing.T) {
 	}
 	if !config.Cache.Redis.TLSEnabled || config.Cache.Redis.TLSCAFile != "/etc/everstack/redis-tls/ca.crt" || config.Cache.Redis.TLSServerName != "ha-data-redis" {
 		t.Fatalf("Redis TLS config = %#v", config.Cache.Redis)
+	}
+	if !config.Cache.Redis.Required {
+		t.Fatal("Redis should be required")
 	}
 }

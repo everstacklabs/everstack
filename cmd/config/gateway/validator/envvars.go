@@ -146,6 +146,12 @@ var EnvVarRegistry = []EnvVar{
 		DefaultValue: "memory",
 	},
 	{
+		ConfigKey:    "cache.redis.required",
+		EnvName:      "EVS_CACHE_REDIS_REQUIRED",
+		Description:  "Fail gateway startup and readiness when Redis is unavailable",
+		DefaultValue: "false",
+	},
+	{
 		ConfigKey:   "cache.redis.address",
 		EnvName:     "EVS_CACHE_REDIS_ADDRESS",
 		Description: "Redis server address (e.g., redis:6379)",

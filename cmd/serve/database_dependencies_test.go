@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
@@ -28,6 +30,21 @@ func TestHybridDatabaseDependenciesTreatOptionalClickHouseAsNonRequired(t *testi
 	}
 	if checks[1].Name != "clickhouse" || checks[1].Required {
 		t.Fatalf("ClickHouse dependency = %#v, want optional", checks[1])
+	}
+}
+
+func TestGatewayDependenciesRequireConfiguredRedis(t *testing.T) {
+	t.Parallel()
+
+	checks := gatewayDependencyChecks(&validator.Config{Cache: &validator.CacheConfig{
+		Type:  "redis",
+		Redis: validator.RedisCacheConfig{Required: true},
+	}}, nil)
+	if len(checks) != 1 || checks[0].Name != "redis" || !checks[0].Required {
+		t.Fatalf("dependencies = %#v, want one required Redis check", checks)
+	}
+	if err := checks[0].Check(context.Background()); err == nil || !strings.Contains(err.Error(), "not initialized") {
+		t.Fatalf("Redis dependency error = %v, want not initialized", err)
 	}
 }
 

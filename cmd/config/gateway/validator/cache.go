@@ -20,6 +20,7 @@ type MemoryCacheConfig struct {
 
 // RedisCacheConfig configures Redis-based caching
 type RedisCacheConfig struct {
+	Required           bool          `mapstructure:"required"`
 	Address            string        `mapstructure:"address"`
 	Password           string        `mapstructure:"password"`
 	DB                 int           `mapstructure:"db"`
