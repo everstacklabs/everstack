@@ -170,10 +170,70 @@ var (
 // primary if unset (CE single-binary mode where both DBs collapse).
 var cookieSessionAuthDB *sqlx.DB
 
-// dbHealth implements the API health check by delegating to a provided function.
-type dbHealth struct{ check func(context.Context) error }
+func databaseDependencyChecks(config *validator.Config) []api.DependencyCheck {
+	if config == nil || config.Database == nil {
+		return nil
+	}
 
-func (d dbHealth) Health(c context.Context) error { return d.check(c) }
+	newCheck := func(name string, dbType database.Type, dsn string, required bool) api.DependencyCheck {
+		return api.DependencyCheck{
+			Name:     name,
+			Required: required,
+			Check: func(ctx context.Context) error {
+				if strings.TrimSpace(dsn) == "" {
+					return fmt.Errorf("%s DSN is not configured", name)
+				}
+				pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				defer cancel()
+				conn, err := database.Open(pingCtx, database.Config{Type: dbType, DSN: dsn})
+				if err != nil {
+					return err
+				}
+				defer conn.Close(pingCtx)
+				if conn.RW == nil {
+					return fmt.Errorf("%s connection not initialized", name)
+				}
+				return conn.RW.PingContext(pingCtx)
+			},
+		}
+	}
+
+	if strings.EqualFold(config.Database.Mode, "hybrid") {
+		return []api.DependencyCheck{
+			newCheck("postgres", database.TypePostgres, database.PostgresDSN(config), true),
+			newCheck("clickhouse", database.TypeClickHouse, database.ClickHouseDSN(config), !config.Database.ClickHouse.Optional),
+		}
+	}
+
+	switch strings.ToLower(strings.TrimSpace(config.Database.Type)) {
+	case "memory":
+		return nil
+	case "clickhouse":
+		return []api.DependencyCheck{newCheck("clickhouse", database.TypeClickHouse, database.ClickHouseDSN(config), true)}
+	default:
+		return []api.DependencyCheck{newCheck("postgres", database.TypePostgres, database.PostgresDSN(config), true)}
+	}
+}
+
+func gatewayDependencyChecks(config *validator.Config, redisClient *cache.RedisClient) []api.DependencyCheck {
+	checks := databaseDependencyChecks(config)
+	if config == nil || config.Cache == nil || !config.Cache.Redis.Required {
+		return checks
+	}
+	checks = append(checks, api.DependencyCheck{
+		Name:     "redis",
+		Required: true,
+		Check: func(ctx context.Context) error {
+			if redisClient == nil {
+				return errors.New("required Redis client is not initialized")
+			}
+			pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			return redisClient.Ping(pingCtx)
+		},
+	})
+	return checks
+}
 
 func newStorageCredentialStore(db *sqlx.DB, config *validator.Config) (storagecredentials.Store, error) {
 	if db == nil {
@@ -566,10 +626,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Initialize Redis client early if configured (shared across components)
 	// This prevents duplicate Redis connections for license monitoring and caching
 	var redisClient *cache.RedisClient
-	if config != nil && config.Cache != nil && config.Cache.Type == "redis" && config.Cache.Redis.Address != "" {
+	redisRequired := config != nil && config.Cache != nil && config.Cache.Redis.Required
+	if redisRequired && !strings.EqualFold(strings.TrimSpace(config.Cache.Type), "redis") {
+		return nil, errors.New("Redis is required but cache.type is not redis")
+	}
+	if config != nil && config.Cache != nil && strings.EqualFold(strings.TrimSpace(config.Cache.Type), "redis") {
 		var err error
 		redisClient, err = cache.NewRedisClient(config.Cache.Redis)
 		if err != nil {
+			if redisRequired {
+				return nil, fmt.Errorf("required Redis initialization failed: %w", err)
+			}
 			logger.WithError(err).Warn("Failed to connect to Redis, continuing with in-memory storage")
 		} else {
 			logger.Info("Redis client connected for usage persistence")
@@ -620,12 +687,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}
 
-		// Register trace handlers if ClickHouse is available (hybrid mode, or shared mode with analytics)
-		hasClickHouse := (strings.ToLower(initRes.Mode) == "hybrid" || initRes.Analytics != nil) && config != nil && config.Database != nil && config.Database.ClickHouse.DSN != ""
+		// Register trace handlers only when startup established a usable
+		// analytics connection. Hybrid mode alone does not prove availability.
+		hasClickHouse := initRes.Analytics != nil && config != nil && config.Database != nil && database.ClickHouseDSN(config) != ""
 		if hasClickHouse {
 			// Parse ClickHouse DSN to extract connection parameters
 			// Format: clickhouse://user:password@host:port/database
-			dsn := config.Database.ClickHouse.DSN
+			dsn := database.ClickHouseDSN(config)
 
 			// Use clickhouse.ParseDSN to properly parse the DSN
 			opts, err := clickhouse.ParseDSN(dsn)
@@ -1415,44 +1483,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
-	// Wire readiness/health checks: in hybrid, ping both Postgres and ClickHouse
-	if config != nil && strings.ToLower(config.Database.Mode) == "hybrid" {
-		pgDSN := config.Database.Postgres.DSN
-		chDSN := config.Database.ClickHouse.DSN
-		apis.SetHealth(dbHealth{check: func(c context.Context) error {
-			ctxPing, cancel := context.WithTimeout(c, 3*time.Second)
-			defer cancel()
-			if pgDSN == "" {
-				return fmt.Errorf("postgres dsn missing for hybrid health")
-			}
-			pgConn, err := database.Open(ctxPing, database.Config{Type: database.TypePostgres, DSN: pgDSN})
-			if err != nil {
-				return err
-			}
-			defer pgConn.Close(ctxPing)
-			if pgConn.RW == nil {
-				return fmt.Errorf("postgres connection not initialized")
-			}
-			if err := pgConn.RW.PingContext(ctxPing); err != nil {
-				return err
-			}
-			if chDSN == "" {
-				return fmt.Errorf("clickhouse dsn missing for hybrid health")
-			}
-			chConn, err := database.Open(ctxPing, database.Config{Type: database.TypeClickHouse, DSN: chDSN})
-			if err != nil {
-				return err
-			}
-			defer chConn.Close(ctxPing)
-			if chConn.RW == nil {
-				return fmt.Errorf("clickhouse connection not initialized")
-			}
-			if err := chConn.RW.PingContext(ctxPing); err != nil {
-				return err
-			}
-			return nil
-		}})
-	}
+	// Transactional dependencies participate in readiness. Optional analytics
+	// dependencies remain visible at /debug/health/dependencies but do not take
+	// customer APIs out of service.
+	apis.SetDependencies(gatewayDependencyChecks(config, redisClient))
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
 	serviceRegistry := registry.New(registry.AuthPolicy{
