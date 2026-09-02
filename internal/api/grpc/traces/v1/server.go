@@ -87,6 +87,11 @@ func (s *Server) SetOverlayRecorder(recorder *traceoverlays.Recorder) {
 	s.overlayRecorder = recorder
 }
 
+// RegisterConnectServer registers the Connect RPC handler
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return tracesconnect.NewTracesServiceHandler(s, opts...)
+}
+
 // FileDescriptor returns the file descriptor for this service
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return tracespb.File_everstack_traces_v1_traces_service_proto

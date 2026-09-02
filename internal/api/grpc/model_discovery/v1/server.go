@@ -339,6 +339,16 @@ func CreateServerWithContext(ctx context.Context) (*Server, error) {
 	return NewServer(discoveryService, customModelsRepo, providerRepo, apiKeyRepo), nil
 }
 
+// Connect server plumbing
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	// The service\'s own interceptors run first, then whatever the caller
+	// supplied. connect accumulates interceptors across options, so this
+	// preserves the previous ordering while letting the caller pass other
+	// handler options through untouched.
+	all := append([]connect.HandlerOption{connect.WithInterceptors(s.serviceInterceptors...)}, opts...)
+	return modeldiscoveryconnect.NewModelDiscoveryServiceHandler(s, all...)
+}
+
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return providerspb.File_everstack_providers_model_discovery_proto
 }

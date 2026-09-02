@@ -26,7 +26,7 @@ import (
 var _ storagepb.ObjectStorageServiceServer = (*GrpcServer)(nil)
 
 var _ interface {
-	RegisterConnectServer(...connect.Interceptor) (string, http.Handler)
+	RegisterConnectServer(...connect.HandlerOption) (string, http.Handler)
 	FileDescriptor() protoreflect.FileDescriptor
 } = (*Server)(nil)
 
@@ -110,6 +110,10 @@ func CreateClassicServer() storagepb.ObjectStorageServiceServer {
 
 func CreateClassicServerWithContext(ctx context.Context) storagepb.ObjectStorageServiceServer {
 	return &GrpcServer{base: CreateServerWithContext(ctx)}
+}
+
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return storageconnect.NewObjectStorageServiceHandler(s, opts...)
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {

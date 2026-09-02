@@ -23,6 +23,11 @@ func CreateServerWithContext(ctx context.Context) *Server {
 	return &Server{ctx: ctx}
 }
 
+// RegisterConnectServer registers the Connect RPC handler
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return tracesconnect.NewObservabilityServiceHandler(s, opts...)
+}
+
 // FileDescriptor returns the file descriptor for this service
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return tracespb.File_everstack_traces_v1_observability_service_proto

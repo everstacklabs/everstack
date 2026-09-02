@@ -37,7 +37,7 @@ import (
 
 // Ensure Server implements ConnectServer contract
 var _ interface {
-	RegisterConnectServer(...connect.Interceptor) (string, http.Handler)
+	RegisterConnectServer(...connect.HandlerOption) (string, http.Handler)
 	FileDescriptor() protoreflect.FileDescriptor
 } = (*Server)(nil)
 
@@ -153,6 +153,11 @@ func CreateServerWithContext(ctx context.Context, configPath string) (*Server, e
 	subscriber.Subscribe(eventBus)
 
 	return NewServerWithDB(catalog, configService, syncWorker, db, handler, configPath, eventBus), nil
+}
+
+// Connect server plumbing
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return providersconnect.NewProvidersServiceHandler(s, opts...)
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {

@@ -32,6 +32,10 @@ func CreateServer(
 	}
 }
 
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return healthconnect.NewHealthServiceHandler(s, opts...)
+}
+
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return health.File_everstack_health_v1_health_service_proto
 }

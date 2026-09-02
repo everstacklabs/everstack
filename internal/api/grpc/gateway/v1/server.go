@@ -448,6 +448,10 @@ func hasUsableProviderConfig(configs []*provider_config.Configuration) bool {
 	return false
 }
 
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return gatewayconnect.NewGatewayServiceHandler(s, opts...)
+}
+
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return gatewaypb.File_everstack_gateway_v1_gateway_service_proto
 }

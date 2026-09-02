@@ -44,6 +44,15 @@ func (s *Server) WithInterceptors(interceptors ...connect.Interceptor) *Server {
 	return s
 }
 
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	// The service\'s own interceptors run first, then whatever the caller
+	// supplied. connect accumulates interceptors across options, so this
+	// preserves the previous ordering while letting the caller pass other
+	// handler options through untouched.
+	all := append([]connect.HandlerOption{connect.WithInterceptors(s.serviceInterceptors...)}, opts...)
+	return issuesconnect.NewIssuesServiceHandler(s, all...)
+}
+
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return issuespb.File_everstack_issues_v1_issues_service_proto
 }
