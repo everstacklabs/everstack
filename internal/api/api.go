@@ -317,7 +317,26 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 			middleware.ValidationHandler(),
 		)
 	}
-	prefix, handler := service.RegisterConnectServer(interceptors...)
+	// Skip compression for payloads below this size. ChatCompletion is a
+	// server-streaming RPC that emits one envelope per token, and those
+	// envelopes are 159-228 bytes. gzip's header alone is around 20 bytes, so
+	// compressing them cannot pay for itself, and connect builds a fresh
+	// compressor per envelope: a 64-token completion did 67 of them.
+	//
+	// Under load this was the single largest CPU consumer in the process --
+	// compress/flate.(*compressor).reset at 16% flat, with the window-zeroing
+	// memclr beneath it at another 5%. connect defaults this threshold to 0,
+	// meaning everything compresses however small.
+	//
+	// Large payloads still compress, so an external client sending a big
+	// request body or receiving a big unary response is unaffected.
+	const compressMinBytes = 1024
+
+	handlerOpts := []connect.HandlerOption{
+		connect.WithInterceptors(interceptors...),
+		connect.WithCompressMinBytes(compressMinBytes),
+	}
+	prefix, handler := service.RegisterConnectServer(handlerOpts...)
 	methods := service.FileDescriptor().Services().Get(0).Methods()
 	methodNames := make([]string, methods.Len())
 	for i := 0; i < methods.Len(); i++ {

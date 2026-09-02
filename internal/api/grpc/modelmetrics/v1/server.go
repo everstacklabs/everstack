@@ -25,6 +25,13 @@ func NewServer(service *modelmetrics.Service) *Server {
 	return &Server{service: service}
 }
 
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return modelmetricsconnect.NewPublicModelMetricsServiceHandler(
+		s,
+		opts...,
+	)
+}
+
 func (s *Server) RegisterGateway(
 	ctx context.Context,
 	mux *runtime.ServeMux,

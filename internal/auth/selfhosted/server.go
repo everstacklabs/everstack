@@ -52,8 +52,8 @@ type OrgServer struct {
 
 var _ grpcserver.ConnectServer = (*OrgServer)(nil)
 
-func (s *OrgServer) RegisterConnectServer(interceptors ...connect.Interceptor) (string, http.Handler) {
-	return orgconnect.NewOrganizationServiceHandler(s.handler, connect.WithInterceptors(interceptors...))
+func (s *OrgServer) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return orgconnect.NewOrganizationServiceHandler(s.handler, opts...)
 }
 
 func (s *OrgServer) FileDescriptor() protoreflect.FileDescriptor {
@@ -157,6 +157,11 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 // OrgService returns the OrganizationService ConnectServer for separate registration.
 func (s *Server) OrgService() *OrgServer {
 	return s.orgServer
+}
+
+// RegisterConnectServer returns the path and handler for Connect RPC.
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return authconnect.NewAuthServiceHandler(s.handler, opts...)
 }
 
 // FileDescriptor returns the protobuf file descriptor.

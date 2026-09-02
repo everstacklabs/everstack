@@ -37,6 +37,11 @@ func (s *Server) SetLogColumnStore(store *logcolumns.Store) {
 	s.logColumns = store
 }
 
+// RegisterConnectServer registers the Connect RPC handler
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return logsconnect.NewLogsServiceHandler(s, opts...)
+}
+
 // FileDescriptor returns the file descriptor for this service
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return logspb.File_everstack_logs_v1_logs_service_proto

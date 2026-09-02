@@ -63,6 +63,11 @@ func (s *Server) Ready() bool {
 	return s.store != nil && s.embedder != nil
 }
 
+// RegisterConnectServer registers the ConnectRPC handler.
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return memorypbconnect.NewMemoryServiceHandler(s, opts...)
+}
+
 // FileDescriptor returns the proto file descriptor.
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return memorypb.File_everstack_memory_v1_memory_service_proto

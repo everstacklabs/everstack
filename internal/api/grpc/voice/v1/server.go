@@ -65,6 +65,15 @@ func (s *Server) SetStorageServer(ss *storagesvc.Server) {
 	s.storageServer = ss
 }
 
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	// The service\'s own interceptors run first, then whatever the caller
+	// supplied. connect accumulates interceptors across options, so this
+	// preserves the previous ordering while letting the caller pass other
+	// handler options through untouched.
+	all := append([]connect.HandlerOption{connect.WithInterceptors(s.serviceInterceptors...)}, opts...)
+	return voiceconnect.NewVoiceServiceHandler(s, all...)
+}
+
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return voicepb.File_everstack_voice_v1_voice_service_proto
 }
