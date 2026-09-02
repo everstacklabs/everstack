@@ -136,7 +136,15 @@ func NewHybridSystem(ctx context.Context, primary *database.Conn, analytics *sql
 	if analytics != nil {
 		chConn := &database.Conn{Type: database.TypeClickHouse, RW: analytics}
 		chWriter := database.NewSQLWriter(chConn, dialect.ClickHouse{})
-		writer = chWriter
+		// Batched, and off the request path. Every command dispatch wrote a
+		// single row synchronously before responding, which is the ClickHouse
+		// anti-pattern: measured on a live instance, 11,670 inserts in ten
+		// minutes at avg_rows_per_insert = 1, driving 2,267 merges, with more
+		// requests blocked on this write than on the model provider.
+		//
+		// Only ClickHouse is wrapped. Postgres is the transactional store and
+		// its writes are expected to be durable by the time a command returns.
+		writer = database.NewBatchingWriter(chWriter, database.BatchingWriterOptions{})
 	}
 
 	// Create buses
