@@ -35,6 +35,11 @@ type Config struct {
 	SessionSameSite   string
 	ExternalURL       string
 	DeviceTokens      *deviceauth.TokenManager
+
+	// EmailSender delivers magic-link and invitation mail. Nil in builds with
+	// no email provider configured, in which case those flows fall back to
+	// logging the token. Injected rather than imported: see service.EmailSender.
+	EmailSender service.EmailSender
 }
 
 // Server implements grpcserver.ConnectServer for self-hosted auth.
@@ -100,7 +105,7 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 	// Create self-hosted service
 	selfHostedSvc := service.NewSelfHostedAuthService(
 		internalCfg, userRepo, sessionRepo, credentialsRepo, invitationRepo, magicLinkRepo, orgRepo, authConfigRepo,
-	)
+	).WithEmail(cfg.EmailSender, cfg.ExternalURL)
 
 	// Build the frontend PDP against the same relation tuples used by the
 	// gateway PEP and resource recorder.

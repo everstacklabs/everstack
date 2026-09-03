@@ -3195,6 +3195,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				ExternalURL:       authExternalURL(config.Server),
 				DeviceTokens:      cliDeviceTokens,
 			}
+			if embeddedDefaults != nil {
+				authConfig.EmailSender = embeddedDefaults.AuthEmailSender
+			}
+			if authConfig.EmailSender == nil {
+				// Worth saying out loud: without this, magic-link and invitation
+				// mail is never sent, and the flows appear to succeed while the
+				// token only reaches the log.
+				logger.Warn("auth: no email sender configured; magic-link and invitation tokens will be logged instead of mailed")
+			}
 			seatLimit := builtinCfg.SeatLimit
 			authServer, err := selfhostedauth.CreateServer(initRes.Primary.RW, authConfig, seatLimit)
 			if err != nil {

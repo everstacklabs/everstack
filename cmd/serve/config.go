@@ -12,6 +12,7 @@ import (
 	"github.com/common-nighthawk/go-figure"
 	"github.com/everstacklabs/everstack/cmd/build"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/idgenerator"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -68,6 +69,13 @@ type EmbeddedDefaults struct {
 	// Used by the cloud control plane to inject WorkOS-based authentication.
 	// When nil, the builtin self-hosted auth (email/password + magic link) is used.
 	AuthProvider AuthProvider
+
+	// AuthEmailSender delivers magic-link and invitation mail for the builtin
+	// self-hosted auth server. Nil in community builds, which fall back to
+	// logging the token; the cloud process injects a provider-backed sender.
+	// Same reasoning as EmailCodeSender below: the slot is what keeps cmd/
+	// free of any import from services/.
+	AuthEmailSender selfhostedauth.EmailSender
 
 	// EmailCodeSender delivers the evs.run site-claim verification code.
 	// Community builds ship no outbound email provider, so this is nil and the
