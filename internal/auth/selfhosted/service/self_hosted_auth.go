@@ -9,6 +9,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
+	"github.com/everstacklabs/everstack/internal/lib/emailaddr"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/google/uuid"
 )
@@ -152,6 +153,12 @@ func (s *SelfHostedAuthService) Register(ctx context.Context, email, password st
 	// Only allow registration if no users exist
 	if hasUsers {
 		return nil, nil, ErrInstanceHasOwner
+	}
+
+	// Validate the address before anything is created. A user row keyed to an
+	// address that cannot receive mail can never verify or reset itself.
+	if err := emailaddr.Validate(email); err != nil {
+		return nil, nil, err
 	}
 
 	// Validate password
@@ -299,6 +306,14 @@ func (s *SelfHostedAuthService) CloudOrganizationSlug(ctx context.Context) strin
 
 // RequestMagicLink creates and "sends" a magic link for passwordless login
 func (s *SelfHostedAuthService) RequestMagicLink(ctx context.Context, email string) (string, error) {
+	// Reject a malformed address up front rather than reporting the usual
+	// "if an account exists" reassurance for something that could never be an
+	// account. Anti-enumeration only needs to hide whether a valid address is
+	// registered; it has no reason to cover for a typo.
+	if err := emailaddr.Validate(email); err != nil {
+		return "", err
+	}
+
 	// Check if user exists
 	user, err := s.userRepo.GetByEmail(ctx, email)
 	if err != nil {
