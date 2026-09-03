@@ -9,6 +9,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
+	"github.com/everstacklabs/everstack/internal/lib/emailaddr"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/google/uuid"
 )
@@ -43,6 +44,15 @@ var (
 	ErrCannotRemoveSelf    = errors.New("cannot remove yourself")
 )
 
+// EmailSender is the narrow outbound-email surface self-hosted auth needs.
+// It is an interface, and injected, because this package sits under internal/
+// and must not import services/email: outbound email is a cloud overlay, and
+// routing it through a slot is what keeps that import edge from forming.
+// services/email's Sender satisfies this structurally.
+type EmailSender interface {
+	SendMagicLink(ctx context.Context, to, magicLink, expiresIn string) error
+}
+
 // SelfHostedAuthService handles self-hosted authentication
 type SelfHostedAuthService struct {
 	*AuthService
@@ -51,6 +61,26 @@ type SelfHostedAuthService struct {
 	magicLinkRepo   *repository.MagicLinkRepository
 	orgRepo         *repository.OrganizationRepository
 	authConfigRepo  *repository.AuthConfigRepository
+
+	// email and externalURL are set together by WithEmail. When email is nil
+	// there is no configured provider, and the magic-link and invitation flows
+	// fall back to logging the token so a self-hosted operator can still
+	// deliver it by hand.
+	email       EmailSender
+	externalURL string
+}
+
+// WithEmail attaches an outbound email sender and the instance's external URL,
+// which is needed to build the links that go in the mail. Both are required:
+// a sender without a base URL cannot produce a working link, so passing an
+// empty externalURL leaves the service in its log-the-token fallback.
+func (s *SelfHostedAuthService) WithEmail(sender EmailSender, externalURL string) *SelfHostedAuthService {
+	if sender == nil || strings.TrimSpace(externalURL) == "" {
+		return s
+	}
+	s.email = sender
+	s.externalURL = strings.TrimRight(strings.TrimSpace(externalURL), "/")
+	return s
 }
 
 // NewSelfHostedAuthService creates a new self-hosted auth service
@@ -123,6 +153,12 @@ func (s *SelfHostedAuthService) Register(ctx context.Context, email, password st
 	// Only allow registration if no users exist
 	if hasUsers {
 		return nil, nil, ErrInstanceHasOwner
+	}
+
+	// Validate the address before anything is created. A user row keyed to an
+	// address that cannot receive mail can never verify or reset itself.
+	if err := emailaddr.Validate(email); err != nil {
+		return nil, nil, err
 	}
 
 	// Validate password
@@ -270,6 +306,14 @@ func (s *SelfHostedAuthService) CloudOrganizationSlug(ctx context.Context) strin
 
 // RequestMagicLink creates and "sends" a magic link for passwordless login
 func (s *SelfHostedAuthService) RequestMagicLink(ctx context.Context, email string) (string, error) {
+	// Reject a malformed address up front rather than reporting the usual
+	// "if an account exists" reassurance for something that could never be an
+	// account. Anti-enumeration only needs to hide whether a valid address is
+	// registered; it has no reason to cover for a typo.
+	if err := emailaddr.Validate(email); err != nil {
+		return "", err
+	}
+
 	// Check if user exists
 	user, err := s.userRepo.GetByEmail(ctx, email)
 	if err != nil {
@@ -290,6 +334,11 @@ func (s *SelfHostedAuthService) RequestMagicLink(ctx context.Context, email stri
 	magicLink, err := s.magicLinkRepo.Create(ctx, email, MagicLinkExpiry)
 	if err != nil {
 		return "", fmt.Errorf("failed to create magic link: %w", err)
+	}
+
+	if s.email == nil {
+	} else {
+		magicLinkURL := s.externalURL + "/auth/verify-magic-link?token=" + magicLink.Token
 	}
 
 	return "If an account exists with this email, a magic link has been sent.", nil
