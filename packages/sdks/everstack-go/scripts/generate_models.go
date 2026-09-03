@@ -6,6 +6,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,6 +59,14 @@ type manifest struct {
 
 var nonAlpha = regexp.MustCompile(`[^a-zA-Z0-9]+`)
 
+// preservedConstantBindings keeps already-published constant names attached to
+// the same model when a newly cataloged ID normalizes to the same Go
+// identifier. Add an entry deliberately when a new collision is introduced;
+// silently choosing a winner would be a source-compatible SDK break.
+var preservedConstantBindings = map[string]string{
+	"Qwen_Qwen2572bInstruct": "@qwen/qwen2.5-72b-instruct",
+}
+
 func toConstName(providerID, modelName string) string {
 	// e.g. "openai", "gpt-4o" -> "OpenAI_GPT4o"
 	p := toTitle(providerID)
@@ -82,6 +91,60 @@ func toTitle(s string) string {
 		}
 	}
 	return strings.Join(out, "")
+}
+
+type modelRef struct {
+	providerID string
+	modelName  string
+}
+
+func modelRefKey(providerID, modelName string) string {
+	return providerID + "\x00" + modelName
+}
+
+func allocateConstantNames(cat catalog, providerIDs []string) (map[string]string, error) {
+	groups := make(map[string][]modelRef)
+	for _, providerID := range providerIDs {
+		for _, model := range filterActive(cat.Providers[providerID].Models) {
+			base := toConstName(providerID, model.Name)
+			groups[base] = append(groups[base], modelRef{
+				providerID: providerID,
+				modelName:  model.Name,
+			})
+		}
+	}
+
+	allocated := make(map[string]string)
+	for base, refs := range groups {
+		if len(refs) == 1 {
+			ref := refs[0]
+			allocated[modelRefKey(ref.providerID, ref.modelName)] = base
+			continue
+		}
+
+		preservedModelID, ok := preservedConstantBindings[base]
+		if !ok {
+			return nil, fmt.Errorf("model IDs collide on Go constant %s; add its published binding to preservedConstantBindings", base)
+		}
+
+		foundPreserved := false
+		for _, ref := range refs {
+			modelID := "@" + ref.providerID + "/" + ref.modelName
+			constantName := base
+			if modelID == preservedModelID {
+				foundPreserved = true
+			} else {
+				digest := sha256.Sum256([]byte(modelID))
+				constantName = fmt.Sprintf("%s_%X", base, digest[:4])
+			}
+			allocated[modelRefKey(ref.providerID, ref.modelName)] = constantName
+		}
+		if !foundPreserved {
+			return nil, fmt.Errorf("preserved binding %s=%s does not match any colliding model", base, preservedModelID)
+		}
+	}
+
+	return allocated, nil
 }
 
 func main() {
@@ -120,6 +183,11 @@ func main() {
 		providerIDs = append(providerIDs, id)
 	}
 	sort.Strings(providerIDs)
+	constantNames, err := allocateConstantNames(cat, providerIDs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Allocate model constants: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Model constants
 	b.WriteString("// Model ID constants.\nconst (\n")
@@ -133,7 +201,7 @@ func main() {
 		sort.Slice(active, func(i, j int) bool { return active[i].Name < active[j].Name })
 		b.WriteString(fmt.Sprintf("\t// %s\n", providerDisplayName(p)))
 		for _, m := range active {
-			constName := toConstName(pid, m.Name)
+			constName := constantNames[modelRefKey(pid, m.Name)]
 			b.WriteString(fmt.Sprintf("\t%s = \"@%s/%s\"\n", constName, pid, m.Name))
 			total++
 		}

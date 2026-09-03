@@ -2,7 +2,7 @@ name: "claude-fable-5"
 display_name: "Claude Fable 5"
 family: "claude-fable"
 status: "stable"
-release_date: "2026-06-07"
+release_date: "2026-06-09"
 
 cost:
   input_per_1k: 0.01
@@ -25,6 +25,7 @@ modalities:
   input: ["text","image","pdf"]
   output: ["text"]
 
+knowledge_cutoff: "2026-01"
 notes: "Claude model for creative writing, analysis, and controlled agent workflows"
 parameters:
   - key: "max_output_tokens"
