@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/email/types"
@@ -103,4 +104,57 @@ func DefaultConfig() *Config {
 		CloudURL: "https://app.everstack.ai",
 		DocsURL:  "https://docs.everstack.ai",
 	}
+}
+
+// ApplySenderOverrides replaces the From (and optionally Reply-To) on every
+// sender identity.
+//
+// The per-purpose identities below exist so hosted mail arrives from an
+// address that suits the message: billing from billing@, invitations from a
+// person. That only works for a domain the sending account has verified, so
+// any other deployment needs a single address it can actually send as, and
+// gets one here rather than losing outbound mail to a provider rejection.
+//
+// from accepts "Name <address@example.com>" or a bare address. An empty
+// argument leaves the configured identities untouched.
+func (c *Config) ApplySenderOverrides(from, replyTo string) {
+	from = strings.TrimSpace(from)
+	replyTo = strings.TrimSpace(replyTo)
+	if from == "" && replyTo == "" {
+		return
+	}
+
+	name, address := "", ""
+	if from != "" {
+		name, address = parseFrom(from)
+	}
+
+	for _, sender := range []*Sender{
+		&c.Senders.Accounts,
+		&c.Senders.Invites,
+		&c.Senders.Billing,
+		&c.Senders.Licenses,
+		&c.Senders.Security,
+		&c.Senders.Arnab,
+	} {
+		if address != "" {
+			sender.Email = address
+			// Invitation mail overrides the display name per send to carry the
+			// inviter's, so an empty name here is not a loss.
+			sender.Name = name
+		}
+		if replyTo != "" {
+			sender.ReplyTo = replyTo
+		}
+	}
+}
+
+// parseFrom splits "Name <address>" into its parts, tolerating a bare address.
+func parseFrom(value string) (name, address string) {
+	open := strings.LastIndexByte(value, '<')
+	close := strings.LastIndexByte(value, '>')
+	if open >= 0 && close > open {
+		return strings.TrimSpace(value[:open]), strings.TrimSpace(value[open+1 : close])
+	}
+	return "", value
 }

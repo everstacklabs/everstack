@@ -49,5 +49,14 @@ func NewSenderFromEnv() Sender {
 	if v := os.Getenv("EVS_SERVICES_EMAIL_DEV_REDIRECT_TO"); v != "" {
 		cfg.DevRedirectTo = v
 	}
+	// Sender identity overrides. The built-in defaults are everstack.ai
+	// addresses, which only the hosted product can send as: a provider will
+	// refuse mail From a domain the account has not verified. Anyone running
+	// their own instance needs to substitute their own, so these are the one
+	// piece of the config that has to be reachable without editing code.
+	cfg.ApplySenderOverrides(
+		os.Getenv("EVS_SERVICES_EMAIL_FROM"),
+		os.Getenv("EVS_SERVICES_EMAIL_REPLY_TO"),
+	)
 	return service.NewEmailService(cfg)
 }
