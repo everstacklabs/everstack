@@ -82,6 +82,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
+	"github.com/everstacklabs/everstack/internal/email"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
@@ -3194,9 +3195,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				SessionSameSite:   sessionSameSite,
 				ExternalURL:       authExternalURL(config.Server),
 				DeviceTokens:      cliDeviceTokens,
-			}
-			if embeddedDefaults != nil {
-				authConfig.EmailSender = embeddedDefaults.AuthEmailSender
 			}
 			if authConfig.EmailSender == nil {
 				// Worth saying out loud: without this, magic-link and invitation
