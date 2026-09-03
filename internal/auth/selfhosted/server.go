@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/transport"
+	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/pkg/authz"
@@ -48,6 +49,7 @@ type Server struct {
 	selfHostedHandler *transport.SelfHostedAuthHandler
 	orgServer         *OrgServer
 	seatLimit         int
+	limiter           *authratelimit.AuthRateLimiter
 }
 
 // OrgServer implements grpcserver.ConnectServer for the OrganizationService.
@@ -156,6 +158,9 @@ func CreateServer(db *sqlx.DB, cfg *Config, seatLimit int) (*Server, error) {
 		selfHostedHandler: selfHostedHandler,
 		orgServer:         &OrgServer{handler: orgHandler},
 		seatLimit:         seatLimit,
+		// Shared with the HTTP routes on purpose: one budget per caller
+		// across both surfaces, not one each.
+		limiter: selfHostedHandler.Limiter(),
 	}, nil
 }
 
@@ -166,7 +171,17 @@ func (s *Server) OrgService() *OrgServer {
 
 // RegisterConnectServer returns the path and handler for Connect RPC.
 func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
-	return authconnect.NewAuthServiceHandler(s.handler, opts...)
+	path, handler := authconnect.NewAuthServiceHandler(s.handler, opts...)
+	// The Connect surface carries the same credential operations as the HTTP
+	// routes, and on instance hosts it is the only way to reach some of them:
+	// RequestMagicLink has no HTTP route, so limiting the routes alone would
+	// leave the endpoint that sends mail wide open. The gateway's own
+	// tenant-aware limiter cannot cover this, because a request arriving here
+	// has no tenant yet.
+	if s.limiter != nil {
+		handler = s.limiter.WrapSensitive(handler)
+	}
+	return path, handler
 }
 
 // FileDescriptor returns the protobuf file descriptor.

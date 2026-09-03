@@ -186,3 +186,51 @@ func clientIP(r *http.Request) string {
 
 func clientIPFrom(r *http.Request, proxies []*net.IPNet) string {
 }
+
+// SensitiveProcedure reports whether a Connect RPC path names a procedure that
+// mints a credential, mails a caller-supplied address, or consumes a secret
+// the caller supplied. Paths look like
+// "/everstack.auth.v1.AuthService/Login", so only the suffix is matched.
+//
+// This exists separately from the HTTP route list because the same operations
+// are reachable both ways. On instance hosts the Connect surface is the only
+// way to reach some of them: RequestMagicLink has no HTTP route at all, so
+// limiting only the routes would leave the mail-sending entry point open.
+func SensitiveProcedure(path string) bool {
+	i := strings.LastIndexByte(path, '/')
+	if i < 0 {
+		return false
+	}
+	switch path[i+1:] {
+	case "Login", "Register",
+		// Mint a token and send mail to whatever address was supplied, so an
+		// unlimited caller can bomb an arbitrary inbox.
+		"RequestMagicLink", "RequestPasswordReset", "InviteTeamMember",
+		// Consume a caller-supplied secret. CompleteEmailVerification's is a
+		// six-digit code, which falls to brute force in under a minute if the
+		// attempt rate is unbounded.
+		"VerifyMagicLink", "CompletePasswordReset", "CompleteEmailVerification",
+		"AcceptInvitation",
+		// Exchange paths that hand back a session.
+		"ExchangeDeviceCode", "ApproveDeviceAuthorization":
+		return true
+	}
+	return false
+}
+
+// WrapSensitive limits only the procedures SensitiveProcedure names, letting
+// hot read paths such as GetSession through untouched so the dashboard is not
+// slowed for a legitimate user.
+func (rl *AuthRateLimiter) WrapSensitive(next http.Handler) http.Handler {
+	if rl == nil {
+		return next
+	}
+	limited := rl.Wrap(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if SensitiveProcedure(r.URL.Path) {
+			limited.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

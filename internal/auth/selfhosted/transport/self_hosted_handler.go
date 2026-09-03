@@ -702,6 +702,13 @@ func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHo
 	h := NewSelfHostedAuthHandler(cfg, svc, seatLimit, nil)
 }
 
+// Limiter exposes the handler's rate limiter so the Connect surface can share
+// the same buckets. Two limiters would mean two independent budgets, and a
+// caller could simply spend both.
+func (h *SelfHostedAuthHandler) Limiter() *authratelimit.AuthRateLimiter {
+	return h.limiter
+}
+
 // limited wraps a handler in the per-caller rate limiter. Applied only to
 // routes that accept or mint a credential; the read-heavy session routes are
 // left alone so limiting them cannot slow the dashboard down.
