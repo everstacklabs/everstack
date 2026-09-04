@@ -412,7 +412,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		recordStreamUsage := func() {
 			if streamUsage != nil {
 				streamProvider := base.getProviderForModel(ctx, streamModel)
-				costDetails := metrics.CalculateCost(streamProvider, streamModel, streamUsage.PromptTokens, streamUsage.CompletionTokens, streamUsage.CacheReadCount())
+				costDetails := metrics.CalculateCostWithCacheTokens(
+					streamProvider,
+					streamModel,
+					streamUsage.PromptTokens,
+					streamUsage.CompletionTokens,
+					streamUsage.CacheReadCount(),
+					streamUsage.CacheWriteCount(),
+				)
 
 				// Set attributes on root span for dashboard queries
 				span.SetAttributes(
@@ -975,7 +982,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		attrs.SetTraceOutput(span, resp.Choices)
 
 		// Calculate and set cost details using the resolved provider (respProvider resolved above)
-		costDetails := metrics.CalculateCost(respProvider, resp.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.CacheReadCount())
+		costDetails := metrics.CalculateCostWithCacheTokens(
+			respProvider,
+			resp.Model,
+			resp.Usage.PromptTokens,
+			resp.Usage.CompletionTokens,
+			resp.Usage.CacheReadCount(),
+			resp.Usage.CacheWriteCount(),
+		)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
 		meter.record(resp.KeySource, costDetails.EstimatedUSD)
