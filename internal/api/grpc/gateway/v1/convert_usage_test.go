@@ -41,6 +41,38 @@ func TestChunkWithoutUsageStaysNil(t *testing.T) {
 	}
 }
 
+func TestResponseUsageFromChatCarriesCacheBuckets(t *testing.T) {
+	t.Parallel()
+
+	got := responseUsageFromChat(&gw.Usage{
+		PromptTokens:     1000,
+		CompletionTokens: 100,
+		TotalTokens:      1100,
+		PromptDetails: &gw.TokenDetails{
+			CachedTokens:     700,
+			CacheReadTokens:  500,
+			CacheWriteTokens: 200,
+		},
+	})
+	if got == nil || got.InputTokensDetails == nil {
+		t.Fatalf("response usage = %+v, want input details", got)
+	}
+	if got.CacheReadCount() != 500 || got.CacheWriteCount() != 200 {
+		t.Fatalf("response cache read/write = %d/%d, want 500/200", got.CacheReadCount(), got.CacheWriteCount())
+	}
+
+	protoUsage := convertResponseToProto(&gw.CreateResponseResponse{Usage: got}).Usage
+	if protoUsage == nil || protoUsage.InputTokensDetails == nil {
+		t.Fatalf("proto response usage = %+v, want input details", protoUsage)
+	}
+	if protoUsage.InputTokensDetails.CachedTokens != 500 || protoUsage.InputTokensDetails.CacheWriteTokens != 200 {
+		t.Fatalf("proto response cache read/write = %d/%d, want 500/200",
+			protoUsage.InputTokensDetails.CachedTokens,
+			protoUsage.InputTokensDetails.CacheWriteTokens,
+		)
+	}
+}
+
 // finish_reason only arrives on the final chunk. Reconstructing every response
 // with a hardcoded "stop" misreports a completion truncated by max_tokens or
 // halted by a content filter.

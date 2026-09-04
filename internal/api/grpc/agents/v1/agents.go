@@ -1873,7 +1873,14 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 
 	if result.TotalTokens > 0 {
 		provider := s.getProviderForModel(ctx, agent.Model)
-		costDetails := metrics.CalculateCost(provider, agent.Model, int(result.PromptTokens), int(result.CompletionTokens), 0)
+		costDetails := metrics.CalculateCostWithCacheTokens(
+			provider,
+			agent.Model,
+			int(result.PromptTokens),
+			int(result.CompletionTokens),
+			int(result.CacheReadTokens),
+			int(result.CacheWriteTokens),
+		)
 		if err := s.recordUsageMetrics(int64(result.PromptTokens), int64(result.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
 		}
 	}
@@ -3299,7 +3306,14 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
 				if event.Usage != nil && event.Usage.TotalTokens > 0 {
 					provider := s.getProviderForModel(ctx, agent.Model)
-					costDetails := metrics.CalculateCost(provider, agent.Model, event.Usage.PromptTokens, event.Usage.CompletionTokens, 0)
+					costDetails := metrics.CalculateCostWithCacheTokens(
+						provider,
+						agent.Model,
+						event.Usage.PromptTokens,
+						event.Usage.CompletionTokens,
+						event.Usage.CacheReadTokens,
+						event.Usage.CacheWriteTokens,
+					)
 					if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
 					}
 				}
@@ -3338,7 +3352,14 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 					if (event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError) &&
 						event.Usage != nil && event.Usage.TotalTokens > 0 {
 						provider := s.getProviderForModel(ctx, agent.Model)
-						costDetails := metrics.CalculateCost(provider, agent.Model, event.Usage.PromptTokens, event.Usage.CompletionTokens, 0)
+						costDetails := metrics.CalculateCostWithCacheTokens(
+							provider,
+							agent.Model,
+							event.Usage.PromptTokens,
+							event.Usage.CompletionTokens,
+							event.Usage.CacheReadTokens,
+							event.Usage.CacheWriteTokens,
+						)
 						if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
 						}
 					}
