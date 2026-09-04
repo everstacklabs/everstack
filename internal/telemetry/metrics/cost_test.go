@@ -30,6 +30,15 @@ providers:
         input_cost_per_1k: 0.0002
         output_cost_per_1k: 0.0012
         cache_read_cost_per_1k: 0.00002
+      - name: gpt-6-astra
+        display_name: GPT-6 Astra
+        input_cost_per_1k: 0.01
+        output_cost_per_1k: 0.05
+        cache_read_cost_per_1k: 0.001
+        long_context_threshold_tokens: 272000
+        long_context_input_multiplier: 2
+        long_context_cache_multiplier: 2
+        long_context_output_multiplier: 1.5
   deepseek:
     name: deepseek
     models:
@@ -150,6 +159,43 @@ func TestCalculateCostFallsBackWhenCacheRateMissing(t *testing.T) {
 	want := (600 * inputRate) + (400 * inputRate * 0.5) + (100 * 0.00079 / 1000)
 	if !closeEnough(got.EstimatedUSD, want) {
 		t.Fatalf("fallback cost = %.12f, want %.12f (0.5x of input rate)", got.EstimatedUSD, want)
+	}
+}
+
+func TestCalculateCostAppliesLongContextPricingToWholeRequest(t *testing.T) {
+	t.Parallel()
+	calc := newTestCalculator(t)
+
+	tests := []struct {
+		name   string
+		input  int
+		output int
+		cached int
+		want   float64
+	}{
+		{
+			name:   "threshold itself uses standard rates",
+			input:  272000,
+			output: 1000,
+			cached: 72000,
+			want:   (200000 * 0.01 / 1000) + (72000 * 0.001 / 1000) + (1000 * 0.05 / 1000),
+		},
+		{
+			name:   "above threshold multiplies input cache and output rates",
+			input:  272001,
+			output: 1000,
+			cached: 72000,
+			want:   (200001 * 0.01 * 2 / 1000) + (72000 * 0.001 * 2 / 1000) + (1000 * 0.05 * 1.5 / 1000),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := calc.CalculateCost("openai", "gpt-6-astra", tc.input, tc.output, tc.cached)
+			if !closeEnough(got.EstimatedUSD, tc.want) {
+				t.Fatalf("cost = %.12f, want %.12f", got.EstimatedUSD, tc.want)
+			}
+		})
 	}
 }
 

@@ -47,6 +47,9 @@ func TestCurrentCatalogCarriesAstraAndFable51OfficialMetadata(t *testing.T) {
 	}
 
 	astra := findModel("openai", "gpt-6-astra")
+	if astra.APIType != "responses" {
+		t.Errorf("gpt-6-astra API type = %q, want responses", astra.APIType)
+	}
 	if astra.ReleaseDate != "2026-09-03" || astra.MaxTokens != 1_050_000 || astra.MaxOutputTokens != 128_000 {
 		t.Errorf("gpt-6-astra release/limits = %q/%d/%d, want 2026-09-03/1050000/128000",
 			astra.ReleaseDate, astra.MaxTokens, astra.MaxOutputTokens)
@@ -54,6 +57,12 @@ func TestCurrentCatalogCarriesAstraAndFable51OfficialMetadata(t *testing.T) {
 	if astra.InputCost != 0.01 || astra.OutputCost != 0.05 || astra.CacheReadCost != 0.001 || astra.CacheWriteCost != 0.0125 {
 		t.Errorf("gpt-6-astra costs = %g/%g/%g/%g, want .01/.05/.001/.0125",
 			astra.InputCost, astra.OutputCost, astra.CacheReadCost, astra.CacheWriteCost)
+	}
+	if astra.LongContextThresholdTokens != 272_000 || astra.LongContextInputMultiplier != 2 ||
+		astra.LongContextCacheMultiplier != 2 || astra.LongContextOutputMultiplier != 1.5 {
+		t.Errorf("gpt-6-astra long-context pricing = %d/%g/%g/%g, want 272000/2/2/1.5",
+			astra.LongContextThresholdTokens, astra.LongContextInputMultiplier,
+			astra.LongContextCacheMultiplier, astra.LongContextOutputMultiplier)
 	}
 	if !astra.StructuredOutput {
 		t.Error("gpt-6-astra must advertise structured output")
@@ -68,6 +77,9 @@ func TestCurrentCatalogCarriesAstraAndFable51OfficialMetadata(t *testing.T) {
 	if fable51.InputCost != 0.01 || fable51.OutputCost != 0.05 || fable51.CacheReadCost != 0.00025 || fable51.CacheWriteCost != 0.0125 {
 		t.Errorf("claude-fable-5-1 costs = %g/%g/%g/%g, want .01/.05/.00025/.0125",
 			fable51.InputCost, fable51.OutputCost, fable51.CacheReadCost, fable51.CacheWriteCost)
+	}
+	if fable51.CacheWrite1hCost != 0.02 {
+		t.Errorf("claude-fable-5-1 1h cache write cost = %g, want .02", fable51.CacheWrite1hCost)
 	}
 	assertEffortVariants(fable51)
 

@@ -378,6 +378,7 @@ providers:
               variants: []
             - added_in_version: 2.8.0
               cache_read_cost_per_1k: 0.00025
+              cache_write_1h_cost_per_1k: 0.02
               cache_write_cost_per_1k: 0.0125
               canonical_model_id: anthropic/claude-fable-5-1
               capabilities:
@@ -446,6 +447,7 @@ providers:
                   parameters:
                     reasoning_effort: max
             - cache_read_cost_per_1k: 0.001
+              cache_write_1h_cost_per_1k: 0.02
               cache_write_cost_per_1k: 0.0125
               canonical_model_id: anthropic/claude-fable-5
               capabilities:
@@ -15411,7 +15413,8 @@ providers:
               status: stable
               structured_output: false
               variants: []
-            - cache_read_cost_per_1k: 0.000125
+            - api_type: responses
+              cache_read_cost_per_1k: 0.000125
               canonical_model_id: openai/gpt-5-codex
               capabilities:
                 - chat
@@ -15874,7 +15877,8 @@ providers:
               status: stable
               structured_output: false
               variants: []
-            - cache_read_cost_per_1k: 0.000125
+            - api_type: responses
+              cache_read_cost_per_1k: 0.000125
               canonical_model_id: openai/gpt-5.1-codex-max
               capabilities:
                 - chat
@@ -15912,7 +15916,8 @@ providers:
               status: stable
               structured_output: false
               variants: []
-            - cache_read_cost_per_1k: 2.5e-05
+            - api_type: responses
+              cache_read_cost_per_1k: 2.5e-05
               canonical_model_id: openai/gpt-5.1-codex-mini
               capabilities:
                 - chat
@@ -15950,7 +15955,8 @@ providers:
               status: stable
               structured_output: false
               variants: []
-            - cache_read_cost_per_1k: 0.000125
+            - api_type: responses
+              cache_read_cost_per_1k: 0.000125
               canonical_model_id: openai/gpt-5.1-codex
               capabilities:
                 - chat
@@ -16137,7 +16143,8 @@ providers:
                   description: Balanced reasoning for general-purpose work.
                   parameters:
                     reasoning_effort: medium
-            - cache_read_cost_per_1k: 0.000175
+            - api_type: responses
+              cache_read_cost_per_1k: 0.000175
               canonical_model_id: openai/gpt-5.2-codex
               capabilities:
                 - chat
@@ -16405,7 +16412,8 @@ providers:
               status: stable
               structured_output: false
               variants: []
-            - cache_read_cost_per_1k: 0.000175
+            - api_type: responses
+              cache_read_cost_per_1k: 0.000175
               canonical_model_id: openai/gpt-5.3-codex-spark
               capabilities:
                 - chat
@@ -16478,7 +16486,8 @@ providers:
                   description: Extended reasoning for long-horizon agentic work.
                   parameters:
                     reasoning_effort: xhigh
-            - cache_read_cost_per_1k: 0.000175
+            - api_type: responses
+              cache_read_cost_per_1k: 0.000175
               canonical_model_id: openai/gpt-5.3-codex
               capabilities:
                 - chat
@@ -17319,6 +17328,7 @@ providers:
                   parameters:
                     reasoning_effort: high
             - added_in_version: 2.8.0
+              api_type: responses
               cache_read_cost_per_1k: 0.001
               cache_write_cost_per_1k: 0.0125
               canonical_model_id: openai/gpt-6-astra
@@ -17335,6 +17345,10 @@ providers:
                 - text
                 - image
                 - pdf
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
               max_output_tokens: 128000
               max_tokens: 1050000
               name: gpt-6-astra

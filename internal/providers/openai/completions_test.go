@@ -14,6 +14,12 @@ import (
 func TestIsResponsesModel(t *testing.T) {
 	p := &Provider{cfg: Config{
 		ResponsesModels: []string{"custom-responses-model"},
+		APITypeForModel: func(model string) string {
+			if strings.EqualFold(model, "gpt-6-astra") {
+				return "responses"
+			}
+			return ""
+		},
 	}}
 
 	tests := []struct {
@@ -26,6 +32,7 @@ func TestIsResponsesModel(t *testing.T) {
 		{"gpt-5.3-codex-spark", true},
 		{"custom-responses-model", true},
 		{"Custom-Responses-Model", true}, // case-insensitive
+		{"gpt-6-astra", true},            // catalog-routed
 		{"gpt-4o", false},
 		{"gpt-5", false},
 		{"o1-preview", false},

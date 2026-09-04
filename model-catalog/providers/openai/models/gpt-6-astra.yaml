@@ -11,6 +11,11 @@ cost:
   output_per_1k: 0.05
   cache_read_per_1k: 0.001
   cache_write_per_1k: 0.0125
+  long_context:
+    threshold_tokens: 272000
+    input_multiplier: 2
+    cache_multiplier: 2
+    output_multiplier: 1.5
 
 limits:
   max_tokens: 1050000

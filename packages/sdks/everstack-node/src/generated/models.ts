@@ -1,7 +1,7 @@
 // AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 // Generated from model-catalog/providers
 // Catalog version: 2.8.0
-// Catalog generated: 2026-09-03T21:59:01Z
+// Catalog generated: 2026-09-04T08:52:00Z
 
 /* eslint-disable */
 
@@ -9,6 +9,8 @@
  * Anthropic models
  */
 export type AnthropicModel =
+  | "@anthropic/claude-2.0"
+  | "@anthropic/claude-2.1"
   | "@anthropic/claude-3-5-haiku-20241022"
   | "@anthropic/claude-3-5-sonnet-20240620"
   | "@anthropic/claude-3-5-sonnet-20241022"
@@ -21,6 +23,8 @@ export type AnthropicModel =
   | "@anthropic/claude-fable-5-1"
   | "@anthropic/claude-haiku-4-5"
   | "@anthropic/claude-haiku-4-5-20251001"
+  | "@anthropic/claude-instant-1.2"
+  | "@anthropic/claude-opus-4-1"
   | "@anthropic/claude-opus-4-1-20250805"
   | "@anthropic/claude-opus-4-20250514"
   | "@anthropic/claude-opus-4-5"
@@ -45,6 +49,7 @@ export type AwsBedrockModel =
   | "@aws-bedrock/anthropic.claude-3-7-sonnet-20250219-v1:0"
   | "@aws-bedrock/anthropic.claude-fable-5"
   | "@aws-bedrock/anthropic.claude-haiku-4-5-20251001-v1:0"
+  | "@aws-bedrock/anthropic.claude-opus-4-1-20250805-v1:0"
   | "@aws-bedrock/anthropic.claude-opus-4-5-20251101-v1:0"
   | "@aws-bedrock/anthropic.claude-opus-4-6-v1"
   | "@aws-bedrock/anthropic.claude-opus-4-7"
@@ -57,6 +62,7 @@ export type AwsBedrockModel =
   | "@aws-bedrock/deepseek.v3.2"
   | "@aws-bedrock/meta.llama3-1-70b-instruct-v1:0"
   | "@aws-bedrock/meta.llama3-3-70b-instruct-v1:0"
+  | "@aws-bedrock/mistral.mistral-large-2407-v1:0"
   | "@aws-bedrock/mistral.mistral-large-3-675b-instruct"
   | "@aws-bedrock/xai.grok-4.6";
 
@@ -64,6 +70,11 @@ export type AwsBedrockModel =
  * Azure OpenAI models
  */
 export type AzureOpenaiModel =
+  | "@azure-openai/gpt-4.1"
+  | "@azure-openai/gpt-4.1-mini"
+  | "@azure-openai/gpt-4.1-nano"
+  | "@azure-openai/gpt-4o"
+  | "@azure-openai/gpt-4o-mini"
   | "@azure-openai/gpt-5"
   | "@azure-openai/gpt-5-codex"
   | "@azure-openai/gpt-5-mini"
@@ -74,6 +85,8 @@ export type AzureOpenaiModel =
   | "@azure-openai/gpt-5.6-sol"
   | "@azure-openai/gpt-5.6-terra"
   | "@azure-openai/o3"
+  | "@azure-openai/o3-mini"
+  | "@azure-openai/o4-mini"
   | "@azure-openai/text-embedding-3-large"
   | "@azure-openai/text-embedding-3-small";
 
@@ -81,10 +94,14 @@ export type AzureOpenaiModel =
  * Cerebras models
  */
 export type CerebrasModel =
+  | "@cerebras/deepseek-r1-distill-llama-70b"
   | "@cerebras/gemma-4-31b"
   | "@cerebras/gpt-oss-120b"
+  | "@cerebras/llama-3.3-70b"
+  | "@cerebras/llama-4-scout-17b-16e-instruct"
   | "@cerebras/llama3.1-8b"
   | "@cerebras/qwen-3-235b-a22b-instruct-2507"
+  | "@cerebras/qwen-3-32b"
   | "@cerebras/zai-glm-4.7";
 
 /**
@@ -100,6 +117,7 @@ export type CohereModel =
   | "@cohere/command-a-reasoning-08-2025"
   | "@cohere/command-a-translate-08-2025"
   | "@cohere/command-a-vision-07-2025"
+  | "@cohere/command-light"
   | "@cohere/command-r-08-2024"
   | "@cohere/command-r-plus-08-2024"
   | "@cohere/command-r7b-12-2024"
@@ -117,7 +135,10 @@ export type CohereModel =
  */
 export type DeepseekModel =
   | "@deepseek/deepseek-chat"
+  | "@deepseek/deepseek-r1"
   | "@deepseek/deepseek-reasoner"
+  | "@deepseek/deepseek-v3"
+  | "@deepseek/deepseek-v3-0324"
   | "@deepseek/deepseek-v4-flash"
   | "@deepseek/deepseek-v4-flash-vision-exp"
   | "@deepseek/deepseek-v4-pro";
@@ -126,6 +147,7 @@ export type DeepseekModel =
  * Fireworks AI models
  */
 export type FireworksModel =
+  | "@fireworks/accounts/fireworks/models/deepseek-v3"
   | "@fireworks/accounts/fireworks/models/deepseek-v3p1"
   | "@fireworks/accounts/fireworks/models/deepseek-v3p2"
   | "@fireworks/accounts/fireworks/models/deepseek-v4-flash-0731"
@@ -146,6 +168,9 @@ export type FireworksModel =
   | "@fireworks/accounts/fireworks/models/kimi-k2p6"
   | "@fireworks/accounts/fireworks/models/kimi-k2p7-code"
   | "@fireworks/accounts/fireworks/models/kimi-k3"
+  | "@fireworks/accounts/fireworks/models/llama-v3p1-8b-instruct"
+  | "@fireworks/accounts/fireworks/models/llama-v3p2-90b-vision-instruct"
+  | "@fireworks/accounts/fireworks/models/llama-v3p3-70b-instruct"
   | "@fireworks/accounts/fireworks/models/minimax-m2p1"
   | "@fireworks/accounts/fireworks/models/minimax-m2p5"
   | "@fireworks/accounts/fireworks/models/minimax-m2p7"
@@ -153,6 +178,7 @@ export type FireworksModel =
   | "@fireworks/accounts/fireworks/models/muse-glimmer-30b"
   | "@fireworks/accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
   | "@fireworks/accounts/fireworks/models/nomic-embed-text-v1.5"
+  | "@fireworks/accounts/fireworks/models/qwen2p5-72b-instruct"
   | "@fireworks/accounts/fireworks/models/qwen3p6-plus"
   | "@fireworks/accounts/fireworks/models/qwen3p7-plus"
   | "@fireworks/accounts/fireworks/models/qwen3p8-max"
@@ -175,6 +201,7 @@ export type GoogleModel =
   | "@google/gemini-3-flash-preview"
   | "@google/gemini-3-pro-preview"
   | "@google/gemini-3.1-flash-lite"
+  | "@google/gemini-3.1-flash-lite-preview"
   | "@google/gemini-3.1-pro-preview"
   | "@google/gemini-3.1-pro-preview-customtools"
   | "@google/gemini-3.5-flash"
@@ -183,6 +210,7 @@ export type GoogleModel =
   | "@google/gemini-3.7-flash"
   | "@google/gemini-flash-latest"
   | "@google/gemini-flash-lite-latest"
+  | "@google/gemini-pro"
   | "@google/gemma-4-26b-a4b-it"
   | "@google/gemma-4-31b-it";
 
@@ -195,6 +223,7 @@ export type GroqModel =
   | "@groq/groq/compound"
   | "@groq/groq/compound-mini"
   | "@groq/llama-3.1-8b-instant"
+  | "@groq/llama-3.2-90b-vision-preview"
   | "@groq/llama-3.3-70b-versatile"
   | "@groq/meta-llama/llama-4-maverick-17b-128e-instruct"
   | "@groq/meta-llama/llama-4-scout-17b-16e-instruct"
@@ -212,6 +241,12 @@ export type HuggingfaceModel =
   | "@huggingface/deepseek-ai/DeepSeek-V4-Flash-0731"
   | "@huggingface/deepseek-ai/DeepSeek-V4-Pro"
   | "@huggingface/deepseek-ai/DeepSeek-V4-Pro-0813"
+  | "@huggingface/huggingface/gpt-3.5-turbo"
+  | "@huggingface/huggingface/gpt-4"
+  | "@huggingface/huggingface/gpt-4-turbo"
+  | "@huggingface/huggingface/gpt-4o"
+  | "@huggingface/huggingface/gpt-4o-mini"
+  | "@huggingface/huggingface/text-embedding-ada-002"
   | "@huggingface/MiniMaxAI/MiniMax-M3"
   | "@huggingface/moonshotai/Kimi-K2.6"
   | "@huggingface/moonshotai/Kimi-K2.7-Code"
@@ -229,8 +264,10 @@ export type HuggingfaceModel =
  * MiniMax models
  */
 export type MinimaxModel =
+  | "@minimax/MiniMax-M1"
   | "@minimax/MiniMax-M2"
   | "@minimax/MiniMax-M2.1"
+  | "@minimax/MiniMax-M2.1-highspeed"
   | "@minimax/MiniMax-M2.5"
   | "@minimax/MiniMax-M2.5-highspeed"
   | "@minimax/MiniMax-M2.7"
@@ -242,6 +279,13 @@ export type MinimaxModel =
  */
 export type MistralModel =
   | "@mistral/codestral-latest"
+  | "@mistral/devstral-2512"
+  | "@mistral/devstral-latest"
+  | "@mistral/devstral-medium-2507"
+  | "@mistral/devstral-medium-latest"
+  | "@mistral/devstral-small-2505"
+  | "@mistral/devstral-small-2507"
+  | "@mistral/labs-devstral-small-2512"
   | "@mistral/magistral-medium-latest"
   | "@mistral/magistral-small"
   | "@mistral/magistral-small-2509"
@@ -260,6 +304,7 @@ export type MistralModel =
   | "@mistral/mistral-small-2603"
   | "@mistral/mistral-small-latest"
   | "@mistral/open-mistral-7b"
+  | "@mistral/open-mistral-nemo"
   | "@mistral/open-mixtral-8x22b"
   | "@mistral/open-mixtral-8x7b"
   | "@mistral/pixtral-12b"
@@ -280,7 +325,10 @@ export type MoonshotModel =
   | "@moonshot/kimi-k2.6"
   | "@moonshot/kimi-k2.7-code"
   | "@moonshot/kimi-k2.7-code-highspeed"
-  | "@moonshot/kimi-k3";
+  | "@moonshot/kimi-k3"
+  | "@moonshot/moonshot-v1-128k"
+  | "@moonshot/moonshot-v1-32k"
+  | "@moonshot/moonshot-v1-8k";
 
 /**
  * NVIDIA NIM models
@@ -311,16 +359,21 @@ export type NvidiaNimModel =
 export type OpenaiModel =
   | "@openai/chatgpt-4o-latest"
   | "@openai/chatgpt-image-latest"
+  | "@openai/gpt-3.5-turbo"
   | "@openai/gpt-3.5-turbo-16k"
   | "@openai/gpt-3.5-turbo-instruct"
+  | "@openai/gpt-4"
+  | "@openai/gpt-4-turbo"
   | "@openai/gpt-4-turbo-2024-04-09"
   | "@openai/gpt-4-turbo-preview"
   | "@openai/gpt-4.1"
   | "@openai/gpt-4.1-2025-04-14"
   | "@openai/gpt-4.1-mini"
   | "@openai/gpt-4.1-mini-2025-04-14"
+  | "@openai/gpt-4.1-nano"
   | "@openai/gpt-4.1-nano-2025-04-14"
   | "@openai/gpt-4o"
+  | "@openai/gpt-4o-2024-05-13"
   | "@openai/gpt-4o-2024-08-06"
   | "@openai/gpt-4o-2024-11-20"
   | "@openai/gpt-4o-audio-preview"
@@ -390,6 +443,7 @@ export type OpenaiModel =
   | "@openai/gpt-audio-mini"
   | "@openai/gpt-audio-mini-2025-10-06"
   | "@openai/gpt-audio-mini-2025-12-15"
+  | "@openai/gpt-image-1"
   | "@openai/gpt-image-1-mini"
   | "@openai/gpt-image-1.5"
   | "@openai/gpt-realtime"
@@ -398,13 +452,17 @@ export type OpenaiModel =
   | "@openai/gpt-realtime-mini"
   | "@openai/gpt-realtime-mini-2025-10-06"
   | "@openai/gpt-realtime-mini-2025-12-15"
+  | "@openai/o1"
   | "@openai/o1-2024-12-17"
+  | "@openai/o1-pro"
   | "@openai/o1-pro-2025-03-19"
   | "@openai/o3"
   | "@openai/o3-2025-04-16"
   | "@openai/o3-deep-research"
+  | "@openai/o3-mini"
   | "@openai/o3-mini-2025-01-31"
   | "@openai/o3-pro"
+  | "@openai/o4-mini"
   | "@openai/o4-mini-2025-04-16"
   | "@openai/o4-mini-deep-research"
   | "@openai/o4-mini-deep-research-2025-06-26"
@@ -492,6 +550,7 @@ export type PerplexityModel =
   | "@perplexity/sonar"
   | "@perplexity/sonar-deep-research"
   | "@perplexity/sonar-pro"
+  | "@perplexity/sonar-reasoning"
   | "@perplexity/sonar-reasoning-pro";
 
 /**
@@ -554,18 +613,24 @@ export type QwenModel =
  * Together AI models
  */
 export type TogetherModel =
+  | "@together/deepseek-ai/DeepSeek-V3"
   | "@together/deepseek-ai/DeepSeek-V4-Flash-0731"
   | "@together/deepseek-ai/DeepSeek-V4-Pro"
   | "@together/deepseek-ai/DeepSeek-V4-Pro-0813"
+  | "@together/meta-llama/Llama-3.1-8B-Instruct-Turbo"
+  | "@together/meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo"
   | "@together/meta-llama/Llama-3.3-70B-Instruct-Turbo"
   | "@together/MiniMaxAI/MiniMax-M3"
   | "@together/moonshotai/Kimi-K2.6"
   | "@together/moonshotai/Kimi-K2.7-Code"
   | "@together/nvidia/nemotron-3-ultra-550b-a55b"
   | "@together/openai/gpt-oss-120b"
+  | "@together/Qwen/Qwen2.5-72B-Instruct-Turbo"
+  | "@together/Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8"
   | "@together/Qwen/Qwen3.7-Max"
   | "@together/thinkingmachines/Inkling"
   | "@together/togethercomputer/m2-bert-80M-8k-retrieval"
+  | "@together/zai-org/GLM-5.1"
   | "@together/zai-org/GLM-5.2";
 
 /**
@@ -613,7 +678,10 @@ export type VoyageModel =
  */
 export type XaiModel =
   | "@xai/grok-3"
+  | "@xai/grok-3-beta"
+  | "@xai/grok-3-fast-beta"
   | "@xai/grok-3-mini"
+  | "@xai/grok-3-mini-beta"
   | "@xai/grok-4"
   | "@xai/grok-4-1-fast"
   | "@xai/grok-4-fast"
@@ -695,6 +763,7 @@ export type Capability =
  */
 export type Status =
   | "beta"
+  | "deprecated"
   | "preview"
   | "stable";
 
@@ -733,6 +802,8 @@ export type Provider = (typeof providers)[number];
  * Array of all available model identifiers
  */
 export const allModels: readonly AllModels[] = [
+  "@anthropic/claude-2.0",
+  "@anthropic/claude-2.1",
   "@anthropic/claude-3-5-haiku-20241022",
   "@anthropic/claude-3-5-sonnet-20240620",
   "@anthropic/claude-3-5-sonnet-20241022",
@@ -745,6 +816,8 @@ export const allModels: readonly AllModels[] = [
   "@anthropic/claude-fable-5-1",
   "@anthropic/claude-haiku-4-5",
   "@anthropic/claude-haiku-4-5-20251001",
+  "@anthropic/claude-instant-1.2",
+  "@anthropic/claude-opus-4-1",
   "@anthropic/claude-opus-4-1-20250805",
   "@anthropic/claude-opus-4-20250514",
   "@anthropic/claude-opus-4-5",
@@ -764,6 +837,7 @@ export const allModels: readonly AllModels[] = [
   "@aws-bedrock/anthropic.claude-3-7-sonnet-20250219-v1:0",
   "@aws-bedrock/anthropic.claude-fable-5",
   "@aws-bedrock/anthropic.claude-haiku-4-5-20251001-v1:0",
+  "@aws-bedrock/anthropic.claude-opus-4-1-20250805-v1:0",
   "@aws-bedrock/anthropic.claude-opus-4-5-20251101-v1:0",
   "@aws-bedrock/anthropic.claude-opus-4-6-v1",
   "@aws-bedrock/anthropic.claude-opus-4-7",
@@ -776,8 +850,14 @@ export const allModels: readonly AllModels[] = [
   "@aws-bedrock/deepseek.v3.2",
   "@aws-bedrock/meta.llama3-1-70b-instruct-v1:0",
   "@aws-bedrock/meta.llama3-3-70b-instruct-v1:0",
+  "@aws-bedrock/mistral.mistral-large-2407-v1:0",
   "@aws-bedrock/mistral.mistral-large-3-675b-instruct",
   "@aws-bedrock/xai.grok-4.6",
+  "@azure-openai/gpt-4.1",
+  "@azure-openai/gpt-4.1-mini",
+  "@azure-openai/gpt-4.1-nano",
+  "@azure-openai/gpt-4o",
+  "@azure-openai/gpt-4o-mini",
   "@azure-openai/gpt-5",
   "@azure-openai/gpt-5-codex",
   "@azure-openai/gpt-5-mini",
@@ -788,12 +868,18 @@ export const allModels: readonly AllModels[] = [
   "@azure-openai/gpt-5.6-sol",
   "@azure-openai/gpt-5.6-terra",
   "@azure-openai/o3",
+  "@azure-openai/o3-mini",
+  "@azure-openai/o4-mini",
   "@azure-openai/text-embedding-3-large",
   "@azure-openai/text-embedding-3-small",
+  "@cerebras/deepseek-r1-distill-llama-70b",
   "@cerebras/gemma-4-31b",
   "@cerebras/gpt-oss-120b",
+  "@cerebras/llama-3.3-70b",
+  "@cerebras/llama-4-scout-17b-16e-instruct",
   "@cerebras/llama3.1-8b",
   "@cerebras/qwen-3-235b-a22b-instruct-2507",
+  "@cerebras/qwen-3-32b",
   "@cerebras/zai-glm-4.7",
   "@cohere/c4ai-aya-expanse-32b",
   "@cohere/c4ai-aya-expanse-8b",
@@ -804,6 +890,7 @@ export const allModels: readonly AllModels[] = [
   "@cohere/command-a-reasoning-08-2025",
   "@cohere/command-a-translate-08-2025",
   "@cohere/command-a-vision-07-2025",
+  "@cohere/command-light",
   "@cohere/command-r-08-2024",
   "@cohere/command-r-plus-08-2024",
   "@cohere/command-r7b-12-2024",
@@ -816,10 +903,14 @@ export const allModels: readonly AllModels[] = [
   "@cohere/north-mini-code-1-0",
   "@cohere/rerank-v3.5",
   "@deepseek/deepseek-chat",
+  "@deepseek/deepseek-r1",
   "@deepseek/deepseek-reasoner",
+  "@deepseek/deepseek-v3",
+  "@deepseek/deepseek-v3-0324",
   "@deepseek/deepseek-v4-flash",
   "@deepseek/deepseek-v4-flash-vision-exp",
   "@deepseek/deepseek-v4-pro",
+  "@fireworks/accounts/fireworks/models/deepseek-v3",
   "@fireworks/accounts/fireworks/models/deepseek-v3p1",
   "@fireworks/accounts/fireworks/models/deepseek-v3p2",
   "@fireworks/accounts/fireworks/models/deepseek-v4-flash-0731",
@@ -840,6 +931,9 @@ export const allModels: readonly AllModels[] = [
   "@fireworks/accounts/fireworks/models/kimi-k2p6",
   "@fireworks/accounts/fireworks/models/kimi-k2p7-code",
   "@fireworks/accounts/fireworks/models/kimi-k3",
+  "@fireworks/accounts/fireworks/models/llama-v3p1-8b-instruct",
+  "@fireworks/accounts/fireworks/models/llama-v3p2-90b-vision-instruct",
+  "@fireworks/accounts/fireworks/models/llama-v3p3-70b-instruct",
   "@fireworks/accounts/fireworks/models/minimax-m2p1",
   "@fireworks/accounts/fireworks/models/minimax-m2p5",
   "@fireworks/accounts/fireworks/models/minimax-m2p7",
@@ -847,6 +941,7 @@ export const allModels: readonly AllModels[] = [
   "@fireworks/accounts/fireworks/models/muse-glimmer-30b",
   "@fireworks/accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
   "@fireworks/accounts/fireworks/models/nomic-embed-text-v1.5",
+  "@fireworks/accounts/fireworks/models/qwen2p5-72b-instruct",
   "@fireworks/accounts/fireworks/models/qwen3p6-plus",
   "@fireworks/accounts/fireworks/models/qwen3p7-plus",
   "@fireworks/accounts/fireworks/models/qwen3p8-max",
@@ -864,6 +959,7 @@ export const allModels: readonly AllModels[] = [
   "@google/gemini-3-flash-preview",
   "@google/gemini-3-pro-preview",
   "@google/gemini-3.1-flash-lite",
+  "@google/gemini-3.1-flash-lite-preview",
   "@google/gemini-3.1-pro-preview",
   "@google/gemini-3.1-pro-preview-customtools",
   "@google/gemini-3.5-flash",
@@ -872,6 +968,7 @@ export const allModels: readonly AllModels[] = [
   "@google/gemini-3.7-flash",
   "@google/gemini-flash-latest",
   "@google/gemini-flash-lite-latest",
+  "@google/gemini-pro",
   "@google/gemma-4-26b-a4b-it",
   "@google/gemma-4-31b-it",
   "@groq/allam-2-7b",
@@ -879,6 +976,7 @@ export const allModels: readonly AllModels[] = [
   "@groq/groq/compound",
   "@groq/groq/compound-mini",
   "@groq/llama-3.1-8b-instant",
+  "@groq/llama-3.2-90b-vision-preview",
   "@groq/llama-3.3-70b-versatile",
   "@groq/meta-llama/llama-4-maverick-17b-128e-instruct",
   "@groq/meta-llama/llama-4-scout-17b-16e-instruct",
@@ -895,6 +993,12 @@ export const allModels: readonly AllModels[] = [
   "@huggingface/deepseek-ai/DeepSeek-V4-Flash-0731",
   "@huggingface/deepseek-ai/DeepSeek-V4-Pro",
   "@huggingface/deepseek-ai/DeepSeek-V4-Pro-0813",
+  "@huggingface/huggingface/gpt-3.5-turbo",
+  "@huggingface/huggingface/gpt-4",
+  "@huggingface/huggingface/gpt-4-turbo",
+  "@huggingface/huggingface/gpt-4o",
+  "@huggingface/huggingface/gpt-4o-mini",
+  "@huggingface/huggingface/text-embedding-ada-002",
   "@huggingface/moonshotai/Kimi-K2.6",
   "@huggingface/moonshotai/Kimi-K2.7-Code",
   "@huggingface/moonshotai/Kimi-K3",
@@ -903,14 +1007,23 @@ export const allModels: readonly AllModels[] = [
   "@huggingface/thinkingmachines/Inkling-Small",
   "@huggingface/zai-org/GLM-5.1",
   "@huggingface/zai-org/GLM-5.2",
+  "@minimax/MiniMax-M1",
   "@minimax/MiniMax-M2",
   "@minimax/MiniMax-M2.1",
+  "@minimax/MiniMax-M2.1-highspeed",
   "@minimax/MiniMax-M2.5",
   "@minimax/MiniMax-M2.5-highspeed",
   "@minimax/MiniMax-M2.7",
   "@minimax/MiniMax-M2.7-highspeed",
   "@minimax/MiniMax-M3",
   "@mistral/codestral-latest",
+  "@mistral/devstral-2512",
+  "@mistral/devstral-latest",
+  "@mistral/devstral-medium-2507",
+  "@mistral/devstral-medium-latest",
+  "@mistral/devstral-small-2505",
+  "@mistral/devstral-small-2507",
+  "@mistral/labs-devstral-small-2512",
   "@mistral/magistral-medium-latest",
   "@mistral/magistral-small",
   "@mistral/magistral-small-2509",
@@ -929,6 +1042,7 @@ export const allModels: readonly AllModels[] = [
   "@mistral/mistral-small-2603",
   "@mistral/mistral-small-latest",
   "@mistral/open-mistral-7b",
+  "@mistral/open-mistral-nemo",
   "@mistral/open-mixtral-8x22b",
   "@mistral/open-mixtral-8x7b",
   "@mistral/pixtral-12b",
@@ -945,6 +1059,9 @@ export const allModels: readonly AllModels[] = [
   "@moonshot/kimi-k2.7-code",
   "@moonshot/kimi-k2.7-code-highspeed",
   "@moonshot/kimi-k3",
+  "@moonshot/moonshot-v1-128k",
+  "@moonshot/moonshot-v1-32k",
+  "@moonshot/moonshot-v1-8k",
   "@nvidia-nim/deepseek-ai/deepseek-v3.2",
   "@nvidia-nim/deepseek-ai/deepseek-v4-flash-0731",
   "@nvidia-nim/deepseek-ai/deepseek-v4-pro",
@@ -965,16 +1082,21 @@ export const allModels: readonly AllModels[] = [
   "@nvidia-nim/z-ai/glm-5.2",
   "@openai/chatgpt-4o-latest",
   "@openai/chatgpt-image-latest",
+  "@openai/gpt-3.5-turbo",
   "@openai/gpt-3.5-turbo-16k",
   "@openai/gpt-3.5-turbo-instruct",
+  "@openai/gpt-4",
+  "@openai/gpt-4-turbo",
   "@openai/gpt-4-turbo-2024-04-09",
   "@openai/gpt-4-turbo-preview",
   "@openai/gpt-4.1",
   "@openai/gpt-4.1-2025-04-14",
   "@openai/gpt-4.1-mini",
   "@openai/gpt-4.1-mini-2025-04-14",
+  "@openai/gpt-4.1-nano",
   "@openai/gpt-4.1-nano-2025-04-14",
   "@openai/gpt-4o",
+  "@openai/gpt-4o-2024-05-13",
   "@openai/gpt-4o-2024-08-06",
   "@openai/gpt-4o-2024-11-20",
   "@openai/gpt-4o-audio-preview",
@@ -1044,6 +1166,7 @@ export const allModels: readonly AllModels[] = [
   "@openai/gpt-audio-mini",
   "@openai/gpt-audio-mini-2025-10-06",
   "@openai/gpt-audio-mini-2025-12-15",
+  "@openai/gpt-image-1",
   "@openai/gpt-image-1-mini",
   "@openai/gpt-image-1.5",
   "@openai/gpt-realtime",
@@ -1052,13 +1175,17 @@ export const allModels: readonly AllModels[] = [
   "@openai/gpt-realtime-mini",
   "@openai/gpt-realtime-mini-2025-10-06",
   "@openai/gpt-realtime-mini-2025-12-15",
+  "@openai/o1",
   "@openai/o1-2024-12-17",
+  "@openai/o1-pro",
   "@openai/o1-pro-2025-03-19",
   "@openai/o3",
   "@openai/o3-2025-04-16",
   "@openai/o3-deep-research",
+  "@openai/o3-mini",
   "@openai/o3-mini-2025-01-31",
   "@openai/o3-pro",
+  "@openai/o4-mini",
   "@openai/o4-mini-2025-04-16",
   "@openai/o4-mini-deep-research",
   "@openai/o4-mini-deep-research-2025-06-26",
@@ -1136,6 +1263,7 @@ export const allModels: readonly AllModels[] = [
   "@perplexity/sonar",
   "@perplexity/sonar-deep-research",
   "@perplexity/sonar-pro",
+  "@perplexity/sonar-reasoning",
   "@perplexity/sonar-reasoning-pro",
   "@qwen/deepseek-v4-flash-0731",
   "@qwen/glm-5.2",
@@ -1189,10 +1317,15 @@ export const allModels: readonly AllModels[] = [
   "@qwen/qwq-plus",
   "@qwen/text-embedding-v3",
   "@together/MiniMaxAI/MiniMax-M3",
+  "@together/Qwen/Qwen2.5-72B-Instruct-Turbo",
+  "@together/Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
   "@together/Qwen/Qwen3.7-Max",
+  "@together/deepseek-ai/DeepSeek-V3",
   "@together/deepseek-ai/DeepSeek-V4-Flash-0731",
   "@together/deepseek-ai/DeepSeek-V4-Pro",
   "@together/deepseek-ai/DeepSeek-V4-Pro-0813",
+  "@together/meta-llama/Llama-3.1-8B-Instruct-Turbo",
+  "@together/meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo",
   "@together/meta-llama/Llama-3.3-70B-Instruct-Turbo",
   "@together/moonshotai/Kimi-K2.6",
   "@together/moonshotai/Kimi-K2.7-Code",
@@ -1200,6 +1333,7 @@ export const allModels: readonly AllModels[] = [
   "@together/openai/gpt-oss-120b",
   "@together/thinkingmachines/Inkling",
   "@together/togethercomputer/m2-bert-80M-8k-retrieval",
+  "@together/zai-org/GLM-5.1",
   "@together/zai-org/GLM-5.2",
   "@vertex-ai/claude-3-7-sonnet@20250219",
   "@vertex-ai/claude-fable-5@default",
@@ -1232,7 +1366,10 @@ export const allModels: readonly AllModels[] = [
   "@voyage/voyage-finance-2",
   "@voyage/voyage-law-2",
   "@xai/grok-3",
+  "@xai/grok-3-beta",
+  "@xai/grok-3-fast-beta",
   "@xai/grok-3-mini",
+  "@xai/grok-3-mini-beta",
   "@xai/grok-4",
   "@xai/grok-4-1-fast",
   "@xai/grok-4-fast",
@@ -1285,6 +1422,24 @@ export interface ModelMetadata {
  * Metadata for all available models
  */
 export const modelMetadata: readonly ModelMetadata[] = [
+  {
+    id: "@anthropic/claude-2.0" as AllModels,
+    provider: "anthropic" as Provider,
+    model: "claude-2.0",
+    displayName: "Claude 2.0",
+    capabilities: ["chat"],
+    maxTokens: 100000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@anthropic/claude-2.1" as AllModels,
+    provider: "anthropic" as Provider,
+    model: "claude-2.1",
+    displayName: "Claude 2.1",
+    capabilities: ["chat"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
+  },
   {
     id: "@anthropic/claude-3-5-haiku-20241022" as AllModels,
     provider: "anthropic" as Provider,
@@ -1392,6 +1547,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 200000,
     status: "stable" as Status,
+  },
+  {
+    id: "@anthropic/claude-instant-1.2" as AllModels,
+    provider: "anthropic" as Provider,
+    model: "claude-instant-1.2",
+    displayName: "Claude Instant 1.2",
+    capabilities: ["chat"],
+    maxTokens: 100000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@anthropic/claude-opus-4-1" as AllModels,
+    provider: "anthropic" as Provider,
+    model: "claude-opus-4-1",
+    displayName: "Claude Opus 4.1 (latest)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
   },
   {
     id: "@anthropic/claude-opus-4-1-20250805" as AllModels,
@@ -1565,6 +1738,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@aws-bedrock/anthropic.claude-opus-4-1-20250805-v1:0" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "anthropic.claude-opus-4-1-20250805-v1:0",
+    displayName: "Claude Opus 4.1 (Bedrock)",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@aws-bedrock/anthropic.claude-opus-4-5-20251101-v1:0" as AllModels,
     provider: "aws-bedrock" as Provider,
     model: "anthropic.claude-opus-4-5-20251101-v1:0",
@@ -1673,6 +1855,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@aws-bedrock/mistral.mistral-large-2407-v1:0" as AllModels,
+    provider: "aws-bedrock" as Provider,
+    model: "mistral.mistral-large-2407-v1:0",
+    displayName: "Mistral Large 2407",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@aws-bedrock/mistral.mistral-large-3-675b-instruct" as AllModels,
     provider: "aws-bedrock" as Provider,
     model: "mistral.mistral-large-3-675b-instruct",
@@ -1689,6 +1880,51 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 500000,
     status: "stable" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-4.1" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-4.1",
+    displayName: "GPT-4.1",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 1047576,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-4.1-mini" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-4.1-mini",
+    displayName: "GPT-4.1 Mini",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 1047576,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-4.1-nano" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-4.1-nano",
+    displayName: "GPT-4.1 Nano (Azure)",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 1047576,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-4o" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-4o",
+    displayName: "GPT-4o",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@azure-openai/gpt-4o-mini" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "gpt-4o-mini",
+    displayName: "GPT-4o Mini",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
   },
   {
     id: "@azure-openai/gpt-5" as AllModels,
@@ -1781,6 +2017,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@azure-openai/o3-mini" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "o3-mini",
+    displayName: "o3-mini",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@azure-openai/o4-mini" as AllModels,
+    provider: "azure-openai" as Provider,
+    model: "o4-mini",
+    displayName: "o4-mini (Azure)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@azure-openai/text-embedding-3-large" as AllModels,
     provider: "azure-openai" as Provider,
     model: "text-embedding-3-large",
@@ -1797,6 +2051,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat"],
     maxTokens: 8191,
     status: "stable" as Status,
+  },
+  {
+    id: "@cerebras/deepseek-r1-distill-llama-70b" as AllModels,
+    provider: "cerebras" as Provider,
+    model: "deepseek-r1-distill-llama-70b",
+    displayName: "DeepSeek R1 Distill Llama 70B",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
   },
   {
     id: "@cerebras/gemma-4-31b" as AllModels,
@@ -1817,6 +2080,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@cerebras/llama-3.3-70b" as AllModels,
+    provider: "cerebras" as Provider,
+    model: "llama-3.3-70b",
+    displayName: "Llama 3.3 70B",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@cerebras/llama-4-scout-17b-16e-instruct" as AllModels,
+    provider: "cerebras" as Provider,
+    model: "llama-4-scout-17b-16e-instruct",
+    displayName: "Llama 4 Scout 17B 16E Instruct",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@cerebras/llama3.1-8b" as AllModels,
     provider: "cerebras" as Provider,
     model: "llama3.1-8b",
@@ -1833,6 +2114,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling"],
     maxTokens: 131000,
     status: "stable" as Status,
+  },
+  {
+    id: "@cerebras/qwen-3-32b" as AllModels,
+    provider: "cerebras" as Provider,
+    model: "qwen-3-32b",
+    displayName: "Qwen 3 32B",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
   },
   {
     id: "@cerebras/zai-glm-4.7" as AllModels,
@@ -1923,6 +2213,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "vision"],
     maxTokens: 128000,
     status: "stable" as Status,
+  },
+  {
+    id: "@cohere/command-light" as AllModels,
+    provider: "cohere" as Provider,
+    model: "command-light",
+    displayName: "Command Light",
+    capabilities: ["chat"],
+    maxTokens: 4096,
+    status: "deprecated" as Status,
   },
   {
     id: "@cohere/command-r-08-2024" as AllModels,
@@ -2033,6 +2332,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@deepseek/deepseek-r1" as AllModels,
+    provider: "deepseek" as Provider,
+    model: "deepseek-r1",
+    displayName: "DeepSeek R1",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 64000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@deepseek/deepseek-reasoner" as AllModels,
     provider: "deepseek" as Provider,
     model: "deepseek-reasoner",
@@ -2040,6 +2348,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1000000,
     status: "stable" as Status,
+  },
+  {
+    id: "@deepseek/deepseek-v3" as AllModels,
+    provider: "deepseek" as Provider,
+    model: "deepseek-v3",
+    displayName: "DeepSeek V3",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 64000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@deepseek/deepseek-v3-0324" as AllModels,
+    provider: "deepseek" as Provider,
+    model: "deepseek-v3-0324",
+    displayName: "DeepSeek V3 0324",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 64000,
+    status: "deprecated" as Status,
   },
   {
     id: "@deepseek/deepseek-v4-flash" as AllModels,
@@ -2067,6 +2393,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1000000,
     status: "stable" as Status,
+  },
+  {
+    id: "@fireworks/accounts/fireworks/models/deepseek-v3" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/models/deepseek-v3",
+    displayName: "DeepSeek V3",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/deepseek-v3p1" as AllModels,
@@ -2249,6 +2584,33 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@fireworks/accounts/fireworks/models/llama-v3p1-8b-instruct" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/models/llama-v3p1-8b-instruct",
+    displayName: "Llama v3.1 8B Instruct",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@fireworks/accounts/fireworks/models/llama-v3p2-90b-vision-instruct" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/models/llama-v3p2-90b-vision-instruct",
+    displayName: "Llama v3.2 90B Vision Instruct",
+    capabilities: ["chat", "vision"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@fireworks/accounts/fireworks/models/llama-v3p3-70b-instruct" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/models/llama-v3p3-70b-instruct",
+    displayName: "Llama v3.3 70B Instruct",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@fireworks/accounts/fireworks/models/minimax-m2p1" as AllModels,
     provider: "fireworks" as Provider,
     model: "accounts/fireworks/models/minimax-m2p1",
@@ -2310,6 +2672,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["embeddings"],
     maxTokens: 8192,
     status: "stable" as Status,
+  },
+  {
+    id: "@fireworks/accounts/fireworks/models/qwen2p5-72b-instruct" as AllModels,
+    provider: "fireworks" as Provider,
+    model: "accounts/fireworks/models/qwen2p5-72b-instruct",
+    displayName: "Qwen 2.5 72B Instruct",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
   },
   {
     id: "@fireworks/accounts/fireworks/models/qwen3p6-plus" as AllModels,
@@ -2465,6 +2836,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@google/gemini-3.1-flash-lite-preview" as AllModels,
+    provider: "google" as Provider,
+    model: "gemini-3.1-flash-lite-preview",
+    displayName: "Gemini 3.1 Flash Lite Preview",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@google/gemini-3.1-pro-preview" as AllModels,
     provider: "google" as Provider,
     model: "gemini-3.1-pro-preview",
@@ -2537,6 +2917,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@google/gemini-pro" as AllModels,
+    provider: "google" as Provider,
+    model: "gemini-pro",
+    displayName: "Gemini Pro",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 32768,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@google/gemma-4-26b-a4b-it" as AllModels,
     provider: "google" as Provider,
     model: "gemma-4-26b-a4b-it",
@@ -2598,6 +2987,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling"],
     maxTokens: 131072,
     status: "stable" as Status,
+  },
+  {
+    id: "@groq/llama-3.2-90b-vision-preview" as AllModels,
+    provider: "groq" as Provider,
+    model: "llama-3.2-90b-vision-preview",
+    displayName: "Llama 3.2 90B Vision Preview",
+    capabilities: ["chat", "vision"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
   },
   {
     id: "@groq/llama-3.3-70b-versatile" as AllModels,
@@ -2708,6 +3106,60 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@huggingface/huggingface/gpt-3.5-turbo" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "huggingface/gpt-3.5-turbo",
+    displayName: "GPT-3.5 Turbo",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 16385,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@huggingface/huggingface/gpt-4" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "huggingface/gpt-4",
+    displayName: "GPT-4",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 8192,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@huggingface/huggingface/gpt-4-turbo" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "huggingface/gpt-4-turbo",
+    displayName: "GPT-4 Turbo",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@huggingface/huggingface/gpt-4o" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "huggingface/gpt-4o",
+    displayName: "GPT-4o",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@huggingface/huggingface/gpt-4o-mini" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "huggingface/gpt-4o-mini",
+    displayName: "GPT-4o Mini",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@huggingface/huggingface/text-embedding-ada-002" as AllModels,
+    provider: "huggingface" as Provider,
+    model: "huggingface/text-embedding-ada-002",
+    displayName: "Text Embedding Ada 002",
+    capabilities: ["embeddings"],
+    maxTokens: 8191,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@huggingface/MiniMaxAI/MiniMax-M3" as AllModels,
     provider: "huggingface" as Provider,
     model: "MiniMaxAI/MiniMax-M3",
@@ -2816,6 +3268,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@minimax/MiniMax-M1" as AllModels,
+    provider: "minimax" as Provider,
+    model: "MiniMax-M1",
+    displayName: "MiniMax M1",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@minimax/MiniMax-M2" as AllModels,
     provider: "minimax" as Provider,
     model: "MiniMax-M2",
@@ -2832,6 +3293,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 204800,
     status: "stable" as Status,
+  },
+  {
+    id: "@minimax/MiniMax-M2.1-highspeed" as AllModels,
+    provider: "minimax" as Provider,
+    model: "MiniMax-M2.1-highspeed",
+    displayName: "MiniMax M2.1 Highspeed",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
   },
   {
     id: "@minimax/MiniMax-M2.5" as AllModels,
@@ -2886,6 +3356,69 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling"],
     maxTokens: 256000,
     status: "stable" as Status,
+  },
+  {
+    id: "@mistral/devstral-2512" as AllModels,
+    provider: "mistral" as Provider,
+    model: "devstral-2512",
+    displayName: "Devstral 2",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 262144,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@mistral/devstral-latest" as AllModels,
+    provider: "mistral" as Provider,
+    model: "devstral-latest",
+    displayName: "Devstral 2",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 262144,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@mistral/devstral-medium-2507" as AllModels,
+    provider: "mistral" as Provider,
+    model: "devstral-medium-2507",
+    displayName: "Devstral Medium",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@mistral/devstral-medium-latest" as AllModels,
+    provider: "mistral" as Provider,
+    model: "devstral-medium-latest",
+    displayName: "Devstral Medium (Latest)",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 262144,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@mistral/devstral-small-2505" as AllModels,
+    provider: "mistral" as Provider,
+    model: "devstral-small-2505",
+    displayName: "Devstral Small 2505",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@mistral/devstral-small-2507" as AllModels,
+    provider: "mistral" as Provider,
+    model: "devstral-small-2507",
+    displayName: "Devstral Small",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@mistral/labs-devstral-small-2512" as AllModels,
+    provider: "mistral" as Provider,
+    model: "labs-devstral-small-2512",
+    displayName: "Devstral Small 2",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 256000,
+    status: "deprecated" as Status,
   },
   {
     id: "@mistral/magistral-medium-latest" as AllModels,
@@ -3050,6 +3583,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@mistral/open-mistral-nemo" as AllModels,
+    provider: "mistral" as Provider,
+    model: "open-mistral-nemo",
+    displayName: "Open Mistral Nemo",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@mistral/open-mixtral-8x22b" as AllModels,
     provider: "mistral" as Provider,
     model: "open-mixtral-8x22b",
@@ -3192,6 +3734,33 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
+  },
+  {
+    id: "@moonshot/moonshot-v1-128k" as AllModels,
+    provider: "moonshot" as Provider,
+    model: "moonshot-v1-128k",
+    displayName: "Moonshot V1 128K",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@moonshot/moonshot-v1-32k" as AllModels,
+    provider: "moonshot" as Provider,
+    model: "moonshot-v1-32k",
+    displayName: "Moonshot V1 32K",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 32768,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@moonshot/moonshot-v1-8k" as AllModels,
+    provider: "moonshot" as Provider,
+    model: "moonshot-v1-8k",
+    displayName: "Moonshot V1 8K",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 8192,
+    status: "deprecated" as Status,
   },
   {
     id: "@nvidia-nim/deepseek-ai/deepseek-v3.2" as AllModels,
@@ -3374,6 +3943,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openai/gpt-3.5-turbo" as AllModels,
+    provider: "openai" as Provider,
+    model: "gpt-3.5-turbo",
+    displayName: "GPT-3.5 Turbo",
+    capabilities: ["chat"],
+    maxTokens: 16385,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@openai/gpt-3.5-turbo-16k" as AllModels,
     provider: "openai" as Provider,
     model: "gpt-3.5-turbo-16k",
@@ -3390,6 +3968,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat"],
     maxTokens: 16385,
     status: "stable" as Status,
+  },
+  {
+    id: "@openai/gpt-4" as AllModels,
+    provider: "openai" as Provider,
+    model: "gpt-4",
+    displayName: "GPT-4",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 8192,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@openai/gpt-4-turbo" as AllModels,
+    provider: "openai" as Provider,
+    model: "gpt-4-turbo",
+    displayName: "GPT-4 Turbo",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
   },
   {
     id: "@openai/gpt-4-turbo-2024-04-09" as AllModels,
@@ -3446,6 +4042,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openai/gpt-4.1-nano" as AllModels,
+    provider: "openai" as Provider,
+    model: "gpt-4.1-nano",
+    displayName: "GPT-4.1 Nano",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 1047576,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@openai/gpt-4.1-nano-2025-04-14" as AllModels,
     provider: "openai" as Provider,
     model: "gpt-4.1-nano-2025-04-14",
@@ -3462,6 +4067,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "vision"],
     maxTokens: 128000,
     status: "stable" as Status,
+  },
+  {
+    id: "@openai/gpt-4o-2024-05-13" as AllModels,
+    provider: "openai" as Provider,
+    model: "gpt-4o-2024-05-13",
+    displayName: "GPT 4o 2024 05 13",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 128000,
+    status: "deprecated" as Status,
   },
   {
     id: "@openai/gpt-4o-2024-08-06" as AllModels,
@@ -4085,6 +4699,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openai/gpt-image-1" as AllModels,
+    provider: "openai" as Provider,
+    model: "gpt-image-1",
+    displayName: "Gpt Image 1",
+    capabilities: ["chat", "vision"],
+    maxTokens: 0,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@openai/gpt-image-1-mini" as AllModels,
     provider: "openai" as Provider,
     model: "gpt-image-1-mini",
@@ -4157,6 +4780,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openai/o1" as AllModels,
+    provider: "openai" as Provider,
+    model: "o1",
+    displayName: "O1",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@openai/o1-2024-12-17" as AllModels,
     provider: "openai" as Provider,
     model: "o1-2024-12-17",
@@ -4164,6 +4796,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling"],
     maxTokens: 200000,
     status: "stable" as Status,
+  },
+  {
+    id: "@openai/o1-pro" as AllModels,
+    provider: "openai" as Provider,
+    model: "o1-pro",
+    displayName: "O1 Pro",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
   },
   {
     id: "@openai/o1-pro-2025-03-19" as AllModels,
@@ -4202,6 +4843,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openai/o3-mini" as AllModels,
+    provider: "openai" as Provider,
+    model: "o3-mini",
+    displayName: "O3 Mini",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@openai/o3-mini-2025-01-31" as AllModels,
     provider: "openai" as Provider,
     model: "o3-mini-2025-01-31",
@@ -4218,6 +4868,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 200000,
     status: "stable" as Status,
+  },
+  {
+    id: "@openai/o4-mini" as AllModels,
+    provider: "openai" as Provider,
+    model: "o4-mini",
+    displayName: "o4-mini",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 200000,
+    status: "deprecated" as Status,
   },
   {
     id: "@openai/o4-mini-2025-04-16" as AllModels,
@@ -4913,6 +5572,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@perplexity/sonar-reasoning" as AllModels,
+    provider: "perplexity" as Provider,
+    model: "sonar-reasoning",
+    displayName: "Sonar Reasoning",
+    capabilities: ["chat"],
+    maxTokens: 127000,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@perplexity/sonar-reasoning-pro" as AllModels,
     provider: "perplexity" as Provider,
     model: "sonar-reasoning-pro",
@@ -5381,6 +6049,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@together/deepseek-ai/DeepSeek-V3" as AllModels,
+    provider: "together" as Provider,
+    model: "deepseek-ai/DeepSeek-V3",
+    displayName: "DeepSeek V3",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@together/deepseek-ai/DeepSeek-V4-Flash-0731" as AllModels,
     provider: "together" as Provider,
     model: "deepseek-ai/DeepSeek-V4-Flash-0731",
@@ -5406,6 +6083,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
+  },
+  {
+    id: "@together/meta-llama/Llama-3.1-8B-Instruct-Turbo" as AllModels,
+    provider: "together" as Provider,
+    model: "meta-llama/Llama-3.1-8B-Instruct-Turbo",
+    displayName: "Llama 3.1 8B Instruct Turbo",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@together/meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo" as AllModels,
+    provider: "together" as Provider,
+    model: "meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo",
+    displayName: "Llama 3.2 11B Vision Instruct Turbo",
+    capabilities: ["chat", "vision"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
   },
   {
     id: "@together/meta-llama/Llama-3.3-70B-Instruct-Turbo" as AllModels,
@@ -5462,6 +6157,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@together/Qwen/Qwen2.5-72B-Instruct-Turbo" as AllModels,
+    provider: "together" as Provider,
+    model: "Qwen/Qwen2.5-72B-Instruct-Turbo",
+    displayName: "Qwen 2.5 72B Instruct Turbo",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@together/Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8" as AllModels,
+    provider: "together" as Provider,
+    model: "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
+    displayName: "Qwen3 Coder 480B FP8 (Together)",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 262144,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@together/Qwen/Qwen3.7-Max" as AllModels,
     provider: "together" as Provider,
     model: "Qwen/Qwen3.7-Max",
@@ -5487,6 +6200,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["embeddings"],
     maxTokens: 8192,
     status: "stable" as Status,
+  },
+  {
+    id: "@together/zai-org/GLM-5.1" as AllModels,
+    provider: "together" as Provider,
+    model: "zai-org/GLM-5.1",
+    displayName: "GLM-5.1 (Together)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 202752,
+    status: "deprecated" as Status,
   },
   {
     id: "@together/zai-org/GLM-5.2" as AllModels,
@@ -5777,6 +6499,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@xai/grok-3-beta" as AllModels,
+    provider: "xai" as Provider,
+    model: "grok-3-beta",
+    displayName: "Grok 3 Beta",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
+    id: "@xai/grok-3-fast-beta" as AllModels,
+    provider: "xai" as Provider,
+    model: "grok-3-fast-beta",
+    displayName: "Grok 3 Fast Beta",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
+  },
+  {
     id: "@xai/grok-3-mini" as AllModels,
     provider: "xai" as Provider,
     model: "grok-3-mini",
@@ -5784,6 +6524,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 131072,
     status: "stable" as Status,
+  },
+  {
+    id: "@xai/grok-3-mini-beta" as AllModels,
+    provider: "xai" as Provider,
+    model: "grok-3-mini-beta",
+    displayName: "Grok 3 Mini Beta",
+    capabilities: ["chat", "function_calling"],
+    maxTokens: 131072,
+    status: "deprecated" as Status,
   },
   {
     id: "@xai/grok-4" as AllModels,

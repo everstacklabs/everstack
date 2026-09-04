@@ -305,6 +305,9 @@ type oaResponsesResponse struct {
 // isResponsesModel returns true if the model should use /v1/responses.
 func (p *Provider) isResponsesModel(model string) bool {
 	m := strings.ToLower(model)
+	if p.cfg.APITypeForModel != nil && strings.EqualFold(strings.TrimSpace(p.cfg.APITypeForModel(model)), "responses") {
+		return true
+	}
 	// Check explicit config list first
 	for _, cm := range p.cfg.ResponsesModels {
 		if strings.ToLower(cm) == m {

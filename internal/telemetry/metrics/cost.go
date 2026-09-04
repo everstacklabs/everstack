@@ -107,6 +107,20 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 	// Prices in catalog are per 1k tokens, convert to per-token
 	inputPricePerToken := modelDef.InputCostPer1k / 1000.0
 	outputPricePerToken := modelDef.OutputCostPer1k / 1000.0
+	inputMultiplier, cacheMultiplier, outputMultiplier := 1.0, 1.0, 1.0
+	if modelDef.LongContextThresholdTokens > 0 && inputTokens > modelDef.LongContextThresholdTokens {
+		if modelDef.LongContextInputMultiplier > 0 {
+			inputMultiplier = modelDef.LongContextInputMultiplier
+		}
+		if modelDef.LongContextCacheMultiplier > 0 {
+			cacheMultiplier = modelDef.LongContextCacheMultiplier
+		}
+		if modelDef.LongContextOutputMultiplier > 0 {
+			outputMultiplier = modelDef.LongContextOutputMultiplier
+		}
+	}
+	inputPricePerToken *= inputMultiplier
+	outputPricePerToken *= outputMultiplier
 
 	// Cache pricing differs by provider along two independent axes.
 	//
@@ -132,6 +146,7 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 	if modelDef.CacheReadCostPer1k > 0 {
 		cachedPricePerToken = modelDef.CacheReadCostPer1k / 1000.0
 	}
+	cachedPricePerToken *= cacheMultiplier
 
 	var inputCost, cachedCost float64
 	if anthropicShaped {

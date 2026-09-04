@@ -9,6 +9,7 @@ cost:
   output_per_1k: 0.05
   cache_read_per_1k: 0.001
   cache_write_per_1k: 0.0125
+  cache_write_1h_per_1k: 0.02
 
 limits:
   max_tokens: 1000000
