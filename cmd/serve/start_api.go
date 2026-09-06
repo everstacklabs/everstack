@@ -3618,6 +3618,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// - GetPlans (replaces /api/v1/license/plans)
 	// - GetTrialStatus (replaces /api/v1/trial/status)
 
+	// Tenant readiness, before the SPA catch-all so it is not swallowed by it.
+	// See registerTenantReadiness for why the lookup uses the platform DB.
+	var primaryDB *sqlx.DB
+	if initRes != nil && initRes.Primary != nil {
+		primaryDB = initRes.Primary.RW
+	}
+	registerTenantReadiness(router, cookieSessionAuthDB, primaryDB, managedGateway)
+
 	// SPA catch-all MUST be last — use a MatcherFunc to exclude known API paths
 	spaHandler := ui.NewSPAHandler()
 	router.PathPrefix("/").MatcherFunc(func(r *http.Request, rm *mux.RouteMatch) bool {
