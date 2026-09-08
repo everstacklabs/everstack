@@ -1017,7 +1017,7 @@ func (m *SandboxManager) checkPersistentAgentLimit(ctx context.Context, tenantID
 			return fmt.Errorf("failed to check persistent agent limit: %w", err)
 		}
 		if count >= maxPersistent {
-			return fmt.Errorf("persistent agent limit reached: %d/%d (upgrade at https://everstack.dev/pricing)", count, maxPersistent)
+			return fmt.Errorf("persistent agent limit reached: %d/%d (upgrade at https://everstack.ai/pricing/)", count, maxPersistent)
 		}
 		return nil
 	}

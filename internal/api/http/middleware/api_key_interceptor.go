@@ -216,6 +216,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 		if !i.validateAPIKey(r) {
+			i.writeErrorResponse(w, http.StatusUnauthorized, "API key is required. Create one from the dashboard (Settings > Vault > API Keys). Docs: https://docs.everstack.ai/getting-started/vault/api-keys", correlationID)
 			return
 		}
 		validateDuration := time.Since(validateStart)

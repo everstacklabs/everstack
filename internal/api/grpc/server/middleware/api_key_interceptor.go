@@ -301,6 +301,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	if key == "" {
 		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
+			mferrors.CreateEverstackError(nil, "API key is required. Create one from the dashboard (Settings > Vault > API Keys). Docs: https://docs.everstack.ai/getting-started/vault/api-keys", ""),
 			correlationID,
 		)
 	}
