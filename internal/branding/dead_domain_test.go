@@ -37,7 +37,13 @@ func TestNoReferencesToTheDeadDotDevDomain(t *testing.T) {
 			return nil
 		}
 		switch filepath.Ext(path) {
-		case ".go", ".ts", ".tsx":
+		// .mdx and .md matter as much as code and were missed originally: docs
+		// are the likeliest place a stale link reappears, a reader clicks docs
+		// links rather than reading source, and everstack.dev is still
+		// unregistered, so a link there is a live hijack vector rather than a
+		// cosmetic dead end. The guard had the right check and the wrong
+		// locations.
+		case ".go", ".ts", ".tsx", ".mdx", ".md":
 		default:
 			return nil
 		}
