@@ -63,14 +63,6 @@ response = requests.post(
 
 Everstack is compatible with the OpenAI SDK. Point the base URL to your instance and use your API key:
 
-```python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="https://your-instance.example.com/v1",
-    api_key="evs_your_api_key_here",  # passed via x-evs-api-key internally
-)
-```
 
 ## Production: Reverse Proxy Configuration
 

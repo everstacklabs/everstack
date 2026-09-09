@@ -339,17 +339,6 @@ client.channels.listStatuses(), .listSessions(), .listPlatformChannels()
 
 You can use the official OpenAI SDK with the Everstack gateway for basic chat, embeddings, and audio:
 
-```typescript
-import OpenAI from "openai";
-import { createOpenAIConfig } from "@everstack/node/compat";
-
-const openai = new OpenAI(
-  createOpenAIConfig({
-    apiKey: process.env.EVERSTACK_API_KEY!,
-    baseURL: "https://{instance}.{region}.everstack.ai",
-  })
-);
-```
 
 This gives you OpenAI SDK ergonomics while routing through Everstack's gateway for caching, rate limiting, and provider failover. For platform features like agents, memory, evaluations, and observability, use the Everstack SDK directly.
 
