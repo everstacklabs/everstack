@@ -42,9 +42,9 @@ under **Vault → LLM Providers**, then create an Everstack API key under
 ```bash
 export EVERSTACK_API_KEY="replace-with-your-everstack-api-key"
 
-curl --fail-with-body http://localhost:8089/v1/chat/completions \
+curl --fail-with-body http://localhost:8089/openai/v1/chat/completions \
   -H 'content-type: application/json' \
-  -H "x-mf-api-key: ${EVERSTACK_API_KEY}" \
+  -H "Authorization: Bearer ${EVERSTACK_API_KEY}" \
   -d '{
     "model": "gpt-4o-mini",
     "messages": [{"role": "user", "content": "Say hello from Everstack"}]

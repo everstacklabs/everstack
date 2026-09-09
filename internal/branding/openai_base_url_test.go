@@ -72,7 +72,33 @@ func TestPublishedOpenAISnippetsUseTheCompatiblePrefix(t *testing.T) {
 		filepath.Join("apps", "landing", "content"),
 	}
 
+	// The repo README is published twice over -- on the GitHub landing page and
+	// again through the CE projection allowlist (sync-public-repo.sh:111) -- so
+	// it is the first snippet an OSS reader copies. It sat outside the four
+	// directories above and carried a /v1 quick-start using the retired
+	// x-mf-api-key header, which is exactly the failure this guard exists to
+	// prevent: the guard did not cover the shape, or the location, the bug took.
+	rootFiles := []string{"README.md"}
+
 	var offenders []string
+
+	for _, name := range rootFiles {
+		content, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			continue
+		}
+		for i, line := range strings.Split(string(content), "\n") {
+			probe := strings.ReplaceAll(line, "/openai/v1", "/openai/[ok]")
+			switch {
+			case openAIBaseURLOnNativePrefix.MatchString(probe),
+				openAICompatVerbOnNativePrefix.MatchString(probe):
+				offenders = append(offenders, name+":"+itoa(i+1)+"  (/v1 rejects Bearer; use /openai/v1)")
+			case unresolvableExampleHost.MatchString(probe):
+				offenders = append(offenders, name+":"+itoa(i+1)+"  (everstack.internal does not resolve)")
+			}
+		}
+	}
+
 	for _, dir := range published {
 		base := filepath.Join(root, dir)
 		if _, err := os.Stat(base); err != nil {
