@@ -32,20 +32,22 @@ var (
 	openAIBaseURLOnNativePrefix = regexp.MustCompile(
 		`(?i)base_?url\s*[:=]\s*[("'` + "`" + `]+[^"'` + "`" + `\n]*(?:everstack\.ai|EVERSTACK_GATEWAY_URL|localhost:8089)[^"'` + "`" + `\n]*/v1/?(?:[?#][^"'` + "`" + `\n]*)?(?:["'` + "`" + `]|/chat|/embeddings|/models|/responses)`)
 
-	// NOTE ON SCOPE, so this reads as a decision rather than an oversight:
-	// shape 2 matches on the URL alone and ignores the auth header. The native
-	// prefix IS a working surface when paired with x-evs-api-key -- confirmed
-	// live:
+	// NOTE ON SCOPE. The native prefix IS a working surface when paired with
+	// x-evs-api-key, confirmed live:
 	//
-	//	/v1/chat/completions + x-evs-api-key   -> 401 "Invalid API key" (reaches validation)
-	//	/v1/chat/completions + Bearer          -> 401 "use x-evs-api-key..."
+	//	/v1/chat/completions + x-evs-api-key -> 401 "Invalid API key" (reaches validation)
+	//	/v1/chat/completions + Bearer        -> 401 "use x-evs-api-key..."
 	//
-	// So a future snippet correctly documenting the native surface with the
-	// native header would be flagged here. No such snippet exists today. That
-	// is deliberate: this guard enforces the policy that customer-facing
-	// snippets always use /openai/v1, rather than merely detecting the bug. If
-	// you ever need to publish a native-header example, add a narrow exemption
-	// with a comment -- do not widen the pattern.
+	// An earlier version of this note claimed no snippet documented the native
+	// surface with the native header. That was already false: authentication.mdx
+	// and vault/api-keys.mdx carry three, and they are correct. They escaped only
+	// because their host, your-instance.example.com, was missing from the host
+	// list -- so the guard was right by accident, for the wrong reason.
+	//
+	// So shape 2 no longer judges by URL alone. It looks at the auth header in
+	// the surrounding lines and fires only on /v1 paired with Bearer, which is
+	// the combination that cannot authenticate. A native-header example on /v1 is
+	// legitimate and is left alone.
 
 	// Shape 2: the URL appearing bare, with no base_url token anywhere -- a raw
 	// curl with the URL as a positional argument, an unquoted env var, a CLI
@@ -55,7 +57,10 @@ var (
 	// as long as the rest, so this matches an OpenAI-compat verb on the native
 	// prefix regardless of the syntax around it.
 	openAICompatVerbOnNativePrefix = regexp.MustCompile(
-		`(?i)(?:everstack\.ai|EVERSTACK_GATEWAY_URL\}?|localhost:8089)/v1/(?:chat/completions|embeddings|responses|models\b)`)
+		`(?i)(?:everstack\.ai|EVERSTACK_GATEWAY_URL\}?|localhost:8089|your-instance\.example\.com)/v1/(?:chat/completions|embeddings|responses|models\b)`)
+
+	bearerAuth = regexp.MustCompile(`(?i)authorization"?\s*[:=]?\s*"?\s*bearer`)
+	nativeAuth = regexp.MustCompile(`(?i)x-evs-api-key|x-mf-api-key|x-everstack-api-key`)
 
 	// A host we have never owned; it was published on eight comparison pages.
 	unresolvableExampleHost = regexp.MustCompile(`everstack\.internal(?:[/"'` + "`" + `)\s]|$)`)
@@ -87,14 +92,10 @@ func TestPublishedOpenAISnippetsUseTheCompatiblePrefix(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		for i, line := range strings.Split(string(content), "\n") {
-			probe := strings.ReplaceAll(line, "/openai/v1", "/openai/[ok]")
-			switch {
-			case openAIBaseURLOnNativePrefix.MatchString(probe),
-				openAICompatVerbOnNativePrefix.MatchString(probe):
-				offenders = append(offenders, name+":"+itoa(i+1)+"  (/v1 rejects Bearer; use /openai/v1)")
-			case unresolvableExampleHost.MatchString(probe):
-				offenders = append(offenders, name+":"+itoa(i+1)+"  (everstack.internal does not resolve)")
+		lines := strings.Split(string(content), "\n")
+		for i := range lines {
+			if why := classify(lines, i); why != "" {
+				offenders = append(offenders, name+":"+itoa(i+1)+"  ("+why+")")
 			}
 		}
 	}
@@ -124,23 +125,11 @@ func TestPublishedOpenAISnippetsUseTheCompatiblePrefix(t *testing.T) {
 			if readErr != nil {
 				return nil
 			}
-			for i, line := range strings.Split(string(content), "\n") {
-				// .example.com is the reserved documentation domain and is
-				// used deliberately for the self-hosted MCP example.
-				if strings.Contains(line, "everstack.internal.example.com") {
-					continue
-				}
-				// RE2 has no lookbehind and /openai/v1 also ends in /v1, so
-				// neutralise the correct form before testing for the wrong one.
-				probe := strings.ReplaceAll(line, "/openai/v1", "/openai/[ok]")
-
-				rel, _ := filepath.Rel(root, path)
-				switch {
-				case openAIBaseURLOnNativePrefix.MatchString(probe),
-					openAICompatVerbOnNativePrefix.MatchString(probe):
-					offenders = append(offenders, rel+":"+itoa(i+1)+"  (/v1 rejects Bearer; use /openai/v1)")
-				case unresolvableExampleHost.MatchString(probe):
-					offenders = append(offenders, rel+":"+itoa(i+1)+"  (everstack.internal does not resolve)")
+			lines := strings.Split(string(content), "\n")
+			for i := range lines {
+				if why := classify(lines, i); why != "" {
+					rel, _ := filepath.Rel(root, path)
+					offenders = append(offenders, rel+":"+itoa(i+1)+"  ("+why+")")
 				}
 			}
 			return nil
@@ -155,4 +144,67 @@ func TestPublishedOpenAISnippetsUseTheCompatiblePrefix(t *testing.T) {
 			"Use https://{instance}.{region}.everstack.ai/openai/v1 with Authorization: Bearer.",
 			len(offenders), strings.Join(offenders, "\n  "))
 	}
+}
+
+// classify reports why line i offends, or "" if it does not.
+//
+// A curl spans several lines, so the auth header is rarely on the URL's own
+// line. The window is what lets the guard tell "/v1 with Bearer" (cannot
+// authenticate) from "/v1 with x-evs-api-key" (correct, and what
+// authentication.mdx and vault/api-keys.mdx deliberately document).
+func classify(lines []string, i int) string {
+	line := lines[i]
+
+	// .example.com is the reserved documentation domain, used deliberately for
+	// the self-hosted MCP example.
+	if strings.Contains(line, "everstack.internal.example.com") {
+		return ""
+	}
+
+	// RE2 has no lookbehind and /openai/v1 also ends in /v1, so neutralise the
+	// correct form before testing for the wrong one.
+	probe := strings.ReplaceAll(line, "/openai/v1", "/openai/[ok]")
+
+	if unresolvableExampleHost.MatchString(probe) {
+		return "everstack.internal does not resolve"
+	}
+
+	// Shape 1 is unconditional. base_url= on an OpenAI client IS an OpenAI-SDK
+	// usage: the SDK sends Bearer itself, so the snippet never contains the
+	// literal "Authorization: Bearer" and the window can only ever observe its
+	// ABSENCE. There is no such thing as a correct base_url=".../v1" on an
+	// OpenAI client, so nothing nearby should be able to excuse one.
+	//
+	// An earlier version of this function ran the window test here too. Because
+	// classify defaults to firing and goes silent on nativeAuth && !bearerAuth,
+	// that let any x-evs-api-key within six lines silence a genuinely broken SDK
+	// snippet -- and the pages carrying legitimate native-header examples,
+	// authentication.mdx and vault/api-keys.mdx, are exactly where someone would
+	// add an SDK language tab. The silencing zone was where the bug is most
+	// likely to appear.
+	if openAIBaseURLOnNativePrefix.MatchString(probe) {
+		return "/v1 rejects Bearer; use /openai/v1"
+	}
+
+	if !openAICompatVerbOnNativePrefix.MatchString(probe) {
+		return ""
+	}
+
+	// Shape 2 is a raw curl or bare URL, where an auth header is genuinely
+	// expected IN the snippet, so its presence is real evidence rather than an
+	// absence that proves nothing.
+	lo, hi := i-6, i+6
+	if lo < 0 {
+		lo = 0
+	}
+	if hi >= len(lines) {
+		hi = len(lines) - 1
+	}
+	window := strings.Join(lines[lo:hi+1], "\n")
+
+	// A native-header example on the native prefix authenticates. Leave it.
+	if nativeAuth.MatchString(window) && !bearerAuth.MatchString(window) {
+		return ""
+	}
+	return "/v1 rejects Bearer; use /openai/v1"
 }
