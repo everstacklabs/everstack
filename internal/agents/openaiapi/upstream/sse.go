@@ -33,7 +33,12 @@ func (c *Client) Subscribe(ctx context.Context, id string, o StreamOptions) (*Ev
 		return nil, err
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	resp, err := c.http.Do(req)
+	// A session stream can remain idle longer than the ordinary request
+	// deadline. Its lifetime belongs to ctx; applying Client.Timeout here
+	// tears down healthy subscriptions and falsely triggers recovery.
+	streamClient := *c.http
+	streamClient.Timeout = 0
+	resp, err := streamClient.Do(req)
 	if err != nil {
 		return nil, &Error{Kind: ErrorTransport, Operation: "subscribe", Err: err}
 	}
