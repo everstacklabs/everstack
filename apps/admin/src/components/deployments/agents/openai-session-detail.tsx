@@ -4,6 +4,7 @@ import { ui } from '@everstack/ui'
 import {
   coalesceOpenAIHistory,
   eventText,
+  openAIEventRole,
   openAIRequest,
   OpenAIRequestError,
   type OpenAICapabilities,
@@ -137,22 +138,6 @@ export function OpenAISessionDetail({
         onRetry={() => detail.refetch()}
       />
     )
-}
-
-function eventRole(event: OpenAIEvent): string {
-  const item = event.payload.item
-  if (
-    item &&
-    typeof item === 'object' &&
-    'role' in item &&
-    typeof item.role === 'string'
-  )
-    return item.role
-  return typeof event.payload.role === 'string'
-    ? event.payload.role
-    : event.tool_failed
-      ? 'tool'
-      : 'unknown'
 }
 
 function eventFailure(event: OpenAIEvent): string {

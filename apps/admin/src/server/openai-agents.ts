@@ -159,13 +159,30 @@ export function eventText(event: OpenAIEvent): string {
   return ''
 }
 
+export function openAIEventRole(event: OpenAIEvent): string {
+  const item = event.payload.item as Record<string, unknown> | undefined
+  if (typeof item?.role === 'string') return item.role
+  if (typeof event.payload.role === 'string') return event.payload.role
+  if (event.tool_failed) return 'tool'
+  if (event.type.includes('.output_text.')) return 'assistant'
+  return 'unknown'
+}
+
+function eventItemId(event: OpenAIEvent): string | undefined {
+  const item = event.payload.item as Record<string, unknown> | undefined
+  // item.added/item.done carry the identity inside item; streamed text and
+  // recovered snapshots expose the same identity in different fields.
+  const id = event.upstream_item_id ?? item?.id ?? event.payload.item_id
+  return typeof id === 'string' && id ? id : undefined
+}
+
 /** A saved complete message replaces its streamed fragments in the visible history. */
 export function coalesceOpenAIHistory(events: OpenAIEvent[]): OpenAIEvent[] {
   const rows: OpenAIEvent[] = []
   const messages = new Map<string, { index: number; complete: boolean }>()
   for (const event of events) {
     const text = eventText(event)
-    const id = event.upstream_item_id
+    const id = eventItemId(event)
     if (!text || !id || event.tool_failed) {
       rows.push(event)
       continue
@@ -180,6 +197,10 @@ export function coalesceOpenAIHistory(events: OpenAIEvent[]): OpenAIEvent[] {
         cursor: row.cursor,
         payload: {
           ...event.payload,
+          role:
+            openAIEventRole(event) === 'unknown'
+              ? openAIEventRole(row)
+              : openAIEventRole(event),
           delta: undefined,
           text: delta ? eventText(row) + text : text,
         },
