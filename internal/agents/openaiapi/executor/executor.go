@@ -124,6 +124,13 @@ type binding struct {
 	sandboxKey  string
 	cancel      context.CancelFunc
 	timer       *time.Timer
+	cleanupDone bool
+	cleanup     *cleanupAttempt
+}
+
+type cleanupAttempt struct {
+	done chan struct{}
+	err  error
 }
 
 func New(backend Backend) *Manager {
@@ -276,8 +283,9 @@ func (m *Manager) Status(ctx context.Context, owner Ownership, localSessionID st
 	}
 	boundOwner, sandboxID := b.owner, b.environment.SandboxID
 	env := copyEnvironment(b.environment)
+	cleanupDone := b.cleanupDone
 	m.mu.RUnlock()
-	if env.Status == StatusStopped || env.Status == StatusDeleted {
+	if env.Status == StatusStopped || env.Status == StatusDeleted || cleanupDone {
 		return env, nil
 	}
 	if err := m.backend.VerifyOwnership(ctx, boundOwner, sandboxID); err != nil {
@@ -324,10 +332,7 @@ func (m *Manager) stop(ctx context.Context, owner Ownership, localSessionID stri
 	b.cancel()
 	m.mu.Unlock()
 
-	if err := m.backend.VerifyOwnership(ctx, owner, b.environment.SandboxID); err != nil {
-		return err
-	}
-	if err := m.backend.Destroy(ctx, owner, b.environment.SandboxID, b.sandboxKey); err != nil {
+	if err := m.cleanup(ctx, b); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -409,16 +414,51 @@ func (m *Manager) failIfPending(id, message string) {
 		b.environment.Status = StatusFailed
 		b.environment.Error = sanitizeMessage(message)
 		b.cancel()
-		owner, sandboxID, sandboxKey := b.owner, b.environment.SandboxID, b.sandboxKey
 		m.mu.Unlock()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			_ = m.backend.Destroy(ctx, owner, sandboxID, sandboxKey)
+			_ = m.cleanup(ctx, b)
 		}()
 		return
 	}
 	m.mu.Unlock()
+}
+
+// cleanup serializes sandbox deletion across timeout, stop, and delete. A
+// successful deletion is remembered because the backend can no longer verify
+// ownership once the sandbox is gone. Failed attempts remain retryable.
+func (m *Manager) cleanup(ctx context.Context, b *binding) error {
+	m.mu.Lock()
+	if b.cleanupDone {
+		m.mu.Unlock()
+		return nil
+	}
+	if attempt := b.cleanup; attempt != nil {
+		m.mu.Unlock()
+		select {
+		case <-attempt.done:
+			return attempt.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	attempt := &cleanupAttempt{done: make(chan struct{})}
+	b.cleanup = attempt
+	m.mu.Unlock()
+
+	err := m.backend.VerifyOwnership(ctx, b.owner, b.environment.SandboxID)
+	if err == nil {
+		err = m.backend.Destroy(ctx, b.owner, b.environment.SandboxID, b.sandboxKey)
+	}
+
+	m.mu.Lock()
+	attempt.err = err
+	b.cleanupDone = err == nil
+	b.cleanup = nil
+	close(attempt.done)
+	m.mu.Unlock()
+	return err
 }
 func (m *Manager) setFailed(id, message string) {
 	m.mu.Lock()

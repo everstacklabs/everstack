@@ -13,18 +13,21 @@ import (
 )
 
 type fakeBackend struct {
-	mu        sync.Mutex
-	owner     Ownership
-	instance  *sandbox.Instance
-	commands  []Command
-	execErr   error
-	destroyed int
-	files     map[string][]byte
-	started   chan struct{}
+	mu                          sync.Mutex
+	owner                       Ownership
+	instance                    *sandbox.Instance
+	commands                    []Command
+	execErr                     error
+	destroyed                   int
+	absent                      bool
+	rejectOwnershipAfterDestroy bool
+	files                       map[string][]byte
+	started                     chan struct{}
+	destroyedSignal             chan struct{}
 }
 
 func newFakeBackend(owner Ownership) *fakeBackend {
-	return &fakeBackend{owner: owner, instance: &sandbox.Instance{ID: "sbx-test", Status: sandbox.StatusRunning}, files: map[string][]byte{}, started: make(chan struct{})}
+	return &fakeBackend{owner: owner, instance: &sandbox.Instance{ID: "sbx-test", Status: sandbox.StatusRunning}, files: map[string][]byte{}, started: make(chan struct{}), destroyedSignal: make(chan struct{})}
 }
 func (f *fakeBackend) Provision(_ context.Context, owner Ownership, _ string, _ sandbox.SandboxConfig) (*sandbox.Instance, error) {
 	if owner != f.owner {
@@ -35,6 +38,13 @@ func (f *fakeBackend) Provision(_ context.Context, owner Ownership, _ string, _ 
 func (f *fakeBackend) VerifyOwnership(_ context.Context, owner Ownership, id string) error {
 	if owner != f.owner || id != f.instance.ID {
 		return errors.New("foreign owner")
+	}
+	f.mu.Lock()
+	absent := f.absent
+	reject := f.rejectOwnershipAfterDestroy
+	f.mu.Unlock()
+	if absent && reject {
+		return errors.New("sandbox not found")
 	}
 	return nil
 }
@@ -83,6 +93,12 @@ func (f *fakeBackend) Destroy(_ context.Context, owner Ownership, id, _ string) 
 	}
 	f.mu.Lock()
 	f.destroyed++
+	f.absent = true
+	select {
+	case <-f.destroyedSignal:
+	default:
+		close(f.destroyedSignal)
+	}
 	f.mu.Unlock()
 	return nil
 }
@@ -208,6 +224,126 @@ func TestStopWinsExecutorExitRaceAndIsIdempotent(t *testing.T) {
 	backend.mu.Unlock()
 	if destroyed != 1 {
 		t.Fatalf("destroy calls = %d", destroyed)
+	}
+}
+
+func TestDeleteAfterSuccessfulStartupTimeoutCleanupIsIdempotent(t *testing.T) {
+	owner := Ownership{OrganizationID: "org-1", InstanceID: "inst-1"}
+	backend := newFakeBackend(owner)
+	backend.rejectOwnershipAfterDestroy = true
+	manager := New(backend)
+	manager.startupTimeout = 10 * time.Millisecond
+	req := validRequest(owner)
+	if _, err := manager.Provision(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-backend.destroyedSignal:
+	case <-time.After(time.Second):
+		t.Fatal("startup timeout did not destroy sandbox")
+	}
+	waitForCleanupDone(t, manager, req.LocalSessionID)
+
+	got, err := manager.Status(context.Background(), owner, req.LocalSessionID)
+	if err != nil {
+		t.Fatalf("status after timeout cleanup: %v", err)
+	}
+	if got.Status != StatusFailed || got.Error != "executor connection timed out" {
+		t.Fatalf("status after timeout cleanup = %#v", got)
+	}
+	if err := manager.Delete(context.Background(), owner, req.LocalSessionID); err != nil {
+		t.Fatalf("delete after timeout cleanup: %v", err)
+	}
+	backend.mu.Lock()
+	destroyed := backend.destroyed
+	backend.mu.Unlock()
+	if destroyed != 1 {
+		t.Fatalf("destroy calls = %d, want 1", destroyed)
+	}
+}
+
+func waitForCleanupDone(t *testing.T, manager *Manager, localSessionID string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		manager.mu.RLock()
+		b := manager.bindings[localSessionID]
+		done := b != nil && b.cleanupDone
+		manager.mu.RUnlock()
+		if done {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("manager did not record completed cleanup")
+}
+
+type retryCleanupBackend struct {
+	*fakeBackend
+	mu      sync.Mutex
+	attempt int
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *retryCleanupBackend) Destroy(ctx context.Context, owner Ownership, id, key string) error {
+	b.mu.Lock()
+	b.attempt++
+	attempt := b.attempt
+	b.mu.Unlock()
+	if attempt == 1 {
+		close(b.started)
+		select {
+		case <-b.release:
+			return errors.New("transient destroy failure")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return b.fakeBackend.Destroy(ctx, owner, id, key)
+}
+
+func TestCleanupWaitersObserveFailedAttemptWhileLaterRetrySucceeds(t *testing.T) {
+	owner := Ownership{OrganizationID: "org-1", InstanceID: "inst-1"}
+	backend := &retryCleanupBackend{
+		fakeBackend: newFakeBackend(owner),
+		started:     make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+	manager := New(backend)
+	b := &binding{
+		environment: Environment{SandboxID: backend.instance.ID},
+		owner:       owner,
+		sandboxKey:  "sandbox-key",
+	}
+	first := make(chan error, 1)
+	go func() { first <- manager.cleanup(context.Background(), b) }()
+	<-backend.started
+
+	const waiterCount = 32
+	waiters := make(chan error, waiterCount)
+	for range waiterCount {
+		go func() { waiters <- manager.cleanup(context.Background(), b) }()
+	}
+	// Give waiters time to join the blocked first attempt before releasing it.
+	time.Sleep(10 * time.Millisecond)
+	close(backend.release)
+	if err := <-first; err == nil {
+		t.Fatal("first cleanup unexpectedly succeeded")
+	}
+	if err := manager.cleanup(context.Background(), b); err != nil {
+		t.Fatalf("cleanup retry: %v", err)
+	}
+	for range waiterCount {
+		if err := <-waiters; err == nil || err.Error() != "transient destroy failure" {
+			t.Fatalf("waiter observed wrong attempt result: %v", err)
+		}
+	}
+	backend.mu.Lock()
+	attempts := backend.attempt
+	backend.mu.Unlock()
+	if attempts != 2 {
+		t.Fatalf("destroy attempts = %d, want 2", attempts)
 	}
 }
 
