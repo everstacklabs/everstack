@@ -16,6 +16,8 @@ Use two different OpenAI credentials for an Everstack sandbox:
 
 Both keys must belong to the same OpenAI organization, project and user or service account. Create the restricted key on [OpenAI's environment keys page](https://platform.openai.com/agents?tab=environments&environment_view=keys). The application key must never enter the sandbox.
 
+Also enable **List models: Read** on the application key. Session creation checks model access and returns HTTP 403 without it.
+
 For a session without a sandbox, only the application key is required.
 
 Your Everstack login is separate from these OpenAI credentials. Use the instance Admin console or an authenticated device-login bearer token to create connections and run sessions. Instance API keys currently provide read access to this integration.
