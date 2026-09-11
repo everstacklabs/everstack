@@ -260,7 +260,7 @@ func NewAPI(
 		// Ensure the JSON shim targets the wrapped/validated gateway handler
 		api.grpcGateway = handler
 
-		api.RegisterHandlerPrefixes(handler, "/v1")
+		api.RegisterHandlerPrefixes(withV1ModelsAlias(handler), "/v1")
 		// Fully OpenAI-wire-compatible surface (request + response + Bearer auth)
 		// for OpenAI SDK / LiteLLM clients such as ADK agents. Reuses the same
 		// authed + metered /v1 chain; see withOpenAIRoundTrip.
@@ -686,6 +686,54 @@ func (w *bufferingResponseWriter) Write(b []byte) (int, error) {
 //
 // Error bodies on all buffered paths are rewritten into the OpenAI error
 // envelope with a gRPC-code-derived HTTP status.
+// serveOpenAIModels answers a model listing in the OpenAI `{"object":"list",
+// "data":[…]}` shape by delegating to the gateway's own /v1/gateway/models
+// handler and reshaping its response.
+//
+// The listing is the tenant's enabled models, which is what OpenAI semantics
+// require: `client.models.list()` must return what the caller can actually
+// invoke. It is deliberately not the upstream model catalog
+// (catalog.everstack.ai, the signed metadata bundle instances sync from) —
+// serving that here would offer thousands of models the tenant has not enabled
+// and fail on the first call to any of them.
+//
+// r must already have its path rewritten for the inner handler.
+func serveOpenAIModels(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	r.URL.Path = "/v1/gateway/models"
+	rec := &bufferingResponseWriter{}
+	next.ServeHTTP(rec, r)
+	body, status := rec.buf.Bytes(), rec.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if status == http.StatusOK {
+		if conv, ok := gatewayModelsToOpenAI(body); ok {
+			body = conv
+		}
+	} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
+		body, status = conv, mapped
+	}
+	writeOpenAIBuffered(w, rec.Header(), status, body)
+}
+
+// withV1ModelsAlias serves GET /v1/models, which the grpc-gateway has no route
+// for and therefore answered with a 404 even for an authenticated caller.
+//
+// /v1 is the documented OpenAI-compatible base URL, so an SDK calling
+// client.models.list() hits /v1/models and has no reason to know the native
+// route is /v1/gateway/models. Model discovery was the one OpenAI verb that
+// stayed broken after Bearer auth was accepted on /v1. Everything else on the
+// prefix is passed straight through.
+func withV1ModelsAlias(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" && r.Method == http.MethodGet {
+			serveOpenAIModels(w, r.Clone(r.Context()), next)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func withOpenAIRoundTrip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inner := strings.TrimPrefix(r.URL.Path, "/openai")
@@ -708,21 +756,7 @@ func withOpenAIRoundTrip(next http.Handler) http.Handler {
 
 		// GET /openai/v1/models -> /v1/gateway/models, reshaped.
 		if inner == "/v1/models" && r.Method == http.MethodGet {
-			r2.URL.Path = "/v1/gateway/models"
-			rec := &bufferingResponseWriter{}
-			next.ServeHTTP(rec, r2)
-			body, status := rec.buf.Bytes(), rec.status
-			if status == 0 {
-				status = http.StatusOK
-			}
-			if status == http.StatusOK {
-				if conv, ok := gatewayModelsToOpenAI(body); ok {
-					body = conv
-				}
-			} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
-				body, status = conv, mapped
-			}
-			writeOpenAIBuffered(w, rec.Header(), status, body)
+			serveOpenAIModels(w, r2, next)
 			return
 		}
 
