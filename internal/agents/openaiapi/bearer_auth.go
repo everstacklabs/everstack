@@ -3,6 +3,7 @@ package openaiapi
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -36,15 +37,6 @@ func WithDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, db 
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		var role string
-		if err = db.GetContext(ctx, &role, `SELECT COALESCE(role,'') FROM everstack.organization_members WHERE user_id=$1 AND organization_id=$2::uuid LIMIT 1`, identity.UserID, identity.OrganizationID); err != nil {
-			if err == sql.ErrNoRows {
-				http.Error(w, "Forbidden", http.StatusForbidden)
-			} else {
-				http.Error(w, "Authorization unavailable", http.StatusServiceUnavailable)
-			}
-			return
-		}
 		tenantID := identity.OrganizationID
 		requestCtx := r.Context()
 		hostScope, hasHostScope := contextkeys.RequestInstanceScopeFromContext(requestCtx)
@@ -63,15 +55,56 @@ func WithDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, db 
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
+		type membership struct {
+			Role   string `db:"role"`
+			UserID string `db:"user_id"`
+		}
+		var member membership
+		err = db.GetContext(ctx, &member, `SELECT COALESCE(role,'') AS role, user_id::text AS user_id FROM everstack.organization_members WHERE user_id::text=$1 AND organization_id=$2::uuid LIMIT 1`, identity.UserID, identity.OrganizationID)
+		if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(identity.Email) != "" {
+			// Managed identity subjects and Everstack user IDs are distinct. Resolve
+			// that boundary only through a verified identity link in the signed
+			// token's organization.
+			member = membership{}
+			err = db.GetContext(ctx, &member, `SELECT COALESCE(om.role,'') AS role, om.user_id::text AS user_id
+				FROM everstack.organization_members om
+				JOIN everstack.identity_links il ON il.user_id=om.user_id
+				JOIN everstack.tenant_config tc ON tc.organization_id=om.organization_id
+				WHERE il.email_verified=TRUE AND lower(il.email_at_link)=lower($3::text)
+				  AND om.organization_id=$1::uuid
+				  AND tc.instance_id::text=$2 AND tc.status='active'
+				LIMIT 1`, identity.OrganizationID, identity.InstanceID, strings.TrimSpace(identity.Email))
+		}
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				http.Error(w, "Forbidden", http.StatusForbidden)
+			} else {
+				http.Error(w, "Authorization unavailable", http.StatusServiceUnavailable)
+			}
+			return
+		}
+		if strings.TrimSpace(member.UserID) == "" {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
 		if identity.InstanceID != "" {
 			var count int
+			if err = db.GetContext(ctx, &count, `SELECT COUNT(*) FROM everstack.tenant_config WHERE instance_id=$1 AND organization_id=$2::uuid AND status='active'`, identity.InstanceID, identity.OrganizationID); err != nil {
+				http.Error(w, "Authorization unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if count != 1 {
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
 			tenantID = identity.InstanceID
 			if !hasHostScope {
 				requestCtx = contextkeys.WithRequestInstanceScope(requestCtx, contextkeys.RequestInstanceScope{InstanceID: identity.InstanceID, OrganizationID: identity.OrganizationID, OrganizationSlug: identity.OrganizationSlug})
 			}
 		}
-		requestCtx = contextkeys.WithUserID(requestCtx, identity.UserID)
-		requestCtx = contextkeys.WithUserRole(requestCtx, role)
+		requestCtx = contextkeys.WithUserID(requestCtx, member.UserID)
+		requestCtx = contextkeys.WithCloudUserID(requestCtx, member.UserID)
+		requestCtx = contextkeys.WithUserRole(requestCtx, member.Role)
 		requestCtx = contextkeys.WithTenantID(requestCtx, tenantID)
 		requestCtx = contextkeys.WithTenantAuthenticated(requestCtx)
 		requestCtx = database.WithTenantSchema(requestCtx, tenantID)
