@@ -58,6 +58,7 @@ type ProvisionRequest struct {
 	WorkspaceDirectory    string
 	Image                 string
 	Lifetime              context.Context
+	FenceStartupTimeout   func(context.Context) error
 }
 
 type Environment struct {
@@ -81,9 +82,10 @@ type ObserveRequest struct {
 type ReconcileRequest struct {
 	Environment
 	Ownership
-	RemoteURL      string
-	ExecutorAPIKey string
-	Lifetime       context.Context
+	RemoteURL           string
+	ExecutorAPIKey      string
+	Lifetime            context.Context
+	FenceStartupTimeout func(context.Context) error
 }
 
 type Service interface {
@@ -165,15 +167,16 @@ type Manager struct {
 }
 
 type binding struct {
-	environment Environment
-	owner       Ownership
-	remoteURL   string
-	sandboxKey  string
-	cancel      context.CancelFunc
-	timer       *time.Timer
-	cleanupDone bool
-	cleanup     *cleanupAttempt
-	retiring    bool
+	environment         Environment
+	owner               Ownership
+	remoteURL           string
+	sandboxKey          string
+	cancel              context.CancelFunc
+	timer               *time.Timer
+	cleanupDone         bool
+	cleanup             *cleanupAttempt
+	retiring            bool
+	fenceStartupTimeout func(context.Context) error
 }
 
 type cleanupAttempt struct {
@@ -251,7 +254,7 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 		processParent = req.Lifetime
 	}
 	processCtx, cancel := context.WithCancel(processParent)
-	b := &binding{environment: env, owner: req.Ownership, remoteURL: req.RemoteURL, sandboxKey: sandboxKey, cancel: cancel}
+	b := &binding{environment: env, owner: req.Ownership, remoteURL: req.RemoteURL, sandboxKey: sandboxKey, cancel: cancel, fenceStartupTimeout: req.FenceStartupTimeout}
 
 	m.mu.Lock()
 	if raced := m.bindings[req.LocalSessionID]; raced != nil {
@@ -442,7 +445,7 @@ func (m *Manager) Reconcile(ctx context.Context, req ReconcileRequest) (*Environ
 		processParent = req.Lifetime
 	}
 	processCtx, cancel := context.WithCancel(processParent)
-	b := &binding{environment: req.Environment, owner: normalizeOwner(req.Ownership), remoteURL: req.RemoteURL, sandboxKey: sandboxSessionKey(req.LocalSessionID), cancel: cancel}
+	b := &binding{environment: req.Environment, owner: normalizeOwner(req.Ownership), remoteURL: req.RemoteURL, sandboxKey: sandboxSessionKey(req.LocalSessionID), cancel: cancel, fenceStartupTimeout: req.FenceStartupTimeout}
 	b.environment.Status = StatusPending
 	b.environment.Error = ""
 	m.mu.Lock()
@@ -506,6 +509,9 @@ func (m *Manager) failIfPending(b *binding, message string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
+			if b.fenceStartupTimeout == nil || b.fenceStartupTimeout(ctx) != nil {
+				return
+			}
 			_ = m.cleanup(ctx, b)
 		}()
 		return

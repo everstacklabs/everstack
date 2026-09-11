@@ -2,8 +2,28 @@ package openaiapi
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+var errSessionOwnershipLost = errors.New("OpenAI agent session ownership was lost")
+
+func (s *Service) environmentTimeoutFence(o Ownership, id string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		fs, ok := s.store.(EnvironmentCleanupFenceStore)
+		if !ok {
+			return ErrUnavailable
+		}
+		fenced, err := fs.FenceEnvironmentTimeout(ctx, o, id, s.holderID, "executor connection timed out")
+		if err != nil {
+			return err
+		}
+		if !fenced {
+			return errSessionOwnershipLost
+		}
+		return nil
+	}
+}
 
 type sessionOwnership struct {
 	owner  Ownership

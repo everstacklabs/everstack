@@ -448,7 +448,8 @@ func (s *Service) CreateSession(ctx context.Context, o Ownership, r CreateSessio
 			Ownership: o, LocalSessionID: intent.ID, UpstreamEnvironmentID: u.EnvironmentID,
 			RemoteURL: u.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey,
 			WorkspaceDirectory: r.Environment.WorkspaceDirectory, Image: s.config.EnvironmentImage,
-			Lifetime: s.sessionOwnershipContext(intent.ID),
+			Lifetime:            s.sessionOwnershipContext(intent.ID),
+			FenceStartupTimeout: s.environmentTimeoutFence(o, intent.ID),
 		})
 		if provisionErr != nil {
 			_ = s.store.UpdateSessionState(ctx, o, intent.ID, "failed", "failed", provisionErr.Error())
@@ -498,6 +499,9 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	if err != nil {
 		return nil, err
 	}
+	if x.EnvironmentCleanupStatus != "" && x.EnvironmentCleanupStatus != "active" {
+		return x, nil
+	}
 	if x.UpstreamSessionID == "" || s.upstream == nil {
 		return x, nil
 	}
@@ -507,7 +511,7 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	}
 	remote, refreshErr := s.upstream.GetSession(ctx, secret, x.UpstreamSessionID)
 	if refreshErr != nil {
-		_ = s.store.UpdateSessionState(ctx, o, id, "recovery_pending", x.Readiness, refreshErr.Error())
+		_ = s.store.UpdateSessionState(ctx, o, id, x.Status, x.Readiness, refreshErr.Error())
 		return s.store.GetSession(ctx, o, id)
 	}
 	if err = s.store.UpdateSessionState(ctx, o, id, defaultString(remote.Status, x.Status), defaultString(remote.Readiness, x.Readiness), ""); err != nil {
@@ -530,7 +534,7 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 			if decryptErr != nil {
 				return nil, decryptErr
 			}
-			if _, reconcileErr := s.environments.Reconcile(ownedContext(ctx, o), EnvironmentReconcileRequest{Ownership: o, LocalSessionID: id, UpstreamEnvironmentID: x.UpstreamEnvironmentID, SandboxID: x.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: x.Readiness, Lifetime: s.sessionOwnershipContext(id)}); reconcileErr != nil {
+			if _, reconcileErr := s.environments.Reconcile(ownedContext(ctx, o), EnvironmentReconcileRequest{Ownership: o, LocalSessionID: id, UpstreamEnvironmentID: x.UpstreamEnvironmentID, SandboxID: x.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: x.Readiness, Lifetime: s.sessionOwnershipContext(id), FenceStartupTimeout: s.environmentTimeoutFence(o, id)}); reconcileErr != nil {
 				return nil, reconcileErr
 			}
 		}
@@ -548,6 +552,9 @@ func (s *Service) SendInput(ctx context.Context, o Ownership, id string, r Input
 	x, secret, err := s.sessionSecret(ctx, o, id)
 	if err != nil {
 		return err
+	}
+	if x.EnvironmentCleanupStatus != "" && x.EnvironmentCleanupStatus != "active" {
+		return fmt.Errorf("session environment is terminal: %w", ErrUnavailable)
 	}
 	inputFingerprint := fingerprint(r.Input)
 	claimed, err := s.store.ClaimInput(ctx, o, id, r.IdempotencyKey, inputFingerprint)
@@ -804,7 +811,7 @@ func (s *Service) StartRecovery(ctx context.Context) error {
 				_ = s.store.UpdateSessionState(ctx, r.Ownership, r.Session.ID, "recovery_pending", "failed", "executor credential matches application credential")
 				continue
 			}
-			env, reconcileErr := s.environments.Reconcile(ownedContext(ctx, r.Ownership), EnvironmentReconcileRequest{Ownership: r.Ownership, LocalSessionID: r.Session.ID, UpstreamEnvironmentID: r.Session.UpstreamEnvironmentID, SandboxID: r.Session.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: r.Session.Readiness, Lifetime: s.sessionOwnershipContext(r.Session.ID)})
+			env, reconcileErr := s.environments.Reconcile(ownedContext(ctx, r.Ownership), EnvironmentReconcileRequest{Ownership: r.Ownership, LocalSessionID: r.Session.ID, UpstreamEnvironmentID: r.Session.UpstreamEnvironmentID, SandboxID: r.Session.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: r.Session.Readiness, Lifetime: s.sessionOwnershipContext(r.Session.ID), FenceStartupTimeout: s.environmentTimeoutFence(r.Ownership, r.Session.ID)})
 			if reconcileErr != nil {
 				_ = s.store.UpdateSessionState(ctx, r.Ownership, r.Session.ID, "recovery_pending", "failed", sanitizeError(reconcileErr.Error()))
 				continue

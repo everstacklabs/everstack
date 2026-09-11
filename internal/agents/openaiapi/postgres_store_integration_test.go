@@ -144,6 +144,13 @@ func TestPostgresStoreDurabilityAndOwnership(t *testing.T) {
 	if _, err = db.Exec(string(migration)); err != nil {
 		t.Fatal(err)
 	}
+	fenceMigration, err := os.ReadFile("../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(string(fenceMigration)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec(`TRUNCATE openai_agent_input_intents,openai_agent_events,openai_agent_sessions,openai_agent_connections CASCADE`); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +235,7 @@ func TestPostgresSessionLeaseHasOneOwnerAndExpires(t *testing.T) {
 	}
 	db := openIsolatedHADB(t, dsn)
 	var err error
-	for _, name := range []string{"../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql", "../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql"} {
+	for _, name := range []string{"../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql", "../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql", "../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql"} {
 		migration, readErr := os.ReadFile(name)
 		if readErr != nil {
 			t.Fatal(readErr)
@@ -266,6 +273,123 @@ func TestPostgresSessionLeaseHasOneOwnerAndExpires(t *testing.T) {
 	}
 }
 
+func TestPostgresEnvironmentTimeoutFenceIsOwnedAndMonotonic(t *testing.T) {
+	dsn := os.Getenv("EVS_OPENAI_AGENTS_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("set EVS_OPENAI_AGENTS_TEST_POSTGRES_DSN")
+	}
+	db := openIsolatedHADB(t, dsn)
+	for _, name := range []string{"../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql", "../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql", "../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql"} {
+		migration, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec(string(migration)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storeA, _ := NewPostgresStore(db)
+	storeB, _ := NewPostgresStore(db)
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	if _, err := storeA.CreateConnection(context.Background(), o, Connection{ID: "connection", Name: "primary", Provider: Provider}, "ciphertext", "executor"); err != nil {
+		t.Fatal(err)
+	}
+	createSession := func(id string) {
+		if _, _, err := storeA.BeginSessionCreate(context.Background(), o, Session{ID: id, ConnectionID: "connection", Provider: Provider, Model: "gpt-6", Environment: EnvironmentSpec{Type: "self_hosted"}, IdempotencyKey: id, RequestFingerprint: id}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := storeA.CompleteSessionCreate(context.Background(), o, id, UpstreamSession{ID: "upstream-" + id, EnvironmentID: "environment-" + id, Status: "active", Readiness: "pending"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := storeA.BindEnvironment(context.Background(), o, id, "sandbox-"+id, "pending"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	createSession("fenced")
+	if acquired, err := storeA.AcquireSessionLease(context.Background(), o, "fenced", "replica-a", 40*time.Millisecond); err != nil || !acquired {
+		t.Fatalf("A acquire=%v err=%v", acquired, err)
+	}
+	if fenced, err := storeA.FenceEnvironmentTimeout(context.Background(), o, "fenced", "replica-a", "executor connection timed out"); err != nil || !fenced {
+		t.Fatalf("A fence=%v err=%v", fenced, err)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if acquired, err := storeB.AcquireSessionLease(context.Background(), o, "fenced", "replica-b", time.Second); err != nil || acquired {
+		t.Fatalf("B acquired terminal environment=%v err=%v", acquired, err)
+	}
+	if err := storeB.UpdateSessionState(context.Background(), o, "fenced", "idle", "ready", ""); err != nil {
+		t.Fatal(err)
+	}
+	fencedSession, err := storeB.GetSession(context.Background(), o, "fenced")
+	if err != nil || fencedSession.Status != "failed" || fencedSession.Readiness != "failed" || fencedSession.EnvironmentCleanupStatus != "timeout_terminal" {
+		t.Fatalf("monotonic fence session=%+v err=%v", fencedSession, err)
+	}
+	if claimed, err := storeB.ClaimInput(context.Background(), o, "fenced", "late-input", "fingerprint"); err != nil || claimed {
+		t.Fatalf("terminal input claim=%v err=%v", claimed, err)
+	}
+	if err := storeB.MarkCleanup(context.Background(), o, "fenced", "deleting", ""); err != nil {
+		t.Fatal(err)
+	}
+	fencedSession, err = storeB.GetSession(context.Background(), o, "fenced")
+	if err != nil || fencedSession.LastError != "executor connection timed out" {
+		t.Fatalf("cleanup erased timeout diagnosis=%+v err=%v", fencedSession, err)
+	}
+
+	// Acquire must evaluate eligibility after a concurrently committing fence,
+	// rather than using a statement snapshot taken before waiting for ownership.
+	createSession("concurrent")
+	lockTx, err := db.BeginTxx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lockTx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "concurrent"); err != nil {
+		t.Fatal(err)
+	}
+	acquiredAfterFence := make(chan bool, 1)
+	acquireErr := make(chan error, 1)
+	go func() {
+		acquired, acquireError := storeB.AcquireSessionLease(context.Background(), o, "concurrent", "replica-b", time.Second)
+		acquiredAfterFence <- acquired
+		acquireErr <- acquireError
+	}()
+	select {
+	case <-acquiredAfterFence:
+		t.Fatal("acquire did not serialize behind the environment fence")
+	case <-time.After(30 * time.Millisecond):
+	}
+	if _, err = lockTx.Exec(`UPDATE openai_agent_sessions SET environment_cleanup_status='timeout_terminal',status='failed',readiness='failed' WHERE id=$1`, "concurrent"); err != nil {
+		t.Fatal(err)
+	}
+	if err = lockTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if acquired := <-acquiredAfterFence; acquired {
+		t.Fatal("acquire slipped through committed environment fence")
+	}
+	if err = <-acquireErr; err != nil {
+		t.Fatal(err)
+	}
+
+	createSession("lost")
+	if acquired, err := storeA.AcquireSessionLease(context.Background(), o, "lost", "replica-a", 30*time.Millisecond); err != nil || !acquired {
+		t.Fatalf("A acquire lost=%v err=%v", acquired, err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if acquired, err := storeB.AcquireSessionLease(context.Background(), o, "lost", "replica-b", time.Second); err != nil || !acquired {
+		t.Fatalf("B takeover=%v err=%v", acquired, err)
+	}
+	if fenced, err := storeA.FenceEnvironmentTimeout(context.Background(), o, "lost", "replica-a", "late timeout"); err != nil || fenced {
+		t.Fatalf("stale A fence=%v err=%v", fenced, err)
+	}
+	lostSession, err := storeB.GetSession(context.Background(), o, "lost")
+	if err != nil || lostSession.Status != "active" || lostSession.EnvironmentCleanupStatus != "active" {
+		t.Fatalf("stale fence mutated replacement=%+v err=%v", lostSession, err)
+	}
+	if renewed, err := storeB.RenewSessionLease(context.Background(), o, "lost", "replica-b", time.Second); err != nil || !renewed {
+		t.Fatalf("B renew=%v err=%v", renewed, err)
+	}
+}
+
 func TestPostgresTwoReplicaRecoveryArtifactsAndDelete(t *testing.T) {
 	dsn := os.Getenv("EVS_OPENAI_AGENTS_TEST_POSTGRES_DSN")
 	if dsn == "" {
@@ -273,7 +397,7 @@ func TestPostgresTwoReplicaRecoveryArtifactsAndDelete(t *testing.T) {
 	}
 	db := openIsolatedHADB(t, dsn)
 	var err error
-	for _, name := range []string{"../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql", "../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql"} {
+	for _, name := range []string{"../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql", "../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql", "../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql"} {
 		migration, e := os.ReadFile(name)
 		if e != nil {
 			t.Fatal(e)

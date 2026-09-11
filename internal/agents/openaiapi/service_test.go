@@ -12,7 +12,7 @@ type testCipher struct{}
 func (testCipher) Encrypt(v string) (string, error) { return "encrypted:" + v, nil }
 func (testCipher) Decrypt(v string) (string, error) { return v[len("encrypted:"):], nil }
 
-type ambiguousUpstream struct{ creates int }
+type ambiguousUpstream struct{ creates, inputs int }
 type ambiguous struct{}
 type recoveryUpstream struct{ ambiguousUpstream }
 
@@ -116,7 +116,8 @@ func (*ambiguousUpstream) RecoverSession(context.Context, ConnectionSecret, stri
 func (*ambiguousUpstream) GetSession(context.Context, ConnectionSecret, string) (*UpstreamSession, error) {
 	return nil, ErrNotFound
 }
-func (*ambiguousUpstream) SendInput(context.Context, ConnectionSecret, string, InputRequest) error {
+func (u *ambiguousUpstream) SendInput(context.Context, ConnectionSecret, string, InputRequest) error {
+	u.inputs++
 	return nil
 }
 func (*ambiguousUpstream) CancelSession(context.Context, ConnectionSecret, string) error { return nil }
@@ -220,6 +221,23 @@ func (*restartStore) InputStatus(context.Context, Ownership, string, string) (st
 }
 func (*restartStore) CompleteInput(context.Context, Ownership, string, string, string) error {
 	return nil
+}
+
+func TestSendInputRejectsTimeoutTerminalEnvironmentBeforeUpstreamMutation(t *testing.T) {
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	store := &restartStore{owner: o, connection: Connection{ID: "connection", credentialRef: `encrypted:{"api_key":"app"}`}, session: &Session{ID: "session", ConnectionID: "connection", UpstreamSessionID: "upstream", EnvironmentCleanupStatus: "timeout_terminal"}}
+	upstream := &ambiguousUpstream{}
+	service, err := NewService(store, testCipher{}, upstream, nil, nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = service.SendInput(context.Background(), o, "session", InputRequest{IdempotencyKey: "input", Input: json.RawMessage(`"hello"`)})
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("SendInput error=%v", err)
+	}
+	if upstream.inputs != 0 {
+		t.Fatalf("upstream inputs=%d, want 0", upstream.inputs)
+	}
 }
 
 func TestAmbiguousCreateIsNotRetriedAfterRestart(t *testing.T) {

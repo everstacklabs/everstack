@@ -24,7 +24,7 @@ func (a ExecutorAdapter) ValidateConfiguration(context.Context) error {
 }
 
 func (a ExecutorAdapter) Provision(ctx context.Context, r EnvironmentProvisionRequest) (*EnvironmentState, error) {
-	e, err := a.Service.Provision(ctx, executor.ProvisionRequest{Ownership: executor.Ownership{OrganizationID: r.OrganizationID, InstanceID: r.InstanceID}, LocalSessionID: r.LocalSessionID, UpstreamEnvironmentID: r.UpstreamEnvironmentID, RemoteURL: r.RemoteURL, ExecutorAPIKey: r.ExecutorAPIKey, WorkspaceDirectory: r.WorkspaceDirectory, Image: r.Image, Lifetime: r.Lifetime})
+	e, err := a.Service.Provision(ctx, executor.ProvisionRequest{Ownership: executor.Ownership{OrganizationID: r.OrganizationID, InstanceID: r.InstanceID}, LocalSessionID: r.LocalSessionID, UpstreamEnvironmentID: r.UpstreamEnvironmentID, RemoteURL: r.RemoteURL, ExecutorAPIKey: r.ExecutorAPIKey, WorkspaceDirectory: r.WorkspaceDirectory, Image: r.Image, Lifetime: r.Lifetime, FenceStartupTimeout: r.FenceStartupTimeout})
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +37,7 @@ func (a ExecutorAdapter) DeleteReference(ctx context.Context, o Ownership, id, s
 	return a.Service.DeleteReference(ctx, executor.Ownership{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, id, sandboxID)
 }
 func (a ExecutorAdapter) Reconcile(ctx context.Context, r EnvironmentReconcileRequest) (*EnvironmentState, error) {
-	e, err := a.Service.Reconcile(ctx, executor.ReconcileRequest{Ownership: executor.Ownership{OrganizationID: r.OrganizationID, InstanceID: r.InstanceID}, RemoteURL: r.RemoteURL, ExecutorAPIKey: r.ExecutorAPIKey, Lifetime: r.Lifetime, Environment: executor.Environment{SandboxID: r.SandboxID, LocalSessionID: r.LocalSessionID, UpstreamEnvironmentID: r.UpstreamEnvironmentID, Status: executor.Status(r.Status)}})
+	e, err := a.Service.Reconcile(ctx, executor.ReconcileRequest{Ownership: executor.Ownership{OrganizationID: r.OrganizationID, InstanceID: r.InstanceID}, RemoteURL: r.RemoteURL, ExecutorAPIKey: r.ExecutorAPIKey, Lifetime: r.Lifetime, FenceStartupTimeout: r.FenceStartupTimeout, Environment: executor.Environment{SandboxID: r.SandboxID, LocalSessionID: r.LocalSessionID, UpstreamEnvironmentID: r.UpstreamEnvironmentID, Status: executor.Status(r.Status)}})
 	if err != nil {
 		return nil, err
 	}

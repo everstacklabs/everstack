@@ -106,23 +106,24 @@ type CreateSessionRequest struct {
 }
 
 type Session struct {
-	ID                    string          `db:"id" json:"id"`
-	Provider              string          `db:"provider" json:"provider"`
-	ConnectionID          string          `db:"connection_id" json:"connection_id"`
-	ConversationID        string          `db:"conversation_id" json:"conversation_id,omitempty"`
-	UpstreamSessionID     string          `db:"upstream_session_id" json:"upstream_session_id,omitempty"`
-	UpstreamEnvironmentID string          `db:"upstream_environment_id" json:"upstream_environment_id,omitempty"`
-	SandboxID             string          `db:"sandbox_id" json:"sandbox_id,omitempty"`
-	Model                 string          `db:"model" json:"model"`
-	Environment           EnvironmentSpec `db:"-" json:"environment"`
-	Status                string          `db:"status" json:"status"`
-	Readiness             string          `db:"readiness" json:"readiness"`
-	CleanupStatus         string          `db:"cleanup_status" json:"cleanup_status"`
-	LastError             string          `db:"last_error" json:"last_error,omitempty"`
-	CreatedAt             time.Time       `db:"created_at" json:"created_at"`
-	UpdatedAt             time.Time       `db:"updated_at" json:"updated_at"`
-	IdempotencyKey        string          `db:"idempotency_key" json:"-"`
-	RequestFingerprint    string          `db:"request_fingerprint" json:"-"`
+	ID                       string          `db:"id" json:"id"`
+	Provider                 string          `db:"provider" json:"provider"`
+	ConnectionID             string          `db:"connection_id" json:"connection_id"`
+	ConversationID           string          `db:"conversation_id" json:"conversation_id,omitempty"`
+	UpstreamSessionID        string          `db:"upstream_session_id" json:"upstream_session_id,omitempty"`
+	UpstreamEnvironmentID    string          `db:"upstream_environment_id" json:"upstream_environment_id,omitempty"`
+	SandboxID                string          `db:"sandbox_id" json:"sandbox_id,omitempty"`
+	Model                    string          `db:"model" json:"model"`
+	Environment              EnvironmentSpec `db:"-" json:"environment"`
+	Status                   string          `db:"status" json:"status"`
+	Readiness                string          `db:"readiness" json:"readiness"`
+	CleanupStatus            string          `db:"cleanup_status" json:"cleanup_status"`
+	EnvironmentCleanupStatus string          `db:"environment_cleanup_status" json:"environment_cleanup_status,omitempty"`
+	LastError                string          `db:"last_error" json:"last_error,omitempty"`
+	CreatedAt                time.Time       `db:"created_at" json:"created_at"`
+	UpdatedAt                time.Time       `db:"updated_at" json:"updated_at"`
+	IdempotencyKey           string          `db:"idempotency_key" json:"-"`
+	RequestFingerprint       string          `db:"request_fingerprint" json:"-"`
 }
 
 type InputRequest struct {

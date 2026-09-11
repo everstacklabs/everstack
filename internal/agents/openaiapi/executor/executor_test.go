@@ -148,6 +148,7 @@ func TestProvisionPreservesRemoteURLAndDoesNotPutCredentialInCommand(t *testing.
 	backend := newFakeBackend(owner)
 	manager := New(backend)
 	req := validRequest(owner)
+	req.FenceStartupTimeout = func(context.Context) error { return nil }
 	req.RemoteURL = "https://api.openai.com/x;touch%20/tmp/pwned?next=$HOME"
 	env, err := manager.Provision(context.Background(), req)
 	if err != nil {
@@ -270,6 +271,7 @@ func TestDeleteAfterSuccessfulStartupTimeoutCleanupIsIdempotent(t *testing.T) {
 	manager := New(backend)
 	manager.startupTimeout = 10 * time.Millisecond
 	req := validRequest(owner)
+	req.FenceStartupTimeout = func(context.Context) error { return nil }
 	if _, err := manager.Provision(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}

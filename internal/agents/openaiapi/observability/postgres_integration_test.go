@@ -34,6 +34,7 @@ func TestPostgresUsageMigrationAndRepository(t *testing.T) {
 	}
 	for _, migrationPath := range []string{
 		"../../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql",
+		"../../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql",
 		"../../../database/migrations/sql/postgres/openai_agents_usage_20260911160000/up.sql",
 	} {
 		migration, readErr := os.ReadFile(filepath.Clean(migrationPath))

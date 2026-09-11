@@ -55,6 +55,13 @@ func TestLiveHTTPAgentsJourney(t *testing.T) {
 	if _, err := db.Exec(string(migration)); err != nil {
 		t.Fatal(err)
 	}
+	fenceMigration, err := os.ReadFile("../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(fenceMigration)); err != nil {
+		t.Fatal(err)
+	}
 	store, _ := NewPostgresStore(db)
 	cipher, _ := encryption.NewService("isolated-test-encryption-secret-not-for-production")
 	service, err := NewService(store, cipher, UpstreamAdapter{Timeout: 90 * time.Second}, nil, nil, Config{})

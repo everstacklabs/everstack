@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStaleBindingCallbacksDoNotMutateReplacement(t *testing.T) {
@@ -64,10 +65,11 @@ func TestReconcileDoesNotReplaceBindingCommittedToTimeoutCleanup(t *testing.T) {
 			UpstreamEnvironmentID: "env-1",
 			Status:                StatusPending,
 		},
-		owner:      owner,
-		remoteURL:  "https://api.openai.com/v1/environments/remote",
-		sandboxKey: sandboxSessionKey("local-1"),
-		cancel:     func() {},
+		owner:               owner,
+		remoteURL:           "https://api.openai.com/v1/environments/remote",
+		sandboxKey:          sandboxSessionKey("local-1"),
+		cancel:              func() {},
+		fenceStartupTimeout: func(context.Context) error { return nil },
 	}
 	manager.bindings["local-1"] = old
 
@@ -114,5 +116,23 @@ func TestReconcileDoesNotReplaceBindingCommittedToTimeoutCleanup(t *testing.T) {
 	backend.mu.Unlock()
 	if destroyed != 1 {
 		t.Fatalf("destroyed = %d, want 1", destroyed)
+	}
+}
+
+func TestStartupTimeoutDoesNotDestroyWhenDurableFenceIsLost(t *testing.T) {
+	owner := Ownership{OrganizationID: "org-1", InstanceID: "inst-1"}
+	backend := newFakeBackend(owner)
+	manager := New(backend)
+	b := &binding{
+		environment: Environment{LocalSessionID: "local-1", SandboxID: backend.instance.ID, Status: StatusPending},
+		owner:       owner, sandboxKey: sandboxSessionKey("local-1"), cancel: func() {},
+		fenceStartupTimeout: func(context.Context) error { return context.Canceled },
+	}
+	manager.bindings["local-1"] = b
+	manager.failIfPending(b, "executor connection timed out")
+	select {
+	case <-backend.destroyedSignal:
+		t.Fatal("destroy ran without a durable timeout fence")
+	case <-time.After(50 * time.Millisecond):
 	}
 }

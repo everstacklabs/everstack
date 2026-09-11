@@ -64,6 +64,7 @@ func TestLiveOpenAIAgentFirecrackerJourney(t *testing.T) {
 	for _, migrationPath := range []string{
 		"../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql",
 		"../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql",
+		"../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql",
 	} {
 		migration, readErr := os.ReadFile(migrationPath)
 		if readErr != nil {

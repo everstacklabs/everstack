@@ -48,6 +48,9 @@ type SessionLeaseStore interface {
 	RenewSessionLease(context.Context, Ownership, string, string, time.Duration) (bool, error)
 	ReleaseSessionLease(context.Context, Ownership, string, string) error
 }
+type EnvironmentCleanupFenceStore interface {
+	FenceEnvironmentTimeout(context.Context, Ownership, string, string, string) (bool, error)
+}
 type RecoveryAuthorizer interface {
 	AuthorizeRecovery(context.Context, Ownership) (Ownership, error)
 }
@@ -95,6 +98,7 @@ type EnvironmentReconcileRequest struct {
 	LocalSessionID, UpstreamEnvironmentID, SandboxID, RemoteURL, ExecutorAPIKey string
 	Status                                                                      string
 	Lifetime                                                                    context.Context
+	FenceStartupTimeout                                                         func(context.Context) error
 }
 
 type EnvironmentProvisionRequest struct {
@@ -106,6 +110,7 @@ type EnvironmentProvisionRequest struct {
 	WorkspaceDirectory    string
 	Image                 string
 	Lifetime              context.Context
+	FenceStartupTimeout   func(context.Context) error
 }
 
 type EnvironmentState struct {
