@@ -282,3 +282,30 @@ func (p *Plan) ToProtoFeatures() []*licv1.FeatureFlag {
 	}
 	return features
 }
+
+// ToProtoUsageLimits converts catalog limits without dropping their identity.
+// STORAGE is the legacy wire name for the catalog's object STORAGE_BYTES.
+func (p *Plan) ToProtoUsageLimits() ([]*licv1.UsageLimits, error) {
+	limits := make([]*licv1.UsageLimits, 0, len(p.UsageLimits))
+	seen := make(map[licv1.UsageLimitsType]bool, len(p.UsageLimits))
+	for _, limit := range p.UsageLimits {
+		name := limit.Type
+		if name == "STORAGE_BYTES" {
+			name = "STORAGE"
+		}
+		value, ok := licv1.UsageLimitsType_value["USAGE_LIMITS_TYPE_"+name]
+		if !ok || value == 0 {
+			return nil, fmt.Errorf("plan %q: unsupported usage limit %q", p.Tier, limit.Type)
+		}
+		kind := licv1.UsageLimitsType(value)
+		if seen[kind] {
+			return nil, fmt.Errorf("plan %q: duplicate usage limit %q", p.Tier, limit.Type)
+		}
+		if limit.Value < -1 {
+			return nil, fmt.Errorf("plan %q: usage limit %q must be -1 or nonnegative", p.Tier, limit.Type)
+		}
+		seen[kind] = true
+		limits = append(limits, &licv1.UsageLimits{Type: kind, Value: limit.Value})
+	}
+	return limits, nil
+}
