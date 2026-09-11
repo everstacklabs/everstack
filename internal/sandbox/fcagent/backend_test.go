@@ -14,17 +14,21 @@ import (
 
 type ambiguousExecServer struct {
 	fcpb.UnimplementedFirecrackerAgentServer
-	calls atomic.Int32
+	calls       atomic.Int32
+	statusCalls atomic.Int32
 }
 
 func (s *ambiguousExecServer) Exec(context.Context, *fcpb.ExecRequest) (*fcpb.ExecResult, error) {
-	s.calls.Add(1)
-	return nil, status.Error(codes.Unavailable, "response lost after execution started")
+	if s.calls.Add(1) == 1 {
+		return nil, status.Error(codes.Unavailable, "response lost after execution started")
+	}
+	return &fcpb.ExecResult{ExitCode: 0, Stdout: "recovered"}, nil
 }
-func (*ambiguousExecServer) Status(context.Context, *fcpb.StatusRequest) (*fcpb.SandboxInstance, error) {
+func (s *ambiguousExecServer) Status(context.Context, *fcpb.StatusRequest) (*fcpb.SandboxInstance, error) {
+	s.statusCalls.Add(1)
 	return &fcpb.SandboxInstance{Id: "sbx-test"}, nil
 }
-func TestExecDoesNotReplayAmbiguousTransportFailure(t *testing.T) {
+func TestExecDoesNotReplayAmbiguousTransportFailureAndNextCallRediscovers(t *testing.T) {
 	server := &ambiguousExecServer{}
 	backend := startFakeAgent(t, server)
 	_, err := backend.Exec(context.Background(), "sbx-test", sandbox.ExecRequest{Command: []string{"side-effect"}})
@@ -33,6 +37,26 @@ func TestExecDoesNotReplayAmbiguousTransportFailure(t *testing.T) {
 	}
 	if calls := server.calls.Load(); calls != 1 {
 		t.Fatalf("command executed %d times", calls)
+	}
+	backend.mu.RLock()
+	_, routeStillCached := backend.routes["sbx-test"]
+	backend.mu.RUnlock()
+	if routeStillCached {
+		t.Fatal("recoverable Exec failure left stale route cached")
+	}
+
+	result, err := backend.Exec(context.Background(), "sbx-test", sandbox.ExecRequest{Command: []string{"retry-by-caller"}})
+	if err != nil {
+		t.Fatalf("subsequent Exec failed after route invalidation: %v", err)
+	}
+	if result.Stdout != "recovered" {
+		t.Fatalf("subsequent Exec stdout = %q, want recovered", result.Stdout)
+	}
+	if calls := server.calls.Load(); calls != 2 {
+		t.Fatalf("command executed %d times total, want one call per request", calls)
+	}
+	if calls := server.statusCalls.Load(); calls != 1 {
+		t.Fatalf("route discovery Status calls = %d, want 1", calls)
 	}
 }
 

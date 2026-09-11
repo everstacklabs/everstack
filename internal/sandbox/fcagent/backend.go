@@ -502,6 +502,12 @@ func (b *FCAgentBackend) Exec(ctx context.Context, id string, cmd sandbox.ExecRe
 		TimeoutMs: int32(cmd.Timeout / time.Millisecond),
 	})
 	if err != nil {
+		// Do not replay an Exec whose outcome may be ambiguous, but do discard a
+		// route that is known or likely to be stale. A later caller can then
+		// rediscover the owning agent before issuing a new command.
+		if isVMNotFoundRPCError(err) || isRouteRecoverableRPCError(err) {
+			b.clearRoute(id)
+		}
 		return nil, err
 	}
 	return &sandbox.ExecResult{
