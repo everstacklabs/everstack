@@ -3,7 +3,7 @@ title: OpenAI Agents API
 description: Connect an OpenAI-managed agent to an Everstack instance and its isolated compute.
 ---
 
-The OpenAI Agents API runs the agent harness at OpenAI. Everstack owns the connection to your project, maps each session to its instance, and provides isolated compute when you select an Everstack sandbox. Native Everstack agents remain available separately.
+The OpenAI Agents API runs the agent harness at OpenAI. Everstack owns the connection to your project, maps each session to its instance, and provides isolated compute when you select an Everstack sandbox. Manage these sessions in the existing Agents area alongside Everstack sessions.
 
 ## Credentials
 
@@ -70,13 +70,17 @@ The image must run as `sandbox` in `/workspace`, report `codex-cli 0.154.0`, and
 
 ## Start from Admin or Cloud
 
-Open the owning instance's Admin console. Cloud's instance link uses the existing authentication relay. Under **Agents → OpenAI agents**:
+Open the owning instance's Admin console. Cloud's instance link uses the existing authentication relay. In **Agents**, start a session and choose the **OpenAI Agents API** runtime:
 
 1. Add a connection with the application key and, for sandbox execution, the restricted executor key.
 2. Choose a permitted OpenAI model.
 3. Choose **No sandbox** for a simple conversational task, or **Everstack sandbox** for code and files.
 4. Submit a task and follow its saved progress.
-5. Continue the same session after returning to the page.
+5. Find the session under **Sessions** and continue it after returning to the page. The runtime label distinguishes OpenAI sessions from Everstack sessions.
+
+Review pending tool requests under **Approvals**. OpenAI approval history is not currently available in this view.
+
+**Create Agent** continues to create reusable Everstack agent definitions. Starting an OpenAI session does not create an Everstack definition, and native-only settings such as agent memory, peers, and deployments do not apply to it.
 
 Only server-reported environment modes are selectable. A saved connection, a booted sandbox, an idle session and a successful task are different states.
 

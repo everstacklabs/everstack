@@ -1,4 +1,5 @@
 import { getApiBaseUrl } from '@/lib/api-url'
+import { getActiveOrgId } from '@/lib/active-org'
 
 export interface OpenAIConnection {
   id: string
@@ -17,6 +18,8 @@ export interface OpenAISession {
   last_error?: string
   sandbox_id?: string
   environment: { type: string }
+  created_at?: string
+  updated_at?: string
 }
 export interface OpenAIEvent {
   cursor: number
@@ -108,11 +111,15 @@ export async function openAIRequest<T>(
   method = 'GET',
   body?: unknown,
 ): Promise<T> {
+  const organizationId = getActiveOrgId()
   const response = await fetch(`${getApiBaseUrl()}/v1/openai-agents${path}`, {
     method,
     credentials: 'include',
     redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(organizationId ? { 'x-org-id': organizationId } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(60_000),
   })
@@ -171,7 +178,11 @@ export function coalesceOpenAIHistory(events: OpenAIEvent[]): OpenAIEvent[] {
       rows[previous.index] = {
         ...event,
         cursor: row.cursor,
-        payload: { ...event.payload, delta: undefined, text: delta ? eventText(row) + text : text },
+        payload: {
+          ...event.payload,
+          delta: undefined,
+          text: delta ? eventText(row) + text : text,
+        },
       }
       previous.complete = !delta
     } else {
