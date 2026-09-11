@@ -187,7 +187,7 @@ func (s *Server) AddProviderAPIKey(ctx context.Context, req *connect.Request[pro
 	cmd := providerCmd.AddProviderAPIKeyCommand{
 		ProviderConfigID: msg.ProviderConfigId,
 		KeyName:          msg.KeyName,
-		APIKey:           msg.ApiKey,
+		APIKey:           NormalizeAPIKey(msg.ApiKey),
 		Weight:           int(msg.Weight),
 		UserID:           "", // TODO: Extract from context
 		TraceID:          "", // TODO: Extract from context
