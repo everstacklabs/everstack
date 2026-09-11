@@ -227,6 +227,7 @@ function SessionsTab() {
       <SessionsList
         sessions={sessions}
         openAISessions={openAI.data?.data ?? []}
+        mixedRuntimes
       />
       <ui.Dialog open={runtimeOpen} onOpenChange={setRuntimeOpen}>
         <ui.DialogContent className="border-brand-main-700 bg-brand-main-900 text-brand-main-100 sm:max-w-lg">

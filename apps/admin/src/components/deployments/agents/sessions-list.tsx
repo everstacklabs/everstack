@@ -58,9 +58,11 @@ const openAIStatus = (status: string) => ({
 export function SessionsList({
   sessions,
   openAISessions = [],
+  mixedRuntimes = false,
 }: {
   sessions: AgentSession[]
   openAISessions?: OpenAISession[]
+  mixedRuntimes?: boolean
 }) {
   const cancelMutation = useCancelSession()
   const [runtime, setRuntime] = useState<'all' | SessionRow['runtime']>('all')
@@ -239,7 +241,7 @@ export function SessionsList({
   ]
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
-      {openAISessions.length > 0 && (
+      {mixedRuntimes && (
         <div className="flex shrink-0 items-center gap-1 border-b border-brand-main-800/40 px-3 py-2">
           {(['all', 'everstack', 'openai'] as const).map((value) => (
             <button

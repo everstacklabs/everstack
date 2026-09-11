@@ -164,6 +164,7 @@ type binding struct {
 	timer       *time.Timer
 	cleanupDone bool
 	cleanup     *cleanupAttempt
+	retiring    bool
 }
 
 type cleanupAttempt struct {
@@ -257,7 +258,7 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 		return env, nil
 	}
 	m.bindings[req.LocalSessionID] = b
-	b.timer = time.AfterFunc(m.startupTimeout, func() { m.failIfPending(req.LocalSessionID, "executor connection timed out") })
+	b.timer = time.AfterFunc(m.startupTimeout, func() { m.failIfPending(b, "executor connection timed out") })
 	m.mu.Unlock()
 
 	cleanup = false
@@ -297,7 +298,7 @@ func (m *Manager) runExecutor(ctx context.Context, b *binding, key string) {
 	} else if result != nil {
 		message = fmt.Sprintf("executor exited with code %d", result.ExitCode)
 	}
-	m.setFailed(b.environment.LocalSessionID, message)
+	m.setFailed(b, message)
 }
 
 func (m *Manager) Observe(_ context.Context, req ObserveRequest) (*Environment, error) {
@@ -375,6 +376,7 @@ func (m *Manager) stop(ctx context.Context, owner Ownership, localSessionID stri
 	} else {
 		b.environment.Status = StatusStopping
 	}
+	b.retiring = true
 	stopTimer(b)
 	b.cancel()
 	m.mu.Unlock()
@@ -430,11 +432,16 @@ func (m *Manager) Reconcile(ctx context.Context, req ReconcileRequest) (*Environ
 	b.environment.Error = ""
 	m.mu.Lock()
 	if old := m.bindings[req.LocalSessionID]; old != nil {
+		if old.retiring {
+			m.mu.Unlock()
+			cancel()
+			return nil, errors.New("environment cleanup is in progress")
+		}
 		stopTimer(old)
 		old.cancel()
 	}
 	m.bindings[req.LocalSessionID] = b
-	b.timer = time.AfterFunc(m.startupTimeout, func() { m.failIfPending(req.LocalSessionID, "executor connection timed out") })
+	b.timer = time.AfterFunc(m.startupTimeout, func() { m.failIfPending(b, "executor connection timed out") })
 	m.mu.Unlock()
 	env := copyEnvironment(b.environment)
 	go m.runExecutor(processCtx, b, req.ExecutorAPIKey)
@@ -473,11 +480,12 @@ func ResolveWorkspacePath(name string) (string, error) {
 	return candidate, nil
 }
 
-func (m *Manager) failIfPending(id, message string) {
+func (m *Manager) failIfPending(b *binding, message string) {
 	m.mu.Lock()
-	if b := m.bindings[id]; b != nil && b.environment.Status == StatusPending {
+	if m.bindings[b.environment.LocalSessionID] == b && b.environment.Status == StatusPending {
 		b.environment.Status = StatusFailed
 		b.environment.Error = sanitizeMessage(message)
+		b.retiring = true
 		b.cancel()
 		m.mu.Unlock()
 		go func() {
@@ -525,10 +533,10 @@ func (m *Manager) cleanup(ctx context.Context, b *binding) error {
 	m.mu.Unlock()
 	return err
 }
-func (m *Manager) setFailed(id, message string) {
+func (m *Manager) setFailed(b *binding, message string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if b := m.bindings[id]; b != nil && b.environment.Status != StatusStopping && b.environment.Status != StatusStopped && b.environment.Status != StatusDeleting && b.environment.Status != StatusDeleted {
+	if m.bindings[b.environment.LocalSessionID] == b && b.environment.Status != StatusStopping && b.environment.Status != StatusStopped && b.environment.Status != StatusDeleting && b.environment.Status != StatusDeleted {
 		b.environment.Status = StatusFailed
 		b.environment.Error = sanitizeMessage(message)
 		stopTimer(b)
