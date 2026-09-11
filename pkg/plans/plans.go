@@ -52,16 +52,22 @@ type CreditPricing struct {
 
 // Plan defines a license and billing tier.
 type Plan struct {
-	Tier              string       `json:"tier"`
-	Name              string       `json:"name"`
-	Description       string       `json:"description,omitempty"`
-	TrialDurationDays int          `json:"trial_duration_days,omitempty"`
-	Pricing           Pricing      `json:"pricing"`
-	Highlight         bool         `json:"highlight"`
-	SeatLimit         int          `json:"seat_limit"`
-	InstanceLimit     int          `json:"instance_limit"`
-	Features          []Feature    `json:"features"`
-	UsageLimits       []UsageLimit `json:"usage_limits"`
+	Tier        string `json:"tier"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Deprecated: never populated in plans.json, so it is zero for every plan
+	// and every consumer fell back to a private default. Use Trial.
+	TrialDurationDays int `json:"trial_duration_days,omitempty"`
+	// Trial is the plan's trial contract, or nil for a perpetual plan.
+	// `"trial": null` is required rather than omitted so that "decided: no
+	// trial" is distinguishable from "nobody decided".
+	Trial         *TrialPolicy `json:"trial"`
+	Pricing       Pricing      `json:"pricing"`
+	Highlight     bool         `json:"highlight"`
+	SeatLimit     int          `json:"seat_limit"`
+	InstanceLimit int          `json:"instance_limit"`
+	Features      []Feature    `json:"features"`
+	UsageLimits   []UsageLimit `json:"usage_limits"`
 
 	CreditGrantUSD  float64 `json:"credit_grant_usd,omitempty"`
 	InferenceCapUSD float64 `json:"inference_cap_usd,omitempty"`
