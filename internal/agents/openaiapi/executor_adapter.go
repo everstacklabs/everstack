@@ -2,6 +2,7 @@ package openaiapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/everstacklabs/everstack/internal/agents/openaiapi/executor"
@@ -44,6 +45,9 @@ func (a ExecutorAdapter) Reconcile(ctx context.Context, r EnvironmentReconcileRe
 }
 func (a ExecutorAdapter) Observe(ctx context.Context, r EnvironmentObserveRequest) (*EnvironmentState, error) {
 	e, err := a.Service.Observe(ctx, executor.ObserveRequest{Ownership: executor.Ownership{OrganizationID: r.OrganizationID, InstanceID: r.InstanceID}, LocalSessionID: r.LocalSessionID, Status: executor.Status(r.Status), Error: r.Error})
+	if errors.Is(err, executor.ErrNotBound) {
+		return nil, errEnvironmentNotBound
+	}
 	if err != nil {
 		return nil, err
 	}

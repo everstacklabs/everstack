@@ -866,37 +866,8 @@ func (s *Service) startSupervisor(o Ownership, localID string, upstreamID string
 						return putErr
 					}
 				}
-				if s.environments != nil {
-					var envStatus string
-					switch strings.ToLower(e.Type) {
-					case "agent.session.environment.connected":
-						envStatus = "connected"
-					case "agent.session.environment.failed":
-						envStatus = "failed"
-					}
-					if envStatus != "" {
-						env, observeErr := s.environments.Observe(supervisorContext, EnvironmentObserveRequest{Ownership: o, LocalSessionID: localID, Status: envStatus, Error: func() string {
-							if envStatus == "failed" {
-								return "upstream environment failed"
-							}
-							return ""
-						}()})
-						if observeErr != nil {
-							return observeErr
-						}
-						if env != nil {
-							sessionStatus := "active"
-							if current, currentErr := s.store.GetSession(supervisorContext, o, localID); currentErr == nil {
-								sessionStatus = current.Status
-							}
-							if envStatus == "failed" {
-								sessionStatus = "failed"
-							}
-							if stateErr := s.store.UpdateSessionState(supervisorContext, o, localID, sessionStatus, env.Status, env.Error); stateErr != nil {
-								return stateErr
-							}
-						}
-					}
+				if readinessErr := s.observeEnvironmentEvent(supervisorContext, o, localID, e, inserted); readinessErr != nil {
+					return readinessErr
 				}
 				if s.tools != nil {
 					if strings.Contains(strings.ToLower(e.Type), "required_action") && s.recoveryAuth != nil {
@@ -952,6 +923,62 @@ func (s *Service) startSupervisor(o Ownership, localID string, upstreamID string
 			}
 		}
 	}()
+}
+
+var errEnvironmentNotBound = errors.New("environment has no local executor binding")
+
+func (s *Service) observeEnvironmentEvent(ctx context.Context, o Ownership, localID string, e UpstreamEvent, inserted bool) error {
+	// Stream reconciliation can replay durable events after a replacement
+	// executor is installed. Readiness side effects therefore apply only once.
+	if !inserted || s.environments == nil {
+		return nil
+	}
+	var envStatus string
+	switch strings.ToLower(e.Type) {
+	case "agent.session.environment.connected":
+		envStatus = "connected"
+	case "agent.session.environment.failed":
+		envStatus = "failed"
+	case "agent.session.environment.disconnected", "agent.session.environment.pending":
+		envStatus = "pending"
+	default:
+		return nil
+	}
+	// A provider disconnect is durable evidence that the environment is no
+	// longer ready, even after Relinquish has removed the local binding.
+	if envStatus == "pending" {
+		current, err := s.store.GetSession(ctx, o, localID)
+		if err != nil {
+			return err
+		}
+		if err = s.store.UpdateSessionState(ctx, o, localID, current.Status, "pending", ""); err != nil {
+			return err
+		}
+	}
+	env, err := s.environments.Observe(ctx, EnvironmentObserveRequest{Ownership: o, LocalSessionID: localID, Status: envStatus, Error: func() string {
+		if envStatus == "failed" {
+			return "upstream environment failed"
+		}
+		return ""
+	}()})
+	if err != nil {
+		if errors.Is(err, errEnvironmentNotBound) {
+			return nil
+		}
+		return err
+	}
+	if env == nil {
+		return nil
+	}
+	current, currentErr := s.store.GetSession(ctx, o, localID)
+	if currentErr != nil {
+		return currentErr
+	}
+	sessionStatus := current.Status
+	if envStatus == "failed" {
+		sessionStatus = "failed"
+	}
+	return s.store.UpdateSessionState(ctx, o, localID, sessionStatus, env.Status, env.Error)
 }
 func (s *Service) stopSupervisor(ctx context.Context, id string) error {
 	s.supervisorMu.Lock()

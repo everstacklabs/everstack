@@ -28,6 +28,10 @@ const (
 
 var requiredOpenAIHosts = []string{"api.openai.com", "codex-cloud-environments.chatgpt.com"}
 
+// ErrNotBound means this process no longer holds the executor binding.
+// Ownership violations remain separate errors.
+var ErrNotBound = errors.New("environment has no local executor binding")
+
 type Status string
 
 const (
@@ -313,7 +317,10 @@ func (m *Manager) Observe(_ context.Context, req ObserveRequest) (*Environment, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, ok := m.bindings[req.LocalSessionID]
-	if !ok || b.owner != normalizeOwner(req.Ownership) {
+	if !ok {
+		return nil, ErrNotBound
+	}
+	if b.owner != normalizeOwner(req.Ownership) {
 		return nil, errors.New("environment is not owned by authenticated instance")
 	}
 	if b.retiring {

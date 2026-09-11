@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,12 +61,17 @@ func TestLiveOpenAIAgentFirecrackerJourney(t *testing.T) {
 	if _, err = db.ExecContext(ctx, "SET search_path TO "+schema); err != nil {
 		t.Fatal("select isolated schema failed")
 	}
-	migration, err := os.ReadFile("../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql")
-	if err != nil {
-		t.Fatal("read session migration failed")
-	}
-	if _, err = db.ExecContext(ctx, string(migration)); err != nil {
-		t.Fatal("apply session migration failed")
+	for _, migrationPath := range []string{
+		"../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql",
+		"../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql",
+	} {
+		migration, readErr := os.ReadFile(migrationPath)
+		if readErr != nil {
+			t.Fatalf("read OpenAI Agents migration %s failed", filepath.Base(filepath.Dir(migrationPath)))
+		}
+		if _, err = db.ExecContext(ctx, string(migration)); err != nil {
+			t.Fatalf("apply OpenAI Agents migration %s failed: %s", filepath.Base(filepath.Dir(migrationPath)), sanitizeError(err.Error()))
+		}
 	}
 
 	backend, err := fcagent.New(fcagent.Config{
@@ -119,22 +125,39 @@ func TestLiveOpenAIAgentFirecrackerJourney(t *testing.T) {
 		model = "gpt-6-astra"
 	}
 	const first = "EVERSTACK_FIRECRACKER_INITIAL_91D7"
-	session, err := service.CreateSession(ctx, owner, CreateSessionRequest{
-		ConnectionID: connection.ID, IdempotencyKey: uuid.NewString(), Model: model,
+	createKey := uuid.NewString()
+	var session *Session
+	defer func() {
+		cleanupCtx, done := context.WithTimeout(context.Background(), 30*time.Second)
+		defer done()
+		sessionID := ""
+		if session != nil {
+			sessionID = session.ID
+		} else {
+			_ = db.GetContext(cleanupCtx, &sessionID, `SELECT id FROM openai_agent_sessions WHERE organization_id=$1 AND instance_id=$2 AND idempotency_key=$3 LIMIT 1`, owner.OrganizationID, owner.InstanceID, createKey)
+		}
+		if sessionID != "" {
+			cleanupResult := make(chan error, 1)
+			go func() { cleanupResult <- service.DeleteSession(cleanupCtx, owner, sessionID) }()
+			select {
+			case cleanupErr := <-cleanupResult:
+				if cleanupErr != nil {
+					t.Errorf("live Firecracker session cleanup failed: %s", sanitizeError(cleanupErr.Error()))
+				}
+			case <-cleanupCtx.Done():
+				t.Errorf("live Firecracker session cleanup exceeded 30 seconds")
+			}
+		}
+	}()
+	session, err = service.CreateSession(ctx, owner, CreateSessionRequest{
+		ConnectionID: connection.ID, IdempotencyKey: createKey, Model: model,
 		Instructions: "Use the provided environment shell for every requested command. Perform the command exactly, then reply briefly.",
 		Environment:  EnvironmentSpec{Type: "self_hosted", WorkspaceDirectory: executorpkg.WorkspaceDirectory},
 		Input:        json.RawMessage(`"Write exactly EVERSTACK_FIRECRACKER_INITIAL_91D7 followed by a newline to /workspace/qualification.txt using a shell command."`),
 	})
 	if err != nil {
-		t.Fatal("create live Firecracker session failed")
+		t.Fatalf("create live Firecracker session failed: %s", sanitizeError(err.Error()))
 	}
-	defer func() {
-		cleanupCtx, done := context.WithTimeout(context.Background(), 60*time.Second)
-		defer done()
-		if cleanupErr := service.DeleteSession(cleanupCtx, owner, session.ID); cleanupErr != nil {
-			t.Errorf("live Firecracker session cleanup failed: %s", sanitizeError(cleanupErr.Error()))
-		}
-	}()
 	if session.SandboxID == "" || session.UpstreamEnvironmentID == "" {
 		t.Fatal("session did not retain sandbox and upstream environment bindings")
 	}
@@ -171,6 +194,38 @@ func TestLiveOpenAIAgentFirecrackerJourney(t *testing.T) {
 	if err != nil || remote == nil || remote.RemoteURL == "" {
 		t.Fatal("recover exact upstream environment endpoint failed")
 	}
+	beforeEvents, eventsErr := store.ListEvents(ctx, owner, session.ID, 0, 500)
+	if eventsErr != nil {
+		t.Fatalf("capture pre-reconcile event barrier failed: %s", sanitizeError(eventsErr.Error()))
+	}
+	var eventBarrier int64
+	connectedBefore := 0
+	for _, event := range beforeEvents {
+		if event.Cursor > eventBarrier {
+			eventBarrier = event.Cursor
+		}
+		if strings.Contains(strings.ToLower(event.Type), "environment") {
+			t.Logf("pre-reconcile environment event cursor=%d type=%s event_id_fingerprint=%s observed_at=%s", event.Cursor, event.Type, safeLiveFingerprint(event.EventID), event.CreatedAt.UTC().Format(time.RFC3339Nano))
+			if strings.EqualFold(event.Type, "agent.session.environment.connected") {
+				connectedBefore++
+			}
+		}
+	}
+	t.Logf("pre-relinquish barrier cursor=%d prior_connected_events=%d upstream_environment=%s remote_url_fingerprint=%s", eventBarrier, connectedBefore, remote.EnvironmentID, safeLiveFingerprint(remote.RemoteURL))
+	if err = executorManager.Relinquish(ctx, executorOwner, session.ID); err != nil {
+		t.Fatalf("relinquish executor before failover failed: %s", sanitizeError(err.Error()))
+	}
+	waitForFirecracker(t, ctx, "documented upstream executor disconnect event", func() (bool, error) {
+		events, listErr := store.ListEvents(ctx, owner, session.ID, eventBarrier, 500)
+		for _, event := range events {
+			if event.Cursor > eventBarrier && (strings.EqualFold(event.Type, "agent.session.environment.disconnected") || strings.EqualFold(event.Type, "agent.session.environment.pending")) {
+				eventBarrier = event.Cursor
+				t.Logf("disconnect barrier cursor=%d type=%s event_id_fingerprint=%s observed_at=%s", event.Cursor, event.Type, safeLiveFingerprint(event.EventID), event.CreatedAt.UTC().Format(time.RFC3339Nano))
+				return true, nil
+			}
+		}
+		return false, listErr
+	})
 	reconnected, err := executorManager.Reconcile(ctx, executorpkg.ReconcileRequest{
 		Ownership: executorOwner, RemoteURL: remote.RemoteURL, ExecutorAPIKey: os.Getenv("EVS_TEST_OPENAI_EXECUTOR_KEY"),
 		Environment: executorpkg.Environment{SandboxID: session.SandboxID, LocalSessionID: session.ID, UpstreamEnvironmentID: session.UpstreamEnvironmentID, Status: executorpkg.StatusConnected},
@@ -180,18 +235,27 @@ func TestLiveOpenAIAgentFirecrackerJourney(t *testing.T) {
 	}
 	time.Sleep(5 * time.Second)
 	logGuest("after reconcile")
-	if events, e := store.ListEvents(ctx, owner, session.ID, 0, 500); e == nil {
-		counts := map[string]int{}
-		for _, event := range events {
-			counts[event.Type]++
-		}
-		t.Logf("event type counts after reconcile: %v", counts)
+	localAfter, localErr := executorManager.Status(ctx, executorOwner, session.ID)
+	remoteAfter, remoteErr := service.upstream.GetSession(ctx, secret, session.UpstreamSessionID)
+	if localErr != nil {
+		t.Logf("post-reconcile local readiness error=%s", sanitizeError(localErr.Error()))
+	} else {
+		t.Logf("post-reconcile local readiness=%s", localAfter.Status)
 	}
-	waitForFirecracker(t, ctx, "executor reconnect event", func() (bool, error) {
-		current, statusErr := executorManager.Status(ctx, executorOwner, session.ID)
-		return current != nil && current.Status == executorpkg.StatusConnected, statusErr
-	})
-
+	if remoteErr != nil {
+		t.Logf("post-reconcile upstream snapshot error=%s", sanitizeError(remoteErr.Error()))
+	} else if remoteAfter != nil {
+		t.Logf("post-reconcile upstream environment=%s status=%s remote_url_fingerprint=%s", remoteAfter.EnvironmentID, remoteAfter.Readiness, safeLiveFingerprint(remoteAfter.RemoteURL))
+	}
+	if events, e := store.ListEvents(ctx, owner, session.ID, eventBarrier, 500); e == nil {
+		for _, event := range events {
+			if strings.Contains(strings.ToLower(event.Type), "environment") {
+				t.Logf("post-reconcile environment event cursor=%d type=%s event_id_fingerprint=%s observed_at=%s", event.Cursor, event.Type, safeLiveFingerprint(event.EventID), event.CreatedAt.UTC().Format(time.RFC3339Nano))
+			}
+		}
+	} else {
+		t.Logf("post-reconcile event diagnostics unavailable: %s", sanitizeError(e.Error()))
+	}
 	const second = "EVERSTACK_FIRECRACKER_FOLLOWUP_4A63"
 	if err = service.SendInput(ctx, owner, session.ID, InputRequest{IdempotencyKey: uuid.NewString(), Input: json.RawMessage(`"Append exactly EVERSTACK_FIRECRACKER_FOLLOWUP_4A63 followed by a newline to /workspace/qualification.txt using the environment shell."`)}); err != nil {
 		t.Fatal("send Firecracker follow-up failed")
@@ -200,6 +264,17 @@ func TestLiveOpenAIAgentFirecrackerJourney(t *testing.T) {
 		data, readErr := executorManager.ReadWorkspaceFile(ctx, executorOwner, session.ID, "qualification.txt")
 		return readErr == nil && string(data) == first+"\n"+second+"\n", nil
 	})
+	waitForFirecracker(t, ctx, "executor reconnect event", func() (bool, error) {
+		current, statusErr := executorManager.Status(ctx, executorOwner, session.ID)
+		return current != nil && current.Status == executorpkg.StatusConnected, statusErr
+	})
+	if events, e := store.ListEvents(ctx, owner, session.ID, eventBarrier, 500); e == nil {
+		for _, event := range events {
+			if strings.Contains(strings.ToLower(event.Type), "environment") {
+				t.Logf("verified reconnect environment event cursor=%d type=%s event_id_fingerprint=%s observed_at=%s", event.Cursor, event.Type, safeLiveFingerprint(event.EventID), event.CreatedAt.UTC().Format(time.RFC3339Nano))
+			}
+		}
+	}
 	command, err := managerBackend.Exec(ctx, executorOwner, session.SandboxID, executorpkg.Command{Argv: []string{"sh", "-c", "test \"$(sed -n '1p' qualification.txt)\" = EVERSTACK_FIRECRACKER_INITIAL_91D7 && test \"$(sed -n '2p' qualification.txt)\" = EVERSTACK_FIRECRACKER_FOLLOWUP_4A63"}, WorkDir: executorpkg.WorkspaceDirectory, Timeout: 10 * time.Second, SilentLog: true})
 	if err != nil || command == nil || command.ExitCode != 0 {
 		t.Fatal("Firecracker workspace command verification failed")
@@ -217,6 +292,11 @@ func TestLiveOpenAIAgentFirecrackerJourney(t *testing.T) {
 		t.Fatal("foreign instance exported Firecracker artifact")
 	}
 	t.Log("real Firecracker create/connect/write/command/follow-up/reconcile/export/scope/cleanup journey verified")
+}
+
+func safeLiveFingerprint(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:8])
 }
 
 type liveArtifactBridge struct {
