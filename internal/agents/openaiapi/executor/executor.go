@@ -107,9 +107,14 @@ func (m *Manager) Relinquish(_ context.Context, owner Ownership, localSessionID 
 		m.mu.Unlock()
 		return errors.New("environment is not owned by authenticated instance")
 	}
-	delete(m.bindings, localSessionID)
 	stopTimer(b)
 	b.cancel()
+	// Cleanup that has already committed owns this sandbox. Keep its local
+	// tombstone so a same-process lease reacquisition cannot reconcile a new
+	// executor onto the sandbox while the retiring cleanup destroys it.
+	if !b.retiring {
+		delete(m.bindings, localSessionID)
+	}
 	m.mu.Unlock()
 	return nil
 }
@@ -310,6 +315,9 @@ func (m *Manager) Observe(_ context.Context, req ObserveRequest) (*Environment, 
 	b, ok := m.bindings[req.LocalSessionID]
 	if !ok || b.owner != normalizeOwner(req.Ownership) {
 		return nil, errors.New("environment is not owned by authenticated instance")
+	}
+	if b.retiring {
+		return nil, errors.New("environment cleanup is in progress")
 	}
 	if b.environment.Status == StatusStopping || b.environment.Status == StatusStopped || b.environment.Status == StatusDeleting || b.environment.Status == StatusDeleted {
 		return nil, errors.New("environment is stopping or deleted")

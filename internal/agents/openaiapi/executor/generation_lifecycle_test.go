@@ -73,6 +73,23 @@ func TestReconcileDoesNotReplaceBindingCommittedToTimeoutCleanup(t *testing.T) {
 
 	manager.failIfPending(old, "executor connection timed out")
 	<-backend.destroyStarted
+	if _, err := manager.Observe(context.Background(), ObserveRequest{
+		Ownership: owner, LocalSessionID: "local-1", Status: StatusConnected,
+	}); err == nil || !strings.Contains(err.Error(), "cleanup is in progress") {
+		t.Fatalf("Observe error = %v, want cleanup in progress", err)
+	}
+	if old.environment.Status != StatusFailed || old.environment.Error != "executor connection timed out" {
+		t.Fatalf("late observation overwrote timeout diagnosis: %+v", old.environment)
+	}
+	if err := manager.Relinquish(context.Background(), owner, "local-1"); err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.RLock()
+	retained := manager.bindings["local-1"]
+	manager.mu.RUnlock()
+	if retained != old {
+		t.Fatal("relinquish removed a binding committed to cleanup")
+	}
 
 	_, err := manager.Reconcile(context.Background(), ReconcileRequest{
 		Environment:    old.environment,
