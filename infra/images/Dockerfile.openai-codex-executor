@@ -8,6 +8,10 @@ FROM docker.io/library/node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5b
 ARG CODEX_VERSION=0.154.0
 ARG CODEX_INTEGRITY=sha512-FV/x1OHXYv/ifjf3mXj9ThTTAWcUZN6cGIRQRhRxkKNOPuImu1WW0c8ev1vUkE9XGH90dEnYG1tBjIkxRikg0w==
 
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN npm install --global --ignore-scripts=false --include=optional \
       --integrity="${CODEX_INTEGRITY}" "@openai/codex@${CODEX_VERSION}" \
     && test "$(codex --version)" = "codex-cli ${CODEX_VERSION}" \

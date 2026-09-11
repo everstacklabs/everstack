@@ -2580,9 +2580,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.WithFields("cipher_error", cipherErr, "store_error", storeErr).Warn("openai agents API unavailable")
 		} else {
 			var environmentManager openaiapi.EnvironmentManager
-			if sandboxMgr != nil {
+			if sandboxMgr != nil && openaiapiexe.SupportedBackend(sandboxMgr.BackendName()) {
 				openAIExecutorManager = openaiapiexe.New(openaiapiexe.NewManagerBackend(sandboxMgr))
-				environmentManager = openaiapi.ExecutorAdapter{Service: openAIExecutorManager}
+				environmentManager = openaiapi.ExecutorAdapter{Service: openAIExecutorManager, BackendName: sandboxMgr.BackendName()}
+			} else if sandboxMgr != nil {
+				logger.WithFields("backend", sandboxMgr.BackendName()).Info("openai agents self_hosted environment unavailable: sandbox backend lacks enforced egress support")
 			}
 			allowedModels := []string{}
 			for _, model := range strings.Split(os.Getenv("EVS_OPENAI_AGENTS_ALLOWED_MODELS"), ",") {

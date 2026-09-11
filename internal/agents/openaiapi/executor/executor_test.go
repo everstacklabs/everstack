@@ -305,13 +305,16 @@ func TestResolvedWorkspacePathRejectsGuestSymlinkEscape(t *testing.T) {
 	}
 }
 
-func TestSupportedBackendsExcludeKubernetesCredentialArgvInjection(t *testing.T) {
-	for _, name := range []string{"docker", "firecracker", "firecracker-agent"} {
+func TestSupportedBackendsRequireEnforcedEgressAndSafeCredentialInjection(t *testing.T) {
+	for _, name := range []string{"firecracker", "firecracker-agent"} {
 		if !SupportedBackend(name) {
 			t.Errorf("%s should be supported", name)
 		}
 	}
 	if SupportedBackend("kubernetes") {
 		t.Fatal("kubernetes exposes ExecRequest.Env through command arguments")
+	}
+	if SupportedBackend("docker") {
+		t.Fatal("docker has no production-wired fail-closed whitelist egress controller")
 	}
 }

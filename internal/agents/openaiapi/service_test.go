@@ -30,6 +30,9 @@ func (s *recoveryStore) ListRecoverable(context.Context) ([]RecoveryRecord, erro
 }
 
 type recoveryEnvironment struct{ got EnvironmentReconcileRequest }
+
+func (*recoveryEnvironment) ValidateConfiguration(context.Context) error { return nil }
+
 type allowRecovery struct{}
 
 func (allowRecovery) AuthorizeRecovery(_ context.Context, o Ownership) (Ownership, error) {
@@ -54,6 +57,20 @@ func (*recoveryEnvironment) Observe(context.Context, EnvironmentObserveRequest) 
 	return nil, ErrUnavailable
 }
 func (*recoveryEnvironment) Delete(context.Context, Ownership, string) error { return nil }
+
+type unsupportedEnvironment struct{}
+
+func (unsupportedEnvironment) ValidateConfiguration(context.Context) error { return ErrUnavailable }
+func (unsupportedEnvironment) Provision(context.Context, EnvironmentProvisionRequest) (*EnvironmentState, error) {
+	panic("provision must not run")
+}
+func (unsupportedEnvironment) Reconcile(context.Context, EnvironmentReconcileRequest) (*EnvironmentState, error) {
+	return nil, ErrUnavailable
+}
+func (unsupportedEnvironment) Observe(context.Context, EnvironmentObserveRequest) (*EnvironmentState, error) {
+	return nil, ErrUnavailable
+}
+func (unsupportedEnvironment) Delete(context.Context, Ownership, string) error { return nil }
 
 func (ambiguous) Error() string         { return "request outcome unknown for sk-secret" }
 func (ambiguous) AmbiguousResult() bool { return true }
@@ -240,6 +257,20 @@ func TestConnectionRejectsReusedApplicationCredentialAsExecutorCredential(t *tes
 	svc, _ := NewService(&restartStore{}, testCipher{}, &ambiguousUpstream{}, nil, nil, Config{})
 	if _, err := svc.CreateConnection(context.Background(), o, CreateConnectionRequest{Name: "unsafe", APIKey: "same-secret", ExecutorKey: " same-secret "}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("expected invalid split credential, got %v", err)
+	}
+}
+func TestUnsupportedSelfHostedBackendFailsBeforePaidUpstreamCreate(t *testing.T) {
+	o := Ownership{OrganizationID: "org-a", InstanceID: "instance-a", PrincipalID: "user-a", Role: "admin"}
+	store := &restartStore{}
+	up := &ambiguousUpstream{}
+	svc, _ := NewService(store, testCipher{}, up, unsupportedEnvironment{}, nil, Config{EnvironmentImage: "trusted"})
+	c, _ := svc.CreateConnection(context.Background(), o, CreateConnectionRequest{Name: "c", APIKey: "app", ExecutorKey: "executor"})
+	_, err := svc.CreateSession(context.Background(), o, CreateSessionRequest{ConnectionID: c.ID, IdempotencyKey: "idem", Model: "gpt", Environment: EnvironmentSpec{Type: "self_hosted"}})
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("error=%v", err)
+	}
+	if up.creates != 0 {
+		t.Fatalf("paid creates=%d", up.creates)
 	}
 }
 func TestAPIKeyCannotEscalateToCredentialOrSessionWrite(t *testing.T) {

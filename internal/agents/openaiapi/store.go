@@ -73,6 +73,7 @@ type AmbiguousError interface {
 }
 
 type EnvironmentManager interface {
+	ValidateConfiguration(context.Context) error
 	Provision(context.Context, EnvironmentProvisionRequest) (*EnvironmentState, error)
 	Reconcile(context.Context, EnvironmentReconcileRequest) (*EnvironmentState, error)
 	Observe(context.Context, EnvironmentObserveRequest) (*EnvironmentState, error)

@@ -2,11 +2,25 @@ package openaiapi
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/everstacklabs/everstack/internal/agents/openaiapi/executor"
 )
 
-type ExecutorAdapter struct{ Service executor.Service }
+type ExecutorAdapter struct {
+	Service     executor.Service
+	BackendName string
+}
+
+func (a ExecutorAdapter) ValidateConfiguration(context.Context) error {
+	if a.Service == nil {
+		return ErrUnavailable
+	}
+	if !executor.SupportedBackend(a.BackendName) {
+		return fmt.Errorf("sandbox backend %q is unsupported for OpenAI self_hosted environments: %w", a.BackendName, ErrUnavailable)
+	}
+	return nil
+}
 
 func (a ExecutorAdapter) Provision(ctx context.Context, r EnvironmentProvisionRequest) (*EnvironmentState, error) {
 	e, err := a.Service.Provision(ctx, executor.ProvisionRequest{Ownership: executor.Ownership{OrganizationID: r.OrganizationID, InstanceID: r.InstanceID}, LocalSessionID: r.LocalSessionID, UpstreamEnvironmentID: r.UpstreamEnvironmentID, RemoteURL: r.RemoteURL, ExecutorAPIKey: r.ExecutorAPIKey, WorkspaceDirectory: r.WorkspaceDirectory, Image: r.Image})

@@ -30,6 +30,8 @@ Server-controlled configuration:
 - `EVS_OPENAI_AGENTS_EXECUTOR_IMAGE`: an immutable executor image reference containing the pinned Codex build. The publication workflow targets `ghcr.io/everstacklabs/openai-codex-executor:0.154.0`; use the manifest digest from a successful publish workflow run.
 - `EVS_OPENAI_AGENTS_BASE_URL`: optional upstream API URL override for trusted deployments and protocol testing.
 
+Self-hosted executor environments require a configured Firecracker or remote Firecracker Agent sandbox backend. This release does not advertise Docker for OpenAI executor environments because its current DNS sidecar does not provide the required hard outbound boundary. Kubernetes is also unavailable because its execution path places environment variables in the command invocation, which is not safe for the restricted executor credential. Firecracker support is configured in this release, but has not yet been live-qualified against OpenAI with a restricted executor credential.
+
 Do not give customers arbitrary upstream URL overrides. The application key is attached to upstream requests.
 
 The compatibility target is the `agents=v1` API and Codex executor `0.154.0`. The release workflow builds and smokes linux/amd64 and linux/arm64 before publishing the immutable version tag. Copy the digest-qualified reference from the successful **Publish OpenAI Codex Executor** workflow run:

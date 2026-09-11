@@ -150,7 +150,7 @@ func (s *Service) Capabilities(ctx context.Context, o Ownership) (Capabilities, 
 		return Capabilities{}, err
 	}
 	modes := []string{"none"}
-	if s.environments != nil && strings.TrimSpace(s.config.EnvironmentImage) != "" {
+	if s.environments != nil && strings.TrimSpace(s.config.EnvironmentImage) != "" && s.environments.ValidateConfiguration(ctx) == nil {
 		modes = append(modes, "self_hosted")
 	}
 	tools := []string{}
@@ -349,6 +349,11 @@ func (s *Service) CreateSession(ctx context.Context, o Ownership, r CreateSessio
 	}
 	if r.Environment.Type == "self_hosted" && s.environments == nil {
 		return nil, fmt.Errorf("self_hosted environment is unavailable: %w", ErrUnavailable)
+	}
+	if r.Environment.Type == "self_hosted" {
+		if err := s.environments.ValidateConfiguration(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if r.Environment.Type == "self_hosted" && strings.TrimSpace(s.config.EnvironmentImage) == "" {
 		return nil, fmt.Errorf("self_hosted executor image is not configured: %w", ErrUnavailable)

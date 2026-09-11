@@ -38,7 +38,7 @@ func (b *ManagerBackend) Provision(ctx context.Context, owner Ownership, session
 // records and is therefore rejected for this integration.
 func SupportedBackend(name string) bool {
 	switch name {
-	case "docker", "firecracker", "firecracker-agent":
+	case "firecracker", "firecracker-agent":
 		return true
 	default:
 		return false
