@@ -51,30 +51,15 @@ func (m *Manager) AttachInput(ctx context.Context, owner Ownership, localSession
 	if err != nil {
 		return "", err
 	}
-	if bridge == nil {
-		return "", errors.New("verified artifact bridge is not configured")
-	}
-	input, err := bridge.ResolveInput(ctx, InputRequest{Ownership: b.owner, LocalSessionID: localSessionID, SandboxID: b.environment.SandboxID, ReferenceID: referenceID})
+	return m.attachInput(ctx, b, referenceID, destination, bridge)
+}
+
+func (m *Manager) AttachInputReference(ctx context.Context, owner Ownership, localSessionID, sandboxID, referenceID, destination string, bridge ArtifactBridge) (string, error) {
+	b, err := m.referenceBinding(ctx, owner, localSessionID, sandboxID)
 	if err != nil {
 		return "", err
 	}
-	if input == nil || input.ReferenceID != referenceID {
-		return "", errors.New("artifact bridge returned an invalid input")
-	}
-	if destination == "" {
-		destination = path.Join("inputs", path.Base(input.Filename))
-	}
-	resolved, err := ResolveWorkspacePath(destination)
-	if err != nil {
-		return "", err
-	}
-	if input.SHA256 != "" && checksum(input.Content) != input.SHA256 {
-		return "", errors.New("input checksum mismatch")
-	}
-	if err := m.backend.WriteFile(ctx, b.owner, b.environment.SandboxID, resolved, input.Content); err != nil {
-		return "", err
-	}
-	return resolved, nil
+	return m.attachInput(ctx, b, referenceID, destination, bridge)
 }
 
 func (m *Manager) ReadWorkspaceFile(ctx context.Context, owner Ownership, localSessionID, name string) ([]byte, error) {
@@ -126,6 +111,56 @@ func (m *Manager) ExportWorkspaceFile(ctx context.Context, owner Ownership, loca
 	if err != nil {
 		return nil, err
 	}
+	return m.exportWorkspaceFile(ctx, b, name, bridge)
+}
+
+func (m *Manager) ExportWorkspaceFileReference(ctx context.Context, owner Ownership, localSessionID, sandboxID, name string, bridge ArtifactBridge) (*Artifact, error) {
+	b, err := m.referenceBinding(ctx, owner, localSessionID, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	return m.exportWorkspaceFile(ctx, b, name, bridge)
+}
+
+func (m *Manager) referenceBinding(ctx context.Context, owner Ownership, localSessionID, sandboxID string) (*binding, error) {
+	owner = normalizeOwner(owner)
+	if localSessionID == "" || sandboxID == "" {
+		return nil, errors.New("persisted executor reference is incomplete")
+	}
+	if err := m.backend.VerifyOwnership(ctx, owner, sandboxID); err != nil {
+		return nil, fmt.Errorf("verify workspace ownership: %w", err)
+	}
+	return &binding{owner: owner, environment: Environment{LocalSessionID: localSessionID, SandboxID: sandboxID}}, nil
+}
+
+func (m *Manager) attachInput(ctx context.Context, b *binding, referenceID, destination string, bridge ArtifactBridge) (string, error) {
+	if bridge == nil {
+		return "", errors.New("verified artifact bridge is not configured")
+	}
+	input, err := bridge.ResolveInput(ctx, InputRequest{Ownership: b.owner, LocalSessionID: b.environment.LocalSessionID, SandboxID: b.environment.SandboxID, ReferenceID: referenceID})
+	if err != nil {
+		return "", err
+	}
+	if input == nil || input.ReferenceID != referenceID {
+		return "", errors.New("artifact bridge returned an invalid input")
+	}
+	if destination == "" {
+		destination = path.Join("inputs", path.Base(input.Filename))
+	}
+	resolved, err := ResolveWorkspacePath(destination)
+	if err != nil {
+		return "", err
+	}
+	if input.SHA256 != "" && checksum(input.Content) != input.SHA256 {
+		return "", errors.New("input checksum mismatch")
+	}
+	if err = m.backend.WriteFile(ctx, b.owner, b.environment.SandboxID, resolved, input.Content); err != nil {
+		return "", err
+	}
+	return resolved, nil
+}
+
+func (m *Manager) exportWorkspaceFile(ctx context.Context, b *binding, name string, bridge ArtifactBridge) (*Artifact, error) {
 	if bridge == nil {
 		return nil, errors.New("verified artifact bridge is not configured")
 	}
@@ -137,10 +172,7 @@ func (m *Manager) ExportWorkspaceFile(ctx context.Context, owner Ownership, loca
 	if err != nil {
 		return nil, err
 	}
-	return bridge.Export(ctx, ExportRequest{
-		Ownership: b.owner, LocalSessionID: localSessionID, SandboxID: b.environment.SandboxID,
-		Filename: path.Base(resolved), Content: data, SHA256: checksum(data),
-	})
+	return bridge.Export(ctx, ExportRequest{Ownership: b.owner, LocalSessionID: b.environment.LocalSessionID, SandboxID: b.environment.SandboxID, Filename: path.Base(resolved), Content: data, SHA256: checksum(data)})
 }
 
 func (m *Manager) ownedBinding(ctx context.Context, owner Ownership, localSessionID string) (*binding, error) {

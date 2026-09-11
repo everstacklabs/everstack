@@ -88,8 +88,15 @@ func (b *ManagerBackend) ListFiles(ctx context.Context, owner Ownership, sandbox
 }
 
 func (b *ManagerBackend) Destroy(ctx context.Context, owner Ownership, sandboxID, sessionKey string) error {
-	if err := b.VerifyOwnership(ctx, owner, sandboxID); err != nil {
+	if b == nil || b.manager == nil {
+		return errors.New("sandbox manager is not configured")
+	}
+	inst, err := b.manager.LookupOpenAIExecutorSandbox(ctx, sandboxID, owner.OrganizationID, owner.InstanceID)
+	if err != nil {
 		return err
+	}
+	if !inst.DestroyedAt.IsZero() || inst.LifecycleState == sandbox.LifecycleTerminated {
+		return nil
 	}
 	return b.manager.DestroyWithReason(ctx, sessionKey, "openai_agents_api_environment_cleanup")
 }

@@ -53,6 +53,7 @@ type ProvisionRequest struct {
 	ExecutorAPIKey        string
 	WorkspaceDirectory    string
 	Image                 string
+	Lifetime              context.Context
 }
 
 type Environment struct {
@@ -78,6 +79,7 @@ type ReconcileRequest struct {
 	Ownership
 	RemoteURL      string
 	ExecutorAPIKey string
+	Lifetime       context.Context
 }
 
 type Service interface {
@@ -86,7 +88,43 @@ type Service interface {
 	Observe(context.Context, ObserveRequest) (*Environment, error)
 	Stop(context.Context, Ownership, string) error
 	Delete(context.Context, Ownership, string) error
+	Relinquish(context.Context, Ownership, string) error
+	DeleteReference(context.Context, Ownership, string, string) error
 	Reconcile(context.Context, ReconcileRequest) (*Environment, error)
+}
+
+// Relinquish stops only this process's executor reference. The sandbox remains
+// available for the next lease owner to reconcile.
+func (m *Manager) Relinquish(_ context.Context, owner Ownership, localSessionID string) error {
+	owner = normalizeOwner(owner)
+	m.mu.Lock()
+	b := m.bindings[localSessionID]
+	if b == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	if b.owner != owner {
+		m.mu.Unlock()
+		return errors.New("environment is not owned by authenticated instance")
+	}
+	delete(m.bindings, localSessionID)
+	stopTimer(b)
+	b.cancel()
+	m.mu.Unlock()
+	return nil
+}
+
+// DeleteReference destroys the authenticated durable sandbox reference even
+// when this process never held its executor binding.
+func (m *Manager) DeleteReference(ctx context.Context, owner Ownership, localSessionID, sandboxID string) error {
+	owner = normalizeOwner(owner)
+	m.mu.RLock()
+	local := m.bindings[localSessionID]
+	m.mu.RUnlock()
+	if local != nil {
+		return m.stop(ctx, owner, localSessionID, true)
+	}
+	return m.backend.Destroy(ctx, owner, sandboxID, sandboxSessionKey(localSessionID))
 }
 
 type Command struct {
@@ -144,6 +182,8 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 	if req.WorkspaceDirectory == "" {
 		req.WorkspaceDirectory = WorkspaceDirectory
 	}
+	operationCtx, finishOperation := lifetimeOperationContext(ctx, req.Lifetime)
+	defer finishOperation()
 	m.mu.RLock()
 	existing := m.bindings[req.LocalSessionID]
 	if existing != nil {
@@ -158,7 +198,7 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 	m.mu.RUnlock()
 
 	sandboxKey := sandboxSessionKey(req.LocalSessionID)
-	inst, err := m.backend.Provision(ctx, req.Ownership, sandboxKey, sandbox.SandboxConfig{
+	inst, err := m.backend.Provision(operationCtx, req.Ownership, sandboxKey, sandbox.SandboxConfig{
 		Enabled:      true,
 		Image:        req.Image,
 		NetworkMode:  string(sandbox.NetworkWhitelist),
@@ -181,11 +221,14 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 		}
 	}()
 
-	if err := m.backend.VerifyOwnership(ctx, req.Ownership, inst.ID); err != nil {
+	if err := m.backend.VerifyOwnership(operationCtx, req.Ownership, inst.ID); err != nil {
 		return nil, redactError(err, req.ExecutorAPIKey)
 	}
-	if err := m.verifyExecutor(ctx, req.Ownership, inst.ID, req.ExecutorAPIKey); err != nil {
+	if err := m.verifyExecutor(operationCtx, req.Ownership, inst.ID, req.ExecutorAPIKey); err != nil {
 		return nil, err
+	}
+	if req.Lifetime != nil && req.Lifetime.Err() != nil {
+		return nil, req.Lifetime.Err()
 	}
 
 	env := Environment{
@@ -193,7 +236,11 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 		UpstreamEnvironmentID: req.UpstreamEnvironmentID,
 		Status:                StatusPending, ExecutorVersion: ExecutorVersion,
 	}
-	processCtx, cancel := context.WithCancel(context.Background())
+	processParent := context.Background()
+	if req.Lifetime != nil {
+		processParent = req.Lifetime
+	}
+	processCtx, cancel := context.WithCancel(processParent)
 	b := &binding{environment: env, owner: req.Ownership, remoteURL: req.RemoteURL, sandboxKey: sandboxKey, cancel: cancel}
 
 	m.mu.Lock()
@@ -361,14 +408,23 @@ func (m *Manager) Reconcile(ctx context.Context, req ReconcileRequest) (*Environ
 	if err := validateRemoteURL(req.RemoteURL); err != nil {
 		return nil, err
 	}
-	if err := m.backend.VerifyOwnership(ctx, req.Ownership, req.SandboxID); err != nil {
+	operationCtx, finishOperation := lifetimeOperationContext(ctx, req.Lifetime)
+	defer finishOperation()
+	if err := m.backend.VerifyOwnership(operationCtx, req.Ownership, req.SandboxID); err != nil {
 		return nil, err
 	}
-	if err := m.verifyExecutor(ctx, req.Ownership, req.SandboxID, req.ExecutorAPIKey); err != nil {
+	if err := m.verifyExecutor(operationCtx, req.Ownership, req.SandboxID, req.ExecutorAPIKey); err != nil {
 		return nil, err
+	}
+	if req.Lifetime != nil && req.Lifetime.Err() != nil {
+		return nil, req.Lifetime.Err()
 	}
 
-	processCtx, cancel := context.WithCancel(context.Background())
+	processParent := context.Background()
+	if req.Lifetime != nil {
+		processParent = req.Lifetime
+	}
+	processCtx, cancel := context.WithCancel(processParent)
 	b := &binding{environment: req.Environment, owner: normalizeOwner(req.Ownership), remoteURL: req.RemoteURL, sandboxKey: sandboxSessionKey(req.LocalSessionID), cancel: cancel}
 	b.environment.Status = StatusPending
 	b.environment.Error = ""
@@ -383,6 +439,15 @@ func (m *Manager) Reconcile(ctx context.Context, req ReconcileRequest) (*Environ
 	env := copyEnvironment(b.environment)
 	go m.runExecutor(processCtx, b, req.ExecutorAPIKey)
 	return env, nil
+}
+
+func lifetimeOperationContext(ctx, lifetime context.Context) (context.Context, context.CancelFunc) {
+	operationCtx, cancel := context.WithCancel(ctx)
+	if lifetime == nil {
+		return operationCtx, cancel
+	}
+	stop := context.AfterFunc(lifetime, cancel)
+	return operationCtx, func() { stop(); cancel() }
 }
 
 // ResolveWorkspacePath returns an absolute path confined to /workspace. It is

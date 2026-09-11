@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 )
@@ -98,6 +99,38 @@ func (s *PostgresStore) ListRecoverable(ctx context.Context) ([]RecoveryRecord, 
 	}
 	return out, rows.Err()
 }
+
+func (s *PostgresStore) AcquireSessionLease(ctx context.Context, o Ownership, id, holder string, ttl time.Duration) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO openai_agent_session_leases (session_id,organization_id,instance_id,holder_id,expires_at)
+	 SELECT id,organization_id,instance_id,$4,NOW()+$5::interval FROM openai_agent_sessions
+	 WHERE id=$1 AND organization_id=$2 AND instance_id=$3 AND cleanup_status='active' AND status NOT IN ('deleted','failed')
+	 ON CONFLICT (session_id) DO UPDATE SET holder_id=EXCLUDED.holder_id,expires_at=EXCLUDED.expires_at,updated_at=NOW()
+	 WHERE openai_agent_session_leases.holder_id=EXCLUDED.holder_id OR openai_agent_session_leases.expires_at<=NOW()`, id, o.OrganizationID, o.InstanceID, holder, postgresInterval(ttl))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+func (s *PostgresStore) RenewSessionLease(ctx context.Context, o Ownership, id, holder string, ttl time.Duration) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE openai_agent_session_leases l SET expires_at=NOW()+$5::interval,updated_at=NOW()
+	 FROM openai_agent_sessions s WHERE l.session_id=$1 AND l.organization_id=$2 AND l.instance_id=$3 AND l.holder_id=$4
+	 AND l.expires_at>NOW() AND s.id=l.session_id AND s.organization_id=l.organization_id AND s.instance_id=l.instance_id
+	 AND s.cleanup_status='active' AND s.status NOT IN ('deleted','failed')`, id, o.OrganizationID, o.InstanceID, holder, postgresInterval(ttl))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+func (s *PostgresStore) ReleaseSessionLease(ctx context.Context, o Ownership, id, holder string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM openai_agent_session_leases WHERE session_id=$1 AND organization_id=$2 AND instance_id=$3 AND holder_id=$4`, id, o.OrganizationID, o.InstanceID, holder)
+	return err
+}
+
+func postgresInterval(d time.Duration) string { return fmt.Sprintf("%f seconds", d.Seconds()) }
 
 func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 	var x Session

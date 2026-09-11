@@ -75,7 +75,7 @@ func (a ArtifactAdapter) Upload(ctx context.Context, o Ownership, id, name, ct s
 	}
 	v, e := a.Store.UploadInput(ctx, s, name, ct, b)
 	if e == nil && dest != "" {
-		_, e = a.Executor.AttachInput(ctx, executorpkg.Ownership{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, id, v.ObjectID, dest, a.Store)
+		_, e = a.Executor.AttachInputReference(ctx, executorpkg.Ownership{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, id, s.SandboxID, v.ObjectID, dest, a.Store)
 		if e != nil {
 			if cleanupErr := a.Store.Delete(ctx, s, v.ObjectID); cleanupErr != nil {
 				return nil, errors.Join(e, cleanupErr)
@@ -108,10 +108,11 @@ func (a ArtifactAdapter) List(ctx context.Context, o Ownership, id string) ([]Ar
 	return out, e
 }
 func (a ArtifactAdapter) Export(ctx context.Context, o Ownership, id, path string) (*ArtifactDTO, error) {
-	if _, e := a.scope(ctx, o, id); e != nil {
+	s, e := a.scope(ctx, o, id)
+	if e != nil {
 		return nil, e
 	}
-	v, e := a.Executor.ExportWorkspaceFile(ctx, executorpkg.Ownership{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, id, path, a.Store)
+	v, e := a.Executor.ExportWorkspaceFileReference(ctx, executorpkg.Ownership{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, id, s.SandboxID, path, a.Store)
 	if e != nil {
 		return nil, e
 	}

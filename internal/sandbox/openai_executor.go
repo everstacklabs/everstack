@@ -79,5 +79,16 @@ func (m *SandboxManager) LookupOpenAIExecutorSandbox(ctx context.Context, sandbo
 	if inst.Config.TenantID != tenantID || inst.InstanceID != instanceID {
 		return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
 	}
+	// The DB fallback deliberately returns a detached handle. OpenAI executor
+	// operations need the authenticated handle registered so session-keyed
+	// lifecycle cleanup cannot silently succeed against an empty local map.
+	m.mu.Lock()
+	if current := m.instancesBySandbox[inst.ID]; current != nil {
+		inst = current
+	} else {
+		m.instancesBySandbox[inst.ID] = inst
+		m.instances[inst.Config.SessionID] = inst
+	}
+	m.mu.Unlock()
 	return inst, nil
 }

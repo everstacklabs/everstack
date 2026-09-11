@@ -23,6 +23,7 @@ type Config struct {
 	AllowedModels    []string
 	EnvironmentImage string
 	ExecutorVersion  string
+	LeaseDuration    time.Duration
 }
 
 type Service struct {
@@ -42,6 +43,10 @@ type Service struct {
 	supervisorCancel context.CancelFunc
 	supervisorWG     sync.WaitGroup
 	closing          bool
+	holderID         string
+	leaseDuration    time.Duration
+	leaseMu          sync.Mutex
+	leasing          map[string]*sessionOwnership
 }
 
 func NewService(store Store, cipher Cipher, upstream Upstream, environments EnvironmentManager, tools ToolController, cfg Config) (*Service, error) {
@@ -52,7 +57,11 @@ func NewService(store Store, cipher Cipher, upstream Upstream, environments Envi
 		return nil, fmt.Errorf("OpenAI Agents credential encryption is not configured: %w", ErrUnavailable)
 	}
 	supervisorCtx, cancel := context.WithCancel(context.Background())
-	return &Service{store: store, cipher: cipher, upstream: upstream, environments: environments, tools: tools, config: cfg, supervising: map[string]context.CancelFunc{}, supervisorCtx: supervisorCtx, supervisorCancel: cancel}, nil
+	leaseDuration := cfg.LeaseDuration
+	if leaseDuration <= 0 {
+		leaseDuration = 30 * time.Second
+	}
+	return &Service{store: store, cipher: cipher, upstream: upstream, environments: environments, tools: tools, config: cfg, supervising: map[string]context.CancelFunc{}, supervisorCtx: supervisorCtx, supervisorCancel: cancel, holderID: uuid.NewString(), leaseDuration: leaseDuration, leasing: map[string]*sessionOwnership{}}, nil
 }
 func (s *Service) SetTools(tools ToolController)                       { s.tools = tools }
 func (s *Service) SetApprovals(approvals ApprovalController)           { s.approvals = approvals }
@@ -417,6 +426,13 @@ func (s *Service) CreateSession(ctx context.Context, o Ownership, r CreateSessio
 		return nil, err
 	}
 	if r.Environment.Type == "self_hosted" {
+		owned, _, leaseErr := s.acquireSessionOwnership(ctx, o, intent.ID)
+		if leaseErr != nil {
+			return nil, leaseErr
+		}
+		if !owned {
+			return nil, ErrCreatePending
+		}
 		if c.executorRef == "" {
 			_ = s.store.UpdateSessionState(ctx, o, intent.ID, "failed", "failed", "executor credential is not configured")
 			return nil, ErrUnavailable
@@ -432,6 +448,7 @@ func (s *Service) CreateSession(ctx context.Context, o Ownership, r CreateSessio
 			Ownership: o, LocalSessionID: intent.ID, UpstreamEnvironmentID: u.EnvironmentID,
 			RemoteURL: u.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey,
 			WorkspaceDirectory: r.Environment.WorkspaceDirectory, Image: s.config.EnvironmentImage,
+			Lifetime: s.sessionOwnershipContext(intent.ID),
 		})
 		if provisionErr != nil {
 			_ = s.store.UpdateSessionState(ctx, o, intent.ID, "failed", "failed", provisionErr.Error())
@@ -496,7 +513,29 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	if err = s.store.UpdateSessionState(ctx, o, id, defaultString(remote.Status, x.Status), defaultString(remote.Readiness, x.Readiness), ""); err != nil {
 		return nil, err
 	}
-	s.startSupervisor(o, id, x.UpstreamSessionID)
+	owned, newlyOwned, ownershipErr := s.acquireSessionOwnership(ctx, o, id)
+	if ownershipErr != nil {
+		return nil, ownershipErr
+	}
+	if owned {
+		if newlyOwned && x.Environment.Type == "self_hosted" && x.SandboxID != "" && s.environments != nil {
+			c, _, credentialErr := s.connectionSecret(ctx, o, x.ConnectionID)
+			if credentialErr != nil || c.executorRef == "" {
+				if credentialErr == nil {
+					credentialErr = ErrUnavailable
+				}
+				return nil, credentialErr
+			}
+			executorSecret, decryptErr := s.decryptSecret(c.executorRef)
+			if decryptErr != nil {
+				return nil, decryptErr
+			}
+			if _, reconcileErr := s.environments.Reconcile(ownedContext(ctx, o), EnvironmentReconcileRequest{Ownership: o, LocalSessionID: id, UpstreamEnvironmentID: x.UpstreamEnvironmentID, SandboxID: x.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: x.Readiness, Lifetime: s.sessionOwnershipContext(id)}); reconcileErr != nil {
+				return nil, reconcileErr
+			}
+		}
+		s.startSupervisor(o, id, x.UpstreamSessionID)
+	}
 	return s.store.GetSession(ctx, o, id)
 }
 func (s *Service) SendInput(ctx context.Context, o Ownership, id string, r InputRequest) error {
@@ -562,10 +601,10 @@ func (s *Service) DeleteSession(ctx context.Context, o Ownership, id string) err
 	if err != nil {
 		return err
 	}
-	if err = s.stopSupervisor(ctx, id); err != nil {
+	if err = s.store.MarkCleanup(ctx, o, id, "deleting", ""); err != nil {
 		return err
 	}
-	if err = s.store.MarkCleanup(ctx, o, id, "deleting", ""); err != nil {
+	if err = s.stopSupervisor(ctx, id); err != nil {
 		return err
 	}
 	if s.artifacts != nil && x.SandboxID != "" {
@@ -575,7 +614,7 @@ func (s *Service) DeleteSession(ctx context.Context, o Ownership, id string) err
 		}
 	}
 	if x.SandboxID != "" && s.environments != nil {
-		if err = s.environments.Delete(ctx, o, id); err != nil {
+		if err = s.environments.DeleteReference(ctx, o, id, x.SandboxID); err != nil {
 			_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", err.Error())
 			return err
 		}
@@ -731,6 +770,13 @@ func (s *Service) StartRecovery(ctx context.Context) error {
 			_ = s.store.UpdateSessionState(ctx, r.Ownership, r.Session.ID, "recovery_pending", "failed", sanitizeError(secretErr.Error()))
 			continue
 		}
+		owned, _, leaseErr := s.acquireSessionOwnership(ctx, r.Ownership, r.Session.ID)
+		if leaseErr != nil {
+			return leaseErr
+		}
+		if !owned {
+			continue
+		}
 		s.startSupervisor(r.Ownership, r.Session.ID, r.Session.UpstreamSessionID)
 		if r.Session.Environment.Type == "self_hosted" && r.Session.SandboxID != "" && s.environments != nil {
 			remote, remoteErr := s.upstream.GetSession(ctx, secret, r.Session.UpstreamSessionID)
@@ -758,7 +804,7 @@ func (s *Service) StartRecovery(ctx context.Context) error {
 				_ = s.store.UpdateSessionState(ctx, r.Ownership, r.Session.ID, "recovery_pending", "failed", "executor credential matches application credential")
 				continue
 			}
-			env, reconcileErr := s.environments.Reconcile(ownedContext(ctx, r.Ownership), EnvironmentReconcileRequest{Ownership: r.Ownership, LocalSessionID: r.Session.ID, UpstreamEnvironmentID: r.Session.UpstreamEnvironmentID, SandboxID: r.Session.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: r.Session.Readiness})
+			env, reconcileErr := s.environments.Reconcile(ownedContext(ctx, r.Ownership), EnvironmentReconcileRequest{Ownership: r.Ownership, LocalSessionID: r.Session.ID, UpstreamEnvironmentID: r.Session.UpstreamEnvironmentID, SandboxID: r.Session.SandboxID, RemoteURL: remote.RemoteURL, ExecutorAPIKey: executorSecret.ExecutorKey, Status: r.Session.Readiness, Lifetime: s.sessionOwnershipContext(r.Session.ID)})
 			if reconcileErr != nil {
 				_ = s.store.UpdateSessionState(ctx, r.Ownership, r.Session.ID, "recovery_pending", "failed", sanitizeError(reconcileErr.Error()))
 				continue
@@ -773,6 +819,10 @@ func (s *Service) StartRecovery(ctx context.Context) error {
 func (s *Service) startSupervisor(o Ownership, localID string, upstreamID string) {
 	source, ok := s.upstream.(EventSource)
 	if !ok || upstreamID == "" {
+		return
+	}
+	owned, _, err := s.acquireSessionOwnership(s.supervisorCtx, o, localID)
+	if err != nil || !owned {
 		return
 	}
 	s.supervisorMu.Lock()

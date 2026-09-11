@@ -107,6 +107,42 @@ func validRequest(owner Ownership) ProvisionRequest {
 	return ProvisionRequest{Ownership: owner, LocalSessionID: "local-1", UpstreamEnvironmentID: "env-1", RemoteURL: "https://api.openai.com/v1/environments/remote?token=a%2Bb", ExecutorAPIKey: "executor-secret", WorkspaceDirectory: WorkspaceDirectory, Image: LocalExecutorImage}
 }
 
+type referenceBridge struct {
+	input    []byte
+	exported []byte
+}
+
+func (b *referenceBridge) ResolveInput(_ context.Context, r InputRequest) (*InputFile, error) {
+	return &InputFile{ReferenceID: r.ReferenceID, Filename: "input.txt", Content: append([]byte(nil), b.input...), SHA256: checksum(b.input)}, nil
+}
+func (b *referenceBridge) Export(_ context.Context, r ExportRequest) (*Artifact, error) {
+	b.exported = append([]byte(nil), r.Content...)
+	return &Artifact{ObjectID: "object", Filename: r.Filename, SizeBytes: int64(len(r.Content)), SHA256: r.SHA256}, nil
+}
+
+func TestAlternateManagerUsesPersistedSandboxReferenceAndDeletes(t *testing.T) {
+	owner := Ownership{OrganizationID: "org-1", InstanceID: "inst-1"}
+	backend := newFakeBackend(owner)
+	manager := New(backend)
+	bridge := &referenceBridge{input: []byte("input")}
+	if _, err := manager.AttachInputReference(context.Background(), owner, "session", backend.instance.ID, "object", "inputs/a.txt", bridge); err != nil {
+		t.Fatal(err)
+	}
+	backend.files[WorkspaceDirectory+"/result.txt"] = []byte("result")
+	if _, err := manager.ExportWorkspaceFileReference(context.Background(), owner, "session", backend.instance.ID, "result.txt", bridge); err != nil {
+		t.Fatal(err)
+	}
+	if string(bridge.exported) != "result" {
+		t.Fatalf("exported=%q", bridge.exported)
+	}
+	if err := manager.DeleteReference(context.Background(), owner, "session", backend.instance.ID); err != nil {
+		t.Fatal(err)
+	}
+	if backend.destroyed != 1 {
+		t.Fatalf("destroyed=%d, want 1", backend.destroyed)
+	}
+}
+
 func TestProvisionPreservesRemoteURLAndDoesNotPutCredentialInCommand(t *testing.T) {
 	owner := Ownership{OrganizationID: "org-1", InstanceID: "inst-1"}
 	backend := newFakeBackend(owner)
@@ -251,8 +287,8 @@ func TestDeleteAfterSuccessfulStartupTimeoutCleanupIsIdempotent(t *testing.T) {
 	if got.Status != StatusFailed || got.Error != "executor connection timed out" {
 		t.Fatalf("status after timeout cleanup = %#v", got)
 	}
-	if err := manager.Delete(context.Background(), owner, req.LocalSessionID); err != nil {
-		t.Fatalf("delete after timeout cleanup: %v", err)
+	if err := manager.DeleteReference(context.Background(), owner, req.LocalSessionID, backend.instance.ID); err != nil {
+		t.Fatalf("delete reference after timeout cleanup: %v", err)
 	}
 	backend.mu.Lock()
 	destroyed := backend.destroyed

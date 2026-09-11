@@ -59,7 +59,8 @@ func (e *recoveryEnvironment) Reconcile(_ context.Context, r EnvironmentReconcil
 func (*recoveryEnvironment) Observe(context.Context, EnvironmentObserveRequest) (*EnvironmentState, error) {
 	return nil, ErrUnavailable
 }
-func (e *recoveryEnvironment) Delete(_ context.Context, _ Ownership, id string) error {
+func (*recoveryEnvironment) Relinquish(context.Context, Ownership, string) error { return nil }
+func (e *recoveryEnvironment) DeleteReference(_ context.Context, _ Ownership, id, _ string) error {
 	e.deletedSession = id
 	return nil
 }
@@ -97,7 +98,10 @@ func (unsupportedEnvironment) Reconcile(context.Context, EnvironmentReconcileReq
 func (unsupportedEnvironment) Observe(context.Context, EnvironmentObserveRequest) (*EnvironmentState, error) {
 	return nil, ErrUnavailable
 }
-func (unsupportedEnvironment) Delete(context.Context, Ownership, string) error { return nil }
+func (unsupportedEnvironment) Relinquish(context.Context, Ownership, string) error { return nil }
+func (unsupportedEnvironment) DeleteReference(context.Context, Ownership, string, string) error {
+	return nil
+}
 
 func (ambiguous) Error() string         { return "request outcome unknown for sk-secret" }
 func (ambiguous) AmbiguousResult() bool { return true }

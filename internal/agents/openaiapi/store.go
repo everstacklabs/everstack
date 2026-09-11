@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 var (
@@ -42,6 +43,11 @@ type RecoveryRecord struct {
 type RecoveryStore interface {
 	ListRecoverable(context.Context) ([]RecoveryRecord, error)
 }
+type SessionLeaseStore interface {
+	AcquireSessionLease(context.Context, Ownership, string, string, time.Duration) (bool, error)
+	RenewSessionLease(context.Context, Ownership, string, string, time.Duration) (bool, error)
+	ReleaseSessionLease(context.Context, Ownership, string, string) error
+}
 type RecoveryAuthorizer interface {
 	AuthorizeRecovery(context.Context, Ownership) (Ownership, error)
 }
@@ -77,7 +83,8 @@ type EnvironmentManager interface {
 	Provision(context.Context, EnvironmentProvisionRequest) (*EnvironmentState, error)
 	Reconcile(context.Context, EnvironmentReconcileRequest) (*EnvironmentState, error)
 	Observe(context.Context, EnvironmentObserveRequest) (*EnvironmentState, error)
-	Delete(context.Context, Ownership, string) error
+	Relinquish(context.Context, Ownership, string) error
+	DeleteReference(context.Context, Ownership, string, string) error
 }
 type EnvironmentObserveRequest struct {
 	Ownership
@@ -87,6 +94,7 @@ type EnvironmentReconcileRequest struct {
 	Ownership
 	LocalSessionID, UpstreamEnvironmentID, SandboxID, RemoteURL, ExecutorAPIKey string
 	Status                                                                      string
+	Lifetime                                                                    context.Context
 }
 
 type EnvironmentProvisionRequest struct {
@@ -97,6 +105,7 @@ type EnvironmentProvisionRequest struct {
 	ExecutorAPIKey        string
 	WorkspaceDirectory    string
 	Image                 string
+	Lifetime              context.Context
 }
 
 type EnvironmentState struct {
