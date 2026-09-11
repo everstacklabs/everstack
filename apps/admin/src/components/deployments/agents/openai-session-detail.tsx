@@ -138,6 +138,9 @@ export function OpenAISessionDetail({
         onRetry={() => detail.refetch()}
       />
     )
+  const environmentTerminal =
+    !!current.environment_cleanup_status &&
+    current.environment_cleanup_status !== 'active'
 }
 
 function eventFailure(event: OpenAIEvent): string {

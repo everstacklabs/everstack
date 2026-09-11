@@ -9,6 +9,7 @@ export interface OpenAIConnection {
   allowed_models?: string[]
 }
 export interface OpenAISession {
+  environment_cleanup_status?: string
   id: string
   connection_id: string
   model: string
