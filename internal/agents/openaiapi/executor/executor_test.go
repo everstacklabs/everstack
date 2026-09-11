@@ -205,6 +205,9 @@ func TestProvisionUsesValidManagedNanoProfile(t *testing.T) {
 	if backend.provisionConfig.CPULimit != 0.5 || backend.provisionConfig.MemoryMB != 512 || backend.provisionConfig.DiskMB != 20*1024 {
 		t.Fatalf("provision config = %.1f CPU / %d MiB / %d MiB disk, want nano", backend.provisionConfig.CPULimit, backend.provisionConfig.MemoryMB, backend.provisionConfig.DiskMB)
 	}
+	if backend.provisionConfig.TimeoutSeconds != 0 {
+		t.Fatalf("provision timeout = %d seconds, want durable session-owned lifetime", backend.provisionConfig.TimeoutSeconds)
+	}
 	if err := manager.Delete(context.Background(), owner, req.LocalSessionID); err != nil {
 		t.Fatal(err)
 	}

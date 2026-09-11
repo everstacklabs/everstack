@@ -123,6 +123,30 @@ func (u *ambiguousUpstream) SendInput(context.Context, ConnectionSecret, string,
 func (*ambiguousUpstream) CancelSession(context.Context, ConnectionSecret, string) error { return nil }
 func (*ambiguousUpstream) DeleteSession(context.Context, ConnectionSecret, string) error { return nil }
 
+type provisionFailureUpstream struct {
+	ambiguousUpstream
+	gets, cancels, deletes int
+	cancelErr              error
+	status                 string
+}
+
+func (u *provisionFailureUpstream) GetSession(context.Context, ConnectionSecret, string) (*UpstreamSession, error) {
+	u.gets++
+	status := u.status
+	if status == "" {
+		status = "requires_action"
+	}
+	return &UpstreamSession{ID: "upstream", Status: status, Readiness: "pending"}, nil
+}
+func (u *provisionFailureUpstream) CancelSession(context.Context, ConnectionSecret, string) error {
+	u.cancels++
+	return u.cancelErr
+}
+func (u *provisionFailureUpstream) DeleteSession(context.Context, ConnectionSecret, string) error {
+	u.deletes++
+	return nil
+}
+
 type restartStore struct {
 	owner      Ownership
 	connection Connection
@@ -237,6 +261,60 @@ func TestSendInputRejectsTimeoutTerminalEnvironmentBeforeUpstreamMutation(t *tes
 	}
 	if upstream.inputs != 0 {
 		t.Fatalf("upstream inputs=%d, want 0", upstream.inputs)
+	}
+}
+
+func TestGetSessionPreservesLocalProvisionFailure(t *testing.T) {
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	store := &restartStore{owner: o, connection: Connection{ID: "connection", credentialRef: `encrypted:{"api_key":"app"}`}, session: &Session{ID: "session", ConnectionID: "connection", UpstreamSessionID: "upstream", Environment: EnvironmentSpec{Type: "self_hosted"}, Status: "failed", Readiness: "failed", LastError: "managed profile rejected"}}
+	upstream := &provisionFailureUpstream{}
+	service, err := NewService(store, testCipher{}, upstream, nil, nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := service.GetSession(context.Background(), o, "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failed" || got.LastError != "managed profile rejected" {
+		t.Fatalf("session=%+v", got)
+	}
+	if upstream.gets != 0 {
+		t.Fatalf("upstream refreshes=%d, want 0", upstream.gets)
+	}
+}
+
+func TestDeleteProvisionFailureChecksUpstreamAndStopsOnCancelFailure(t *testing.T) {
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	store := &restartStore{owner: o, connection: Connection{ID: "connection", credentialRef: `encrypted:{"api_key":"app"}`}, session: &Session{ID: "session", ConnectionID: "connection", UpstreamSessionID: "upstream", Environment: EnvironmentSpec{Type: "self_hosted"}, Status: "failed", Readiness: "failed", LastError: "provision failed"}}
+	upstream := &provisionFailureUpstream{cancelErr: errors.New("upstream cannot cancel unbound environment")}
+	service, err := NewService(store, testCipher{}, upstream, nil, nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = service.DeleteSession(context.Background(), o, "session")
+	if err == nil || upstream.gets != 1 || upstream.cancels != 1 {
+		t.Fatalf("error=%v gets=%d cancels=%d", err, upstream.gets, upstream.cancels)
+	}
+	if upstream.deletes != 0 {
+		t.Fatalf("upstream deletes=%d, want 0 after cancellation failure", upstream.deletes)
+	}
+}
+
+func TestDeleteProvisionFailureCancelsDespiteIdleUpstreamStatus(t *testing.T) {
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	store := &restartStore{owner: o, connection: Connection{ID: "connection", credentialRef: `encrypted:{"api_key":"app"}`}, session: &Session{ID: "session", ConnectionID: "connection", UpstreamSessionID: "upstream", Environment: EnvironmentSpec{Type: "self_hosted"}, Status: "failed", Readiness: "failed", LastError: "provision failed"}}
+	upstream := &provisionFailureUpstream{status: "idle", cancelErr: errors.New("required action still blocks deletion")}
+	service, err := NewService(store, testCipher{}, upstream, nil, nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = service.DeleteSession(context.Background(), o, "session")
+	if err == nil || upstream.gets != 1 || upstream.cancels != 1 {
+		t.Fatalf("error=%v gets=%d cancels=%d", err, upstream.gets, upstream.cancels)
+	}
+	if upstream.deletes != 0 {
+		t.Fatalf("upstream deletes=%d, want 0 after cancellation failure", upstream.deletes)
 	}
 }
 

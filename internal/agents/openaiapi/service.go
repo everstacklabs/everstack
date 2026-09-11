@@ -502,6 +502,12 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	if x.EnvironmentCleanupStatus != "" && x.EnvironmentCleanupStatus != "active" {
 		return x, nil
 	}
+	// A self-hosted create can succeed upstream before local executor
+	// provisioning fails. Preserve that durable local failure instead of
+	// replacing it with the upstream session's requires_action state.
+	if x.Environment.Type == "self_hosted" && x.SandboxID == "" && x.Status == "failed" && x.Readiness == "failed" {
+		return x, nil
+	}
 	if x.UpstreamSessionID == "" || s.upstream == nil {
 		return x, nil
 	}
@@ -630,8 +636,19 @@ func (s *Service) DeleteSession(ctx context.Context, o Ownership, id string) err
 		// A session with an active turn cannot be deleted upstream. Cancellation is
 		// idempotent; wait for the provider to publish a terminal turn state before
 		// attempting cleanup.
-		if x.Status != "completed" && x.Status != "canceled" && x.Status != "failed" {
-			_ = s.upstream.CancelSession(ctx, secret, x.UpstreamSessionID)
+		remoteStatus := strings.ToLower(x.Status)
+		forceCancel := x.Environment.Type == "self_hosted" && x.SandboxID == "" && x.Readiness == "failed"
+		if forceCancel {
+			remoteStatus = ""
+		}
+		if remote, getErr := s.upstream.GetSession(ctx, secret, x.UpstreamSessionID); getErr == nil && remote != nil {
+			remoteStatus = strings.ToLower(remote.Status)
+		}
+		if forceCancel || (remoteStatus != "idle" && remoteStatus != "completed" && remoteStatus != "canceled" && remoteStatus != "cancelled" && remoteStatus != "failed") {
+			if cancelErr := s.upstream.CancelSession(ctx, secret, x.UpstreamSessionID); cancelErr != nil {
+				_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", cancelErr.Error())
+				return cancelErr
+			}
 			for attempt := 0; attempt < 20; attempt++ {
 				remote, getErr := s.upstream.GetSession(ctx, secret, x.UpstreamSessionID)
 				if getErr != nil || remote == nil {
@@ -864,6 +881,9 @@ func (s *Service) startSupervisor(o Ownership, localID string, upstreamID string
 				return
 			}
 			err := source.StreamEvents(supervisorContext, secret, upstreamID, func(e UpstreamEvent) error {
+				if err := supervisorContext.Err(); err != nil {
+					return err
+				}
 				stored, inserted, putErr := s.store.PutEvent(supervisorContext, o, localID, e)
 				if putErr != nil {
 					return putErr

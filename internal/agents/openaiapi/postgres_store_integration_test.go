@@ -481,38 +481,106 @@ func TestPostgresTwoReplicaRecoveryArtifactsAndDelete(t *testing.T) {
 	_ = s2.Close(closeCtx)
 }
 
-func TestDeviceBearerRejectsForeignHostInstance(t *testing.T) {
+// This fixture needs CREATE DATABASE on a disposable PostgreSQL server. The
+// middleware uses qualified identity tables, so a search_path-only schema does
+// not isolate it. Never truncate shared identity tables for a test.
+func TestDeviceBearerRejectsForeignHostInstanceAndRevocation(t *testing.T) {
 	dsn := os.Getenv("EVS_OPENAI_AGENTS_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("set EVS_OPENAI_AGENTS_TEST_POSTGRES_DSN")
 	}
-	db, err := sqlx.Connect("pgx", dsn)
+	admin, err := sqlx.Connect("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	name := "openai_auth_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err = admin.Exec("CREATE DATABASE " + name); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := admin.Exec("DROP DATABASE " + name); err != nil {
+			t.Error(err)
+		}
+	}()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	db, err := sqlx.Connect("pgx", u.String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if _, err = db.Exec(`CREATE SCHEMA everstack;
+ CREATE TABLE everstack.organization_members(user_id text,organization_id uuid,role text);
+ CREATE TABLE everstack.tenant_config(instance_id text,organization_id uuid,status text);
+ INSERT INTO everstack.organization_members VALUES
+ ('user-a','11111111-1111-1111-1111-111111111111','admin'),
+ ('user-b','22222222-2222-2222-2222-222222222222','admin');
+ INSERT INTO everstack.tenant_config VALUES
+ ('instance-a','11111111-1111-1111-1111-111111111111','active'),
+ ('instance-a2','11111111-1111-1111-1111-111111111111','active'),
+ ('instance-b','22222222-2222-2222-2222-222222222222','active')`); err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := deviceauth.NewTokenManager([]byte("01234567890123456789012345678901"), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens, _ := deviceauth.NewTokenManager([]byte("01234567890123456789012345678901"), time.Hour)
-	token, _ := tokens.Issue(deviceauth.Identity{UserID: "user-a", OrganizationID: "11111111-1111-1111-1111-111111111111", InstanceID: "instance-a", ClientID: "cli"})
-	reached := false
-	handler := WithDeviceTokenAuth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }), tokens, db)
-	req := httptest.NewRequest(http.MethodPost, "http://instance-b.test/v1/openai-agents/sessions", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	req = req.WithContext(contextkeys.WithRequestInstanceScope(req.Context(), contextkeys.RequestInstanceScope{InstanceID: "instance-b", OrganizationID: "22222222-2222-2222-2222-222222222222"}))
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-	if rr.Code != http.StatusForbidden || reached {
-		t.Fatalf("status=%d reached=%v", rr.Code, reached)
+	orgA, orgB := "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	issue := func(user, org, instance string) string {
+		token, err := tokens.Issue(deviceauth.Identity{UserID: user, OrganizationID: org, InstanceID: instance, ClientID: "cli"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
 	}
-	orgToken, _ := tokens.Issue(deviceauth.Identity{UserID: "user-a", OrganizationID: "11111111-1111-1111-1111-111111111111", ClientID: "cli"})
-	reached = false
-	req = httptest.NewRequest(http.MethodGet, "http://unscoped.test/v1/openai-agents/sessions", nil)
-	req.Header.Set("Authorization", "Bearer "+orgToken)
-	rr = httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-	if rr.Code != http.StatusForbidden || reached {
-		t.Fatalf("org-wide unscoped status=%d reached=%v", rr.Code, reached)
+	tokenA, tokenB, orgToken := issue("user-a", orgA, "instance-a"), issue("user-b", orgB, "instance-b"), issue("user-a", orgA, "")
+	reached := ""
+	handler := WithDeviceTokenAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		owner, err := ownershipFromContext(r)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if err = authorize(owner, "session:write"); err != nil {
+			writeError(w, err)
+			return
+		}
+		reached = owner.PrincipalID
+		w.WriteHeader(http.StatusNoContent)
+	}), tokens, db)
+	check := func(label, token, org, instance string, want int, user string) {
+		t.Helper()
+		reached = ""
+		req := httptest.NewRequest(http.MethodPost, "http://fixture.test/v1/openai-agents/sessions", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if instance != "" {
+			req = req.WithContext(contextkeys.WithRequestInstanceScope(req.Context(), contextkeys.RequestInstanceScope{OrganizationID: org, InstanceID: instance}))
+		}
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if rr.Code != want || reached != user {
+			t.Fatalf("%s: status=%d user=%q want=%d/%q", label, rr.Code, reached, want, user)
+		}
 	}
+	check("A on A", tokenA, orgA, "instance-a", http.StatusNoContent, "user-a")
+	check("B on B", tokenB, orgB, "instance-b", http.StatusNoContent, "user-b")
+	check("foreign organization", tokenA, orgB, "instance-b", http.StatusForbidden, "")
+	check("foreign instance in same organization", tokenA, orgA, "instance-a2", http.StatusForbidden, "")
+	check("unscoped organization token", orgToken, "", "", http.StatusForbidden, "")
+	if _, err = db.Exec(`UPDATE everstack.organization_members SET role='viewer' WHERE user_id='user-a'`); err != nil {
+		t.Fatal(err)
+	}
+	check("same unexpired token after downgrade", tokenA, orgA, "instance-a", http.StatusForbidden, "")
+	if _, err = db.Exec(`DELETE FROM everstack.organization_members WHERE user_id='user-a'`); err != nil {
+		t.Fatal(err)
+	}
+	check("same unexpired token after membership removal", tokenA, orgA, "instance-a", http.StatusForbidden, "")
+	if _, err = db.Exec(`UPDATE everstack.tenant_config SET status='deleted' WHERE instance_id='instance-b'`); err != nil {
+		t.Fatal(err)
+	}
+	check("same unexpired token after instance removal", tokenB, orgB, "instance-b", http.StatusForbidden, "")
 }

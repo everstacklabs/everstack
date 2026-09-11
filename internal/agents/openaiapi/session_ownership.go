@@ -123,6 +123,43 @@ func (s *Service) renewSessionOwnership(ownership *sessionOwnership, id string, 
 			if callTimeout >= remaining {
 				callTimeout = remaining / 2
 			}
+			if s.recoveryAuth != nil {
+				authCtx, authCancel := context.WithTimeout(ownership.ctx, callTimeout)
+				type authorizationResult struct {
+					owner Ownership
+					err   error
+				}
+				authResult := make(chan authorizationResult, 1)
+				go func() {
+					refreshed, authErr := s.recoveryAuth.AuthorizeRecovery(authCtx, o)
+					authResult <- authorizationResult{owner: refreshed, err: authErr}
+				}()
+				var refreshed Ownership
+				var authErr error
+				select {
+				case got := <-authResult:
+					refreshed, authErr = got.owner, got.err
+				case <-authCtx.Done():
+					authErr = authCtx.Err()
+				case <-expiry.C:
+					authCancel()
+					s.cancelOwnedSession(o, id)
+					return
+				case <-ownership.ctx.Done():
+					authCancel()
+					s.cancelOwnedSession(o, id)
+					return
+				}
+				authCancel()
+				if authErr != nil || authorize(refreshed, "session:write") != nil || !time.Now().Before(deadline) {
+					s.cancelOwnedSession(o, id)
+					stateCtx, stateCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					_ = s.store.UpdateSessionState(stateCtx, o, id, "recovery_pending", "failed", "session owner authorization was revoked or became unavailable")
+					stateCancel()
+					return
+				}
+				o = refreshed
+			}
 			callStarted := time.Now()
 			ctx, cancel := context.WithTimeout(ownership.ctx, callTimeout)
 			type renewalResult struct {

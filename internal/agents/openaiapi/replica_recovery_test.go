@@ -92,6 +92,57 @@ type countingRecoveryUpstream struct {
 	streams int
 }
 
+type mutableRecoveryAuthorizer struct {
+	mu      sync.Mutex
+	allowed bool
+}
+
+type stalledRecoveryAuthorizer struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (a *stalledRecoveryAuthorizer) AuthorizeRecovery(context.Context, Ownership) (Ownership, error) {
+	select {
+	case <-a.started:
+	default:
+		close(a.started)
+	}
+	<-a.release
+	return Ownership{}, ErrForbidden
+}
+
+func (a *mutableRecoveryAuthorizer) AuthorizeRecovery(_ context.Context, o Ownership) (Ownership, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.allowed {
+		return Ownership{}, ErrForbidden
+	}
+	o.Role = "admin"
+	return o, nil
+}
+
+func (a *mutableRecoveryAuthorizer) revoke() {
+	a.mu.Lock()
+	a.allowed = false
+	a.mu.Unlock()
+}
+
+type revocationStream struct {
+	recoveryUpstream
+	started  chan struct{}
+	canceled chan struct{}
+	lateErr  chan error
+}
+
+func (u *revocationStream) StreamEvents(ctx context.Context, _ ConnectionSecret, _ string, emit func(UpstreamEvent) error) error {
+	close(u.started)
+	<-ctx.Done()
+	close(u.canceled)
+	u.lateErr <- emit(UpstreamEvent{ID: "after-revocation", Type: "agent.session.turn.completed"})
+	return ctx.Err()
+}
+
 func (u *countingRecoveryUpstream) StreamEvents(ctx context.Context, _ ConnectionSecret, _ string, _ func(UpstreamEvent) error) error {
 	u.mu.Lock()
 	u.streams++
@@ -191,6 +242,104 @@ func TestLeaseDeadlineRelinquishesExecutorWhenRenewalStalls(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err = s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOngoingAuthorizationRevocationCancelsStreamAndRelinquishesOwnership(t *testing.T) {
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	base := &restartStore{owner: o, connection: Connection{ID: "connection", credentialRef: `encrypted:{"api_key":"app"}`}, session: &Session{ID: "session", ConnectionID: "connection", UpstreamSessionID: "upstream", Status: "active", Readiness: "connected", CleanupStatus: "active"}}
+	leasing := &sharedLeaseState{}
+	store := &leasedRecoveryStore{recoveryStore: &recoveryStore{restartStore: base}, leases: leasing}
+	environment := &countingRecoveryEnvironment{}
+	stream := &revocationStream{started: make(chan struct{}), canceled: make(chan struct{}), lateErr: make(chan error, 1)}
+	authorizer := &mutableRecoveryAuthorizer{allowed: true}
+	service, err := NewService(store, testCipher{}, stream, environment, nil, Config{LeaseDuration: 60 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.SetRecoveryAuthorizer(authorizer)
+	service.startSupervisor(o, "session", "upstream")
+	select {
+	case <-stream.started:
+	case <-time.After(time.Second):
+		t.Fatal("stream did not start")
+	}
+	authorizer.revoke()
+	select {
+	case <-stream.canceled:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("revocation did not cancel stream within one ownership interval")
+	}
+	if lateErr := <-stream.lateErr; !errors.Is(lateErr, context.Canceled) {
+		t.Fatalf("late event error=%v, want canceled", lateErr)
+	}
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for {
+		environment.mu.Lock()
+		relinquished := environment.relinquishes
+		environment.mu.Unlock()
+		leasing.mu.Lock()
+		holder := leasing.holder
+		leasing.mu.Unlock()
+		if relinquished == 1 && holder == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("relinquishes=%d holder=%q", relinquished, holder)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if len(base.events) != 0 {
+		t.Fatalf("events after revocation=%d, want 0", len(base.events))
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := service.Close(closeCtx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStalledAuthorizationCannotExtendLeasePastDeadline(t *testing.T) {
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	environment := &countingRecoveryEnvironment{}
+	leasing := &sharedLeaseState{}
+	store := &leasedRecoveryStore{recoveryStore: &recoveryStore{restartStore: &restartStore{}}, leases: leasing}
+	authorizer := &stalledRecoveryAuthorizer{started: make(chan struct{}), release: make(chan struct{})}
+	service, err := NewService(store, testCipher{}, &ambiguousUpstream{}, environment, nil, Config{LeaseDuration: 60 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.SetRecoveryAuthorizer(authorizer)
+	if owned, _, acquireErr := service.acquireSessionOwnership(context.Background(), o, "session"); acquireErr != nil || !owned {
+		t.Fatalf("owned=%v err=%v", owned, acquireErr)
+	}
+	select {
+	case <-authorizer.started:
+	case <-time.After(time.Second):
+		t.Fatal("authorization lookup did not start")
+	}
+	deadline := time.Now().Add(150 * time.Millisecond)
+	for {
+		environment.mu.Lock()
+		relinquished := environment.relinquishes
+		environment.mu.Unlock()
+		leasing.mu.Lock()
+		holder := leasing.holder
+		leasing.mu.Unlock()
+		if relinquished == 1 && holder == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(authorizer.release)
+			t.Fatalf("stalled authorization extended ownership: relinquishes=%d holder=%q", relinquished, holder)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(authorizer.release)
+	closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := service.Close(closeCtx); err != nil {
 		t.Fatal(err)
 	}
 }

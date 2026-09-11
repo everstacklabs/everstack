@@ -55,6 +55,13 @@ func TestLiveHTTPAgentsJourney(t *testing.T) {
 	if _, err := db.Exec(string(migration)); err != nil {
 		t.Fatal(err)
 	}
+	leaseMigration, err := os.ReadFile("../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(leaseMigration)); err != nil {
+		t.Fatal(err)
+	}
 	fenceMigration, err := os.ReadFile("../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql")
 	if err != nil {
 		t.Fatal(err)

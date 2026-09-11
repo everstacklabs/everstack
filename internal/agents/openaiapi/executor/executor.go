@@ -217,6 +217,9 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 	sandboxConfig.NetworkMode = string(sandbox.NetworkWhitelist)
 	sandboxConfig.AllowedHosts = append([]string(nil), requiredOpenAIHosts...)
 	sandboxConfig.WorkDir = WorkspaceDirectory
+	// Agent sessions are durable and may outlive the generic five-minute
+	// sandbox default. Their lifecycle is owned by the session supervisor.
+	sandboxConfig.TimeoutSeconds = 0
 	sandboxConfig.Name = "OpenAI agent " + shortID(req.LocalSessionID)
 	sandboxConfig.Labels = map[string]string{
 		"everstack.ai/workload-kind": "openai-agents-api-executor",
