@@ -575,7 +575,7 @@ func (s *Service) DeleteSession(ctx context.Context, o Ownership, id string) err
 		}
 	}
 	if x.SandboxID != "" && s.environments != nil {
-		if err = s.environments.Delete(ctx, o, x.SandboxID); err != nil {
+		if err = s.environments.Delete(ctx, o, id); err != nil {
 			_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", err.Error())
 			return err
 		}

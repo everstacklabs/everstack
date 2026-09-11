@@ -3,10 +3,38 @@ package fcagent
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+type ambiguousExecServer struct {
+	fcpb.UnimplementedFirecrackerAgentServer
+	calls atomic.Int32
+}
+
+func (s *ambiguousExecServer) Exec(context.Context, *fcpb.ExecRequest) (*fcpb.ExecResult, error) {
+	s.calls.Add(1)
+	return nil, status.Error(codes.Unavailable, "response lost after execution started")
+}
+func (*ambiguousExecServer) Status(context.Context, *fcpb.StatusRequest) (*fcpb.SandboxInstance, error) {
+	return &fcpb.SandboxInstance{Id: "sbx-test"}, nil
+}
+func TestExecDoesNotReplayAmbiguousTransportFailure(t *testing.T) {
+	server := &ambiguousExecServer{}
+	backend := startFakeAgent(t, server)
+	_, err := backend.Exec(context.Background(), "sbx-test", sandbox.ExecRequest{Command: []string{"side-effect"}})
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("error = %v", err)
+	}
+	if calls := server.calls.Load(); calls != 1 {
+		t.Fatalf("command executed %d times", calls)
+	}
+}
 
 func TestSeedRouteRestoresRouteTable(t *testing.T) {
 	b := &FCAgentBackend{routes: make(map[string]string)}

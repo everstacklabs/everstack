@@ -29,7 +29,10 @@ func (s *recoveryStore) ListRecoverable(context.Context) ([]RecoveryRecord, erro
 	return s.records, nil
 }
 
-type recoveryEnvironment struct{ got EnvironmentReconcileRequest }
+type recoveryEnvironment struct {
+	got            EnvironmentReconcileRequest
+	deletedSession string
+}
 
 func (*recoveryEnvironment) ValidateConfiguration(context.Context) error { return nil }
 
@@ -56,7 +59,31 @@ func (e *recoveryEnvironment) Reconcile(_ context.Context, r EnvironmentReconcil
 func (*recoveryEnvironment) Observe(context.Context, EnvironmentObserveRequest) (*EnvironmentState, error) {
 	return nil, ErrUnavailable
 }
-func (*recoveryEnvironment) Delete(context.Context, Ownership, string) error { return nil }
+func (e *recoveryEnvironment) Delete(_ context.Context, _ Ownership, id string) error {
+	e.deletedSession = id
+	return nil
+}
+
+func TestDeleteSessionUsesLocalExecutorBinding(t *testing.T) {
+	owner := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	store := &restartStore{}
+	environments := &recoveryEnvironment{}
+	service, err := NewService(store, testCipher{}, &ambiguousUpstream{}, environments, nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := service.CreateConnection(context.Background(), owner, CreateConnectionRequest{Name: "test", APIKey: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.session = &Session{ID: "local-session", ConnectionID: connection.ID, SandboxID: "different-sandbox", Status: "completed"}
+	if err := service.DeleteSession(context.Background(), owner, store.session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if environments.deletedSession != store.session.ID {
+		t.Fatalf("deleted executor binding %q, want local session %q", environments.deletedSession, store.session.ID)
+	}
+}
 
 type unsupportedEnvironment struct{}
 
