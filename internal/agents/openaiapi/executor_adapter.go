@@ -1,0 +1,34 @@
+package openaiapi
+
+import (
+	"context"
+
+	"github.com/everstacklabs/everstack/internal/agents/openaiapi/executor"
+)
+
+type ExecutorAdapter struct{ Service executor.Service }
+
+func (a ExecutorAdapter) Provision(ctx context.Context, r EnvironmentProvisionRequest) (*EnvironmentState, error) {
+	e, err := a.Service.Provision(ctx, executor.ProvisionRequest{Ownership: executor.Ownership{OrganizationID: r.OrganizationID, InstanceID: r.InstanceID}, LocalSessionID: r.LocalSessionID, UpstreamEnvironmentID: r.UpstreamEnvironmentID, RemoteURL: r.RemoteURL, ExecutorAPIKey: r.ExecutorAPIKey, WorkspaceDirectory: r.WorkspaceDirectory, Image: r.Image})
+	if err != nil {
+		return nil, err
+	}
+	return &EnvironmentState{SandboxID: e.SandboxID, Status: string(e.Status), Error: e.Error}, nil
+}
+func (a ExecutorAdapter) Delete(ctx context.Context, o Ownership, id string) error {
+	return a.Service.Delete(ctx, executor.Ownership{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, id)
+}
+func (a ExecutorAdapter) Reconcile(ctx context.Context, r EnvironmentReconcileRequest) (*EnvironmentState, error) {
+	e, err := a.Service.Reconcile(ctx, executor.ReconcileRequest{Ownership: executor.Ownership{OrganizationID: r.OrganizationID, InstanceID: r.InstanceID}, RemoteURL: r.RemoteURL, ExecutorAPIKey: r.ExecutorAPIKey, Environment: executor.Environment{SandboxID: r.SandboxID, LocalSessionID: r.LocalSessionID, UpstreamEnvironmentID: r.UpstreamEnvironmentID, Status: executor.Status(r.Status)}})
+	if err != nil {
+		return nil, err
+	}
+	return &EnvironmentState{SandboxID: e.SandboxID, Status: string(e.Status), Error: e.Error}, nil
+}
+func (a ExecutorAdapter) Observe(ctx context.Context, r EnvironmentObserveRequest) (*EnvironmentState, error) {
+	e, err := a.Service.Observe(ctx, executor.ObserveRequest{Ownership: executor.Ownership{OrganizationID: r.OrganizationID, InstanceID: r.InstanceID}, LocalSessionID: r.LocalSessionID, Status: executor.Status(r.Status), Error: r.Error})
+	if err != nil {
+		return nil, err
+	}
+	return &EnvironmentState{SandboxID: e.SandboxID, Status: string(e.Status), Error: e.Error}, nil
+}

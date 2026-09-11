@@ -13,6 +13,7 @@ import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import type { AgentDefinition } from '@/server/agents'
 import { z } from 'zod'
+import { OpenAIAgentsPanel } from '@/components/deployments/agents/openai-agents-panel'
 
 const { Tabs, TabsContent, TabsList, TabsTrigger } = ui
 
@@ -30,7 +31,7 @@ const CREATE_TABS = [
 
 const agentsSearchSchema = z.object({
   tab: z
-    .enum(['agents', 'runtime', 'sessions', 'approvals'])
+    .enum(['agents', 'runtime', 'sessions', 'approvals', 'openai'])
     .optional()
     .default('agents'),
   mode: z.enum(['all', 'ephemeral', 'persistent']).optional().default('all'),
@@ -73,7 +74,12 @@ function AgentsPage() {
         onValueChange={(value) =>
           navigate({
             search: {
-              tab: value as 'agents' | 'runtime' | 'sessions' | 'approvals',
+              tab: value as
+                | 'agents'
+                | 'runtime'
+                | 'sessions'
+                | 'approvals'
+                | 'openai',
               mode,
             },
           })
@@ -106,10 +112,14 @@ function AgentsPage() {
             >
               Approvals
             </TabsTrigger>
+            <TabsTrigger value="openai">OpenAI agents</TabsTrigger>
           </TabsList>
         </div>
 
         <div className="flex-1 overflow-hidden">
+          <TabsContent value="openai" className="h-full overflow-hidden">
+            <OpenAIAgentsPanel />
+          </TabsContent>
           <TabsContent
             value="agents"
             className="h-full overflow-hidden flex flex-col"

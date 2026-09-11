@@ -23,6 +23,7 @@
 // Main client
 export { Everstack, type EverstackOptions } from "./client.js";
 export { Everstack as default } from "./client.js";
+export * from "./resources/openai-agents.js";
 
 // OpenAI SDK compatibility
 export {

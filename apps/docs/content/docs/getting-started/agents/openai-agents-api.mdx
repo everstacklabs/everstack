@@ -1,0 +1,181 @@
+---
+title: OpenAI Agents API
+description: Connect an OpenAI-managed agent to an Everstack instance and its isolated compute.
+---
+
+The OpenAI Agents API runs the agent harness at OpenAI. Everstack owns the connection to your project, maps each session to its instance, and provides isolated compute when you select an Everstack sandbox. Native Everstack agents remain available separately.
+
+## Credentials
+
+Use two different OpenAI credentials for an Everstack sandbox:
+
+| Credential | Where it runs | Required access |
+| --- | --- | --- |
+| Application key | Everstack gateway server | `api.agents.read`, `api.agents.write`, `api.responses.write` |
+| Restricted executor key | Isolated sandbox executor | Environment connection only; all other permissions set to None |
+
+Both keys must belong to the same OpenAI organization, project and user or service account. Create the restricted key on [OpenAI's environment keys page](https://platform.openai.com/agents?tab=environments&environment_view=keys). The application key must never enter the sandbox.
+
+For a session without a sandbox, only the application key is required.
+
+Your Everstack login is separate from these OpenAI credentials. Use the instance Admin console or an authenticated device-login bearer token to create connections and run sessions. Instance API keys currently provide read access to this integration.
+
+## Configure the server
+
+The integration requires PostgreSQL and the existing gateway credential-encryption secret. Run the gateway migrations before using a new release.
+
+Server-controlled configuration:
+
+- `EVS_OPENAI_AGENTS_ALLOWED_MODELS`: optional comma-separated permitted upstream model IDs.
+- `EVS_OPENAI_AGENTS_EXECUTOR_IMAGE`: an immutable executor image reference containing the pinned Codex build. The publication workflow targets `ghcr.io/everstacklabs/openai-codex-executor:0.154.0`; use the manifest digest from a successful publish workflow run.
+- `EVS_OPENAI_AGENTS_BASE_URL`: optional upstream API URL override for trusted deployments and protocol testing.
+
+Do not give customers arbitrary upstream URL overrides. The application key is attached to upstream requests.
+
+The compatibility target is the `agents=v1` API and Codex executor `0.154.0`. The release workflow builds and smokes linux/amd64 and linux/arm64 before publishing the immutable version tag. Copy the digest-qualified reference from the successful **Publish OpenAI Codex Executor** workflow run:
+
+| Component | First compatible release |
+| --- | --- |
+| Everstack gateway | `v0.1.45` |
+| OpenAI Agents API | `agents=v1` |
+| Codex executor | `0.154.0` |
+| Node SDK (`@everstack/node`) | `0.2.7` |
+| Python SDK (`everstack`) | `0.1.1` |
+| Go SDK (`github.com/everstacklabs/everstack/packages/sdks/everstack-go`) | Prepared as `v0.1.0`; unavailable until the public module tag is published and install-verified |
+
+The SDK versions in this table are release targets. Do not install them until the corresponding registry reports that exact version. The Go SDK source and public release workflow are prepared, but there is no installable tagged module at its declared module path yet.
+
+```bash
+export EVS_OPENAI_AGENTS_EXECUTOR_IMAGE='ghcr.io/everstacklabs/openai-codex-executor@sha256:<published-manifest-digest>'
+```
+
+Do not substitute the tag for the digest in production. Confirm that the manifest contains the architecture used by the sandbox backend, then run a session until OpenAI reports `agent.session.environment.connected`. A successful image pull or container boot alone does not qualify the integration.
+
+For a private registry, build the same public recipe and perform the equivalent checks before configuring its digest:
+
+```bash
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  --file infra/images/Dockerfile.openai-codex-executor \
+  --tag registry.example.com/openai-codex-executor:0.154.0 \
+  --push .
+docker buildx imagetools inspect registry.example.com/openai-codex-executor:0.154.0
+```
+
+The image must run as `sandbox` in `/workspace`, report `codex-cli 0.154.0`, and support `codex exec-server --help`. Never bake the restricted executor key into the image or its environment configuration.
+
+## Start from Admin or Cloud
+
+Open the owning instance's Admin console. Cloud's instance link uses the existing authentication relay. Under **Agents → OpenAI agents**:
+
+1. Add a connection with the application key and, for sandbox execution, the restricted executor key.
+2. Choose a permitted OpenAI model.
+3. Choose **No sandbox** for a simple conversational task, or **Everstack sandbox** for code and files.
+4. Submit a task and follow its saved progress.
+5. Continue the same session after returning to the page.
+
+Only server-reported environment modes are selectable. A saved connection, a booted sandbox, an idle session and a successful task are different states.
+
+## CLI
+
+Log in with the existing Everstack device-login flow, then select the intended instance/context.
+
+Use `evs agents openai --help` and its `connections` and `sessions` subcommands for the exact command surface. Connection JSON is read from a file or stdin so credentials need not appear in process arguments.
+
+Create a session request file:
+
+```json
+{
+  "connection_id": "your-everstack-connection-id",
+  "idempotency_key": "a-unique-persisted-request-id",
+  "model": "your-enabled-openai-model",
+  "environment": { "type": "self_hosted" },
+  "input": "Create tree.py to print the current directory tree. Run it and report the actual output."
+}
+```
+
+Retain the request ID after a timeout. Check the saved session before retrying a creation or follow-up. Everstack does not promise exactly-once execution when the upstream outcome is unknown.
+
+## Node SDK
+
+The official SDK exports a dedicated resource for bearer-authenticated operations:
+
+```ts
+import { OpenAIAgents } from '@everstack/node'
+
+const agents = new OpenAIAgents({
+  baseUrl: process.env.EVS_API_URL!,
+  accessToken: process.env.EVS_ACCESS_TOKEN!,
+})
+
+const session = await agents.sessions.create({
+  connection_id: process.env.EVS_OPENAI_CONNECTION_ID!,
+  idempotency_key: crypto.randomUUID(), // Persist this before sending.
+  model: process.env.OPENAI_MODEL!,
+  environment: { type: 'none' },
+  input: 'Describe the next steps for a small coding task.',
+})
+
+const history = await agents.sessions.events(session.id)
+console.log(session.status, history.data)
+```
+
+A callback can supply a refreshed bearer token for each request. The resource never retries mutations automatically.
+
+The Python SDK exposes `client.openai_agents`; the Go SDK exposes `client.OpenAIAgents`. Both use the same instance-owned session IDs and durable event cursor.
+
+## Tools, approvals and files
+
+Select enabled webhook or proxy functions and MCP tools when creating the session. Resource ownership and session grants are checked again before each invocation. Native isolated-mode functions are not currently supported by this integration.
+
+Approval requests show the tool, resource and sanitized arguments. An instance owner or administrator can approve or deny them. If tool execution may have succeeded but its result could not be saved, Everstack reports `recovery_required` and does not automatically execute the action again.
+
+For a connected Everstack sandbox, upload an input and specify its workspace destination to make it available to the agent:
+
+```ts
+await agents.sessions.uploadInput(session.id, {
+  filename: 'input.txt',
+  content_type: 'text/plain',
+  content_base64: Buffer.from('Example input').toString('base64'),
+  destination: '/workspace/input.txt',
+})
+
+const artifact = await agents.sessions.exportArtifact(session.id, '/workspace/result.txt')
+const download = await agents.sessions.artifactDownload(session.id, artifact.object_id)
+// download.url is temporary. Keep signed download URLs out of logs.
+```
+
+Omitting `destination` retains the input in storage without attaching it to the workspace. The Admin upload control accepts files up to 1 MiB. Storage quota and retention checks still apply. File export requires an existing file inside the session workspace.
+
+| Capability | Supported behavior |
+| --- | --- |
+| Conversation | No-sandbox sessions and follow-ups with retained history |
+| Compute | Configured Everstack executor; restricted environment key required |
+| Functions | Existing webhook and proxy functions |
+| MCP | Instance-owned tools with durable session grants and required approvals |
+| Files | Retained inputs, workspace attachment, export, temporary downloads and deletion |
+| Usage | Sparse provider-reported tokens; missing counters remain unavailable |
+| Upstream replay | Not supported by OpenAI; Everstack reconciles saved items |
+| Exactly-once side effects | Not promised across ambiguous failures; automatic re-execution is disabled |
+
+## Readiness, recovery and cleanup
+
+An Everstack sandbox is ready only after OpenAI reports `agent.session.environment.connected`. Pending or failed executor connections must not be displayed as ready.
+
+A successful turn is reported by `agent.session.turn.completed`. Inspect individual tool outcomes too. `agent.session.idle` alone is not evidence of success.
+
+Upstream streams do not replay old events. Everstack's history cursor addresses retained local events; recovery must also reconcile saved upstream items. A disconnected stream must not automatically submit the task again.
+
+Export the files you need before deleting a session or terminating its compute. Sandbox workspace files, retained Everstack artifacts and upstream-held files have different lifetimes. Cleanup failures remain visible and retryable.
+
+## Data and usage
+
+OpenAI retains session state. The Agents API currently supports US data residency and does not support Zero Data Retention, including when using self-hosted compute.
+
+Provider-reported model usage is distinct from Everstack sandbox and retained-storage usage. Missing provider data must be shown as unavailable. Do not infer a zero balance, a zero charge, or an enforceable upstream spending cap from missing usage.
+
+## Qualification
+
+The implementation evidence is recorded in `docs/design/openai-agents-api-verification.md`. Protocol tests, a live upstream session, image validation, a local product test and a deployed Cloud/self-hosted journey are separate evidence levels.
+
+Official references: [overview](https://developers.openai.com/api/docs/guides/agents-api/overview), [self-hosted environments](https://developers.openai.com/api/docs/guides/agents-api/environments/self-hosted), [sessions](https://developers.openai.com/api/docs/guides/agents-api/sessions).

@@ -1,12 +1,15 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -26,6 +29,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/agents/agentrun"
 	agentdeploy "github.com/everstacklabs/everstack/internal/agents/deployment"
 	agentmem "github.com/everstacklabs/everstack/internal/agents/memory"
+	openaiapi "github.com/everstacklabs/everstack/internal/agents/openaiapi"
+	openaiapiartifacts "github.com/everstacklabs/everstack/internal/agents/openaiapi/artifacts"
+	openaiapiexe "github.com/everstacklabs/everstack/internal/agents/openaiapi/executor"
+	openaiapiusage "github.com/everstacklabs/everstack/internal/agents/openaiapi/observability"
+	openaiapitools "github.com/everstacklabs/everstack/internal/agents/openaiapi/tools"
 	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttrigger "github.com/everstacklabs/everstack/internal/agents/trigger"
@@ -85,6 +93,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/email"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
+	functionexecutor "github.com/everstacklabs/everstack/internal/functions/executor"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/interop"
@@ -124,6 +133,7 @@ import (
 	catalogsvc "github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/services/catalog_sync"
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	evalrunner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	storagepkg "github.com/everstacklabs/everstack/internal/storage"
@@ -912,6 +922,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
 	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
+	var openAIAgentsHandler http.Handler
+	var openAIAgentsService *openaiapi.Service
+	var openAIExecutorManager *openaiapiexe.Manager
+	router.PathPrefix("/v1/openai-agents").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if openAIAgentsHandler == nil {
+			http.Error(w, `{"error":{"code":"unavailable","message":"OpenAI Agents API integration is unavailable"}}`, http.StatusServiceUnavailable)
+			return
+		}
+		openAIAgentsHandler.ServeHTTP(w, r)
+	})
 	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
 	var sandboxStartVerbHandler, sandboxStopVerbHandler, sandboxArchiveVerbHandler, sandboxDeleteVerbHandler http.Handler
 	var sandboxFSListHandler, sandboxFSUploadHandler, sandboxFSDownloadHandler, sandboxFSMkdirHandler, sandboxFSDeleteHandler, sandboxFSMoveHandler, sandboxFSPermissionsHandler http.Handler
@@ -2550,6 +2570,84 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
+	// OpenAI Agents API is deliberately unavailable without durable Postgres and
+	// credential encryption. Its route was reserved before the generic /v1
+	// gateway so it cannot shadow native agent sessions.
+	if agentsDB != nil {
+		cipher, cipherErr := encryption.NewService(apikeylib.GetSecret())
+		store, storeErr := openaiapi.NewPostgresStore(agentsDB)
+		if cipherErr != nil || storeErr != nil {
+			logger.WithFields("cipher_error", cipherErr, "store_error", storeErr).Warn("openai agents API unavailable")
+		} else {
+			var environmentManager openaiapi.EnvironmentManager
+			if sandboxMgr != nil {
+				openAIExecutorManager = openaiapiexe.New(openaiapiexe.NewManagerBackend(sandboxMgr))
+				environmentManager = openaiapi.ExecutorAdapter{Service: openAIExecutorManager}
+			}
+			allowedModels := []string{}
+			for _, model := range strings.Split(os.Getenv("EVS_OPENAI_AGENTS_ALLOWED_MODELS"), ",") {
+				if model = strings.TrimSpace(model); model != "" {
+					allowedModels = append(allowedModels, model)
+				}
+			}
+			service, serviceErr := openaiapi.NewService(store, cipher, openaiapi.UpstreamAdapter{
+				BaseURL: strings.TrimSpace(os.Getenv("EVS_OPENAI_AGENTS_BASE_URL")),
+			}, environmentManager, nil, openaiapi.Config{
+				AllowedModels:    allowedModels,
+				EnvironmentImage: strings.TrimSpace(os.Getenv("EVS_OPENAI_AGENTS_EXECUTOR_IMAGE")),
+				ExecutorVersion:  openaiapiexe.ExecutorVersion,
+			})
+			if serviceErr != nil {
+				logger.WithError(serviceErr).Warn("openai agents API unavailable")
+			} else {
+				if usageRepo, usageErr := openaiapiusage.NewPostgresRepository(agentsDB); usageErr == nil {
+					if usageRecorder, recorderErr := openaiapiusage.NewRecorder(usageRepo); recorderErr == nil {
+						service.SetUsageRecorder(usageRecorder)
+					}
+				}
+				openAIAgentsService = service
+				authorizationDB := cookieSessionAuthDB
+				if authorizationDB == nil {
+					authorizationDB = agentsDB
+				}
+				apiKeyInterceptor := middleware.NewAPIKeyInterceptorWithSessionDB(false, authorizationDB)
+				var handler http.Handler = openaiapi.NewHTTPHandler(service)
+				handler = apiKeyInterceptor.WithAPIKeyValidation(handler)
+				if recoveryAuthorizer, recoveryAuthErr := openaiapi.NewPostgresRecoveryAuthorizer(authorizationDB); recoveryAuthErr == nil {
+					service.SetRecoveryAuthorizer(recoveryAuthorizer)
+				} else {
+					logger.WithError(recoveryAuthErr).Warn("openai agents background authorization unavailable")
+				}
+				handler = openaiapi.WithDeviceTokenAuth(handler, cliDeviceTokens, authorizationDB)
+				handler = enterprise.LicenseEnforcerFromContext(ctx).WithLicenseEnforcement(handler)
+				base := handler
+				handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					paidOperation := r.Method == http.MethodPost && (r.URL.Path == "/v1/openai-agents/sessions" || strings.HasSuffix(r.URL.Path, "/input"))
+					if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/resolve") {
+						body, _ := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+						r.Body = io.NopCloser(bytes.NewReader(body))
+						var decision struct {
+							Decision string `json:"decision"`
+						}
+						_ = json.Unmarshal(body, &decision)
+						paidOperation = decision.Decision == "approved"
+					}
+					if paidOperation {
+						if blocked, reason := enterprise.LicenseMonitorFromContext(ctx).IsSpendBlocked(); blocked {
+							w.Header().Set("Content-Type", "application/json")
+							w.WriteHeader(http.StatusPaymentRequired)
+							_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "spend_limit_exceeded", "message": reason}})
+							return
+						}
+					}
+					base.ServeHTTP(w, r)
+				})
+				openAIAgentsHandler = handler
+				logger.WithFields("executor_version", openaiapiexe.ExecutorVersion, "environments", "none,self_hosted").Info("openai agents API registered")
+			}
+		}
+	}
+
 	// Initialize GitHub App integration if env vars are configured.
 	// Webhook endpoint is registered before auth middleware (uses own HMAC verification).
 	{
@@ -2934,6 +3032,25 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			runtime.managedStorageDefaults = managedStorage.defaults
 		}
 		logger.WithFields("cell_id", managedStorage.cellID).Info("managed storage: Everstack Storage default enabled")
+		if openAIAgentsService != nil && openAIExecutorManager != nil && agentsDB != nil {
+			lifecycle := storagepkg.NewPostgresUploadLifecycle(agentsDB)
+			resolver := openaiapiartifacts.ResolverFunc(func(resolveCtx context.Context, scope openaiapiartifacts.Scope) (openaiapiartifacts.Backend, error) {
+				connection, resolveErr := managedStorage.defaults.EnsureDefault(resolveCtx, scope.OrganizationID)
+				if resolveErr != nil {
+					return openaiapiartifacts.Backend{}, resolveErr
+				}
+				objects, resolveErr := managedStorage.resolver.ResolveManagedStore(resolveCtx, *connection)
+				if resolveErr != nil {
+					return openaiapiartifacts.Backend{}, resolveErr
+				}
+				return openaiapiartifacts.Backend{Objects: objects, Uploader: storagepkg.NewDirectUploader(objects, lifecycle, ""), ConfigID: connection.ConfigID}, nil
+			})
+			artifactStore := openaiapiartifacts.NewStore(agentsDB, lifecycle, resolver)
+			sessionStore, sessionStoreErr := openaiapi.NewPostgresStore(agentsDB)
+			if sessionStoreErr == nil {
+				openAIAgentsService.SetArtifacts(openaiapi.ArtifactAdapter{Store: artifactStore, Executor: openAIExecutorManager, Sessions: sessionStore})
+			}
+		}
 	}
 	storageUploadReconciler := storagepkg.NewUploadReconciler(
 		storagepkg.NewPostgresUploadLifecycle(initRes.Primary.RW),
@@ -2974,6 +3091,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if mgr := agentsServer.GetSessionManager(); mgr != nil {
 		origShutdown := mgr.GracefulShutdown
 		globalAgentsShutdown = func(shutdownCtx context.Context) error {
+			if openAIAgentsService != nil {
+				_ = openAIAgentsService.Close(shutdownCtx)
+			}
 			if channelMgr != nil {
 				_ = channelMgr.Stop(shutdownCtx)
 			}
@@ -2996,6 +3116,27 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Register MCP Gateway gRPC service (Connect)
 	if agentsDB != nil {
 		mcpRegistry := mcp.NewRegistry(nil)
+		if openAIAgentsService != nil {
+			toolStore, toolStoreErr := openaiapitools.NewPostgresStore(agentsDB, 2*time.Minute)
+			approvalGate, approvalErr := openaiapitools.NewPostgresApprovalGate(agentsDB, 15*time.Minute)
+			functionRegistry := functionexecutor.NewRegistry()
+			functionRegistry.RegisterExecutor(functionexecutor.NewWebhookExecutor())
+			functionRegistry.RegisterExecutor(functionexecutor.NewProxyExecutor())
+			functionAdapter, functionErr := openaiapitools.NewFunctionAdapter(agentsDB, functionRegistry)
+			toolManager, toolErr := openaiapitools.NewManager(toolStore, functionAdapter, mcpRegistry, approvalGate, 30*time.Second)
+			if toolStoreErr == nil && approvalErr == nil && functionErr == nil && toolErr == nil {
+				adapter := openaiapi.ToolsAdapter{Manager: toolManager, Approvals: approvalGate}
+				openAIAgentsService.SetTools(adapter)
+				openAIAgentsService.SetApprovals(adapter)
+			} else {
+				logger.WithFields("store_error", toolStoreErr, "approval_error", approvalErr, "function_error", functionErr, "manager_error", toolErr).Warn("openai agents tools unavailable")
+			}
+			go func() {
+				if recoveryErr := openAIAgentsService.StartRecovery(ctx); recoveryErr != nil {
+					logger.WithError(recoveryErr).Warn("openai agents recovery scan failed")
+				}
+			}()
+		}
 		mcpHealth := mcp.NewHealthChecker(mcpRegistry, 30*time.Second, 5*time.Second, nil)
 		// Persist health status to DB on every background check
 		mcpHealth.SetOnHealthUpdate(func(serverID string, status mcp.HealthStatus) {

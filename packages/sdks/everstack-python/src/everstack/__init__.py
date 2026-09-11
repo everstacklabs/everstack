@@ -67,12 +67,22 @@ from .evals import (
     evaluate,
     assert_test,
 )
+from .resources.openai_agents import (
+    OpenAIAgentConnection,
+    OpenAIAgentEvent,
+    OpenAIAgentEventPage,
+    OpenAIAgentSession,
+)
 
 __all__ = [
     "__version__",
     # Clients
     "Everstack",
     "AsyncEverstack",
+    "OpenAIAgentConnection",
+    "OpenAIAgentEvent",
+    "OpenAIAgentEventPage",
+    "OpenAIAgentSession",
     # Pytest-native evals
     "TestCase",
     "Metric",

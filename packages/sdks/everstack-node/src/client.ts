@@ -35,6 +35,7 @@ import { ObservabilityService } from "@everstack/proto/everstack/traces/v1/obser
 import { TracesService } from "@everstack/proto/everstack/traces/v1/traces_service_pb.js";
 
 import { Agents } from "./resources/agents.js";
+import { OpenAIAgents } from "./resources/openai-agents.js";
 import { Audio } from "./resources/audio.js";
 import { Channels } from "./resources/channels.js";
 import { Chat } from "./resources/chat.js";
@@ -58,8 +59,11 @@ import { EVERSTACK_GATEWAY_URL } from "./compat.js";
  * Options for creating a Everstack client
  */
 export interface EverstackOptions {
-  /** Everstack API key (required) */
-  apiKey: string;
+  /** Everstack API key. OpenAI Agents may instead use accessToken. */
+  apiKey?: string;
+
+  /** User bearer token for OpenAI Agents mutations; may refresh before each request. */
+  accessToken?: string | (() => Promise<string>);
 
   /** Base URL of the Everstack gateway */
   baseUrl?: string;
@@ -132,6 +136,7 @@ export class Everstack<TModels extends string = AllModels> {
    * Agents resource
    */
   readonly agents: Agents;
+  readonly openaiAgents: OpenAIAgents;
 
   /** Authenticated user and organization resolution. */
   readonly identity: Identity;
@@ -235,6 +240,7 @@ export class Everstack<TModels extends string = AllModels> {
   constructor(options: EverstackOptions) {
     this._options = {
       ...options,
+      apiKey: options.apiKey ?? "",
       baseUrl: options.baseUrl ?? EVERSTACK_GATEWAY_URL,
     };
 
@@ -270,6 +276,7 @@ export class Everstack<TModels extends string = AllModels> {
       headers: this._options.headers,
     });
     this.identity = new Identity(identityClient);
+    this.openaiAgents = new OpenAIAgents(this._options);
     this.channels = new Channels(channelsClient);
     this.datasets = new Datasets(datasetsClient);
     this.evaluations = new Evaluations(evaluationsClient);
