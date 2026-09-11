@@ -24,15 +24,17 @@ type fakeBackend struct {
 	files                       map[string][]byte
 	started                     chan struct{}
 	destroyedSignal             chan struct{}
+	provisionConfig             sandbox.SandboxConfig
 }
 
 func newFakeBackend(owner Ownership) *fakeBackend {
 	return &fakeBackend{owner: owner, instance: &sandbox.Instance{ID: "sbx-test", Status: sandbox.StatusRunning}, files: map[string][]byte{}, started: make(chan struct{}), destroyedSignal: make(chan struct{})}
 }
-func (f *fakeBackend) Provision(_ context.Context, owner Ownership, _ string, _ sandbox.SandboxConfig) (*sandbox.Instance, error) {
+func (f *fakeBackend) Provision(_ context.Context, owner Ownership, _ string, cfg sandbox.SandboxConfig) (*sandbox.Instance, error) {
 	if owner != f.owner {
 		return nil, errors.New("foreign owner")
 	}
+	f.provisionConfig = cfg
 	return f.instance, nil
 }
 func (f *fakeBackend) VerifyOwnership(_ context.Context, owner Ownership, id string) error {
@@ -186,6 +188,25 @@ func TestProvisionRequiresExplicitVerifiedImage(t *testing.T) {
 	req.Image = ""
 	if _, err := New(newFakeBackend(owner)).Provision(context.Background(), req); err == nil {
 		t.Fatal("provision accepted an unspecified executor image")
+	}
+}
+
+func TestProvisionUsesValidManagedNanoProfile(t *testing.T) {
+	owner := Ownership{OrganizationID: "org-1", InstanceID: "inst-1"}
+	backend := newFakeBackend(owner)
+	manager := New(backend)
+	req := validRequest(owner)
+	if _, err := manager.Provision(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if err := sandbox.ValidateManagedMachineProfile(backend.provisionConfig, "free"); err != nil {
+		t.Fatalf("provision config is not a supported managed profile: %v", err)
+	}
+	if backend.provisionConfig.CPULimit != 0.5 || backend.provisionConfig.MemoryMB != 512 || backend.provisionConfig.DiskMB != 20*1024 {
+		t.Fatalf("provision config = %.1f CPU / %d MiB / %d MiB disk, want nano", backend.provisionConfig.CPULimit, backend.provisionConfig.MemoryMB, backend.provisionConfig.DiskMB)
+	}
+	if err := manager.Delete(context.Background(), owner, req.LocalSessionID); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -211,17 +211,17 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 	m.mu.RUnlock()
 
 	sandboxKey := sandboxSessionKey(req.LocalSessionID)
-	inst, err := m.backend.Provision(operationCtx, req.Ownership, sandboxKey, sandbox.SandboxConfig{
-		Enabled:      true,
-		Image:        req.Image,
-		NetworkMode:  string(sandbox.NetworkWhitelist),
-		AllowedHosts: append([]string(nil), requiredOpenAIHosts...),
-		WorkDir:      WorkspaceDirectory,
-		Name:         "OpenAI agent " + shortID(req.LocalSessionID),
-		Labels: map[string]string{
-			"everstack.ai/workload-kind": "openai-agents-api-executor",
-		},
-	})
+	sandboxConfig := sandbox.DefaultSandboxConfig()
+	sandboxConfig.Enabled = true
+	sandboxConfig.Image = req.Image
+	sandboxConfig.NetworkMode = string(sandbox.NetworkWhitelist)
+	sandboxConfig.AllowedHosts = append([]string(nil), requiredOpenAIHosts...)
+	sandboxConfig.WorkDir = WorkspaceDirectory
+	sandboxConfig.Name = "OpenAI agent " + shortID(req.LocalSessionID)
+	sandboxConfig.Labels = map[string]string{
+		"everstack.ai/workload-kind": "openai-agents-api-executor",
+	}
+	inst, err := m.backend.Provision(operationCtx, req.Ownership, sandboxKey, sandboxConfig)
 	if err != nil {
 		return nil, redactError(err, req.ExecutorAPIKey)
 	}
