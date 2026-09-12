@@ -3,7 +3,9 @@ title: OpenAI Agents API
 description: Connect an OpenAI-managed agent to an Everstack instance and its isolated compute.
 ---
 
-The OpenAI Agents API runs the agent harness at OpenAI. Everstack owns the connection to your project, maps each session to its instance, and provides isolated compute when you select an Everstack sandbox. Manage these sessions in the existing Agents area alongside Everstack sessions.
+The OpenAI Agents API runs the agent harness at OpenAI. Everstack owns the connection to your project, maps each session to its instance, and provides isolated compute when you select an Everstack sandbox. Manage these sessions in the existing **Agents** area alongside Everstack sessions; OpenAI sessions do not use a separate dashboard.
+
+This integration is undergoing release qualification. A no-sandbox session and parts of the Firecracker path have been tested independently, but the complete managed-storage, sandbox, SDK and browser journey has not passed as one deployed production flow. Treat the capability and environment modes returned by your instance as authoritative.
 
 ## Credentials
 
@@ -18,7 +20,7 @@ Both keys must belong to the same OpenAI organization, project and user or servi
 
 Also enable **List models: Read** on the application key. Session creation checks model access and returns HTTP 403 without it.
 
-For a session without a sandbox, only the application key is required.
+For a session without a sandbox (`environment.type: "none"`), only the application key is required. OpenAI remains responsible for the harness and session state; Everstack does not start an executor or provide a workspace for this mode.
 
 Your Everstack login is separate from these OpenAI credentials. Use the instance Admin console or an authenticated device-login bearer token to create connections and run sessions. Instance API keys currently provide read access to this integration.
 
@@ -32,13 +34,13 @@ Server-controlled configuration:
 - `EVS_OPENAI_AGENTS_EXECUTOR_IMAGE`: the executor template alias. For Firecracker, use `everstack/openai-codex-firecracker-rootfs:openai-codex-0.154.0-r3` after installing and verifying the matching ext4 file on every Firecracker host.
 - `EVS_OPENAI_AGENTS_BASE_URL`: optional upstream API URL override for trusted deployments and protocol testing.
 
-Self-hosted executor environments require a configured Firecracker or remote Firecracker Agent sandbox backend. This release does not advertise Docker for OpenAI executor environments because its current DNS sidecar does not provide the required hard outbound boundary. Kubernetes is also unavailable because its execution path places environment variables in the command invocation, which is not safe for the restricted executor credential. Firecracker has been live-qualified against OpenAI with a restricted executor credential using the pinned r3 guest template.
+Self-hosted executor environments require a configured Firecracker or remote Firecracker Agent sandbox backend. Docker and Kubernetes are not available for OpenAI executor environments in this release. The pinned r3 Firecracker guest and restricted-key connection have been qualified independently; the complete retained-file journey remains a separate release gate.
 
 Do not give customers arbitrary upstream URL overrides. The application key is attached to upstream requests.
 
 The compatibility target is the `agents=v1` API and Codex executor `0.154.0`. The release workflow builds and smokes linux/amd64 and linux/arm64 before publishing the immutable version tag. Copy the digest-qualified reference from the successful **Publish OpenAI Codex Executor** workflow run:
 
-| Component | First compatible release |
+| Component | Intended compatible release |
 | --- | --- |
 | Everstack gateway | `v0.1.45` |
 | OpenAI Agents API | `agents=v1` |
@@ -47,7 +49,7 @@ The compatibility target is the `agents=v1` API and Codex executor `0.154.0`. Th
 | Python SDK (`everstack`) | `0.1.1` |
 | Go SDK (`github.com/everstacklabs/everstack/packages/sdks/everstack-go`) | Prepared as `v0.1.0`; unavailable until the public module tag is published and install-verified |
 
-The SDK versions in this table are release targets. Do not install them until the corresponding registry reports that exact version. The Go SDK source and public release workflow are prepared, but there is no installable tagged module at its declared module path yet.
+These are release targets, not a statement that the integration is generally available. Do not install an SDK version until its registry reports that exact version. The Go SDK source and public release workflow are prepared, but there is no installable tagged module at its declared module path yet.
 
 Firecracker does not pull this setting as an OCI image. It takes the suffix after the colon and opens a local file with that name under `FC_ROOTFS_DIR`. Once the immutable `openai-codex-0.154.0-r3` release exists in `everstacklabs/everstack`, download and verify both the compressed asset and expanded filesystem:
 
@@ -89,6 +91,8 @@ Open the owning instance's Admin console. Cloud's instance link uses the existin
 4. Submit a task and follow its saved progress.
 5. Find the session under **Sessions** and continue it after returning to the page. The runtime label distinguishes OpenAI sessions from Everstack sessions.
 
+The session detail uses the same transcript and composer interaction as native Agent sessions. Its compact runtime panel shows the fixed model, upstream state and sandbox readiness. Files appear in the secondary **Files** panel only when retained storage is available. A refresh error does not erase already saved history, but mutation controls stay disabled until current capabilities are confirmed.
+
 Review pending tool requests under **Approvals**. OpenAI approval history is not currently available in this view.
 
 **Create Agent** continues to create reusable Everstack agent definitions. Starting an OpenAI session does not create an Everstack definition, and native-only settings such as agent memory, peers, and deployments do not apply to it.
@@ -99,7 +103,7 @@ Only server-reported environment modes are selectable. A saved connection, a boo
 
 Log in with the existing Everstack device-login flow, then select the intended instance/context.
 
-Use `evs agents openai --help` and its `connections` and `sessions` subcommands for the exact command surface. Connection JSON is read from a file or stdin so credentials need not appear in process arguments.
+Use `evs agents openai --help` and its `connections` and `sessions` subcommands for the exact command surface. Create the connection in Admin, or provide connection JSON through a protected file or stdin so credentials never appear in process arguments. Do not place an OpenAI key directly in a shell command.
 
 Create a session request file:
 
@@ -108,10 +112,23 @@ Create a session request file:
   "connection_id": "your-everstack-connection-id",
   "idempotency_key": "a-unique-persisted-request-id",
   "model": "your-enabled-openai-model",
-  "environment": { "type": "self_hosted" },
-  "input": "Create tree.py to print the current directory tree. Run it and report the actual output."
+  "environment": { "type": "none" },
+  "input": "Suggest three small milestones for my first agent project."
 }
 ```
+
+Then create the session and page through its durable Everstack history:
+
+```bash
+evs agents openai sessions create --file openai-session.json > openai-session-result.json
+session_id="$(jq -er '.id' openai-session-result.json)"
+evs agents openai sessions events "$session_id" --after 0 --limit 100
+evs agents openai sessions get "$session_id"
+```
+
+For a sandbox task, change the environment to `{ "type": "self_hosted" }` only when the instance reports that mode, and ask for work that needs the connected `/workspace`. That path also requires the matching restricted executor key and the installed Firecracker guest described above.
+
+The CLI uses the currently selected, device-authenticated instance. Session IDs and event cursors are safe to persist. Treat response bodies and temporary artifact download URLs as sensitive operational data.
 
 Retain the request ID after a timeout. Check the saved session before retrying a creation or follow-up. Everstack does not promise exactly-once execution when the upstream outcome is unknown.
 
@@ -139,7 +156,7 @@ const history = await agents.sessions.events(session.id)
 console.log(session.status, history.data)
 ```
 
-A callback can supply a refreshed bearer token for each request. The resource never retries mutations automatically.
+A callback can supply a refreshed bearer token for each request. The resource never retries mutations automatically. Continue pagination with `history.next_cursor` while `history.has_more` is true.
 
 The Python SDK exposes `client.openai_agents`; the Go SDK exposes `client.OpenAIAgents`. Both use the same instance-owned session IDs and durable event cursor.
 
@@ -166,6 +183,8 @@ const download = await agents.sessions.artifactDownload(session.id, artifact.obj
 
 Omitting `destination` retains the input in storage without attaching it to the workspace. The Admin upload control accepts files up to 1 MiB. Storage quota and retention checks still apply. File export requires an existing file inside the session workspace.
 
+Retained inputs, exports and download links require a configured Everstack Storage service. In Everstack Cloud, that means the environment's managed-storage cell, bucket-scoped credential, tenant placement and gateway switch must all be enabled and healthy. A working Firecracker workspace alone does not make files durable. If storage is unavailable, use the conversation without files; do not interpret an empty Files panel as proof that an upload or export succeeded.
+
 | Capability | Supported behavior |
 | --- | --- |
 | Conversation | No-sandbox sessions and follow-ups with retained history |
@@ -176,6 +195,35 @@ Omitting `destination` retains the input in storage without attaching it to the 
 | Usage | Sparse provider-reported tokens; missing counters remain unavailable |
 | Upstream replay | Not supported by OpenAI; Everstack reconciles saved items |
 | Exactly-once side effects | Not promised across ambiguous failures; automatic re-execution is disabled |
+
+## API surface and common setup errors
+
+The CLI and SDKs use the instance-owned `/v1/openai-agents` endpoints:
+
+| Operation | Endpoint |
+| --- | --- |
+| Capabilities | `GET /v1/openai-agents/capabilities` |
+| Connections | `GET, POST /v1/openai-agents/connections` |
+| Sessions | `GET, POST /v1/openai-agents/sessions` |
+| Continue a session | `POST /v1/openai-agents/sessions/{session-id}/input` |
+| Durable history | `GET /v1/openai-agents/sessions/{session-id}/events` |
+| Cancel or delete | `POST .../cancel`, `DELETE /v1/openai-agents/sessions/{session-id}` |
+| Files and exports | `.../inputs`, `.../artifacts`, `.../artifacts/export` |
+| Usage | `GET /v1/openai-agents/sessions/{session-id}/usage` |
+| Approvals | `GET /v1/openai-agents/approvals`, `POST .../{approval-id}/resolve` |
+
+Every resource is scoped to the authenticated organization and instance. Use a device-login bearer token for writes; instance API keys are read-only for this integration. See [Authentication](/getting-started/authentication), the [native Everstack Agents API reference](/api-reference/agents), [Storage](/getting-started/storage), and [Sandboxes](/getting-started/sandboxes) for the surrounding Everstack contracts. The endpoint table above is the reference for the separate OpenAI Agents integration surface in this release.
+
+| Symptom | What to check |
+| --- | --- |
+| Connection validation returns 403 | The application key has `List models: Read`, the model is permitted, and the key belongs to the configured organization and project. |
+| Environment connection fails | The executor key and application key have the same organization, project and principal owner; the executor key is restricted to Environment connection. |
+| `self_hosted` is absent | The gateway has no supported Firecracker backend. Do not force an unreported mode. |
+| `self_hosted` is offered but startup fails | Read `last_error` and verify the named executor rootfs is installed on every eligible Firecracker host. Capability discovery does not validate that host file. |
+| Session remains pending or reports failed readiness | Read `last_error`; upstream session creation, sandbox creation and environment connection are separate phases. |
+| Files are unavailable | Verify the Storage service and, on Cloud, the managed-storage cell and tenant placement. The workspace and retained artifacts have different lifetimes. |
+| Usage says unavailable | OpenAI has not reported token counters for the saved turns. This does not mean zero usage or zero cost. |
+| Input or tool result says recovery is required | Preserve the idempotency key and inspect saved events. Do not create a new key or repeat an external side effect until the prior outcome is reconciled. |
 
 ## Readiness, recovery and cleanup
 
@@ -193,8 +241,8 @@ OpenAI retains session state. The Agents API currently supports US data residenc
 
 Provider-reported model usage is distinct from Everstack sandbox and retained-storage usage. Missing provider data must be shown as unavailable. Do not infer a zero balance, a zero charge, or an enforceable upstream spending cap from missing usage.
 
-## Qualification
+## Qualification status
 
-The implementation evidence is recorded in `docs/design/openai-agents-api-verification.md`. Protocol tests, a live upstream session, image validation, a local product test and a deployed Cloud/self-hosted journey are separate evidence levels.
+Protocol tests, a live upstream session, image validation, a local product test and a deployed Cloud/self-hosted journey are separate evidence levels. Passing one does not qualify the others. Check the release notes and your instance's capabilities before enabling this integration; this page does not claim a completed production release.
 
 Official references: [overview](https://developers.openai.com/api/docs/guides/agents-api/overview), [self-hosted environments](https://developers.openai.com/api/docs/guides/agents-api/environments/self-hosted), [sessions](https://developers.openai.com/api/docs/guides/agents-api/sessions).
