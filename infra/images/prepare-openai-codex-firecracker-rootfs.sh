@@ -6,7 +6,8 @@
 set -euo pipefail
 
 if [ ! -f infra/images/Dockerfile.openai-codex-firecracker-rootfs ] || \
-   [ ! -f services/sandbox-rootfs/converter/Dockerfile ]; then
+   [ ! -f services/sandbox-rootfs/converter/Dockerfile ] || \
+   [ ! -x infra/images/expand-gzip-sparse.sh ]; then
   echo "run this script from the Everstack repository root" >&2
   exit 2
 fi
@@ -48,6 +49,25 @@ cleanup() {
   fi
 }
 trap cleanup EXIT INT TERM
+
+release_rootfs_container() {
+  if [ -n "$ROOTFS_CONTAINER" ]; then
+    docker rm -f "$ROOTFS_CONTAINER" >/dev/null
+    ROOTFS_CONTAINER=""
+  fi
+}
+
+release_output_container() {
+  if [ -n "$OUTPUT_CONTAINER" ]; then
+    docker rm -f "$OUTPUT_CONTAINER" >/dev/null
+    OUTPUT_CONTAINER=""
+  fi
+}
+
+release_volume() {
+  volume="$1"
+  docker volume rm -f "$volume" >/dev/null
+}
 
 # Compose one Dockerfile so a docker-container buildx driver never needs to
 # resolve an intermediate local image through a registry.
@@ -106,6 +126,7 @@ EOF
     test "$(stat -c %u:%g /input/etc)" = 0:0
     test "$(stat -c %u:%g /input/workspace)" = 1000:1000
   '
+release_rootfs_container
 
 docker run --rm \
   -e INPUT_DIR=/input \
@@ -141,6 +162,11 @@ docker run --rm --entrypoint sh \
     check_owner /workspace 1000 1000
   '
 
+# Conversion and ownership validation no longer need the expanded input tree.
+# Releasing it here avoids retaining two complete filesystem copies while the
+# artifact is compressed and transferred to the host.
+release_volume "$ROOTFS_VOLUME"
+
 volume_digest="$(docker run --rm --entrypoint sh \
   -v "$OUTPUT_VOLUME:/output" everstack/rootfs-converter:local -ec '
     image="/output/openai-codex-0.154.0-r3.ext4"
@@ -156,7 +182,14 @@ OUTPUT_CONTAINER="$(docker create --entrypoint sh \
   -v "$OUTPUT_VOLUME:/output:ro" everstack/rootfs-converter:local)"
 docker cp "$OUTPUT_CONTAINER:/output/$ROOTFS_ALIAS.ext4.transfer.gz" "$TEMP_COMPRESSED"
 gzip -t -- "$TEMP_COMPRESSED"
-gzip -dc -- "$TEMP_COMPRESSED" > "$TEMP_OUTPUT"
+
+# The verified compressed host copy and the captured digest are sufficient to
+# validate expansion. Drop the container and Docker volume before allocating
+# the 4 GiB host output so both full ext4 copies never coexist.
+release_output_container
+release_volume "$OUTPUT_VOLUME"
+
+infra/images/expand-gzip-sparse.sh "$TEMP_COMPRESSED" "$TEMP_OUTPUT"
 test -s "$TEMP_OUTPUT"
 if command -v sha256sum >/dev/null 2>&1; then
   digest="$(sha256sum "$TEMP_OUTPUT" | cut -d ' ' -f 1)"
