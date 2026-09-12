@@ -60,6 +60,7 @@ func TestLiveOpenAIAgentFunctionRequiredAction(t *testing.T) {
 		"../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql",
 		"../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql",
 		"../../database/migrations/sql/postgres/openai_agent_tools_20260911010000/up.sql",
+		"../../database/migrations/sql/postgres/openai_agent_tool_result_delivery_20260912000000/up.sql",
 		"../../database/migrations/sql/postgres/openai_agents_usage_20260911160000/up.sql",
 	} {
 		migration, readErr := os.ReadFile(migrationPath)

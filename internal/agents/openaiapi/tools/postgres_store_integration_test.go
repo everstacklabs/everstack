@@ -31,6 +31,7 @@ func TestPostgresStoreClaimsGrantsAndApprovals(t *testing.T) {
 	if _, err = db.Exec(`SET search_path TO ` + schema); err != nil {
 		t.Fatal(err)
 	}
+	db.SetMaxOpenConns(1)
 	for _, path := range []string{
 		"../../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql",
 		"../../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql",
@@ -60,6 +61,20 @@ func TestPostgresStoreClaimsGrantsAndApprovals(t *testing.T) {
  VALUES ($1,$2,$3,'openai_agents',$4,'test-model','none','running','pending','active',$5,'fingerprint',$6)`, sid, owner.OrganizationID, owner.InstanceID, connectionID, uuid.NewString(), owner.PrincipalID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec(`INSERT INTO openai_agent_tool_calls (organization_id,instance_id,session_id,turn_id,call_id,tool_name,status,result_json) VALUES ($1,$2,$3,'legacy-turn','legacy-call','legacy-tool','completed','{}')`, owner.OrganizationID, owner.InstanceID, sid); err != nil {
+		t.Fatal(err)
+	}
+	deliveryMigration, err := os.ReadFile("../../../database/migrations/sql/postgres/openai_agent_tool_result_delivery_20260912000000/up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(string(deliveryMigration)); err != nil {
+		t.Fatal(err)
+	}
+	var deliveryStatus string
+	if err = db.Get(&deliveryStatus, `SELECT delivery_status FROM openai_agent_tool_calls WHERE organization_id=$1 AND instance_id=$2 AND session_id=$3 AND turn_id='legacy-turn' AND call_id='legacy-call'`, owner.OrganizationID, owner.InstanceID, sid); err != nil || deliveryStatus != "uncertain" {
+		t.Fatalf("legacy delivery status=%q err=%v", deliveryStatus, err)
+	}
 	store, _ := NewPostgresStore(db, time.Minute)
 	grant := Grant{Kind: "function", ResourceID: "fn", Name: "run", UpstreamName: "function__run"}
 	if err = store.BindSession(ctx, owner, sid, []Grant{grant}); err != nil {
@@ -84,9 +99,62 @@ func TestPostgresStoreClaimsGrantsAndApprovals(t *testing.T) {
 	if err = store.CompleteCall(ctx, owner, in, want); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.Get(&deliveryStatus, `SELECT delivery_status FROM openai_agent_tool_calls WHERE organization_id=$1 AND instance_id=$2 AND session_id=$3 AND turn_id=$4 AND call_id=$5`, callKey(owner, in)...); err != nil || deliveryStatus != "pending" {
+		t.Fatalf("new delivery status=%q err=%v", deliveryStatus, err)
+	}
 	prior, acquired, err := store.BeginCall(ctx, owner, in)
 	if err != nil || acquired || prior == nil || prior.Output != want.Output {
 		t.Fatalf("saved result=%v acquired=%v err=%v", prior, acquired, err)
+	}
+	claims := make(chan bool, 2)
+	db2, err := sqlx.Connect("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	if _, err = db2.Exec(`SET search_path TO ` + schema); err != nil {
+		t.Fatal(err)
+	}
+	db2.SetMaxOpenConns(1)
+	storeB, _ := NewPostgresStore(db2, time.Minute)
+	for i, token := range []string{"holder-a", "holder-b"} {
+		claimStore := store
+		if i == 1 {
+			claimStore = storeB
+		}
+		go func(token string, claimStore *PostgresStore) {
+			claimed, _, claimErr := claimStore.ClaimDelivery(ctx, owner, in, token, time.Minute)
+			if claimErr != nil {
+				t.Errorf("claim %s: %v", token, claimErr)
+			}
+			claims <- claimed
+		}(token, claimStore)
+	}
+	claimedCount := 0
+	for range 2 {
+		if <-claims {
+			claimedCount++
+		}
+	}
+	if claimedCount != 1 {
+		t.Fatalf("concurrent delivery claims=%d, want 1", claimedCount)
+	}
+	var firstToken string
+	if err = db.Get(&firstToken, `SELECT delivery_token FROM openai_agent_tool_calls WHERE organization_id=$1 AND instance_id=$2 AND session_id=$3 AND turn_id=$4 AND call_id=$5`, callKey(owner, in)...); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`UPDATE openai_agent_tool_calls SET delivery_claimed_until=NOW()-INTERVAL '1 second' WHERE organization_id=$1 AND instance_id=$2 AND session_id=$3 AND turn_id=$4 AND call_id=$5`, callKey(owner, in)...); err != nil {
+		t.Fatal(err)
+	}
+	claimed, recovery, err := store.ClaimDelivery(ctx, owner, in, "holder-new", time.Minute)
+	if err != nil || !claimed || recovery != "expired" {
+		t.Fatalf("takeover claimed=%v recovery=%q err=%v", claimed, recovery, err)
+	}
+	if err = store.CompleteDelivery(ctx, owner, in, firstToken); err == nil {
+		t.Fatal("stale holder completed replacement claim")
+	}
+	if err = store.CompleteDelivery(ctx, owner, in, "holder-new"); err != nil {
+		t.Fatal(err)
 	}
 
 	gate, _ := NewPostgresApprovalGate(db, time.Minute)
