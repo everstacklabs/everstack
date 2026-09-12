@@ -63,7 +63,7 @@ gzip -d openai-codex-0.154.0-r3.ext4.gz
 sha256sum -c openai-codex-0.154.0-r3.ext4.sha256
 ```
 
-Do not install from a workflow artifact or use these commands before the exact public release exists. To reproduce the artifact from source, run `infra/images/prepare-openai-codex-firecracker-rootfs.sh dist/firecracker-rootfs` from the repository root. The recipe requires anonymous access to its digest-pinned `ghcr.io/everstacklabs/sandbox-rootfs` base; publication fails if that base manifest is not publicly readable.
+Do not install from a workflow artifact or use these commands before the exact public release exists. To build and qualify an artifact from source, run `infra/images/prepare-openai-codex-firecracker-rootfs.sh dist/firecracker-rootfs` from the repository root. The script composes the checked-in canonical sandbox rootfs recipe with a public digest-pinned Ubuntu amd64 base, then applies the pinned Codex overlay. Package repositories used by Ubuntu, NodeSource, Go modules and npm remain network inputs, so the resulting ext4 checksum is authoritative for that qualification run; rebuilding is not assumed to reproduce identical bytes.
 
 Copy `openai-codex-0.154.0-r3.ext4` and its checksum to every Firecracker host, verify the checksum there, and install the image as:
 

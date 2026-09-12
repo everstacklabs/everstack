@@ -12,6 +12,8 @@ if [ ! -f infra/images/Dockerfile.openai-codex-firecracker-rootfs ] || \
 fi
 
 ROOTFS_ALIAS="openai-codex-0.154.0-r3"
+SOURCE_REVISION="$(git rev-parse HEAD)"
+UBUNTU_BASE="docker.io/library/ubuntu:22.04@sha256:281c5745f657873d78e5531fc5ba8575f46ab7769b94550ac99543f122679986"
 ROOTFS_SIZE_MB="${ROOTFS_SIZE_MB:-4096}"
 OUTPUT_DIR="${1:-dist/firecracker-rootfs}"
 mkdir -p "$OUTPUT_DIR"
@@ -22,6 +24,7 @@ TEMP_OUTPUT="$OUTPUT_PATH.tmp.$$"
 TEMP_CHECKSUM="$CHECKSUM_PATH.tmp.$$"
 ROOTFS_CONTAINER=""
 OUTPUT_CONTAINER=""
+TEMP_DIR=""
 ROOTFS_VOLUME="everstack-openai-rootfs-$$"
 OUTPUT_VOLUME="everstack-openai-output-$$"
 
@@ -39,26 +42,44 @@ cleanup() {
   fi
   docker volume rm -f "$ROOTFS_VOLUME" "$OUTPUT_VOLUME" >/dev/null 2>&1 || true
   rm -f "$TEMP_OUTPUT" "$TEMP_CHECKSUM"
+  if [ -n "$TEMP_DIR" ]; then
+    rm -rf "$TEMP_DIR"
+  fi
 }
 trap cleanup EXIT INT TERM
 
+# Compose one Dockerfile so a docker-container buildx driver never needs to
+# resolve an intermediate local image through a registry.
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/everstack-openai-recipe.XXXXXX")"
+sed "s|^FROM ubuntu:22.04$|FROM $UBUNTU_BASE|" \
+  services/sandbox-rootfs/Dockerfile > "$TEMP_DIR/Dockerfile.composed"
+sed -n '/^USER root$/,$p' infra/images/Dockerfile.openai-codex-firecracker-rootfs \
+  >> "$TEMP_DIR/Dockerfile.composed"
+grep -Fxq "FROM $UBUNTU_BASE" "$TEMP_DIR/Dockerfile.composed"
+grep -Fq 'ARG CODEX_VERSION=0.154.0' "$TEMP_DIR/Dockerfile.composed"
+
 docker buildx build \
+  --build-arg VERSION="openai-codex-base" \
+  --build-arg REVISION="$SOURCE_REVISION" \
   --platform linux/amd64 \
+  --build-arg SOURCE_REVISION="$SOURCE_REVISION" \
   --load \
-  --file infra/images/Dockerfile.openai-codex-firecracker-rootfs \
+  --file "$TEMP_DIR/Dockerfile.composed" \
   --tag "everstack/openai-codex-firecracker-rootfs:$ROOTFS_ALIAS" \
   .
 
 docker run --rm --platform linux/amd64 \
+  -e EXPECTED_SOURCE_REVISION="$SOURCE_REVISION" \
   "everstack/openai-codex-firecracker-rootfs:$ROOTFS_ALIAS" sh -ec '
     test "$(codex --version)" = "codex-cli 0.154.0"
     codex exec-server --help >/dev/null
     test -x /usr/local/bin/sandbox-agent
     test "$(cat /etc/everstack-rootfs-version)" = \
-      "openai-codex-0.154.0-r3-base-673aaa179114"
+      "openai-codex-0.154.0-r3-source-$EXPECTED_SOURCE_REVISION"
   '
 
-docker build \
+docker buildx build \
+  --load \
   --file services/sandbox-rootfs/converter/Dockerfile \
   --tag everstack/rootfs-converter:local \
   services/sandbox-rootfs/converter
