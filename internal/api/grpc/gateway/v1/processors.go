@@ -55,7 +55,7 @@ func updateProviderLatency(d time.Duration) {
 func ProviderLatencyMsEWMA() int64 { return atomic.LoadInt64(&providerLatencyMsEWMA) }
 
 // Shared handler for ChatCompletion across Connect & gRPC
-func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.ChatCompletionRequest, send func(*gatewaypb.ChatCompletionResponse) error) error {
+func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.ChatCompletionRequest, send func(*gatewaypb.ChatCompletionResponse) error) (err error) {
 	// Per-tenant function-calling gate. Reject if the request includes
 	// `tools` while the tenant has function calling disabled. The chat
 	// itself still works without tools so we don't block the whole call.
@@ -90,6 +90,23 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		telemetry.WithRequestID(correlationID),
 	)
 	defer span.End()
+
+	// Error exits have to mark this span, not just the inner provider span.
+	// Both the trace's status and trace_metrics_hourly's error_count read the
+	// status of gateway.chat.completion, so a failure that leaves it Unset is
+	// reported as a successful request: the traces view shows a green row for a
+	// 500 and the dashboard error rate stays at zero. Individual paths below
+	// already stamp it, but only the ones that were noticed; this catches every
+	// remaining exit. Registered after span.End() so it runs first, and setting
+	// Error twice is idempotent. The description stays fixed because an upstream
+	// provider error can quote the tenant's provider key back at us; RecordError
+	// carries the detail.
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "request failed")
+		}
+	}()
 
 	meter := newInferenceMeter(ctx, base, correlationID)
 	defer meter.settle(ctx)
