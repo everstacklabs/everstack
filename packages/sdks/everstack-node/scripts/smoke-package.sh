@@ -33,10 +33,13 @@ cd "$consumer_dir"
 npm init -y >/dev/null
 npm install "$package_tarball" >&2
 node --input-type=module <<'NODE'
-import { Everstack, OpenAIAgents } from "@everstack/node";
+import { Everstack, OpenAIAgents, OpenAIAgentsService } from "@everstack/node";
 const client = new Everstack({ baseUrl: "http://127.0.0.1:1", accessToken: "package-smoke-test" });
 if (!(client.openaiAgents instanceof OpenAIAgents)) {
   throw new Error("OpenAI Agents resource is unavailable from the packed SDK");
+}
+if (OpenAIAgentsService.typeName !== "everstack.openai_agents.v1.OpenAIAgentsService") {
+  throw new Error("OpenAI Agents ConnectRPC service descriptor is unavailable from the packed SDK");
 }
 NODE
 

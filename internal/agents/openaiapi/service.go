@@ -71,6 +71,52 @@ func (s *Service) SetUsageRecorder(usage *usagepkg.Recorder)           { s.usage
 func (s *Service) SetArtifacts(artifacts ArtifactController)           { s.artifacts = artifacts }
 func (s *Service) SetRecoveryAuthorizer(authorizer RecoveryAuthorizer) { s.recoveryAuth = authorizer }
 
+func (s *Service) UploadSessionInput(ctx context.Context, o Ownership, id, name, contentType string, content []byte, destination string) (*ArtifactDTO, error) {
+	if err := authorize(o, "session:write"); err != nil {
+		return nil, err
+	}
+	if s.artifacts == nil {
+		return nil, ErrUnavailable
+	}
+	return s.artifacts.Upload(ctx, o, id, name, contentType, content, destination)
+}
+func (s *Service) ListSessionArtifacts(ctx context.Context, o Ownership, id string) ([]ArtifactDTO, error) {
+	if err := authorize(o, "session:read"); err != nil {
+		return nil, err
+	}
+	if s.artifacts == nil {
+		return nil, ErrUnavailable
+	}
+	return s.artifacts.List(ctx, o, id)
+}
+func (s *Service) ExportSessionArtifact(ctx context.Context, o Ownership, id, path string) (*ArtifactDTO, error) {
+	if err := authorize(o, "session:write"); err != nil {
+		return nil, err
+	}
+	if s.artifacts == nil {
+		return nil, ErrUnavailable
+	}
+	return s.artifacts.Export(ctx, o, id, path)
+}
+func (s *Service) GetArtifactDownload(ctx context.Context, o Ownership, id, objectID string) (*ArtifactDownload, error) {
+	if err := authorize(o, "session:read"); err != nil {
+		return nil, err
+	}
+	if s.artifacts == nil {
+		return nil, ErrUnavailable
+	}
+	return s.artifacts.Download(ctx, o, id, objectID)
+}
+func (s *Service) DeleteSessionArtifact(ctx context.Context, o Ownership, id, objectID string) error {
+	if err := authorize(o, "session:write"); err != nil {
+		return err
+	}
+	if s.artifacts == nil {
+		return ErrUnavailable
+	}
+	return s.artifacts.Delete(ctx, o, id, objectID)
+}
+
 func (s *Service) Close(ctx context.Context) error {
 	s.supervisorMu.Lock()
 	s.closing = true

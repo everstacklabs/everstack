@@ -5,7 +5,7 @@ description: Connect an OpenAI-managed agent to an Everstack instance and its is
 
 The OpenAI Agents API runs the agent harness at OpenAI. Everstack owns the connection to your project, maps each session to its instance, and provides isolated compute when you select an Everstack sandbox. Manage these sessions in the existing **Agents** area alongside Everstack sessions; OpenAI sessions do not use a separate dashboard.
 
-This integration is undergoing release qualification. A no-sandbox session and parts of the Firecracker path have been tested independently, but the complete managed-storage, sandbox, SDK and browser journey has not passed as one deployed production flow. Treat the capability and environment modes returned by your instance as authoritative.
+This integration is undergoing release qualification. The complete development journey, including Firecracker compute, retained files, SDK follow-up, browser review and cleanup, passed at the qualified source revision. Production rollout and final native RPC qualification remain pending. Treat the capability and environment modes returned by your instance as authoritative.
 
 ## Credentials
 
@@ -34,7 +34,7 @@ Server-controlled configuration:
 - `EVS_OPENAI_AGENTS_EXECUTOR_IMAGE`: the executor template alias. For Firecracker, use `everstack/openai-codex-firecracker-rootfs:openai-codex-0.154.0-r3` after installing and verifying the matching ext4 file on every Firecracker host.
 - `EVS_OPENAI_AGENTS_BASE_URL`: optional upstream API URL override for trusted deployments and protocol testing.
 
-Self-hosted executor environments require a configured Firecracker or remote Firecracker Agent sandbox backend. Docker and Kubernetes are not available for OpenAI executor environments in this release. The pinned r3 Firecracker guest and restricted-key connection have been qualified independently; the complete retained-file journey remains a separate release gate.
+Self-hosted executor environments require a configured Firecracker or remote Firecracker Agent sandbox backend. Docker and Kubernetes are not available for OpenAI executor environments in this release. The pinned r3 Firecracker guest, restricted-key connection and retained-file journey have passed development qualification; production remains a separate release gate.
 
 Do not give customers arbitrary upstream URL overrides. The application key is attached to upstream requests.
 
@@ -51,12 +51,12 @@ The compatibility target is the `agents=v1` API and Codex executor `0.154.0`. Th
 
 These are release targets, not a statement that the integration is generally available. Do not install an SDK version until its registry reports that exact version. The Go SDK source and public release workflow are prepared, but there is no installable tagged module at its declared module path yet.
 
-Firecracker does not pull this setting as an OCI image. It takes the suffix after the colon and opens a local file with that name under `FC_ROOTFS_DIR`. Once the immutable `openai-codex-0.154.0-r3` release exists in `everstacklabs/everstack`, download and verify both the compressed asset and expanded filesystem:
+Firecracker does not pull this setting as an OCI image. It takes the suffix after the colon and opens a local file with that name under `FC_ROOTFS_DIR`. Once the immutable `openai-codex-0.154.0-r3` release exists in `everstacklabs/releases`, download and verify both the compressed asset and expanded filesystem:
 
 ```bash
 mkdir -p dist/firecracker-rootfs
 cd dist/firecracker-rootfs
-base_url='https://github.com/everstacklabs/everstack/releases/download/openai-codex-0.154.0-r3'
+base_url='https://github.com/everstacklabs/releases/releases/download/openai-codex-0.154.0-r3'
 curl -fLO "$base_url/openai-codex-0.154.0-r3.ext4.gz"
 curl -fLO "$base_url/openai-codex-0.154.0-r3.ext4.gz.sha256"
 curl -fLO "$base_url/openai-codex-0.154.0-r3.ext4.sha256"
@@ -198,7 +198,50 @@ Retained inputs, exports and download links require a configured Everstack Stora
 
 ## API surface and common setup errors
 
-The CLI and SDKs use the instance-owned `/v1/openai-agents` endpoints:
+Choose the transport that fits your client:
+
+- **REST** uses the instance-owned `/v1/openai-agents` paths below and is what the CLI and language SDK resources call.
+- **ConnectRPC** uses `everstack.openai_agents.v1.OpenAIAgentsService` over HTTP/1.1 or HTTP/2 with Connect framing.
+- **gRPC** uses the same protobuf service over HTTP/2.
+
+The generated protobuf messages and RPC methods are the contract for gRPC and ConnectRPC. The Connect JSON reference documents their procedure-style POST paths. The separate REST reference is maintained from the custom HTTP handler's wire contract. All three transports apply the same authenticated organization and instance scope, permissions, durable idempotency intent, and cleanup rules. REST clients must keep creation and input idempotency keys across ambiguous outcomes; switching transports or minting a new key does not make an unknown mutation safe to repeat.
+
+Connect JSON clients use the generated service descriptor and attach the Everstack bearer token to each request:
+
+```ts
+import { createClient } from '@connectrpc/connect'
+import { createConnectTransport } from '@connectrpc/connect-node'
+import { OpenAIAgentsService } from '@everstack/node'
+
+const transport = createConnectTransport({
+  baseUrl: process.env.EVS_API_URL!,
+  httpVersion: '2',
+  useBinaryFormat: false,
+  interceptors: [(next) => async (request) => {
+    request.header.set('Authorization', `Bearer ${process.env.EVS_ACCESS_TOKEN!}`)
+    return next(request)
+  }],
+})
+const rpc = createClient(OpenAIAgentsService, transport)
+const capabilities = await rpc.getCapabilities({})
+```
+
+For native gRPC, use TLS and the generated Go client. The target is the gateway authority without an `https://` prefix:
+
+```go
+creds := credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
+conn, err := grpc.NewClient(os.Getenv("EVS_GRPC_TARGET"), grpc.WithTransportCredentials(creds))
+if err != nil { log.Fatal(err) }
+defer conn.Close()
+
+client := openaiagents.NewOpenAIAgentsServiceClient(conn)
+ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+os.Getenv("EVS_ACCESS_TOKEN"))
+capabilities, err := client.GetCapabilities(ctx, &openaiagents.GetCapabilitiesRequest{})
+```
+
+Use imports from `google.golang.org/grpc`, `google.golang.org/grpc/credentials`, `google.golang.org/grpc/metadata`, and `github.com/everstacklabs/everstack/pkg/grpc/everstack/openai_agents/v1`. Keep credentials in environment or an approved credential provider, not source code.
+
+REST endpoints:
 
 | Operation | Endpoint |
 | --- | --- |
@@ -212,7 +255,11 @@ The CLI and SDKs use the instance-owned `/v1/openai-agents` endpoints:
 | Usage | `GET /v1/openai-agents/sessions/{session-id}/usage` |
 | Approvals | `GET /v1/openai-agents/approvals`, `POST .../{approval-id}/resolve` |
 
-Every resource is scoped to the authenticated organization and instance. Use a device-login bearer token for writes; instance API keys are read-only for this integration. See [Authentication](/getting-started/authentication), the [native Everstack Agents API reference](/api-reference/agents), [Storage](/getting-started/storage), and [Sandboxes](/getting-started/sandboxes) for the surrounding Everstack contracts. The endpoint table above is the reference for the separate OpenAI Agents integration surface in this release.
+Every resource is scoped to the authenticated organization and instance. Use a device-login bearer token for writes; instance API keys are read-only for this integration. List-session-events pagination uses Everstack's durable `after` cursor and bounded `limit`; advance with `next_cursor` while `has_more` is true. It is separate from the non-replayable upstream stream cursor.
+
+Usage counters are optional. A reported or unavailable response may omit `input_tokens`, `output_tokens`, `total_tokens`, and `updated_at`; generated protobuf clients represent those absent counters as unset optional fields. Do not turn absence into zero.
+
+See [Authentication](/getting-started/authentication), the [OpenAI Agents REST reference](/api-reference/openai-agents-rest), the [OpenAI Agents Connect JSON reference](/api-reference/openai-agents), the [native Everstack Agents API reference](/api-reference/agents), [Storage](/getting-started/storage), and [Sandboxes](/getting-started/sandboxes) for the surrounding contracts.
 
 | Symptom | What to check |
 | --- | --- |

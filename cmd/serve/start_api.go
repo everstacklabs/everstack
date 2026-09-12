@@ -60,6 +60,7 @@ import (
 	modelmetricssvc "github.com/everstacklabs/everstack/internal/api/grpc/modelmetrics/v1"
 	observability "github.com/everstacklabs/everstack/internal/api/grpc/observability/v1"
 	onboardingsvc "github.com/everstacklabs/everstack/internal/api/grpc/onboarding/v1"
+	openaiagentssvc "github.com/everstacklabs/everstack/internal/api/grpc/openai_agents/v1"
 	prompts "github.com/everstacklabs/everstack/internal/api/grpc/prompts/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
 	grpcmw "github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
@@ -2608,6 +2609,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					}
 				}
 				openAIAgentsService = service
+				if err := apis.RegisterService(ctx, openaiagentssvc.NewServer(service, func() (bool, string) {
+					return enterprise.LicenseMonitorFromContext(ctx).IsSpendBlocked()
+				})); err != nil {
+					return nil, err
+				}
 				authorizationDB := cookieSessionAuthDB
 				if authorizationDB == nil {
 					authorizationDB = agentsDB

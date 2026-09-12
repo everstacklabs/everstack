@@ -164,6 +164,18 @@ type OpenAIAgentUsage struct {
 	UpdatedAt    string `json:"updated_at,omitempty"`
 	Source       string `json:"source"`
 }
+type OpenAIAgentCapabilities struct {
+	Enabled              bool     `json:"enabled"`
+	Provider             string   `json:"provider"`
+	EnvironmentModes     []string `json:"environment_modes"`
+	ToolTypes            []string `json:"tool_types"`
+	FileOperations       []string `json:"file_operations"`
+	ExecutorVersion      string   `json:"executor_version,omitempty"`
+	Readiness            string   `json:"readiness"`
+	CanManageConnections bool     `json:"can_manage_connections"`
+	CanRunSessions       bool     `json:"can_run_sessions"`
+	CanResolveApprovals  bool     `json:"can_resolve_approvals"`
+}
 
 type OpenAIAgentsResource struct {
 	Connections *OpenAIAgentConnectionsResource
@@ -176,6 +188,12 @@ type OpenAIAgentApprovalsResource struct{ t *Transport }
 
 func newOpenAIAgentsResource(t *Transport) *OpenAIAgentsResource {
 	return &OpenAIAgentsResource{Connections: &OpenAIAgentConnectionsResource{t: t}, Sessions: &OpenAIAgentSessionsResource{t: t}, Approvals: &OpenAIAgentApprovalsResource{t: t}}
+}
+
+func (r *OpenAIAgentsResource) Capabilities(ctx context.Context) (OpenAIAgentCapabilities, error) {
+	var out OpenAIAgentCapabilities
+	err := openAIRequest(r.Connections.t, ctx, http.MethodGet, openAIAgentsPath+"/capabilities", nil, &out)
+	return out, err
 }
 
 func resourceID(id string) (string, error) {

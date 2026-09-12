@@ -1,6 +1,7 @@
 package openaiapi
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -181,7 +182,7 @@ func (h *HTTPHandler) sessions(w http.ResponseWriter, r *http.Request, o Ownersh
 			writeError(w, ErrUnavailable)
 			return
 		}
-		v, e := h.service.artifacts.Upload(r.Context(), o, p[0], in.Filename, in.ContentType, b, in.Destination)
+		v, e := h.service.UploadSessionInput(r.Context(), o, p[0], in.Filename, in.ContentType, b, in.Destination)
 		writeResult(w, v, e, http.StatusCreated)
 		return
 	}
@@ -194,7 +195,7 @@ func (h *HTTPHandler) sessions(w http.ResponseWriter, r *http.Request, o Ownersh
 			writeError(w, ErrUnavailable)
 			return
 		}
-		v, e := h.service.artifacts.List(r.Context(), o, p[0])
+		v, e := h.service.ListSessionArtifacts(r.Context(), o, p[0])
 		writeResult(w, map[string]any{"data": v}, e, http.StatusOK)
 		return
 	}
@@ -213,7 +214,7 @@ func (h *HTTPHandler) sessions(w http.ResponseWriter, r *http.Request, o Ownersh
 			writeError(w, ErrUnavailable)
 			return
 		}
-		v, e := h.service.artifacts.Export(r.Context(), o, p[0], in.Path)
+		v, e := h.service.ExportSessionArtifact(r.Context(), o, p[0], in.Path)
 		writeResult(w, v, e, http.StatusCreated)
 		return
 	}
@@ -226,7 +227,7 @@ func (h *HTTPHandler) sessions(w http.ResponseWriter, r *http.Request, o Ownersh
 			writeError(w, ErrUnavailable)
 			return
 		}
-		v, e := h.service.artifacts.Download(r.Context(), o, p[0], p[2])
+		v, e := h.service.GetArtifactDownload(r.Context(), o, p[0], p[2])
 		writeResult(w, v, e, http.StatusOK)
 		return
 	}
@@ -239,14 +240,20 @@ func (h *HTTPHandler) sessions(w http.ResponseWriter, r *http.Request, o Ownersh
 			writeError(w, ErrUnavailable)
 			return
 		}
-		e := h.service.artifacts.Delete(r.Context(), o, p[0], p[2])
+		e := h.service.DeleteSessionArtifact(r.Context(), o, p[0], p[2])
 		writeResult(w, map[string]bool{"deleted": e == nil}, e, http.StatusOK)
 		return
 	}
 	writeMethod(w)
 }
 func ownershipFromContext(r *http.Request) (Ownership, error) {
-	ctx := r.Context()
+	return OwnershipFromContext(r.Context())
+}
+
+// OwnershipFromContext derives OpenAI Agents scope exclusively from verified
+// authentication middleware state. Transports must never accept these values
+// from request payloads.
+func OwnershipFromContext(ctx context.Context) (Ownership, error) {
 	if !contextkeys.HasVerifiedTenantPrincipal(ctx) {
 		return Ownership{}, ErrForbidden
 	}
@@ -310,3 +317,7 @@ func writeError(w http.ResponseWriter, err error) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": sanitizeError(err.Error())}})
 }
 func writeMethod(w http.ResponseWriter) { writeError(w, ErrNotFound) }
+
+// SanitizeError removes credentials and sensitive URLs before a transport
+// exposes an internal error message to a caller.
+func SanitizeError(message string) string { return sanitizeError(message) }

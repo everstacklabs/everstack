@@ -2,7 +2,16 @@ import json
 
 import httpx
 
-from everstack import Everstack
+from everstack import (
+    AsyncOpenAIAgents,
+    AsyncEverstack,
+    Everstack,
+    OpenAIAgentApproval,
+    OpenAIAgentArtifact,
+    OpenAIAgentCapabilities,
+    OpenAIAgentUsage,
+    OpenAIAgents,
+)
 
 
 def test_openai_agents_session_protocol_and_durable_cursor() -> None:
@@ -73,6 +82,72 @@ def test_openai_agents_supports_bearer_without_placeholder_api_key() -> None:
         transport=httpx.MockTransport(handler),
     )
     assert client.openai_agents.connections.list() == []
+
+
+def test_openai_agents_capabilities_and_public_exports() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path == "/v1/openai-agents/capabilities"
+        return httpx.Response(
+            200,
+            json={
+                "enabled": True,
+                "provider": "openai_agents",
+                "environment_modes": ["none"],
+                "tool_types": [],
+                "file_operations": [],
+                "readiness": "ready",
+                "can_manage_connections": False,
+                "can_run_sessions": True,
+                "can_resolve_approvals": False,
+            },
+        )
+
+    client = Everstack(api_key="pk", base_url="https://example.test")
+    client._transport._client = httpx.Client(
+        base_url="https://example.test", transport=httpx.MockTransport(handler)
+    )
+    capabilities = client.openai_agents.capabilities()
+    assert capabilities["environment_modes"] == ["none"]
+    assert "executor_version" not in capabilities
+    assert OpenAIAgents.__name__ == "OpenAIAgents"
+    assert AsyncOpenAIAgents.__name__ == "AsyncOpenAIAgents"
+    assert OpenAIAgentCapabilities.__name__ == "OpenAIAgentCapabilities"
+    assert OpenAIAgentArtifact.__name__ == "OpenAIAgentArtifact"
+    assert OpenAIAgentApproval.__name__ == "OpenAIAgentApproval"
+    assert OpenAIAgentUsage.__name__ == "OpenAIAgentUsage"
+
+
+async def test_async_openai_agents_capabilities() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path == "/v1/openai-agents/capabilities"
+        return httpx.Response(
+            200,
+            json={
+                "enabled": True,
+                "provider": "openai_agents",
+                "environment_modes": ["none", "self_hosted"],
+                "tool_types": ["function", "mcp"],
+                "file_operations": ["upload", "download"],
+                "readiness": "ready",
+                "can_manage_connections": True,
+                "can_run_sessions": True,
+                "can_resolve_approvals": True,
+            },
+        )
+
+    client = AsyncEverstack(api_key="pk", base_url="https://example.test")
+    await client._transport._client.aclose()
+    client._transport._client = httpx.AsyncClient(
+        base_url="https://example.test", transport=httpx.MockTransport(handler)
+    )
+    try:
+        capabilities = await client.openai_agents.capabilities()
+        assert capabilities["file_operations"] == ["upload", "download"]
+        assert "executor_version" not in capabilities
+    finally:
+        await client._transport._client.aclose()
 
 
 def test_openai_agents_final_tool_artifact_approval_and_usage_routes() -> None:

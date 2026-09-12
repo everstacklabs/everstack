@@ -125,6 +125,24 @@ func TestOpenAIAgentsSupportsBearerWithoutPlaceholderAPIKey(t *testing.T) {
 	}
 }
 
+func TestOpenAIAgentsCapabilities(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/openai-agents/capabilities" {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"enabled":true,"provider":"openai_agents","environment_modes":["none"],"tool_types":[],"file_operations":[],"readiness":"ready","can_manage_connections":false,"can_run_sessions":true,"can_resolve_approvals":false}`))
+	}))
+	defer srv.Close()
+	c := NewClient("pk", WithBaseURL(srv.URL))
+	capabilities, err := c.OpenAIAgents.Capabilities(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !capabilities.Enabled || capabilities.Provider != "openai_agents" || capabilities.ExecutorVersion != "" || len(capabilities.EnvironmentModes) != 1 || !capabilities.CanRunSessions {
+		t.Fatalf("capabilities=%#v", capabilities)
+	}
+}
+
 func TestOpenAIAgentsFinalToolArtifactApprovalAndUsageRoutes(t *testing.T) {
 	seen := map[string]bool{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

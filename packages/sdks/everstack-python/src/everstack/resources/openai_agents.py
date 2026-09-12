@@ -88,6 +88,19 @@ class OpenAIAgentUsage(TypedDict, total=False):
     source: str
 
 
+class OpenAIAgentCapabilities(TypedDict, total=False):
+    enabled: bool
+    provider: str
+    environment_modes: List[str]
+    tool_types: List[str]
+    file_operations: List[str]
+    executor_version: str
+    readiness: str
+    can_manage_connections: bool
+    can_run_sessions: bool
+    can_resolve_approvals: bool
+
+
 def _id(value: str) -> str:
     if not value or value in (".", ".."):
         raise ValueError("A resource ID is required")
@@ -220,9 +233,13 @@ class OpenAIAgents:
     """OpenAI Agents resources. Mutations are never retried automatically."""
 
     def __init__(self, transport: Transport) -> None:
+        self._t = transport
         self.connections = OpenAIAgentConnections(transport)
         self.sessions = OpenAIAgentSessions(transport)
         self.approvals = OpenAIAgentApprovals(transport)
+
+    def capabilities(self) -> OpenAIAgentCapabilities:
+        return cast(OpenAIAgentCapabilities, self._t.request("GET", f"{ROOT}/capabilities"))
 
 
 class OpenAIAgentApprovals:
@@ -348,9 +365,16 @@ class AsyncOpenAIAgentSessions:
 
 class AsyncOpenAIAgents:
     def __init__(self, transport: AsyncTransport) -> None:
+        self._t = transport
         self.connections = AsyncOpenAIAgentConnections(transport)
         self.sessions = AsyncOpenAIAgentSessions(transport)
         self.approvals = AsyncOpenAIAgentApprovals(transport)
+
+    async def capabilities(self) -> OpenAIAgentCapabilities:
+        return cast(
+            OpenAIAgentCapabilities,
+            await self._t.request("GET", f"{ROOT}/capabilities"),
+        )
 
 
 class AsyncOpenAIAgentApprovals:
