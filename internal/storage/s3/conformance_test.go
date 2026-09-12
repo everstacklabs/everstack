@@ -127,8 +127,10 @@ func TestBlobPlaneV2ProviderConformance(t *testing.T) {
 		},
 		AuthProbe: func(ctx context.Context) error {
 			invalidConfig := conformanceConfig(t, nil, false, 1)
-			invalidConfig.AccessKeyID = "everstack-invalid-access-key"
-			invalidConfig.SecretAccessKey = "everstack-invalid-secret-key"
+			// Preserve the provider's credential shape and known access-key ID so
+			// the request reaches signature authentication. R2 rejects malformed
+			// placeholder credentials as a generic request error instead.
+			invalidConfig.SecretAccessKey = invalidCredential(invalidConfig.SecretAccessKey)
 			unauthorized, err := New(ctx, invalidConfig)
 			if err != nil {
 				return err
@@ -165,6 +167,63 @@ func TestBlobPlaneV2ProviderConformance(t *testing.T) {
 			return errors.New("corrupted provider response passed checksum verification")
 		},
 	})
+}
+
+func invalidCredential(value string) string {
+	if value == "" {
+		return "x"
+	}
+	replacement := byte('A')
+	if value[0] == replacement {
+		replacement = 'B'
+	}
+	return string(replacement) + value[1:]
+}
+
+func TestInvalidCredentialPreservesShape(t *testing.T) {
+	for _, original := range []string{"secret", "AnotherSecret", "0123456789abcdef"} {
+		invalid := invalidCredential(original)
+		if invalid == original {
+			t.Fatalf("invalidCredential(%q) did not change the credential", original)
+		}
+		if len(invalid) != len(original) {
+			t.Fatalf("invalidCredential(%q) length = %d, want %d", original, len(invalid), len(original))
+		}
+	}
+}
+
+func TestAuthenticationProbeUsesKnownAccessKeyAndClassifiesInvalidSignature(t *testing.T) {
+	const accessKey = "known-access-key"
+	var attempts atomic.Int32
+	transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		attempts.Add(1)
+		if authorization := request.Header.Get("Authorization"); !strings.Contains(authorization, "Credential="+accessKey+"/") {
+			t.Fatalf("Authorization did not preserve the known access key")
+		}
+		return &http.Response{
+			StatusCode: http.StatusForbidden,
+			Header:     http.Header{"Content-Type": []string{"application/xml"}},
+			Body: io.NopCloser(strings.NewReader(
+				`<Error><Code>SignatureDoesNotMatch</Code><Message>signature mismatch</Message></Error>`,
+			)),
+			Request: request,
+		}, nil
+	})
+	store, err := New(context.Background(), Config{
+		Endpoint: "https://s3.invalid", Region: "auto", Bucket: "bucket",
+		AccessKeyID: accessKey, SecretAccessKey: invalidCredential("valid-shaped-secret"), ForcePathStyle: true,
+		HTTPClient: &http.Client{Transport: transport}, RetryMaxAttempts: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.Verify(context.Background(), "bucket")
+	if !storage.IsCode(err, storage.ErrorUnauthorized) || storage.IsRetryable(err) {
+		t.Fatalf("Verify() error = %v, want non-retryable unauthorized", err)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("authentication attempts = %d, want 1", got)
+	}
 }
 
 func safeOperationErrorDetails(err error) string {
