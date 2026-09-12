@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	usagepkg "github.com/everstacklabs/everstack/internal/agents/openaiapi/observability"
+	upstreampkg "github.com/everstacklabs/everstack/internal/agents/openaiapi/upstream"
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/google/uuid"
@@ -522,12 +524,27 @@ func (s *Service) CreateSession(ctx context.Context, o Ownership, r CreateSessio
 			Lifetime:            s.sessionOwnershipContext(intent.ID),
 			FenceStartupTimeout: s.environmentTimeoutFence(o, intent.ID),
 		})
+		// Provisioning can fail after the sandbox has been durably created. Keep
+		// that authenticated reference so a later delete can find and destroy the
+		// resource from any replica.
+		if env != nil && strings.TrimSpace(env.SandboxID) != "" {
+			if bindErr := s.store.BindEnvironment(ctx, o, intent.ID, env.SandboxID, env.Status); bindErr != nil {
+				compensationCtx, cancelCompensation := context.WithTimeout(context.Background(), 30*time.Second)
+				compensationErr := s.environments.DeleteReference(compensationCtx, o, intent.ID, env.SandboxID)
+				combinedErr := errors.Join(provisionErr, bindErr, compensationErr)
+				stateErr := s.store.UpdateSessionState(compensationCtx, o, intent.ID, "failed", "failed", sanitizeError(combinedErr.Error()))
+				cancelCompensation()
+				return nil, errors.Join(combinedErr, stateErr)
+			}
+		}
 		if provisionErr != nil {
 			_ = s.store.UpdateSessionState(ctx, o, intent.ID, "failed", "failed", provisionErr.Error())
 			return nil, provisionErr
 		}
-		if err = s.store.BindEnvironment(ctx, o, intent.ID, env.SandboxID, env.Status); err != nil {
-			return nil, err
+		if env == nil || strings.TrimSpace(env.SandboxID) == "" {
+			missingErr := errors.New("environment provision returned no sandbox reference")
+			_ = s.store.UpdateSessionState(ctx, o, intent.ID, "failed", "failed", missingErr.Error())
+			return nil, missingErr
 		}
 		createdSession, err = s.store.GetSession(ctx, o, intent.ID)
 	}
@@ -685,63 +702,120 @@ func (s *Service) DeleteSession(ctx context.Context, o Ownership, id string) err
 	if err != nil {
 		return err
 	}
-	if err = s.store.MarkCleanup(ctx, o, id, "deleting", ""); err != nil {
-		return err
+	upstreamDeleted := x.CleanupStatus == "upstream_deleted"
+	if !upstreamDeleted {
+		if err = s.store.MarkCleanup(ctx, o, id, "deleting", ""); err != nil {
+			return err
+		}
 	}
 	if err = s.stopSupervisor(ctx, id); err != nil {
 		return err
 	}
+	if x.UpstreamSessionID != "" && !upstreamDeleted {
+		// A session with an active turn cannot be deleted upstream. Cancellation is
+		// idempotent; wait for the provider to publish a terminal turn state before
+		// attempting cleanup.
+		forceCancel := x.Environment.Type == "self_hosted" && x.SandboxID == "" && x.Readiness == "failed"
+		remote, getErr := s.upstream.GetSession(ctx, secret, x.UpstreamSessionID)
+		if isUpstreamNotFound(getErr) {
+			if err = s.store.MarkCleanup(ctx, o, id, "upstream_deleted", ""); err != nil {
+				return err
+			}
+			upstreamDeleted = true
+		} else if getErr != nil || remote == nil {
+			if getErr == nil {
+				getErr = errors.New("upstream session lookup returned no session")
+			}
+			_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", sanitizeError(getErr.Error()))
+			return getErr
+		}
+		if !upstreamDeleted && (forceCancel || !upstreamSessionDeletable(remote)) {
+			if cancelErr := s.upstream.CancelSession(ctx, secret, x.UpstreamSessionID); cancelErr != nil {
+				_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", cancelErr.Error())
+				return cancelErr
+			}
+			pollCtx, cancelPoll := context.WithTimeout(ctx, 5*time.Second)
+			defer cancelPoll()
+			quiesced := false
+			for attempt := 0; attempt < 20; attempt++ {
+				remote, getErr := s.upstream.GetSession(pollCtx, secret, x.UpstreamSessionID)
+				if getErr != nil {
+					_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", sanitizeError(getErr.Error()))
+					return getErr
+				}
+				if remote == nil {
+					break
+				}
+				if upstreamSessionDeletable(remote) {
+					quiesced = true
+					break
+				}
+				select {
+				case <-pollCtx.Done():
+					break
+				case <-time.After(250 * time.Millisecond):
+				}
+				if pollCtx.Err() != nil {
+					break
+				}
+			}
+			if !quiesced {
+				quiesceErr := errors.New("upstream session did not become idle or terminal after cancellation")
+				_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", quiesceErr.Error())
+				return quiesceErr
+			}
+		}
+		if !upstreamDeleted {
+			err = s.upstream.DeleteSession(ctx, secret, x.UpstreamSessionID)
+		}
+		if err != nil {
+			_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", err.Error())
+			return err
+		}
+		if !upstreamDeleted {
+			if err = s.store.MarkCleanup(ctx, o, id, "upstream_deleted", ""); err != nil {
+				return err
+			}
+			upstreamDeleted = true
+		}
+	}
 	if s.artifacts != nil && x.SandboxID != "" {
 		if err = s.artifacts.Cleanup(ctx, o, id); err != nil {
-			_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", sanitizeError(err.Error()))
+			status := "retry_pending"
+			if upstreamDeleted {
+				status = "upstream_deleted"
+			}
+			_ = s.store.MarkCleanup(ctx, o, id, status, sanitizeError(err.Error()))
 			return err
 		}
 	}
 	if x.SandboxID != "" && s.environments != nil {
 		if err = s.environments.DeleteReference(ctx, o, id, x.SandboxID); err != nil {
-			_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", err.Error())
-			return err
-		}
-	}
-	if x.UpstreamSessionID != "" {
-		// A session with an active turn cannot be deleted upstream. Cancellation is
-		// idempotent; wait for the provider to publish a terminal turn state before
-		// attempting cleanup.
-		remoteStatus := strings.ToLower(x.Status)
-		forceCancel := x.Environment.Type == "self_hosted" && x.SandboxID == "" && x.Readiness == "failed"
-		if forceCancel {
-			remoteStatus = ""
-		}
-		if remote, getErr := s.upstream.GetSession(ctx, secret, x.UpstreamSessionID); getErr == nil && remote != nil {
-			remoteStatus = strings.ToLower(remote.Status)
-		}
-		if forceCancel || (remoteStatus != "idle" && remoteStatus != "completed" && remoteStatus != "canceled" && remoteStatus != "cancelled" && remoteStatus != "failed") {
-			if cancelErr := s.upstream.CancelSession(ctx, secret, x.UpstreamSessionID); cancelErr != nil {
-				_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", cancelErr.Error())
-				return cancelErr
+			status := "retry_pending"
+			if upstreamDeleted {
+				status = "upstream_deleted"
 			}
-			for attempt := 0; attempt < 20; attempt++ {
-				remote, getErr := s.upstream.GetSession(ctx, secret, x.UpstreamSessionID)
-				if getErr != nil || remote == nil {
-					break
-				}
-				status := strings.ToLower(remote.Status)
-				if status == "idle" || status == "completed" || status == "failed" || status == "cancelled" || status == "canceled" {
-					break
-				}
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(250 * time.Millisecond):
-				}
-			}
-		}
-		if err = s.upstream.DeleteSession(ctx, secret, x.UpstreamSessionID); err != nil {
-			_ = s.store.MarkCleanup(ctx, o, id, "retry_pending", err.Error())
+			_ = s.store.MarkCleanup(ctx, o, id, status, err.Error())
 			return err
 		}
 	}
 	return s.store.MarkCleanup(ctx, o, id, "deleted", "")
+}
+
+func isUpstreamNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	var upstreamErr *upstreampkg.Error
+	return errors.As(err, &upstreamErr) && upstreamErr.StatusCode == http.StatusNotFound
+}
+
+func upstreamSessionDeletable(session *UpstreamSession) bool {
+	if session == nil || session.HasRequiredActions {
+		return false
+	}
+	status := strings.ToLower(strings.TrimSpace(session.Status))
+	return status == "idle" || status == "failed"
 }
 func (s *Service) RecordEvent(ctx context.Context, o Ownership, id string, e UpstreamEvent) (*Event, bool, error) {
 	if err := authorize(o, "session:write"); err != nil {

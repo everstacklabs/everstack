@@ -1396,7 +1396,17 @@ func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, session
 // pulled, container started — and ready for Exec. Use this from agent
 // tools, REST handlers that exec immediately, the CLI, and the eval runner.
 func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
-	return m.getOrCreateImpl(ctx, sessionID, tenantID, config, false)
+	return m.getOrCreateImpl(ctx, sessionID, tenantID, "", config, false)
+}
+
+// GetOrCreateForInstance creates a sandbox with its instance ownership present
+// on the initial durable row. This is required by callers that authorize every
+// subsequent operation against both tenant and instance scope.
+func (m *SandboxManager) GetOrCreateForInstance(ctx context.Context, sessionID, tenantID, instanceID string, config SandboxConfig) (*Instance, error) {
+	if strings.TrimSpace(instanceID) == "" {
+		return nil, fmt.Errorf("sandbox instance scope is required")
+	}
+	return m.getOrCreateImpl(ctx, sessionID, tenantID, strings.TrimSpace(instanceID), config, false)
 }
 
 // GetOrCreateAsync returns immediately with a "pending" placeholder and
@@ -1406,16 +1416,40 @@ func (m *SandboxManager) GetOrCreate(ctx context.Context, sessionID, tenantID st
 // and the backend is not yet running. Used by the admin RPC so the UI does
 // not block on slow first-time image pulls.
 func (m *SandboxManager) GetOrCreateAsync(ctx context.Context, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
-	return m.getOrCreateImpl(ctx, sessionID, tenantID, config, true)
+	return m.getOrCreateImpl(ctx, sessionID, tenantID, "", config, true)
 }
 
-func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantID string, config SandboxConfig, async bool) (*Instance, error) {
+func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantID, instanceID string, config SandboxConfig, async bool) (*Instance, error) {
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}
+	requestedSandboxID := fmt.Sprintf("sbx_%s", sessionID)
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
 	m.mu.RUnlock()
+	if !ok && instanceID != "" && m.db != nil {
+		persisted, err := m.findInstanceBySandboxIDWithDBFallback(ctx, requestedSandboxID)
+		if err == nil {
+			if !matchesSandboxOwner(persisted, tenantID, instanceID) {
+				return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
+			}
+			m.mu.Lock()
+			if raced := m.instances[sessionID]; raced != nil {
+				inst = raced
+			} else {
+				m.instances[sessionID] = persisted
+				m.instancesBySandbox[persisted.ID] = persisted
+				inst = persisted
+			}
+			m.mu.Unlock()
+			ok = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	if ok && instanceID != "" && !matchesSandboxOwner(inst, tenantID, instanceID) {
+		return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
+	}
 
 	if ok && inst.Status == StatusRunning {
 		// If config now requires a git repo but the running sandbox lacks one,
@@ -1441,7 +1475,6 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		// Fall through to acquire write lock and recreate
 	}
 
-	requestedSandboxID := fmt.Sprintf("sbx_%s", sessionID)
 	if err := m.RequireConcurrentSandboxSlot(ctx, tenantID, requestedSandboxID); err != nil {
 		return nil, err
 	}
@@ -1452,14 +1485,20 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	// explicitly call m.mu.Unlock().
 
 	// Double-check after acquiring write lock
-	if inst, ok := m.instances[sessionID]; ok && inst.Status == StatusRunning {
-		needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
-			inst.Config.RepoHostPath == "" && !m.lazyGitCloneEnabledForSession(sessionID)
-		needsNetworkUpgrade := networkConfigChanged(inst, config)
-		if !needsGitUpgrade && !needsNetworkUpgrade {
-			inst.LastUsedAt = time.Now()
+	if inst, ok := m.instances[sessionID]; ok {
+		if instanceID != "" && !matchesSandboxOwner(inst, tenantID, instanceID) {
 			m.mu.Unlock()
-			return inst, nil
+			return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
+		}
+		if inst.Status == StatusRunning {
+			needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
+				inst.Config.RepoHostPath == "" && !m.lazyGitCloneEnabledForSession(sessionID)
+			needsNetworkUpgrade := networkConfigChanged(inst, config)
+			if !needsGitUpgrade && !needsNetworkUpgrade {
+				inst.LastUsedAt = time.Now()
+				m.mu.Unlock()
+				return inst, nil
+			}
 		}
 	}
 
@@ -1609,6 +1648,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	// before the container exists.
 	placeholder := &Instance{
 		ID:             sandboxID,
+		InstanceID:     instanceID,
 		Status:         StatusPending,
 		LifecycleState: m.directCreateLifecycleState(),
 		Config:         instanceConfig,
@@ -1657,6 +1697,10 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	}
 
 	return m.finalizeCreate(ctx, placeholder, instanceConfig, config, sandboxID, sessionID, tenantID, image, eagerClone)
+}
+
+func matchesSandboxOwner(inst *Instance, tenantID, instanceID string) bool {
+	return inst != nil && inst.Config.TenantID == tenantID && inst.InstanceID == instanceID
 }
 
 // directCreateLifecycleState keeps the synchronous manager path distinct from
@@ -1739,6 +1783,7 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 	now := time.Now()
 	createDuration := now.Sub(createStart).Milliseconds()
 	inst.LastUsedAt = now
+	inst.InstanceID = placeholder.InstanceID
 	inst.BillingStartedAt = now.UTC()
 	inst.BillingEndedAt = time.Time{}
 	inst.Name = config.Name

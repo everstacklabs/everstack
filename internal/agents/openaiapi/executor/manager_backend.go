@@ -25,11 +25,15 @@ func (b *ManagerBackend) Provision(ctx context.Context, owner Ownership, session
 	if !SupportedBackend(b.manager.BackendName()) {
 		return nil, fmt.Errorf("sandbox backend %q cannot inject the executor credential without placing it in command arguments", b.manager.BackendName())
 	}
-	inst, err := b.manager.GetOrCreate(ctx, sessionKey, owner.OrganizationID, cfg)
+	inst, err := b.manager.GetOrCreateForInstance(ctx, sessionKey, owner.InstanceID, owner.InstanceID, cfg)
 	if err != nil {
 		return nil, err
 	}
-	return b.manager.BindOpenAIExecutorOwnership(ctx, inst.ID, owner.OrganizationID, owner.InstanceID)
+	bound, err := b.manager.BindOpenAIExecutorOwnership(ctx, inst.ID, owner.InstanceID, owner.InstanceID)
+	if err != nil {
+		return inst, err
+	}
+	return bound, nil
 }
 
 // SupportedBackend reports the CE backends whose Exec implementation carries
@@ -49,7 +53,7 @@ func (b *ManagerBackend) VerifyOwnership(ctx context.Context, owner Ownership, s
 	if b == nil || b.manager == nil {
 		return errors.New("sandbox manager is not configured")
 	}
-	_, err := b.manager.LookupOpenAIExecutorSandbox(ctx, sandboxID, owner.OrganizationID, owner.InstanceID)
+	_, err := b.manager.LookupOpenAIExecutorSandbox(ctx, sandboxID, owner.InstanceID, owner.InstanceID)
 	return err
 }
 
@@ -91,7 +95,7 @@ func (b *ManagerBackend) Destroy(ctx context.Context, owner Ownership, sandboxID
 	if b == nil || b.manager == nil {
 		return errors.New("sandbox manager is not configured")
 	}
-	inst, err := b.manager.LookupOpenAIExecutorSandbox(ctx, sandboxID, owner.OrganizationID, owner.InstanceID)
+	inst, err := b.manager.LookupOpenAIExecutorSandbox(ctx, sandboxID, owner.InstanceID, owner.InstanceID)
 	if err != nil {
 		return err
 	}

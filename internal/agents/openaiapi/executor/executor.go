@@ -225,8 +225,11 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 		"everstack.ai/workload-kind": "openai-agents-api-executor",
 	}
 	inst, err := m.backend.Provision(operationCtx, req.Ownership, sandboxKey, sandboxConfig)
-	if err != nil {
-		return nil, redactError(err, req.ExecutorAPIKey)
+	if inst == nil {
+		if err != nil {
+			return nil, redactError(err, req.ExecutorAPIKey)
+		}
+		return nil, errors.New("sandbox provision returned no instance")
 	}
 	cleanup := true
 	defer func() {
@@ -236,15 +239,33 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 			_ = m.backend.Destroy(cleanCtx, req.Ownership, inst.ID, sandboxKey)
 		}
 	}()
+	compensate := func(cause error) (*Environment, error) {
+		cause = redactError(cause, req.ExecutorAPIKey)
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cleanup = false
+		if cleanupErr := m.backend.Destroy(cleanCtx, req.Ownership, inst.ID, sandboxKey); cleanupErr != nil {
+			combined := errors.Join(cause, fmt.Errorf("destroy sandbox after failed provision: %w", redactError(cleanupErr, req.ExecutorAPIKey)))
+			return &Environment{
+				SandboxID: inst.ID, LocalSessionID: req.LocalSessionID,
+				UpstreamEnvironmentID: req.UpstreamEnvironmentID,
+				Status:                StatusFailed, Error: sanitizeMessage(combined.Error()),
+			}, combined
+		}
+		return nil, cause
+	}
+	if err != nil {
+		return compensate(err)
+	}
 
 	if err := m.backend.VerifyOwnership(operationCtx, req.Ownership, inst.ID); err != nil {
-		return nil, redactError(err, req.ExecutorAPIKey)
+		return compensate(err)
 	}
 	if err := m.verifyExecutor(operationCtx, req.Ownership, inst.ID, req.ExecutorAPIKey); err != nil {
-		return nil, err
+		return compensate(err)
 	}
 	if req.Lifetime != nil && req.Lifetime.Err() != nil {
-		return nil, req.Lifetime.Err()
+		return compensate(req.Lifetime.Err())
 	}
 
 	env := Environment{
@@ -264,7 +285,7 @@ func (m *Manager) Provision(ctx context.Context, req ProvisionRequest) (*Environ
 		if !sameIdentity(raced, req.Ownership, req.UpstreamEnvironmentID, req.RemoteURL) {
 			m.mu.Unlock()
 			cancel()
-			return nil, errors.New("local session is already bound to another environment")
+			return compensate(errors.New("local session is already bound to another environment"))
 		}
 		env := copyEnvironment(raced.environment)
 		m.mu.Unlock()

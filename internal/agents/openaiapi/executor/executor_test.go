@@ -16,8 +16,12 @@ type fakeBackend struct {
 	mu                          sync.Mutex
 	owner                       Ownership
 	instance                    *sandbox.Instance
+	provisionErr                error
 	commands                    []Command
 	execErr                     error
+	verifyErr                   error
+	verifyExecErr               error
+	destroyErr                  error
 	destroyed                   int
 	absent                      bool
 	rejectOwnershipAfterDestroy bool
@@ -35,7 +39,7 @@ func (f *fakeBackend) Provision(_ context.Context, owner Ownership, _ string, cf
 		return nil, errors.New("foreign owner")
 	}
 	f.provisionConfig = cfg
-	return f.instance, nil
+	return f.instance, f.provisionErr
 }
 func (f *fakeBackend) VerifyOwnership(_ context.Context, owner Ownership, id string) error {
 	if owner != f.owner || id != f.instance.ID {
@@ -44,7 +48,11 @@ func (f *fakeBackend) VerifyOwnership(_ context.Context, owner Ownership, id str
 	f.mu.Lock()
 	absent := f.absent
 	reject := f.rejectOwnershipAfterDestroy
+	verifyErr := f.verifyErr
 	f.mu.Unlock()
+	if verifyErr != nil {
+		return verifyErr
+	}
 	if absent && reject {
 		return errors.New("sandbox not found")
 	}
@@ -58,8 +66,12 @@ func (f *fakeBackend) Exec(ctx context.Context, owner Ownership, id string, cmd 
 	f.commands = append(f.commands, cmd)
 	n := len(f.commands)
 	execErr := f.execErr
+	verifyExecErr := f.verifyExecErr
 	f.mu.Unlock()
 	if n == 1 {
+		if verifyExecErr != nil {
+			return nil, verifyExecErr
+		}
 		return &sandbox.ExecResult{Stdout: "codex-cli " + ExecutorVersion, ExitCode: 0}, nil
 	}
 	select {
@@ -90,6 +102,12 @@ func (f *fakeBackend) ListFiles(context.Context, Ownership, string, string) ([]s
 	return nil, nil
 }
 func (f *fakeBackend) Destroy(_ context.Context, owner Ownership, id, _ string) error {
+	f.mu.Lock()
+	destroyErr := f.destroyErr
+	f.mu.Unlock()
+	if destroyErr != nil {
+		return destroyErr
+	}
 	if err := f.VerifyOwnership(context.Background(), owner, id); err != nil {
 		return err
 	}
@@ -107,6 +125,77 @@ func (f *fakeBackend) Destroy(_ context.Context, owner Ownership, id, _ string) 
 
 func validRequest(owner Ownership) ProvisionRequest {
 	return ProvisionRequest{Ownership: owner, LocalSessionID: "local-1", UpstreamEnvironmentID: "env-1", RemoteURL: "https://api.openai.com/v1/environments/remote?token=a%2Bb", ExecutorAPIKey: "executor-secret", WorkspaceDirectory: WorkspaceDirectory, Image: LocalExecutorImage}
+}
+
+func TestProvisionReturnsSandboxWhenOwnershipFailureCleanupFails(t *testing.T) {
+	owner := Ownership{OrganizationID: "org", InstanceID: "instance"}
+	backend := newFakeBackend(owner)
+	backend.verifyErr = errors.New("ownership unavailable")
+	backend.destroyErr = errors.New("destroy unavailable")
+	env, err := New(backend).Provision(context.Background(), validRequest(owner))
+	if err == nil || !strings.Contains(err.Error(), "ownership unavailable") || !strings.Contains(err.Error(), "destroy unavailable") {
+		t.Fatalf("error = %v", err)
+	}
+	if env == nil || env.SandboxID != backend.instance.ID || env.Status != StatusFailed {
+		t.Fatalf("partial environment = %#v", env)
+	}
+}
+
+func TestProvisionCompensatesPartialBackendProvisionFailure(t *testing.T) {
+	owner := Ownership{OrganizationID: "org", InstanceID: "instance"}
+	backend := newFakeBackend(owner)
+	backend.provisionErr = errors.New("persist ownership")
+	backend.destroyErr = errors.New("destroy unavailable")
+	env, err := New(backend).Provision(context.Background(), validRequest(owner))
+	if err == nil || !strings.Contains(err.Error(), "persist ownership") || !strings.Contains(err.Error(), "destroy unavailable") {
+		t.Fatalf("error = %v", err)
+	}
+	if env == nil || env.SandboxID != backend.instance.ID {
+		t.Fatalf("partial environment = %#v", env)
+	}
+}
+
+func TestProvisionPartialBackendFailureWithSuccessfulCompensationReturnsNoSandbox(t *testing.T) {
+	owner := Ownership{OrganizationID: "org", InstanceID: "instance"}
+	backend := newFakeBackend(owner)
+	backend.provisionErr = errors.New("persist ownership")
+	env, err := New(backend).Provision(context.Background(), validRequest(owner))
+	if err == nil || !strings.Contains(err.Error(), "persist ownership") {
+		t.Fatalf("error = %v", err)
+	}
+	if env != nil {
+		t.Fatalf("environment = %#v, want nil after successful cleanup", env)
+	}
+}
+
+func TestProvisionReturnsSandboxWhenExecutorVerificationCleanupFails(t *testing.T) {
+	owner := Ownership{OrganizationID: "org", InstanceID: "instance"}
+	backend := newFakeBackend(owner)
+	backend.verifyExecErr = errors.New("codex unavailable")
+	backend.destroyErr = errors.New("destroy unavailable")
+	env, err := New(backend).Provision(context.Background(), validRequest(owner))
+	if err == nil || !strings.Contains(err.Error(), "codex unavailable") || !strings.Contains(err.Error(), "destroy unavailable") {
+		t.Fatalf("error = %v", err)
+	}
+	if env == nil || env.SandboxID != backend.instance.ID || env.Status != StatusFailed {
+		t.Fatalf("partial environment = %#v", env)
+	}
+}
+
+func TestProvisionSuccessfulCompensationReturnsNoSandbox(t *testing.T) {
+	owner := Ownership{OrganizationID: "org", InstanceID: "instance"}
+	backend := newFakeBackend(owner)
+	backend.verifyExecErr = errors.New("codex unavailable")
+	env, err := New(backend).Provision(context.Background(), validRequest(owner))
+	if err == nil || !strings.Contains(err.Error(), "codex unavailable") {
+		t.Fatalf("error = %v", err)
+	}
+	if env != nil {
+		t.Fatalf("environment = %#v, want nil after successful cleanup", env)
+	}
+	if backend.destroyed != 1 {
+		t.Fatalf("destroy calls = %d, want 1", backend.destroyed)
+	}
 }
 
 type referenceBridge struct {

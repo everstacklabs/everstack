@@ -119,8 +119,25 @@ docker run --rm --entrypoint sh \
   everstack/rootfs-converter:local -ec '
     image="/output/openai-codex-0.154.0-r3.ext4"
     test -s "$image"
-    debugfs -R "stat /etc" "$image" 2>/dev/null | grep -Eq "User:[[:space:]]+0[[:space:]]+Group:[[:space:]]+0"
-    debugfs -R "stat /workspace" "$image" 2>/dev/null | grep -Eq "User:[[:space:]]+1000[[:space:]]+Group:[[:space:]]+1000"
+    check_owner() {
+      path="$1"
+      uid="$2"
+      gid="$3"
+      # Keep command failures visible, including missing converter utilities.
+      if ! stat_output="$(debugfs -R "stat $path" "$image" 2>&1)"; then
+        printf "debugfs stat failed for %s\n%s\n" "$path" "$stat_output" >&2
+        exit 1
+      fi
+      if ! printf "%s\n" "$stat_output" | grep -Eq \
+        "User:[[:space:]]+$uid[[:space:]]+Group:[[:space:]]+$gid"; then
+        printf "rootfs ownership check failed for %s (expected %s:%s)\n" \
+          "$path" "$uid" "$gid" >&2
+        printf "%s\n" "$stat_output" | grep -E "User:|Group:" >&2 || true
+        exit 1
+      fi
+    }
+    check_owner /etc 0 0
+    check_owner /workspace 1000 1000
   '
 
 OUTPUT_CONTAINER="$(docker create --entrypoint sh \

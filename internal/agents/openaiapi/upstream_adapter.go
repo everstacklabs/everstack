@@ -354,7 +354,7 @@ func fromUpstream(u *upstream.Session) *UpstreamSession {
 	if u == nil {
 		return &UpstreamSession{}
 	}
-	out := &UpstreamSession{ID: u.ID, Status: u.Status, Raw: sanitizeJSON(u.Raw), Readiness: "pending"}
+	out := &UpstreamSession{ID: u.ID, Status: u.Status, HasRequiredActions: len(u.RequiredActions) > 0, Raw: sanitizeJSON(u.Raw), Readiness: "pending"}
 	if u.Environment != nil {
 		out.EnvironmentID = u.Environment.ID
 		out.RemoteURL = u.Environment.RemoteURL

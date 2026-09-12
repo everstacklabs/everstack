@@ -143,12 +143,13 @@ type Event struct {
 }
 
 type UpstreamSession struct {
-	ID            string
-	EnvironmentID string
-	RemoteURL     string
-	Status        string
-	Readiness     string
-	Raw           json.RawMessage
+	ID                 string
+	EnvironmentID      string
+	RemoteURL          string
+	Status             string
+	Readiness          string
+	HasRequiredActions bool
+	Raw                json.RawMessage
 }
 
 type UpstreamEvent struct {

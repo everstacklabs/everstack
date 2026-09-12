@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"database/sql/driver"
 	"io"
 	"regexp"
 	"testing"
@@ -9,13 +10,14 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
+	"golang.org/x/sync/semaphore"
 )
 
 type openAIDestroyBackend struct{ destroys int }
 
 func (*openAIDestroyBackend) Name() string { return "test" }
-func (*openAIDestroyBackend) Create(context.Context, string, InstanceConfig) (*Instance, error) {
-	return nil, nil
+func (*openAIDestroyBackend) Create(_ context.Context, id string, cfg InstanceConfig) (*Instance, error) {
+	return &Instance{ID: id, ContainerID: "vm", Backend: "test", Status: StatusRunning, Config: cfg, CreatedAt: time.Now()}, nil
 }
 func (*openAIDestroyBackend) Exec(context.Context, string, ExecRequest) (*ExecResult, error) {
 	return nil, nil
@@ -101,6 +103,122 @@ func TestBindOpenAIExecutorOwnershipBindsUnscopedSandbox(t *testing.T) {
 	}
 	if got.InstanceID != "instance-a" || inst.InstanceID != "instance-a" {
 		t.Fatalf("instance binding = %q", got.InstanceID)
+	}
+}
+
+func TestPersistOpenAIExecutorUsesExplicitInstanceOwnership(t *testing.T) {
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	m := &SandboxManager{db: sqlx.NewDb(raw, "sqlmock")}
+	args := make([]driver.Value, 24)
+	for i := range args {
+		args[i] = sqlmock.AnyArg()
+	}
+	args[3] = "instance-a"
+	mock.ExpectExec(`INSERT INTO sandbox_instances`).WithArgs(args...).WillReturnResult(sqlmock.NewResult(1, 1))
+	m.persistInstance(&Instance{
+		ID:         "sbx_openai_a",
+		InstanceID: "instance-a",
+		Status:     StatusRunning,
+		CreatedAt:  time.Now(),
+		Config: InstanceConfig{
+			SessionID: "openai_a",
+			TenantID:  "tenant-a",
+		},
+	})
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGetOrCreateForInstancePropagatesOwnershipToCreatedInstance(t *testing.T) {
+	m := &SandboxManager{
+		backend:            &openAIDestroyBackend{},
+		globalConfig:       GlobalSandboxConfig{MaxSandboxes: 1},
+		instances:          map[string]*Instance{},
+		instancesBySandbox: map[string]*Instance{},
+		createSem:          semaphore.NewWeighted(1),
+		registry:           NewLocalRegistry(),
+	}
+	inst, err := m.GetOrCreateForInstance(context.Background(), "openai_a", "tenant-a", "instance-a", SandboxConfig{Image: "executor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.InstanceID != "instance-a" {
+		t.Fatalf("instance ownership = %q, want instance-a", inst.InstanceID)
+	}
+	if _, err := m.BindOpenAIExecutorOwnership(context.Background(), inst.ID, "tenant-a", "instance-a"); err != nil {
+		t.Fatalf("verify post-create ownership: %v", err)
+	}
+}
+
+func TestGetOrCreateForInstanceRejectsForeignSandboxInEveryLifecycleState(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     Status
+		tenantID   string
+		instanceID string
+	}{
+		{name: "running foreign instance", status: StatusRunning, tenantID: "tenant-a", instanceID: "instance-b"},
+		{name: "pending foreign instance", status: StatusPending, tenantID: "tenant-a", instanceID: "instance-b"},
+		{name: "stopped foreign instance", status: StatusStopped, tenantID: "tenant-a", instanceID: "instance-b"},
+		{name: "foreign tenant", status: StatusStopped, tenantID: "tenant-b", instanceID: "instance-a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := &openAIDestroyBackend{}
+			foreign := &Instance{
+				ID:         "sbx_openai_a",
+				InstanceID: tt.instanceID,
+				Status:     tt.status,
+				Config:     InstanceConfig{SessionID: "openai_a", TenantID: tt.tenantID},
+			}
+			m := &SandboxManager{
+				backend:            backend,
+				globalConfig:       GlobalSandboxConfig{MaxSandboxes: 1},
+				instances:          map[string]*Instance{"openai_a": foreign},
+				instancesBySandbox: map[string]*Instance{foreign.ID: foreign},
+			}
+			inst, err := m.GetOrCreateForInstance(context.Background(), "openai_a", "tenant-a", "instance-a", SandboxConfig{Image: "executor"})
+			if err == nil || inst != nil {
+				t.Fatalf("result = %#v, %v; want no foreign instance", inst, err)
+			}
+			if backend.destroys != 0 || m.instances["openai_a"] != foreign {
+				t.Fatal("foreign sandbox was altered")
+			}
+		})
+	}
+}
+
+func TestGetOrCreateForInstanceRejectsForeignPersistedSandboxBeforeCreate(t *testing.T) {
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	backend := &openAIDestroyBackend{}
+	m := &SandboxManager{
+		backend:            backend,
+		db:                 sqlx.NewDb(raw, "sqlmock"),
+		globalConfig:       GlobalSandboxConfig{MaxSandboxes: 1},
+		instances:          map[string]*Instance{},
+		instancesBySandbox: map[string]*Instance{},
+	}
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image FROM sandbox_instances WHERE id = $1`)).
+		WithArgs("sbx_openai_a").
+		WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow([]byte(`{"session_id":"openai_a","tenant_id":"instance-b"}`), "executor"))
+	inst, err := m.GetOrCreateForInstance(context.Background(), "openai_a", "instance-a", "instance-a", SandboxConfig{Image: "executor"})
+	if err == nil || inst != nil {
+		t.Fatalf("result = %#v, %v; want persisted ownership rejection", inst, err)
+	}
+	if backend.destroys != 0 || len(m.instances) != 0 {
+		t.Fatal("foreign persisted sandbox was adopted or destroyed")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 
