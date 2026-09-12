@@ -7,6 +7,7 @@ import (
 
 	artifactpkg "github.com/everstacklabs/everstack/internal/agents/openaiapi/artifacts"
 	executorpkg "github.com/everstacklabs/everstack/internal/agents/openaiapi/executor"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
 
 type ArtifactDTO struct {
@@ -35,6 +36,26 @@ type ArtifactAdapter struct {
 	Store    *artifactpkg.Store
 	Executor *executorpkg.Manager
 	Sessions Store
+}
+
+// storageContext translates the verified host-scoped tenant into the owning
+// organization used by storage rows. It preserves the authenticated principal
+// and role so storageauth still performs its normal permission check.
+func storageContext(ctx context.Context, o Ownership) (context.Context, error) {
+	if !contextkeys.HasVerifiedTenantPrincipal(ctx) {
+		return nil, ErrForbidden
+	}
+	tenantID := contextkeys.GetTenantID(ctx)
+	requestScope, hasRequestScope := contextkeys.RequestInstanceScopeFromContext(ctx)
+	if hasRequestScope {
+		if requestScope.OrganizationID != o.OrganizationID || requestScope.InstanceID != o.InstanceID ||
+			(tenantID != requestScope.InstanceID && tenantID != requestScope.OrganizationID) {
+			return nil, ErrForbidden
+		}
+	} else if tenantID != o.OrganizationID || o.InstanceID != tenantID {
+		return nil, ErrForbidden
+	}
+	return contextkeys.WithTenantID(ctx, o.OrganizationID), nil
 }
 
 func (a ArtifactAdapter) scope(ctx context.Context, o Ownership, id string) (artifactpkg.Scope, error) {
@@ -73,6 +94,10 @@ func (a ArtifactAdapter) Upload(ctx context.Context, o Ownership, id, name, ct s
 	if e != nil {
 		return nil, e
 	}
+	ctx, e = storageContext(ctx, o)
+	if e != nil {
+		return nil, e
+	}
 	v, e := a.Store.UploadInput(ctx, s, name, ct, b)
 	if e == nil && dest != "" {
 		_, e = a.Executor.AttachInputReference(ctx, executorpkg.Ownership{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, id, s.SandboxID, v.ObjectID, dest, a.Store)
@@ -93,10 +118,18 @@ func (a ArtifactAdapter) Cleanup(ctx context.Context, o Ownership, id string) er
 	if e != nil {
 		return e
 	}
+	ctx, e = storageContext(ctx, o)
+	if e != nil {
+		return e
+	}
 	return a.Store.DeleteAll(ctx, s)
 }
 func (a ArtifactAdapter) List(ctx context.Context, o Ownership, id string) ([]ArtifactDTO, error) {
 	s, e := a.scope(ctx, o, id)
+	if e != nil {
+		return nil, e
+	}
+	ctx, e = storageContext(ctx, o)
 	if e != nil {
 		return nil, e
 	}
@@ -109,6 +142,10 @@ func (a ArtifactAdapter) List(ctx context.Context, o Ownership, id string) ([]Ar
 }
 func (a ArtifactAdapter) Export(ctx context.Context, o Ownership, id, path string) (*ArtifactDTO, error) {
 	s, e := a.scope(ctx, o, id)
+	if e != nil {
+		return nil, e
+	}
+	ctx, e = storageContext(ctx, o)
 	if e != nil {
 		return nil, e
 	}
@@ -132,6 +169,10 @@ func (a ArtifactAdapter) Download(ctx context.Context, o Ownership, id, obj stri
 	if e != nil {
 		return nil, e
 	}
+	ctx, e = storageContext(ctx, o)
+	if e != nil {
+		return nil, e
+	}
 	v, e := a.Store.Download(ctx, s, obj, 15*time.Minute)
 	if e != nil {
 		return nil, e
@@ -140,6 +181,10 @@ func (a ArtifactAdapter) Download(ctx context.Context, o Ownership, id, obj stri
 }
 func (a ArtifactAdapter) Delete(ctx context.Context, o Ownership, id, obj string) error {
 	s, e := a.scope(ctx, o, id)
+	if e != nil {
+		return e
+	}
+	ctx, e = storageContext(ctx, o)
 	if e != nil {
 		return e
 	}

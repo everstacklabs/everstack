@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 )
 
@@ -148,6 +149,7 @@ func (u *provisionFailureUpstream) DeleteSession(context.Context, ConnectionSecr
 }
 
 type restartStore struct {
+	mu         sync.Mutex
 	owner      Ownership
 	connection Connection
 	session    *Session
@@ -230,17 +232,23 @@ func (*restartStore) MarkCleanup(context.Context, Ownership, string, string, str
 	return nil
 }
 func (s *restartStore) PutEvent(_ context.Context, _ Ownership, _ string, u UpstreamEvent) (*Event, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range s.events {
 		if s.events[i].EventID == u.ID {
-			return &s.events[i], false, nil
+			e := s.events[i]
+			return &e, false, nil
 		}
 	}
 	e := Event{Cursor: int64(len(s.events) + 1), EventID: u.ID, Type: u.Type, Payload: sanitizeJSON(u.Payload), ToolFailed: u.Failed}
 	s.events = append(s.events, e)
-	return &e, true, nil
+	created := e
+	return &created, true, nil
 }
 func (s *restartStore) ListEvents(context.Context, Ownership, string, int64, int) ([]Event, error) {
-	return s.events, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Event(nil), s.events...), nil
 }
 func (*restartStore) ClaimInput(context.Context, Ownership, string, string, string) (bool, error) {
 	return true, nil
