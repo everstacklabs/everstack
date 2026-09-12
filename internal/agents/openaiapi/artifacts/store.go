@@ -141,7 +141,7 @@ func (s *Store) List(ctx context.Context, scope Scope) ([]RetainedArtifact, erro
 		return nil, errors.New("storage database is not configured")
 	}
 	var rows []objectRow
-	err = s.db.SelectContext(ctx, &rows, `SELECT id, key, filename, content_type, size_bytes, checksum_sha256, purpose, created_at
+	err = s.db.SelectContext(ctx, &rows, `SELECT id, key, filename, content_type, size_bytes, checksum_sha256, COALESCE(metadata->>'openai_file_kind', purpose) AS purpose, created_at
  FROM object_storage_objects WHERE tenant_id = $1 AND config_id = $2 AND reference_type = $3 AND reference_id = $4
  AND metadata->>'openai_instance_id' = $5 AND metadata->>'openai_sandbox_id' = $6 AND deleted_at IS NULL ORDER BY created_at DESC`,
 		scope.OrganizationID, backend.ConfigID, referenceType, scope.SessionID, scope.InstanceID, scope.SandboxID)
@@ -245,17 +245,21 @@ func (s *Store) upload(ctx context.Context, scope Scope, purpose, filename, cont
 	metadata, _ := json.Marshal(map[string]string{"openai_instance_id": scope.InstanceID, "openai_session_id": scope.SessionID, "openai_sandbox_id": scope.SandboxID, "openai_file_kind": purpose})
 	fp := sha256.Sum256([]byte(strings.Join([]string{"openai-agent-artifact:v1", scope.OrganizationID, scope.InstanceID, scope.SessionID, scope.SandboxID, purpose, filename, contentType, checksum}, "\x00")))
 	now := time.Now().UTC()
+	storagePurpose := purpose
+	if purpose == "input" {
+		storagePurpose = "upload"
+	}
 	upload, _, err := backend.Uploader.Upload(ctx, storage.InitiateUploadParams{
 		ObjectID: id, TenantID: scope.OrganizationID, ConfigID: backend.ConfigID,
 		Key:      fmt.Sprintf("tenants/%s/openai-agents/%s/%s/%s", scope.OrganizationID, scope.SessionID, id, filename),
 		Filename: filename, ContentType: contentType, ExpectedSizeBytes: int64(len(data)), ExpectedChecksumSHA256: checksum,
-		Purpose: purpose, ReferenceID: scope.SessionID, ReferenceType: referenceType, Metadata: metadata,
+		Purpose: storagePurpose, ReferenceID: scope.SessionID, ReferenceType: referenceType, Metadata: metadata,
 		IdempotencyKey: "openai-agent-artifact:" + id, RequestFingerprint: hex.EncodeToString(fp[:]), QuotaBytes: s.quota(ctx), ExpiresAt: now.Add(15 * time.Minute), Now: now,
 	}, bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("persist OpenAI session %s: %w", purpose, err)
 	}
-	return &RetainedArtifact{ObjectID: upload.ObjectID, Filename: upload.Filename, ContentType: upload.ContentType, SizeBytes: upload.ActualSizeBytes, SHA256: upload.ActualChecksumSHA256, CreatedAt: upload.CreatedAt}, nil
+	return &RetainedArtifact{ObjectID: upload.ObjectID, Filename: upload.Filename, ContentType: upload.ContentType, Kind: purpose, SizeBytes: upload.ActualSizeBytes, SHA256: upload.ActualChecksumSHA256, CreatedAt: upload.CreatedAt}, nil
 }
 
 type objectRow struct {
@@ -276,7 +280,7 @@ func (s *Store) lookup(ctx context.Context, scope Scope, configID, objectID, pur
 	if s.db == nil {
 		return nil, errors.New("storage database is not configured")
 	}
-	q := `SELECT id, key, filename, content_type, size_bytes, checksum_sha256, purpose, created_at FROM object_storage_objects
+	q := `SELECT id, key, filename, content_type, size_bytes, checksum_sha256, COALESCE(metadata->>'openai_file_kind', purpose) AS purpose, created_at FROM object_storage_objects
  WHERE id = $1 AND tenant_id = $2 AND config_id = $3 AND reference_type = $4 AND reference_id = $5
  AND metadata->>'openai_instance_id' = $6 AND metadata->>'openai_sandbox_id' = $7`
 	args := []any{objectID, scope.OrganizationID, configID, referenceType, scope.SessionID, scope.InstanceID, scope.SandboxID}
@@ -284,7 +288,7 @@ func (s *Store) lookup(ctx context.Context, scope Scope, configID, objectID, pur
 		q += " AND deleted_at IS NULL"
 	}
 	if purpose != "" {
-		q += " AND purpose = $8"
+		q += " AND metadata->>'openai_file_kind' = $8"
 		args = append(args, purpose)
 	}
 	var row objectRow

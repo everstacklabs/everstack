@@ -86,6 +86,9 @@ func TestUploadInputUsesResolvedBackendAndQuotaLifecycle(t *testing.T) {
 	if p.TenantID != "org-a" || p.ConfigID != "cfg-a" || p.ReferenceID != "sess-a" || p.ReferenceType != referenceType || p.QuotaBytes != 42 {
 		t.Fatalf("params=%+v", p)
 	}
+	if p.Purpose != "upload" || got.Kind != "input" {
+		t.Fatalf("storage purpose=%q API kind=%q", p.Purpose, got.Kind)
+	}
 	if string(p.Metadata) == "" || !regexp.MustCompile(`"openai_instance_id":"inst-a"`).Match(p.Metadata) {
 		t.Fatalf("metadata=%s", p.Metadata)
 	}
