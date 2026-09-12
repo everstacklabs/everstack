@@ -234,6 +234,10 @@ func (s *PostgresStore) UpdateSessionState(ctx context.Context, o Ownership, id,
 	return ownedExec(s.db.ExecContext(ctx, `UPDATE openai_agent_sessions SET status=CASE WHEN environment_cleanup_status='active' THEN $4 ELSE status END,readiness=CASE WHEN environment_cleanup_status='active' THEN $5 ELSE readiness END,last_error=CASE WHEN environment_cleanup_status='active' THEN NULLIF($6,'') ELSE last_error END,updated_at=NOW() WHERE id=$1 AND organization_id=$2 AND instance_id=$3`, id, o.OrganizationID, o.InstanceID, status, readiness, sanitizeError(lastErr)))
 }
 
+func (s *PostgresStore) UpdateSessionStatus(ctx context.Context, o Ownership, id, status, lastErr string) error {
+	return ownedExec(s.db.ExecContext(ctx, `UPDATE openai_agent_sessions SET status=CASE WHEN environment_cleanup_status='active' THEN $4 ELSE status END,last_error=CASE WHEN environment_cleanup_status='active' THEN NULLIF($5,'') ELSE last_error END,updated_at=NOW() WHERE id=$1 AND organization_id=$2 AND instance_id=$3`, id, o.OrganizationID, o.InstanceID, status, sanitizeError(lastErr)))
+}
+
 func (s *PostgresStore) FenceEnvironmentTimeout(ctx context.Context, o Ownership, id, holder, msg string) (bool, error) {
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {

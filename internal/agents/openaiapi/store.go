@@ -29,6 +29,7 @@ type Store interface {
 	ListSessions(context.Context, Ownership) ([]Session, error)
 	GetSession(context.Context, Ownership, string) (*Session, error)
 	UpdateSessionState(context.Context, Ownership, string, string, string, string) error
+	UpdateSessionStatus(context.Context, Ownership, string, string, string) error
 	MarkCleanup(context.Context, Ownership, string, string, string) error
 	PutEvent(context.Context, Ownership, string, UpstreamEvent) (*Event, bool, error)
 	ListEvents(context.Context, Ownership, string, int64, int) ([]Event, error)

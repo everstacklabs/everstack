@@ -221,6 +221,11 @@ func (s *restartStore) GetSession(_ context.Context, o Ownership, id string) (*S
 func (*restartStore) UpdateSessionState(context.Context, Ownership, string, string, string, string) error {
 	return nil
 }
+func (s *restartStore) UpdateSessionStatus(_ context.Context, _ Ownership, _ string, status, lastErr string) error {
+	s.session.Status = status
+	s.session.LastError = lastErr
+	return nil
+}
 func (*restartStore) MarkCleanup(context.Context, Ownership, string, string, string) error {
 	return nil
 }

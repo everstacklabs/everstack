@@ -390,6 +390,53 @@ func TestPostgresEnvironmentTimeoutFenceIsOwnedAndMonotonic(t *testing.T) {
 	}
 }
 
+func TestPostgresUpdateSessionStatusPreservesReadinessAndOwnership(t *testing.T) {
+	dsn := os.Getenv("EVS_OPENAI_AGENTS_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("set EVS_OPENAI_AGENTS_TEST_POSTGRES_DSN")
+	}
+	db := openIsolatedHADB(t, dsn)
+	for _, name := range []string{"../../database/migrations/sql/postgres/openai_agents_api_20260911000000/up.sql", "../../database/migrations/sql/postgres/openai_agent_session_leases_20260911170000/up.sql", "../../database/migrations/sql/postgres/openai_agent_environment_cleanup_fence_20260911220000/up.sql"} {
+		migration, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec(string(migration)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, _ := NewPostgresStore(db)
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	if _, err := store.CreateConnection(context.Background(), o, Connection{ID: "connection", Name: "primary", Provider: Provider}, "ciphertext", "executor"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.BeginSessionCreate(context.Background(), o, Session{ID: "session", ConnectionID: "connection", Provider: Provider, Model: "gpt-6", Environment: EnvironmentSpec{Type: "self_hosted"}, IdempotencyKey: "intent", RequestFingerprint: "fingerprint"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CompleteSessionCreate(context.Background(), o, "session", UpstreamSession{ID: "upstream", EnvironmentID: "environment", Status: "active", Readiness: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BindEnvironment(context.Background(), o, "session", "sandbox", "connected"); err != nil {
+		t.Fatal(err)
+	}
+
+	foreign := o
+	foreign.InstanceID = "other-instance"
+	if err := store.UpdateSessionStatus(context.Background(), foreign, "session", "idle", "foreign error"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign update error = %v, want ErrNotFound", err)
+	}
+	if err := store.UpdateSessionStatus(context.Background(), o, "session", "idle", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetSession(context.Background(), o, "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "idle" || got.Readiness != "connected" || got.LastError != "" {
+		t.Fatalf("session = %+v, want idle status with connected readiness", got)
+	}
+}
+
 func TestPostgresTwoReplicaRecoveryArtifactsAndDelete(t *testing.T) {
 	dsn := os.Getenv("EVS_OPENAI_AGENTS_TEST_POSTGRES_DSN")
 	if dsn == "" {

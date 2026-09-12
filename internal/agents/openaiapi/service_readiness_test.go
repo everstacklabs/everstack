@@ -13,6 +13,16 @@ type readinessStore struct {
 	updateErr error
 }
 
+func (s *readinessStore) UpdateSessionStatus(_ context.Context, _ Ownership, _ string, status, lastErr string) error {
+	if s.updateErr != nil {
+		return s.updateErr
+	}
+	s.updates++
+	s.session.Status = status
+	s.session.LastError = lastErr
+	return nil
+}
+
 func (s *readinessStore) UpdateSessionState(_ context.Context, _ Ownership, _ string, status, readiness, lastErr string) error {
 	if s.updateErr != nil {
 		return s.updateErr
@@ -116,5 +126,85 @@ func TestEnvironmentObservationDoesNotHideOwnershipFailure(t *testing.T) {
 	}, true)
 	if !errors.Is(err, want) || store.updates != 0 {
 		t.Fatalf("ownership failure hidden: err=%v updates=%d", err, store.updates)
+	}
+}
+
+type blockingReadinessUpstream struct {
+	ambiguousUpstream
+	remote  UpstreamSession
+	started chan struct{}
+	release chan struct{}
+}
+
+func (u *blockingReadinessUpstream) GetSession(context.Context, ConnectionSecret, string) (*UpstreamSession, error) {
+	close(u.started)
+	<-u.release
+	remote := u.remote
+	return &remote, nil
+}
+
+func newReadinessGetService(readiness string, remoteReadiness string) (*Service, *readinessStore, *blockingReadinessUpstream, Ownership) {
+	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
+	store := &readinessStore{restartStore: &restartStore{
+		owner:      o,
+		connection: Connection{ID: "connection", credentialRef: `encrypted:{"api_key":"app"}`},
+		session: &Session{
+			ID: "session", ConnectionID: "connection", UpstreamSessionID: "upstream",
+			SandboxID: "sandbox", Environment: EnvironmentSpec{Type: "self_hosted"},
+			Status: "in_progress", Readiness: readiness,
+		},
+	}}
+	upstream := &blockingReadinessUpstream{
+		remote:  UpstreamSession{ID: "upstream", Status: "idle", Readiness: remoteReadiness},
+		started: make(chan struct{}), release: make(chan struct{}),
+	}
+	return &Service{store: store, upstream: upstream, cipher: testCipher{}}, store, upstream, o
+}
+
+func TestGetSelfHostedSessionSnapshotCannotInventConnectedReadiness(t *testing.T) {
+	service, store, upstream, owner := newReadinessGetService("pending", "connected")
+	close(upstream.release)
+
+	got, err := service.GetSession(context.Background(), owner, "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "idle" || got.Readiness != "pending" {
+		t.Fatalf("session = %+v, want refreshed status with durable pending readiness", got)
+	}
+	if store.updates != 1 {
+		t.Fatalf("status updates = %d, want 1", store.updates)
+	}
+}
+
+func TestGetSelfHostedSessionCannotOverwriteReadinessEventDuringRefresh(t *testing.T) {
+	service, _, upstream, owner := newReadinessGetService("pending", "pending")
+	environment := &readinessEnvironment{}
+	service.environments = environment
+
+	result := make(chan *Session, 1)
+	errs := make(chan error, 1)
+	go func() {
+		got, err := service.GetSession(context.Background(), owner, "session")
+		result <- got
+		errs <- err
+	}()
+	<-upstream.started
+
+	if err := service.observeEnvironmentEvent(context.Background(), owner, "session", UpstreamEvent{
+		ID: "connected-during-refresh", Type: "agent.session.environment.connected",
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	close(upstream.release)
+	if err := <-errs; err != nil {
+		t.Fatal(err)
+	}
+	got := <-result
+	if got.Status != "idle" || got.Readiness != "connected" {
+		t.Fatalf("session = %+v, want refreshed status with event-derived connected readiness", got)
+	}
+	if len(environment.requests) != 1 || environment.requests[0].Status != "connected" {
+		t.Fatalf("observe requests = %+v", environment.requests)
 	}
 }

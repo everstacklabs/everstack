@@ -605,10 +605,19 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	}
 	remote, refreshErr := s.upstream.GetSession(ctx, secret, x.UpstreamSessionID)
 	if refreshErr != nil {
-		_ = s.store.UpdateSessionState(ctx, o, id, x.Status, x.Readiness, refreshErr.Error())
+		if x.Environment.Type == "self_hosted" {
+			_ = s.store.UpdateSessionStatus(ctx, o, id, x.Status, refreshErr.Error())
+		} else {
+			_ = s.store.UpdateSessionState(ctx, o, id, x.Status, x.Readiness, refreshErr.Error())
+		}
 		return s.store.GetSession(ctx, o, id)
 	}
-	if err = s.store.UpdateSessionState(ctx, o, id, defaultString(remote.Status, x.Status), defaultString(remote.Readiness, x.Readiness), ""); err != nil {
+	if x.Environment.Type == "self_hosted" {
+		err = s.store.UpdateSessionStatus(ctx, o, id, defaultString(remote.Status, x.Status), "")
+	} else {
+		err = s.store.UpdateSessionState(ctx, o, id, defaultString(remote.Status, x.Status), defaultString(remote.Readiness, x.Readiness), "")
+	}
+	if err != nil {
 		return nil, err
 	}
 	owned, newlyOwned, ownershipErr := s.acquireSessionOwnership(ctx, o, id)
