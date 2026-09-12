@@ -20,6 +20,8 @@ type UpstreamAdapter struct {
 	Timeout time.Duration
 }
 
+func (a UpstreamAdapter) ToolResultTimeout() time.Duration { return a.Timeout }
+
 func (a UpstreamAdapter) client(s ConnectionSecret) (*upstream.Client, error) {
 	return upstream.NewClient(upstream.Config{BaseURL: a.BaseURL, APIKey: s.APIKey, Project: s.ProjectID, Organization: s.OrganizationID, Timeout: a.Timeout})
 }
@@ -279,6 +281,63 @@ func (a UpstreamAdapter) SubmitToolResult(ctx context.Context, s ConnectionSecre
 		return wrappedUpstreamError{e}
 	}
 	return nil
+}
+
+// ToolResultAccepted confirms an earlier ambiguous or interrupted delivery by
+// matching the durable call and exact result in the provider's saved items.
+func (a UpstreamAdapter) ToolResultAccepted(ctx context.Context, s ConnectionSecret, id string, r ToolResult) (bool, error) {
+	c, err := a.client(s)
+	if err != nil {
+		return false, err
+	}
+	after := ""
+	for pageNumber := 0; pageNumber < 1000; pageNumber++ {
+		page, listErr := c.ListItems(ctx, id, upstream.ListOptions{After: after, Order: "asc", Limit: 100})
+		if listErr != nil {
+			return false, wrappedUpstreamError{listErr}
+		}
+		for _, item := range page.Data {
+			if matchesToolResult(item.Raw, r) {
+				return true, nil
+			}
+		}
+		if !page.HasMore {
+			return false, nil
+		}
+		next := page.LastID
+		if next == "" && len(page.Data) > 0 {
+			next = page.Data[len(page.Data)-1].ID
+		}
+		if next == "" || next == after {
+			return false, fmt.Errorf("openai agents list items: pagination did not advance")
+		}
+		after = next
+	}
+	return false, fmt.Errorf("openai agents list items: pagination limit exceeded")
+}
+
+func matchesToolResult(raw json.RawMessage, r ToolResult) bool {
+	var saved struct {
+		Type          string `json:"type"`
+		Status        string `json:"status"`
+		TurnID        string `json:"turn_id"`
+		CallID        string `json:"call_id"`
+		Output, Error json.RawMessage
+	}
+	if json.Unmarshal(raw, &saved) != nil || saved.Type != "function_call_output" || saved.Status != "completed" || saved.TurnID != r.TurnID || saved.CallID != r.CallID {
+		return false
+	}
+	var output, savedError string
+	if len(saved.Output) == 0 || string(saved.Output) == "null" || json.Unmarshal(saved.Output, &output) != nil {
+		return false
+	}
+	if len(saved.Error) == 0 {
+		return false
+	}
+	if string(saved.Error) != "null" && json.Unmarshal(saved.Error, &savedError) != nil {
+		return false
+	}
+	return (savedError == "") == r.Success && output == r.Output && savedError == r.Error
 }
 func (a UpstreamAdapter) DeleteSession(ctx context.Context, s ConnectionSecret, id string) error {
 	c, e := a.client(s)

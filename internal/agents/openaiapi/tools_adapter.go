@@ -3,6 +3,8 @@ package openaiapi
 import (
 	"context"
 	"encoding/json"
+	"time"
+
 	toolpkg "github.com/everstacklabs/everstack/internal/agents/openaiapi/tools"
 )
 
@@ -84,4 +86,17 @@ func (a ToolsAdapter) HandleRequiredActions(ctx context.Context, o Ownership, id
 		results = append(results, ToolResult{TurnID: r.TurnID, CallID: r.CallID, Success: r.Success, Output: r.Output, Error: r.Error, State: r.State})
 	}
 	return results, nil
+}
+
+func (a ToolsAdapter) ClaimToolResultDelivery(ctx context.Context, o Ownership, sessionID string, result ToolResult, token string, lease time.Duration) (bool, string, error) {
+	return a.Manager.ClaimDelivery(ctx, ownerTools(o), toolpkg.Invocation{SessionID: sessionID, TurnID: result.TurnID, CallID: result.CallID}, token, lease)
+}
+func (a ToolsAdapter) ReleaseToolResultDelivery(ctx context.Context, o Ownership, sessionID string, result ToolResult, token string) error {
+	return a.Manager.ReleaseDelivery(ctx, ownerTools(o), toolpkg.Invocation{SessionID: sessionID, TurnID: result.TurnID, CallID: result.CallID}, token)
+}
+func (a ToolsAdapter) CompleteToolResultDelivery(ctx context.Context, o Ownership, sessionID string, result ToolResult, token string) error {
+	return a.Manager.CompleteDelivery(ctx, ownerTools(o), toolpkg.Invocation{SessionID: sessionID, TurnID: result.TurnID, CallID: result.CallID}, token)
+}
+func (a ToolsAdapter) MarkToolResultDeliveryUncertain(ctx context.Context, o Ownership, sessionID string, result ToolResult, token string) error {
+	return a.Manager.MarkDeliveryUncertain(ctx, ownerTools(o), toolpkg.Invocation{SessionID: sessionID, TurnID: result.TurnID, CallID: result.CallID}, token)
 }

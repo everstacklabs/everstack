@@ -124,3 +124,76 @@ func (s *PostgresStore) CompleteCall(ctx context.Context, o Owner, in Invocation
 	}
 	return nil
 }
+
+func (s *PostgresStore) ClaimDelivery(ctx context.Context, o Owner, in Invocation, token string, lease time.Duration) (bool, string, error) {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, "", err
+	}
+	defer tx.Rollback()
+	var previous string
+	var eligible bool
+	err = tx.QueryRowContext(ctx, `SELECT delivery_status,(delivery_status IN ('pending','uncertain') OR (delivery_status='submitting' AND delivery_claimed_until<clock_timestamp())) FROM openai_agent_tool_calls WHERE organization_id=$1 AND instance_id=$2 AND session_id=$3 AND turn_id=$4 AND call_id=$5 AND status='completed' FOR UPDATE`, callKey(o, in)...).Scan(&previous, &eligible)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	if !eligible {
+		return false, previous, tx.Commit()
+	}
+	args := append(callKey(o, in), token, lease.Milliseconds())
+	if _, err = tx.ExecContext(ctx, `UPDATE openai_agent_tool_calls SET delivery_status='submitting',delivery_token=$6,delivery_claimed_until=clock_timestamp()+($7 * INTERVAL '1 millisecond'),updated_at=clock_timestamp() WHERE organization_id=$1 AND instance_id=$2 AND session_id=$3 AND turn_id=$4 AND call_id=$5`, args...); err != nil {
+		return false, "", err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, "", err
+	}
+	if previous == "submitting" {
+		previous = "expired"
+	}
+	return true, previous, nil
+}
+
+func (s *PostgresStore) ReleaseDelivery(ctx context.Context, o Owner, in Invocation, token string) error {
+	a := append(callKey(o, in), token)
+	res, err := s.db.ExecContext(ctx, `UPDATE openai_agent_tool_calls SET delivery_status='pending',delivery_token=NULL,delivery_claimed_until=NULL,updated_at=NOW() WHERE organization_id=$1 AND instance_id=$2 AND session_id=$3 AND turn_id=$4 AND call_id=$5 AND delivery_status='submitting' AND delivery_token=$6`, a...)
+	return deliveryMutationResult(res, err)
+}
+
+func (s *PostgresStore) CompleteDelivery(ctx context.Context, o Owner, in Invocation, token string) error {
+	a := append(callKey(o, in), token)
+	res, err := s.db.ExecContext(ctx, `UPDATE openai_agent_tool_calls SET delivery_status='submitted',delivery_token=NULL,delivery_claimed_until=NULL,updated_at=NOW() WHERE organization_id=$1 AND instance_id=$2 AND session_id=$3 AND turn_id=$4 AND call_id=$5 AND delivery_status='submitting' AND delivery_token=$6`, a...)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("tool result delivery claim was lost")
+	}
+	return nil
+}
+
+func (s *PostgresStore) MarkDeliveryUncertain(ctx context.Context, o Owner, in Invocation, token string) error {
+	a := append(callKey(o, in), token)
+	res, err := s.db.ExecContext(ctx, `UPDATE openai_agent_tool_calls SET delivery_status='uncertain',delivery_token=NULL,delivery_claimed_until=NULL,updated_at=NOW() WHERE organization_id=$1 AND instance_id=$2 AND session_id=$3 AND turn_id=$4 AND call_id=$5 AND delivery_status='submitting' AND delivery_token=$6`, a...)
+	return deliveryMutationResult(res, err)
+}
+
+func deliveryMutationResult(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("tool result delivery claim was lost")
+	}
+	return nil
+}

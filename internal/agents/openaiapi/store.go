@@ -75,6 +75,9 @@ type EventSource interface {
 type ToolResultSubmitter interface {
 	SubmitToolResult(context.Context, ConnectionSecret, string, ToolResult) error
 }
+type ToolResultAcceptanceChecker interface {
+	ToolResultAccepted(context.Context, ConnectionSecret, string, ToolResult) (bool, error)
+}
 
 type AmbiguousError interface {
 	error
@@ -127,6 +130,12 @@ type ToolController interface {
 	ResolveTools(context.Context, Ownership, []ToolSpec) (ResolvedTools, error)
 	BindSession(context.Context, Ownership, string, ResolvedTools) error
 	HandleRequiredActions(context.Context, Ownership, string, UpstreamEvent) ([]ToolResult, error)
+}
+type ToolDeliveryController interface {
+	ClaimToolResultDelivery(context.Context, Ownership, string, ToolResult, string, time.Duration) (bool, string, error)
+	CompleteToolResultDelivery(context.Context, Ownership, string, ToolResult, string) error
+	MarkToolResultDeliveryUncertain(context.Context, Ownership, string, ToolResult, string) error
+	ReleaseToolResultDelivery(context.Context, Ownership, string, ToolResult, string) error
 }
 type ApprovalController interface {
 	ListPending(context.Context, Ownership) ([]Approval, error)

@@ -67,6 +67,12 @@ type Store interface {
 	CompleteCall(context.Context, Owner, Invocation, Result) error
 	MarkRecoveryRequired(context.Context, Owner, Invocation, Result) error
 }
+type DeliveryStore interface {
+	ClaimDelivery(context.Context, Owner, Invocation, string, time.Duration) (bool, string, error)
+	CompleteDelivery(context.Context, Owner, Invocation, string) error
+	MarkDeliveryUncertain(context.Context, Owner, Invocation, string) error
+	ReleaseDelivery(context.Context, Owner, Invocation, string) error
+}
 
 type Manager struct {
 	store     Store
@@ -74,6 +80,35 @@ type Manager struct {
 	mcp       *mcp.Registry
 	approvals ApprovalGate
 	timeout   time.Duration
+}
+
+func (m *Manager) ClaimDelivery(ctx context.Context, o Owner, in Invocation, token string, lease time.Duration) (bool, string, error) {
+	store, ok := m.store.(DeliveryStore)
+	if !ok {
+		return false, "", errors.New("durable tool result delivery is unavailable")
+	}
+	return store.ClaimDelivery(ctx, o, in, token, lease)
+}
+func (m *Manager) ReleaseDelivery(ctx context.Context, o Owner, in Invocation, token string) error {
+	store, ok := m.store.(DeliveryStore)
+	if !ok {
+		return errors.New("durable tool result delivery is unavailable")
+	}
+	return store.ReleaseDelivery(ctx, o, in, token)
+}
+func (m *Manager) CompleteDelivery(ctx context.Context, o Owner, in Invocation, token string) error {
+	store, ok := m.store.(DeliveryStore)
+	if !ok {
+		return errors.New("durable tool result delivery is unavailable")
+	}
+	return store.CompleteDelivery(ctx, o, in, token)
+}
+func (m *Manager) MarkDeliveryUncertain(ctx context.Context, o Owner, in Invocation, token string) error {
+	store, ok := m.store.(DeliveryStore)
+	if !ok {
+		return errors.New("durable tool result delivery is unavailable")
+	}
+	return store.MarkDeliveryUncertain(ctx, o, in, token)
 }
 
 func NewManager(store Store, functions FunctionResolver, mcpRegistry *mcp.Registry, approvals ApprovalGate, timeout time.Duration) (*Manager, error) {

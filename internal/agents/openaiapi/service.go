@@ -139,19 +139,90 @@ func (s *Service) ResolveApproval(ctx context.Context, o Ownership, id, decision
 	if err != nil {
 		return err
 	}
-	submitter, ok := s.upstream.(ToolResultSubmitter)
-	if !ok {
-		return ErrUnavailable
-	}
 	for _, result := range results {
 		if result.State == "pending" {
 			return ErrCreatePending
 		}
-		if err = submitter.SubmitToolResult(ctx, secret, x.UpstreamSessionID, result); err != nil {
+		if _, err = s.submitToolResult(ctx, o, review.SessionID, secret, x.UpstreamSessionID, result); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (s *Service) submitToolResult(ctx context.Context, o Ownership, localID string, secret ConnectionSecret, upstreamID string, result ToolResult) (bool, error) {
+	submitter, ok := s.upstream.(ToolResultSubmitter)
+	if !ok {
+		return false, ErrUnavailable
+	}
+	delivery, ok := s.tools.(ToolDeliveryController)
+	if !ok {
+		return false, ErrUnavailable
+	}
+	token := uuid.NewString()
+	claimLease := 10 * time.Minute
+	if timeoutSource, available := s.upstream.(interface{ ToolResultTimeout() time.Duration }); available {
+		if timeout := timeoutSource.ToolResultTimeout(); timeout > 0 && 2*timeout > claimLease {
+			claimLease = 2 * timeout
+		}
+	}
+	claimed, recovery, err := delivery.ClaimToolResultDelivery(ctx, o, localID, result, token, claimLease)
+	if err != nil {
+		return false, err
+	}
+	if !claimed {
+		if recovery == "submitted" {
+			return true, s.persistToolResult(ctx, o, localID, result)
+		}
+		return false, nil
+	}
+	if recovery == "expired" || recovery == "uncertain" {
+		checker, available := s.upstream.(ToolResultAcceptanceChecker)
+		if !available {
+			_ = delivery.MarkToolResultDeliveryUncertain(ctx, o, localID, result, token)
+			return false, fmt.Errorf("tool result delivery recovery requires upstream reconciliation")
+		}
+		accepted, checkErr := checker.ToolResultAccepted(ctx, secret, upstreamID, result)
+		if checkErr != nil {
+			if markErr := delivery.MarkToolResultDeliveryUncertain(ctx, o, localID, result, token); markErr != nil {
+				return false, errors.Join(checkErr, markErr)
+			}
+			return false, checkErr
+		}
+		if accepted {
+			if completeErr := delivery.CompleteToolResultDelivery(ctx, o, localID, result, token); completeErr != nil {
+				return false, completeErr
+			}
+			return true, s.persistToolResult(ctx, o, localID, result)
+		}
+		if recovery == "uncertain" || recovery == "expired" {
+			if markErr := delivery.MarkToolResultDeliveryUncertain(ctx, o, localID, result, token); markErr != nil {
+				return false, markErr
+			}
+			return false, fmt.Errorf("tool result delivery remains uncertain")
+		}
+	}
+	if err = submitter.SubmitToolResult(ctx, secret, upstreamID, result); err != nil {
+		if isAmbiguous(err) {
+			if markErr := delivery.MarkToolResultDeliveryUncertain(ctx, o, localID, result, token); markErr != nil {
+				return false, errors.Join(err, markErr)
+			}
+			return false, err
+		}
+		if releaseErr := delivery.ReleaseToolResultDelivery(ctx, o, localID, result, token); releaseErr != nil {
+			return false, errors.Join(err, releaseErr)
+		}
+		return false, err
+	}
+	if err = delivery.CompleteToolResultDelivery(ctx, o, localID, result, token); err != nil {
+		return false, err
+	}
+	return true, s.persistToolResult(ctx, o, localID, result)
+}
+
+func (s *Service) persistToolResult(ctx context.Context, o Ownership, localID string, result ToolResult) error {
+	_, _, err := s.store.PutEvent(ctx, o, localID, UpstreamEvent{ID: "tool-result:" + result.TurnID + ":" + result.CallID, Type: "everstack.tool.result", Version: "everstack=v1", ItemID: result.CallID, Payload: sanitizeJSON(json.RawMessage(fmt.Sprintf(`{"state":%q,"success":%t,"error":%q}`, result.State, result.Success, result.Error))), Failed: !result.Success})
+	return err
 }
 
 func (s *Service) Capabilities(ctx context.Context, o Ownership) (Capabilities, error) {
@@ -914,16 +985,12 @@ func (s *Service) startSupervisor(o Ownership, localID string, upstreamID string
 						if result.State == "pending" {
 							continue
 						}
-						submitter, ok := s.upstream.(ToolResultSubmitter)
-						if !ok {
-							return ErrUnavailable
-						}
-						if submitErr := submitter.SubmitToolResult(supervisorContext, secret, upstreamID, *result); submitErr != nil {
+						submitted, submitErr := s.submitToolResult(supervisorContext, o, localID, secret, upstreamID, *result)
+						if submitErr != nil {
 							return submitErr
 						}
-						_, _, resultErr := s.store.PutEvent(supervisorContext, o, localID, UpstreamEvent{ID: "tool-result:" + result.TurnID + ":" + result.CallID, Type: "everstack.tool.result", Version: "everstack=v1", ItemID: result.CallID, Payload: sanitizeJSON(json.RawMessage(fmt.Sprintf(`{"state":%q,"success":%t,"error":%q}`, result.State, result.Success, result.Error))), Failed: !result.Success})
-						if resultErr != nil {
-							return resultErr
+						if !submitted {
+							continue
 						}
 					}
 				}
