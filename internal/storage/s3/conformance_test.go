@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httputil"
 	"os"
 	"strconv"
 	"strings"
@@ -232,12 +233,14 @@ type throttleTransport struct {
 }
 
 type writeAttempt struct {
-	body           string
-	ifNoneMatch    string
-	metadataSHA256 string
-	checksumSHA256 string
-	contentMD5     string
-	contentLength  int64
+	body            string
+	wireBody        string
+	contentEncoding string
+	ifNoneMatch     string
+	metadataSHA256  string
+	checksumSHA256  string
+	contentMD5      string
+	contentLength   int64
 }
 
 type replayWriteTransport struct {
@@ -255,13 +258,19 @@ func (t *replayWriteTransport) RoundTrip(request *http.Request) (*http.Response,
 	if err != nil {
 		return nil, err
 	}
+	logicalBody, err := logicalRequestBody(request, body)
+	if err != nil {
+		return nil, err
+	}
 	record := writeAttempt{
-		body:           string(body),
-		ifNoneMatch:    request.Header.Get("If-None-Match"),
-		metadataSHA256: request.Header.Get("X-Amz-Meta-" + checksumMetadataKey),
-		checksumSHA256: request.Header.Get("X-Amz-Checksum-Sha256"),
-		contentMD5:     request.Header.Get("Content-MD5"),
-		contentLength:  request.ContentLength,
+		body:            string(logicalBody),
+		wireBody:        string(body),
+		contentEncoding: request.Header.Get("Content-Encoding"),
+		ifNoneMatch:     request.Header.Get("If-None-Match"),
+		metadataSHA256:  request.Header.Get("X-Amz-Meta-" + checksumMetadataKey),
+		checksumSHA256:  request.Header.Get("X-Amz-Checksum-Sha256"),
+		contentMD5:      request.Header.Get("Content-MD5"),
+		contentLength:   request.ContentLength,
 	}
 	t.mu.Lock()
 	t.records = append(t.records, record)
@@ -273,6 +282,62 @@ func (t *replayWriteTransport) RoundTrip(request *http.Request) (*http.Response,
 	request.Body = io.NopCloser(bytes.NewReader(body))
 	request.ContentLength = int64(len(body))
 	return t.wrapped.RoundTrip(request)
+}
+
+func logicalRequestBody(request *http.Request, wireBody []byte) ([]byte, error) {
+	if !strings.Contains(strings.ToLower(request.Header.Get("Content-Encoding")), "aws-chunked") {
+		return wireBody, nil
+	}
+	decoded, err := io.ReadAll(httputil.NewChunkedReader(bytes.NewReader(wireBody)))
+	if err != nil {
+		return nil, fmt.Errorf("decode aws-chunked retry body: %w", err)
+	}
+	return decoded, nil
+}
+
+func TestReplayWriteTransportRecordsCompleteLogicalBody(t *testing.T) {
+	upstream := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		_, _ = io.Copy(io.Discard, request.Body)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"ETag": []string{`"etag"`}},
+			Body:       io.NopCloser(strings.NewReader("")),
+			Request:    request,
+		}, nil
+	})
+
+	transport := &replayWriteTransport{wrapped: upstream}
+	store, err := New(context.Background(), Config{
+		Endpoint: "https://s3.invalid", Region: "auto", Bucket: "bucket",
+		AccessKeyID: "access", SecretAccessKey: "secret", ForcePathStyle: true,
+		HTTPClient: &http.Client{Transport: transport}, RetryMaxAttempts: 2,
+		RetryMaxBackoff: time.Millisecond, WireChecksum: WireChecksumContentMD5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("replayable conditional write")
+	size := int64(len(body))
+	if _, err = store.PutIfAbsent(context.Background(), "", "key", bytes.NewReader(body), storage.PutOptions{
+		ExpectedSize: &size, Checksum: storage.NewSHA256Checksum(body),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	attempts := transport.snapshot()
+	if len(attempts) != 2 {
+		t.Fatalf("attempts = %d, want 2", len(attempts))
+	}
+	for i, attempt := range attempts {
+		if attempt.body != string(body) {
+			t.Fatalf("attempt %d body = %q, want %q", i+1, attempt.body, body)
+		}
+		if !strings.Contains(strings.ToLower(attempt.contentEncoding), "aws-chunked") {
+			t.Fatalf("attempt %d Content-Encoding = %q, want aws-chunked", i+1, attempt.contentEncoding)
+		}
+		if attempt.wireBody == attempt.body {
+			t.Fatalf("attempt %d did not exercise encoded wire body", i+1)
+		}
+	}
 }
 
 func (t *replayWriteTransport) snapshot() []writeAttempt {
