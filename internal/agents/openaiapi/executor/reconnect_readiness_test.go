@@ -3,11 +3,15 @@ package executor
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
-type reconnectBackend struct{ *fakeBackend }
+type reconnectBackend struct {
+	*fakeBackend
+	executorStarted chan struct{}
+}
 
 func (b *reconnectBackend) Exec(ctx context.Context, owner Ownership, id string, cmd Command) (*sandbox.ExecResult, error) {
 	if err := b.VerifyOwnership(ctx, owner, id); err != nil {
@@ -15,22 +19,34 @@ func (b *reconnectBackend) Exec(ctx context.Context, owner Ownership, id string,
 	}
 	b.mu.Lock()
 	b.commands = append(b.commands, cmd)
-	b.mu.Unlock()
 	if len(cmd.Argv) == 2 && cmd.Argv[0] == "codex" && cmd.Argv[1] == "--version" {
+		b.mu.Unlock()
 		return &sandbox.ExecResult{Stdout: "codex-cli " + ExecutorVersion, ExitCode: 0}, nil
 	}
 	select {
-	case <-b.started:
+	case b.executorStarted <- struct{}{}:
 	default:
-		close(b.started)
 	}
+	b.mu.Unlock()
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 
+func awaitExecutorStart(t *testing.T, started <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("executor did not start")
+	}
+}
+
 func TestReconcileAfterRelinquishRequiresFreshObservation(t *testing.T) {
 	owner := Ownership{OrganizationID: "org-1", InstanceID: "inst-1"}
-	backend := &reconnectBackend{fakeBackend: newFakeBackend(owner)}
+	backend := &reconnectBackend{
+		fakeBackend:     newFakeBackend(owner),
+		executorStarted: make(chan struct{}, 3),
+	}
 	manager := New(backend)
 	req := ReconcileRequest{
 		Ownership: owner,
@@ -46,6 +62,7 @@ func TestReconcileAfterRelinquishRequiresFreshObservation(t *testing.T) {
 	if _, err := manager.Reconcile(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
+	awaitExecutorStart(t, backend.executorStarted)
 	if _, err := manager.Observe(context.Background(), ObserveRequest{Ownership: owner, LocalSessionID: req.Environment.LocalSessionID, Status: StatusConnected}); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +72,7 @@ func TestReconcileAfterRelinquishRequiresFreshObservation(t *testing.T) {
 	if _, err := manager.Reconcile(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
+	awaitExecutorStart(t, backend.executorStarted)
 
 	got, err := manager.Status(context.Background(), owner, req.Environment.LocalSessionID)
 	if err != nil {
@@ -76,5 +94,25 @@ func TestReconcileAfterRelinquishRequiresFreshObservation(t *testing.T) {
 	}
 	if err := manager.Delete(context.Background(), owner, req.Environment.LocalSessionID); err != nil {
 		t.Fatal(err)
+	}
+
+	backend.mu.Lock()
+	commands := append([]Command(nil), backend.commands...)
+	backend.mu.Unlock()
+	var versions, executors int
+	for _, cmd := range commands {
+		if len(cmd.Argv) == 2 && cmd.Argv[0] == "codex" && cmd.Argv[1] == "--version" {
+			versions++
+		} else if len(cmd.Argv) >= 2 && cmd.Argv[0] == "codex" && cmd.Argv[1] == "exec-server" {
+			executors++
+		}
+	}
+	if versions != 2 || executors != 2 {
+		t.Fatalf("commands contained %d version checks and %d executor starts, want 2 and 2", versions, executors)
+	}
+	select {
+	case <-backend.executorStarted:
+		t.Fatal("unexpected extra executor start")
+	default:
 	}
 }
