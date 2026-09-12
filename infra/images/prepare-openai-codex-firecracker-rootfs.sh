@@ -22,6 +22,7 @@ OUTPUT_PATH="$OUTPUT_DIR/$ROOTFS_ALIAS.ext4"
 CHECKSUM_PATH="$OUTPUT_PATH.sha256"
 TEMP_OUTPUT="$OUTPUT_PATH.tmp.$$"
 TEMP_CHECKSUM="$CHECKSUM_PATH.tmp.$$"
+TEMP_COMPRESSED="$OUTPUT_PATH.gz.tmp.$$"
 ROOTFS_CONTAINER=""
 OUTPUT_CONTAINER=""
 TEMP_DIR=""
@@ -41,7 +42,7 @@ cleanup() {
     docker rm -f "$OUTPUT_CONTAINER" >/dev/null 2>&1 || true
   fi
   docker volume rm -f "$ROOTFS_VOLUME" "$OUTPUT_VOLUME" >/dev/null 2>&1 || true
-  rm -f "$TEMP_OUTPUT" "$TEMP_CHECKSUM"
+  rm -f "$TEMP_OUTPUT" "$TEMP_CHECKSUM" "$TEMP_COMPRESSED"
   if [ -n "$TEMP_DIR" ]; then
     rm -rf "$TEMP_DIR"
   fi
@@ -140,15 +141,32 @@ docker run --rm --entrypoint sh \
     check_owner /workspace 1000 1000
   '
 
+volume_digest="$(docker run --rm --entrypoint sh \
+  -v "$OUTPUT_VOLUME:/output" everstack/rootfs-converter:local -ec '
+    image="/output/openai-codex-0.154.0-r3.ext4"
+    compressed="${image}.transfer.gz"
+    digest=$(sha256sum "$image" | cut -d " " -f 1)
+    # Reading from stdin keeps BusyBox gzip from embedding a source filename.
+    gzip -1 -c < "$image" > "$compressed"
+    printf "%s\n" "$digest"
+  ')"
+[[ "$volume_digest" =~ ^[0-9a-f]{64}$ ]]
+
 OUTPUT_CONTAINER="$(docker create --entrypoint sh \
   -v "$OUTPUT_VOLUME:/output:ro" everstack/rootfs-converter:local)"
-docker cp "$OUTPUT_CONTAINER:/output/$ROOTFS_ALIAS.ext4" "$TEMP_OUTPUT"
+docker cp "$OUTPUT_CONTAINER:/output/$ROOTFS_ALIAS.ext4.transfer.gz" "$TEMP_COMPRESSED"
+gzip -t -- "$TEMP_COMPRESSED"
+gzip -dc -- "$TEMP_COMPRESSED" > "$TEMP_OUTPUT"
 test -s "$TEMP_OUTPUT"
 if command -v sha256sum >/dev/null 2>&1; then
   digest="$(sha256sum "$TEMP_OUTPUT" | cut -d ' ' -f 1)"
 else
   digest="$(shasum -a 256 "$TEMP_OUTPUT" | cut -d ' ' -f 1)"
 fi
+[[ "$digest" = "$volume_digest" ]] || {
+  echo "expanded rootfs differs after compressed Docker transfer" >&2
+  exit 1
+}
 printf '%s  %s\n' "$digest" "$ROOTFS_ALIAS.ext4" > "$TEMP_CHECKSUM"
 
 # Both outputs were fully built and validated before either final path appears.
