@@ -143,7 +143,7 @@ export function OpenAISessionDetail({
   useEffect(() => {
     const node = scrollRef.current
     if (node && followingRef.current) node.scrollTop = node.scrollHeight
-  }, [history.length])
+  }, [history])
   if (detail.isPending && !current)
     return (
       <div className="flex h-full items-center justify-center text-sm text-white/55">

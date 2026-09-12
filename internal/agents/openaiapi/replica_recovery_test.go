@@ -216,6 +216,53 @@ func TestTwoServicesLeaseOneRecoveryOwnerAndTakeOverAfterShutdown(t *testing.T) 
 	_ = s2.Close(closeCtx)
 }
 
+func TestLocalSessionOwnershipIsScopedToOrganizationAndInstance(t *testing.T) {
+	owner := Ownership{OrganizationID: "org-a", InstanceID: "instance-a", PrincipalID: "owner", Role: "admin"}
+	leasing := &sharedLeaseState{}
+	store := &leasedRecoveryStore{recoveryStore: &recoveryStore{restartStore: &restartStore{}}, leases: leasing}
+	service, err := NewService(store, testCipher{}, &ambiguousUpstream{}, nil, nil, Config{LeaseDuration: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, newlyOwned, err := service.acquireSessionOwnership(context.Background(), owner, "session")
+	if err != nil || !owned || !newlyOwned {
+		t.Fatalf("initial ownership owned=%v new=%v err=%v", owned, newlyOwned, err)
+	}
+	originalContext := service.sessionOwnershipContext("session")
+	collaborator := owner
+	collaborator.PrincipalID = "collaborator"
+	collaborator.Role = "member"
+	owned, newlyOwned, err = service.acquireSessionOwnership(context.Background(), collaborator, "session")
+	if err != nil || !owned || newlyOwned {
+		t.Fatalf("collaborator ownership owned=%v new=%v err=%v", owned, newlyOwned, err)
+	}
+	for _, foreign := range []Ownership{
+		{OrganizationID: "org-b", InstanceID: owner.InstanceID, PrincipalID: "foreign", Role: "admin"},
+		{OrganizationID: owner.OrganizationID, InstanceID: "instance-b", PrincipalID: "foreign", Role: "admin"},
+	} {
+		owned, newlyOwned, err = service.acquireSessionOwnership(context.Background(), foreign, "session")
+		if !errors.Is(err, ErrNotFound) || owned || newlyOwned {
+			t.Fatalf("foreign %+v owned=%v new=%v err=%v", foreign, owned, newlyOwned, err)
+		}
+		select {
+		case <-originalContext.Done():
+			t.Fatal("foreign request canceled original ownership")
+		default:
+		}
+		leasing.mu.Lock()
+		holder := leasing.holder
+		leasing.mu.Unlock()
+		if holder != service.holderID {
+			t.Fatalf("foreign request changed lease holder to %q", holder)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err = service.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLeaseDeadlineRelinquishesExecutorWhenRenewalStalls(t *testing.T) {
 	o := Ownership{OrganizationID: "org", InstanceID: "instance", PrincipalID: "user", Role: "admin"}
 	env := &countingRecoveryEnvironment{}

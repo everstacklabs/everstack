@@ -12,6 +12,7 @@ function OpenAISessionDetailPage() {
   const navigate = useNavigate()
   return (
     <OpenAISessionDetail
+      key={sessionId}
       sessionId={sessionId}
       onDeleted={() =>
         navigate({ to: '/deployments/agents', search: { tab: 'sessions' } })

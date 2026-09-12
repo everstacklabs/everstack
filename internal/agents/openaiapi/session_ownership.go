@@ -37,9 +37,12 @@ func (s *Service) acquireSessionOwnership(ctx context.Context, o Ownership, id s
 		return true, false, nil
 	}
 	s.leaseMu.Lock()
-	_, local := s.leasing[id]
+	localOwner := s.leasing[id]
 	s.leaseMu.Unlock()
-	if local {
+	if localOwner != nil {
+		if localOwner.owner.OrganizationID != o.OrganizationID || localOwner.owner.InstanceID != o.InstanceID {
+			return false, false, ErrNotFound
+		}
 		return true, false, nil
 	}
 	callStarted := time.Now()
@@ -54,9 +57,12 @@ func (s *Service) acquireSessionOwnership(ctx context.Context, o Ownership, id s
 	}
 	leaseCtx, leaseCancel := context.WithCancel(s.supervisorCtx)
 	s.leaseMu.Lock()
-	if _, raced := s.leasing[id]; raced {
+	if raced := s.leasing[id]; raced != nil {
 		s.leaseMu.Unlock()
 		leaseCancel()
+		if raced.owner.OrganizationID != o.OrganizationID || raced.owner.InstanceID != o.InstanceID {
+			return false, false, ErrNotFound
+		}
 		return true, false, nil
 	}
 	ownership := &sessionOwnership{owner: o, ctx: leaseCtx, cancel: leaseCancel}
