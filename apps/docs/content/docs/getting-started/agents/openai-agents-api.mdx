@@ -29,10 +29,10 @@ The integration requires PostgreSQL and the existing gateway credential-encrypti
 Server-controlled configuration:
 
 - `EVS_OPENAI_AGENTS_ALLOWED_MODELS`: optional comma-separated permitted upstream model IDs.
-- `EVS_OPENAI_AGENTS_EXECUTOR_IMAGE`: an immutable executor image reference containing the pinned Codex build. The publication workflow targets `ghcr.io/everstacklabs/openai-codex-executor:0.154.0`; use the manifest digest from a successful publish workflow run.
+- `EVS_OPENAI_AGENTS_EXECUTOR_IMAGE`: the executor template alias. For Firecracker, use `everstack/openai-codex-firecracker-rootfs:openai-codex-0.154.0-r3` after installing and verifying the matching ext4 file on every Firecracker host.
 - `EVS_OPENAI_AGENTS_BASE_URL`: optional upstream API URL override for trusted deployments and protocol testing.
 
-Self-hosted executor environments require a configured Firecracker or remote Firecracker Agent sandbox backend. This release does not advertise Docker for OpenAI executor environments because its current DNS sidecar does not provide the required hard outbound boundary. Kubernetes is also unavailable because its execution path places environment variables in the command invocation, which is not safe for the restricted executor credential. Firecracker support is configured in this release, but has not yet been live-qualified against OpenAI with a restricted executor credential.
+Self-hosted executor environments require a configured Firecracker or remote Firecracker Agent sandbox backend. This release does not advertise Docker for OpenAI executor environments because its current DNS sidecar does not provide the required hard outbound boundary. Kubernetes is also unavailable because its execution path places environment variables in the command invocation, which is not safe for the restricted executor credential. Firecracker has been live-qualified against OpenAI with a restricted executor credential using the pinned r3 guest template.
 
 Do not give customers arbitrary upstream URL overrides. The application key is attached to upstream requests.
 
@@ -49,24 +49,35 @@ The compatibility target is the `agents=v1` API and Codex executor `0.154.0`. Th
 
 The SDK versions in this table are release targets. Do not install them until the corresponding registry reports that exact version. The Go SDK source and public release workflow are prepared, but there is no installable tagged module at its declared module path yet.
 
-```bash
-export EVS_OPENAI_AGENTS_EXECUTOR_IMAGE='ghcr.io/everstacklabs/openai-codex-executor@sha256:<published-manifest-digest>'
-```
-
-Do not substitute the tag for the digest in production. Confirm that the manifest contains the architecture used by the sandbox backend, then run a session until OpenAI reports `agent.session.environment.connected`. A successful image pull or container boot alone does not qualify the integration.
-
-For a private registry, build the same public recipe and perform the equivalent checks before configuring its digest:
+Firecracker does not pull this setting as an OCI image. It takes the suffix after the colon and opens a local file with that name under `FC_ROOTFS_DIR`. Once the immutable `openai-codex-0.154.0-r3` release exists in `everstacklabs/everstack`, download and verify both the compressed asset and expanded filesystem:
 
 ```bash
-docker buildx build \
-  --platform linux/amd64,linux/arm64 \
-  --file infra/images/Dockerfile.openai-codex-executor \
-  --tag registry.example.com/openai-codex-executor:0.154.0 \
-  --push .
-docker buildx imagetools inspect registry.example.com/openai-codex-executor:0.154.0
+mkdir -p dist/firecracker-rootfs
+cd dist/firecracker-rootfs
+base_url='https://github.com/everstacklabs/everstack/releases/download/openai-codex-0.154.0-r3'
+curl -fLO "$base_url/openai-codex-0.154.0-r3.ext4.gz"
+curl -fLO "$base_url/openai-codex-0.154.0-r3.ext4.gz.sha256"
+curl -fLO "$base_url/openai-codex-0.154.0-r3.ext4.sha256"
+sha256sum -c openai-codex-0.154.0-r3.ext4.gz.sha256
+gzip -d openai-codex-0.154.0-r3.ext4.gz
+sha256sum -c openai-codex-0.154.0-r3.ext4.sha256
 ```
 
-The image must run as `sandbox` in `/workspace`, report `codex-cli 0.154.0`, and support `codex exec-server --help`. Never bake the restricted executor key into the image or its environment configuration.
+Do not install from a workflow artifact or use these commands before the exact public release exists. To reproduce the artifact from source, run `infra/images/prepare-openai-codex-firecracker-rootfs.sh dist/firecracker-rootfs` from the repository root. The recipe requires anonymous access to its digest-pinned `ghcr.io/everstacklabs/sandbox-rootfs` base; publication fails if that base manifest is not publicly readable.
+
+Copy `openai-codex-0.154.0-r3.ext4` and its checksum to every Firecracker host, verify the checksum there, and install the image as:
+
+```text
+$FC_ROOTFS_DIR/openai-codex-0.154.0-r3.ext4
+```
+
+`FC_ROOTFS_DIR` defaults to `/var/lib/everstack/rootfs`; use the configured Helm `firecrackerAgent.firecracker.rootfsDir` when it differs. Only after the exact file exists and its checksum passes on every eligible host, configure:
+
+```bash
+export EVS_OPENAI_AGENTS_EXECUTOR_IMAGE='everstack/openai-codex-firecracker-rootfs:openai-codex-0.154.0-r3'
+```
+
+The generic Firecracker startup preflight accepts any ext4 image. It does not prove this named template exists. If the named file is missing, the current backend warns and boots `base.ext4`, so deployment automation must treat the exact-file and checksum checks as a fail-closed gate. The preparation script verifies `codex-cli 0.154.0`, `codex exec-server --help`, the guest `sandbox-agent`, and the r3 version marker before producing the artifact. Never bake the restricted executor key into the image or its environment configuration.
 
 ## Start from Admin or Cloud
 

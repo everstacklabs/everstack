@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Build the pinned OpenAI Codex Firecracker guest and convert it to the exact
+# filename consumed by the Firecracker backend. Extraction and conversion stay
+# inside Linux Docker volumes so numeric guest ownership is preserved on macOS.
+
+set -euo pipefail
+
+if [ ! -f infra/images/Dockerfile.openai-codex-firecracker-rootfs ] || \
+   [ ! -f services/sandbox-rootfs/converter/Dockerfile ]; then
+  echo "run this script from the Everstack repository root" >&2
+  exit 2
+fi
+
+ROOTFS_ALIAS="openai-codex-0.154.0-r3"
+ROOTFS_SIZE_MB="${ROOTFS_SIZE_MB:-4096}"
+OUTPUT_DIR="${1:-dist/firecracker-rootfs}"
+mkdir -p "$OUTPUT_DIR"
+OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
+OUTPUT_PATH="$OUTPUT_DIR/$ROOTFS_ALIAS.ext4"
+CHECKSUM_PATH="$OUTPUT_PATH.sha256"
+TEMP_OUTPUT="$OUTPUT_PATH.tmp.$$"
+TEMP_CHECKSUM="$CHECKSUM_PATH.tmp.$$"
+ROOTFS_CONTAINER=""
+OUTPUT_CONTAINER=""
+ROOTFS_VOLUME="everstack-openai-rootfs-$$"
+OUTPUT_VOLUME="everstack-openai-output-$$"
+
+if [ -e "$OUTPUT_PATH" ] || [ -e "$CHECKSUM_PATH" ]; then
+  echo "refusing to replace existing rootfs output in $OUTPUT_DIR" >&2
+  exit 2
+fi
+
+cleanup() {
+  if [ -n "$ROOTFS_CONTAINER" ]; then
+    docker rm -f "$ROOTFS_CONTAINER" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$OUTPUT_CONTAINER" ]; then
+    docker rm -f "$OUTPUT_CONTAINER" >/dev/null 2>&1 || true
+  fi
+  docker volume rm -f "$ROOTFS_VOLUME" "$OUTPUT_VOLUME" >/dev/null 2>&1 || true
+  rm -f "$TEMP_OUTPUT" "$TEMP_CHECKSUM"
+}
+trap cleanup EXIT INT TERM
+
+docker buildx build \
+  --platform linux/amd64 \
+  --load \
+  --file infra/images/Dockerfile.openai-codex-firecracker-rootfs \
+  --tag "everstack/openai-codex-firecracker-rootfs:$ROOTFS_ALIAS" \
+  .
+
+docker run --rm --platform linux/amd64 \
+  "everstack/openai-codex-firecracker-rootfs:$ROOTFS_ALIAS" sh -ec '
+    test "$(codex --version)" = "codex-cli 0.154.0"
+    codex exec-server --help >/dev/null
+    test -x /usr/local/bin/sandbox-agent
+    test "$(cat /etc/everstack-rootfs-version)" = \
+      "openai-codex-0.154.0-r3-base-673aaa179114"
+  '
+
+docker build \
+  --file services/sandbox-rootfs/converter/Dockerfile \
+  --tag everstack/rootfs-converter:local \
+  services/sandbox-rootfs/converter
+docker volume create "$ROOTFS_VOLUME" >/dev/null
+docker volume create "$OUTPUT_VOLUME" >/dev/null
+
+ROOTFS_CONTAINER="$(docker create --platform linux/amd64 \
+  "everstack/openai-codex-firecracker-rootfs:$ROOTFS_ALIAS")"
+docker export "$ROOTFS_CONTAINER" | docker run --rm -i \
+  --entrypoint sh \
+  -v "$ROOTFS_VOLUME:/input" \
+  everstack/rootfs-converter:local -ec '
+    tar -xpf - -C /input
+    printf "sandbox\n" > /input/etc/hostname
+    cat > /input/etc/hosts <<"EOF"
+127.0.0.1   localhost sandbox
+::1         localhost ip6-localhost ip6-loopback
+ff02::1     ip6-allnodes
+ff02::2     ip6-allrouters
+EOF
+    mkdir -p /input/tmp /input/proc /input/sys /input/dev
+    chown 0:0 /input/etc /input/etc/hostname /input/etc/hosts
+    test "$(stat -c %u:%g /input/etc)" = 0:0
+    test "$(stat -c %u:%g /input/workspace)" = 1000:1000
+  '
+
+docker run --rm \
+  -e INPUT_DIR=/input \
+  -e OUTPUT_PATH="/output/$ROOTFS_ALIAS.ext4" \
+  -e ROOTFS_SIZE_MB="$ROOTFS_SIZE_MB" \
+  -v "$ROOTFS_VOLUME:/input:ro" \
+  -v "$OUTPUT_VOLUME:/output" \
+  everstack/rootfs-converter:local
+
+docker run --rm --entrypoint sh \
+  -v "$OUTPUT_VOLUME:/output:ro" \
+  everstack/rootfs-converter:local -ec '
+    image="/output/openai-codex-0.154.0-r3.ext4"
+    test -s "$image"
+    debugfs -R "stat /etc" "$image" 2>/dev/null | grep -Eq "User:[[:space:]]+0[[:space:]]+Group:[[:space:]]+0"
+    debugfs -R "stat /workspace" "$image" 2>/dev/null | grep -Eq "User:[[:space:]]+1000[[:space:]]+Group:[[:space:]]+1000"
+  '
+
+OUTPUT_CONTAINER="$(docker create --entrypoint sh \
+  -v "$OUTPUT_VOLUME:/output:ro" everstack/rootfs-converter:local)"
+docker cp "$OUTPUT_CONTAINER:/output/$ROOTFS_ALIAS.ext4" "$TEMP_OUTPUT"
+test -s "$TEMP_OUTPUT"
+if command -v sha256sum >/dev/null 2>&1; then
+  digest="$(sha256sum "$TEMP_OUTPUT" | cut -d ' ' -f 1)"
+else
+  digest="$(shasum -a 256 "$TEMP_OUTPUT" | cut -d ' ' -f 1)"
+fi
+printf '%s  %s\n' "$digest" "$ROOTFS_ALIAS.ext4" > "$TEMP_CHECKSUM"
+
+# Both outputs were fully built and validated before either final path appears.
+mv "$TEMP_OUTPUT" "$OUTPUT_PATH"
+mv "$TEMP_CHECKSUM" "$CHECKSUM_PATH"
+printf 'Prepared %s\n' "$OUTPUT_PATH"
+cat "$CHECKSUM_PATH"
