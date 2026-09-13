@@ -76,7 +76,29 @@ func (s *PostgresStore) UpdateConnectionStatus(ctx context.Context, o Ownership,
 	return ownedExec(s.db.ExecContext(ctx, `UPDATE openai_agent_connections SET status=$4,last_error=NULLIF($5,''),updated_at=NOW() WHERE id=$1 AND organization_id=$2 AND instance_id=$3 AND deleted_at IS NULL`, id, o.OrganizationID, o.InstanceID, status, lastErr))
 }
 func (s *PostgresStore) DeleteConnection(ctx context.Context, o Ownership, id string) error {
-	return ownedExec(s.db.ExecContext(ctx, `UPDATE openai_agent_connections SET deleted_at=NOW(),status='revoked',credential_ref='',executor_credential_ref=NULL,updated_at=NOW() WHERE id=$1 AND organization_id=$2 AND instance_id=$3 AND deleted_at IS NULL`, id, o.OrganizationID, o.InstanceID))
+	// The NOT EXISTS clause makes the guard atomic with the delete, so a
+	// session created concurrently cannot slip in behind a separate check.
+	res, err := s.db.ExecContext(ctx, `UPDATE openai_agent_connections SET deleted_at=NOW(),status='revoked',credential_ref='',executor_credential_ref=NULL,updated_at=NOW() WHERE id=$1 AND organization_id=$2 AND instance_id=$3 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM openai_agent_sessions WHERE connection_id=$1 AND organization_id=$2 AND instance_id=$3 AND cleanup_status<>'deleted')`, id, o.OrganizationID, o.InstanceID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	// Nothing was deleted. Separate "still in use" from "not there", so the
+	// caller is told which one it is. This read races only the error message.
+	var live int
+	if err = s.db.GetContext(ctx, &live, `SELECT COUNT(*) FROM openai_agent_sessions WHERE connection_id=$1 AND organization_id=$2 AND instance_id=$3 AND cleanup_status<>'deleted'`, id, o.OrganizationID, o.InstanceID); err != nil {
+		return err
+	}
+	if live > 0 {
+		return ErrConnectionInUse
+	}
+	return ErrNotFound
 }
 
 const sessionColumns = `id,provider,connection_id,COALESCE(conversation_id,''),COALESCE(upstream_session_id,''),COALESCE(upstream_environment_id,''),COALESCE(sandbox_id,''),model,environment_type,workspace_directory,status,readiness,cleanup_status,environment_cleanup_status,COALESCE(last_error,''),idempotency_key,request_fingerprint,created_at,updated_at`

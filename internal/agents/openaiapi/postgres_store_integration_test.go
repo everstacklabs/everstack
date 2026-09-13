@@ -220,6 +220,13 @@ func TestPostgresStoreDurabilityAndOwnership(t *testing.T) {
 	if err != nil || inserted || second.Cursor != first.Cursor {
 		t.Fatalf("duplicate event=%+v inserted=%v err=%v", second, inserted, err)
 	}
+	// A connection that still backs a live session refuses deletion, because
+	// the delete clears the credentials its teardown needs. Retire the session
+	// first; this assertion is about delete-then-read, not about that guard,
+	// which TestPostgresDeleteConnectionRefusesWhileSessionsHoldResources owns.
+	if err = restarted.MarkCleanup(ctx, owner, "local-a", "deleted", ""); err != nil {
+		t.Fatal(err)
+	}
 	if err = restarted.DeleteConnection(ctx, owner, "conn-a"); err != nil {
 		t.Fatal(err)
 	}
