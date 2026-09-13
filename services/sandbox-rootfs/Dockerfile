@@ -15,7 +15,9 @@ COPY go.mod go.sum ./
 COPY build/run-with-retry.sh ./build/run-with-retry.sh
 RUN ./build/run-with-retry.sh go mod download
 
-COPY . .
+COPY cmd/sandbox-agent/ ./cmd/sandbox-agent/
+COPY internal/sandbox/firecracker/shellframe/ ./internal/sandbox/firecracker/shellframe/
+COPY internal/sandbox/toolbox/ ./internal/sandbox/toolbox/
 
 ARG TARGETOS
 ARG TARGETARCH
