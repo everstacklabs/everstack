@@ -13,6 +13,13 @@ var (
 	ErrForbidden     = errors.New("openai agents action forbidden")
 	ErrInvalid       = errors.New("invalid openai agents request")
 	ErrCreatePending = errors.New("openai agents session creation outcome pending recovery")
+	// ErrConnectionInUse guards the one destructive path that cannot be undone.
+	// Deleting a connection clears credential_ref and executor_credential_ref,
+	// and those are the only credentials that can tear a session down upstream
+	// or stop its sandbox. Allowing the delete while sessions still hold
+	// resources strands a running VM that nothing can reach or destroy, billed
+	// to the tenant. Refuse instead, and let the caller retire the sessions.
+	ErrConnectionInUse = errors.New("openai agents connection still has sessions that hold resources")
 )
 
 type Store interface {
