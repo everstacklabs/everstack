@@ -636,6 +636,14 @@ func (s *Service) GetSession(ctx context.Context, o Ownership, id string) (*Sess
 	if x.EnvironmentCleanupStatus != "" && x.EnvironmentCleanupStatus != "active" {
 		return x, nil
 	}
+	// A deleted session has no upstream resource left to read. Refreshing it
+	// asks the provider about a record it already removed, which answers
+	// "not found" forever, and each answer is written back as last_error and
+	// a new updated_at. Reads must not churn provider calls or rows for a
+	// session whose lifecycle is over.
+	if x.CleanupStatus != "" && x.CleanupStatus != "active" {
+		return x, nil
+	}
 	// A self-hosted create can succeed upstream before local executor
 	// provisioning fails. Preserve that durable local failure instead of
 	// replacing it with the upstream session's requires_action state.

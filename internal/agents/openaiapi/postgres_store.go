@@ -212,7 +212,7 @@ func (s *PostgresStore) MarkSessionCreateAmbiguous(ctx context.Context, o Owners
 	return ownedExec(s.db.ExecContext(ctx, `UPDATE openai_agent_sessions SET status='recovery_pending',readiness='pending',last_error=$4,updated_at=NOW() WHERE id=$1 AND organization_id=$2 AND instance_id=$3`, id, o.OrganizationID, o.InstanceID, sanitizeError(msg)))
 }
 func (s *PostgresStore) ListSessions(ctx context.Context, o Ownership) ([]Session, error) {
-	rows, err := s.db.QueryxContext(ctx, `SELECT `+sessionColumns+` FROM openai_agent_sessions WHERE organization_id=$1 AND instance_id=$2 ORDER BY created_at DESC`, o.OrganizationID, o.InstanceID)
+	rows, err := s.db.QueryxContext(ctx, `SELECT `+sessionColumns+` FROM openai_agent_sessions WHERE organization_id=$1 AND instance_id=$2 AND cleanup_status<>'deleted' ORDER BY created_at DESC`, o.OrganizationID, o.InstanceID)
 	if err != nil {
 		return nil, err
 	}
