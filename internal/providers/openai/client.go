@@ -25,6 +25,12 @@ import (
 type Provider struct {
 	cfg    Config
 	client *http.Client
+
+	// unaryClient serves non-streaming calls. It omits the shared transport's
+	// ResponseHeaderTimeout, which would otherwise cap total generation time,
+	// since a unary upstream withholds response headers until the completion
+	// is finished.
+	unaryClient *http.Client
 }
 
 func NewProvider(cfg Config) *Provider {
@@ -39,8 +45,14 @@ func NewProvider(cfg Config) *Provider {
 	}
 	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "openai")
 
+	unary := cfg.HTTPClient
+	if unary == nil {
+		unary = clientx.Unary()
+		unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, "openai")
+	}
+
 	// BaseURL should be provided by bootstrap via provider catalog; do not hardcode here.
-	return &Provider{cfg: cfg, client: cli}
+	return &Provider{cfg: cfg, client: cli, unaryClient: unary}
 }
 
 func (p *Provider) Name() string { return "openai" }
@@ -685,7 +697,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	buf, _ := json.Marshal(payload)
 
 	// Apply a per-request timeout for the unary call to avoid long hangs
-	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
 	if err != nil {
@@ -703,7 +715,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"correlation_id", cid,
 	).Info("provider request issued")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.unaryClient.Do(httpReq)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -759,7 +771,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 
 	buf, _ := json.Marshal(payload)
 
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
 
 	endpoint := p.cfg.BaseURL + "/responses"
@@ -778,7 +790,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 		"correlation_id", cid,
 	).Info("provider request issued (responses)")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.unaryClient.Do(httpReq)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
