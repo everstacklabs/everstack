@@ -27,6 +27,12 @@ type Provider struct {
 	version string
 	client  *http.Client
 	models  map[string]struct{}
+
+	// unaryClient serves non-streaming calls. It omits the shared transport's
+	// ResponseHeaderTimeout, which would otherwise cap total generation time,
+	// since a unary upstream withholds response headers until the completion
+	// is finished.
+	unaryClient *http.Client
 }
 
 func NewProvider(cfg Config) *Provider {
@@ -56,7 +62,10 @@ func NewProvider(cfg Config) *Provider {
 	}
 	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "anthropic")
 
-	return &Provider{baseURL: base, apiKey: cfg.APIKey, version: ver, client: cli, models: m}
+	unary := clientx.Unary()
+	unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, "anthropic")
+
+	return &Provider{baseURL: base, apiKey: cfg.APIKey, version: ver, client: cli, unaryClient: unary, models: m}
 }
 
 func (p *Provider) Name() string { return "anthropic" }
@@ -451,7 +460,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 	b, _ := json.Marshal(wire)
 	// Apply a per-request timeout for the unary call
-	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
 	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.messagesURL(), bytes.NewReader(b))
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -467,7 +476,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"stream", false,
 		"correlation_id", cid,
 	).Info("provider request issued")
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.unaryClient.Do(httpReq)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
