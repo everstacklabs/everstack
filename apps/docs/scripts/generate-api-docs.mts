@@ -50,6 +50,16 @@ const SERVICES = [
     title: "Agents",
   },
   {
+    id: "openai-agents",
+    file: "openai_agents/v1/openai_agents_service.swagger.json",
+    title: "OpenAI Agents Connect JSON",
+  },
+  {
+    id: "openai-agents-rest",
+    openapiFile: "openai-agents-rest.source.json",
+    title: "OpenAI Agents REST",
+  },
+  {
     id: "workflows",
     file: "workflows/v1/workflows_service.swagger.json",
     title: "Workflows",
@@ -692,7 +702,10 @@ let ok = 0;
 let failed = 0;
 
 for (const service of SERVICES) {
-  const swaggerPath = resolve(OPENAPI_BASE, service.file);
+  const sourceIsOpenAPI = "openapiFile" in service;
+  const swaggerPath = sourceIsOpenAPI
+    ? resolve(SPEC_DIR, service.openapiFile)
+    : resolve(OPENAPI_BASE, service.file);
 
   let swagger: object;
   try {
@@ -705,7 +718,7 @@ for (const service of SERVICES) {
 
   let spec: any;
   try {
-    spec = await toOpenAPI3(swagger);
+    spec = sourceIsOpenAPI ? swagger : await toOpenAPI3(swagger);
   } catch (err) {
     console.warn(`⚠  Skipping ${service.id} — conversion failed:`, err);
     failed++;
