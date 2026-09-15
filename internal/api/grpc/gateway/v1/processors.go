@@ -148,6 +148,13 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	startTime := time.Now()
 
+	// Perf attribution (EVS-83): per-stage breakdown into the fast-path
+	// histograms. Provider vs gateway-overhead split reads directly off
+	// the provider/gateway_overhead series. Always on: a few atomic
+	// histogram observes per request, negligible next to JSON work.
+	perfTracker := fpmetrics.StartLatencyTracker()
+	defer perfTracker.RecordTotal()
+
 	// Inject sticky key from gRPC metadata if configured
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		ctx = base.withKeySourceFromMetadata(ctx, md)
@@ -171,6 +178,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	// Build normalized request with tracing
 	normStart := time.Now()
+	perfTracker.StartStage(fpmetrics.StageNormalize)
+	perfTracker.StartStage(fpmetrics.StageTelemetry)
 	ctx, normSpan := telemetry.StartRequestNormalizationSpan(ctx)
 
 	// Add span event for normalization start
@@ -237,7 +246,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	// Use centralized attribute setters
 	// Analyze messages for rich metadata
-	msgMetadata := attrs.AnalyzeMessages(norm.Messages)
+	// Attribution toggle: skip when isolating gateway overhead (EVS-83).
+	var msgMetadata attrs.MessageMetadata
+	if !perfTelemetryAttrsDisabled() {
+		msgMetadata = attrs.AnalyzeMessages(norm.Messages)
+	}
 
 	// Set request metadata
 	attrs.SetRequestMetadata(normSpan, len(norm.Messages), norm.Stream, norm.Sampling)
@@ -265,9 +278,15 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	rulesApplied = append(rulesApplied, "strip_whitespace", "validate_schema", "add_defaults")
 	transformations += 3
 
+	// Serialize the normalized messages once and share across the span
+	// attributes below. Previously this same payload was marshaled twice
+	// here (plus once more inside SetTraceInput below). Full fidelity is
+	// preserved: one marshal, same string everywhere.
+	normMessagesJSON := perfSerializeToJSON(norm.Messages)
+
 	attrs.SetNormalizationDetails(normSpan,
-		attrs.SerializeToJSON(req.Messages),
-		attrs.SerializeToJSON(norm.Messages),
+		perfSerializeToJSON(req.Messages),
+		normMessagesJSON,
 		"1.2",
 		strings.Join(rulesApplied, ","),
 		transformations,
@@ -280,12 +299,15 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	telemetry.AddSpanEvent(normSpan, attrs.EventNormalizationComplete,
 		attribute.Bool("output_valid", true))
 
-	// Capture input at trace level (root span)
-	attrs.SetTraceInput(span, norm.Messages)
+	// Capture input at trace level (root span), full fidelity.
+	// Reuses the shared marshal (identical value to SetTraceInput:
+	// same serialization, same redaction) — one fewer marshal of the
+	// same payload (EVS-83).
+	attrs.SetTraceInputJSON(span, normMessagesJSON)
 
-	// Set request details on root span
-	inputJSON := attrs.SerializeToJSON(norm.Messages)
-	attrs.SetRequestDetails(span, correlationID, inputJSON, "", "", msgMetadata.TotalChars, len(inputJSON))
+	// Set request details on root span. normMessagesJSON is computed once and
+	// shared here (option B: dedup repeated serialization of the same payload).
+	attrs.SetRequestDetails(span, correlationID, normMessagesJSON, "", "", msgMetadata.TotalChars, len(normMessagesJSON))
 
 	// Update trace context with model parameters
 	traceCtx = telemetry.GetTraceContext(ctx)
@@ -299,6 +321,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	ctx = telemetry.WithTraceContext(ctx, traceCtx)
 
 	normSpan.End()
+	perfTracker.EndStage(fpmetrics.StageTelemetry)
+	perfTracker.EndStage(fpmetrics.StageNormalize)
 
 	// Validate model exists BEFORE dispatching command with tracing
 	// This prevents session.started events for model-not-found errors.
@@ -308,6 +332,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	var resolvedProvider string
 	if base.routerFor(ctx) != nil {
 		resolveStart := time.Now()
+		perfTracker.StartStage(fpmetrics.StageResolve)
 		ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
 		provider, actualModel, err := base.routerFor(ctx).ResolveWithContext(ctx, model)
 		resolveDuration := time.Since(resolveStart).Milliseconds()
@@ -369,6 +394,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 		resolveSpan.SetStatus(codes.Ok, "model resolved")
 		resolveSpan.End()
+		perfTracker.EndStage(fpmetrics.StageResolve)
 	}
 
 	// Execute CQRS command for chat completion asynchronously (after validation, before processing)
@@ -395,6 +421,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	if norm.Stream {
 		// Streaming: mid-stream fallback with per-step timeout/backoff/attempts
+		perfTracker.StartStage(fpmetrics.StageProvider)
 		steps := base.fallbackPlan(ctx)
 		if len(steps) == 0 {
 			steps = []FallbackStep{{Aliases: []string{model}, Strategy: "priority"}}
@@ -496,6 +523,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						).Info("chat completion succeeded")
 
 						recordStreamUsage()
+						perfTracker.EndStage(fpmetrics.StageProvider)
 						return nil
 					}
 					lastErr = err
@@ -538,6 +566,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 								}
 								logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream success after key rotation")
 								recordStreamUsage()
+								perfTracker.EndStage(fpmetrics.StageProvider)
 								return nil
 							}
 
@@ -561,8 +590,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			}
 		}
 		if lastErr != nil {
+			perfTracker.EndStage(fpmetrics.StageProvider)
 			return lastErr
 		}
+		perfTracker.EndStage(fpmetrics.StageProvider)
 		return nil
 	}
 	// Unary: try primary, then fallbacks per plan
@@ -590,6 +621,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 		if engine != nil && engine.IsEnabled() {
 			// Start unified cache lookup span
+			perfTracker.StartStage(fpmetrics.StageCacheLookup)
 			cacheStartTime := time.Now()
 			cacheCtx, cacheSpan := telemetry.StartUnifiedCacheLookupSpan(ctx)
 
@@ -712,19 +744,22 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 					span.SetStatus(codes.Ok, "cache hit - exact")
 
+					perfTracker.EndStage(fpmetrics.StageCacheLookup)
 					return send(toProtoResponse(cachedResp))
 				}
 			}
 		exactCacheMiss:
 			exactDurationMs = time.Since(exactStart).Milliseconds()
 
-			// 2. Check semantic cache (similarity-based)
+			// 2. Check semantic cache (similarity-based).
+			// Attribution toggle: skip when isolating gateway overhead (EVS-83).
 			logger.WithFields(
 				"semantic_enabled", engine.IsSemanticCacheEnabled(),
 				"correlation_id", correlation.GetCorrelationID(ctx),
 			).Info("Fast-path: about to check semantic cache")
 
-			if engine.IsSemanticCacheEnabled() {
+			if engine.IsSemanticCacheEnabled() && !perfSemanticCacheDisabled() {
+				perfTracker.StartStage(fpmetrics.StageSemanticLookup)
 				queryText := extractQueryTextFromProto(req)
 				logger.WithFields(
 					"query_text", queryText,
@@ -848,6 +883,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 								span.SetStatus(codes.Ok, "cache hit - semantic")
 
+								perfTracker.EndStage(fpmetrics.StageSemanticLookup)
+								perfTracker.EndStage(fpmetrics.StageCacheLookup)
 								return send(toProtoResponse(cachedResp))
 							}
 						} else {
@@ -860,6 +897,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							"correlation_id", correlation.GetCorrelationID(ctx),
 						).Debug("Semantic cache MISS")
 					}
+					perfTracker.EndStage(fpmetrics.StageSemanticLookup)
 				}
 			}
 
@@ -873,11 +911,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				attribute.Bool("exact_checked", exactChecked),
 				attribute.Bool("semantic_checked", semanticChecked))
 			cacheSpan.End()
+			perfTracker.EndStage(fpmetrics.StageCacheLookup)
 		}
 	}
 
 	requestedModel := model // Store for fallback tracking
+	perfTracker.StartStage(fpmetrics.StageProvider)
 	resp, err := gw.HandleChat(ctx, base.routerFor(ctx), norm)
+	perfTracker.EndStage(fpmetrics.StageProvider)
 
 	// Tool Loop: Execute serverless functions if response contains tool calls
 	// This loop continues until the LLM returns a response without tool calls
@@ -946,6 +987,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	if err == nil {
 		// Success - process response with tracing
 		respStart := time.Now()
+		perfTracker.StartStage(fpmetrics.StageTelemetry)
 		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
 
 		latencyMs := time.Since(startTime).Milliseconds()
@@ -974,12 +1016,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 
 		// Use centralized setter for response processing
-		respMetadata := attrs.AnalyzeResponse(resp)
+		// Attribution toggle: skip when isolating gateway overhead (EVS-83).
+		var respMetadata attrs.ResponseMetadata
+		if !perfTelemetryAttrsDisabled() {
+			respMetadata = attrs.AnalyzeResponse(resp)
+		}
 		respDuration := time.Since(respStart).Milliseconds()
 		attrs.SetResponseProcessing(respSpan, resp.Model, resp.ID, respMetadata, respDuration)
 
 		// Add detailed response attributes
-		outputJSON := attrs.SerializeToJSON(resp.Choices)
+		outputJSON := perfSerializeToJSON(resp.Choices)
 		finishReason := ""
 		if len(resp.Choices) > 0 {
 			finishReason = resp.Choices[0].FinishReason
@@ -995,8 +1041,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		respSpan.SetStatus(codes.Ok, "response processed")
 		respSpan.End()
 
-		// Capture output at trace level (root span)
-		attrs.SetTraceOutput(span, resp.Choices)
+		// Capture output at trace level (root span), full fidelity (EVS-83:
+		// no truncation of trace payloads). Reuses the shared marshal,
+		// identical value to SetTraceOutput — one fewer marshal.
+		attrs.SetTraceOutputJSON(span, outputJSON)
 
 		// Calculate and set cost details using the resolved provider (respProvider resolved above)
 		costDetails := metrics.CalculateCostWithCacheTokens(
@@ -1041,22 +1089,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			latencyMs,                                   // provider latency
 		)
 
-		// Calculate and set performance metrics
-		p50, p95, p99, _ := getPerformancePercentiles()
-		throughputTPS := 0.0
-		if latencyMs > 0 {
-			throughputTPS = float64(resp.Usage.TotalTokens) / (float64(latencyMs) / 1000.0)
-		}
-		latencyCategory := categorizeLatency(float64(latencyMs))
-		attrs.SetPerformanceMetrics(span, float64(latencyMs), p50, p95, p99, throughputTPS, latencyCategory)
-
-		// Classify and set business metrics
-		businessMetrics := classifyBusinessMetrics(norm.Messages, resp)
-		attrs.SetBusinessMetrics(span, businessMetrics.UseCase, businessMetrics.Domain, businessMetrics.QueryType, businessMetrics.QualityScore)
-
 		span.SetStatus(codes.Ok, "success")
 
-		// Fast-path: Cache the response for future requests (async)
+		// Fast-path: Cache the response for future requests (async).
+		// Unchanged by the perf work except the semantic-cache attribution
+		// gate below; the goroutine was already off the latency path.
 		if !isStreaming {
 			if engine := fastpath.EngineFromContext(ctx); engine != nil && engine.IsEnabled() {
 				corrID := correlation.GetCorrelationID(ctx)
@@ -1100,7 +1137,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						logger.WithFields("correlation_id", corrID).Info("Stored response in exact cache")
 
 						// Also store in semantic cache for similarity matching
-						if engine.IsSemanticCacheEnabled() {
+						if engine.IsSemanticCacheEnabled() && !perfSemanticCacheDisabled() {
 							queryText := extractQueryTextFromProto(req)
 							logger.WithFields(
 								"correlation_id", corrID,
@@ -1128,7 +1165,31 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			}
 		}
 
-		return send(toProtoResponse(resp))
+		// Calculate and set performance metrics, and classify business
+		// metrics. This is pure string scanning over request+response text
+		// that only feeds dashboard attributes, so it runs AFTER the response
+		// is sent (option B): the client no longer waits for it. The span
+		// stays open via the deferred span.End(), so ClickHouse keeps the
+		// full attribute set.
+		perfTracker.EndStage(fpmetrics.StageTelemetry)
+		sendErr := send(toProtoResponse(resp))
+		perfTracker.StartStage(fpmetrics.StageTelemetry)
+		if !perfTelemetryAttrsDisabled() {
+			// Calculate and set performance metrics
+			p50, p95, p99, _ := getPerformancePercentiles()
+			throughputTPS := 0.0
+			if latencyMs > 0 {
+				throughputTPS = float64(resp.Usage.TotalTokens) / (float64(latencyMs) / 1000.0)
+			}
+			latencyCategory := categorizeLatency(float64(latencyMs))
+			attrs.SetPerformanceMetrics(span, float64(latencyMs), p50, p95, p99, throughputTPS, latencyCategory)
+
+			// Classify and set business metrics
+			businessMetrics := classifyBusinessMetrics(norm.Messages, resp)
+			attrs.SetBusinessMetrics(span, businessMetrics.UseCase, businessMetrics.Domain, businessMetrics.QueryType, businessMetrics.QualityScore)
+		}
+		perfTracker.EndStage(fpmetrics.StageTelemetry)
+		return sendErr
 	}
 
 	// Check if this is a model not found error - these should NOT trigger fallback

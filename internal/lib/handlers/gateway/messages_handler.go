@@ -68,6 +68,11 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 				tracker.EndStage(metrics.StageCacheLookup)
 
 				// 2. Check semantic cache (similarity-based)
+				// NOTE: the gRPC gateway path (processors.go) honors the
+				// EVS_PERF_DISABLE_SEMANTIC_CACHE attribution toggle; this
+				// alternate HTTP path does not yet wire that toggle because it
+				// lives in a package without access to it. Keep behavior here
+				// unchanged until the toggle moves to a shared package.
 				if engine.IsSemanticCacheEnabled() {
 					queryText := extractQueryText(req)
 					if queryText != "" {

@@ -36,13 +36,15 @@ func GetTruncationLimit(spanType SpanType) int {
 	return TruncationLimits[SpanTypeDefault]
 }
 
-// SerializeAndTruncate serializes an object to JSON and truncates if needed
+// SerializeAndTruncate serializes an object to JSON and truncates if needed.
+// Marshaling uses platformMarshal (sonic/goccy, stdlib-identical output);
+// only the stored length is bounded, never the content below the limit.
 func SerializeAndTruncate(v interface{}, spanType SpanType) string {
 	if v == nil {
 		return ""
 	}
 
-	data, err := json.Marshal(v)
+	data, err := platformMarshal(v)
 	if err != nil {
 		return ""
 	}
@@ -66,13 +68,15 @@ func TruncateString(s string, maxLen int) string {
 }
 
 // SerializeToJSON serializes an object to JSON string, handling errors gracefully
-// This function does NOT truncate - use for storing complete payloads in traces
+// This function does NOT truncate - use for storing complete payloads in traces.
+// Marshaling uses platformMarshal (sonic/goccy); output is byte-identical to
+// encoding/json (enforced by json_fast_test.go), so this is a pure speed change.
 func SerializeToJSON(v interface{}) string {
 	if v == nil {
 		return ""
 	}
 
-	data, err := json.Marshal(v)
+	data, err := platformMarshal(v)
 	if err != nil {
 		return ""
 	}
