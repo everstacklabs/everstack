@@ -110,12 +110,16 @@ func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewa
 func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.ResponsesProvider, providerName string, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
 	var streamUsage *gw.ResponseUsage
 	var streamModel string
+	var streamID string
 	err := provider.CreateResponseStream(ctx, req, func(resp gw.CreateResponseResponse) error {
 		if resp.Usage != nil {
 			streamUsage = resp.Usage
 		}
 		if resp.Model != "" {
 			streamModel = resp.Model
+		}
+		if resp.ID != "" {
+			streamID = resp.ID
 		}
 		protoResp := convertResponseToProto(&resp)
 		if err := stream.Send(protoResp); err != nil {
@@ -145,6 +149,7 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 			costDetails.EstimatedUSD,
 			0, false,
 		)
+		reportShadowCost(ctx, s, streamID, "CreateResponse", shadowUnmeteredProcedure, s.effectiveKeySource(ctx), costDetails.EstimatedUSD)
 	}
 	return nil
 }
@@ -195,6 +200,7 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 			estimatedCost,
 			cacheSavings, cacheOutcome.Hit,
 		)
+		reportShadowCost(ctx, s, resp.ID, "CreateResponse", shadowUnmeteredProcedure, s.effectiveKeySource(ctx), estimatedCost)
 	}
 
 	// Store the response

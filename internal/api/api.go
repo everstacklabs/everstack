@@ -173,6 +173,10 @@ func NewAPI(
 						writeSpendLimitError(w, reason)
 						return
 					}
+				} else if policy.ShouldShadowMeterRequest(r.URL.Path) {
+					// G0 shadow: observe billable AI paths outside the
+					// metered allowlist. Log-only; no gating change.
+					logger.Warnf("api: shadow observation - billable AI path outside metered prefixes: %s", r.URL.Path)
 				}
 				base.ServeHTTP(w, r)
 			})
