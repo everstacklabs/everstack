@@ -252,8 +252,13 @@ function renderHeader(
   lines.push(
     `    <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase ${color}">${method.toUpperCase()}</span>`,
   );
+  // Path templates carry {param} segments. Inside JSX children MDX reads a
+  // brace pair as an expression, so such a path is emitted as a JSX string
+  // literal, the form the checked-in pages already use and the public-tree
+  // validator accepts. A raw templated path renders as a ReferenceError.
+  const renderedPath = path.includes("{") ? `{${JSON.stringify(path)}}` : path;
   lines.push(
-    `    <code className="text-sm text-fd-muted-foreground">${path}</code>`,
+    `    <code className="text-sm text-fd-muted-foreground">${renderedPath}</code>`,
   );
   lines.push(`  </div>`);
   if (description) {
