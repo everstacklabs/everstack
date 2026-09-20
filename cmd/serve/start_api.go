@@ -3802,6 +3802,15 @@ func supportsCatalogProjection(primary *database.Conn) bool {
 	return primary != nil && primary.RW != nil && primary.Type == database.TypePostgres
 }
 
+// shouldStartSelfHostedCloudLicensing reports whether this process should wire
+// the cloud license service, the anonymous trial, instance activation and
+// usage sync. Never on a managed gateway (the control plane owns lifecycle)
+// and never in the Community Edition, which has no activation and is governed
+// by CE limits instead. Ported from the OSS readiness branch.
+func shouldStartSelfHostedCloudLicensing(managedGateway bool) bool {
+	return !managedGateway && enterprise.Edition() != "ce"
+}
+
 // legacy loader removed; activation now uses services/config/config.yaml
 
 func shutdownServer(ctx context.Context, server *http.Server) error {
