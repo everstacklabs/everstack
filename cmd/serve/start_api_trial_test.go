@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"testing"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -31,5 +32,16 @@ func TestGatewayRuntimeContextMarksPlatformDSNTopologyAsShared(t *testing.T) {
 	}
 	if shared, _ := ctx.Value(contextkeys.SharedGatewayMode).(bool); !shared {
 		t.Fatal("managed gateway context did not enable tenant-scoped provider routing")
+	}
+}
+
+func TestShouldStartSelfHostedCloudLicensingMatchesBuildEdition(t *testing.T) {
+	if shouldStartSelfHostedCloudLicensing(true) {
+		t.Fatal("managed gateway enabled self-hosted cloud licensing")
+	}
+
+	want := enterprise.Edition() != "ce"
+	if got := shouldStartSelfHostedCloudLicensing(false); got != want {
+		t.Fatalf("shouldStartSelfHostedCloudLicensing(false) = %t, want %t for %s edition", got, want, enterprise.Edition())
 	}
 }
