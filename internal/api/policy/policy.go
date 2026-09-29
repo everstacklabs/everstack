@@ -44,6 +44,9 @@ func NewDefaultPolicy() *Policy {
 			"/everstack.gateway.v1.GatewayService/SubscriptionStatusCallback",
 			"/everstack.gateway.v1.GatewayService/GetPlans",                   // Billing page needs plan list for upgrade
 			"/everstack.gateway.v1.GatewayService/StoreUpgradeCallbackSecret", // Upgrade flow requires storing callback secret before redirect
+			// Billing verifies an upgrade's callback secret here. Possession of the
+			// secret is the credential; the reply is only its plan tier/period.
+			"/everstack.gateway.v1.GatewayService/GetUpgradeCallbackSecret",
 
 			// REST equivalents (grpc-gateway)
 			"/v1/gateway/instance/activate",
