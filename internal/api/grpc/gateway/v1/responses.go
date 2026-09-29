@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -16,6 +17,7 @@ import (
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"github.com/jmoiron/sqlx"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -84,18 +86,66 @@ func (rs *responseStore) List(owner string, limit int, after, before string) []*
 	return results
 }
 
-// responseOwner returns the tenant that owns stored responses for this
-// request: the same key the provider bundles are scoped by. ok is false when
-// the shared gateway cannot attribute the request to an authenticated tenant
-// principal (API key or user session); such a request
-// must neither store nor see any response (the "" bucket is never shared
-// between tenants on the shared gateway).
+// singleTenantResponseOwner is the one bucket a non-shared (self-hosted)
+// gateway uses. Such a gateway serves a single tenant, and its callers do not
+// carry one uniform tenant id (an API key can carry the instance id while the
+// operator session carries the organization id), so partitioning there would
+// only hide a tenant's own responses from itself.
+const singleTenantResponseOwner = ""
+
+// responseOwnerCache memoizes tenant id -> owning organization id on the
+// shared gateway. The mapping (an organization is its own owner; a managed
+// instance belongs to exactly one organization) does not change, so only
+// successful resolutions are cached.
+var responseOwnerCache sync.Map
+
+// responseOwner returns the owner bucket for this request. On a non-shared
+// gateway it is always the single-tenant bucket. On the shared gateway it is
+// the caller's organization: API-key callers can carry a managed instance id
+// or an organization id, session callers the organization id, so both are
+// resolved to the owning organization so the same tenant reads what it wrote.
+// ok is false when the shared gateway cannot attribute the request to an
+// authenticated tenant principal (API key or user session); such a request
+// must neither store nor see any response.
 func (s *Server) responseOwner(ctx context.Context) (owner string, ok bool) {
-	owner = tenantKeyFromContext(ctx)
-	if s.isSharedMode() && (owner == "" || !contextkeys.HasVerifiedTenantPrincipal(ctx)) {
+	if !s.isSharedMode() {
+		return singleTenantResponseOwner, true
+	}
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		tenantID = tenantKeyFromContext(ctx)
+	}
+	if tenantID == "" || !contextkeys.HasVerifiedTenantPrincipal(ctx) {
 		return "", false
 	}
-	return owner, true
+	return s.canonicalResponseOwner(ctx, tenantID), true
+}
+
+// canonicalResponseOwner maps a tenant id (organization or managed instance)
+// to its owning organization id. When the mapping cannot be resolved (no
+// platform DB, unknown id, lookup error) it falls back to the tenant id
+// itself: still that tenant's own identity, so isolation holds, only the
+// instance/organization aliasing is lost.
+func (s *Server) canonicalResponseOwner(ctx context.Context, tenantID string) string {
+	if cached, ok := responseOwnerCache.Load(tenantID); ok {
+		return cached.(string)
+	}
+	// The platform DB (organizations, managed_instances). On the shared
+	// gateway PrimaryDB is a per-tenant gateway DB without those tables.
+	db, _ := s.ctx.Value(contextkeys.BillingDB).(*sqlx.DB)
+	if db == nil {
+		return tenantID
+	}
+	org, found, err := billingmeter.ResolveOrg(ctx, db, tenantID)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: responses owner resolution failed; using tenant id")
+		return tenantID
+	}
+	if !found || org == "" {
+		return tenantID
+	}
+	responseOwnerCache.Store(tenantID, org)
+	return org
 }
 
 // storeResponse records resp under the caller's tenant. It is a no-op when
