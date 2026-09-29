@@ -212,7 +212,7 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 	if err := m.RequireConcurrentSandboxSlot(ctx, savedConfig.TenantID, sandboxID); err != nil {
 		return nil, err
 	}
-	if err := m.validateInstanceMachineProfile(*savedConfig); err != nil {
+	if err := m.validateExistingInstanceMachineProfile(*savedConfig); err != nil {
 		return nil, err
 	}
 	prevInst := m.findInstanceBySandboxID(sandboxID)

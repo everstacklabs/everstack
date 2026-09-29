@@ -891,6 +891,22 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	// Clamp config to trooper tier limits, then to global+tenant caps.
 	config = m.ClampToTrooperLimits(config, tenantID)
 	config = m.clampToGlobalLimitsForTenant(config, tenantID)
+	// Agents persist their size, and rows written before managed profiles
+	// existed (or clamped field by field above) can match no profile. Map
+	// them onto the nearest one rather than failing every provision.
+	if normalized, changed := m.NormalizeStoredMachineProfile(config); changed {
+		logger.WithFields(
+			"agent_id", agentID,
+			"tenant_id", tenantID,
+			"stored_cpu", config.CPULimit,
+			"stored_memory_mb", config.MemoryMB,
+			"stored_disk_mb", config.DiskMB,
+			"cpu", normalized.CPULimit,
+			"memory_mb", normalized.MemoryMB,
+			"disk_mb", normalized.DiskMB,
+		).Warn("sandbox: agent size matches no managed profile; using nearest profile")
+		config = normalized
+	}
 	if err := m.ValidateSandboxMachineProfile(config, tenantID); err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -1876,7 +1892,7 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	if err := m.RequireSandboxBilling(inst.Config.TenantID); err != nil {
 		return nil, nil, err
 	}
-	if err := m.validateInstanceMachineProfile(inst.Config); err != nil {
+	if err := m.validateExistingInstanceMachineProfile(inst.Config); err != nil {
 		return nil, nil, err
 	}
 
