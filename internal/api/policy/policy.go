@@ -42,8 +42,7 @@ func NewDefaultPolicy() *Policy {
 			"/everstack.gateway.v1.GatewayService/GetTrialStatus", // Needed by activation guard to check trial mode
 			"/everstack.gateway.v1.GatewayService/ActivationCallback",
 			"/everstack.gateway.v1.GatewayService/SubscriptionStatusCallback",
-			"/everstack.gateway.v1.GatewayService/GetPlans",                   // Billing page needs plan list for upgrade
-			"/everstack.gateway.v1.GatewayService/StoreUpgradeCallbackSecret", // Upgrade flow requires storing callback secret before redirect
+			"/everstack.gateway.v1.GatewayService/GetPlans", // Billing page needs plan list for upgrade
 			// Billing verifies an upgrade's callback secret here. Possession of the
 			// secret is the credential; the reply is only its plan tier/period.
 			"/everstack.gateway.v1.GatewayService/GetUpgradeCallbackSecret",

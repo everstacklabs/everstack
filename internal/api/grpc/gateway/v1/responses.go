@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -19,46 +20,62 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// responseStore is an in-memory store for responses.
-// In production, this should be backed by a database.
+// responseStore is an in-memory store for responses, partitioned by the
+// owning tenant. Every read and write names the owner, so a response stored
+// by one tenant is indistinguishable from a nonexistent one for any other
+// tenant: Get/Delete miss and List never returns it.
+//
+// The store is per-process and not persisted, so there are no pre-existing
+// unowned rows to migrate: a deploy restarts the process with an empty map.
 type responseStore struct {
 	mu        sync.RWMutex
-	responses map[string]*gw.CreateResponseResponse
+	responses map[string]map[string]*gw.CreateResponseResponse // owner -> id -> response
 }
 
-var globalResponseStore = &responseStore{
-	responses: make(map[string]*gw.CreateResponseResponse),
+var globalResponseStore = newResponseStore()
+
+func newResponseStore() *responseStore {
+	return &responseStore{responses: make(map[string]map[string]*gw.CreateResponseResponse)}
 }
 
-func (rs *responseStore) Set(id string, resp *gw.CreateResponseResponse) {
+func (rs *responseStore) Set(owner, id string, resp *gw.CreateResponseResponse) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	rs.responses[id] = resp
+	bucket, ok := rs.responses[owner]
+	if !ok {
+		bucket = make(map[string]*gw.CreateResponseResponse)
+		rs.responses[owner] = bucket
+	}
+	bucket[id] = resp
 }
 
-func (rs *responseStore) Get(id string) (*gw.CreateResponseResponse, bool) {
+func (rs *responseStore) Get(owner, id string) (*gw.CreateResponseResponse, bool) {
 	rs.mu.RLock()
 	defer rs.mu.RUnlock()
-	resp, ok := rs.responses[id]
+	resp, ok := rs.responses[owner][id]
 	return resp, ok
 }
 
-func (rs *responseStore) Delete(id string) bool {
+func (rs *responseStore) Delete(owner, id string) bool {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if _, ok := rs.responses[id]; ok {
-		delete(rs.responses, id)
-		return true
+	bucket := rs.responses[owner]
+	if _, ok := bucket[id]; !ok {
+		return false
 	}
-	return false
+	delete(bucket, id)
+	if len(bucket) == 0 {
+		delete(rs.responses, owner)
+	}
+	return true
 }
 
-func (rs *responseStore) List(limit int, after, before string) []*gw.CreateResponseResponse {
+func (rs *responseStore) List(owner string, limit int, after, before string) []*gw.CreateResponseResponse {
 	rs.mu.RLock()
 	defer rs.mu.RUnlock()
 
 	var results []*gw.CreateResponseResponse
-	for _, resp := range rs.responses {
+	for _, resp := range rs.responses[owner] {
 		results = append(results, resp)
 		if limit > 0 && len(results) >= limit {
 			break
@@ -67,12 +84,79 @@ func (rs *responseStore) List(limit int, after, before string) []*gw.CreateRespo
 	return results
 }
 
+// responseOwner returns the tenant that owns stored responses for this
+// request: the same key the provider bundles are scoped by. ok is false when
+// the shared gateway cannot attribute the request to an authenticated tenant
+// principal (API key or user session); such a request
+// must neither store nor see any response (the "" bucket is never shared
+// between tenants on the shared gateway).
+func (s *Server) responseOwner(ctx context.Context) (owner string, ok bool) {
+	owner = tenantKeyFromContext(ctx)
+	if s.isSharedMode() && (owner == "" || !contextkeys.HasVerifiedTenantPrincipal(ctx)) {
+		return "", false
+	}
+	return owner, true
+}
+
+// storeResponse records resp under the caller's tenant. It is a no-op when
+// the caller has no tenant on the shared gateway.
+func (s *Server) storeResponse(ctx context.Context, id string, resp *gw.CreateResponseResponse) {
+	if id == "" || resp == nil {
+		return
+	}
+	owner, ok := s.responseOwner(ctx)
+	if !ok {
+		return
+	}
+	globalResponseStore.Set(owner, id, resp)
+}
+
+// lookupResponse returns the caller's stored response. Another tenant's id
+// is reported exactly like a nonexistent one.
+func (s *Server) lookupResponse(ctx context.Context, id string) (*gw.CreateResponseResponse, bool) {
+	owner, ok := s.responseOwner(ctx)
+	if !ok {
+		return nil, false
+	}
+	return globalResponseStore.Get(owner, id)
+}
+
+// errPreviousResponseNotFound is returned when previous_response_id does not
+// name a response the caller owns. A foreign id and a nonexistent id both
+// take this path, so the two are indistinguishable to the caller.
+func errPreviousResponseNotFound() error {
+	return connect.NewError(connect.CodeNotFound, gw.ErrNotImplemented("previous response not found"))
+}
+
+// authorizePreviousResponse gates previous_response_id chaining. On the
+// shared gateway the upstream provider account can be shared across tenants
+// (platform-managed keys), so forwarding a foreign provider response id would
+// let the upstream hydrate another tenant's conversation. The id must name a
+// response this tenant stored. Single-tenant gateways keep the previous
+// behaviour for the native path (the upstream account is theirs, and chaining
+// must keep working across a restart of the in-memory store).
+func (s *Server) authorizePreviousResponse(ctx context.Context, previousResponseID string) error {
+	if previousResponseID == "" || !s.isSharedMode() {
+		return nil
+	}
+	if _, ok := s.lookupResponse(ctx, previousResponseID); !ok {
+		return errPreviousResponseNotFound()
+	}
+	return nil
+}
+
 // CreateResponse implements the Responses API create endpoint.
 func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewaypb.CreateResponseRequest], stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
 	logger.Debug("gateway: processing create response request")
 
 	// Convert proto to gateway request
 	gwReq := convertProtoToResponseRequest(req.Msg)
+
+	// previous_response_id must name a response this tenant owns; a foreign
+	// id fails exactly like a nonexistent one, before any provider sees it.
+	if err := s.authorizePreviousResponse(ctx, gwReq.PreviousResponseID); err != nil {
+		return err
+	}
 
 	if err := s.EnsureProvidersForRequest(ctx); err != nil {
 		logger.WithFields("error", err.Error()).Warn("gateway: failed to ensure providers for response request")
@@ -142,7 +226,11 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 	var streamUsage *gw.ResponseUsage
 	var streamModel string
 	var streamID string
+	var lastSnapshot gw.CreateResponseResponse
 	err := provider.CreateResponseStream(ctx, req, func(resp gw.CreateResponseResponse) error {
+		if resp.ID != "" {
+			lastSnapshot = resp
+		}
 		if resp.Usage != nil {
 			streamUsage = resp.Usage
 		}
@@ -160,6 +248,14 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 	})
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err)
+	}
+
+	// Record ownership of the streamed response so the tenant can retrieve
+	// it and chain from it (previous_response_id is gated on ownership on the
+	// shared gateway).
+	if streamID != "" {
+		lastSnapshot.ID = streamID
+		s.storeResponse(ctx, streamID, &lastSnapshot)
 	}
 
 	// Record usage metrics from the final streaming chunk. Use the provider that
@@ -235,7 +331,7 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 	}
 
 	// Store the response
-	globalResponseStore.Set(resp.ID, &resp)
+	s.storeResponse(ctx, resp.ID, &resp)
 
 	// Send the response
 	protoResp := convertResponseToProto(&resp)
@@ -254,7 +350,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	// If previous_response_id is provided, hydrate prior assistant messages so
 	// the fallback loop can continue the same thread.
 	if req.PreviousResponseID != "" {
-		if prev, ok := globalResponseStore.Get(req.PreviousResponseID); ok && prev != nil {
+		if prev, ok := s.lookupResponse(ctx, req.PreviousResponseID); ok && prev != nil {
 			previousMessages := responseOutputToMessages(prev.Output)
 			if len(previousMessages) > 0 {
 				messages = append(previousMessages, messages...)
@@ -336,7 +432,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 				Code:    "chat_error",
 				Message: err.Error(),
 			}
-			globalResponseStore.Set(responseID, response)
+			s.storeResponse(ctx, responseID, response)
 			return stream.Send(convertResponseToProto(response))
 		}
 
@@ -439,7 +535,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 			if choice.FinishReason == "stop" || choice.FinishReason == "end_turn" || len(choice.Message.ToolCalls) == 0 {
 				response.Status = "completed"
 				response.Usage = responseUsageFromChat(&chatResp.Usage)
-				globalResponseStore.Set(responseID, response)
+				s.storeResponse(ctx, responseID, response)
 				return stream.Send(convertResponseToProto(response))
 			}
 		}
@@ -455,7 +551,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	response.IncompleteDetails = &gw.IncompleteDetails{
 		Reason: "max_iterations_reached",
 	}
-	globalResponseStore.Set(responseID, response)
+	s.storeResponse(ctx, responseID, response)
 	return stream.Send(convertResponseToProto(response))
 }
 
@@ -663,7 +759,7 @@ func (s *Server) convertToToolDefinitions(req gw.CreateResponseRequest) []gw.Too
 
 // GetResponse retrieves a response by ID.
 func (s *Server) GetResponse(ctx context.Context, req *connect.Request[gatewaypb.GetResponseRequest]) (*connect.Response[gatewaypb.GetResponseResponse], error) {
-	resp, ok := globalResponseStore.Get(req.Msg.ResponseId)
+	resp, ok := s.lookupResponse(ctx, req.Msg.ResponseId)
 	if !ok {
 		return nil, connect.NewError(connect.CodeNotFound, gw.ErrNotImplemented("response not found"))
 	}
@@ -677,14 +773,14 @@ func (s *Server) GetResponse(ctx context.Context, req *connect.Request[gatewaypb
 
 // CancelResponse cancels an in-progress response.
 func (s *Server) CancelResponse(ctx context.Context, req *connect.Request[gatewaypb.CancelResponseRequest]) (*connect.Response[gatewaypb.CancelResponseResponse], error) {
-	resp, ok := globalResponseStore.Get(req.Msg.ResponseId)
+	resp, ok := s.lookupResponse(ctx, req.Msg.ResponseId)
 	if !ok {
 		return nil, connect.NewError(connect.CodeNotFound, gw.ErrNotImplemented("response not found"))
 	}
 
 	// Update status to cancelled
 	resp.Status = "cancelled"
-	globalResponseStore.Set(req.Msg.ResponseId, resp)
+	s.storeResponse(ctx, req.Msg.ResponseId, resp)
 
 	return connect.NewResponse(&gatewaypb.CancelResponseResponse{
 		Success:  true,
@@ -694,7 +790,10 @@ func (s *Server) CancelResponse(ctx context.Context, req *connect.Request[gatewa
 
 // DeleteResponse deletes a response.
 func (s *Server) DeleteResponse(ctx context.Context, req *connect.Request[gatewaypb.DeleteResponseRequest]) (*connect.Response[gatewaypb.DeleteResponseResponse], error) {
-	deleted := globalResponseStore.Delete(req.Msg.ResponseId)
+	deleted := false
+	if owner, ok := s.responseOwner(ctx); ok {
+		deleted = globalResponseStore.Delete(owner, req.Msg.ResponseId)
+	}
 
 	return connect.NewResponse(&gatewaypb.DeleteResponseResponse{
 		Id:      req.Msg.ResponseId,
@@ -710,7 +809,10 @@ func (s *Server) ListResponses(ctx context.Context, req *connect.Request[gateway
 		limit = 20
 	}
 
-	responses := globalResponseStore.List(limit, req.Msg.After, req.Msg.Before)
+	var responses []*gw.CreateResponseResponse
+	if owner, ok := s.responseOwner(ctx); ok {
+		responses = globalResponseStore.List(owner, limit, req.Msg.After, req.Msg.Before)
+	}
 
 	protoResp := &gatewaypb.ListResponsesResponse{
 		Object: "list",
