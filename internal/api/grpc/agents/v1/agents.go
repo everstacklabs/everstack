@@ -36,6 +36,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -555,7 +556,7 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, agentSaveError(err, req.Msg.GetName())
 	}
 
 	// If auto_provision is set and this is a persistent agent, provision the
@@ -987,7 +988,7 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, agentSaveError(err, req.Msg.GetName())
 	}
 
 	// Persistent agent reprovision check
@@ -5908,3 +5909,19 @@ func appendUnique(slice []string, items ...string) []string {
 	}
 	return slice
 }
+
+// agentSaveError maps a violation of the per-tenant agent name constraint to
+// AlreadyExists so clients can say why the save failed. CreateAgent's
+// pre-check only sees live agents while the constraint also covers deleted
+// ones, and UpdateAgent has no pre-check, so both can reach the database
+// with a taken name. Anything else stays Internal.
+func agentSaveError(err error, name string) error {
+	var pgErr *pgconn.PgError
+	if (errors.As(err, &pgErr) && pgErr.ConstraintName == agentNameConstraint) ||
+		strings.Contains(err.Error(), agentNameConstraint) {
+		return connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("agent with name %q already exists", name))
+	}
+	return connect.NewError(connect.CodeInternal, err)
+}
+
+const agentNameConstraint = "uq_agent_definitions_tenant_name"

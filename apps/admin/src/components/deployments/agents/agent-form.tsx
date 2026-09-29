@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { ui } from '@everstack/ui'
+import { Code, ConnectError } from '@everstack/client'
 import { toast } from '@everstack/ui/components'
 import {
   useCreateAgent,
@@ -236,6 +237,33 @@ function matchTemplateSlug(
   if (!image) return 'custom'
   const match = templates.find((t) => t.image === image)
   return match?.slug ?? 'custom'
+}
+
+// Server errors the user can act on carry a message worth showing; anything
+// else (internal, unavailable) falls back to the generic text so backend
+// details never reach the toast.
+const USER_ACTIONABLE_CODES = new Set<Code>([
+  Code.InvalidArgument,
+  Code.FailedPrecondition,
+  Code.ResourceExhausted,
+  Code.PermissionDenied,
+  Code.NotFound,
+])
+
+function agentSaveErrorMessage(
+  err: unknown,
+  action: 'create' | 'update',
+  name: string,
+): string {
+  const fallback = `Failed to ${action} agent`
+  const connectErr = ConnectError.from(err)
+  if (connectErr.code === Code.AlreadyExists) {
+    return `An agent named "${name.trim()}" already exists. Choose a different name.`
+  }
+  if (USER_ACTIONABLE_CODES.has(connectErr.code) && connectErr.rawMessage) {
+    return `${fallback}: ${connectErr.rawMessage}`
+  }
+  return fallback
 }
 
 function formatCost(amount: number): string {
@@ -1647,7 +1675,7 @@ export function AgentFormDialog({
       onOpenChange(false)
     } catch (err) {
       toast.error(
-        isEditing ? 'Failed to update agent' : 'Failed to create agent',
+        agentSaveErrorMessage(err, isEditing ? 'update' : 'create', name),
       )
     }
   }
