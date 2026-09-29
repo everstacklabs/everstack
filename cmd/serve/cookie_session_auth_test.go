@@ -118,6 +118,88 @@ func TestCookieSessionAuth_OAuthTokenExchangeCarriesVerifiedHostInstance(t *test
 	}
 }
 
+// EVS-309: the pre-auth status RPCs have no legitimate consumer of a
+// hostname-selected instance, so an anonymous caller must not even trigger
+// the lookup. The panicking DB closure proves the host is never resolved.
+func TestCookieSessionAuth_PublicStatusRPCsDoNotResolveHost(t *testing.T) {
+	for _, path := range []string{
+		"/everstack.gateway.v1.GatewayService/GetLicenseMonitorStatus",
+		"/everstack.gateway.v1.GatewayService/GetGatewayInstanceStatus",
+		"/everstack.gateway.v1.GatewayService/GetTrialStatus",
+		"/everstack.gateway.v1.GatewayService/GetGateway",
+		"/everstack.config.v1.ConfigService/GetRuntimeConfigSection",
+	} {
+		t.Run(path, func(t *testing.T) {
+			mw := cookieSessionAuthMiddleware(func() *sqlx.DB {
+				t.Fatalf("%s: anonymous status RPC must not resolve the host", path)
+				return nil
+			})
+			called := false
+			h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				if _, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
+					t.Fatal("anonymous status RPC must not carry a host-selected instance scope")
+				}
+				if contextkeys.GetTenantID(r.Context()) != "" || contextkeys.IsTenantAuthenticated(r.Context()) {
+					t.Fatal("anonymous status RPC must not carry tenant identity")
+				}
+			}))
+			h.ServeHTTP(httptest.NewRecorder(), req)
+			if !called {
+				t.Fatal("handler not reached")
+			}
+		})
+	}
+}
+
+// EVS-309: a valid cloud session whose user is NOT a member of the host's
+// organization must not be handed the victim's instance scope (consumers
+// such as GetSession synthesis and GetLicenseMonitorStatus read it), nor
+// be marked authenticated on that host. Host resolved + membership failed
+// fails closed.
+func TestCookieSessionAuth_NonMemberCookieUserGetsNoHostScope(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	xdb := sqlx.NewDb(db, "sqlmock")
+
+	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+		WithArgs("cookie-token").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+	mock.ExpectQuery(`SELECT[\s\S]*tc\.instance_id::text[\s\S]*FROM everstack\.tenant_config AS tc`).
+		WithArgs("prod-3fa6c9").
+		WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).
+			AddRow("instance-1", "org-1", "everstack"))
+	mock.ExpectQuery(`SELECT COALESCE\(role, ''\) FROM everstack\.organization_members`).
+		WithArgs("00000000-0000-0000-0000-000000000009", "org-1").
+		WillReturnRows(sqlmock.NewRows([]string{"role"}))
+
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
+	called := false
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		ctx := r.Context()
+		if _, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+			t.Fatal("non-member must not receive the host's instance scope")
+		}
+		if contextkeys.IsTenantAuthenticated(ctx) || contextkeys.GetTenantID(ctx) != "" || contextkeys.CloudUserIDFromContext(ctx) != "" {
+			t.Fatalf("non-member on a resolved host must fail closed, got tenant=%q authed=%v user=%q",
+				contextkeys.GetTenantID(ctx), contextkeys.IsTenantAuthenticated(ctx), contextkeys.CloudUserIDFromContext(ctx))
+		}
+	}))
+	req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "cookie-token"})
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	if !called {
+		t.Fatal("handler not reached")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestCookieSessionAuth_SignedOutMarkerSkipsEnrichment covers the half of
 // instance sign-out that the SPA can't do for itself: with the cloud's
 // parent-domain cookie still in the jar, a signed-out browser must get no

@@ -142,10 +142,11 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			var tenantOK bool
 			var requestInstance contextkeys.RequestInstanceScope
 
+			hostResolved := false
 			if host := r.Host; host != "" {
 				resolvedInstance, err := resolveInstanceFromHost(lookupCtx, db, host)
 				if err == nil && resolvedInstance.InstanceID != "" {
-					requestInstance = resolvedInstance
+					hostResolved = true
 					// Verify the authenticated user belongs to this
 					// instance's org before trusting the hostname.
 					var role string
@@ -154,11 +155,34 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 						 WHERE user_id = $1 AND organization_id = $2::uuid
 						 LIMIT 1`, userID, resolvedInstance.OrganizationID)
 					if membershipErr == nil {
+						// Only a verified member gets the host's instance
+						// scope. Stamping it before this check handed a
+						// non-member the victim's org/instance ids, which
+						// GetSession synthesis and GetLicenseMonitorStatus
+						// then echoed back (EVS-309).
+						requestInstance = resolvedInstance
 						tenantID = resolvedInstance.InstanceID
 						userRole = strings.TrimSpace(role)
 						tenantOK = true
 					}
 				}
+			}
+
+			if hostResolved && !tenantOK {
+				// The Host selected a real instance and this user is not a
+				// member of its organization (or the check failed). Fail
+				// closed: no identity, no tenant, no scope. Falling back to
+				// the user's own org would let them operate under a
+				// hostname they are not authorized for.
+				logger.WithFields(
+					"audit_event", true,
+					"event_type", "session.tenant.rejected",
+					"cloud_user_id", userID,
+					"host", r.Host,
+					"reason", "not a member of the host instance's organization",
+				).Info("cookie_session_auth: host membership rejected")
+				next.ServeHTTP(w, r)
+				return
 			}
 
 			if !tenantOK {
@@ -224,7 +248,16 @@ func requestNeedsInstanceScope(r *http.Request) bool {
 	if strings.HasPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ") {
 		return true
 	}
+	// Token exchanges: the handler authenticates the presented code/token
+	// against the host-selected instance. The pre-auth status RPCs
+	// (GetLicenseMonitorStatus, GetGatewayInstanceStatus, GetTrialStatus)
+	// deliberately are NOT here: they have no legitimate consumer of an
+	// unauthenticated instance scope, and carrying one let a Host sweep
+	// read every tenant's ids and sandbox billing flag (EVS-309).
 	switch r.URL.Path {
+	case "/oauth/token", "/oauth/revoke",
+		"/everstack.auth.v1.AuthService/ExchangeDeviceCode":
+		return true
 	}
 
 	// The SPA handler injects instance-specific runtime configuration into HTML.
