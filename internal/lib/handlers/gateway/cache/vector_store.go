@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/redis/go-redis/v9"
 )
 
 // VectorStore defines the interface for vector similarity search
@@ -37,10 +38,14 @@ type RedisVectorStore struct {
 	client    *RedisClient
 	indexName string
 	dimension int
+	// ttl bounds every stored entry's lifetime (Redis EXPIRE). Partitioned
+	// keys multiply per tenant and conversation context, so entries must
+	// expire rather than accumulate.
+	ttl time.Duration
 }
 
 // NewRedisVectorStore creates a new Redis vector store with HNSW index
-func NewRedisVectorStore(client *RedisClient, indexName string, dimension int) (*RedisVectorStore, error) {
+func NewRedisVectorStore(client *RedisClient, indexName string, dimension int, ttl time.Duration) (*RedisVectorStore, error) {
 	if client == nil {
 		return nil, fmt.Errorf("redis client is required")
 	}
@@ -53,10 +58,15 @@ func NewRedisVectorStore(client *RedisClient, indexName string, dimension int) (
 		return nil, fmt.Errorf("dimension must be positive, got %d", dimension)
 	}
 
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+
 	vs := &RedisVectorStore{
 		client:    client,
 		indexName: indexName,
 		dimension: dimension,
+		ttl:       ttl,
 	}
 
 	// Create RedisSearch index if it doesn't exist
@@ -137,8 +147,11 @@ func (vs *RedisVectorStore) Store(ctx context.Context, key string, embedding []f
 	}
 
 	// Store in Redis hash
+	ttl := vs.ttl
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
 	now := time.Now().Unix()
-	ttl := now + int64(metadata.CreatedAt.Add(5*time.Minute).Sub(time.Now()).Seconds())
 
 	fields := map[string]interface{}{
 		"query":      "", // Will be set by caller if needed
@@ -147,10 +160,16 @@ func (vs *RedisVectorStore) Store(ctx context.Context, key string, embedding []f
 		"response":   responseBytes,
 		"model":      metadata.Model,
 		"created_at": now,
-		"ttl":        ttl,
+		"ttl":        now + int64(ttl.Seconds()), // absolute expiry, informational
 	}
 
-	if err := vs.client.Client().HSet(ctx, key, fields).Err(); err != nil {
+	// HSET and EXPIRE in one transaction so no entry is ever left without
+	// an expiry.
+	if _, err := vs.client.Client().TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.HSet(ctx, key, fields)
+		pipe.Expire(ctx, key, ttl)
+		return nil
+	}); err != nil {
 		return fmt.Errorf("failed to store in Redis: %w", err)
 	}
 

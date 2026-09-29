@@ -302,13 +302,13 @@ func (e *Engine) asyncCacheWrite(ctx context.Context, ec *ExecutionContext) {
 
 	cacheType := ec.CacheType
 	cacheQuery := ec.CacheQuery
-	// Capture by copy before the goroutine so it never races on ec.
-	req := &exactCacheWriteRequest{
-		model:    ec.ResolvedModel,
-		messages: append([]gw.Message(nil), ec.Messages...),
-		sampling: ec.SamplingParams,
-		stream:   ec.StreamingEnabled,
+	if ec.CacheKey == nil {
+		return
 	}
+	// Write under the request the cache node looked up, not the current
+	// ec.Messages (the provider node has since injected context and appended
+	// its reply, which would produce a key no lookup ever computes).
+	req := NewCacheRequest(*ec.CacheKey)
 
 	go func() {
 		// Detach from cancellation so the write completes even if the request
@@ -330,38 +330,45 @@ func (e *Engine) asyncCacheWrite(ctx context.Context, ec *ExecutionContext) {
 	}()
 }
 
-// exactCacheWriteRequest implements cache.ChatRequest for the async cache write.
-// It captures values by copy so the goroutine doesn't race on the ExecutionContext.
-type exactCacheWriteRequest struct {
-	model    string
-	messages []gw.Message
-	sampling gw.SamplingParams
-	stream   bool
-}
-
-func (r *exactCacheWriteRequest) GetModel() string        { return r.model }
-func (r *exactCacheWriteRequest) GetTemperature() float64 { return r.sampling.Temperature }
-func (r *exactCacheWriteRequest) GetMaxTokens() int       { return r.sampling.MaxTokens }
-func (r *exactCacheWriteRequest) GetTopP() float64        { return r.sampling.TopP }
-func (r *exactCacheWriteRequest) GetStream() bool         { return r.stream }
-func (r *exactCacheWriteRequest) CacheFingerprint() []byte {
-	return gw.ChatCacheFingerprint(CacheKeyRequest(r.model, r.messages, r.sampling))
-}
-func (r *exactCacheWriteRequest) SemanticContextFingerprint() []byte {
-	return gw.ChatSemanticContextFingerprint(CacheKeyRequest(r.model, r.messages, r.sampling))
-}
-
 // CacheKeyRequest is the normalized request a workflow's response-cache entry
-// is keyed on. The cache lookup node and the async write must both use it so
-// their fingerprints agree.
+// is keyed on. It copies messages so later in-place edits of ec.Messages by
+// downstream nodes cannot change a snapshot.
 func CacheKeyRequest(model string, messages []gw.Message, sampling gw.SamplingParams) gw.ChatCompletionRequest {
-	return gw.ChatCompletionRequest{Model: model, Messages: messages, Sampling: sampling}
+	return gw.ChatCompletionRequest{
+		Model:    model,
+		Messages: append([]gw.Message(nil), messages...),
+		Sampling: sampling,
+	}
 }
 
-func (r *exactCacheWriteRequest) GetMessages() []cache.Message {
-	msgs := make([]cache.Message, 0, len(r.messages))
-	for i := range r.messages {
-		msgs = append(msgs, &engineMessageAdapter{msg: &r.messages[i]})
+// CacheRequest adapts a workflow cache key request to cache.ChatRequest,
+// fingerprinting it at most once.
+type CacheRequest struct {
+	req  gw.ChatCompletionRequest
+	memo cache.FingerprintMemo
+}
+
+// NewCacheRequest wraps a request produced by CacheKeyRequest.
+func NewCacheRequest(req gw.ChatCompletionRequest) *CacheRequest {
+	return &CacheRequest{req: req}
+}
+
+func (r *CacheRequest) GetModel() string        { return r.req.Model }
+func (r *CacheRequest) GetTemperature() float64 { return r.req.Sampling.Temperature }
+func (r *CacheRequest) GetMaxTokens() int       { return r.req.Sampling.MaxTokens }
+func (r *CacheRequest) GetTopP() float64        { return r.req.Sampling.TopP }
+func (r *CacheRequest) GetStream() bool         { return false }
+func (r *CacheRequest) CacheFingerprint() []byte {
+	return r.memo.Exact(func() []byte { return gw.ChatCacheFingerprint(r.req) })
+}
+func (r *CacheRequest) SemanticContextFingerprint() []byte {
+	return r.memo.Semantic(func() []byte { return gw.ChatSemanticContextFingerprint(r.req) })
+}
+
+func (r *CacheRequest) GetMessages() []cache.Message {
+	msgs := make([]cache.Message, 0, len(r.req.Messages))
+	for i := range r.req.Messages {
+		msgs = append(msgs, &engineMessageAdapter{msg: &r.req.Messages[i]})
 	}
 	return msgs
 }

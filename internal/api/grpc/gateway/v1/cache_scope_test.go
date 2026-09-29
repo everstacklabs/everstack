@@ -21,37 +21,48 @@ func pbChat(system, user string, tools ...string) *gatewaypb.ChatCompletionReque
 }
 
 func TestGRPCCacheFingerprintCoversOutputAffectingFields(t *testing.T) {
-	base := (&grpcRequestAdapter{pbChat("", "hi")}).CacheFingerprint()
+	base := (&grpcRequestAdapter{req: pbChat("", "hi")}).CacheFingerprint()
 	if base == nil {
 		t.Fatal("no fingerprint")
 	}
-	if bytes.Equal(base, (&grpcRequestAdapter{pbChat("secret instructions", "hi")}).CacheFingerprint()) {
+	if bytes.Equal(base, (&grpcRequestAdapter{req: pbChat("secret instructions", "hi")}).CacheFingerprint()) {
 		t.Fatal("system prompt missing from exact fingerprint")
 	}
-	if bytes.Equal(base, (&grpcRequestAdapter{pbChat("", "hi", "lookup_customer")}).CacheFingerprint()) {
+	if bytes.Equal(base, (&grpcRequestAdapter{req: pbChat("", "hi", "lookup_customer")}).CacheFingerprint()) {
 		t.Fatal("tools missing from exact fingerprint")
 	}
 	stream := true
 	streamed := pbChat("", "hi")
 	streamed.Stream = &stream
-	if !bytes.Equal(base, (&grpcRequestAdapter{streamed}).CacheFingerprint()) {
+	if !bytes.Equal(base, (&grpcRequestAdapter{req: streamed}).CacheFingerprint()) {
 		t.Fatal("stream hint should not change the fingerprint")
 	}
 }
 
 func TestGRPCSemanticContextExcludesOnlyTheQuery(t *testing.T) {
-	a := (&grpcRequestAdapter{pbChat("sys", "question one")}).SemanticContextFingerprint()
-	b := (&grpcRequestAdapter{pbChat("sys", "question two")}).SemanticContextFingerprint()
+	a := (&grpcRequestAdapter{req: pbChat("sys", "question one")}).SemanticContextFingerprint()
+	b := (&grpcRequestAdapter{req: pbChat("sys", "question two")}).SemanticContextFingerprint()
 	if !bytes.Equal(a, b) {
 		t.Fatal("final user text leaked into the semantic context")
 	}
-	c := (&grpcRequestAdapter{pbChat("", "question one")}).SemanticContextFingerprint()
+	c := (&grpcRequestAdapter{req: pbChat("", "question one")}).SemanticContextFingerprint()
 	if bytes.Equal(a, c) {
 		t.Fatal("system prompt missing from the semantic context")
 	}
 	req := pbChat("sys", "question one")
-	_ = (&grpcRequestAdapter{req}).SemanticContextFingerprint()
+	_ = (&grpcRequestAdapter{req: req}).SemanticContextFingerprint()
 	if req.Messages[1].GetContent()[0].GetText() != "question one" {
 		t.Fatal("fingerprinting mutated the live request")
+	}
+}
+
+// Lookups and stores of one request share the adapter, so the proto is cloned
+// and marshaled once per fingerprint kind, not once per cache call.
+func TestGRPCCacheFingerprintComputedOnce(t *testing.T) {
+	a := &grpcRequestAdapter{req: pbChat("sys", "hi")}
+	f1, f2 := a.CacheFingerprint(), a.CacheFingerprint()
+	s1, s2 := a.SemanticContextFingerprint(), a.SemanticContextFingerprint()
+	if &f1[0] != &f2[0] || &s1[0] != &s2[0] {
+		t.Fatal("fingerprint recomputed on repeat call")
 	}
 }

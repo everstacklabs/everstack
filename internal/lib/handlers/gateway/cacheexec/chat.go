@@ -46,8 +46,10 @@ func ExecuteChatWithCacheOutcome(
 	}
 
 	engine := fastpath.EngineFromContext(ctx)
+	// One cache view of the request: fingerprints are computed once and
+	// shared by the lookups and the stores.
+	adapter := &chatRequestAdapter{req: req}
 	if engine != nil && engine.IsEnabled() {
-		adapter := &chatRequestAdapter{req: req}
 
 		// 1) Exact cache lookup.
 		if cached, found := engine.GetCachedResponseWithContext(ctx, adapter); found {
@@ -91,7 +93,6 @@ func ExecuteChatWithCacheOutcome(
 				Model:        resp.Model,
 				OutputTokens: resp.Usage.CompletionTokens,
 			}
-			adapter := &chatRequestAdapter{req: req}
 			engine.CacheResponseWithContext(ctx, adapter, cachedResp)
 			outcome.Stored = true
 
@@ -113,7 +114,8 @@ func ExecuteChatWithCacheOutcome(
 
 // chatRequestAdapter adapts gw.ChatCompletionRequest to cache.ChatRequest.
 type chatRequestAdapter struct {
-	req gw.ChatCompletionRequest
+	req  gw.ChatCompletionRequest
+	memo cache.FingerprintMemo
 }
 
 func (a *chatRequestAdapter) GetModel() string        { return a.req.Model }
@@ -122,10 +124,10 @@ func (a *chatRequestAdapter) GetMaxTokens() int       { return a.req.Sampling.Ma
 func (a *chatRequestAdapter) GetTopP() float64        { return a.req.Sampling.TopP }
 func (a *chatRequestAdapter) GetStream() bool         { return a.req.Stream }
 func (a *chatRequestAdapter) CacheFingerprint() []byte {
-	return gw.ChatCacheFingerprint(a.req)
+	return a.memo.Exact(func() []byte { return gw.ChatCacheFingerprint(a.req) })
 }
 func (a *chatRequestAdapter) SemanticContextFingerprint() []byte {
-	return gw.ChatSemanticContextFingerprint(a.req)
+	return a.memo.Semantic(func() []byte { return gw.ChatSemanticContextFingerprint(a.req) })
 }
 func (a *chatRequestAdapter) GetMessages() []cache.Message {
 	msgs := make([]cache.Message, len(a.req.Messages))

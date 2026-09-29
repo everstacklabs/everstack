@@ -50,12 +50,15 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 			return
 		}
 
+		// One cache view of the request so fingerprints are computed once.
+		cacheReq := &chatRequestAdapter{req: req}
+
 		// Fast-path: Check caches for non-streaming requests
 		if !req.Stream {
 			if engine := fastpath.EngineFromContext(ctx); engine != nil && engine.IsEnabled() {
 				// 1. Check exact cache first (fastest)
 				tracker.StartStage(metrics.StageCacheLookup)
-				if cached, found := engine.GetCachedResponseWithContext(ctx, &chatRequestAdapter{req}); found {
+				if cached, found := engine.GetCachedResponseWithContext(ctx, cacheReq); found {
 					tracker.EndStage(metrics.StageCacheLookup)
 					engine.RecordFastPathRequest()
 					w.Header().Set("X-Cache", "HIT")
@@ -72,7 +75,7 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 					queryText := extractQueryText(req)
 					if queryText != "" {
 						tracker.StartStage(metrics.StageSemanticLookup)
-						if cached, found := engine.GetSemanticCachedResponseWithContext(ctx, &chatRequestAdapter{req}, queryText); found {
+						if cached, found := engine.GetSemanticCachedResponseWithContext(ctx, cacheReq, queryText); found {
 							tracker.EndStage(metrics.StageSemanticLookup)
 							engine.RecordFastPathRequest()
 							w.Header().Set("X-Cache", "HIT")
@@ -128,13 +131,13 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 						OutputTokens: resp.Usage.CompletionTokens,
 					}
 					// Store in exact cache
-					engine.CacheResponseWithContext(storeCtx, &chatRequestAdapter{req}, cachedResp)
+					engine.CacheResponseWithContext(storeCtx, cacheReq, cachedResp)
 
 					// Also store in semantic cache for similarity matching
 					if engine.IsSemanticCacheEnabled() {
 						queryText := extractQueryText(req)
 						if queryText != "" {
-							engine.CacheSemanticResponseWithContext(storeCtx, &chatRequestAdapter{req}, queryText, cachedResp)
+							engine.CacheSemanticResponseWithContext(storeCtx, cacheReq, queryText, cachedResp)
 						}
 					}
 				}
@@ -156,7 +159,8 @@ func readBodyFastPath(r *http.Request) ([]byte, error) {
 
 // chatRequestAdapter adapts ChatCompletionRequest to the cache.ChatRequest interface.
 type chatRequestAdapter struct {
-	req ChatCompletionRequest
+	req  ChatCompletionRequest
+	memo cache.FingerprintMemo
 }
 
 func (a *chatRequestAdapter) GetModel() string        { return a.req.Model }
@@ -165,10 +169,10 @@ func (a *chatRequestAdapter) GetMaxTokens() int       { return a.req.Sampling.Ma
 func (a *chatRequestAdapter) GetTopP() float64        { return a.req.Sampling.TopP }
 func (a *chatRequestAdapter) GetStream() bool         { return a.req.Stream }
 func (a *chatRequestAdapter) CacheFingerprint() []byte {
-	return ChatCacheFingerprint(a.req)
+	return a.memo.Exact(func() []byte { return ChatCacheFingerprint(a.req) })
 }
 func (a *chatRequestAdapter) SemanticContextFingerprint() []byte {
-	return ChatSemanticContextFingerprint(a.req)
+	return a.memo.Semantic(func() []byte { return ChatSemanticContextFingerprint(a.req) })
 }
 func (a *chatRequestAdapter) GetMessages() []cache.Message {
 	msgs := make([]cache.Message, len(a.req.Messages))

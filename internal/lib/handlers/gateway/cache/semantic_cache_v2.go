@@ -79,7 +79,7 @@ func NewSemanticCacheV2(
 			indexName = "semantic_cache_idx"
 		}
 
-		vs, err := NewRedisVectorStore(redisClient, indexName, dimensions)
+		vs, err := NewRedisVectorStore(redisClient, indexName, dimensions, cfg.TTL)
 		if err != nil {
 			logger.WithError(err).Warn("Failed to initialize vector store, will use memory cache only")
 		} else {

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"strings"
+	"sync"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
@@ -119,4 +120,26 @@ func (s stringsWriter) Write(p []byte) (int, error) { return s.b.Write(p) }
 func cloneForStore(resp *CachedResponse) *CachedResponse {
 	c := *resp
 	return &c
+}
+
+// FingerprintMemo computes a request's fingerprints at most once. Adapters
+// embed it (by value, used through a pointer receiver) so the exact and
+// semantic lookups and stores of one request share a single encoding.
+type FingerprintMemo struct {
+	exactOnce    sync.Once
+	semanticOnce sync.Once
+	exact        []byte
+	semantic     []byte
+}
+
+// Exact returns compute() on first use and the cached result afterwards.
+func (m *FingerprintMemo) Exact(compute func() []byte) []byte {
+	m.exactOnce.Do(func() { m.exact = compute() })
+	return m.exact
+}
+
+// Semantic returns compute() on first use and the cached result afterwards.
+func (m *FingerprintMemo) Semantic(compute func() []byte) []byte {
+	m.semanticOnce.Do(func() { m.semantic = compute() })
+	return m.semantic
 }
