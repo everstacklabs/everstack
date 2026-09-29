@@ -136,7 +136,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// see a real tenant context. Without it every admin UI page would 403
 		// with "tenant context missing", which is the regression we hit after
 		// locking down the body-supplied tenant id fallback on 2026-05-06.
-		if i.sessionDB != nil {
+		// A cookie the tenant middleware already refused for this host (non
+		// member, or unresolved host on a managed gateway) must not be
+		// re-authenticated here as the user's own tenant (EVS-309).
+		if i.sessionDB != nil && !contextkeys.IsTenantAuthRejected(r.Context()) {
 			if cookie, err := r.Cookie("es_everstack_session"); err == nil && cookie.Value != "" {
 				if auth := i.resolveSession(r.Context(), cookie.Value); auth.valid {
 					r = applySessionAuth(r, auth)
@@ -514,13 +517,19 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyIn
 // joined_at. A future "active org" concept (header / cookie field) would
 // override this; until then we mirror what the FE already does.
 func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) sessionAuth {
-	// Cache hit?
-	if cached, ok := i.sessionCache.Load(token); ok {
+	// A hostname-selected instance changes the answer, so it is part of the
+	// cache key: the same cookie on tenant B's host must not reuse tenant A.
+	hostScope, hasHostScope := contextkeys.RequestInstanceScopeFromContext(ctx)
+	cacheKey := token
+	if hasHostScope {
+		cacheKey = token + "\x00" + hostScope.InstanceID
+	}
+	if cached, ok := i.sessionCache.Load(cacheKey); ok {
 		if entry, ok := cached.(sessionAuth); ok {
 			if time.Now().Before(entry.expiresAt) {
 				return entry
 			}
-			i.sessionCache.Delete(token)
+			i.sessionCache.Delete(cacheKey)
 		}
 	}
 
@@ -540,20 +549,51 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 				"error": err.Error(),
 			}).Warn("apikey: self-hosted session DB lookup failed")
 		}
-		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(i.cacheTTL)})
+		i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(i.cacheTTL)})
 		return sessionAuth{}
 	}
 	if !time.Now().Before(sessionExpires) {
-		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(i.cacheTTL)})
+		i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(i.cacheTTL)})
 		return sessionAuth{}
 	}
 
 	var tenantID, role string
+	if hasHostScope {
+		// The Host selected an instance: the session is valid for THAT
+		// instance only if the user is a member of its organization. Never
+		// answer with a different tenant the user happens to belong to.
+		if err := i.sessionDB.QueryRowContext(queryCtx,
+			`SELECT COALESCE(om.role, '') FROM everstack.organization_members om
+			 WHERE om.user_id = $1 AND om.organization_id = $2::uuid
+			 LIMIT 1`, userID, hostScope.OrganizationID,
+		).Scan(&role); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				logger.WithFields(map[string]interface{}{"error": err.Error(), "user_id": userID}).
+					Warn("apikey: host membership lookup failed")
+			}
+			i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(i.cacheTTL)})
+			return sessionAuth{}
+		}
+		auth := sessionAuth{valid: true, userID: userID, tenantID: hostScope.InstanceID, role: role,
+			expiresAt: time.Now().Add(i.cacheTTL)}
+		i.sessionCache.Store(cacheKey, auth)
+		return auth
+	}
+
+	// No hostname-selected instance. Look up the user's primary org. We
+	// don't fail closed if the user has no org — some pre-onboarding screens
+	// (org-create, billing setup) need to load before membership exists.
+	// Tenant-scoped handlers will reject such requests with PermissionDenied,
+	// which is the correct behaviour; onboarding endpoints should not be
+	// tenant-scoped in the first place. Prefer instance_id from tenant_config
+	// (cloud multi-instance mode), deterministically ordered; fall back to
+	// organization_id for self-hosted (single-instance) deployments.
 	if err := i.sessionDB.QueryRowContext(queryCtx,
 		`SELECT tc.instance_id::text, COALESCE(om.role, '')
 		 FROM everstack.tenant_config tc
 		 JOIN everstack.organization_members om ON om.organization_id = tc.organization_id
 		 WHERE om.user_id = $1 AND tc.status = 'active'
+		 ORDER BY om.joined_at ASC, tc.instance_id ASC
 		 LIMIT 1`, userID,
 	).Scan(&tenantID, &role); err != nil {
 		tenantID, role = "", ""
@@ -577,7 +617,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 		role:      role,
 		expiresAt: time.Now().Add(i.cacheTTL),
 	}
-	i.sessionCache.Store(token, auth)
+	i.sessionCache.Store(cacheKey, auth)
 	return auth
 }
 

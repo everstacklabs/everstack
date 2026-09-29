@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/jmoiron/sqlx"
@@ -173,7 +175,10 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 				// member of its organization (or the check failed). Fail
 				// closed: no identity, no tenant, no scope. Falling back to
 				// the user's own org would let them operate under a
-				// hostname they are not authorized for.
+				// hostname they are not authorized for. The rejection marker
+				// stops the API-key interceptor's own cookie branch from
+				// re-authenticating the same cookie as the user's first
+				// tenant.
 				logger.WithFields(
 					"audit_event", true,
 					"event_type", "session.tenant.rejected",
@@ -181,7 +186,25 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 					"host", r.Host,
 					"reason", "not a member of the host instance's organization",
 				).Info("cookie_session_auth: host membership rejected")
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, r.WithContext(contextkeys.WithTenantAuthRejected(r.Context())))
+				return
+			}
+
+			if !hostResolved && enterprise.ManagedGateway() {
+				// On a managed gateway every request belongs to a
+				// hostname-selected tenant. A Host that resolves to nothing
+				// must not drop into the self-hosted membership fallback:
+				// that path marked the request authenticated even with no
+				// tenant, which alone skips API-key and license validation
+				// on handlers that do no tenant check (EVS-309 review).
+				logger.WithFields(
+					"audit_event", true,
+					"event_type", "session.tenant.rejected",
+					"cloud_user_id", userID,
+					"host", r.Host,
+					"reason", "host does not resolve to a managed instance",
+				).Info("cookie_session_auth: unresolved host on managed gateway")
+				next.ServeHTTP(w, r.WithContext(contextkeys.WithTenantAuthRejected(r.Context())))
 				return
 			}
 
@@ -212,11 +235,18 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 					}
 				}
 				if !tenantOK {
+					// No verified tenant: do not mark the request
+					// authenticated. The self-hosted API-key interceptor
+					// still recognises the cookie for pre-onboarding screens;
+					// this middleware only ever vouches for a verified
+					// membership.
 					logger.WithFields(
 						"cloud_user_id", userID,
 						"membership_count", len(memberships),
 						"header_org_present", headerOrg != "",
-					).Warn("cookie_session_auth: tenant unresolved — handler will return PermissionDenied")
+					).Warn("cookie_session_auth: tenant unresolved — request continues unauthenticated")
+					next.ServeHTTP(w, r)
+					return
 				}
 			}
 
@@ -346,10 +376,7 @@ func pickActiveOrg(memberships []string, headerOrg string) (string, bool) {
 // Returns an error when the host doesn't match a known instance. The caller
 // falls back to org-membership resolution for self-hosted compatibility.
 func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (contextkeys.RequestInstanceScope, error) {
-	// Strip port if present.
-	if idx := strings.IndexByte(host, ':'); idx >= 0 {
-		host = host[:idx]
-	}
+	host = normalizeRequestHost(host)
 	label := host
 	if idx := strings.IndexByte(host, '.'); idx >= 0 {
 		label = host[:idx]
@@ -365,6 +392,20 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 		return contextkeys.RequestInstanceScope{}, err
 	}
 	return scope, nil
+}
+
+// normalizeRequestHost canonicalises a Host header before tenant lookup:
+// lowercase (DNS is case-insensitive, the DB compare is not), no port, no
+// trailing dot. Every host comparison must go through the same
+// normalization or an uppercased spelling of a real tenant misses the lookup
+// and lands in a different code path than the canonical spelling.
+func normalizeRequestHost(host string) string {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(host, ".")
+	return strings.ToLower(host)
 }
 
 // readSessionToken returns the first session-cookie value found, trying

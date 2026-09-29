@@ -1,12 +1,15 @@
 package serve
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
 )
@@ -422,5 +425,128 @@ func TestReadSessionToken_ChecksAllAliases(t *testing.T) {
 		if got != "tok-"+name {
 			t.Fatalf("alias %s: got %q want %q", name, got, "tok-"+name)
 		}
+	}
+}
+
+// ---- Review finding 1: unresolved Host on a managed gateway ---------------
+
+// On a managed gateway every request belongs to a hostname-selected tenant.
+// A Host that resolves to nothing (here: an unknown label, sent uppercased
+// with a trailing dot to exercise normalization) must not drop the request
+// into the self-hosted membership fallback, and must never mark it
+// authenticated: that marker alone skips API-key and license validation.
+func TestCookieSessionAuth_ManagedGateway_UnresolvedHostFailsClosed(t *testing.T) {
+	enterprise.SetManagedGateway(true)
+	t.Cleanup(func() { enterprise.SetManagedGateway(false) })
+
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	xdb := sqlx.NewDb(db, "sqlmock")
+	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+		WithArgs("cookie-token").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+	mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
+		WithArgs("victim-123456").
+		WillReturnError(sql.ErrNoRows)
+	// No membership fallback query may follow.
+
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
+	called := false
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		ctx := r.Context()
+		if contextkeys.IsTenantAuthenticated(ctx) || contextkeys.GetTenantID(ctx) != "" || contextkeys.CloudUserIDFromContext(ctx) != "" {
+			t.Fatalf("unresolved host on a managed gateway must fail closed, got tenant=%q authed=%v user=%q",
+				contextkeys.GetTenantID(ctx), contextkeys.IsTenantAuthenticated(ctx), contextkeys.CloudUserIDFromContext(ctx))
+		}
+	}))
+	req := httptest.NewRequest(http.MethodPost, "https://victim-123456.example.com/everstack.providers.v1.ProvidersService/GetConfigYAML", nil)
+	req.Host = "VICTIM-123456.Example.com.:443"
+	req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "cookie-token"})
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	if !called {
+		t.Fatal("handler not reached")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The same uppercased/ported/dotted spelling of a REAL tenant host resolves
+// to that tenant for a verified member.
+func TestCookieSessionAuth_HostSpellingNormalizedBeforeLookup(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	xdb := sqlx.NewDb(db, "sqlmock")
+	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+		WithArgs("cookie-token").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+	mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
+		WithArgs("prod-3fa6c9").
+		WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).
+			AddRow("instance-1", "org-1", "everstack"))
+	mock.ExpectQuery(`SELECT COALESCE\(role, ''\) FROM everstack\.organization_members`).
+		WithArgs("00000000-0000-0000-0000-000000000009", "org-1").
+		WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("admin"))
+
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if contextkeys.GetTenantID(r.Context()) != "instance-1" || !contextkeys.IsTenantAuthenticated(r.Context()) {
+			t.Fatalf("member on a normalized host spelling must resolve, got tenant=%q", contextkeys.GetTenantID(r.Context()))
+		}
+	}))
+	req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "cookie-token"})
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Self-hosted (no tenant_config): a valid cookie for a user with zero
+// memberships must not be marked authenticated. Previously CloudUserID and
+// TenantAuthenticated were set with tenantOK=false, which let the request
+// skip API-key validation on handlers with no tenant check.
+func TestCookieSessionAuth_SelfHosted_ZeroMembershipsNotAuthenticated(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	xdb := sqlx.NewDb(db, "sqlmock")
+	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+		WithArgs("cookie-token").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+	mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
+		WithArgs("gateway").
+		WillReturnError(errors.New(`relation "everstack.tenant_config" does not exist`))
+	mock.ExpectQuery(`SELECT organization_id::text AS organization_id`).
+		WithArgs("00000000-0000-0000-0000-000000000009").
+		WillReturnRows(sqlmock.NewRows([]string{"organization_id", "role"}))
+
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
+	called := false
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		ctx := r.Context()
+		if contextkeys.IsTenantAuthenticated(ctx) || contextkeys.CloudUserIDFromContext(ctx) != "" {
+			t.Fatalf("zero-membership user must not be authenticated, got authed=%v user=%q",
+				contextkeys.IsTenantAuthenticated(ctx), contextkeys.CloudUserIDFromContext(ctx))
+		}
+	}))
+	req := httptest.NewRequest(http.MethodPost, "https://gateway.internal/everstack.providers.v1.ProvidersService/GetConfigYAML", nil)
+	req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "cookie-token"})
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if !called {
+		t.Fatal("handler not reached")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
