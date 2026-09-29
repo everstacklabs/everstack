@@ -23,6 +23,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -212,9 +213,12 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 	if err := m.RequireConcurrentSandboxSlot(ctx, savedConfig.TenantID, sandboxID); err != nil {
 		return nil, err
 	}
-	if err := m.validateExistingInstanceMachineProfile(*savedConfig); err != nil {
+	fittedConfig, err := m.fitExistingInstanceMachineProfile(*savedConfig)
+	if err != nil {
 		return nil, err
 	}
+	sizeChanged := fittedConfig.CPULimit != savedConfig.CPULimit || fittedConfig.MemoryMB != savedConfig.MemoryMB
+	savedConfig = &fittedConfig
 	prevInst := m.findInstanceBySandboxID(sandboxID)
 
 	snapshotPath := strings.TrimSpace(snapshotRef)
@@ -308,6 +312,16 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 		_, _ = m.db.ExecContext(ctx, `
 			UPDATE troopers SET status = 'running', updated_at = NOW()
 			WHERE sandbox_id = $1 AND deleted_at IS NULL`, sandboxID)
+		if sizeChanged {
+			if configJSON, err := json.Marshal(*savedConfig); err == nil {
+				if _, err := m.db.ExecContext(ctx,
+					`UPDATE sandbox_instances SET config = $2 WHERE id = $1`,
+					sandboxID, configJSON); err != nil {
+					logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+						Warn("sandbox_executor: failed to persist plan-clamped revive size")
+				}
+			}
+		}
 	}
 
 	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_executor: revive executed")

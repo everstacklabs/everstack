@@ -162,6 +162,7 @@ func (m *SandboxManager) recordUsageSnapshot(
 		"cpu_limit":        cfg.CPULimit,
 		"memory_mb":        cfg.MemoryMB,
 		"disk_mb":          cfg.DiskMB,
+		"metered":          cfg.Metered,
 		"network_rx_bytes": networkRxBytes,
 		"network_tx_bytes": networkTxBytes,
 		"pricing":          pricingSnapshot,

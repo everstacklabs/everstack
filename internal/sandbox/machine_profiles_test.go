@@ -190,7 +190,7 @@ func TestNormalizeStoredMachineProfile(t *testing.T) {
 	})
 }
 
-func TestValidateExistingManagedMachineProfile(t *testing.T) {
+func TestFitExistingManagedMachineProfile(t *testing.T) {
 	t.Parallel()
 
 	sized := func(cpu float64, memoryMB, diskMB int64) SandboxConfig {
@@ -200,25 +200,34 @@ func TestValidateExistingManagedMachineProfile(t *testing.T) {
 		name    string
 		config  SandboxConfig
 		tier    string
+		want    SandboxConfig
 		wantErr bool
 	}{
 		// Legacy shapes found on stopped and archived prod sandboxes.
-		{name: "legacy 1/512/1G revives on free", config: sized(1, 512, 1024), tier: "free"},
-		{name: "legacy 1/1024/1G revives on basic", config: sized(1, 1024, 1024), tier: "basic"},
-		{name: "legacy 50G disk revives on pro", config: sized(4, 4096, 51200), tier: "pro"},
-		{name: "legacy over plan memory denied", config: sized(1, 1024, 1024), tier: "free", wantErr: true},
-		{name: "profile size still tier checked", config: machineConfig("small"), tier: "free", wantErr: true},
-		{name: "profile size allowed", config: machineConfig("nano"), tier: "free"},
+		{name: "legacy 1/512/1G on free clamps CPU", config: sized(1, 512, 1024), tier: "free", want: sized(0.5, 512, 1024)},
+		{name: "legacy 1/1024/1G kept on basic", config: sized(1, 1024, 1024), tier: "basic", want: sized(1, 1024, 1024)},
+		{name: "legacy 4/512 on free clamps CPU", config: sized(4, 512, 1024), tier: "free", want: sized(0.5, 512, 1024)},
+		{name: "legacy over plan memory clamps", config: sized(1, 1024, 1024), tier: "free", want: sized(0.5, 512, 1024)},
+		{name: "profile above plan clamps to plan max", config: machineConfig("small"), tier: "free", want: machineConfig("nano")},
+		{name: "profile within plan kept", config: machineConfig("nano"), tier: "pro", want: machineConfig("nano")},
+		{name: "legacy 50G disk refused on pro", config: sized(4, 4096, 51200), tier: "pro", wantErr: true},
+		{name: "legacy 50G disk refused on enterprise", config: sized(4, 4096, 51200), tier: "enterprise", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := ValidateExistingManagedMachineProfile(tt.config, tt.tier)
-			if tt.wantErr && !errors.Is(err, ErrUnsupportedSandboxSize) {
-				t.Fatalf("err = %v, want ErrUnsupportedSandboxSize", err)
+			got, err := FitExistingManagedMachineProfile(tt.config, tt.tier)
+			if tt.wantErr {
+				if !errors.Is(err, ErrUnsupportedSandboxSize) {
+					t.Fatalf("err = %v, want ErrUnsupportedSandboxSize", err)
+				}
+				return
 			}
-			if !tt.wantErr && err != nil {
+			if err != nil {
 				t.Fatalf("unexpected err: %v", err)
+			}
+			if got.CPULimit != tt.want.CPULimit || got.MemoryMB != tt.want.MemoryMB || got.DiskMB != tt.want.DiskMB {
+				t.Fatalf("fit = (%v, %d, %d), want (%v, %d, %d)", got.CPULimit, got.MemoryMB, got.DiskMB, tt.want.CPULimit, tt.want.MemoryMB, tt.want.DiskMB)
 			}
 		})
 	}

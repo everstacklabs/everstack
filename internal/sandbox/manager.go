@@ -306,12 +306,17 @@ func (m *SandboxManager) warmInstanceCache() {
 	toRoute := make([]*Instance, 0)
 	m.mu.Lock()
 	for _, r := range rows {
-		if _, exists := m.instances[r.SessionID]; exists {
-			continue
-		}
 		var cfg InstanceConfig
 		if len(r.Config) > 0 {
 			_ = json.Unmarshal(r.Config, &cfg)
+		}
+		if existing, exists := m.instances[r.SessionID]; exists {
+			// restoreInstances rebuilds config from the backend, which does
+			// not carry the billing ceiling; the DB row does.
+			if existing.ID == r.ID && existing.Config.Metered == nil && cfg.Metered != nil {
+				existing.Config.Metered = cfg.Metered
+			}
+			continue
 		}
 		if cfg.Image == "" {
 			cfg.Image = r.Image
@@ -894,7 +899,8 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	// Agents persist their size, and rows written before managed profiles
 	// existed (or clamped field by field above) can match no profile. Map
 	// them onto the nearest one rather than failing every provision.
-	if normalized, changed := m.NormalizeStoredMachineProfile(config); changed {
+	normalized, meteredCeiling, changed := m.normalizeStoredAgentSize(config)
+	if changed {
 		logger.WithFields(
 			"agent_id", agentID,
 			"tenant_id", tenantID,
@@ -904,6 +910,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 			"cpu", normalized.CPULimit,
 			"memory_mb", normalized.MemoryMB,
 			"disk_mb", normalized.DiskMB,
+			"metered_ceiling", meteredCeiling != nil,
 		).Warn("sandbox: agent size matches no managed profile; using nearest profile")
 		config = normalized
 	}
@@ -939,6 +946,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		SSHEnabled:     config.SSHEnabled,
 		AgentID:        agentID,
 		BrowserSidecar: config.BrowserSidecar,
+		Metered:        meteredCeiling,
 	}
 
 	// Reserve slot
@@ -1892,7 +1900,9 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	if err := m.RequireSandboxBilling(inst.Config.TenantID); err != nil {
 		return nil, nil, err
 	}
-	if err := m.validateExistingInstanceMachineProfile(inst.Config); err != nil {
+	// The recreate below provisions a new VM, so it must fit the current plan.
+	fittedConfig, err := m.fitExistingInstanceMachineProfile(inst.Config)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -1941,6 +1951,8 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	m.closeAllPortMappings(oldInst.ID)
 
 	recreateConfig := oldInst.Config
+	recreateConfig.CPULimit = fittedConfig.CPULimit
+	recreateConfig.MemoryMB = fittedConfig.MemoryMB
 	recreateConfig.RepoHostPath = repoHostPath
 	recreateConfig.GitCommitSHA = commitSHA
 
