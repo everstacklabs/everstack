@@ -493,7 +493,7 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 
 	if err != nil {
-		return nil, connect.NewError(connect.CodeResourceExhausted, err)
+		return nil, agentLimitError(err)
 	}
 	defer slot.Release()
 
@@ -5921,7 +5921,18 @@ func agentSaveError(err error, name string) error {
 		strings.Contains(err.Error(), agentNameConstraint) {
 		return connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("agent with name %q already exists", name))
 	}
-	return connect.NewError(connect.CodeInternal, err)
+	logger.WithError(err).Error("agents: failed to save agent")
+	return connect.NewError(connect.CodeInternal, errors.New("failed to save agent"))
+}
+
+// agentLimitError maps a ReserveResourceSlot failure. Only a genuine quota
+// refusal is ResourceExhausted, whose message is written for users and shown
+// by clients. Anything else (a failed count query during a DB outage wraps
+// the raw driver error, with DB user, database, and host) is logged and
+// returned as a generic Internal.
+func agentLimitError(err error) error {
+	logger.WithError(err).Error("agents: agent limit check failed")
+	return connect.NewError(connect.CodeInternal, errors.New("could not check the agent limit; try again"))
 }
 
 const agentNameConstraint = "uq_agent_definitions_tenant_name"
