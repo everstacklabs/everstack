@@ -421,9 +421,9 @@ func TestReadSessionToken_ChecksAllAliases(t *testing.T) {
 	for _, name := range cookieSessionCookieAliases {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.AddCookie(&http.Cookie{Name: name, Value: "tok-" + name})
-		got := readSessionToken(req)
-		if got != "tok-"+name {
-			t.Fatalf("alias %s: got %q want %q", name, got, "tok-"+name)
+		got := readSessionTokens(req)
+		if len(got) != 1 || got[0] != "tok-"+name {
+			t.Fatalf("alias %s: got %q want [%q]", name, got, "tok-"+name)
 		}
 	}
 }
@@ -549,4 +549,76 @@ func TestCookieSessionAuth_SelfHosted_ZeroMembershipsNotAuthenticated(t *testing
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// ---- Review: caller-controlled cookies must not skip host rejection -------
+
+// A signed-out marker plus a session cookie used to return before any host
+// resolution, leaving the API-key interceptor free to re-authenticate the
+// session cookie from its cache. The signed-out browser must instead be
+// marked rejected so no downstream cookie branch recognises it.
+func TestCookieSessionAuth_SignedOutMarkerStampsRejection(t *testing.T) {
+	mw := cookieSessionAuthMiddleware(func() *sqlx.DB { t.Fatal("must not touch the DB"); return nil })
+	var rejected bool
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rejected = contextkeys.IsTenantAuthRejected(r.Context())
+	}))
+	req.AddCookie(&http.Cookie{Name: authdomain.InstanceSignedOutCookie, Value: "1"})
+	req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "S"})
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if !rejected {
+		t.Fatal("signed-out browser with a session cookie must be marked rejected")
+	}
+}
+
+// An invalid higher-priority alias must not shadow a valid session, and a
+// fully invalid set of aliases must be marked rejected rather than left for
+// the interceptor's cached cookie branch.
+func TestCookieSessionAuth_AliasesAllTriedThenRejected(t *testing.T) {
+	t.Run("invalid alias then valid member", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		xdb := sqlx.NewDb(db, "sqlmock")
+		mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).WithArgs("bad").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).WithArgs("good").
+			WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+		mock.ExpectQuery(`SELECT COALESCE\(role, ''\) FROM everstack\.organization_members`).
+			WithArgs("00000000-0000-0000-0000-000000000009", "org-1").
+			WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("member"))
+		mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if contextkeys.GetTenantID(r.Context()) != "instance-1" {
+				t.Fatalf("valid second alias must authenticate, got tenant %q", contextkeys.GetTenantID(r.Context()))
+			}
+		}))
+		req.AddCookie(&http.Cookie{Name: "es_tenant_session", Value: "bad"})
+		req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "good"})
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("all aliases invalid", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		xdb := sqlx.NewDb(db, "sqlmock")
+		mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).WithArgs("bad").WillReturnError(sql.ErrNoRows)
+		mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
+		var rejected bool
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { rejected = contextkeys.IsTenantAuthRejected(r.Context()) }))
+		req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "bad"})
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if !rejected {
+			t.Fatal("presented-but-invalid session must be marked rejected")
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

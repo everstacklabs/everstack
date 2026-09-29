@@ -366,8 +366,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	authorization := header.Get(common.Authorization)
 	token := strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
 	identity, err := i.cliTokens.Verify(token)
-	if err != nil || identity == nil ||
-		(identity.ClientID != "evs-cli" && identity.ClientID != "ewt-cli") {
+	if err != nil || identity == nil || !deviceauth.IsCLIClientID(identity.ClientID) {
 		return reject()
 	}
 

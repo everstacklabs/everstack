@@ -145,3 +145,12 @@ func deriveTokenKey(masterKey []byte) []byte {
 	}
 	return derivedKey
 }
+
+var cliClientIDs = map[string]struct{}{"evs-cli": {}, "ewt-cli": {}, "ewt": {}}
+
+// IsCLIClientID reports whether a verified token's client_id belongs to a
+// CLI issuer this platform trusts.
+func IsCLIClientID(clientID string) bool {
+	_, ok := cliClientIDs[clientID]
+	return ok
+}

@@ -94,11 +94,18 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			// the RPCs behind it still succeed — a sign-out that is only
 			// skin deep.
 			if _, err := r.Cookie(authdomain.InstanceSignedOutCookie); err == nil {
+				// The marker is caller-controlled, so it must never be a
+				// way to skip host rejection: a signed-out browser gets no
+				// identity from ANY cookie, including the API-key
+				// interceptor's own (cached) cookie branch (EVS-309 review).
+				if len(readSessionTokens(r)) > 0 {
+					r = r.WithContext(contextkeys.WithTenantAuthRejected(r.Context()))
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
-			token := readSessionToken(r)
-			if token == "" {
+			tokens := readSessionTokens(r)
+			if len(tokens) == 0 {
 				if requestNeedsInstanceScope(r) {
 					next.ServeHTTP(w, withResolvedRequestInstance(r, dbFn()))
 					return
@@ -118,19 +125,31 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			lookupCtx, cancel := context.WithTimeout(r.Context(), 1*time.Second)
 			defer cancel()
 
+			// Try every alias: an invalid (stale) cookie under one name
+			// must neither shadow a valid one under another nor leave the
+			// request for a downstream cookie branch to re-authenticate.
 			var userID string
-			err := db.GetContext(lookupCtx, &userID,
-				`SELECT user_id::text FROM everstack.sessions
-				 WHERE token = $1 AND expires_at > NOW() LIMIT 1`, token)
-			if err != nil {
-				if err != sql.ErrNoRows {
-					logger.WithError(err).Debug("cookie_session_auth: lookup failed (non-row)")
+			for _, token := range tokens {
+				var uid string
+				err := db.GetContext(lookupCtx, &uid,
+					`SELECT user_id::text FROM everstack.sessions
+					 WHERE token = $1 AND expires_at > NOW() LIMIT 1`, token)
+				if err != nil {
+					if err != sql.ErrNoRows {
+						logger.WithError(err).Debug("cookie_session_auth: lookup failed (non-row)")
+					}
+					continue
 				}
-				next.ServeHTTP(w, r)
-				return
+				if uid != "" {
+					userID = uid
+					break
+				}
 			}
 			if userID == "" {
-				next.ServeHTTP(w, r)
+				// A session cookie was presented and none validated. Mark
+				// the request so the API-key interceptors do not honour a
+				// cached answer for the same cookie.
+				next.ServeHTTP(w, r.WithContext(contextkeys.WithTenantAuthRejected(r.Context())))
 				return
 			}
 
@@ -408,15 +427,15 @@ func normalizeRequestHost(host string) string {
 	return strings.ToLower(host)
 }
 
-// readSessionToken returns the first session-cookie value found, trying
-// each alias in priority order. Browsers may send multiple cookies with
-// the same name when a domain migration is in progress — we don't try to
-// disambiguate, the first valid one is enough for user_id resolution.
-func readSessionToken(r *http.Request) string {
+// readSessionTokens returns every session-cookie value presented, in alias
+// priority order. Callers validate each in turn: a stale cookie under one
+// alias must not shadow a valid one under another.
+func readSessionTokens(r *http.Request) []string {
+	var tokens []string
 	for _, name := range cookieSessionCookieAliases {
 		if c, err := r.Cookie(name); err == nil && c.Value != "" {
-			return c.Value
+			tokens = append(tokens, c.Value)
 		}
 	}
-	return ""
+	return tokens
 }

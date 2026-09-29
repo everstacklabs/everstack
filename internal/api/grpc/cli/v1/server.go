@@ -65,24 +65,26 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 		return s.resolveJWTContext(ctx, token)
 	}
 
+	// Check for API key (canonical x-evs-api-key, falling back to legacy
+	// x-mf-api-key / x-everstack-api-key).
+	apiKey := common.GetHeader(header.Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey)
+
+	// A device-flow JWT stored as the api key carries the organization
+	// explicitly. Decode it BEFORE consulting the middleware principal: on a
+	// managed gateway that principal's TenantID is the hostname-selected
+	// instance id, not the org (EVS-309 review).
+	if strings.HasPrefix(apiKey, "eyJ") {
+		return s.resolveJWTContext(ctx, apiKey)
+	}
+
 	// API-key authentication can use the principal installed by middleware.
 	userID := contextkeys.GetUserID(ctx)
 	orgID := contextkeys.GetTenantID(ctx)
 	if userID != "" && orgID != "" {
 		return &apiKeyContext{UserID: userID, OrgID: orgID}, nil
 	}
-
-	// Check for API key (canonical x-evs-api-key, falling back to legacy
-	// x-mf-api-key / x-everstack-api-key). The eyJ device-token branch below
-	// therefore also fires when the token arrives under the new header name.
-	apiKey := common.GetHeader(header.Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey)
 	if apiKey == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
-	}
-
-	// If it looks like a JWT (device flow token stored as api key), try JWT first
-	if strings.HasPrefix(apiKey, "eyJ") {
-		return s.resolveJWTContext(ctx, apiKey)
 	}
 
 	keyHash, ok := apikeylib.HashFromContext(ctx, apiKey)
