@@ -1,7 +1,7 @@
 // AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 // Generated from model-catalog/providers
-// Catalog version: 2.8.0
-// Catalog generated: 2026-09-04T08:52:00Z
+// Catalog version: 2.9.0
+// Catalog generated: 2026-09-29T10:46:10Z
 
 /* eslint-disable */
 
@@ -34,12 +34,14 @@ export type AnthropicModel =
   | "@anthropic/claude-opus-4-8"
   | "@anthropic/claude-opus-4-latest"
   | "@anthropic/claude-opus-5"
+  | "@anthropic/claude-opus-5-5"
   | "@anthropic/claude-sonnet-4-20250514"
   | "@anthropic/claude-sonnet-4-5"
   | "@anthropic/claude-sonnet-4-5-20250929"
   | "@anthropic/claude-sonnet-4-6"
   | "@anthropic/claude-sonnet-4-latest"
-  | "@anthropic/claude-sonnet-5";
+  | "@anthropic/claude-sonnet-5"
+  | "@anthropic/claude-sonnet-5-5";
 
 /**
  * AWS Bedrock models
@@ -135,6 +137,7 @@ export type CohereModel =
  */
 export type DeepseekModel =
   | "@deepseek/deepseek-chat"
+  | "@deepseek/deepseek-flash"
   | "@deepseek/deepseek-r1"
   | "@deepseek/deepseek-reasoner"
   | "@deepseek/deepseek-v3"
@@ -208,6 +211,7 @@ export type GoogleModel =
   | "@google/gemini-3.5-flash-lite"
   | "@google/gemini-3.6-flash"
   | "@google/gemini-3.7-flash"
+  | "@google/gemini-3.8-flash"
   | "@google/gemini-flash-latest"
   | "@google/gemini-flash-lite-latest"
   | "@google/gemini-pro"
@@ -438,6 +442,8 @@ export type OpenaiModel =
   | "@openai/gpt-5.6-sol"
   | "@openai/gpt-5.6-terra"
   | "@openai/gpt-6-astra"
+  | "@openai/gpt-6-luna"
+  | "@openai/gpt-6-sol"
   | "@openai/gpt-audio"
   | "@openai/gpt-audio-2025-08-28"
   | "@openai/gpt-audio-mini"
@@ -478,36 +484,53 @@ export type OpenaiModel =
  * OpenRouter models
  */
 export type OpenrouterModel =
+  | "@openrouter/aion-labs/aion-3.5"
+  | "@openrouter/aion-labs/aion-3.5-mini"
   | "@openrouter/anthropic/claude-fable-5"
+  | "@openrouter/anthropic/claude-fable-5.1"
   | "@openrouter/anthropic/claude-haiku-4.5"
   | "@openrouter/anthropic/claude-opus-4.7"
   | "@openrouter/anthropic/claude-opus-4.8"
   | "@openrouter/anthropic/claude-opus-4.8-fast"
   | "@openrouter/anthropic/claude-opus-5"
   | "@openrouter/anthropic/claude-opus-5-fast"
+  | "@openrouter/anthropic/claude-opus-5.5"
   | "@openrouter/anthropic/claude-sonnet-4"
   | "@openrouter/anthropic/claude-sonnet-4.6"
   | "@openrouter/anthropic/claude-sonnet-5"
+  | "@openrouter/anthropic/claude-sonnet-5.5"
   | "@openrouter/bytedance-seed/seed-2-1-turbo"
+  | "@openrouter/cohere/command-a-plus"
   | "@openrouter/deepseek/deepseek-r1"
   | "@openrouter/deepseek/deepseek-v4-flash-0731"
   | "@openrouter/deepseek/deepseek-v4-flash-vision-exp"
   | "@openrouter/deepseek/deepseek-v4-pro"
   | "@openrouter/deepseek/deepseek-v4-pro-0813"
+  | "@openrouter/deepseek/deepseek-v4.1-flash"
+  | "@openrouter/fireworks/ember-1"
   | "@openrouter/google/gemini-2.5-pro"
   | "@openrouter/google/gemini-3-pro-preview"
   | "@openrouter/google/gemini-3.5-flash"
   | "@openrouter/google/gemini-3.5-flash-lite"
   | "@openrouter/google/gemini-3.6-flash"
   | "@openrouter/google/gemini-3.7-flash"
+  | "@openrouter/google/gemini-3.8-flash"
+  | "@openrouter/inception/mercury-2.5"
+  | "@openrouter/inclusionai/ling-3.0-flash-sante:free"
+  | "@openrouter/inclusionai/ling-3.0-flash-vl"
+  | "@openrouter/inference-net/schematron-v2-small"
+  | "@openrouter/inference-net/schematron-v2-turbo"
   | "@openrouter/meta-llama/llama-3.3-70b-instruct"
   | "@openrouter/meta/muse-glimmer-30b"
   | "@openrouter/meta/muse-spark-1.2"
+  | "@openrouter/meta/muse-spark-1.3"
   | "@openrouter/minimax/minimax-m3"
   | "@openrouter/mistralai/mistral-large"
   | "@openrouter/moonshotai/kimi-k2.6"
   | "@openrouter/moonshotai/kimi-k2.7-code"
   | "@openrouter/moonshotai/kimi-k3"
+  | "@openrouter/nex-agi/nex-n2.5-mini"
+  | "@openrouter/nex-agi/nex-n2.5-pro"
   | "@openrouter/nvidia/nemotron-3-ultra-550b-a55b"
   | "@openrouter/nvidia/nemotron-3.5-lightning"
   | "@openrouter/openai/gpt-3.5-turbo"
@@ -523,25 +546,46 @@ export type OpenrouterModel =
   | "@openrouter/openai/gpt-5.6-sol-pro"
   | "@openrouter/openai/gpt-5.6-terra"
   | "@openrouter/openai/gpt-5.6-terra-pro"
+  | "@openrouter/openai/gpt-6-astra"
+  | "@openrouter/openai/gpt-6-astra-pro"
+  | "@openrouter/openai/gpt-6-luna"
+  | "@openrouter/openai/gpt-6-luna-pro"
+  | "@openrouter/openai/gpt-6-sol"
+  | "@openrouter/openai/gpt-6-sol-pro"
   | "@openrouter/openai/text-embedding-3-large"
   | "@openrouter/openai/text-embedding-ada-002"
+  | "@openrouter/perceptron/perceptron-mk1.5"
+  | "@openrouter/prism-ml/ternary-bonsai-2-27b"
   | "@openrouter/qwen/qwen3.7-max"
   | "@openrouter/qwen/qwen3.7-plus"
   | "@openrouter/qwen/qwen3.8-2.4t-a95b"
   | "@openrouter/qwen/qwen3.8-27b"
   | "@openrouter/qwen/qwen3.8-max"
+  | "@openrouter/qwen/qwen3.8-max-0902"
+  | "@openrouter/qwen/qwen3.8-max-prime"
+  | "@openrouter/qwen/qwen3.8-omni-flash"
+  | "@openrouter/sakana/fugu-max"
+  | "@openrouter/sakana/fugu-ultra-v2"
   | "@openrouter/sakana/sakana-namazu"
   | "@openrouter/stepfun/step-3.7-flash"
   | "@openrouter/tencent/hy-mt2-30b-a3b"
   | "@openrouter/thinkingmachines/inkling"
   | "@openrouter/thinkingmachines/inkling-small"
+  | "@openrouter/unbiased/pareto"
+  | "@openrouter/upstage/solar-mini4"
   | "@openrouter/upstage/solar-pro4"
   | "@openrouter/x-ai/grok-3-beta"
   | "@openrouter/x-ai/grok-4"
   | "@openrouter/x-ai/grok-4.5"
   | "@openrouter/x-ai/grok-4.6"
+  | "@openrouter/x-ai/grok-4.7"
+  | "@openrouter/xiaomi/mimo-v2.6-flash"
+  | "@openrouter/xiaomi/mimo-v2.6-pro"
+  | "@openrouter/xiaomi/mimo-v2.6-pro-ultraspeed"
   | "@openrouter/z-ai/glm-5.2"
-  | "@openrouter/z-ai/glm-5.3";
+  | "@openrouter/z-ai/glm-5.3"
+  | "@openrouter/z-ai/glm-5.3-flashx"
+  | "@openrouter/z-ai/glm-5.3-prime";
 
 /**
  * Perplexity models
@@ -691,6 +735,7 @@ export type XaiModel =
   | "@xai/grok-4.3"
   | "@xai/grok-4.5"
   | "@xai/grok-4.6"
+  | "@xai/grok-4.7"
   | "@xai/grok-build-0.1"
   | "@xai/grok-code-fast-1";
 
@@ -827,12 +872,14 @@ export const allModels: readonly AllModels[] = [
   "@anthropic/claude-opus-4-8",
   "@anthropic/claude-opus-4-latest",
   "@anthropic/claude-opus-5",
+  "@anthropic/claude-opus-5-5",
   "@anthropic/claude-sonnet-4-20250514",
   "@anthropic/claude-sonnet-4-5",
   "@anthropic/claude-sonnet-4-5-20250929",
   "@anthropic/claude-sonnet-4-6",
   "@anthropic/claude-sonnet-4-latest",
   "@anthropic/claude-sonnet-5",
+  "@anthropic/claude-sonnet-5-5",
   "@aws-bedrock/amazon.nova-pro-v1:0",
   "@aws-bedrock/anthropic.claude-3-7-sonnet-20250219-v1:0",
   "@aws-bedrock/anthropic.claude-fable-5",
@@ -903,6 +950,7 @@ export const allModels: readonly AllModels[] = [
   "@cohere/north-mini-code-1-0",
   "@cohere/rerank-v3.5",
   "@deepseek/deepseek-chat",
+  "@deepseek/deepseek-flash",
   "@deepseek/deepseek-r1",
   "@deepseek/deepseek-reasoner",
   "@deepseek/deepseek-v3",
@@ -966,6 +1014,7 @@ export const allModels: readonly AllModels[] = [
   "@google/gemini-3.5-flash-lite",
   "@google/gemini-3.6-flash",
   "@google/gemini-3.7-flash",
+  "@google/gemini-3.8-flash",
   "@google/gemini-flash-latest",
   "@google/gemini-flash-lite-latest",
   "@google/gemini-pro",
@@ -1161,6 +1210,8 @@ export const allModels: readonly AllModels[] = [
   "@openai/gpt-5.6-sol",
   "@openai/gpt-5.6-terra",
   "@openai/gpt-6-astra",
+  "@openai/gpt-6-luna",
+  "@openai/gpt-6-sol",
   "@openai/gpt-audio",
   "@openai/gpt-audio-2025-08-28",
   "@openai/gpt-audio-mini",
@@ -1196,36 +1247,53 @@ export const allModels: readonly AllModels[] = [
   "@openai/text-embedding-3-large",
   "@openai/text-embedding-3-small",
   "@openai/text-embedding-ada-002",
+  "@openrouter/aion-labs/aion-3.5",
+  "@openrouter/aion-labs/aion-3.5-mini",
   "@openrouter/anthropic/claude-fable-5",
+  "@openrouter/anthropic/claude-fable-5.1",
   "@openrouter/anthropic/claude-haiku-4.5",
   "@openrouter/anthropic/claude-opus-4.7",
   "@openrouter/anthropic/claude-opus-4.8",
   "@openrouter/anthropic/claude-opus-4.8-fast",
   "@openrouter/anthropic/claude-opus-5",
   "@openrouter/anthropic/claude-opus-5-fast",
+  "@openrouter/anthropic/claude-opus-5.5",
   "@openrouter/anthropic/claude-sonnet-4",
   "@openrouter/anthropic/claude-sonnet-4.6",
   "@openrouter/anthropic/claude-sonnet-5",
+  "@openrouter/anthropic/claude-sonnet-5.5",
   "@openrouter/bytedance-seed/seed-2-1-turbo",
+  "@openrouter/cohere/command-a-plus",
   "@openrouter/deepseek/deepseek-r1",
   "@openrouter/deepseek/deepseek-v4-flash-0731",
   "@openrouter/deepseek/deepseek-v4-flash-vision-exp",
   "@openrouter/deepseek/deepseek-v4-pro",
   "@openrouter/deepseek/deepseek-v4-pro-0813",
+  "@openrouter/deepseek/deepseek-v4.1-flash",
+  "@openrouter/fireworks/ember-1",
   "@openrouter/google/gemini-2.5-pro",
   "@openrouter/google/gemini-3-pro-preview",
   "@openrouter/google/gemini-3.5-flash",
   "@openrouter/google/gemini-3.5-flash-lite",
   "@openrouter/google/gemini-3.6-flash",
   "@openrouter/google/gemini-3.7-flash",
+  "@openrouter/google/gemini-3.8-flash",
+  "@openrouter/inception/mercury-2.5",
+  "@openrouter/inclusionai/ling-3.0-flash-sante:free",
+  "@openrouter/inclusionai/ling-3.0-flash-vl",
+  "@openrouter/inference-net/schematron-v2-small",
+  "@openrouter/inference-net/schematron-v2-turbo",
   "@openrouter/meta-llama/llama-3.3-70b-instruct",
   "@openrouter/meta/muse-glimmer-30b",
   "@openrouter/meta/muse-spark-1.2",
+  "@openrouter/meta/muse-spark-1.3",
   "@openrouter/minimax/minimax-m3",
   "@openrouter/mistralai/mistral-large",
   "@openrouter/moonshotai/kimi-k2.6",
   "@openrouter/moonshotai/kimi-k2.7-code",
   "@openrouter/moonshotai/kimi-k3",
+  "@openrouter/nex-agi/nex-n2.5-mini",
+  "@openrouter/nex-agi/nex-n2.5-pro",
   "@openrouter/nvidia/nemotron-3-ultra-550b-a55b",
   "@openrouter/nvidia/nemotron-3.5-lightning",
   "@openrouter/openai/gpt-3.5-turbo",
@@ -1241,25 +1309,46 @@ export const allModels: readonly AllModels[] = [
   "@openrouter/openai/gpt-5.6-sol-pro",
   "@openrouter/openai/gpt-5.6-terra",
   "@openrouter/openai/gpt-5.6-terra-pro",
+  "@openrouter/openai/gpt-6-astra",
+  "@openrouter/openai/gpt-6-astra-pro",
+  "@openrouter/openai/gpt-6-luna",
+  "@openrouter/openai/gpt-6-luna-pro",
+  "@openrouter/openai/gpt-6-sol",
+  "@openrouter/openai/gpt-6-sol-pro",
   "@openrouter/openai/text-embedding-3-large",
   "@openrouter/openai/text-embedding-ada-002",
+  "@openrouter/perceptron/perceptron-mk1.5",
+  "@openrouter/prism-ml/ternary-bonsai-2-27b",
   "@openrouter/qwen/qwen3.7-max",
   "@openrouter/qwen/qwen3.7-plus",
   "@openrouter/qwen/qwen3.8-2.4t-a95b",
   "@openrouter/qwen/qwen3.8-27b",
   "@openrouter/qwen/qwen3.8-max",
+  "@openrouter/qwen/qwen3.8-max-0902",
+  "@openrouter/qwen/qwen3.8-max-prime",
+  "@openrouter/qwen/qwen3.8-omni-flash",
+  "@openrouter/sakana/fugu-max",
+  "@openrouter/sakana/fugu-ultra-v2",
   "@openrouter/sakana/sakana-namazu",
   "@openrouter/stepfun/step-3.7-flash",
   "@openrouter/tencent/hy-mt2-30b-a3b",
   "@openrouter/thinkingmachines/inkling",
   "@openrouter/thinkingmachines/inkling-small",
+  "@openrouter/unbiased/pareto",
+  "@openrouter/upstage/solar-mini4",
   "@openrouter/upstage/solar-pro4",
   "@openrouter/x-ai/grok-3-beta",
   "@openrouter/x-ai/grok-4",
   "@openrouter/x-ai/grok-4.5",
   "@openrouter/x-ai/grok-4.6",
+  "@openrouter/x-ai/grok-4.7",
+  "@openrouter/xiaomi/mimo-v2.6-flash",
+  "@openrouter/xiaomi/mimo-v2.6-pro",
+  "@openrouter/xiaomi/mimo-v2.6-pro-ultraspeed",
   "@openrouter/z-ai/glm-5.2",
   "@openrouter/z-ai/glm-5.3",
+  "@openrouter/z-ai/glm-5.3-flashx",
+  "@openrouter/z-ai/glm-5.3-prime",
   "@perplexity/sonar",
   "@perplexity/sonar-deep-research",
   "@perplexity/sonar-pro",
@@ -1379,6 +1468,7 @@ export const allModels: readonly AllModels[] = [
   "@xai/grok-4.3",
   "@xai/grok-4.5",
   "@xai/grok-4.6",
+  "@xai/grok-4.7",
   "@xai/grok-build-0.1",
   "@xai/grok-code-fast-1",
   "@zai/glm-4.5",
@@ -1648,6 +1738,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@anthropic/claude-opus-5-5" as AllModels,
+    provider: "anthropic" as Provider,
+    model: "claude-opus-5-5",
+    displayName: "Claude Opus 5.5",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
     id: "@anthropic/claude-sonnet-4-20250514" as AllModels,
     provider: "anthropic" as Provider,
     model: "claude-sonnet-4-20250514",
@@ -1697,6 +1796,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "anthropic" as Provider,
     model: "claude-sonnet-5",
     displayName: "Claude Sonnet 5",
+    capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@anthropic/claude-sonnet-5-5" as AllModels,
+    provider: "anthropic" as Provider,
+    model: "claude-sonnet-5-5",
+    displayName: "Claude Sonnet 5.5",
     capabilities: ["chat", "function_calling", "vision", "extended_thinking", "computer_use"],
     maxTokens: 1000000,
     status: "stable" as Status,
@@ -2332,6 +2440,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@deepseek/deepseek-flash" as AllModels,
+    provider: "deepseek" as Provider,
+    model: "deepseek-flash",
+    displayName: "DeepSeek V4.1 Flash",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
     id: "@deepseek/deepseek-r1" as AllModels,
     provider: "deepseek" as Provider,
     model: "deepseek-r1",
@@ -2372,9 +2489,9 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "deepseek" as Provider,
     model: "deepseek-v4-flash",
     displayName: "DeepSeek V4 Flash",
-    capabilities: ["chat", "function_calling", "reasoning"],
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
-    status: "stable" as Status,
+    status: "deprecated" as Status,
   },
   {
     id: "@deepseek/deepseek-v4-flash-vision-exp" as AllModels,
@@ -2383,7 +2500,7 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "DeepSeek V4 Flash Vision Exp",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
-    status: "beta" as Status,
+    status: "deprecated" as Status,
   },
   {
     id: "@deepseek/deepseek-v4-pro" as AllModels,
@@ -2894,6 +3011,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "google" as Provider,
     model: "gemini-3.7-flash",
     displayName: "Gemini 3.7 Flash",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@google/gemini-3.8-flash" as AllModels,
+    provider: "google" as Provider,
+    model: "gemini-3.8-flash",
+    displayName: "Gemini 3.8 Flash",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
@@ -4654,6 +4780,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openai/gpt-6-luna" as AllModels,
+    provider: "openai" as Provider,
+    model: "gpt-6-luna",
+    displayName: "GPT-6 Luna",
+    capabilities: ["chat", "function_calling", "vision", "reasoning", "computer_use", "coding"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openai/gpt-6-sol" as AllModels,
+    provider: "openai" as Provider,
+    model: "gpt-6-sol",
+    displayName: "GPT-6 Sol",
+    capabilities: ["chat", "function_calling", "vision", "reasoning", "computer_use", "coding"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
     id: "@openai/gpt-audio" as AllModels,
     provider: "openai" as Provider,
     model: "gpt-audio",
@@ -4969,10 +5113,37 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/aion-labs/aion-3.5" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "aion-labs/aion-3.5",
+    displayName: "AionLabs: Aion 3.5 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/aion-labs/aion-3.5-mini" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "aion-labs/aion-3.5-mini",
+    displayName: "AionLabs: Aion 3.5 Mini (OpenRouter)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/anthropic/claude-fable-5" as AllModels,
     provider: "openrouter" as Provider,
     model: "anthropic/claude-fable-5",
     displayName: "Claude Fable 5 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/anthropic/claude-fable-5.1" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "anthropic/claude-fable-5.1",
+    displayName: "Anthropic: Claude Fable 5.1 (OpenRouter)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
     status: "stable" as Status,
@@ -5032,6 +5203,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/anthropic/claude-opus-5.5" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "anthropic/claude-opus-5.5",
+    displayName: "Anthropic: Claude Opus 5.5 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/anthropic/claude-sonnet-4" as AllModels,
     provider: "openrouter" as Provider,
     model: "anthropic/claude-sonnet-4",
@@ -5059,12 +5239,30 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/anthropic/claude-sonnet-5.5" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "anthropic/claude-sonnet-5.5",
+    displayName: "Anthropic: Claude Sonnet 5.5 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/bytedance-seed/seed-2-1-turbo" as AllModels,
     provider: "openrouter" as Provider,
     model: "bytedance-seed/seed-2-1-turbo",
     displayName: "Seed 2.1 Turbo (OpenRouter)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/cohere/command-a-plus" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "cohere/command-a-plus",
+    displayName: "Cohere: Command A+ (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 192000,
     status: "stable" as Status,
   },
   {
@@ -5109,6 +5307,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     model: "deepseek/deepseek-v4-pro-0813",
     displayName: "DeepSeek V4 Pro 0813 (OpenRouter)",
     capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/deepseek/deepseek-v4.1-flash" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "deepseek/deepseek-v4.1-flash",
+    displayName: "DeepSeek: DeepSeek V4.1 Flash (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/fireworks/ember-1" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "fireworks/ember-1",
+    displayName: "Fireworks: Ember-1 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
   },
@@ -5167,6 +5383,60 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/google/gemini-3.8-flash" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "google/gemini-3.8-flash",
+    displayName: "Google: Gemini 3.8 Flash (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/inception/mercury-2.5" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "inception/mercury-2.5",
+    displayName: "Inception: Mercury 2.5 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 260000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/inclusionai/ling-3.0-flash-sante:free" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "inclusionai/ling-3.0-flash-sante:free",
+    displayName: "inclusionAI: Ling 3.0 Flash Sante (free) (OpenRouter)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/inclusionai/ling-3.0-flash-vl" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "inclusionai/ling-3.0-flash-vl",
+    displayName: "inclusionAI: Ling 3.0 Flash VL (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/inference-net/schematron-v2-small" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "inference-net/schematron-v2-small",
+    displayName: "Inference.net: Schematron V2 Small (OpenRouter)",
+    capabilities: ["chat"],
+    maxTokens: 128000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/inference-net/schematron-v2-turbo" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "inference-net/schematron-v2-turbo",
+    displayName: "Inference.net: Schematron V2 Turbo (OpenRouter)",
+    capabilities: ["chat"],
+    maxTokens: 128000,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/meta-llama/llama-3.3-70b-instruct" as AllModels,
     provider: "openrouter" as Provider,
     model: "meta-llama/llama-3.3-70b-instruct",
@@ -5189,6 +5459,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "openrouter" as Provider,
     model: "meta/muse-spark-1.2",
     displayName: "Muse Spark 1.2 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/meta/muse-spark-1.3" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "meta/muse-spark-1.3",
+    displayName: "Meta: Muse Spark 1.3 (OpenRouter)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
@@ -5236,6 +5515,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Kimi K3 (OpenRouter)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/nex-agi/nex-n2.5-mini" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "nex-agi/nex-n2.5-mini",
+    displayName: "Nex AGI: Nex-N2.5-Mini (OpenRouter)",
+    capabilities: ["chat", "vision", "reasoning"],
+    maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/nex-agi/nex-n2.5-pro" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "nex-agi/nex-n2.5-pro",
+    displayName: "Nex AGI: Nex-N2.5-Pro (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 262144,
     status: "stable" as Status,
   },
   {
@@ -5374,6 +5671,60 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/openai/gpt-6-astra" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "openai/gpt-6-astra",
+    displayName: "OpenAI: GPT-6 Astra (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/openai/gpt-6-astra-pro" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "openai/gpt-6-astra-pro",
+    displayName: "OpenAI: GPT-6 Astra Pro (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/openai/gpt-6-luna" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "openai/gpt-6-luna",
+    displayName: "OpenAI: GPT-6 Luna (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/openai/gpt-6-luna-pro" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "openai/gpt-6-luna-pro",
+    displayName: "OpenAI: GPT-6 Luna Pro (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/openai/gpt-6-sol" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "openai/gpt-6-sol",
+    displayName: "OpenAI: GPT-6 Sol (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/openai/gpt-6-sol-pro" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "openai/gpt-6-sol-pro",
+    displayName: "OpenAI: GPT-6 Sol Pro (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/openai/text-embedding-3-large" as AllModels,
     provider: "openrouter" as Provider,
     model: "openai/text-embedding-3-large",
@@ -5389,6 +5740,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Text Embedding Ada 002",
     capabilities: ["embeddings"],
     maxTokens: 8191,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/perceptron/perceptron-mk1.5" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "perceptron/perceptron-mk1.5",
+    displayName: "Perceptron: Perceptron Mk1.5 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 36864,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/prism-ml/ternary-bonsai-2-27b" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "prism-ml/ternary-bonsai-2-27b",
+    displayName: "PrismML: Ternary Bonsai 2 27B (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 262144,
     status: "stable" as Status,
   },
   {
@@ -5432,6 +5801,51 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "openrouter" as Provider,
     model: "qwen/qwen3.8-max",
     displayName: "Qwen3.8 Max (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/qwen/qwen3.8-max-0902" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "qwen/qwen3.8-max-0902",
+    displayName: "Qwen: Qwen3.8 Max (0902) (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/qwen/qwen3.8-max-prime" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "qwen/qwen3.8-max-prime",
+    displayName: "Qwen: Qwen3.8 Max Prime (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/qwen/qwen3.8-omni-flash" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "qwen/qwen3.8-omni-flash",
+    displayName: "Qwen: Qwen3.8 Omni Flash (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/sakana/fugu-max" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "sakana/fugu-max",
+    displayName: "Sakana: Fugu Max (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/sakana/fugu-ultra-v2" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "sakana/fugu-ultra-v2",
+    displayName: "Sakana: Fugu Ultra v2 (OpenRouter)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
     status: "stable" as Status,
@@ -5482,6 +5896,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/unbiased/pareto" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "unbiased/pareto",
+    displayName: "Pareto (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision"],
+    maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/upstage/solar-mini4" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "upstage/solar-mini4",
+    displayName: "Upstage: Solar Mini 4 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 524288,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/upstage/solar-pro4" as AllModels,
     provider: "openrouter" as Provider,
     model: "upstage/solar-pro4",
@@ -5527,6 +5959,42 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/x-ai/grok-4.7" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "x-ai/grok-4.7",
+    displayName: "SpaceXAI: Grok 4.7 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 500000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/xiaomi/mimo-v2.6-flash" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "xiaomi/mimo-v2.6-flash",
+    displayName: "Xiaomi: MiMo-V2.6-Flash (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/xiaomi/mimo-v2.6-pro" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "xiaomi/mimo-v2.6-pro",
+    displayName: "Xiaomi: MiMo-V2.6-Pro (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/xiaomi/mimo-v2.6-pro-ultraspeed" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "xiaomi/mimo-v2.6-pro-ultraspeed",
+    displayName: "Xiaomi: MiMo-V2.6-Pro-UltraSpeed (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/z-ai/glm-5.2" as AllModels,
     provider: "openrouter" as Provider,
     model: "z-ai/glm-5.2",
@@ -5542,6 +6010,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-5.3 (OpenRouter)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/z-ai/glm-5.3-flashx" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "z-ai/glm-5.3-flashx",
+    displayName: "Z.ai: GLM 5.3 FlashX (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/z-ai/glm-5.3-prime" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "z-ai/glm-5.3-prime",
+    displayName: "Z.ai: GLM 5.3 Prime (OpenRouter)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 1000000,
     status: "stable" as Status,
   },
   {
@@ -6611,6 +7097,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "xai" as Provider,
     model: "grok-4.6",
     displayName: "Grok 4.6",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 500000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@xai/grok-4.7" as AllModels,
+    provider: "xai" as Provider,
+    model: "grok-4.7",
+    displayName: "Grok 4.7",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 500000,
     status: "stable" as Status,
