@@ -2,8 +2,10 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/pkg/decision"
 	"os"
 	"sort"
 	"strings"
@@ -296,6 +298,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	aggregated := make(map[string]*factory.AggregatedInput)
 	dbProviderDefaults := make(map[string]modelRequestDefaults)
 	dbModelDefaults := make(map[string]modelRequestDefaults)
+	var decisionRouting decision.RoutingConfig
 
 	// Load whitelisted models from catalog service for optional validation.
 	// In shared/cloud mode, DB provider configuration is the runtime source of truth,
@@ -319,6 +322,21 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		}
 
 		provider := strings.ToLower(config.ProviderName)
+		if raw, ok := config.CustomSettings["decision_routing"]; ok {
+			var routing decision.RoutingConfig
+			if err := json.Unmarshal([]byte(raw), &routing); err != nil {
+				return nil, fmt.Errorf("invalid decision routing settings")
+			}
+			if err := routing.Validate(); err != nil {
+				return nil, err
+			}
+			if routing.Enabled {
+				if decisionRouting.Enabled {
+					return nil, fmt.Errorf("only one decision routing configuration may be enabled per tenant")
+				}
+				decisionRouting = routing
+			}
+		}
 
 		// Filter models only when whitelist enforcement is enabled.
 		// Shared/cloud mode uses DB-configured models directly.
@@ -406,7 +424,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		}
 
 		// Skip provider if no active keys available
-		if len(agg.APIKeys) == 0 && agg.APIKey == "" {
+		if len(agg.APIKeys) == 0 && agg.APIKey == "" && provider != "kev" && provider != "laya" {
 			logger.Warnf("gateway: skipping provider %s - no active API keys available", config.ProviderName)
 			delete(aggregated, provider)
 			continue
@@ -459,6 +477,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		router:           router,
 		providerDefaults: dbProviderDefaults,
 		modelDefaults:    dbModelDefaults,
+		decisionRouting:  decisionRouting,
 	}, nil
 }
 
@@ -778,6 +797,7 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 	if current := s.providersFor(ctx); current != nil {
 		rotatedBundle.providerDefaults = current.providerDefaults
 		rotatedBundle.modelDefaults = current.modelDefaults
+		rotatedBundle.decisionRouting = current.decisionRouting
 	}
 
 	logger.Infof("gateway: successfully rotated keys for provider %s", matchingConfig.ProviderName)

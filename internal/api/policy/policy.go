@@ -63,10 +63,12 @@ func NewDefaultPolicy() *Policy {
 			"/v1/images",
 			"/v1/audio",
 			"/v1/moderations",
+			"/v1/systemone",
 
 			// ConnectRPC/gRPC endpoints (GatewayService AI methods)
 			"/everstack.gateway.v1.GatewayService/ChatCompletion",
 			"/everstack.gateway.v1.GatewayService/Embeddings",
+			"/everstack.gateway.v1.GatewayService/SystemOne",
 		},
 		ShadowMeteredPathPrefixes: []string{
 			// Billable AI paths missing from MeteredPathPrefixes above.

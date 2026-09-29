@@ -164,6 +164,15 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 	}
 
+	if model == "auto" {
+		normalized := toGatewayRequest(req)
+		state := decisionChatState(normalized.Messages, len(req.GetTools()) > 0)
+		model, err = base.selectDecisionRoute(ctx, model, state)
+		if err != nil {
+			return err
+		}
+	}
+
 	// Add model to span
 	span.SetAttributes(
 		attribute.String("model.requested", model),

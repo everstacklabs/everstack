@@ -10631,6 +10631,94 @@ providers:
               structured_output: false
               variants: []
         name: Hugging Face
+    kev:
+        base_url: ""
+        models:
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: kev/kev-latest
+              capabilities:
+                - decisions
+              display_name: Kev (configured checkpoint)
+              input_cost_per_1k: 0
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 0
+              name: kev-latest
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: kev
+              status: stable
+              structured_output: false
+              variants: []
+        name: Kev (self-hosted)
+    laya:
+        base_url: ""
+        models:
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: laya/english
+              capabilities:
+                - decisions
+              display_name: Laya English
+              input_cost_per_1k: 0
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 512
+              name: english
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: laya
+              status: stable
+              structured_output: false
+              variants: []
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: laya/multilingual
+              capabilities:
+                - decisions
+              display_name: Laya Multilingual
+              input_cost_per_1k: 0
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 1024
+              name: multilingual
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: laya
+              status: stable
+              structured_output: false
+              variants: []
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: laya/typed-decisions
+              capabilities:
+                - decisions
+              display_name: Laya Typed Decisions
+              input_cost_per_1k: 0
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 1024
+              name: typed-decisions
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: laya
+              status: stable
+              structured_output: false
+              variants: []
+        name: Laya (self-hosted)
     minimax:
         base_url: https://api.minimax.io/v1
         models:
@@ -27929,6 +28017,30 @@ providers:
                   parameters:
                     reasoning_effort: max
         name: Together AI
+    typesafe:
+        base_url: https://api.typesafe.ai/v1
+        models:
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: typesafe/jev-1.13.0
+              capabilities:
+                - decisions
+              display_name: Jev 1.13
+              input_cost_per_1k: 4.2e-05
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 64000
+              name: jev-1.13.0
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: typesafe
+              status: stable
+              structured_output: false
+              variants: []
+        name: TypeSafe AI
     vertex-ai:
         base_url: https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}
         models:

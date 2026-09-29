@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	_ "github.com/everstacklabs/everstack/internal/providers/systemone"
 	"hash/fnv"
 	"net/http"
 	"os"

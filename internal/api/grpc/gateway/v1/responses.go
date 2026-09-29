@@ -81,10 +81,41 @@ func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewa
 	if bundle == nil {
 		return connect.NewError(connect.CodeFailedPrecondition, gw.ErrNotImplemented("response: no providers configured for this tenant"))
 	}
+	automaticallyRouted := gwReq.Model == "auto"
+	if automaticallyRouted {
+		messages := s.convertInputsToMessages(gwReq)
+		if gwReq.Instructions != "" {
+			text := gwReq.Instructions
+			messages = append([]gw.Message{{Role: gw.RoleSystem, Content: []gw.ContentPart{{Type: "text", Text: &text}}}}, messages...)
+		}
+		hasReferences := gwReq.PreviousResponseID != ""
+		for _, input := range gwReq.Input {
+			if input.Type != "message" {
+				hasReferences = true
+			}
+		}
+		state := decisionChatState(messages, len(gwReq.Tools) > 0 || len(gwReq.BuiltinTools) > 0 || hasReferences)
+		var err error
+		gwReq.Model, err = s.selectDecisionRoute(ctx, gwReq.Model, state)
+		if err != nil {
+			return err
+		}
+	}
 	s.requestDefaultsForModel(ctx, gwReq.Model).applyResponse(&gwReq)
 
 	// Find a provider that supports the Responses API
 	provider, providerName, ok := bundle.reg.FindResponsesProvider()
+	if automaticallyRouted {
+		resolved, model, err := resolveDecisionModel(bundle.reg, gwReq.Model)
+		if err != nil {
+			return connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		provider, ok = resolved.(gw.ResponsesProvider)
+		providerName = resolved.Name()
+		if ok {
+			gwReq.Model = model
+		}
+	}
 	if ok {
 		logger.WithFields("provider", providerName, "model", req.Msg.Model).Debug("gateway: routing response request to native provider")
 

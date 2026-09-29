@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"fmt"
+	"github.com/everstacklabs/everstack/pkg/decision"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +28,7 @@ import (
 // bundles the registry/router for tenant A is stable for the lifetime of a
 // request even while tenant B's request reloads its own bundle in parallel.
 type tenantBundle struct {
+	decisionRouting  decision.RoutingConfig
 	reg              *gw.Registry
 	router           *gw.Router
 	providerDefaults map[string]modelRequestDefaults

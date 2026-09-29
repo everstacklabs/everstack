@@ -1,7 +1,7 @@
 // AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 // Generated from model-catalog/providers
-// Catalog version: 2.9.0
-// Catalog generated: 2026-09-29T10:46:10Z
+// Catalog version: 2.10.0
+// Catalog generated: 2026-09-29T11:19:08Z
 
 /* eslint-disable */
 
@@ -263,6 +263,20 @@ export type HuggingfaceModel =
   | "@huggingface/thinkingmachines/Inkling-Small"
   | "@huggingface/zai-org/GLM-5.1"
   | "@huggingface/zai-org/GLM-5.2";
+
+/**
+ * Kev (self-hosted) models
+ */
+export type KevModel =
+  | "@kev/kev-latest";
+
+/**
+ * Laya (self-hosted) models
+ */
+export type LayaModel =
+  | "@laya/english"
+  | "@laya/multilingual"
+  | "@laya/typed-decisions";
 
 /**
  * MiniMax models
@@ -678,6 +692,12 @@ export type TogetherModel =
   | "@together/zai-org/GLM-5.2";
 
 /**
+ * TypeSafe AI models
+ */
+export type TypesafeModel =
+  | "@typesafe/jev-1.13.0";
+
+/**
  * Vertex AI models
  */
 export type VertexAiModel =
@@ -773,6 +793,8 @@ export type AllModels =
   | GoogleModel
   | GroqModel
   | HuggingfaceModel
+  | KevModel
+  | LayaModel
   | MinimaxModel
   | MistralModel
   | MoonshotModel
@@ -782,6 +804,7 @@ export type AllModels =
   | PerplexityModel
   | QwenModel
   | TogetherModel
+  | TypesafeModel
   | VertexAiModel
   | VoyageModel
   | XaiModel
@@ -795,6 +818,7 @@ export type Capability =
   | "chat"
   | "coding"
   | "computer_use"
+  | "decisions"
   | "deep_research"
   | "embeddings"
   | "extended_thinking"
@@ -826,6 +850,8 @@ export const providers = [
   "google",
   "groq",
   "huggingface",
+  "kev",
+  "laya",
   "minimax",
   "mistral",
   "moonshot",
@@ -835,6 +861,7 @@ export const providers = [
   "perplexity",
   "qwen",
   "together",
+  "typesafe",
   "vertex-ai",
   "voyage",
   "xai",
@@ -1056,6 +1083,10 @@ export const allModels: readonly AllModels[] = [
   "@huggingface/thinkingmachines/Inkling-Small",
   "@huggingface/zai-org/GLM-5.1",
   "@huggingface/zai-org/GLM-5.2",
+  "@kev/kev-latest",
+  "@laya/english",
+  "@laya/multilingual",
+  "@laya/typed-decisions",
   "@minimax/MiniMax-M1",
   "@minimax/MiniMax-M2",
   "@minimax/MiniMax-M2.1",
@@ -1424,6 +1455,7 @@ export const allModels: readonly AllModels[] = [
   "@together/togethercomputer/m2-bert-80M-8k-retrieval",
   "@together/zai-org/GLM-5.1",
   "@together/zai-org/GLM-5.2",
+  "@typesafe/jev-1.13.0",
   "@vertex-ai/claude-3-7-sonnet@20250219",
   "@vertex-ai/claude-fable-5@default",
   "@vertex-ai/claude-haiku-4-5@20251001",
@@ -3391,6 +3423,42 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-5.2 (Hugging Face)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 262144,
+    status: "stable" as Status,
+  },
+  {
+    id: "@kev/kev-latest" as AllModels,
+    provider: "kev" as Provider,
+    model: "kev-latest",
+    displayName: "Kev (configured checkpoint)",
+    capabilities: ["decisions"],
+    maxTokens: 0,
+    status: "stable" as Status,
+  },
+  {
+    id: "@laya/english" as AllModels,
+    provider: "laya" as Provider,
+    model: "english",
+    displayName: "Laya English",
+    capabilities: ["decisions"],
+    maxTokens: 512,
+    status: "stable" as Status,
+  },
+  {
+    id: "@laya/multilingual" as AllModels,
+    provider: "laya" as Provider,
+    model: "multilingual",
+    displayName: "Laya Multilingual",
+    capabilities: ["decisions"],
+    maxTokens: 1024,
+    status: "stable" as Status,
+  },
+  {
+    id: "@laya/typed-decisions" as AllModels,
+    provider: "laya" as Provider,
+    model: "typed-decisions",
+    displayName: "Laya Typed Decisions",
+    capabilities: ["decisions"],
+    maxTokens: 1024,
     status: "stable" as Status,
   },
   {
@@ -6703,6 +6771,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "GLM-5.2 (Together)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 512000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@typesafe/jev-1.13.0" as AllModels,
+    provider: "typesafe" as Provider,
+    model: "jev-1.13.0",
+    displayName: "Jev 1.13",
+    capabilities: ["decisions"],
+    maxTokens: 64000,
     status: "stable" as Status,
   },
   {

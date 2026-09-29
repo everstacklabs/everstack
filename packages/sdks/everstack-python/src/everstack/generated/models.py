@@ -1,7 +1,7 @@
 # AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 # Generated from model-catalog/providers
-# Catalog version: 2.9.0
-# Catalog generated: 2026-09-29T10:46:10Z
+# Catalog version: 2.10.0
+# Catalog generated: 2026-09-29T11:19:08Z
 
 from __future__ import annotations
 
@@ -245,6 +245,16 @@ HuggingfaceModel = Literal[
     "@huggingface/thinkingmachines/Inkling-Small",
     "@huggingface/zai-org/GLM-5.1",
     "@huggingface/zai-org/GLM-5.2",
+]
+
+KevModel = Literal[
+    "@kev/kev-latest",
+]
+
+LayaModel = Literal[
+    "@laya/english",
+    "@laya/multilingual",
+    "@laya/typed-decisions",
 ]
 
 MinimaxModel = Literal[
@@ -642,6 +652,10 @@ TogetherModel = Literal[
     "@together/zai-org/GLM-5.2",
 ]
 
+TypesafeModel = Literal[
+    "@typesafe/jev-1.13.0",
+]
+
 VertexAiModel = Literal[
     "@vertex-ai/claude-3-7-sonnet@20250219",
     "@vertex-ai/claude-fable-5@default",
@@ -717,7 +731,7 @@ ZaiModel = Literal[
 ]
 
 AllModels = Union[
-    AnthropicModel, AwsBedrockModel, AzureOpenaiModel, CerebrasModel, CohereModel, DeepseekModel, FireworksModel, GoogleModel, GroqModel, HuggingfaceModel, MinimaxModel, MistralModel, MoonshotModel, NvidiaNimModel, OpenaiModel, OpenrouterModel, PerplexityModel, QwenModel, TogetherModel, VertexAiModel, VoyageModel, XaiModel, ZaiModel,
+    AnthropicModel, AwsBedrockModel, AzureOpenaiModel, CerebrasModel, CohereModel, DeepseekModel, FireworksModel, GoogleModel, GroqModel, HuggingfaceModel, KevModel, LayaModel, MinimaxModel, MistralModel, MoonshotModel, NvidiaNimModel, OpenaiModel, OpenrouterModel, PerplexityModel, QwenModel, TogetherModel, TypesafeModel, VertexAiModel, VoyageModel, XaiModel, ZaiModel,
 ]
 
 Capability = Literal[
@@ -725,6 +739,7 @@ Capability = Literal[
     "chat",
     "coding",
     "computer_use",
+    "decisions",
     "deep_research",
     "embeddings",
     "extended_thinking",
@@ -742,7 +757,7 @@ Status = Literal[
 ]
 
 Provider = Literal[
-    "anthropic", "aws-bedrock", "azure-openai", "cerebras", "cohere", "deepseek", "fireworks", "google", "groq", "huggingface", "minimax", "mistral", "moonshot", "nvidia-nim", "openai", "openrouter", "perplexity", "qwen", "together", "vertex-ai", "voyage", "xai", "zai",
+    "anthropic", "aws-bedrock", "azure-openai", "cerebras", "cohere", "deepseek", "fireworks", "google", "groq", "huggingface", "kev", "laya", "minimax", "mistral", "moonshot", "nvidia-nim", "openai", "openrouter", "perplexity", "qwen", "together", "typesafe", "vertex-ai", "voyage", "xai", "zai",
 ]
 
 
@@ -956,6 +971,10 @@ ALL_MODELS: Tuple[str, ...] = (
     "@huggingface/thinkingmachines/Inkling-Small",
     "@huggingface/zai-org/GLM-5.1",
     "@huggingface/zai-org/GLM-5.2",
+    "@kev/kev-latest",
+    "@laya/english",
+    "@laya/multilingual",
+    "@laya/typed-decisions",
     "@minimax/MiniMax-M1",
     "@minimax/MiniMax-M2",
     "@minimax/MiniMax-M2.1",
@@ -1324,6 +1343,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@together/togethercomputer/m2-bert-80M-8k-retrieval",
     "@together/zai-org/GLM-5.1",
     "@together/zai-org/GLM-5.2",
+    "@typesafe/jev-1.13.0",
     "@vertex-ai/claude-3-7-sonnet@20250219",
     "@vertex-ai/claude-fable-5@default",
     "@vertex-ai/claude-haiku-4-5@20251001",
@@ -3279,6 +3299,42 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="GLM-5.2 (Hugging Face)",
         capabilities=("chat", "function_calling", "reasoning",),
         max_tokens=262144,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@kev/kev-latest",
+        provider="kev",
+        model="kev-latest",
+        display_name="Kev (configured checkpoint)",
+        capabilities=("decisions",),
+        max_tokens=0,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@laya/english",
+        provider="laya",
+        model="english",
+        display_name="Laya English",
+        capabilities=("decisions",),
+        max_tokens=512,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@laya/multilingual",
+        provider="laya",
+        model="multilingual",
+        display_name="Laya Multilingual",
+        capabilities=("decisions",),
+        max_tokens=1024,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@laya/typed-decisions",
+        provider="laya",
+        model="typed-decisions",
+        display_name="Laya Typed Decisions",
+        capabilities=("decisions",),
+        max_tokens=1024,
         status="stable",
     ),
     ModelMetadata(
@@ -6591,6 +6647,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="GLM-5.2 (Together)",
         capabilities=("chat", "function_calling", "reasoning",),
         max_tokens=512000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@typesafe/jev-1.13.0",
+        provider="typesafe",
+        model="jev-1.13.0",
+        display_name="Jev 1.13",
+        capabilities=("decisions",),
+        max_tokens=64000,
         status="stable",
     ),
     ModelMetadata(

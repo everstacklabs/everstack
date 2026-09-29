@@ -491,6 +491,46 @@ providers:
             tokens_per_minute: 30000
             concurrent_requests: 20
         supports_model_discovery: true
+    kev:
+        api_version: ""
+        auth:
+            type: api_key
+            header_name: Authorization
+            header_format: Bearer {api_key}
+            env_var: KEV_API_KEY
+        base_url: ""
+        capabilities:
+            chat: false
+            decisions: true
+            embeddings: false
+            streaming: false
+        display_name: Kev (self-hosted)
+        name: kev
+        provider_type: static
+        rate_limits:
+            requests_per_minute: 0
+            tokens_per_minute: 0
+            concurrent_requests: 0
+    laya:
+        api_version: ""
+        auth:
+            type: api_key
+            header_name: Authorization
+            header_format: Bearer {api_key}
+            env_var: LAYA_API_KEY
+        base_url: ""
+        capabilities:
+            chat: false
+            decisions: true
+            embeddings: false
+            streaming: false
+        display_name: Laya (self-hosted)
+        name: laya
+        provider_type: static
+        rate_limits:
+            requests_per_minute: 0
+            tokens_per_minute: 0
+            concurrent_requests: 0
     minimax:
         api_version: v1
         auth:
@@ -1025,6 +1065,26 @@ providers:
             requests_per_minute: 1200
             tokens_per_minute: 240000
             concurrent_requests: 30
+    typesafe:
+        api_version: ""
+        auth:
+            type: api_key
+            header_name: Authorization
+            header_format: Bearer {api_key}
+            env_var: TYPESAFE_API_KEY
+        base_url: https://api.typesafe.ai/v1
+        capabilities:
+            chat: false
+            decisions: true
+            embeddings: false
+            streaming: false
+        display_name: TypeSafe AI
+        name: typesafe
+        provider_type: static
+        rate_limits:
+            requests_per_minute: 0
+            tokens_per_minute: 0
+            concurrent_requests: 0
     vertex-ai:
         api_version: v1
         auth:
