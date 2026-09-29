@@ -10,6 +10,7 @@ const (
 	EmailTypePaymentFailed     EmailType = "payment_failed"
 	EmailTypeUsageWarning      EmailType = "usage_warning"
 	EmailTypeUsageExceeded     EmailType = "usage_exceeded"
+	EmailTypeCreditLowBalance  EmailType = "credit_low_balance"
 	EmailTypeMagicLink         EmailType = "magic_link"
 	EmailTypePasswordReset     EmailType = "password_reset"
 	EmailTypeEmailVerification EmailType = "email_verification"
