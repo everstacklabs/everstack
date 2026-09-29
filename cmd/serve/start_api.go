@@ -680,6 +680,22 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	if managedGateway && cookieSessionAuthDB != nil {
 		enterprise.SetPlanTierResolver(enterprise.NewDBPlanTierResolver(cookieSessionAuthDB, time.Minute))
+		rawPolicy := os.Getenv("EVS_PLAN_LIMIT_ENFORCEMENT")
+		if err != nil {
+			logger.WithFields("error", err.Error(), "value", rawPolicy).Error("entitlements: invalid enforcement policy, keeping all tiers in shadow")
+			enterprise.SetShadowEnforcement(true)
+			logger.Info("entitlements: managed plan limits resolve in shadow mode (reported, not enforced)")
+		} else {
+			enterprise.SetEnforcementPolicy(defaultEnforce, overrides)
+			if len(overrides) == 0 {
+				if defaultEnforce {
+					logger.Info("entitlements: managed plan limits are ENFORCED for all tiers")
+				} else {
+					logger.Info("entitlements: managed plan limits resolve in shadow mode (reported, not enforced)")
+				}
+			} else {
+			}
+		}
 	}
 
 	// Initialize CQRS system and inject into context for downstream services/middleware
