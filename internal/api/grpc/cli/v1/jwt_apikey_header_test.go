@@ -6,6 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jmoiron/sqlx"
+
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
@@ -34,4 +38,60 @@ func TestResolveAPIKeyContext_JWTInAPIKeyHeaderUsesTokenOrg(t *testing.T) {
 	if ak.OrgID != org {
 		t.Fatalf("OrgID = %q, want the token's organization %q (not the instance id)", ak.OrgID, org)
 	}
+}
+
+// EVS-309 review, third round: mixed credentials. A member session for org
+// B's instance plus a device JWT for org A in x-evs-api-key must not let
+// the CLI act as A (its sandboxes would be listed from the process-wide
+// registry). The JWT must agree with the request's org, and its membership
+// is rechecked whenever a JWT is the acting principal.
+func TestResolveAPIKeyContext_JWTMustAgreeWithSessionOrg(t *testing.T) {
+	mgr, err := deviceauth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const orgA, orgB, instanceB = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "22222222-2222-2222-2222-222222222222"
+	tokA, _ := mgr.Issue(deviceauth.Identity{UserID: "user-1", OrganizationID: orgA, ClientID: "ewt"})
+	tokB, _ := mgr.Issue(deviceauth.Identity{UserID: "user-1", Email: "dev@example.test", OrganizationID: orgB, ClientID: "ewt"})
+
+	sessionCtx := contextkeys.WithTenantAuthenticated(contextkeys.WithUserID(context.Background(), "user-1"))
+	sessionCtx = contextkeys.WithTenantID(sessionCtx, instanceB)
+	sessionCtx = contextkeys.WithRequestInstanceScope(sessionCtx, contextkeys.RequestInstanceScope{InstanceID: instanceB, OrganizationID: orgB})
+
+	t.Run("foreign org JWT rejected without DB", func(t *testing.T) {
+		s := &CLIServer{deviceTokens: mgr}
+		hdr := http.Header{}
+		hdr.Set("x-evs-api-key", tokA)
+		if _, err := s.resolveAPIKeyContext(sessionCtx, hdr); connect.CodeOf(err) != connect.CodeUnauthenticated {
+			t.Fatalf("org A JWT on org B's request must be rejected, got %v", err)
+		}
+	})
+	t.Run("same org JWT rechecks current membership", func(t *testing.T) {
+		rawDB, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rawDB.Close()
+		s := &CLIServer{deviceTokens: mgr, authDB: sqlx.NewDb(rawDB, "sqlmock")}
+		hdr := http.Header{}
+		hdr.Set("x-evs-api-key", tokB)
+
+		mock.ExpectQuery(`FROM everstack\.organization_members om[\s\S]*om\.user_id::text = \$1`).
+			WithArgs("user-1", orgB).WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}))
+		mock.ExpectQuery(`JOIN everstack\.identity_links il`).
+			WithArgs(orgB, "dev@example.test").WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}))
+		if _, err := s.resolveAPIKeyContext(sessionCtx, hdr); connect.CodeOf(err) != connect.CodeUnauthenticated {
+			t.Fatalf("removed member must be rejected, got %v", err)
+		}
+
+		mock.ExpectQuery(`FROM everstack\.organization_members om[\s\S]*om\.user_id::text = \$1`).
+			WithArgs("user-1", orgB).WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("member", "user-1"))
+		ak, err := s.resolveAPIKeyContext(sessionCtx, hdr)
+		if err != nil || ak.OrgID != orgB {
+			t.Fatalf("current member must resolve to org B, got %+v err %v", ak, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

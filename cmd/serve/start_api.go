@@ -1854,6 +1854,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var cliServer *clisvc.CLIServer
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cliServer = clisvc.NewCLIServer(initRes.Primary.RW, cliDeviceTokens)
+		cliServer.SetAuthorizationDB(cookieSessionAuthDB)
 		if err := apis.RegisterService(ctx, cliServer); err != nil {
 			return nil, err
 		}

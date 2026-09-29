@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -31,6 +32,7 @@ type CLIServer struct {
 	db           *sqlx.DB
 	sandboxMgr   *sandbox.SandboxManager
 	deviceTokens *deviceauth.TokenManager
+	authDB       *sqlx.DB // platform DB owning organization_members; nil = no recheck
 }
 
 // NewCLIServer creates a new CLI service handler.
@@ -151,7 +153,73 @@ func (s *CLIServer) resolveJWTContext(ctx context.Context, tokenStr string) (*ap
 			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token is not valid for this instance"))
 		}
 	}
+	// Mixed credentials: when the middleware already established the
+	// request's organization (session cookie on an instance host, or an
+	// API-key principal), the JWT must be for that same organization. A
+	// token for another org would otherwise become the acting principal and
+	// read that org's sandboxes (EVS-309 review).
+	if requestOrg := requestOrganizationID(ctx); requestOrg != "" && requestOrg != identity.OrganizationID {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token is not valid for this organization"))
+	}
+	// A JWT is only proof of a past membership; when the platform DB is
+	// available, require that the membership still exists.
+	if s.authDB != nil {
+		if err := s.requireCurrentMembership(ctx, identity); err != nil {
+			return nil, err
+		}
+	}
 	return &apiKeyContext{UserID: identity.UserID, OrgID: identity.OrganizationID}, nil
+}
+
+// requestOrganizationID returns the organization the middleware bound this
+// request to, or "" when no principal was established before the handler.
+func requestOrganizationID(ctx context.Context) string {
+	if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+		return scope.OrganizationID
+	}
+	if contextkeys.IsTenantAuthenticated(ctx) {
+		return contextkeys.GetTenantID(ctx)
+	}
+	return ""
+}
+
+// SetAuthorizationDB wires the platform database that owns
+// everstack.organization_members so device-JWT principals are checked for
+// current membership on every call.
+func (s *CLIServer) SetAuthorizationDB(db *sqlx.DB) {
+	s.authDB = db
+}
+
+func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *deviceauth.Identity) error {
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var membership struct {
+		Role   string `db:"role"`
+		UserID string `db:"user_id"`
+	}
+	err := s.authDB.GetContext(queryCtx, &membership,
+		`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
+		 FROM everstack.organization_members om
+		 WHERE om.user_id::text = $1 AND om.organization_id::text = $2
+		 LIMIT 1`, identity.UserID, identity.OrganizationID)
+	if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(identity.Email) != "" {
+		// Older device tokens carry the identity-service user id; resolve
+		// through a verified identity link, as the API-key interceptor does.
+		err = s.authDB.GetContext(queryCtx, &membership,
+			`SELECT COALESCE(om.role, '') AS role, om.user_id::text AS user_id
+			 FROM everstack.organization_members om
+			 JOIN everstack.identity_links il ON il.user_id = om.user_id
+			 WHERE il.email_verified = TRUE AND lower(il.email_at_link) = lower($2::text)
+			   AND om.organization_id::text = $1
+			 LIMIT 1`, identity.OrganizationID, strings.TrimSpace(identity.Email))
+	}
+	if err != nil || strings.TrimSpace(membership.UserID) == "" {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			logger.WithError(err).Warn("cli: membership lookup failed")
+		}
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
+	}
+	return nil
 }
 
 // ============================================
