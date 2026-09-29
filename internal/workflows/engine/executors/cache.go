@@ -109,7 +109,7 @@ func (e *CacheExecutor) lookupSemantic(ctx context.Context, fpEngine *fastpath.E
 		return engine.NodeResult{NextHandle: "miss", Output: map[string]interface{}{"hit": false, "type": cacheType}}
 	}
 
-	cached, ok := fpEngine.GetSemanticCachedResponseWithContext(ctx, query)
+	cached, ok := fpEngine.GetSemanticCachedResponseWithContext(ctx, &workflowRequestAdapter{ec: ec, query: query}, query)
 	if !ok {
 		ec.CacheHit = false
 		ec.CacheMiss = true
@@ -157,6 +157,12 @@ func (a *workflowRequestAdapter) GetTemperature() float64 { return a.ec.Sampling
 func (a *workflowRequestAdapter) GetMaxTokens() int       { return a.ec.SamplingParams.MaxTokens }
 func (a *workflowRequestAdapter) GetTopP() float64        { return a.ec.SamplingParams.TopP }
 func (a *workflowRequestAdapter) GetStream() bool         { return a.ec.StreamingEnabled }
+func (a *workflowRequestAdapter) CacheFingerprint() []byte {
+	return gw.ChatCacheFingerprint(engine.CacheKeyRequest(a.ec.ResolvedModel, a.ec.Messages, a.ec.SamplingParams))
+}
+func (a *workflowRequestAdapter) SemanticContextFingerprint() []byte {
+	return gw.ChatSemanticContextFingerprint(engine.CacheKeyRequest(a.ec.ResolvedModel, a.ec.Messages, a.ec.SamplingParams))
+}
 
 // workflowMessageAdapter implements cache.Message by wrapping a gw.Message.
 type workflowMessageAdapter struct {

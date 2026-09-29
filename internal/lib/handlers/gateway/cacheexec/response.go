@@ -53,7 +53,7 @@ func ExecuteResponseWithCacheOutcome(
 		if engine.IsSemanticCacheEnabled() {
 			queryText := extractResponseQueryText(req)
 			if queryText != "" {
-				if cached, found := engine.GetSemanticCachedResponseWithContext(ctx, queryText); found {
+				if cached, found := engine.GetSemanticCachedResponseWithContext(ctx, adapter, queryText); found {
 					var cachedResp gw.CreateResponseResponse
 					if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
 						engine.RecordFastPathRequest()
@@ -87,7 +87,9 @@ func ExecuteResponseWithCacheOutcome(
 			if engine.IsSemanticCacheEnabled() {
 				queryText := extractResponseQueryText(req)
 				if queryText != "" {
-					go engine.CacheSemanticResponseWithContext(context.Background(), queryText, cachedResp)
+					// Detach from cancellation but keep the tenant identity:
+					// semantic entries are tenant-owned.
+					go engine.CacheSemanticResponseWithContext(context.WithoutCancel(ctx), adapter, queryText, cachedResp)
 					outcome.SemanticStored = true
 				}
 			}
@@ -106,6 +108,12 @@ func (a *responseRequestAdapter) GetTemperature() float64 { return a.req.Tempera
 func (a *responseRequestAdapter) GetMaxTokens() int       { return a.req.MaxOutputTokens }
 func (a *responseRequestAdapter) GetTopP() float64        { return a.req.TopP }
 func (a *responseRequestAdapter) GetStream() bool         { return a.req.Stream }
+func (a *responseRequestAdapter) CacheFingerprint() []byte {
+	return gw.ResponseCacheFingerprint(a.req)
+}
+func (a *responseRequestAdapter) SemanticContextFingerprint() []byte {
+	return gw.ResponseSemanticContextFingerprint(a.req)
+}
 
 func (a *responseRequestAdapter) GetMessages() []cache.Message {
 	msgs := make([]cache.Message, 0, len(a.req.Input)+4)

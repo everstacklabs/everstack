@@ -302,27 +302,28 @@ func (e *Engine) asyncCacheWrite(ctx context.Context, ec *ExecutionContext) {
 
 	cacheType := ec.CacheType
 	cacheQuery := ec.CacheQuery
+	// Capture by copy before the goroutine so it never races on ec.
+	req := &exactCacheWriteRequest{
+		model:    ec.ResolvedModel,
+		messages: append([]gw.Message(nil), ec.Messages...),
+		sampling: ec.SamplingParams,
+		stream:   ec.StreamingEnabled,
+	}
 
 	go func() {
-		// Use a detached context so the write completes even if the request ctx is cancelled
-		writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// Detach from cancellation so the write completes even if the request
+		// ctx is cancelled, but keep its values: cache entries are owned by the
+		// authenticated tenant in ctx, and a tenantless ctx stores nothing.
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 
 		switch cacheType {
 		case "exact":
-			req := &exactCacheWriteRequest{
-				model:       ec.ResolvedModel,
-				messages:    ec.Messages,
-				temperature: ec.SamplingParams.Temperature,
-				maxTokens:   ec.SamplingParams.MaxTokens,
-				topP:        ec.SamplingParams.TopP,
-				stream:      ec.StreamingEnabled,
-			}
 			fpEngine.CacheResponseWithContext(writeCtx, req, cached)
 			logger.Debug("engine: async exact cache write completed")
 		case "semantic":
 			if cacheQuery != "" {
-				fpEngine.CacheSemanticResponseWithContext(writeCtx, cacheQuery, cached)
+				fpEngine.CacheSemanticResponseWithContext(writeCtx, req, cacheQuery, cached)
 				logger.Debug("engine: async semantic cache write completed")
 			}
 		}
@@ -332,19 +333,30 @@ func (e *Engine) asyncCacheWrite(ctx context.Context, ec *ExecutionContext) {
 // exactCacheWriteRequest implements cache.ChatRequest for the async cache write.
 // It captures values by copy so the goroutine doesn't race on the ExecutionContext.
 type exactCacheWriteRequest struct {
-	model       string
-	messages    []gw.Message
-	temperature float64
-	maxTokens   int
-	topP        float64
-	stream      bool
+	model    string
+	messages []gw.Message
+	sampling gw.SamplingParams
+	stream   bool
 }
 
 func (r *exactCacheWriteRequest) GetModel() string        { return r.model }
-func (r *exactCacheWriteRequest) GetTemperature() float64 { return r.temperature }
-func (r *exactCacheWriteRequest) GetMaxTokens() int       { return r.maxTokens }
-func (r *exactCacheWriteRequest) GetTopP() float64        { return r.topP }
+func (r *exactCacheWriteRequest) GetTemperature() float64 { return r.sampling.Temperature }
+func (r *exactCacheWriteRequest) GetMaxTokens() int       { return r.sampling.MaxTokens }
+func (r *exactCacheWriteRequest) GetTopP() float64        { return r.sampling.TopP }
 func (r *exactCacheWriteRequest) GetStream() bool         { return r.stream }
+func (r *exactCacheWriteRequest) CacheFingerprint() []byte {
+	return gw.ChatCacheFingerprint(CacheKeyRequest(r.model, r.messages, r.sampling))
+}
+func (r *exactCacheWriteRequest) SemanticContextFingerprint() []byte {
+	return gw.ChatSemanticContextFingerprint(CacheKeyRequest(r.model, r.messages, r.sampling))
+}
+
+// CacheKeyRequest is the normalized request a workflow's response-cache entry
+// is keyed on. The cache lookup node and the async write must both use it so
+// their fingerprints agree.
+func CacheKeyRequest(model string, messages []gw.Message, sampling gw.SamplingParams) gw.ChatCompletionRequest {
+	return gw.ChatCompletionRequest{Model: model, Messages: messages, Sampling: sampling}
+}
 
 func (r *exactCacheWriteRequest) GetMessages() []cache.Message {
 	msgs := make([]cache.Message, 0, len(r.messages))

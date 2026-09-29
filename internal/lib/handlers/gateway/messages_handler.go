@@ -55,7 +55,7 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 			if engine := fastpath.EngineFromContext(ctx); engine != nil && engine.IsEnabled() {
 				// 1. Check exact cache first (fastest)
 				tracker.StartStage(metrics.StageCacheLookup)
-				if cached, found := engine.GetCachedResponse(&chatRequestAdapter{req}); found {
+				if cached, found := engine.GetCachedResponseWithContext(ctx, &chatRequestAdapter{req}); found {
 					tracker.EndStage(metrics.StageCacheLookup)
 					engine.RecordFastPathRequest()
 					w.Header().Set("X-Cache", "HIT")
@@ -72,7 +72,7 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 					queryText := extractQueryText(req)
 					if queryText != "" {
 						tracker.StartStage(metrics.StageSemanticLookup)
-						if cached, found := engine.GetSemanticCachedResponse(queryText); found {
+						if cached, found := engine.GetSemanticCachedResponseWithContext(ctx, &chatRequestAdapter{req}, queryText); found {
 							tracker.EndStage(metrics.StageSemanticLookup)
 							engine.RecordFastPathRequest()
 							w.Header().Set("X-Cache", "HIT")
@@ -116,6 +116,9 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 
 		// Fast-path: Cache the response for future requests
 		if engine := fastpath.EngineFromContext(ctx); engine != nil && engine.IsEnabled() {
+			// Keep the request's tenant identity for the async store; entries
+			// are tenant-owned and a tenantless context stores nothing.
+			storeCtx := context.WithoutCancel(ctx)
 			go func() {
 				respBytes, err := fastpath.Marshal(resp)
 				if err == nil {
@@ -125,13 +128,13 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 						OutputTokens: resp.Usage.CompletionTokens,
 					}
 					// Store in exact cache
-					engine.CacheResponse(&chatRequestAdapter{req}, cachedResp)
+					engine.CacheResponseWithContext(storeCtx, &chatRequestAdapter{req}, cachedResp)
 
 					// Also store in semantic cache for similarity matching
 					if engine.IsSemanticCacheEnabled() {
 						queryText := extractQueryText(req)
 						if queryText != "" {
-							engine.CacheSemanticResponse(queryText, cachedResp)
+							engine.CacheSemanticResponseWithContext(storeCtx, &chatRequestAdapter{req}, queryText, cachedResp)
 						}
 					}
 				}
@@ -161,6 +164,12 @@ func (a *chatRequestAdapter) GetTemperature() float64 { return a.req.Sampling.Te
 func (a *chatRequestAdapter) GetMaxTokens() int       { return a.req.Sampling.MaxTokens }
 func (a *chatRequestAdapter) GetTopP() float64        { return a.req.Sampling.TopP }
 func (a *chatRequestAdapter) GetStream() bool         { return a.req.Stream }
+func (a *chatRequestAdapter) CacheFingerprint() []byte {
+	return ChatCacheFingerprint(a.req)
+}
+func (a *chatRequestAdapter) SemanticContextFingerprint() []byte {
+	return ChatSemanticContextFingerprint(a.req)
+}
 func (a *chatRequestAdapter) GetMessages() []cache.Message {
 	msgs := make([]cache.Message, len(a.req.Messages))
 	for i := range a.req.Messages {
