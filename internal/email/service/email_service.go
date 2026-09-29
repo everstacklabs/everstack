@@ -58,6 +58,9 @@ type SendEmailRequest struct {
 	Data            map[string]interface{} `json:"data"`
 	FromOverride    string                 `json:"from_override,omitempty"`
 	ReplyToOverride string                 `json:"reply_to_override,omitempty"`
+	// IdempotencyKey is forwarded to the provider so a retried send (lost
+	// response, timeout) is delivered once. Optional.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 // SendEmailResponse is the response from sending an email
@@ -113,6 +116,8 @@ func (s *EmailService) SendEmail(ctx context.Context, req SendEmailRequest) (*Se
 		HTML:    html,
 		ReplyTo: replyTo,
 		Tags:    tags,
+
+		IdempotencyKey: req.IdempotencyKey,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to send email: %w", err)
