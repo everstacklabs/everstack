@@ -23,6 +23,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	clipb "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
+	"github.com/everstacklabs/everstack/pkg/tenant"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -174,9 +175,17 @@ func (s *CLIServer) resolveJWTContext(ctx context.Context, tokenStr string) (*ap
 // requestOrganizationID returns the organization the middleware bound this
 // request to, or "" when no principal was established before the handler.
 func requestOrganizationID(ctx context.Context) string {
+	// Shared gateway: the tenant middleware installs the tenant config and
+	// the INSTANCE id as TenantID; the organization lives on the config.
+	if tc := tenant.ConfigFromContext(ctx); tc != nil && tc.OrganizationID != "" {
+		return tc.OrganizationID
+	}
+	// Direct managed gateway: the cookie middleware carries the host's
+	// organization in the verified instance scope.
 	if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
 		return scope.OrganizationID
 	}
+	// Self-hosted: TenantID is the organization id.
 	if contextkeys.IsTenantAuthenticated(ctx) {
 		return contextkeys.GetTenantID(ctx)
 	}
