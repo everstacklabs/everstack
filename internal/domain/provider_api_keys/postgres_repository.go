@@ -307,6 +307,8 @@ func (r *PostgresRepository) dropDuplicateConfigKeys(ctx context.Context, provid
 	return nil
 }
 
+// UpsertConfigKey upserts a config-sourced API key (special handling): one
+// row per provider config, replaced in place on the next write.
 func (r *PostgresRepository) UpsertConfigKey(ctx context.Context, key *ProviderAPIKey) error {
 	if err := r.dropDuplicateConfigKeys(ctx, key.ProviderConfigID); err != nil {
 		return err

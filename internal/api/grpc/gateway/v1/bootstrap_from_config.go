@@ -235,6 +235,44 @@ func defaultsFromLegacySampling(sampling gw.SamplingParams) modelRequestDefaults
 	return defaults
 }
 
+// servedKeyInputs turns a provider configuration's DB key rows into the
+// factory inputs a provider is built from, skipping inactive rows. It is the
+// single place a persisted row becomes a served key, so it is where billing
+// provenance is decided: the served key's Source is derived from who owns
+// the configuration (provider_api_keys.BillingSource), never copied from the
+// row's label. The inference meter bills only Source == "config", and a
+// tenant-created key can carry that label (HandleConfigureProvider writes it
+// for an unnamed key), so copying the label would debit a customer's own key
+// against their wallet. A nil cfg is treated as platform-owned.
+func servedKeyInputs(cfg *provider_config.Configuration, keys []*provider_api_keys.ProviderAPIKey) []factory.APIKeyInput {
+	var ownerOrgID *string
+	providerName := ""
+	if cfg != nil {
+		ownerOrgID = cfg.OrganizationID
+		providerName = cfg.ProviderName
+	}
+	inputs := make([]factory.APIKeyInput, 0, len(keys))
+	for _, key := range keys {
+		if key == nil {
+			continue
+		}
+		if !key.IsActive {
+			logger.Debugf("gateway: skipping inactive key %s for provider %s", key.KeyName, providerName)
+			continue
+		}
+		logger.Debugf("gateway: adding active key %s for provider %s", key.KeyName, providerName)
+		inputs = append(inputs, factory.APIKeyInput{
+			ID:           key.ID,
+			KeyName:      key.KeyName,
+			KeyEncrypted: key.KeyEncrypted, // Actually plaintext (field name is legacy)
+			Weight:       key.Weight,
+			IsActive:     key.IsActive,
+			Source:       provider_api_keys.BillingSource(ownerOrgID, key.Source),
+		})
+	}
+	return inputs
+}
+
 // bootstrapFromDatabase loads provider configurations for the request's
 // tenant and returns a fully built bundle. The caller decides what to do
 // with the bundle — install it as the process-wide default (single-tenant
@@ -358,23 +396,7 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 
 		// Load API keys (stored as plaintext, no decryption needed)
 		if len(apiKeys) > 0 {
-			agg.APIKeys = make([]factory.APIKeyInput, 0, len(apiKeys))
-			for _, key := range apiKeys {
-				if !key.IsActive {
-					logger.Debugf("gateway: skipping inactive key %s for provider %s", key.KeyName, config.ProviderName)
-					continue
-				}
-
-				logger.Debugf("gateway: adding active key %s for provider %s", key.KeyName, config.ProviderName)
-				agg.APIKeys = append(agg.APIKeys, factory.APIKeyInput{
-					ID:           key.ID,
-					KeyName:      key.KeyName,
-					KeyEncrypted: key.KeyEncrypted, // Actually plaintext (field name is legacy)
-					Weight:       key.Weight,
-					IsActive:     key.IsActive,
-					Source:       key.Source,
-				})
-			}
+			agg.APIKeys = servedKeyInputs(config, apiKeys)
 		}
 
 		// Fallback: If no API keys found in provider_api_keys table, use the one from provider_config (legacy)
@@ -690,17 +712,7 @@ func (s *Server) attemptKeyRotation(ctx context.Context, modelAlias string) (rot
 		matchingConfig.ProviderName, modelAlias, len(availableKeys))
 
 	// Build API keys input
-	apiKeys := make([]factory.APIKeyInput, 0, len(availableKeys))
-	for _, k := range availableKeys {
-		apiKeys = append(apiKeys, factory.APIKeyInput{
-			ID:           k.ID,
-			KeyName:      k.KeyName,
-			KeyEncrypted: k.KeyEncrypted, // Plaintext now
-			Weight:       k.Weight,
-			IsActive:     k.IsActive,
-			Source:       k.Source,
-		})
-	}
+	apiKeys := servedKeyInputs(matchingConfig, availableKeys)
 
 	stickyKey := s.hashKeyFromContext(ctx)
 	if stickyKey == "" {
