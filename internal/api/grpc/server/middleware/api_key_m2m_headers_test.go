@@ -146,8 +146,6 @@ func TestValidateAPIKey_APIKeyUnaffectedByM2MChange(t *testing.T) {
 // The procedures billing/license call on the gateway authenticate themselves
 // (Ed25519-signed JWT payloads, or possession of the callback secret), so the
 // API-key interceptor must let them through on policy, not on header presence.
-// Note: registry.go also chains M2MAuthInterceptor on GatewayService, a
-// separate presence-only gate this test does not cover.
 func TestValidateAPIKey_SelfAuthenticatingCallbacksBypassAPIKey(t *testing.T) {
 	interceptor := NewAPIKeyInterceptorWithPolicy(false, apilic.NewDefaultPolicy())
 	for _, proc := range []string{procGetUpgradeCallback, procActivationCallback, procSubscriptionCallbck} {

@@ -42,7 +42,7 @@ func (fakeGatewayService) FileDescriptor() protoreflect.FileDescriptor {
 // via a doubled service prefix: 502 during upgrade-session creation).
 func TestBuildInterceptors_M2MSignedGatewayCallPassesAPIKeyGate(t *testing.T) {
 	const procedure = "/everstack.gateway.v1.GatewayService/GetUpgradeCallbackSecret"
-	reg := New(AuthPolicy{M2MServices: []string{"/everstack.gateway.v1.GatewayService/"}, JWTServices: []string{""}})
+	reg := New()
 	chain := reg.BuildInterceptors(fakeGatewayService{})
 
 	next := connect.UnaryFunc(func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -65,5 +65,28 @@ func TestBuildInterceptors_M2MSignedGatewayCallPassesAPIKeyGate(t *testing.T) {
 
 	if _, err := next(context.Background(), req); err != nil {
 		t.Fatalf("signed M2M call to %s rejected by the registry chain: %v", procedure, err)
+	}
+}
+
+// No header-presence gate may return (EVS-324 item 15): forged M2M headers
+// on a GatewayService procedure that is not self-authenticating must still
+// be rejected for lack of an API key.
+func TestBuildInterceptors_ForgedM2MHeadersDoNotAuthenticate(t *testing.T) {
+	const procedure = "/everstack.gateway.v1.GatewayService/GetGateway"
+	chain := New().BuildInterceptors(fakeGatewayService{})
+	reached := false
+	next := connect.UnaryFunc(func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		reached = true
+		return connect.NewResponse(&gatewaypb.GetUpgradeCallbackSecretResponse{}), nil
+	})
+	for i := len(chain) - 1; i >= 0; i-- {
+		next = chain[i].WrapUnary(next)
+	}
+	req := procedureRequest{AnyRequest: connect.NewRequest(&gatewaypb.GetUpgradeCallbackSecretRequest{}), procedure: procedure}
+	req.Header().Set(middleware.HeaderServiceToken, "forged")
+	req.Header().Set(middleware.HeaderSignature, "forged")
+	req.Header().Set("Authorization", "Bearer forged")
+	if _, err := next(context.Background(), req); connect.CodeOf(err) != connect.CodeUnauthenticated || reached {
+		t.Fatalf("forged M2M headers: want Unauthenticated and handler not reached, got %v (reached=%v)", err, reached)
 	}
 }

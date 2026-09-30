@@ -186,6 +186,22 @@ func HasVerifiedTenantPrincipal(ctx context.Context) bool {
 	return GetAPIKeyHash(ctx) != "" || GetAuthenticatedUserID(ctx) != ""
 }
 
+// IsVerifiedOrgAdmin reports whether the caller is a verified user principal
+// (HasVerifiedTenantPrincipal plus a concrete user id) whose role in the
+// active organization is owner or admin. API keys carry no role and never
+// qualify: operations gated on this (re-activating the gateway, changing
+// spend limits) are human admin actions.
+func IsVerifiedOrgAdmin(ctx context.Context) bool {
+	if !HasVerifiedTenantPrincipal(ctx) || GetAuthenticatedUserID(ctx) == "" {
+		return false
+	}
+	switch GetUserRole(ctx) {
+	case "owner", "admin":
+		return true
+	}
+	return false
+}
+
 // hashString creates a SHA256 hash of the input string.
 func hashString(s string) string {
 	h := sha256.Sum256([]byte(s))
