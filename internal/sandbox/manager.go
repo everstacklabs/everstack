@@ -55,6 +55,9 @@ type SandboxManager struct {
 
 	// GitHub App client for git operations (clone repos). Set via SetGitHubApp().
 	githubApp *github.App
+	// githubTenantKey maps a sandbox tenant id to the key GitHub rows are
+	// stored under (see SetGitHubTenantKeyResolver).
+	githubTenantKey github.TenantKeyResolver
 
 	// createSem limits concurrent sandbox creations to prevent system overload.
 	createSem *semaphore.Weighted

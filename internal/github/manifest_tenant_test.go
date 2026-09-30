@@ -111,3 +111,23 @@ func TestStoreQueriesAreTenantScoped(t *testing.T) {
 		t.Fatalf("store must filter by tenant_id: %v", err)
 	}
 }
+
+func TestInstanceOrgResolverMapsInstanceToOrgOnly(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	resolve := NewInstanceOrgResolver(sqlx.NewDb(db, "sqlmock"))
+	mock.ExpectQuery(regexp.QuoteMeta("FROM everstack.tenant_config WHERE instance_id::text = $1")).
+		WithArgs("inst-a").WillReturnRows(sqlmock.NewRows([]string{"organization_id"}).AddRow("org-a"))
+	if got := resolve(context.Background(), "inst-a"); got != "org-a" {
+		t.Fatalf("instance: got %q, want org-a", got)
+	}
+	// Not an instance (self-hosted org id): maps to itself.
+	mock.ExpectQuery(regexp.QuoteMeta("FROM everstack.tenant_config")).
+		WithArgs("org-z").WillReturnRows(sqlmock.NewRows([]string{"organization_id"}))
+	if got := resolve(context.Background(), "org-z"); got != "org-z" {
+		t.Fatalf("non-instance: got %q, want org-z", got)
+	}
+}

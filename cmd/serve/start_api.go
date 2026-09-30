@@ -2682,6 +2682,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			ghStore := ghpkg.NewStore(agentsDB)
 			var ghApp *ghpkg.App
 
+			if sandboxMgr != nil && cookieSessionAuthDB != nil {
+				sandboxMgr.SetGitHubTenantKeyResolver(ghpkg.NewInstanceOrgResolver(cookieSessionAuthDB))
+			}
+
 			// Legacy static app credentials (optional). Manifest mode does not need these env vars.
 			ghAppID := os.Getenv("EVS_GITHUB_APP_ID")
 			ghPrivateKey := os.Getenv("EVS_GITHUB_APP_PRIVATE_KEY")

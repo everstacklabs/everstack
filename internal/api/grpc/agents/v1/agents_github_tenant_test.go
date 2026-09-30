@@ -136,31 +136,82 @@ func TestLinkGitHubInstallationNeverRepointsAnotherTenants(t *testing.T) {
 	}
 }
 
-// On a managed instance the context tenant is the instance id while rows are
-// keyed by the owning org (what the admin UI sends). Both ids belong to the
-// principal; the org is canonical.
-func TestAuthorizedTenantIDManagedInstanceMapsToOrg(t *testing.T) {
-	const instanceID = "33333333-3333-3333-3333-333333333333"
+// instancePrincipal mirrors the gateway's cookie auth on a managed instance
+// host (cmd/serve/cookie_session_auth.go): the tenant is the instance id and
+// the verified organization rides in the request instance scope. No tenant
+// config is installed on that path.
+func instancePrincipal(instanceID, orgID string) context.Context {
 	ctx := contextkeys.WithCloudUserID(context.Background(), "user-1")
 	ctx = contextkeys.WithTenantID(ctx, instanceID)
 	ctx = contextkeys.WithTenantAuthenticated(ctx)
-	ctx = tenant.WithConfig(ctx, &tenant.Config{InstanceID: instanceID, OrganizationID: ghOrgA})
+	return contextkeys.WithRequestInstanceScope(ctx, contextkeys.RequestInstanceScope{
+		InstanceID: instanceID, OrganizationID: orgID, OrganizationSlug: "slug",
+	})
+}
 
-	for _, requested := range []string{"", ghOrgA, instanceID} {
+const (
+	ghInstanceA = "33333333-3333-3333-3333-333333333333"
+	ghInstanceB = "55555555-5555-5555-5555-555555555555"
+)
+
+// Existing rows are keyed by organization id. From an instance of that org
+// the canonical key is the org, whatever the UI sends.
+func TestAuthorizedTenantIDManagedInstanceMapsToOrg(t *testing.T) {
+	ctx := instancePrincipal(ghInstanceA, ghOrgA)
+	for _, requested := range []string{"", ghOrgA, ghOrgB} {
 		got, err := github.AuthorizedTenantID(ctx, requested)
-		if err != nil {
-			t.Fatalf("requested %q: %v", requested, err)
-		}
-		want := ghOrgA
-		if requested == instanceID {
-			want = instanceID
-		}
-		if got != want {
-			t.Fatalf("requested %q: got %q, want %q", requested, got, want)
+		if err != nil || got != ghOrgA {
+			t.Fatalf("requested %q: got %q, %v; want %q", requested, got, err, ghOrgA)
 		}
 	}
-	if got, err := github.AuthorizedTenantID(ctx, ghOrgB); err != nil || got != ghOrgA {
-		t.Fatalf("foreign org hint: got %q, %v; want the principal's org %q", got, err, ghOrgA)
+	// The controlplane tenant-middleware shape resolves the same way.
+	tcCtx := contextkeys.WithTenantAuthenticated(contextkeys.WithTenantID(
+		contextkeys.WithCloudUserID(context.Background(), "user-1"), ghInstanceA))
+	tcCtx = tenant.WithConfig(tcCtx, &tenant.Config{InstanceID: ghInstanceA, OrganizationID: ghOrgA})
+	if got, err := github.AuthorizedTenantID(tcCtx, ""); err != nil || got != ghOrgA {
+		t.Fatalf("tenant-config shape: got %q, %v", got, err)
+	}
+}
+
+// An installation written before this change (tenant_id = org A) stays
+// visible and usable from an instance of org A, and an instance of org B
+// only ever queries org B.
+func TestOrgKeyedInstallationVisibleFromOwnInstanceOnly(t *testing.T) {
+	s, mock := newGitHubTestServer(t)
+	now := time.Now()
+	mock.ExpectQuery(regexp.QuoteMeta("WHERE tenant_id = $1 AND status = 'active'")).
+		WithArgs(ghOrgA).
+		WillReturnRows(sqlmock.NewRows(ghInstallationColumns).
+			AddRow(1, ghOrgA, 42, "acme", "Organization", 7, []byte(`{}`), "all", "active", nil, now, now))
+	req := connect.NewRequest(&agentspb.ListGitHubInstallationsRequest{TenantId: ghOrgA})
+	req.Header().Set("x-tenant-id", ghOrgA)
+	resp, err := s.ListGitHubInstallations(instancePrincipal(ghInstanceA, ghOrgA), req)
+	if err != nil || len(resp.Msg.Installations) != 1 {
+		t.Fatalf("own org's installation from its instance: resp=%v err=%v", resp, err)
+	}
+
+	// Relinking the pre-existing row from the instance claims it for org A.
+	mock.ExpectQuery(regexp.QuoteMeta("AND (tenant_id = '' OR tenant_id = $2)")).
+		WithArgs(int64(42), ghOrgA).
+		WillReturnRows(sqlmock.NewRows(ghInstallationColumns).
+			AddRow(1, ghOrgA, 42, "acme", "Organization", 7, []byte(`{}`), "all", "active", nil, now, now))
+	link := connect.NewRequest(&agentspb.LinkGitHubInstallationRequest{TenantId: ghOrgA, InstallationId: 42})
+	if _, err := s.LinkGitHubInstallation(instancePrincipal(ghInstanceA, ghOrgA), link); err != nil {
+		t.Fatalf("relink from own instance: %v", err)
+	}
+
+	// An instance of org B asking for org A's rows queries org B only.
+	mock.ExpectQuery(regexp.QuoteMeta("WHERE tenant_id = $1 AND status = 'active'")).
+		WithArgs(ghOrgB).
+		WillReturnRows(sqlmock.NewRows(ghInstallationColumns))
+	other := connect.NewRequest(&agentspb.ListGitHubInstallationsRequest{TenantId: ghOrgA})
+	other.Header().Set("x-tenant-id", ghOrgA)
+	resp, err = s.ListGitHubInstallations(instancePrincipal(ghInstanceB, ghOrgB), other)
+	if err != nil || len(resp.Msg.Installations) != 0 {
+		t.Fatalf("org B's instance saw org A's installation: resp=%v err=%v", resp, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

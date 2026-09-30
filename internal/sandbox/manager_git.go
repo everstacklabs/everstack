@@ -273,13 +273,29 @@ func redactToken(s, token string) string {
 	return strings.ReplaceAll(s, token, "[REDACTED]")
 }
 
+// SetGitHubTenantKeyResolver installs the mapping from a sandbox's tenant
+// id to the key GitHub rows are stored under. On a managed instance the
+// sandbox carries the instance id while installations and apps are keyed by
+// the owning organization.
+func (m *SandboxManager) SetGitHubTenantKeyResolver(r github.TenantKeyResolver) {
+	m.githubTenantKey = r
+}
+
+// githubTenantID returns the GitHub row key for a sandbox tenant.
+func (m *SandboxManager) githubTenantID(ctx context.Context, tenantID string) string {
+	if m.githubTenantKey == nil {
+		return tenantID
+	}
+	return m.githubTenantKey(ctx, tenantID)
+}
+
 // requireTenantInstallation refuses a GitHub installation that is not
 // linked to tenantID. Missing and foreign installations look the same.
 func (m *SandboxManager) requireTenantInstallation(ctx context.Context, tenantID string, installationID int64) error {
 	if m.db == nil {
 		return fmt.Errorf("github installation ownership cannot be verified")
 	}
-	if _, err := github.NewStore(m.db).GetInstallationForTenant(ctx, tenantID, installationID); err != nil {
+	if _, err := github.NewStore(m.db).GetInstallationForTenant(ctx, m.githubTenantID(ctx, tenantID), installationID); err != nil {
 		return fmt.Errorf("github installation %d is not linked to this tenant", installationID)
 	}
 	return nil
@@ -293,7 +309,7 @@ func (m *SandboxManager) resolveGitHubApp(ctx context.Context, tenantID string) 
 		return nil, fmt.Errorf("github app is not configured")
 	}
 	store := github.NewStore(m.db)
-	appClient, _, err := store.LoadAppClientForTenant(ctx, tenantID)
+	appClient, _, err := store.LoadAppClientForTenant(ctx, m.githubTenantID(ctx, tenantID))
 	if err != nil {
 		if errors.Is(err, github.ErrGitHubAppNotFound) {
 			return nil, fmt.Errorf("github app is not connected for tenant %s", tenantID)
