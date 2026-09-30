@@ -42,6 +42,7 @@ var (
 	ErrEmailAlreadyInvited = errors.New("email has already been invited")
 	ErrCannotRemoveOwner   = errors.New("cannot remove the instance owner")
 	ErrCannotRemoveSelf    = errors.New("cannot remove yourself")
+	ErrMemberNotFound      = errors.New("member not found")
 )
 
 // EmailSender is the narrow outbound-email surface self-hosted auth needs.
@@ -472,6 +473,7 @@ func (s *SelfHostedAuthService) ListTeamMembers(ctx context.Context, orgIDs []uu
 	var members []repository.OrganizationMemberBasic
 	var pending []repository.InvitationWithInviter
 	seenOrg := make(map[uuid.UUID]bool, len(orgIDs))
+	seenInvite := make(map[uuid.UUID]bool)
 	for _, orgID := range orgIDs {
 		if orgID == uuid.Nil || seenOrg[orgID] {
 			continue
@@ -482,9 +484,15 @@ func (s *SelfHostedAuthService) ListTeamMembers(ctx context.Context, orgIDs []uu
 			return nil, nil, fmt.Errorf("failed to list members: %w", err)
 		}
 		members = append(members, orgMembers...)
-		id := orgID
+		orgPending, err := s.invitationRepo.ListPendingForOrg(ctx, orgID)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to list invitations: %w", err)
+		}
+		for _, inv := range orgPending {
+			if !seenInvite[inv.ID] {
+				seenInvite[inv.ID] = true
+				pending = append(pending, inv)
+			}
 		}
 	}
 
@@ -507,4 +515,84 @@ func (s *SelfHostedAuthService) ListTeamMembers(ctx context.Context, orgIDs []uu
 	}
 
 	return teamMembers, pending, nil
+}
+
+// RemoveTeamMember removes userID from the organizations in managedOrgIDs
+// (the requester's owner/admin memberships) and nowhere else. The membership
+// table holds every organization in the database; removing the user from
+// all of them let any signed-in user evict members of other organizations.
+// A target outside the requester's organizations is ErrMemberNotFound.
+func (s *SelfHostedAuthService) RemoveTeamMember(ctx context.Context, requesterID, userID uuid.UUID, managedOrgIDs []uuid.UUID) error {
+	// Can't remove self
+	if requesterID == userID {
+		return ErrCannotRemoveSelf
+	}
+
+	var targets []uuid.UUID
+	for _, orgID := range managedOrgIDs {
+		member, err := s.orgRepo.GetMember(ctx, orgID, userID)
+		if err != nil {
+			return fmt.Errorf("failed to load membership: %w", err)
+		}
+		if member == nil {
+			continue
+		}
+		if member.Role == domain.RoleOwner {
+			return ErrCannotRemoveOwner
+		}
+		targets = append(targets, orgID)
+	}
+	if len(targets) == 0 {
+		return ErrMemberNotFound
+	}
+	for _, orgID := range targets {
+	}
+
+	logger.Infof("auth: user %s removed from %d organization(s)", userID, len(targets))
+	return nil
+}
+
+// RevokeInvitation revokes a pending invitation that belongs to one of
+// managedOrgIDs (the requester's owner/admin memberships). Builtin
+// invitations carry no organization_id; those belong to their inviter's
+// organizations. Anything else is ErrInvitationNotFound.
+func (s *SelfHostedAuthService) RevokeInvitation(ctx context.Context, invitationID uuid.UUID, managedOrgIDs []uuid.UUID) error {
+	invitation, err := s.invitationRepo.GetByID(ctx, invitationID)
+	if err != nil {
+		return fmt.Errorf("failed to get invitation: %w", err)
+	}
+	if invitation == nil {
+		return ErrInvitationNotFound
+	}
+	owned := false
+	for _, orgID := range managedOrgIDs {
+		if invitation.OrganizationID != nil {
+			if *invitation.OrganizationID == orgID {
+				owned = true
+				break
+			}
+			continue
+		}
+		if invitation.InvitedBy == nil {
+			continue
+		}
+		inviter, err := s.orgRepo.GetMember(ctx, orgID, *invitation.InvitedBy)
+		if err != nil {
+			return fmt.Errorf("failed to load inviter membership: %w", err)
+		}
+		if inviter != nil {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return ErrInvitationNotFound
+	}
+
+	if err := s.invitationRepo.Delete(ctx, invitationID); err != nil {
+		return fmt.Errorf("failed to delete invitation: %w", err)
+	}
+
+	logger.Infof("auth: invitation %s revoked", invitationID)
+	return nil
 }

@@ -102,6 +102,12 @@ func (r *InvitationRepository) GetByEmail(ctx context.Context, email string) ([]
 	return invitations, err
 }
 
+func (r *InvitationRepository) ListPendingForOrg(ctx context.Context, orgID uuid.UUID) ([]InvitationWithInviter, error) {
+	var invitations []InvitationWithInviter
+	err := r.db.SelectContext(ctx, &invitations, query, orgID)
+	return invitations, err
+}
+
 // ListPending lists all pending invitations (optionally for an organization)
 func (r *InvitationRepository) ListPending(ctx context.Context, orgID *uuid.UUID) ([]InvitationWithInviter, error) {
 	var invitations []InvitationWithInviter
