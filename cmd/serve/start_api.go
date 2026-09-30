@@ -1527,9 +1527,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	apis.SetDependencies(gatewayDependencyChecks(config, redisClient))
 
 	// Initialize registry BEFORE registering services so all services get proper interceptors
-	serviceRegistry := registry.New(registry.AuthPolicy{
-		JWTServices: []string{""},
-	})
+	serviceRegistry := registry.New()
 	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
 	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
 	// still serves other people's tenants. Keying it off sharedMode alone left
