@@ -40,10 +40,11 @@ func TestManifestStartRefusesForeignOrAnonymousTenant(t *testing.T) {
 		url  string
 	}{
 		{"anonymous with tenant_id", context.Background(), "/integrations/github/manifest/start?tenant_id=org-b"},
-		{"member of A naming B", memberOf("org-a"), "/integrations/github/manifest/start?tenant_id=org-b"},
+		{"anonymous with x-tenant-id only", context.Background(), "/integrations/github/manifest/start"},
 	}
 	for _, tc := range cases {
 		r := httptest.NewRequest(http.MethodGet, tc.url, nil).WithContext(tc.ctx)
+		r.Header.Set("x-tenant-id", "org-b")
 		w := httptest.NewRecorder()
 		h.Start(w, r)
 		if w.Code != http.StatusForbidden {
@@ -56,7 +57,8 @@ func TestManifestStartRefusesForeignOrAnonymousTenant(t *testing.T) {
 }
 
 // The admin UI sends its own org id (github-integration.tsx); that keeps
-// working and the session is created for it.
+// working and the session is created for it. A foreign tenant_id from a
+// member of org A still binds the app to org A, never to org B.
 func TestManifestStartOwnOrgCreatesSessionForPrincipal(t *testing.T) {
 	h, mock := newManifestTestHandler(t)
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO github_manifest_sessions")).
@@ -70,8 +72,19 @@ func TestManifestStartOwnOrgCreatesSessionForPrincipal(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("own-org start: status = %d, body = %s", w.Code, w.Body.String())
 	}
+
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO github_manifest_sessions")).
+		WithArgs(sqlmock.AnyArg(), "org-a", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	r = httptest.NewRequest(http.MethodGet, "/integrations/github/manifest/start?tenant_id=org-b", nil).
+		WithContext(memberOf("org-a"))
+	w = httptest.NewRecorder()
+	h.Start(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("foreign-hint start: status = %d", w.Code)
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
+		t.Fatalf("manifest session must be bound to the principal's org: %v", err)
 	}
 }
 

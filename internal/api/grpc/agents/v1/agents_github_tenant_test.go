@@ -73,35 +73,38 @@ func TestListGitHubInstallationsOwnOrgIsFilteredByTenant(t *testing.T) {
 	}
 }
 
-// A member of org A naming org B in the body or header is refused before any
-// SQL runs.
-func TestGitHubRPCsRefuseAnotherTenantsID(t *testing.T) {
+// A member of org A naming org B in the body or header never reaches org B:
+// the hint is ignored and every query runs scoped to org A.
+func TestGitHubRPCsIgnoreAnotherTenantsID(t *testing.T) {
 	s, mock := newGitHubTestServer(t)
 	ctx := sessionPrincipal(ghOrgA)
 
+	mock.ExpectQuery(regexp.QuoteMeta("WHERE tenant_id = $1 AND status = 'active'")).
+		WithArgs(ghOrgA).
+		WillReturnRows(sqlmock.NewRows(ghInstallationColumns))
 	listReq := connect.NewRequest(&agentspb.ListGitHubInstallationsRequest{TenantId: ghOrgB})
-	if _, err := s.ListGitHubInstallations(ctx, listReq); connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Fatalf("list with foreign body tenant_id: err = %v, want PermissionDenied", err)
+	listReq.Header().Set("x-tenant-id", ghOrgB)
+	if _, err := s.ListGitHubInstallations(ctx, listReq); err != nil {
+		t.Fatalf("list: %v", err)
 	}
-	headerReq := connect.NewRequest(&agentspb.ListGitHubInstallationsRequest{})
-	headerReq.Header().Set("x-tenant-id", ghOrgB)
-	if _, err := s.ListGitHubInstallations(ctx, headerReq); connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Fatalf("list with foreign x-tenant-id: err = %v, want PermissionDenied", err)
-	}
-	linkReq := connect.NewRequest(&agentspb.LinkGitHubInstallationRequest{TenantId: ghOrgB, InstallationId: 42})
-	if _, err := s.LinkGitHubInstallation(ctx, linkReq); connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Fatalf("link into foreign tenant: err = %v, want PermissionDenied", err)
-	}
+
+	mock.ExpectExec(regexp.QuoteMeta("WHERE installation_id = $1 AND tenant_id = $2 AND status = 'active'")).
+		WithArgs(int64(42), ghOrgA).
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	removeReq := connect.NewRequest(&agentspb.RemoveGitHubInstallationRequest{TenantId: ghOrgB, InstallationId: 42})
-	if _, err := s.RemoveGitHubInstallation(ctx, removeReq); connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Fatalf("remove from foreign tenant: err = %v, want PermissionDenied", err)
+	if _, err := s.RemoveGitHubInstallation(ctx, removeReq); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("remove of org B's installation: err = %v, want NotFound", err)
 	}
+
+	mock.ExpectQuery(regexp.QuoteMeta("WHERE installation_id = $1 AND tenant_id = $2 AND status = 'active'")).
+		WithArgs(int64(42), ghOrgA).
+		WillReturnRows(sqlmock.NewRows(ghInstallationColumns))
 	reposReq := connect.NewRequest(&agentspb.ListGitHubRepositoriesRequest{TenantId: ghOrgB, InstallationId: 42})
-	if _, err := s.ListGitHubRepositories(ctx, reposReq); connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Fatalf("repos of foreign tenant: err = %v, want PermissionDenied", err)
+	if _, err := s.ListGitHubRepositories(ctx, reposReq); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("repos of org B's installation: err = %v, want NotFound", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("no SQL may run for a foreign tenant: %v", err)
+		t.Fatalf("queries must be scoped to the principal's org: %v", err)
 	}
 }
 
@@ -156,8 +159,8 @@ func TestAuthorizedTenantIDManagedInstanceMapsToOrg(t *testing.T) {
 			t.Fatalf("requested %q: got %q, want %q", requested, got, want)
 		}
 	}
-	if _, err := github.AuthorizedTenantID(ctx, ghOrgB); err == nil {
-		t.Fatal("foreign org accepted on a managed instance")
+	if got, err := github.AuthorizedTenantID(ctx, ghOrgB); err != nil || got != ghOrgA {
+		t.Fatalf("foreign org hint: got %q, %v; want the principal's org %q", got, err, ghOrgA)
 	}
 }
 
@@ -169,9 +172,12 @@ func TestGitHubRepoTreeRefusesForeignTenantHeader(t *testing.T) {
 	r.Header.Set("x-tenant-id", ghOrgB)
 	r = r.WithContext(sessionPrincipal(ghOrgA))
 	w := httptest.NewRecorder()
+	mock.ExpectQuery(regexp.QuoteMeta("WHERE installation_id = $1 AND tenant_id = $2 AND status = 'active'")).
+		WithArgs(int64(42), ghOrgA).
+		WillReturnRows(sqlmock.NewRows(ghInstallationColumns))
 	s.handleListGitHubRepoTree(w, r, nil)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("tree with foreign x-tenant-id: status = %d, want 403", w.Code)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("tree for org B's installation: status = %d, want 404 (scoped to org A)", w.Code)
 	}
 
 	// Anonymous caller with a chosen header: refused too.

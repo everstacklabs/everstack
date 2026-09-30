@@ -27,8 +27,13 @@ var ErrTenantNotAuthorized = errors.New("github: tenant is not authorized for th
 //     there have always been keyed by organization id, because that is what
 //     the admin UI sends.
 //
-// Anything else is ErrTenantNotAuthorized. With no tenant_id the canonical
-// id is the managed organization id when present, else the context tenant.
+// Any other value is ignored, never trusted: the canonical id (the managed
+// organization id when present, else the context tenant) is used instead.
+// The admin UI sends its first organization, which for a member of several
+// organizations can differ from the organization the request host selected;
+// refusing that would break those users while adding no protection, since
+// every store query is keyed on the returned id. Only a request with no
+// verified principal is ErrTenantNotAuthorized.
 func AuthorizedTenantID(ctx context.Context, requested string) (string, error) {
 	if !contextkeys.HasVerifiedTenantPrincipal(ctx) {
 		return "", ErrTenantNotAuthorized
@@ -44,17 +49,11 @@ func AuthorizedTenantID(ctx context.Context, requested string) (string, error) {
 	}
 
 	requested = strings.TrimSpace(requested)
-	switch {
-	case requested == "":
-		if managedOrg != "" {
-			return managedOrg, nil
-		}
+	if requested != "" && requested == principal {
 		return principal, nil
-	case requested == principal:
-		return principal, nil
-	case managedOrg != "" && requested == managedOrg:
-		return managedOrg, nil
-	default:
-		return "", ErrTenantNotAuthorized
 	}
+	if managedOrg != "" {
+		return managedOrg, nil
+	}
+	return principal, nil
 }
