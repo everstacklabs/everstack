@@ -30,6 +30,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 )
 
 // Provider latency EWMA in milliseconds (alpha≈0.2 via integer smoothing)
@@ -589,6 +590,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	// Fast-path: Check caches for non-streaming requests
 	isStreaming := req.Stream != nil && *req.Stream
+	// One cache view of the request: its fingerprints are computed once and
+	// shared by the exact/semantic lookups and the async stores.
+	cacheReq := &grpcRequestAdapter{req: req}
 	logger.WithFields(
 		"is_streaming", isStreaming,
 		"correlation_id", correlation.GetCorrelationID(ctx),
@@ -625,7 +629,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			exactChecked = true
 			telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheExactLookup)
 
-			if cached, found := engine.GetCachedResponse(&grpcRequestAdapter{req}); found {
+			if cached, found := engine.GetCachedResponseWithContext(cacheCtx, cacheReq); found {
 				exactHit = true
 				exactDurationMs = time.Since(exactStart).Milliseconds()
 				engine.RecordFastPathRequest()
@@ -759,7 +763,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						"correlation_id", correlation.GetCorrelationID(ctx),
 					).Info("Checking semantic cache")
 
-					if cached, found := engine.GetSemanticCachedResponseWithContext(cacheCtx, queryText); found {
+					if cached, found := engine.GetSemanticCachedResponseWithContext(cacheCtx, cacheReq, queryText); found {
 						semanticHit = true
 						semanticDurationMs = time.Since(semanticStart).Milliseconds()
 						engine.RecordFastPathRequest()
@@ -1089,6 +1093,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				// Create a detached context that won't be cancelled when request completes
 				traceCtx := telemetry.GetTraceContext(ctx)
 				parentSpanContext := span.SpanContext()
+				// Cache entries are tenant-owned: carry the authenticated
+				// tenant into the detached context or nothing is stored.
+				cacheTenantID := contextkeys.ExtractTenantID(ctx)
 
 				go func() {
 					if !isValidCachedChatResponse(resp) {
@@ -1104,6 +1111,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					asyncCtx := trace.ContextWithRemoteSpanContext(context.Background(), parentSpanContext)
 					asyncCtx = correlation.WithCorrelationID(asyncCtx, corrID)
 					asyncCtx = telemetry.WithTraceContext(asyncCtx, traceCtx)
+					if cacheTenantID != "" {
+						asyncCtx = contextkeys.WithTenantID(asyncCtx, cacheTenantID)
+					}
 
 					// Start async cache storage span as a child of the parent span
 					asyncCtx, asyncSpan := telemetry.StartCacheStoreSpan(asyncCtx, "async")
@@ -1120,7 +1130,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						}
 
 						// Store in exact cache with context
-						engine.CacheResponseWithContext(asyncCtx, &grpcRequestAdapter{req}, cachedResp)
+						engine.CacheResponseWithContext(asyncCtx, cacheReq, cachedResp)
 						logger.WithFields("correlation_id", corrID).Info("Stored response in exact cache")
 
 						// Also store in semantic cache for similarity matching
@@ -1133,7 +1143,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							).Info("Fast-path: about to store in semantic cache")
 
 							if queryText != "" {
-								engine.CacheSemanticResponseWithContext(asyncCtx, queryText, cachedResp)
+								engine.CacheSemanticResponseWithContext(asyncCtx, cacheReq, queryText, cachedResp)
 								logger.WithFields(
 									"correlation_id", corrID,
 									"query_text", queryText,
@@ -1971,7 +1981,8 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 
 // grpcRequestAdapter adapts gRPC ChatCompletionRequest to the cache.ChatRequest interface.
 type grpcRequestAdapter struct {
-	req *gatewaypb.ChatCompletionRequest
+	req  *gatewaypb.ChatCompletionRequest
+	memo cache.FingerprintMemo
 }
 
 func (a *grpcRequestAdapter) GetModel() string {
@@ -2004,6 +2015,51 @@ func (a *grpcRequestAdapter) GetStream() bool {
 		return *a.req.Stream
 	}
 	return false
+}
+
+// CacheFingerprint is the deterministic wire encoding of the whole request
+// (model, every message and content part, tool calls, sampling, response
+// format, tools, tool choice) with only the stream hint and caller metadata
+// cleared.
+func (a *grpcRequestAdapter) CacheFingerprint() []byte {
+	return a.memo.Exact(func() []byte { return protoCacheFingerprint(a.req, false) })
+}
+
+// SemanticContextFingerprint is CacheFingerprint with the text of the final
+// user message (the semantic query) blanked.
+func (a *grpcRequestAdapter) SemanticContextFingerprint() []byte {
+	return a.memo.Semantic(func() []byte { return protoCacheFingerprint(a.req, true) })
+}
+
+func protoCacheFingerprint(req *gatewaypb.ChatCompletionRequest, blankQuery bool) []byte {
+	if req == nil {
+		return nil
+	}
+	c := proto.Clone(req).(*gatewaypb.ChatCompletionRequest)
+	c.Stream = nil
+	c.Metadata = nil
+	if blankQuery {
+		for i := len(c.Messages) - 1; i >= 0; i-- {
+			if c.Messages[i].GetRole() != gatewaypb.Role_ROLE_USER {
+				continue
+			}
+			for _, part := range c.Messages[i].Content {
+				if part.GetType() == "text" {
+					part.Data = nil
+				}
+			}
+			break
+		}
+	}
+	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(c)
+	if err != nil {
+		return nil
+	}
+	kind := "grpc-chat"
+	if blankQuery {
+		kind = "grpc-chat-semantic"
+	}
+	return append([]byte(kind+"\x00"), b...)
 }
 
 func (a *grpcRequestAdapter) GetMessages() []cache.Message {
