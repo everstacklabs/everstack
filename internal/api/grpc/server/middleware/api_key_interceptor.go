@@ -289,12 +289,12 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		}
 	}
 
-	// Allow M2M authenticated requests to pass through (validated by M2M interceptor later)
-	// M2M requests have either x-mf-service-token or x-mf-instance-id headers with a signature
-	if hasM2MAuth(hdr) {
-		logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Allowing M2M authenticated request")
-		return ctx, nil
-	}
+	// x-evs-service-token / x-evs-signature are NOT credentials here. This
+	// branch used to return nil whenever those headers were present, and no
+	// later layer verified the HMAC (the gateway holds no key to verify it
+	// with), so any caller could reach every GatewayService procedure by
+	// sending two arbitrary header values. The procedures billing/license call
+	// on the gateway authenticate themselves and are policy-bypassed.
 
 	// Extract and validate API key (canonical x-evs-api-key, falling back to
 	// legacy x-mf-api-key / x-everstack-api-key for deployed clients).
@@ -696,19 +696,6 @@ func hasAuthBearer(hdr http.Header) bool {
 
 	token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 	return token != ""
-}
-
-// hasM2MAuth checks if the request has M2M authentication headers
-// M2M auth requires either x-mf-service-token or x-mf-instance-id, plus a signature
-func hasM2MAuth(hdr http.Header) bool {
-	// Check for M2M identity headers
-	hasIdentity := hdr.Get(HeaderServiceToken) != "" || hdr.Get(HeaderInstanceID) != ""
-	if !hasIdentity {
-		return false
-	}
-
-	// Must also have a signature to be a valid M2M request
-	return hdr.Get(HeaderSignature) != ""
 }
 
 // APIKeyInterceptorForPrefixes creates an interceptor for specific service prefixes.
