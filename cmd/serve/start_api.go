@@ -1577,6 +1577,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
 
+	if managedGateway && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+	}
+
 	// Set isolation availability in context for functions service to check
 	isolationAvailable := false
 	if tlm := gwServer.GetToolLoopManager(); tlm != nil && tlm.HasIsolationBackend() {

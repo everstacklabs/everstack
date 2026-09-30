@@ -50,6 +50,7 @@ func testCatalog(t *testing.T) *catalog.Cache {
 type fakeSink struct {
 	mu      sync.Mutex
 	units   []billingmeter.SettleUnit
+	counts  map[string]billingmeter.UsageDelta
 	orgs    map[string]string
 	resolve int
 	err     error
@@ -70,6 +71,23 @@ func (s *fakeSink) ResolveOrg(ctx context.Context) (string, bool, error) {
 	}
 	org, ok := s.orgs[contextkeys.ExtractTenantID(ctx)]
 	return org, ok, nil
+}
+func (s *fakeSink) CountUsage(org string, d billingmeter.UsageDelta) {
+	s.mu.Lock()
+	if s.counts == nil {
+		s.counts = map[string]billingmeter.UsageDelta{}
+	}
+	c := s.counts[org]
+	c.Requests += d.Requests
+	c.InputTokens += d.InputTokens
+	c.OutputTokens += d.OutputTokens
+	s.counts[org] = c
+	s.mu.Unlock()
+}
+func (s *fakeSink) counted(org string) billingmeter.UsageDelta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.counts[org]
 }
 func (s *fakeSink) settled() []billingmeter.SettleUnit {
 	s.mu.Lock()
@@ -154,4 +172,64 @@ func counterValue(c interface{ Write(*dto.Metric) error }) float64 {
 		return -1
 	}
 	return m.GetCounter().GetValue()
+}
+
+func TestBYOKCountedNeverDebited(t *testing.T) {
+	sink := newSink()
+	inner := &fakeProvider{usage: gw.Usage{PromptTokens: 120, CompletionTokens: 30}}
+	p := Wrap(inner, Config{Meter: sink, Provenance: billingmeter.ProvenanceBYOK, CatalogCache: testCatalog(t)})
+	ctx := tenantCtx("tenant-a")
+	if _, err := p.Chat(ctx, gw.ChatCompletionRequest{Model: "not-in-catalog"}); err != nil {
+		t.Fatalf("BYOK must serve any model: %v", err)
+	}
+	if err := p.ChatStream(ctx, gw.ChatCompletionRequest{Model: "priced-1"}, func(gw.ChatResponseChunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Embed(ctx, gw.EmbeddingsRequest{Model: "priced-embed", Input: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	got := sink.counted("org-a")
+	if got.Requests != 3 || got.InputTokens != 120+120+120 || got.OutputTokens != 30+30 {
+		t.Fatalf("BYOK counts = %+v", got)
+	}
+	// Two tenants of different organizations count into different rows.
+	sink.orgs["tenant-b"] = "org-b"
+	if _, err := p.Chat(tenantCtx("tenant-b"), gw.ChatCompletionRequest{Model: "priced-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.counted("org-b"); got.Requests != 1 {
+		t.Fatalf("org-b counts = %+v", got)
+	}
+	// BYOK with Responses keeps the Responses API and stays see-through.
+	rp := Wrap(&fakeResponsesProvider{fakeProvider: &fakeProvider{}, rusage: gw.ResponseUsage{InputTokens: 7, OutputTokens: 3}},
+		Config{Meter: sink, Provenance: billingmeter.ProvenanceBYOK})
+	if _, ok := rp.(gw.ResponsesProvider); !ok {
+		t.Fatal("BYOK Responses wrapper must expose the Responses API")
+	}
+	if _, ok := rp.(gw.Unwrapper); !ok {
+		t.Fatal("BYOK Responses wrapper must be see-through")
+	}
+	if _, err := rp.(gw.ResponsesProvider).CreateResponse(tenantCtx("tenant-b"), gw.CreateResponseRequest{Model: "anything"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.counted("org-b"); got.Requests != 2 || got.InputTokens != 127 || got.OutputTokens != 33 {
+		t.Fatalf("responses not counted: %+v", got)
+	}
+}
+
+type noUsageStream struct{ *fakeProvider }
+
+func (p *noUsageStream) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	return onChunk(gw.ChatResponseChunk{Model: req.Model})
+}
+
+func TestStreamWithoutUsageCountsRequest(t *testing.T) {
+	sink := newSink()
+	for i := 0; i < 2; i++ {
+		prov := billingmeter.ProvenanceBYOK
+		p := Wrap(&noUsageStream{&fakeProvider{}}, Config{Meter: sink, Provenance: prov, CatalogCache: testCatalog(t)})
+		if err := p.ChatStream(tenantCtx("tenant-a"), gw.ChatCompletionRequest{Model: "priced-1"}, func(gw.ChatResponseChunk) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

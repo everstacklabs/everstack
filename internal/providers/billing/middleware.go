@@ -22,6 +22,10 @@ type Sink interface {
 	Markup() float64
 	ResolveOrg(ctx context.Context) (org string, ok bool, err error)
 	Settle(ctx context.Context, u billingmeter.SettleUnit)
+	// CountUsage records one served attempt on the organization's display
+	// counters (requests and tokens), for any provenance. It must never
+	// block or fail the caller.
+	CountUsage(org string, d billingmeter.UsageDelta)
 }
 
 // Config is what a provider factory knows about billing at construction.
@@ -37,8 +41,18 @@ type Config struct {
 	CatalogCache *catalog.Cache
 }
 
+// Metered reports whether a provider built with this config debits the
+// wallet: platform provenance on a managed gateway with an active meter.
 func (c Config) Metered() bool {
 	return c.Provenance == billingmeter.ProvenancePlatform && c.Meter != nil && c.Meter.Active()
+}
+
+// Counted reports whether a provider built with this config feeds the usage
+// display counters: any provenance on a managed gateway with an active meter.
+// BYOK is counted (requests and tokens are usage, not charges) but never
+// debited.
+func (c Config) Counted() bool {
+	return c.Provenance != "" && c.Meter != nil && c.Meter.Active()
 }
 
 // UnpricedModelError is returned before dispatch when a platform provider
@@ -63,9 +77,14 @@ var ErrUnpricedModel = errors.New(ReasonUnpricedModel)
 // Is lets errors.Is(err, ErrUnpricedModel) match.
 func (e *UnpricedModelError) Is(target error) bool { return target == ErrUnpricedModel }
 
+// Middleware meters one provider. It implements the core Provider interface;
+// responsesMiddleware adds the Responses API when the base has it. With
+// debit set (platform provenance) every attempt is price-checked and settled
+// against the wallet; without it (BYOK) the attempt is only counted.
 type Middleware struct {
 	inner gw.Provider
 	cfg   Config
+	debit bool
 	now   func() time.Time
 	newID func() string
 }
@@ -74,6 +93,18 @@ type responsesMiddleware struct {
 	*Middleware
 	responses gw.ResponsesProvider
 }
+
+type byokMiddleware struct {
+	*Middleware
+}
+
+func (m *byokMiddleware) Unwrap() gw.Provider { return m.inner }
+
+type byokResponsesMiddleware struct {
+	*responsesMiddleware
+}
+
+func (m *byokResponsesMiddleware) Unwrap() gw.Provider { return m.inner }
 
 // Name returns the wrapped provider's name.
 func (m *Middleware) Name() string { return m.inner.Name() }
@@ -91,6 +122,24 @@ type attempt struct {
 	// estimated marks a unit settled on the character estimate because
 	// the provider reported no usage.
 	estimated bool
+}
+
+// count feeds the display counters for one served attempt, whatever its
+// provenance. The org lookup is retried once here so a transient failure at
+// dispatch does not drop the count. Never fails the caller.
+func (m *Middleware) count(ctx context.Context, a *attempt, in, out int) {
+	if a == nil {
+		return
+	}
+	if a.org == "" {
+		if org, ok, err := m.cfg.Meter.ResolveOrg(ctx); err == nil && ok {
+			a.org = org
+		}
+	}
+	if a.org == "" {
+		return
+	}
+	m.cfg.Meter.CountUsage(a.org, billingmeter.UsageDelta{Requests: 1, InputTokens: int64(in), OutputTokens: int64(out)})
 }
 
 // Chat meters one unary chat attempt.
@@ -113,9 +162,7 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 	switch {
 	case usage != nil:
 	case err == nil:
-		in, out := estimatePromptTokens(req), estimateTokens(outChars)
-		a.estimated = true
-		usageEstimated.WithLabelValues(m.inner.Name(), a.modality).Inc()
+		m.count(ctx, a, 0, 0)
 	}
 	return err
 }
