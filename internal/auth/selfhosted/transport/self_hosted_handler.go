@@ -580,10 +580,17 @@ func (h *SelfHostedAuthHandler) ListTeamMembers(ctx context.Context, req *connec
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
 	}
 
-	if err != nil {
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
 
+	// Scope to the caller's own organizations; never list the whole table.
+	orgIDs := make([]uuid.UUID, 0, len(sessionUser.Organizations))
+	for _, org := range sessionUser.Organizations {
+		orgIDs = append(orgIDs, org.ID)
+	}
+	members, pending, err := h.selfHostedSvc.ListTeamMembers(ctx, orgIDs)
 	if err != nil {
 		logger.WithError(err).Error("auth: list team members failed")
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -646,7 +653,11 @@ func (h *SelfHostedAuthHandler) RemoveTeamMember(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid user_id"))
 	}
 
+	err = h.selfHostedSvc.RemoveTeamMember(ctx, sessionUser.User.ID, userID, managedOrganizationIDs(sessionUser))
 	if err != nil {
+		if errors.Is(err, service.ErrMemberNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
 		if errors.Is(err, service.ErrCannotRemoveOwner) {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 		}
@@ -670,7 +681,8 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
 	}
 
-	if err != nil {
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
 
@@ -684,6 +696,7 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid invitation_id"))
 	}
 
+	err = h.selfHostedSvc.RevokeInvitation(ctx, invitationID, managedOrganizationIDs(sessionUser))
 	if err != nil {
 		if errors.Is(err, service.ErrInvitationNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, err)
@@ -882,3 +895,19 @@ func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 
 // Ensure SelfHostedAuthHandler implements authconnect.AuthServiceHandler at compile time.
 var _ authconnect.AuthServiceHandler = (*SelfHostedAuthHandler)(nil)
+
+// managedOrganizationIDs returns the organizations in which the session user
+// may manage members (owner or admin). Member-management calls act only
+// inside these.
+func managedOrganizationIDs(user *domain.UserWithOrganizations) []uuid.UUID {
+	if user == nil {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(user.Organizations))
+	for _, org := range user.Organizations {
+		if domain.CanManageMembers(org.Role) {
+			ids = append(ids, org.ID)
+		}
+	}
+	return ids
+}

@@ -102,6 +102,36 @@ func (r *InvitationRepository) GetByEmail(ctx context.Context, email string) ([]
 	return invitations, err
 }
 
+// ListPendingForOrg lists one organization's pending invitations. Builtin
+// team invitations are created without an organization_id, so those are
+// attributed to their inviter's organization, and only when the inviter
+// belongs to exactly one: with several, the invitation is ambiguous and
+// shown in none rather than in all of them. Never
+// list pending invitations unscoped: the table holds every organization's
+// invitees.
+func (r *InvitationRepository) ListPendingForOrg(ctx context.Context, orgID uuid.UUID) ([]InvitationWithInviter, error) {
+	query := `
+		SELECT i.*, u.email as invited_by_email
+		FROM everstack.invitations i
+		LEFT JOIN everstack.users u ON i.invited_by = u.id
+		WHERE i.accepted_at IS NULL AND i.expires_at > NOW()
+		  AND (
+		    i.organization_id = $1
+		    OR (i.organization_id IS NULL
+		      AND EXISTS (
+		        SELECT 1 FROM everstack.organization_members m
+		        WHERE m.user_id = i.invited_by AND m.organization_id = $1
+		      )
+		      AND (SELECT COUNT(*) FROM everstack.organization_members m2
+		           WHERE m2.user_id = i.invited_by) = 1)
+		  )
+		ORDER BY i.created_at DESC
+	`
+	var invitations []InvitationWithInviter
+	err := r.db.SelectContext(ctx, &invitations, query, orgID)
+	return invitations, err
+}
+
 // ListPending lists all pending invitations (optionally for an organization)
 func (r *InvitationRepository) ListPending(ctx context.Context, orgID *uuid.UUID) ([]InvitationWithInviter, error) {
 	var invitations []InvitationWithInviter

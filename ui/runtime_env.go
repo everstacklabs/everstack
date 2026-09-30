@@ -74,6 +74,28 @@ func requestLooksAuthed(r *http.Request) bool {
 	return err == nil && c != nil && c.Value != ""
 }
 
+func authenticatedOrganizationSlug(r *http.Request) string {
+	ctx := r.Context()
+	if !contextkeys.HasVerifiedTenantPrincipal(ctx) {
+		return ""
+	}
+	principal := strings.TrimSpace(contextkeys.GetTenantID(ctx))
+	if tc := tenant.ConfigFromContext(ctx); tc != nil {
+		if principal == strings.TrimSpace(tc.InstanceID) || principal == strings.TrimSpace(tc.OrganizationID) {
+			return strings.TrimSpace(tc.OrgSlug)
+		}
+		return ""
+	}
+	// The gateway's cookie auth installs the instance id as the tenant and
+	// the verified organization in the scope; a self-hosted-style org
+	// principal matches the organization.
+	if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok &&
+		(principal == strings.TrimSpace(scope.InstanceID) || principal == strings.TrimSpace(scope.OrganizationID)) {
+		return strings.TrimSpace(scope.OrganizationSlug)
+	}
+	return ""
+}
+
 // buildRuntimeEnvScript builds the `<script>window.__env = ...</script>`
 // block injected into the SPA shell. Values are read from environment
 // variables at request time so a single SPA bundle can target multiple
@@ -97,11 +119,7 @@ func buildRuntimeEnvScript(r *http.Request) string {
 		APIBaseURL: scheme + "://" + host,
 		CloudURL:   os.Getenv("EVS_CLOUD_URL"),
 	}
-	if tc := tenant.ConfigFromContext(r.Context()); tc != nil {
-		env.OrganizationSlug = strings.TrimSpace(tc.OrgSlug)
-	} else if scope, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
-		env.OrganizationSlug = strings.TrimSpace(scope.OrganizationSlug)
-	}
+	env.OrganizationSlug = authenticatedOrganizationSlug(r)
 	env.PostHogHost = os.Getenv("EVS_POSTHOG_HOST")
 	if requestLooksAuthed(r) {
 		env.PostHogKey = os.Getenv("EVS_POSTHOG_KEY")

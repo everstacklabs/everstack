@@ -42,6 +42,7 @@ var (
 	ErrEmailAlreadyInvited = errors.New("email has already been invited")
 	ErrCannotRemoveOwner   = errors.New("cannot remove the instance owner")
 	ErrCannotRemoveSelf    = errors.New("cannot remove yourself")
+	ErrMemberNotFound      = errors.New("member not found")
 )
 
 // EmailSender is the narrow outbound-email surface self-hosted auth needs.
@@ -462,4 +463,135 @@ type TeamMemberInfo struct {
 	User     *domain.User
 	Role     string
 	JoinedAt time.Time
+}
+
+// ListTeamMembers lists the members and pending invitations of the given
+// organizations, which must be the caller's own memberships. The table holds
+// every organization in the database, so an unscoped listing would hand any
+// signed-in user every other organization's members and invitees.
+func (s *SelfHostedAuthService) ListTeamMembers(ctx context.Context, orgIDs []uuid.UUID) ([]TeamMemberInfo, []repository.InvitationWithInviter, error) {
+	var members []repository.OrganizationMemberBasic
+	var pending []repository.InvitationWithInviter
+	seenOrg := make(map[uuid.UUID]bool, len(orgIDs))
+	seenInvite := make(map[uuid.UUID]bool)
+	for _, orgID := range orgIDs {
+		if orgID == uuid.Nil || seenOrg[orgID] {
+			continue
+		}
+		seenOrg[orgID] = true
+		orgMembers, err := s.orgRepo.ListMembersBasicForOrg(ctx, orgID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to list members: %w", err)
+		}
+		members = append(members, orgMembers...)
+		orgPending, err := s.invitationRepo.ListPendingForOrg(ctx, orgID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to list invitations: %w", err)
+		}
+		for _, inv := range orgPending {
+			if !seenInvite[inv.ID] {
+				seenInvite[inv.ID] = true
+				pending = append(pending, inv)
+			}
+		}
+	}
+
+	var teamMembers []TeamMemberInfo
+	seenUser := make(map[uuid.UUID]bool, len(members))
+	for _, m := range members {
+		if seenUser[m.UserID] {
+			continue
+		}
+		seenUser[m.UserID] = true
+		user, err := s.userRepo.GetByID(ctx, m.UserID)
+		if err != nil || user == nil {
+			continue
+		}
+		teamMembers = append(teamMembers, TeamMemberInfo{
+			User:     user,
+			Role:     m.Role,
+			JoinedAt: m.CreatedAt,
+		})
+	}
+
+	return teamMembers, pending, nil
+}
+
+// RemoveTeamMember removes userID from the organizations in managedOrgIDs
+// (the requester's owner/admin memberships) and nowhere else. The membership
+// table holds every organization in the database; removing the user from
+// all of them let any signed-in user evict members of other organizations.
+// A target outside the requester's organizations is ErrMemberNotFound.
+func (s *SelfHostedAuthService) RemoveTeamMember(ctx context.Context, requesterID, userID uuid.UUID, managedOrgIDs []uuid.UUID) error {
+	// Can't remove self
+	if requesterID == userID {
+		return ErrCannotRemoveSelf
+	}
+
+	var targets []uuid.UUID
+	for _, orgID := range managedOrgIDs {
+		member, err := s.orgRepo.GetMember(ctx, orgID, userID)
+		if err != nil {
+			return fmt.Errorf("failed to load membership: %w", err)
+		}
+		if member == nil {
+			continue
+		}
+		if member.Role == domain.RoleOwner {
+			return ErrCannotRemoveOwner
+		}
+		targets = append(targets, orgID)
+	}
+	if len(targets) == 0 {
+		return ErrMemberNotFound
+	}
+	for _, orgID := range targets {
+	}
+
+	logger.Infof("auth: user %s removed from %d organization(s)", userID, len(targets))
+	return nil
+}
+
+// RevokeInvitation revokes a pending invitation that belongs to one of
+// managedOrgIDs (the requester's owner/admin memberships). Builtin
+// invitations carry no organization_id; those belong to their inviter's
+// organizations. Anything else is ErrInvitationNotFound.
+func (s *SelfHostedAuthService) RevokeInvitation(ctx context.Context, invitationID uuid.UUID, managedOrgIDs []uuid.UUID) error {
+	invitation, err := s.invitationRepo.GetByID(ctx, invitationID)
+	if err != nil {
+		return fmt.Errorf("failed to get invitation: %w", err)
+	}
+	if invitation == nil {
+		return ErrInvitationNotFound
+	}
+	// An organization-less invitation belongs to its inviter's organization,
+	// and only when the inviter has exactly one (same rule as the listing).
+	invitationOrg := invitation.OrganizationID
+	if invitationOrg == nil && invitation.InvitedBy != nil {
+		inviterOrgs, err := s.orgRepo.ListByUserID(ctx, *invitation.InvitedBy)
+		if err != nil {
+			return fmt.Errorf("failed to load inviter memberships: %w", err)
+		}
+		if len(inviterOrgs) == 1 {
+			id := inviterOrgs[0].ID
+			invitationOrg = &id
+		}
+	}
+	owned := false
+	for _, orgID := range managedOrgIDs {
+		if invitationOrg != nil && *invitationOrg == orgID {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return ErrInvitationNotFound
+	}
+
+	if err := s.invitationRepo.Delete(ctx, invitationID); err != nil {
+		return fmt.Errorf("failed to delete invitation: %w", err)
+	}
+
+	logger.Infof("auth: invitation %s revoked", invitationID)
+	return nil
 }

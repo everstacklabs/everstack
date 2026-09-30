@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -89,7 +90,8 @@ func TestBuildRuntimeEnvScript_GatesPosthogKey(t *testing.T) {
 
 func TestBuildRuntimeEnvScriptIncludesTenantOrganizationSlug(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "https://instance-abc123.dev.eu-gra-1.everstack.ai/", nil)
-	req = req.WithContext(tenant.WithConfig(req.Context(), &tenant.Config{OrgSlug: "everstack"}))
+	ctx := authedAs(req.Context(), "instance-1")
+	req = req.WithContext(tenant.WithConfig(ctx, &tenant.Config{InstanceID: "instance-1", OrganizationID: "org-1", OrgSlug: "everstack"}))
 
 	got := buildRuntimeEnvScript(req)
 	if !strings.Contains(got, `"ORGANIZATION_SLUG":"everstack"`) {
@@ -97,9 +99,41 @@ func TestBuildRuntimeEnvScriptIncludesTenantOrganizationSlug(t *testing.T) {
 	}
 }
 
+// authedAs mirrors the session middleware: a verified user whose request
+// tenant is tenantID.
+func authedAs(ctx context.Context, tenantID string) context.Context {
+	ctx = contextkeys.WithCloudUserID(ctx, "user-1")
+	ctx = contextkeys.WithTenantID(ctx, tenantID)
+	return contextkeys.WithTenantAuthenticated(ctx)
+}
+
+// The Host header selects the tenant on unauthenticated shell loads: /login
+// on a managed instance still receives the tenant config, and the shared
+// gateway resolves the host scope for every HTML route. Neither may put the
+// owning organization's slug into HTML served to an anonymous visitor (a
+// custom domain does not otherwise reveal it), nor to a user signed in as a
+// different organization.
+func TestBuildRuntimeEnvScriptOmitsOrganizationSlugWithoutMatchingPrincipal(t *testing.T) {
+	cfg := &tenant.Config{InstanceID: "instance-1", OrganizationID: "org-1", OrgSlug: "victim-org"}
+	scope := contextkeys.RequestInstanceScope{InstanceID: "instance-1", OrganizationID: "org-1", OrganizationSlug: "victim-org"}
+	cases := map[string]context.Context{
+		"anonymous, tenant config":       tenant.WithConfig(context.Background(), cfg),
+		"anonymous, host scope":          contextkeys.WithRequestInstanceScope(context.Background(), scope),
+		"other org, tenant config":       tenant.WithConfig(authedAs(context.Background(), "org-2"), cfg),
+		"other org, host scope":          contextkeys.WithRequestInstanceScope(authedAs(context.Background(), "org-2"), scope),
+		"flag without verified identity": tenant.WithConfig(contextkeys.WithTenantAuthenticated(contextkeys.WithTenantID(context.Background(), "instance-1")), cfg),
+	}
+	for name, ctx := range cases {
+		req := httptest.NewRequest(http.MethodGet, "https://app.victim.example/login", nil).WithContext(ctx)
+		if got := buildRuntimeEnvScript(req); strings.Contains(got, "victim-org") || strings.Contains(got, "ORGANIZATION_SLUG") {
+			t.Errorf("%s: organization slug leaked: %s", name, got)
+		}
+	}
+}
+
 func TestBuildRuntimeEnvScriptIncludesVerifiedHostOrganizationSlug(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "https://instance-abc123.dev.eu-gra-1.everstack.ai/", nil)
-	req = req.WithContext(contextkeys.WithRequestInstanceScope(req.Context(), contextkeys.RequestInstanceScope{
+	req = req.WithContext(contextkeys.WithRequestInstanceScope(authedAs(req.Context(), "instance-1"), contextkeys.RequestInstanceScope{
 		InstanceID: "instance-1", OrganizationID: "org-1", OrganizationSlug: "everstack",
 	}))
 
@@ -111,8 +145,9 @@ func TestBuildRuntimeEnvScriptIncludesVerifiedHostOrganizationSlug(t *testing.T)
 
 func TestBuildRuntimeEnvScriptEscapesScriptClosingTags(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "https://instance.example.com/", nil)
-	req = req.WithContext(tenant.WithConfig(req.Context(), &tenant.Config{
-		OrgSlug: `acme</script><script>alert("xss")</script>`,
+	req = req.WithContext(tenant.WithConfig(authedAs(req.Context(), "instance-1"), &tenant.Config{
+		InstanceID: "instance-1",
+		OrgSlug:    `acme</script><script>alert("xss")</script>`,
 	}))
 
 	got := buildRuntimeEnvScript(req)
