@@ -326,7 +326,6 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 			costDetails.EstimatedUSD,
 			0, false,
 		)
-		reportShadowCost(ctx, s, streamID, "CreateResponse", shadowUnmeteredProcedure, s.effectiveKeySource(ctx), costDetails.EstimatedUSD)
 	}
 	return nil
 }
@@ -377,7 +376,6 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 			estimatedCost,
 			cacheSavings, cacheOutcome.Hit,
 		)
-		reportShadowCost(ctx, s, resp.ID, "CreateResponse", shadowUnmeteredProcedure, s.effectiveKeySource(ctx), estimatedCost)
 	}
 
 	// Store the response

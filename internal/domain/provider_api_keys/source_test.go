@@ -19,12 +19,14 @@ func TestBillingSourceDerivesFromOwnership(t *testing.T) {
 		{"tenant-owned, labelled manual", &tenant, SourceBYOK, SourceBYOK},
 		{"tenant-owned, unlabelled", &tenant, "", SourceBYOK},
 		// Platform-owned rows (organization_id IS NULL: seeded from gateway
-		// YAML/env by the operator) keep their label.
+		// YAML/env by the operator) are platform whatever their label: a
+		// NULL-owned row labelled manual used to read as BYOK and go unbilled.
 		{"platform-owned, labelled config", nil, SourcePlatform, SourcePlatform},
-		{"platform-owned, labelled manual", nil, SourceBYOK, SourceBYOK},
-		{"platform-owned, unlabelled", nil, "", ""},
+		{"platform-owned, labelled manual", nil, SourceBYOK, SourcePlatform},
+		{"platform-owned, unlabelled", nil, "", SourcePlatform},
 		// An empty owner string is not an owner.
 		{"empty owner, labelled config", &empty, SourcePlatform, SourcePlatform},
+		{"empty owner, labelled manual", &empty, SourceBYOK, SourcePlatform},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
