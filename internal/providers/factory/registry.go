@@ -2,12 +2,12 @@ package factory
 
 import (
 	"context"
-	"github.com/everstacklabs/everstack/internal/providers/billing"
 	"strings"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/compact"
+	"github.com/everstacklabs/everstack/internal/providers/billing"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 )
 
