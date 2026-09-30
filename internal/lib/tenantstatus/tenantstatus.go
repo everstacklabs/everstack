@@ -15,14 +15,15 @@
 package tenantstatus
 
 import (
+	"bufio"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -52,10 +53,13 @@ func IsOverLimitReason(reason string) bool {
 
 // Tenant is one tenant_config row as far as pausing is concerned.
 type Tenant struct {
-	InstanceID   string `db:"instance_id"`
-	OrgSlug      string `db:"org_slug"`
-	Status       string `db:"status"`
-	PausedReason string `db:"paused_reason"`
+	InstanceID         string `db:"instance_id"`
+	Slug               string `db:"slug"`
+	OrgSlug            string `db:"org_slug"`
+	Status             string `db:"status"`
+	PausedReason       string `db:"paused_reason"`
+	CustomDomain       string `db:"custom_domain"`
+	CustomDomainStatus string `db:"custom_domain_status"`
 }
 
 // Active reports whether the tenant may serve and run work. Only a paused
@@ -64,28 +68,47 @@ type Tenant struct {
 // to the paths that already handle them.
 func (t Tenant) Active() bool { return t.Status != "paused" }
 
-type entry struct {
-	tenant Tenant
-	found  bool
-	at     time.Time
+// hostLabel is the managed host's first DNS label: {slug}-{last 6 hex of
+// the instance id}.
+func (t Tenant) hostLabel() string {
+	hex := strings.ReplaceAll(strings.ToLower(t.InstanceID), "-", "")
+	if len(hex) < 6 || t.Slug == "" {
+		return ""
+	}
+	return strings.ToLower(t.Slug) + "-" + hex[len(hex)-6:]
 }
 
-// Checker caches tenant status by instance id and by request host. A nil
-// *Checker reports every tenant active, so callers can install it
-// unconditionally.
+// snapshot is every tenant_config row, indexed three ways. Managed Cloud
+// has tens of rows, so the whole table is cheaper to hold than a
+// per-key cache: no query per request, no per-host growth.
+type snapshot struct {
+	byID     map[string]Tenant
+	byLabel  map[string]Tenant
+	byDomain map[string]Tenant
+	loadedAt time.Time
+}
+
+// Checker answers tenant status and host lookups from an in-memory snapshot
+// of everstack.tenant_config, reloaded at most once per TTL. A nil *Checker
+// reports every tenant active, so callers can install it unconditionally.
 type Checker struct {
 	db  *sqlx.DB
 	ttl time.Duration
 	now func() time.Time
 
-	mu     sync.Mutex
-	byID   map[string]entry
-	byHost map[string]entry
+	// loadMu serialises reloads; snap is read lock-free.
+	loadMu sync.Mutex
+	snap   atomic.Pointer[snapshot]
 
 	touchMu  sync.Mutex
 	touched  map[string]time.Time
 	touchGap time.Duration
 }
+
+// pausedRecheck bounds how long a replica keeps refusing a host after the
+// instance was resumed: a refused request reloads the snapshot when it is
+// older than this, at most once per interval.
+const pausedRecheck = 5 * time.Second
 
 // New builds a checker over the platform database (the one that holds
 // everstack.tenant_config). ttl <= 0 uses DefaultTTL.
@@ -95,7 +118,6 @@ func New(db *sqlx.DB, ttl time.Duration) *Checker {
 	}
 	return &Checker{
 		db: db, ttl: ttl, now: time.Now,
-		byID: map[string]entry{}, byHost: map[string]entry{},
 		touched: map[string]time.Time{}, touchGap: time.Minute,
 	}
 }
@@ -103,21 +125,61 @@ func New(db *sqlx.DB, ttl time.Duration) *Checker {
 // SetClock overrides time for tests.
 func (c *Checker) SetClock(now func() time.Time) { c.now = now }
 
-func (c *Checker) cached(m map[string]entry, key string) (entry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := m[key]
-	if !ok || c.now().Sub(e.at) >= c.ttl {
-		return entry{}, false
+// Refresh reloads the snapshot now. The pause sweep calls it before acting
+// so a resume is never judged against a stale snapshot.
+func (c *Checker) Refresh(ctx context.Context) error {
+	if c == nil || c.db == nil {
+		return nil
 	}
-	return e, true
+	_, err := c.load(ctx, 0)
+	return err
 }
 
-func (c *Checker) store(m map[string]entry, key string, e entry) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e.at = c.now()
-	m[key] = e
+// current returns a snapshot no older than maxAge, reloading if needed. On
+// a reload error the previous snapshot is kept (nil when there never was
+// one, which callers treat as "everyone active").
+func (c *Checker) current(ctx context.Context, maxAge time.Duration) (*snapshot, error) {
+	if s := c.snap.Load(); s != nil && c.now().Sub(s.loadedAt) < maxAge {
+		return s, nil
+	}
+	return c.load(ctx, maxAge)
+}
+
+func (c *Checker) load(ctx context.Context, maxAge time.Duration) (*snapshot, error) {
+	c.loadMu.Lock()
+	defer c.loadMu.Unlock()
+	// Another caller may have reloaded while this one waited.
+	if s := c.snap.Load(); s != nil && maxAge > 0 && c.now().Sub(s.loadedAt) < maxAge {
+		return s, nil
+	}
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var rows []Tenant
+	if err != nil {
+		prev := c.snap.Load()
+		if prev != nil {
+			// Keep serving the last known state; retry after another TTL.
+			c.snap.Store(&snapshot{byID: prev.byID, byLabel: prev.byLabel, byDomain: prev.byDomain, loadedAt: c.now()})
+		}
+		return prev, err
+	}
+	s := &snapshot{
+		byID:     make(map[string]Tenant, len(rows)),
+		byLabel:  make(map[string]Tenant, len(rows)),
+		byDomain: map[string]Tenant{},
+		loadedAt: c.now(),
+	}
+	for _, t := range rows {
+		s.byID[t.InstanceID] = t
+		if l := t.hostLabel(); l != "" {
+			s.byLabel[l] = t
+		}
+		if t.CustomDomain != "" && t.CustomDomainStatus == "active" {
+			s.byDomain[normalizeHost(t.CustomDomain)] = t
+		}
+	}
+	c.snap.Store(s)
+	return s, nil
 }
 
 // Lookup returns the tenant_config row for an instance id (found=false when
@@ -127,31 +189,20 @@ func (c *Checker) Lookup(ctx context.Context, instanceID string) (Tenant, bool, 
 	if c == nil || c.db == nil || instanceID == "" {
 		return Tenant{}, false, nil
 	}
-	if e, ok := c.cached(c.byID, instanceID); ok {
-		return e.tenant, e.found, nil
-	}
-	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	var t Tenant
-	err := c.db.GetContext(qctx, &t, selectTenant+`WHERE tc.instance_id::text = $1`, instanceID)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		c.store(c.byID, instanceID, entry{})
-		return Tenant{}, false, nil
-	case err != nil:
+	s, err := c.current(ctx, c.ttl)
+	if s == nil {
 		return Tenant{}, false, err
 	}
-	c.store(c.byID, instanceID, entry{tenant: t, found: true})
-	return t, true, nil
+	t, ok := s.byID[instanceID]
+	return t, ok, err
 }
 
-// Active reports whether tenantID may run work. Unknown tenants and lookup
-// errors count as active (see the package comment).
+// Active reports whether tenantID may run work. Unknown tenants and a
+// checker that has never loaded count as active (see the package comment).
 func (c *Checker) Active(ctx context.Context, tenantID string) bool {
 	t, found, err := c.Lookup(ctx, tenantID)
 	if err != nil {
-		logger.WithFields("tenant_id", tenantID).WithError(err).Warn("tenantstatus: status lookup failed; treating tenant as active")
-		return true
+		logger.WithFields("tenant_id", tenantID).WithError(err).Warn("tenantstatus: snapshot reload failed; using the last known state")
 	}
 	return !found || t.Active()
 }
@@ -165,47 +216,65 @@ func (c *Checker) ListPaused(ctx context.Context) ([]string, error) {
 	if c == nil || c.db == nil {
 		return nil, nil
 	}
+	s, err := c.current(ctx, c.ttl)
+	if s == nil {
+		return nil, err
+	}
 	var ids []string
+	for id, t := range s.byID {
+		if !t.Active() {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
 	return ids, err
 }
 
 // ResolveHost maps a request host to its tenant: the managed host label
 // ({slug}-{last 6 hex of the instance id}) or a verified custom domain.
+// Served from memory; arbitrary hosts cost nothing.
 func (c *Checker) ResolveHost(ctx context.Context, host string) (Tenant, bool, error) {
 	host = normalizeHost(host)
 	if c == nil || c.db == nil || host == "" {
 		return Tenant{}, false, nil
 	}
-	if e, ok := c.cached(c.byHost, host); ok {
-		return e.tenant, e.found, nil
+	s, err := c.current(ctx, c.ttl)
+	if s == nil {
+		return Tenant{}, false, err
+	}
+	t, ok := lookupHost(s, host)
+	return t, ok, err
+}
+
+func lookupHost(s *snapshot, host string) (Tenant, bool) {
+	if t, ok := s.byDomain[host]; ok {
+		return t, true
 	}
 	label := host
 	if i := strings.IndexByte(host, '.'); i >= 0 {
 		label = host[:i]
 	}
-	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	var t Tenant
-	err := c.db.GetContext(qctx, &t, selectTenant+
-		`WHERE tc.slug || '-' || RIGHT(REPLACE(tc.instance_id::text, '-', ''), 6) = $1
-		    OR (tc.custom_domain = $2 AND tc.custom_domain_status = 'active')
-		 LIMIT 1`, label, host)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		c.store(c.byHost, host, entry{})
-		return Tenant{}, false, nil
-	case err != nil:
-		return Tenant{}, false, err
+	t, ok := s.byLabel[label]
+	return t, ok
+}
+
+// recheckPaused reloads the snapshot when a request was refused against one
+// older than pausedRecheck, so a resume is honoured within seconds instead
+// of a full TTL. Returns the fresh answer.
+func (c *Checker) recheckPaused(ctx context.Context, host string) (Tenant, bool) {
+	s, _ := c.current(ctx, pausedRecheck)
+	if s == nil {
+		return Tenant{}, false
 	}
-	c.store(c.byHost, host, entry{tenant: t, found: true})
-	c.store(c.byID, t.InstanceID, entry{tenant: t, found: true})
-	return t, true, nil
+	return lookupHost(s, normalizeHost(host))
 }
 
 // TouchLastUsed records an accepted request on managed_instances.last_used_at,
 // at most once a minute per instance on this replica. The instance-limit
 // engine orders by it when a grace period expires. Asynchronous: a lost
-// touch only shifts the ordering by a minute.
+// touch only shifts the ordering by a minute. Only called for requests the
+// gateway accepted (authenticated), so anonymous traffic cannot steer which
+// instance survives auto-pause.
 func (c *Checker) TouchLastUsed(ctx context.Context, instanceID string) {
 	if c == nil || c.db == nil || instanceID == "" {
 		return
@@ -306,9 +375,14 @@ func IsAPIRequest(r *http.Request) bool {
 }
 
 // HostGuard refuses every request whose host resolves to a tenant that is
-// not active, before any auth or routing, and records last use on the
-// ones it lets through. Hosts that are not tenant hosts pass untouched.
-// Liveness paths (/health*, /__*) always pass so probes keep working.
+// not active, before any auth or routing. Hosts that are not tenant hosts
+// pass untouched. Liveness paths (/health*, /__*) always pass so probes keep
+// working. A refusal re-checks a snapshot older than a few seconds first, so
+// a resumed instance is not refused for a whole TTL.
+//
+// Accepted API requests record last use once they have succeeded (2xx), so
+// only authenticated traffic counts toward which instance survives an
+// auto-pause.
 func HostGuard(c *Checker, cloudAppURL string, next http.Handler) http.Handler {
 	if c == nil {
 		return next
@@ -320,16 +394,81 @@ func HostGuard(c *Checker, cloudAppURL string, next http.Handler) http.Handler {
 		}
 		t, found, err := c.ResolveHost(r.Context(), r.Host)
 		if err != nil {
-			logger.WithFields("host", r.Host).WithError(err).Warn("tenantstatus: host lookup failed; letting the request through")
-			next.ServeHTTP(w, r)
-			return
+			logger.WithFields("host", r.Host).WithError(err).Warn("tenantstatus: snapshot reload failed; using the last known state")
+		}
+		if found && !t.Active() {
+			t, found = c.recheckPaused(r.Context(), r.Host)
 		}
 		if found && !t.Active() {
 			return
 		}
-		if found {
-			c.TouchLastUsed(r.Context(), t.InstanceID)
+		if !found {
+			next.ServeHTTP(w, r)
+			return
 		}
-		next.ServeHTTP(w, r)
+		ServeAndRecordUse(w, r, next, func() { c.TouchLastUsed(r.Context(), t.InstanceID) })
 	})
 }
+
+// ServeAndRecordUse serves r and calls record only when it was an API
+// request that succeeded (2xx): authenticated use, which is what decides
+// which instances survive an auto-pause.
+func ServeAndRecordUse(w http.ResponseWriter, r *http.Request, next http.Handler, record func()) {
+	if !countsAsUse(r) {
+		next.ServeHTTP(w, r)
+		return
+	}
+	rec := &statusRecorder{ResponseWriter: w}
+	next.ServeHTTP(rec, r)
+	if rec.status >= 200 && rec.status < 300 {
+		record()
+	}
+}
+
+// countsAsUse limits last-use recording to API paths; the console's static
+// assets answer 200 without auth.
+func countsAsUse(r *http.Request) bool {
+	p := r.URL.Path
+	return strings.HasPrefix(p, "/everstack.") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/openai/")
+}
+
+// statusRecorder captures the response status without hiding the
+// streaming, hijacking or http.ResponseController capabilities of w.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+func (s *statusRecorder) Flush() {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := s.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	return h.Hijack()
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }

@@ -72,6 +72,12 @@ func newPausedTenantSweeper(checker *tenantstatus.Checker, workloads pausedTenan
 // restores tenants resumed since the last sweep. Idempotent: a tenant with
 // nothing left to stop costs one list.
 func (s *pausedTenantSweeper) sweep(ctx context.Context) {
+	// Judge from a fresh read: a replica's snapshot can lag the controlplane
+	// by a TTL, and the restore calls below consult the same snapshot.
+	if err := s.checker.Refresh(ctx); err != nil {
+		logger.WithError(err).Warn("paused tenants: status reload failed; retrying next sweep")
+		return
+	}
 	ids, err := s.checker.ListPaused(ctx)
 	if err != nil {
 		logger.WithError(err).Warn("paused tenants: list failed")
@@ -108,17 +114,35 @@ func (s *pausedTenantSweeper) sweep(ctx context.Context) {
 		if _, still := now[id]; still {
 			continue
 		}
-		if s.workloads != nil {
-			if _, err := s.workloads.ResumeTenantAgents(ctx, id); err != nil {
-				logger.WithFields("tenant_id", id).WithError(err).Warn("paused tenants: resume agents failed")
-			}
+		if !s.restore(ctx, id) {
+			now[id] = struct{}{} // keep it: retried next sweep
 		}
-		if s.connectors != nil {
-			s.connectors.StartTenantConnectors(ctx, id)
-		}
-		logger.WithFields("tenant_id", id).Info("paused tenants: instance resumed; agents and channels restored")
 	}
 	s.paused = now
+}
+
+// restore brings back a resumed tenant's parked agents and channel
+// connectors. It reports whether the restore ran; false keeps the tenant on
+// the sweep's list so the next sweep retries.
+func (s *pausedTenantSweeper) restore(ctx context.Context, id string) bool {
+	if !s.checker.Active(ctx, id) {
+		return false
+	}
+	agents, channels := 0, 0
+	if s.workloads != nil {
+		n, err := s.workloads.ResumeTenantAgents(ctx, id)
+		if err != nil {
+			logger.WithFields("tenant_id", id).WithError(err).Warn("paused tenants: resume agents failed; retrying next sweep")
+			return false
+		}
+		agents = n
+	}
+	if s.connectors != nil {
+		channels = s.connectors.StartTenantConnectors(ctx, id)
+	}
+	logger.WithFields("tenant_id", id, "agents", agents, "channels", channels).
+		Info("paused tenants: instance resumed; agents and channels restored")
+	return true
 }
 
 // startPausedTenantSweep runs the sweep now and every interval.
