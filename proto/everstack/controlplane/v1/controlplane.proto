@@ -17,6 +17,9 @@ enum InstanceStatus {
   INSTANCE_STATUS_DEGRADED = 6;
   INSTANCE_STATUS_FAILED = 7;
   INSTANCE_STATUS_DELETING = 8;
+  // Paused by the instance-limit flow: traffic refused, everything kept.
+  // Only ResumeInstance leaves it. See docs/design/instance-over-limit.md.
+  INSTANCE_STATUS_PAUSED = 9;
 }
 
 // InstanceResources describes the resource allocation and usage for an instance.
@@ -62,6 +65,13 @@ message GatewayInstance {
   string custom_domain = 20;
   string custom_domain_status = 21; // "" | "pending_dns" | "verifying" | "active" | "failed"
   string region = 22;               // "eu", "americas", ...
+
+  // Instance-limit flow (docs/design/instance-over-limit.md).
+  string pause_reason = 23;                               // "over_limit_choice" | "over_limit_auto" | "extra_billing_unpaid" | ""
+  google.protobuf.Timestamp paused_at = 24;
+  google.protobuf.Timestamp last_used_at = 25;            // last accepted API request (throttled); unset = never
+  bool extra_billing = 26;                                // owner/admin opted to pay the monthly extra-instance fee
+  google.protobuf.Timestamp extra_billing_paid_through = 27; // fee covers until here; unset = unpaid
 }
 
 // ========== Provision ==========
@@ -121,8 +131,58 @@ message ListInstancesRequest {
 
 message ListInstancesResponse {
   repeated GatewayInstance instances = 1;
-  int32 instance_count = 2;  // Number of active instances
+  int32 instance_count = 2;  // Instances occupying a plan slot (running; not stopped, paused or paid extra)
   int32 instance_limit = 3;  // Max allowed instances for the org's plan (0 = unlimited)
+}
+
+// ========== Instance limit (docs/design/instance-over-limit.md) ==========
+
+message GetInstanceLimitStatusRequest {
+  string organization_id = 1;
+}
+
+message InstanceLimitStatus {
+  int32 instance_limit = 1;   // 0 = unlimited
+  int32 slots_used = 2;
+  bool over_limit = 3;        // an over-limit episode is open
+  google.protobuf.Timestamp over_limit_since = 4;
+  google.protobuf.Timestamp grace_ends_at = 5; // auto-pause happens after this
+  bool extra_billing_available = 6;            // the pay-per-extra-instance option can be offered
+  double extra_instance_usd_per_month = 7;     // its monthly price
+  string plan_tier = 8;
+}
+
+message GetInstanceLimitStatusResponse {
+  InstanceLimitStatus status = 1;
+  repeated GatewayInstance instances = 2; // most recently used first
+}
+
+message PauseInstanceRequest {
+  string instance_id = 1;
+}
+
+message PauseInstanceResponse {
+  GatewayInstance instance = 1;
+  InstanceLimitStatus status = 2;
+}
+
+message ResumeInstanceRequest {
+  string instance_id = 1;
+}
+
+message ResumeInstanceResponse {
+  GatewayInstance instance = 1;
+  InstanceLimitStatus status = 2;
+}
+
+message SetInstanceExtraBillingRequest {
+  string instance_id = 1;
+  bool enabled = 2;
+}
+
+message SetInstanceExtraBillingResponse {
+  GatewayInstance instance = 1;
+  InstanceLimitStatus status = 2;
 }
 
 // ========== Lifecycle ==========

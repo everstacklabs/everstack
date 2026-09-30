@@ -106,6 +106,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/region"
+	"github.com/everstacklabs/everstack/internal/lib/tenantstatus"
 	"github.com/everstacklabs/everstack/internal/logcolumns"
 	"github.com/everstacklabs/everstack/internal/mcp"
 	mcpserver "github.com/everstacklabs/everstack/internal/mcp/server"
@@ -676,6 +677,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
+	}
+
+	if managedGateway && cookieSessionAuthDB != nil {
+		pausedTenants = tenantstatus.New(cookieSessionAuthDB, tenantstatus.DefaultTTL)
+		// In-flight agent runs stop at their next iteration once paused.
+		agentrt.SetTenantActiveFn(pausedTenants.ActiveFn())
 	}
 
 	if managedGateway && cookieSessionAuthDB != nil {
@@ -1966,6 +1973,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		triggerExecutor := agenttrigger.NewExecutor(triggerStore, agentsServer.GetSessionManager(), triggerCmdBus, triggerQryBus)
 		agentsServer.SetTriggerExecutor(triggerExecutor)
+		if pausedTenants != nil {
+			// Cron, webhook, event and workflow triggers all execute here.
+			triggerExecutor.SetTenantActiveFn(pausedTenants.ActiveFn())
+		}
 
 		// Cron scheduler
 		triggerScheduler := agenttrigger.NewScheduler(triggerStore, triggerExecutor, agentsDB)
@@ -1973,6 +1984,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 		// Webhook handler
 		triggerWebhookHandler := agenttrigger.NewWebhookHandler(triggerStore, triggerExecutor)
+		if pausedTenants != nil {
+			// Webhook paths are looked up across tenants; bind them to the
+			// tenant of the request host.
+			checker := pausedTenants
+			triggerWebhookHandler.SetHostTenantResolver(func(ctx context.Context, host string) (string, bool) {
+				t, found, err := checker.ResolveHost(ctx, host)
+				if err != nil || !found {
+					return "", false
+				}
+				return t.InstanceID, true
+			})
+		}
 		triggerWebhookRouteHandler = http.HandlerFunc(triggerWebhookHandler.Handle)
 
 		// Event subscriber
@@ -1996,6 +2019,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxCfg = &config.Features.Sandbox
 	}
 	sandboxMgr := initSandboxManager(sandboxCfg, managedGateway)
+	if sandboxMgr != nil && pausedTenants != nil {
+		// Allocation, revival, connect and exec refuse a paused instance;
+		// sandbox crons and webhooks fall back to the same gate.
+		sandboxMgr.SetTenantActiveFn(pausedTenants.ActiveFn())
+	}
 	var browserPool *browserpool.Pool
 	var browserUsageMeter *browserpool.PostgresUsageMeter
 	browserPoolEnabled := os.Getenv("EVS_BROWSER_POOL_ENABLED")
@@ -2566,6 +2594,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if err != nil {
 				logger.WithError(err).Error("gateway: failed to create")
 			} else {
+				if pausedTenants != nil {
+					gw.SetTenantActiveFn(pausedTenants.ActiveFn())
+				}
 				globalSandboxProxyShutdown = gw.Shutdown
 
 				// Extract port from listen address for URL construction
@@ -2776,6 +2807,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 							KeyStore:       sshKeyStore,
 							SandboxManager: sandboxMgr,
 						})
+						if pausedTenants != nil {
+							proxy.SetTenantActiveFn(pausedTenants.ActiveFn())
+						}
 
 						if err := proxy.Start(); err != nil {
 							logger.WithError(err).Error("ssh: failed to start SSH proxy")
@@ -2940,10 +2974,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// exists, code scorers fail closed by design (no in-process fallback).
 		evalOpts.AllowUnsandboxedScorers = false
 		evalRunner = evalrunner.Start(ctx, evalOpts)
+		if pausedTenants != nil {
+		}
 		logger.Info("Eval runner started")
 
 		// Start eval scheduler for cron-based eval runs
-		evalrunner.StartScheduler(ctx, initRes.Primary.RW)
+		evalScheduler := evalrunner.StartScheduler(ctx, initRes.Primary.RW)
+		if pausedTenants != nil {
+		}
 	}
 
 	// ─── Channel Connectors (Discord, Slack, Telegram) ──────────────
@@ -2958,6 +2996,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// MESSAGES_MONTHLY from the monitor directly rather than from a tenant
 		// config it will never see.
 		channelMgr.SetLicenseMonitor(enterprise.LicenseMonitorFromContext(ctx))
+		if pausedTenants != nil {
+			channelMgr.SetTenantActiveFn(pausedTenants.ActiveFn())
+		}
 
 		// Register platform connector factories
 		channelMgr.RegisterFactory(channelpkg.PlatformDiscord, discordpkg.Factory)
@@ -3051,6 +3092,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			} else {
 				logger.Info("issues: error-tracking service initialized")
 			}
+		}
+	}
+
+	if pausedTenants != nil {
+		var workloads pausedTenantWorkloads
+		if sandboxMgr != nil {
+			workloads = sandboxMgr
+		}
+		var connectors pausedTenantConnectors
+		if channelMgr != nil {
+			connectors = channelMgr
 		}
 	}
 
@@ -3460,7 +3512,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// via RunSamplingEvalRuleNow.
 			if evalRunner != nil {
 				evalRunner.SetScoreRecorder(scoreRecorder)
-				evalrunner.StartSamplingScheduler(ctx, evalRunner)
+				samplingScheduler := evalrunner.StartSamplingScheduler(ctx, evalRunner)
+				if pausedTenants != nil {
+				}
 				logger.Info("sampling eval scheduler enabled (online eval on production traces)")
 			}
 			logger.Info("autoscorer: outcome scoring pipeline enabled for agent turns")

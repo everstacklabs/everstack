@@ -273,6 +273,9 @@ func mapLifecycleError(err error) error {
 		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, sandbox.ErrLifecycleTransitionRejected):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, sandbox.ErrTenantPaused),
+		errors.Is(err, sandbox.ErrSandboxBillingRequired):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, sandbox.ErrConcurrentSandboxLimit):
 		return connect.NewError(connect.CodeResourceExhausted, err)
 	case errors.Is(err, sandbox.ErrUnsupportedSandboxSize):

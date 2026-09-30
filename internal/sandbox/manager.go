@@ -25,6 +25,15 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
+// ErrTenantPaused is returned before compute allocation when the tenant's
+// managed instance is paused (over its plan's instance limit, or stopped by
+// the user). A paused instance must not run any compute until it is resumed.
+var ErrTenantPaused = errors.New("instance is paused: over plan instance limit or stopped; resume it to run sandboxes")
+
+// tenantActiveCheckTimeout bounds the paused-tenant lookup on paths that have
+// no request context of their own.
+const tenantActiveCheckTimeout = 2 * time.Second
+
 // ErrConcurrentSandboxLimit is returned before allocating compute when the
 // current instance has used every concurrent sandbox slot in its plan.
 var ErrConcurrentSandboxLimit = errors.New("concurrent sandbox limit reached")
@@ -96,6 +105,11 @@ type SandboxManager struct {
 	// paid sandbox compute. Nil means this is a self-hosted/local manager where
 	// central Everstack billing does not apply.
 	sandboxBillingResolver atomic.Pointer[func(tenantID string) bool]
+
+	// tenantActiveFn reports whether a tenant's managed instance may run
+	// compute (false = paused). Nil means every tenant is active, which is
+	// the self-hosted default.
+	tenantActiveFn atomic.Pointer[func(ctx context.Context, tenantID string) bool]
 
 	// managedMachineProfiles requires every newly allocated managed sandbox to
 	// match the fixed, publicly priced resource tuples. It remains false for
@@ -2847,7 +2861,44 @@ func (m *SandboxManager) ValidateSandboxMachineProfile(config SandboxConfig, ten
 	return ValidateManagedMachineProfile(config, m.resolveTenantTier(tenantID))
 }
 
+// SetTenantActiveFn installs the paused-instance gate. fn returns false when
+// the tenant's instance is paused and must not run compute. Passing nil treats
+// every tenant as active. Safe for concurrent use.
+func (m *SandboxManager) SetTenantActiveFn(fn func(ctx context.Context, tenantID string) bool) {
+	if fn == nil {
+		m.tenantActiveFn.Store(nil)
+		return
+	}
+	m.tenantActiveFn.Store(&fn)
+}
+
+// TenantActive reports whether the tenant may run compute. Blank tenants and
+// managers without a gate are active.
+func (m *SandboxManager) TenantActive(ctx context.Context, tenantID string) bool {
+	if m == nil || strings.TrimSpace(tenantID) == "" {
+		return true
+	}
+	ptr := m.tenantActiveFn.Load()
+	if ptr == nil {
+		return true
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, tenantActiveCheckTimeout)
+	defer cancel()
+	return (*ptr)(ctx, tenantID)
+}
+
+// RequireSandboxBilling rejects allocation/revival when the managed tenant's
+// instance is paused (ErrTenantPaused), or when it has neither starter credit
+// nor an active usage billing arrangement (ErrSandboxBillingRequired).
 func (m *SandboxManager) RequireSandboxBilling(tenantID string) error {
+	if !m.TenantActive(context.Background(), tenantID) {
+		logger.WithFields("tenant_id", tenantID).
+			Info("sandbox_manager: compute refused; instance is paused")
+		return ErrTenantPaused
+	}
 	ptr := m.sandboxBillingResolver.Load()
 	if ptr == nil {
 		return nil
@@ -3225,8 +3276,16 @@ func (m *SandboxManager) SuspendTenantAgents(ctx context.Context, tenantID strin
 // status, the reconciler skips it by design, and neither wake path will accept
 // it. Recovery therefore has to come from the same loop that suspended them,
 // which re-evaluates access every tick.
+//
+// A paused instance is left parked: the billing loop calls this for every
+// billing-allowed tenant, and un-parking here would undo the pause sweep.
 func (m *SandboxManager) ResumeTenantAgents(ctx context.Context, tenantID string) (int, error) {
 	if m == nil || m.db == nil || strings.TrimSpace(tenantID) == "" {
+		return 0, nil
+	}
+	if !m.TenantActive(ctx, tenantID) {
+		logger.WithFields("tenant_id", tenantID).
+			Debug("sandbox_manager: not resuming agents; instance is paused")
 		return 0, nil
 	}
 	result, err := m.db.ExecContext(ctx, `
