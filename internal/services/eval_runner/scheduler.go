@@ -22,6 +22,16 @@ type Scheduler struct {
 	pollInterval time.Duration
 	parser       cron.Parser
 	leaderKey    string
+	tenantGate   tenantGate
+}
+
+// SetTenantActiveFn installs the check that skips paused tenants. A paused
+// tenant's due schedules create no eval run; their next_run_at is advanced to
+// the next future slot exactly as a normal run would, so they neither stay
+// due forever nor fire a backlog burst on resume. nil treats every tenant as
+// active. Safe for concurrent use.
+func (s *Scheduler) SetTenantActiveFn(fn func(ctx context.Context, tenantID string) bool) {
+	s.tenantGate.set(fn)
 }
 
 // StartScheduler creates and starts the eval scheduler polling loop.
@@ -132,6 +142,19 @@ func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now 
 		logger.WithError(err).Warn("scheduler: bad cron for schedule ", sched.ID)
 		if _, updateErr := s.db.ExecContext(ctx, `UPDATE eval_schedules SET enabled = FALSE, updated_at = NOW() WHERE id = $1`, sched.ID); updateErr != nil {
 			return fmt.Errorf("disable invalid eval schedule: %w", updateErr)
+		}
+		return nil
+	}
+
+	if !s.tenantGate.active(ctx, sched.TenantID) {
+		logger.WithFields("tenant_id", sched.TenantID, "schedule_id", sched.ID).
+			Info("scheduler: tenant paused, skipping eval schedule")
+		if _, err := s.db.ExecContext(ctx, `
+		UPDATE eval_schedules
+		SET next_run_at = $2, updated_at = NOW()
+		WHERE id = $1
+	`, sched.ID, nextRun); err != nil {
+			return fmt.Errorf("advance paused eval schedule: %w", err)
 		}
 		return nil
 	}
