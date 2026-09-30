@@ -86,7 +86,11 @@ func authenticatedOrganizationSlug(r *http.Request) string {
 		}
 		return ""
 	}
-	if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok && principal == strings.TrimSpace(scope.OrganizationID) {
+	// The gateway's cookie auth installs the instance id as the tenant and
+	// the verified organization in the scope; a self-hosted-style org
+	// principal matches the organization.
+	if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok &&
+		(principal == strings.TrimSpace(scope.InstanceID) || principal == strings.TrimSpace(scope.OrganizationID)) {
 		return strings.TrimSpace(scope.OrganizationSlug)
 	}
 	return ""

@@ -13,7 +13,7 @@ import (
 )
 
 func TestEmbeddedSPAHandlerInjectsRuntimeEnvIntoExactRootIndex(t *testing.T) {
-	req = req.WithContext(contextkeys.WithRequestInstanceScope(authedAs(req.Context(), "org-1"), contextkeys.RequestInstanceScope{
+	req = req.WithContext(contextkeys.WithRequestInstanceScope(authedAs(req.Context(), "instance-1"), contextkeys.RequestInstanceScope{
 		InstanceID: "instance-1", OrganizationID: "org-1", OrganizationSlug: "everstack",
 	}))
 	recorder := httptest.NewRecorder()

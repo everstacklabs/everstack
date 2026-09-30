@@ -564,23 +564,22 @@ func (s *SelfHostedAuthService) RevokeInvitation(ctx context.Context, invitation
 	if invitation == nil {
 		return ErrInvitationNotFound
 	}
+	// An organization-less invitation belongs to its inviter's organization,
+	// and only when the inviter has exactly one (same rule as the listing).
+	invitationOrg := invitation.OrganizationID
+	if invitationOrg == nil && invitation.InvitedBy != nil {
+		inviterOrgs, err := s.orgRepo.ListByUserID(ctx, *invitation.InvitedBy)
+		if err != nil {
+			return fmt.Errorf("failed to load inviter memberships: %w", err)
+		}
+		if len(inviterOrgs) == 1 {
+			id := inviterOrgs[0].ID
+			invitationOrg = &id
+		}
+	}
 	owned := false
 	for _, orgID := range managedOrgIDs {
-		if invitation.OrganizationID != nil {
-			if *invitation.OrganizationID == orgID {
-				owned = true
-				break
-			}
-			continue
-		}
-		if invitation.InvitedBy == nil {
-			continue
-		}
-		inviter, err := s.orgRepo.GetMember(ctx, orgID, *invitation.InvitedBy)
-		if err != nil {
-			return fmt.Errorf("failed to load inviter membership: %w", err)
-		}
-		if inviter != nil {
+		if invitationOrg != nil && *invitationOrg == orgID {
 			owned = true
 			break
 		}

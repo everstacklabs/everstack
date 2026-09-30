@@ -133,7 +133,7 @@ func TestBuildRuntimeEnvScriptOmitsOrganizationSlugWithoutMatchingPrincipal(t *t
 
 func TestBuildRuntimeEnvScriptIncludesVerifiedHostOrganizationSlug(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "https://instance-abc123.dev.eu-gra-1.everstack.ai/", nil)
-	req = req.WithContext(contextkeys.WithRequestInstanceScope(authedAs(req.Context(), "org-1"), contextkeys.RequestInstanceScope{
+	req = req.WithContext(contextkeys.WithRequestInstanceScope(authedAs(req.Context(), "instance-1"), contextkeys.RequestInstanceScope{
 		InstanceID: "instance-1", OrganizationID: "org-1", OrganizationSlug: "everstack",
 	}))
 
