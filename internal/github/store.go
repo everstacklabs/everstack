@@ -221,7 +221,7 @@ func (s *Store) GetInstallationForTenant(ctx context.Context, tenantID string, i
 
 // ClaimInstallation links an installation to tenantID and activates it, but
 // only when the installation is unclaimed (a pending row from the shared
-// legacy app's webhook, tenant_id = '') or already belongs to tenantID. An
+// legacy app's webhook, empty tenant_id) or already belongs to tenantID. An
 // installation owned by another tenant is never re-pointed; that case and a
 // missing installation both return ErrInstallationNotFound so the caller
 // learns nothing about other tenants' installations.
