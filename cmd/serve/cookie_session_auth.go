@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -403,11 +404,17 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 	if label == "" {
 		return contextkeys.RequestInstanceScope{}, fmt.Errorf("empty host label")
 	}
+	if unknownHostCache.known(db, label) {
+		return contextkeys.RequestInstanceScope{}, sql.ErrNoRows
+	}
 
 	var scope contextkeys.RequestInstanceScope
 	err := db.GetContext(ctx, &scope,
 		label)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			unknownHostCache.remember(db, label)
+		}
 		return contextkeys.RequestInstanceScope{}, err
 	}
 	return scope, nil
