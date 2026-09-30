@@ -239,9 +239,13 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		})
 	}
 
+	type streamOptions struct {
+		IncludeUsage bool `json:"include_usage"`
+	}
 	type streamReq struct {
 		openaiChatReq
-		Stream bool `json:"stream"`
+		Stream        bool           `json:"stream"`
+		StreamOptions *streamOptions `json:"stream_options,omitempty"`
 	}
 	oReq := streamReq{
 		openaiChatReq: openaiChatReq{
@@ -249,6 +253,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 			Messages: messages,
 		},
 		Stream: true,
+		// Ask for the final usage chunk: without it a platform-key stream
+		// can only be billed on an estimate.
+		StreamOptions: &streamOptions{IncludeUsage: true},
 	}
 	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		temperature := req.Sampling.Temperature
@@ -264,32 +271,18 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	oReq.FrequencyPenalty = req.Sampling.FrequencyPenalty
 	oReq.PresencePenalty = req.Sampling.PresencePenalty
 
-	body, _ := json.Marshal(oReq)
-	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
-
-	authValue := p.cfg.AuthHeaderValue
-	if authValue == "" {
-		authValue = "Bearer " + p.cfg.APIKey
-	} else {
-		authValue = strings.ReplaceAll(authValue, "{api_key}", p.cfg.APIKey)
+	resp, err := p.sendStream(ctx, oReq, req.Model)
+	if err == nil && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) {
+		// An upstream that rejects stream_options gets one retry without
+		// it; the billing seam then settles an estimate for the stream.
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if !strings.Contains(strings.ToLower(string(bodyBytes)), "stream_options") {
+			return fmt.Errorf("%s stream error: %s", p.name, string(bodyBytes))
+		}
+		oReq.StreamOptions = nil
+		resp, err = p.sendStream(ctx, oReq, req.Model)
 	}
-	headerName := p.cfg.AuthHeaderName
-	if headerName == "" {
-		headerName = "Authorization"
-	}
-	httpReq.Header.Set(headerName, authValue)
-	httpReq.Header.Set("Content-Type", "application/json")
-
-	cid := correlation.GetCorrelationID(ctx)
-	logger.WithFields(
-		"provider", p.name,
-		"endpoint", p.cfg.BaseURL+"/chat/completions",
-		"model", req.Model,
-		"stream", true,
-		"correlation_id", cid,
-	).Info("provider stream request issued")
-
-	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return err
 	}
@@ -418,4 +411,40 @@ func (p *Provider) SupportsModel(model string) bool {
 		}
 	}
 	return false
+}
+
+// sendStream issues one streaming chat request with payload.
+func (p *Provider) sendStream(ctx context.Context, payload any, model string) (*http.Response, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+
+	authValue := p.cfg.AuthHeaderValue
+	if authValue == "" {
+		authValue = "Bearer " + p.cfg.APIKey
+	} else {
+		authValue = strings.ReplaceAll(authValue, "{api_key}", p.cfg.APIKey)
+	}
+	headerName := p.cfg.AuthHeaderName
+	if headerName == "" {
+		headerName = "Authorization"
+	}
+	httpReq.Header.Set(headerName, authValue)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	cid := correlation.GetCorrelationID(ctx)
+	logger.WithFields(
+		"provider", p.name,
+		"endpoint", p.cfg.BaseURL+"/chat/completions",
+		"model", model,
+		"stream", true,
+		"correlation_id", cid,
+	).Info("provider stream request issued")
+
+	return p.client.Do(httpReq)
 }

@@ -2,8 +2,11 @@ package billing
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
+
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/everstacklabs/everstack/internal/billingmeter"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -133,4 +136,22 @@ func (p *fakeResponsesProvider) CreateResponseStream(ctx context.Context, req gw
 
 func tenantCtx(tenant string) context.Context {
 	return correlation.WithCorrelationID(contextkeys.WithTenantID(context.Background(), tenant), "corr-1")
+}
+
+type noUsageChatStream struct{ *fakeProvider }
+
+func (p *noUsageChatStream) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	p.calls++
+	out := strings.Repeat("o", 400) // 100 estimated output tokens
+	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(out))
+	msg.ToolCalls = []gw.ToolCall{{Function: gw.ToolCallFunction{Name: "", Arguments: strings.Repeat("a", 40)}}} // +10
+	return onChunk(gw.ChatResponseChunk{Model: req.Model, Choices: []gw.ChoiceDelta{{Delta: msg}}})
+}
+
+func counterValue(c interface{ Write(*dto.Metric) error }) float64 {
+	m := &dto.Metric{}
+	if err := c.Write(m); err != nil {
+		return -1
+	}
+	return m.GetCounter().GetValue()
 }

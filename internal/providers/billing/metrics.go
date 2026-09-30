@@ -18,4 +18,10 @@ var (
 		Name: "billing_unpriced_after_dispatch_total",
 		Help: "Served platform-key attempts that could not be priced after dispatch; spend unbilled.",
 	}, []string{"provider", "modality"})
+	// usageEstimated counts served platform attempts that reported no
+	// usage and were settled on the gateway's character estimate instead.
+	usageEstimated = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "billing_usage_estimated_total",
+		Help: "Served platform-key attempts settled on an estimate because the provider reported no usage.",
+	}, []string{"provider", "modality"})
 )

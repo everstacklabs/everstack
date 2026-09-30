@@ -74,16 +74,17 @@ type qwenToolFuncDef struct {
 }
 
 type qwenChatReq struct {
-	Model          string        `json:"model"`
-	Messages       []qwenMessage `json:"messages"`
-	Tools          []qwenTool    `json:"tools,omitempty"`
-	Temperature    *float64      `json:"temperature,omitempty"`
-	TopP           *float64      `json:"top_p,omitempty"`
-	TopK           *int          `json:"top_k,omitempty"`
-	MaxTokens      int           `json:"max_tokens,omitempty"`
-	EnableThinking *bool         `json:"enable_thinking,omitempty"`
-	ThinkingBudget *int          `json:"thinking_budget,omitempty"`
-	Stream         bool          `json:"stream,omitempty"`
+	Model          string         `json:"model"`
+	Messages       []qwenMessage  `json:"messages"`
+	Tools          []qwenTool     `json:"tools,omitempty"`
+	Temperature    *float64       `json:"temperature,omitempty"`
+	TopP           *float64       `json:"top_p,omitempty"`
+	TopK           *int           `json:"top_k,omitempty"`
+	MaxTokens      int            `json:"max_tokens,omitempty"`
+	EnableThinking *bool          `json:"enable_thinking,omitempty"`
+	ThinkingBudget *int           `json:"thinking_budget,omitempty"`
+	Stream         bool           `json:"stream,omitempty"`
+	StreamOptions  *streamOptions `json:"stream_options,omitempty"`
 }
 
 type qwenChatResp struct {
@@ -280,6 +281,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		Messages: convertMessages(req.Messages),
 		Tools:    convertTools(req.Tools),
 		Stream:   true,
+		// Ask for the final usage chunk so platform-key streams bill on
+		// reported tokens, not the billing seam's estimate.
+		StreamOptions: &streamOptions{IncludeUsage: true},
 	}
 	applyQwenSampling(&qReq, req.Sampling)
 
@@ -587,4 +591,10 @@ func (p *Provider) SupportsModel(model string) bool {
 		}
 	}
 	return false
+}
+
+// streamOptions asks an OpenAI-compatible endpoint to append a usage chunk
+// to the stream.
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }

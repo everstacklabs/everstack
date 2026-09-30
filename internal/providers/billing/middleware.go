@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -87,6 +88,9 @@ type attempt struct {
 	modality string
 	model    string
 	internal bool
+	// estimated marks a unit settled on the character estimate because
+	// the provider reported no usage.
+	estimated bool
 }
 
 // Chat meters one unary chat attempt.
@@ -105,6 +109,14 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 	}
 	var usage *gw.Usage
 	var model string
+	outChars := 0
+	switch {
+	case usage != nil:
+	case err == nil:
+		in, out := estimatePromptTokens(req), estimateTokens(outChars)
+		a.estimated = true
+		usageEstimated.WithLabelValues(m.inner.Name(), a.modality).Inc()
+	}
 	return err
 }
 
@@ -151,4 +163,54 @@ func (m *responsesMiddleware) CreateResponseStream(ctx context.Context, req gw.C
 		return onChunk(resp)
 	})
 	return err
+}
+
+// Character-based token estimate for streams that report no usage: about
+// four characters per token, plus a small per-message overhead for roles and
+// tool calls. The same heuristic as the agent runtime's EstimateTokens
+// (internal/agents/runtime/token_counter.go), which this package cannot
+// import.
+const charsPerToken = 4
+
+func estimateTokens(chars int) int {
+	if chars <= 0 {
+		return 0
+	}
+	return (chars + charsPerToken - 1) / charsPerToken
+}
+
+func messageChars(msg gw.Message) int {
+	n := 0
+	for _, part := range msg.Content {
+		if part.Text != nil {
+			n += len(*part.Text)
+		}
+	}
+	for _, tc := range msg.ToolCalls {
+		n += len(tc.Function.Name) + len(tc.Function.Arguments)
+	}
+	return n
+}
+
+func estimatePromptTokens(req gw.ChatCompletionRequest) int {
+	chars := 0
+	for _, msg := range req.Messages {
+		chars += 16 + messageChars(msg)
+		for range msg.ToolCalls {
+			chars += 20
+		}
+	}
+	for _, tool := range req.Tools {
+		chars += len(tool.Function.Name) + len(tool.Function.Description)
+		if len(tool.Function.Parameters) > 0 {
+			if raw, err := json.Marshal(tool.Function.Parameters); err == nil {
+				chars += len(raw)
+			}
+		}
+	}
+	tokens := estimateTokens(chars)
+	if tokens < 1 {
+		tokens = 1
+	}
+	return tokens
 }
