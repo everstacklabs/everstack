@@ -2,6 +2,7 @@ package enterprise
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -135,6 +136,8 @@ func ceLimitsCopy() map[UsageType]int64 {
 	}
 	return limits
 }
+
+var ErrResourceLimit = errors.New("resource limit reached")
 
 func CheckResourceLimit(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, limitType UsageType, countQuery string, args []interface{}, delta int64, resourceName string) error {
 	ent := ResolveEntitlements(ctx, monitor)

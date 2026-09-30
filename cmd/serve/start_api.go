@@ -4129,6 +4129,11 @@ func reconcilerEnabled() bool {
 	return enabled
 }
 
+// sandboxOwnershipEnforceEnabled reports whether EVS_SANDBOX_OWNERSHIP_ENFORCE
+// explicitly asks for enforcement. The agents Server constructors already
+// enforce by default, so this can only turn enforcement on, never off; the
+// interceptor hard-rejects cross-tenant sandbox access whether or not the
+// variable is set.
 func sandboxOwnershipEnforceEnabled() bool {
 	v := strings.TrimSpace(strings.ToLower(os.Getenv("EVS_SANDBOX_OWNERSHIP_ENFORCE")))
 	return v == "1" || v == "true" || v == "yes" || v == "on"

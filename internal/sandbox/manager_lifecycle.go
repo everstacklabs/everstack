@@ -384,6 +384,11 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	if err := m.RequireConcurrentSandboxSlot(ctx, savedConfigForBilling.TenantID, sandboxID); err != nil {
 		return nil, err
 	}
+	// Fail fast before the reconciler handoff; each allocation path below
+	// (ExecuteRevive, or the claim path here) fits the size it provisions.
+	if _, err := m.fitExistingInstanceMachineProfile(*savedConfigForBilling); err != nil {
+		return nil, err
+	}
 	if m.delegateLifecycleToReconciler() {
 		if err := m.setDesiredStateSQL(ctx, sandboxID, "running"); err != nil {
 			return nil, err
@@ -430,6 +435,12 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to get saved config: %w", err)
 	}
+	fittedConfig, err := m.fitExistingInstanceMachineProfile(*savedConfig)
+	if err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
+		return nil, err
+	}
+	savedConfig = &fittedConfig
 	prevInst := m.findInstanceBySandboxID(sandboxID)
 
 	// Phase 2a: Create new container with same config
