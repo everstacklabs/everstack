@@ -281,7 +281,10 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 
 	// Self-hosted session auth: validate session cookie directly against DB
 	if i.sessionDB != nil {
-		if token := extractSessionCookie(hdr, "es_everstack_session"); token != "" {
+		// A cookie the tenant middleware already refused for this host (non
+		// member, or unresolved host on a managed gateway) must not be
+		// re-authenticated here as the user's own tenant (EVS-309).
+		if token := extractSessionCookie(hdr, "es_everstack_session"); token != "" && !contextkeys.IsTenantAuthRejected(ctx) {
 			if newCtx, ok := i.applySessionContext(ctx, token); ok {
 				logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Authenticated via self-hosted session cookie")
 				return newCtx, nil
@@ -363,8 +366,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	authorization := header.Get(common.Authorization)
 	token := strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
 	identity, err := i.cliTokens.Verify(token)
-	if err != nil || identity == nil ||
-		(identity.ClientID != "evs-cli" && identity.ClientID != "ewt-cli") {
+	if err != nil || identity == nil || !deviceauth.IsCLIClientID(identity.ClientID) {
 		return reject()
 	}
 
@@ -604,12 +606,19 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 // resolves the user's primary organisation id. Mirrors the HTTP middleware's
 // resolveSession; see that comment for the org-selection rationale.
 func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token string) sessionAuth {
-	if cached, ok := i.sessionCache.Load(token); ok {
+	// A hostname-selected instance changes the answer, so it is part of the
+	// cache key: the same cookie on tenant B's host must not reuse tenant A.
+	hostScope, hasHostScope := contextkeys.RequestInstanceScopeFromContext(ctx)
+	cacheKey := token
+	if hasHostScope {
+		cacheKey = token + "\x00" + hostScope.InstanceID
+	}
+	if cached, ok := i.sessionCache.Load(cacheKey); ok {
 		if entry, ok := cached.(sessionAuth); ok {
 			if time.Now().Before(entry.expiresAt) {
 				return entry
 			}
-			i.sessionCache.Delete(token)
+			i.sessionCache.Delete(cacheKey)
 		}
 	}
 
@@ -627,20 +636,45 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 		if !errors.Is(err, sql.ErrNoRows) {
 			logger.WithFields("error", err.Error()).Warn("apikey: self-hosted session DB lookup failed")
 		}
-		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(sessionCacheExpiration)})
+		i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(sessionCacheExpiration)})
 		return sessionAuth{}
 	}
 	if !time.Now().Before(sessionExpires) {
-		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(sessionCacheExpiration)})
+		i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(sessionCacheExpiration)})
 		return sessionAuth{}
 	}
 
 	var tenantID, role string
+	if hasHostScope {
+		// The Host selected an instance: the session is valid for THAT
+		// instance only if the user is a member of its organization. Never
+		// answer with a different tenant the user happens to belong to.
+		if err := i.sessionDB.QueryRowContext(queryCtx,
+			`SELECT COALESCE(om.role, '') FROM everstack.organization_members om
+			 WHERE om.user_id = $1 AND om.organization_id = $2::uuid
+			 LIMIT 1`, userID, hostScope.OrganizationID,
+		).Scan(&role); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				logger.WithFields("error", err.Error(), "user_id", userID).Warn("apikey: host membership lookup failed")
+			}
+			i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(sessionCacheExpiration)})
+			return sessionAuth{}
+		}
+		auth := sessionAuth{valid: true, userID: userID, tenantID: hostScope.InstanceID, role: role,
+			expiresAt: time.Now().Add(sessionCacheExpiration)}
+		i.sessionCache.Store(cacheKey, auth)
+		return auth
+	}
+
+	// No hostname-selected instance. Prefer instance_id from tenant_config
+	// (cloud multi-instance mode), deterministically ordered; fall back to
+	// organization_id for self-hosted (single-instance) deployments.
 	if err := i.sessionDB.QueryRowContext(queryCtx,
 		`SELECT tc.instance_id::text, COALESCE(om.role, '')
 		 FROM everstack.tenant_config tc
 		 JOIN everstack.organization_members om ON om.organization_id = tc.organization_id
 		 WHERE om.user_id = $1 AND tc.status = 'active'
+		 ORDER BY om.joined_at ASC, tc.instance_id ASC
 		 LIMIT 1`, userID,
 	).Scan(&tenantID, &role); err != nil {
 		// Reset so a partial scan from the failed first query cannot leak a stale
@@ -663,7 +697,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 		role:      role,
 		expiresAt: time.Now().Add(sessionCacheExpiration),
 	}
-	i.sessionCache.Store(token, auth)
+	i.sessionCache.Store(cacheKey, auth)
 	return auth
 }
 

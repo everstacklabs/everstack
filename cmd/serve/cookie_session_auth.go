@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/jmoiron/sqlx"
@@ -92,11 +94,18 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			// the RPCs behind it still succeed — a sign-out that is only
 			// skin deep.
 			if _, err := r.Cookie(authdomain.InstanceSignedOutCookie); err == nil {
+				// The marker is caller-controlled, so it must never be a
+				// way to skip host rejection: a signed-out browser gets no
+				// identity from ANY cookie, including the API-key
+				// interceptor's own (cached) cookie branch (EVS-309 review).
+				if len(readSessionTokens(r)) > 0 {
+					r = r.WithContext(contextkeys.WithTenantAuthRejected(r.Context()))
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
-			token := readSessionToken(r)
-			if token == "" {
+			tokens := readSessionTokens(r)
+			if len(tokens) == 0 {
 				if requestNeedsInstanceScope(r) {
 					next.ServeHTTP(w, withResolvedRequestInstance(r, dbFn()))
 					return
@@ -116,19 +125,31 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			lookupCtx, cancel := context.WithTimeout(r.Context(), 1*time.Second)
 			defer cancel()
 
+			// Try every alias: an invalid (stale) cookie under one name
+			// must neither shadow a valid one under another nor leave the
+			// request for a downstream cookie branch to re-authenticate.
 			var userID string
-			err := db.GetContext(lookupCtx, &userID,
-				`SELECT user_id::text FROM everstack.sessions
-				 WHERE token = $1 AND expires_at > NOW() LIMIT 1`, token)
-			if err != nil {
-				if err != sql.ErrNoRows {
-					logger.WithError(err).Debug("cookie_session_auth: lookup failed (non-row)")
+			for _, token := range tokens {
+				var uid string
+				err := db.GetContext(lookupCtx, &uid,
+					`SELECT user_id::text FROM everstack.sessions
+					 WHERE token = $1 AND expires_at > NOW() LIMIT 1`, token)
+				if err != nil {
+					if err != sql.ErrNoRows {
+						logger.WithError(err).Debug("cookie_session_auth: lookup failed (non-row)")
+					}
+					continue
 				}
-				next.ServeHTTP(w, r)
-				return
+				if uid != "" {
+					userID = uid
+					break
+				}
 			}
 			if userID == "" {
-				next.ServeHTTP(w, r)
+				// A session cookie was presented and none validated. Mark
+				// the request so the API-key interceptors do not honour a
+				// cached answer for the same cookie.
+				next.ServeHTTP(w, r.WithContext(contextkeys.WithTenantAuthRejected(r.Context())))
 				return
 			}
 
@@ -142,10 +163,11 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			var tenantOK bool
 			var requestInstance contextkeys.RequestInstanceScope
 
+			hostResolved := false
 			if host := r.Host; host != "" {
 				resolvedInstance, err := resolveInstanceFromHost(lookupCtx, db, host)
 				if err == nil && resolvedInstance.InstanceID != "" {
-					requestInstance = resolvedInstance
+					hostResolved = true
 					// Verify the authenticated user belongs to this
 					// instance's org before trusting the hostname.
 					var role string
@@ -154,11 +176,55 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 						 WHERE user_id = $1 AND organization_id = $2::uuid
 						 LIMIT 1`, userID, resolvedInstance.OrganizationID)
 					if membershipErr == nil {
+						// Only a verified member gets the host's instance
+						// scope. Stamping it before this check handed a
+						// non-member the victim's org/instance ids, which
+						// GetSession synthesis and GetLicenseMonitorStatus
+						// then echoed back (EVS-309).
+						requestInstance = resolvedInstance
 						tenantID = resolvedInstance.InstanceID
 						userRole = strings.TrimSpace(role)
 						tenantOK = true
 					}
 				}
+			}
+
+			if hostResolved && !tenantOK {
+				// The Host selected a real instance and this user is not a
+				// member of its organization (or the check failed). Fail
+				// closed: no identity, no tenant, no scope. Falling back to
+				// the user's own org would let them operate under a
+				// hostname they are not authorized for. The rejection marker
+				// stops the API-key interceptor's own cookie branch from
+				// re-authenticating the same cookie as the user's first
+				// tenant.
+				logger.WithFields(
+					"audit_event", true,
+					"event_type", "session.tenant.rejected",
+					"cloud_user_id", userID,
+					"host", r.Host,
+					"reason", "not a member of the host instance's organization",
+				).Info("cookie_session_auth: host membership rejected")
+				next.ServeHTTP(w, r.WithContext(contextkeys.WithTenantAuthRejected(r.Context())))
+				return
+			}
+
+			if !hostResolved && enterprise.ManagedGateway() {
+				// On a managed gateway every request belongs to a
+				// hostname-selected tenant. A Host that resolves to nothing
+				// must not drop into the self-hosted membership fallback:
+				// that path marked the request authenticated even with no
+				// tenant, which alone skips API-key and license validation
+				// on handlers that do no tenant check (EVS-309 review).
+				logger.WithFields(
+					"audit_event", true,
+					"event_type", "session.tenant.rejected",
+					"cloud_user_id", userID,
+					"host", r.Host,
+					"reason", "host does not resolve to a managed instance",
+				).Info("cookie_session_auth: unresolved host on managed gateway")
+				next.ServeHTTP(w, r.WithContext(contextkeys.WithTenantAuthRejected(r.Context())))
+				return
 			}
 
 			if !tenantOK {
@@ -188,11 +254,18 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 					}
 				}
 				if !tenantOK {
+					// No verified tenant: do not mark the request
+					// authenticated. The self-hosted API-key interceptor
+					// still recognises the cookie for pre-onboarding screens;
+					// this middleware only ever vouches for a verified
+					// membership.
 					logger.WithFields(
 						"cloud_user_id", userID,
 						"membership_count", len(memberships),
 						"header_org_present", headerOrg != "",
-					).Warn("cookie_session_auth: tenant unresolved — handler will return PermissionDenied")
+					).Warn("cookie_session_auth: tenant unresolved — request continues unauthenticated")
+					next.ServeHTTP(w, r)
+					return
 				}
 			}
 
@@ -224,7 +297,16 @@ func requestNeedsInstanceScope(r *http.Request) bool {
 	if strings.HasPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ") {
 		return true
 	}
+	// Token exchanges: the handler authenticates the presented code/token
+	// against the host-selected instance. The pre-auth status RPCs
+	// (GetLicenseMonitorStatus, GetGatewayInstanceStatus, GetTrialStatus)
+	// deliberately are NOT here: they have no legitimate consumer of an
+	// unauthenticated instance scope, and carrying one let a Host sweep
+	// read every tenant's ids and sandbox billing flag (EVS-309).
 	switch r.URL.Path {
+	case "/oauth/token", "/oauth/revoke",
+		"/everstack.auth.v1.AuthService/ExchangeDeviceCode":
+		return true
 	}
 
 	// The SPA handler injects instance-specific runtime configuration into HTML.
@@ -313,10 +395,7 @@ func pickActiveOrg(memberships []string, headerOrg string) (string, bool) {
 // Returns an error when the host doesn't match a known instance. The caller
 // falls back to org-membership resolution for self-hosted compatibility.
 func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (contextkeys.RequestInstanceScope, error) {
-	// Strip port if present.
-	if idx := strings.IndexByte(host, ':'); idx >= 0 {
-		host = host[:idx]
-	}
+	host = normalizeRequestHost(host)
 	label := host
 	if idx := strings.IndexByte(host, '.'); idx >= 0 {
 		label = host[:idx]
@@ -334,15 +413,29 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 	return scope, nil
 }
 
-// readSessionToken returns the first session-cookie value found, trying
-// each alias in priority order. Browsers may send multiple cookies with
-// the same name when a domain migration is in progress — we don't try to
-// disambiguate, the first valid one is enough for user_id resolution.
-func readSessionToken(r *http.Request) string {
+// normalizeRequestHost canonicalises a Host header before tenant lookup:
+// lowercase (DNS is case-insensitive, the DB compare is not), no port, no
+// trailing dot. Every host comparison must go through the same
+// normalization or an uppercased spelling of a real tenant misses the lookup
+// and lands in a different code path than the canonical spelling.
+func normalizeRequestHost(host string) string {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(host, ".")
+	return strings.ToLower(host)
+}
+
+// readSessionTokens returns every session-cookie value presented, in alias
+// priority order. Callers validate each in turn: a stale cookie under one
+// alias must not shadow a valid one under another.
+func readSessionTokens(r *http.Request) []string {
+	var tokens []string
 	for _, name := range cookieSessionCookieAliases {
 		if c, err := r.Cookie(name); err == nil && c.Value != "" {
-			return c.Value
+			tokens = append(tokens, c.Value)
 		}
 	}
-	return ""
+	return tokens
 }

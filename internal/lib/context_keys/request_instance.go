@@ -29,3 +29,20 @@ func RequestInstanceScopeFromContext(ctx context.Context) (RequestInstanceScope,
 	}
 	return scope, true
 }
+
+type tenantAuthRejectedKey struct{}
+
+// WithTenantAuthRejected records that host-based tenant resolution already
+// refused this request on a managed gateway: the Host resolved to no tenant,
+// or it resolved to a tenant the presented session's user is not a member
+// of. Later cookie/session re-authentication paths must not turn such a
+// request into "authenticated as the user's own first tenant" (EVS-309).
+func WithTenantAuthRejected(ctx context.Context) context.Context {
+	return context.WithValue(ctx, tenantAuthRejectedKey{}, true)
+}
+
+// IsTenantAuthRejected reports whether WithTenantAuthRejected was applied.
+func IsTenantAuthRejected(ctx context.Context) bool {
+	v, _ := ctx.Value(tenantAuthRejectedKey{}).(bool)
+	return v
+}

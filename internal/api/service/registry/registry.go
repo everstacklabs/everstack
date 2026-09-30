@@ -45,7 +45,9 @@ func New(policy AuthPolicy) *Registry {
 	toSet := func(services []string) map[string]struct{} {
 		m := make(map[string]struct{}, len(services))
 		for _, s := range services {
-			// normalize to "/<fqdn>/" so it matches req.Spec().Procedure prefix
+			if s = strings.Trim(strings.TrimSpace(s), "/"); s == "" {
+				continue
+			}
 			m["/"+s+"/"] = struct{}{}
 		}
 		return m
