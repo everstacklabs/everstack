@@ -34,6 +34,12 @@ func (fakeGatewayService) FileDescriptor() protoreflect.FileDescriptor {
 	return gatewaypb.File_everstack_gateway_v1_gateway_proto
 }
 
+// Billing calls GetUpgradeCallbackSecret on the gateway with M2M headers
+// and no API key. Since #772 the API-key interceptor ignores M2M headers
+// entirely and the procedure is policy-bypassed instead; this drives the
+// exact call billing makes (real HMAC headers, no API key) through the
+// registry-built chain so that path cannot regress again (it did once,
+// via a doubled service prefix: 502 during upgrade-session creation).
 func TestBuildInterceptors_M2MSignedGatewayCallPassesAPIKeyGate(t *testing.T) {
 	const procedure = "/everstack.gateway.v1.GatewayService/GetUpgradeCallbackSecret"
 	reg := New(AuthPolicy{M2MServices: []string{"/everstack.gateway.v1.GatewayService/"}, JWTServices: []string{""}})
