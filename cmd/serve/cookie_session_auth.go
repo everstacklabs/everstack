@@ -24,6 +24,11 @@ import (
 // is symmetric between cookie auth and API-key auth.
 const activeOrgHeader = "x-org-id"
 
+// instanceTokenExchangePath is where the cloud sends the browser with a
+// short-lived instance-exchange token (internal/auth/selfhosted/transport
+// handleTokenExchange).
+const instanceTokenExchangePath = "/api/auth/exchange"
+
 // cookieSessionCookieAliases mirrors tenant_middleware.tenantSessionCookieAliases
 // in the services binary. The gateway accepts the same set so a session
 // minted by either pod is honored on the same browser.
@@ -80,6 +85,20 @@ type cookieOrganizationMembership struct {
 func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The cloud instance-token exchange authenticates the presented
+			// token against the host-selected instance, so it needs that
+			// instance regardless of which cookies the browser carries: a
+			// user arriving from the cloud login holds the parent-domain
+			// cloud cookie, one re-entering after sign-out holds the
+			// signed-out marker, and one whose session expired holds a dead
+			// cookie. Every cookie branch below would drop the host scope,
+			// so resolve it here and skip cookie enrichment entirely: the
+			// handler never reads cookie identity, and host resolution alone
+			// does not mark the request authenticated.
+			if r.URL.Path == instanceTokenExchangePath {
+				next.ServeHTTP(w, withResolvedRequestInstance(r, dbFn()))
+				return
+			}
 			// Cheap short-circuits first so we never call dbFn() (or
 			// hit the DB) on requests that don't need enrichment.
 			if uid := contextkeys.CloudUserIDFromContext(r.Context()); uid != "" {
