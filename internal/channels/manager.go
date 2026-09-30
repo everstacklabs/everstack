@@ -116,6 +116,13 @@ type ChannelManager struct {
 	// does not run a COUNT over the tenant's month on every inbound message.
 	messageCountMu sync.Mutex
 	messageCounts  map[string]*cachedMessageCount
+
+	// tenantActive reports whether a tenant (in managed Cloud, its instance)
+	// may run work. Connectors dial out (Slack socket mode, Telegram long
+	// polling, Discord gateway) and never pass the HTTP pause guard, so the
+	// manager checks it itself. Nil means every tenant is active.
+	tenantActiveMu sync.RWMutex
+	tenantActiveFn func(ctx context.Context, tenantID string) bool
 }
 
 // cachedMessageCount is one tenant's month-to-date message count. month is the
@@ -169,6 +176,97 @@ func NewChannelManager(store ChannelStore, sessionCreator SessionCreator, db *sq
 // Without it the manager meters messages but enforces no ceiling.
 func (m *ChannelManager) SetLicenseMonitor(monitor enterprise.LicenseMonitor) {
 	m.licenseMonitor = monitor
+}
+
+// SetTenantActiveFn installs the check that decides whether a tenant may run
+// channel connectors. fn returns true when the tenant may run; nil treats
+// every tenant as active.
+func (m *ChannelManager) SetTenantActiveFn(fn func(ctx context.Context, tenantID string) bool) {
+	m.tenantActiveMu.Lock()
+	m.tenantActiveFn = fn
+	m.tenantActiveMu.Unlock()
+}
+
+func (m *ChannelManager) tenantActive(ctx context.Context, tenantID string) bool {
+	m.tenantActiveMu.RLock()
+	fn := m.tenantActiveFn
+	m.tenantActiveMu.RUnlock()
+	if fn == nil {
+		return true
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return fn(ctx, tenantID)
+}
+
+// StopTenantConnectors stops every running connector owned by tenantID and
+// returns how many it stopped. The gateway's pause sweep calls it for paused
+// tenants; configs are untouched, so StartTenantConnectors brings them back.
+func (m *ChannelManager) StopTenantConnectors(ctx context.Context, tenantID string) int {
+	if tenantID == "" {
+		return 0
+	}
+	m.mu.RLock()
+	var ids []string
+	for id, ac := range m.connectors {
+		if ac.config.TenantID == tenantID {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.RUnlock()
+
+	for _, id := range ids {
+		m.stopConnector(id)
+		logger.WithFields("tenant_id", tenantID, "channel_config_id", id).
+			Info("channels: connector stopped (tenant paused)")
+	}
+	return len(ids)
+}
+
+// StartTenantConnectors starts every enabled, not-yet-running connector owned
+// by tenantID (respecting instance affinity) and returns how many it started.
+// Nothing else re-reads channel configs after Start, so this is how a
+// resumed tenant's connectors come back; it is idempotent and a no-op while
+// the tenant is still paused.
+func (m *ChannelManager) StartTenantConnectors(ctx context.Context, tenantID string) int {
+	if tenantID == "" || !m.tenantActive(ctx, tenantID) {
+		return 0
+	}
+	configs, err := m.store.ListEnabledChannelConfigs(ctx)
+	if err != nil {
+		logger.WithFields("tenant_id", tenantID).WithError(err).
+			Warn("channels: failed to load channel configs for tenant restart")
+		return 0
+	}
+
+	started := 0
+	for _, cfg := range configs {
+		if cfg == nil || cfg.TenantID != tenantID || !cfg.Enabled {
+			continue
+		}
+		if cfg.InstanceAffinity != "" && cfg.InstanceAffinity != m.instanceID {
+			continue
+		}
+		m.mu.RLock()
+		_, running := m.connectors[cfg.ID]
+		m.mu.RUnlock()
+		if running {
+			continue
+		}
+		if err := m.startConnector(cfg); err != nil {
+			logger.WithFields("tenant_id", tenantID, "channel", cfg.Name, "platform", cfg.Platform).WithError(err).
+				Warn("channels: failed to restart connector")
+			continue
+		}
+		m.mu.RLock()
+		_, running = m.connectors[cfg.ID]
+		m.mu.RUnlock()
+		if running {
+			started++
+		}
+	}
+	return started
 }
 
 // RegisterFactory registers a connector factory for a platform.
@@ -281,6 +379,15 @@ func (m *ChannelManager) GetAllStatuses() map[string]ConnectorStatus {
 }
 
 func (m *ChannelManager) startConnector(cfg *ChannelConfigRecord) error {
+	// A paused tenant gets no connector. Not an error: the config is valid
+	// and saves normally (ReloadConfig), and StartTenantConnectors starts it
+	// on resume.
+	if !m.tenantActive(m.ctx, cfg.TenantID) {
+		logger.WithFields("tenant_id", cfg.TenantID, "channel_config_id", cfg.ID, "channel", cfg.Name).
+			Info("channels: connector not started (tenant paused)")
+		return nil
+	}
+
 	platform := Platform(cfg.Platform)
 	factory, ok := m.factories[platform]
 	if !ok {
@@ -412,6 +519,19 @@ func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) 
 	m.mu.RUnlock()
 	if !ok {
 		return fmt.Errorf("connector not found for channel: %s", msg.ChannelConfigID)
+	}
+
+	// Running connectors do not re-check the pause, so drop inbound traffic
+	// for a paused tenant here, before metering or any agent/LLM work. The
+	// stored config is the trusted tenant identity.
+	tenantID := ac.config.TenantID
+	if tenantID == "" {
+		tenantID = msg.TenantID
+	}
+	if !m.tenantActive(ctx, tenantID) {
+		logger.WithFields("tenant_id", tenantID, "channel_config_id", msg.ChannelConfigID).
+			Debug("channels: dropped inbound message (tenant paused)")
+		return nil
 	}
 
 	if !m.meterMessage(ctx, msg) {
