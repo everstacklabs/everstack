@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/email/config"
 	"github.com/everstacklabs/everstack/internal/email/resend"
@@ -169,3 +170,5 @@ func (s *EmailService) SendWelcome(ctx context.Context, to, userName string) err
 	})
 	return err
 }
+
+const ()
