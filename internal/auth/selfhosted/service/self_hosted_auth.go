@@ -286,6 +286,15 @@ func (s *SelfHostedAuthService) SetCloudManaged(ctx context.Context, organizatio
 	return s.authConfigRepo.SetCloudManaged(ctx, organizationID, organizationSlug, workspaceID, workspaceSlug, gatewayURL)
 }
 
+// MarkCloudManaged records only that this instance is cloud-managed. Used by
+// a managed gateway, whose single auth_config row is shared by every tenant.
+func (s *SelfHostedAuthService) MarkCloudManaged(ctx context.Context) error {
+	if s.authConfigRepo == nil {
+		return nil
+	}
+	return s.authConfigRepo.MarkCloudManaged(ctx)
+}
+
 // CloudOrganizationSlug returns the cloud organization slug recorded when this
 // instance was connected to the cloud, or "" when it isn't known. Callers use
 // it to build cloud-side URLs (e.g. the instances picker to land on after an

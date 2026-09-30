@@ -6,17 +6,22 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/enterprise"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/jtiseen"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/hkdf"
 )
 
@@ -91,6 +96,25 @@ func (h *SelfHostedAuthHandler) handleTokenExchange(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Bind the token to this instance before consuming its jti, so a token
+	// presented at the wrong host is refused without burning the legitimate
+	// redemption. The cloud names the target in instance_url; a token is
+	// redeemable only on that host (and, on a managed gateway, only when the
+	// host resolves to an instance of the token's organization). Without
+	// this, a token minted for instance A (or for an attacker-chosen
+	// instance_url via CompleteInstanceConnect) opened a session on B.
+	requestScope, hasRequestScope := contextkeys.RequestInstanceScopeFromContext(r.Context())
+	if err := bindExchangeTokenToInstance(claims, r, requestScope, hasRequestScope, enterprise.ManagedGateway()); err != nil {
+		logger.WithFields(
+			"audit_event", true,
+			"event_type", "session.exchange.rejected",
+			"host", r.Host,
+			"reason", err.Error(),
+		).Warn("auth: instance token not bound to this instance")
+		http.Redirect(w, r, "/login?error=invalid_token", http.StatusFound)
+		return
+	}
+
 	// Single-use enforcement via jti. Closes the in-window-replay gap left
 	// by exp alone — even within the 60s exp window, the token can only
 	// redeem once. Without this, an attacker who intercepts the redirect
@@ -142,13 +166,80 @@ func (h *SelfHostedAuthHandler) handleTokenExchange(w http.ResponseWriter, r *ht
 	workspaceID, _ := claims["workspace_id"].(string)
 	workspaceSlug, _ := claims["workspace_slug"].(string)
 	instanceURL, _ := claims["instance_url"].(string)
-	if err := h.selfHostedSvc.SetCloudManaged(r.Context(), orgID, orgSlug, workspaceID, workspaceSlug, instanceURL); err != nil {
-		logger.WithError(err).Warn("auth: failed to persist cloud-managed auth mode")
-	}
 
 	h.selfHostedSvc.SetSessionCookieForRequest(w, r, session)
 	logger.Infof("auth: exchange - user %s authenticated on instance via cloud token", user.Email)
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// bindExchangeTokenToInstance verifies that an instance-exchange token was
+// issued for the instance serving this request. Both cloud mint paths
+// (instance-token and CompleteInstanceConnect) always set instance_url and
+// tokens live 60s, so a token without one is refused outright.
+//
+// The token's instance_url host must equal the request host. On a managed
+// gateway that host must also resolve to an instance (scope, set by the
+// gateway's host resolution) owned by the token's organization. A
+// self-hosted gateway is a single instance and may sit behind a proxy that
+// rewrites Host, so there X-Forwarded-Host is accepted too, matching how
+// handleCloudSignIn built the origin the cloud was told to return to.
+func bindExchangeTokenToInstance(claims jwt.MapClaims, r *http.Request, scope contextkeys.RequestInstanceScope, hasScope, managed bool) error {
+	instanceURL, _ := claims["instance_url"].(string)
+	instanceURL = strings.TrimSpace(instanceURL)
+	if instanceURL == "" {
+		return errors.New("token names no instance")
+	}
+	parsed, err := url.Parse(instanceURL)
+	if err != nil || parsed.Host == "" {
+		return errors.New("token instance_url is not an absolute URL")
+	}
+	tokenHost := normalizeExchangeHost(parsed.Host)
+	if tokenHost == "" {
+		return errors.New("token instance_url has no host")
+	}
+
+	hostMatches := tokenHost == normalizeExchangeHost(r.Host)
+	if !managed && !hostMatches {
+		if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {
+			hostMatches = tokenHost == normalizeExchangeHost(fwd)
+		}
+	}
+	if !hostMatches {
+		return errors.New("token was issued for a different instance")
+	}
+	if !managed {
+		return nil
+	}
+
+	if !hasScope {
+		return errors.New("request host is not a managed instance")
+	}
+	tokenOrg, _ := claims["organization_id"].(string)
+	if !sameOrganization(tokenOrg, scope.OrganizationID) {
+		return errors.New("token organization does not own this instance")
+	}
+	return nil
+}
+
+// sameOrganization reports whether a and b are the same, valid org UUID.
+func sameOrganization(a, b string) bool {
+	aID, err := uuid.Parse(strings.TrimSpace(a))
+	if err != nil {
+		return false
+	}
+	bID, err := uuid.Parse(strings.TrimSpace(b))
+	return err == nil && aID == bID
+}
+
+// normalizeExchangeHost canonicalises a host the same way the gateway's
+// tenant resolution does: lowercase, no port, no trailing dot.
+func normalizeExchangeHost(host string) string {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(host, ".")
+	return strings.ToLower(host)
 }
 
 func instanceOriginFromRequest(r *http.Request) string {
@@ -240,9 +331,35 @@ func (h *SelfHostedAuthHandler) handleCloudCallback(w http.ResponseWriter, r *ht
 		return
 	}
 
-	exch, err := exchangeLaunchCode(r.Context(), authSvcURL, masterKeyB64, code, instanceHost(r))
+	// The cloud bound the launch code to the host it redirected to. On a
+	// managed gateway, redeem it for the host this request was served and
+	// resolved on (normalized r.Host, never X-Forwarded-Host), and only when
+	// that host is one of our instances.
+	managed := enterprise.ManagedGateway()
+	callbackHost := instanceHost(r)
+	requestScope, hasRequestScope := contextkeys.RequestInstanceScopeFromContext(r.Context())
+	if managed {
+		if !hasRequestScope {
+			logger.WithFields("host", r.Host).Warn("auth: cloud-callback on a host that is not a managed instance")
+			http.Redirect(w, r, "/login?error=invalid_code", http.StatusFound)
+			return
+		}
+		callbackHost = normalizeExchangeHost(r.Host)
+	}
+
+	exch, err := exchangeLaunchCode(r.Context(), authSvcURL, masterKeyB64, code, callbackHost)
 	if err != nil {
 		logger.WithError(err).Warn("auth: cloud-callback launch-code exchange failed")
+		http.Redirect(w, r, "/login?error=invalid_code", http.StatusFound)
+		return
+	}
+	if managed && !sameOrganization(exch.OrganizationID, requestScope.OrganizationID) {
+		logger.WithFields(
+			"audit_event", true,
+			"event_type", "session.cloud_callback.rejected",
+			"host", r.Host,
+			"reason", "launch code organization does not own this instance",
+		).Warn("auth: cloud-callback launch code not bound to this instance")
 		http.Redirect(w, r, "/login?error=invalid_code", http.StatusFound)
 		return
 	}
@@ -274,12 +391,6 @@ func (h *SelfHostedAuthHandler) handleCloudCallback(w http.ResponseWriter, r *ht
 		logger.WithError(err).Error("auth: cloud-callback - CreateSession failed")
 		http.Redirect(w, r, "/login?error=session_error", http.StatusFound)
 		return
-	}
-
-	// Persist cloud-managed mode + workspace context so the rest of the
-	// instance knows it's running under the cloud's org/workspace identity.
-	if err := h.selfHostedSvc.SetCloudManaged(r.Context(), exch.OrganizationID, exch.OrganizationSlug, "", "", ""); err != nil {
-		logger.WithError(err).Warn("auth: cloud-callback - SetCloudManaged failed")
 	}
 
 	h.selfHostedSvc.SetSessionCookieForRequest(w, r, session)
@@ -345,7 +456,23 @@ func (h *SelfHostedAuthHandler) handleInstanceSignout(w http.ResponseWriter, r *
 	).Info("auth: instance signout")
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{})
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"redirect_to": instanceSignoutRedirect(h.signoutOrganizationSlug(r)),
+	})
+}
+
+// signoutOrganizationSlug names the org whose instances picker to land on
+// after sign-out. On a managed gateway the host-resolved instance knows its
+// own org; the auth_config row is shared by every tenant and must not be
+// consulted there.
+func (h *SelfHostedAuthHandler) signoutOrganizationSlug(r *http.Request) string {
+	if scope, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
+		return strings.TrimSpace(scope.OrganizationSlug)
+	}
+	if enterprise.ManagedGateway() {
+		return ""
+	}
+	return h.selfHostedSvc.CloudOrganizationSlug(r.Context())
 }
 
 // instanceSignoutRedirect builds the cloud URL to land on after an instance

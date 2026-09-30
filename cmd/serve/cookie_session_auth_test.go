@@ -622,3 +622,59 @@ func TestCookieSessionAuth_AliasesAllTriedThenRejected(t *testing.T) {
 		}
 	})
 }
+
+// The instance-token exchange binds the token to the host-resolved instance,
+// so the scope must reach the handler whatever cookies the browser carries:
+// the parent-domain cloud cookie (arriving from the cloud login), the
+// signed-out marker (re-entering after sign-out) or a dead session. None of
+// them may add cookie identity to the request.
+func TestCookieSessionAuth_InstanceTokenExchangeResolvesHostDespiteCookies(t *testing.T) {
+	cookieSets := map[string][]*http.Cookie{
+		"no cookies":         nil,
+		"cloud cookie":       {{Name: "es_everstack_session", Value: "cloud-tok"}},
+		"signed-out marker":  {{Name: "es_everstack_session", Value: "cloud-tok"}, {Name: authdomain.InstanceSignedOutCookie, Value: "1"}},
+		"stale local cookie": {{Name: "everstack_session", Value: "expired"}},
+	}
+	for _, path := range []string{"/api/auth/exchange?token=x", "/auth/cloud-callback?code=x"} {
+		for name, cookies := range cookieSets {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				db, mock, err := sqlmock.New()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				xdb := sqlx.NewDb(db, "sqlmock")
+				mock.ExpectQuery(`SELECT[\s\S]*tc\.instance_id::text[\s\S]*FROM everstack\.tenant_config AS tc`).
+					WithArgs("acme-a1b2c3").
+					WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).
+						AddRow("instance-a", "org-a", "acme"))
+
+				called := false
+				h := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					called = true
+					scope, ok := contextkeys.RequestInstanceScopeFromContext(r.Context())
+					if !ok || scope.InstanceID != "instance-a" || scope.OrganizationID != "org-a" {
+						t.Errorf("request instance scope = %+v, present=%t", scope, ok)
+					}
+					if uid := contextkeys.CloudUserIDFromContext(r.Context()); uid != "" {
+						t.Errorf("exchange request carries cookie identity %q", uid)
+					}
+					if contextkeys.IsTenantAuthenticated(r.Context()) {
+						t.Error("host resolution marked the exchange request authenticated")
+					}
+				}))
+				req := httptest.NewRequest(http.MethodGet, "https://acme-a1b2c3.eu-gra-1.everstack.ai"+path, nil)
+				for _, c := range cookies {
+					req.AddCookie(c)
+				}
+				h.ServeHTTP(httptest.NewRecorder(), req)
+				if !called {
+					t.Fatal("downstream handler not invoked")
+				}
+				if err := mock.ExpectationsWereMet(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
