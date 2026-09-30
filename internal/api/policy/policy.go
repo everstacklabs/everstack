@@ -42,6 +42,9 @@ func NewDefaultPolicy() *Policy {
 			"/everstack.gateway.v1.GatewayService/GetTrialStatus", // Needed by activation guard to check trial mode
 			"/everstack.gateway.v1.GatewayService/ActivationCallback",
 			"/everstack.gateway.v1.GatewayService/SubscriptionStatusCallback",
+			"/everstack.gateway.v1.GatewayService/GetLicenseMonitorStatus", // Pre-login callers get a redacted answer (handler checks auth)
+			// RefreshLicenseMonitor is deliberately absent: it triggers an
+			// upstream license refresh and must never be anonymous (EVS-324).
 			"/everstack.gateway.v1.GatewayService/GetPlans", // Billing page needs plan list for upgrade
 			// Billing verifies an upgrade's callback secret here. Possession of the
 			// secret is the credential; the reply is only its plan tier/period.
