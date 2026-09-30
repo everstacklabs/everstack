@@ -109,8 +109,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 	}()
 
-	meter := newInferenceMeter(ctx, base, correlationID)
-	defer meter.settle(ctx, span)
+	// Wallet metering happens at provider dispatch (internal/providers/billing):
+	// every attempt this handler makes, including fallback and parallel-race
+	// losers and every tool-loop iteration, is its own settle unit there.
 
 	// Tag trace span with tenant_id for cloud instance isolation
 	if tid := database.TenantSchemaFromContext(ctx); tid != "" {
@@ -460,8 +461,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				)
 				attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
-				meter.record(streamUsage.KeySource, costDetails.EstimatedUSD)
-
 				base.recordUsageMetrics(
 					int64(streamUsage.PromptTokens),
 					int64(streamUsage.CompletionTokens),
@@ -515,10 +514,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						"elapsed_ms", elapsed.Milliseconds(),
 						"retryable", retrypolicy.IsRetryable(err),
 					).Warn("stream attempt failed")
-					// G0 shadow: failed stream attempts report no usage.
-					// Count it, log-only.
-					meter.recordShadow(shadowRetryFailed, base.effectiveKeySource(ctx), 0)
-
 					// If auth error on first attempt, try key rotation before giving up on this alias
 					if a == 1 && retrypolicy.IsAuthenticationError(err) {
 						logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "error", err.Error()).Info("gateway: stream auth error, attempting key rotation")
@@ -557,8 +552,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							if !retrypolicy.IsAuthenticationError(err) {
 								break // Different error, stop rotating
 							}
-							// G0 shadow: failed rotation retry, no usage reported.
-							meter.recordShadow(shadowRetryFailed, base.effectiveKeySource(ctx), 0)
 							logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream key rotation failed")
 						}
 						// After all rotations, update lastErr and break to next alias
@@ -939,16 +932,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// If tool_choice was "required", the LLM would keep calling tools forever
 		norm.ToolChoice = nil
 
-		if resp.Usage.TotalTokens > 0 {
-			iterProvider := base.getProviderForModel(ctx, resp.Model)
-			iterCost := metrics.CalculateCostWithCacheTokens(
-				iterProvider, resp.Model,
-				resp.Usage.PromptTokens, resp.Usage.CompletionTokens,
-				resp.Usage.CacheReadCount(), resp.Usage.CacheWriteCount(),
-			)
-			meter.recordShadow(shadowToolLoop, resp.KeySource, iterCost.EstimatedUSD)
-		}
-
 		// Re-invoke the LLM with the updated conversation
 		resp, err = gw.HandleChat(ctx, base.routerFor(ctx), norm)
 
@@ -1036,8 +1019,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			resp.Usage.CacheWriteCount(),
 		)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
-
-		meter.record(resp.KeySource, costDetails.EstimatedUSD)
 
 		// Record Prometheus metrics for tokens and cost
 		fpmetrics.RecordTokens(int64(resp.Usage.PromptTokens), int64(resp.Usage.CompletionTokens))
@@ -1307,16 +1288,11 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						if fallbackSpan != nil {
 							fallbackSpan.SetStatus(codes.Ok, "parallel fallback succeeded")
 						}
-						rrCost := metrics.CalculateCostWithCacheTokens(
-							base.getProviderForModel(ctx, rr.Model), rr.Model,
-							rr.Usage.PromptTokens, rr.Usage.CompletionTokens,
-							rr.Usage.CacheReadCount(), rr.Usage.CacheWriteCount(),
-						)
+						// Winner and losers alike were metered at dispatch;
+						// only the first result is served.
 						select {
 						case resCh <- rr:
-							meter.recordShadow(shadowFallbackServed, rr.KeySource, rrCost.EstimatedUSD)
 						default:
-							meter.recordShadow(shadowParallelLoser, rr.KeySource, rrCost.EstimatedUSD)
 						}
 					} else {
 						if fallbackSpan != nil {
@@ -1421,15 +1397,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					)
 					span.SetStatus(codes.Ok, "fallback succeeded")
 
-					if rr.Usage.TotalTokens > 0 {
-						fbCost := metrics.CalculateCostWithCacheTokens(
-							base.getProviderForModel(ctx, rr.Model), rr.Model,
-							rr.Usage.PromptTokens, rr.Usage.CompletionTokens,
-							rr.Usage.CacheReadCount(), rr.Usage.CacheWriteCount(),
-						)
-						meter.recordShadow(shadowFallbackServed, rr.KeySource, fbCost.EstimatedUSD)
-					}
-
 					return send(attachFallbackInfo(toProtoResponse(rr), requestedModel, rr.Model, step.Name, fallbackAttempts))
 				} else {
 					last = e
@@ -1449,9 +1416,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						"elapsed_ms", elapsed.Milliseconds(),
 						"retryable", retrypolicy.IsRetryable(e),
 					).Warn("unary attempt failed")
-					// G0 shadow: the failed attempt reports no usage, so its
-					// upstream spend (if any) is invisible. Count it, log-only.
-					meter.recordShadow(shadowRetryFailed, base.effectiveKeySource(ctx), 0)
 					if !retrypolicy.IsRetryable(e) || a == attempts {
 						break
 					}
@@ -1737,7 +1701,6 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		}
 		costDetails := metrics.CalculateCost(providerName, model, inputTokens, 0, 0)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
-		reportShadowCost(ctx, base, correlationID, "Embeddings", shadowUnmeteredProcedure, base.effectiveKeySource(ctx), costDetails.EstimatedUSD)
 
 		// Calculate embedding magnitude for meaningful metrics
 		var magnitude float64
@@ -1891,7 +1854,6 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				fallbackProvider := base.getProviderForModel(ctx, rr.Model)
 				fallbackCost := metrics.CalculateCost(fallbackProvider, rr.Model, fallbackTokens, 0, 0)
 				base.recordUsageMetrics(int64(fallbackTokens), 0, fallbackCost.EstimatedUSD, 0, false)
-				reportShadowCost(ctx, base, correlationID, "Embeddings", shadowFallbackServed, base.effectiveKeySource(ctx), fallbackCost.EstimatedUSD)
 
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {
@@ -1946,8 +1908,6 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				seqFallbackProvider := base.getProviderForModel(ctx, rr.Model)
 				seqFallbackCost := metrics.CalculateCost(seqFallbackProvider, rr.Model, fallbackTokens, 0, 0)
 				base.recordUsageMetrics(int64(fallbackTokens), 0, seqFallbackCost.EstimatedUSD, 0, false)
-				// G0 shadow: see parallel fallback above.
-				reportShadowCost(ctx, base, correlationID, "Embeddings", shadowFallbackServed, base.effectiveKeySource(ctx), seqFallbackCost.EstimatedUSD)
 
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {

@@ -1,12 +1,18 @@
 package v1
 
 import (
+	"context"
 	"testing"
+
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
 )
 
+// The served key's Source label is derived from row ownership when the tenant
+// bundle is built, so a customer's own key can never read as platform because
+// of how its row was labelled, and a platform row never reads as BYOK.
 func TestServedKeyInputsDeriveBillingSourceFromOwnership(t *testing.T) {
 	tenant := "org-123"
 	tenantCfg := &provider_config.Configuration{ID: "cfg-tenant", OrganizationID: &tenant, ProviderName: "openai"}
@@ -52,20 +58,14 @@ func TestServedKeyInputsDeriveBillingSourceFromOwnership(t *testing.T) {
 		}
 	})
 
-	// End to end through the meter's own predicate: what the served key carries
-	// is what record() sees.
-	t.Run("meter bills only platform-owned keys", func(t *testing.T) {
-		bill := func(cfg *provider_config.Configuration, key *provider_api_keys.ProviderAPIKey) int64 {
-			for _, in := range servedKeyInputs(cfg, []*provider_api_keys.ProviderAPIKey{key}) {
-				m.record(in.Source, 1.0)
-			}
-			return m.micros
-		}
-		if got := bill(tenantCfg, unnamedTenantKey); got != 0 {
-			t.Fatalf("tenant-created unnamed key billed %d micros, want 0", got)
-		}
-		if got := bill(tenantCfg, namedTenantKey); got != 0 {
-			t.Fatalf("tenant-created named key billed %d micros, want 0", got)
+	// A NULL-owned row labelled "manual" is still the platform's key: the
+	// label must never make platform spend read as BYOK (the under-billing
+	// gap in the previous BillingSource, which returned the label).
+	t.Run("platform-owned rows labelled manual are still platform", func(t *testing.T) {
+		manualPlatform := &provider_api_keys.ProviderAPIKey{ID: "k-platform-manual", KeyName: "ops", KeyEncrypted: "sk-platform-2", Weight: 1, IsActive: true, Source: "manual"}
+		inputs := servedKeyInputs(platformCfg, []*provider_api_keys.ProviderAPIKey{manualPlatform})
+		if len(inputs) != 1 || inputs[0].Source != provider_api_keys.SourcePlatform {
+			t.Fatalf("manual-labelled platform key inputs = %+v, want %q", inputs, provider_api_keys.SourcePlatform)
 		}
 	})
 }

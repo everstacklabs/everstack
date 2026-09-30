@@ -291,6 +291,9 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	if err != nil {
 		return nil, err
 	}
+	if err != nil {
+		return nil, err
+	}
 
 	reg := gw.NewRegistry()
 	modelMap := map[string]string{}
@@ -322,21 +325,6 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		}
 
 		provider := strings.ToLower(config.ProviderName)
-		if raw, ok := config.CustomSettings["decision_routing"]; ok {
-			var routing decision.RoutingConfig
-			if err := json.Unmarshal([]byte(raw), &routing); err != nil {
-				return nil, fmt.Errorf("invalid decision routing settings")
-			}
-			if err := routing.Validate(); err != nil {
-				return nil, err
-			}
-			if routing.Enabled {
-				if decisionRouting.Enabled {
-					return nil, fmt.Errorf("only one decision routing configuration may be enabled per tenant")
-				}
-				decisionRouting = routing
-			}
-		}
 
 		// Filter models only when whitelist enforcement is enabled.
 		// Shared/cloud mode uses DB-configured models directly.
