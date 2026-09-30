@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/providers/factory"
@@ -34,6 +35,16 @@ func init() {
 }
 func newFactory(name string) factory.ProviderFactory {
 	return func(in factory.AggregatedInput) (gw.Provider, error) {
+		// Decide does not pass the billing seam (it is not Chat, ChatStream
+		// or Embed) and decision models have no wallet price, so a
+		// platform-owned configuration (organization_id IS NULL on a managed
+		// gateway) never serves decisions: that would be free platform
+		// inference. Provenance comes from ownership, not key labels, so
+		// this also covers the legacy single-key path and rows labelled
+		// "config". Revisit when decision usage is priced and metered.
+		if in.BillingProvenance == billingmeter.ProvenancePlatform {
+			return nil, fmt.Errorf("%s requires a customer-owned key", name)
+		}
 		key := in.APIKey
 		if len(in.APIKeys) > 0 {
 			keys := []*provider_api_keys.ProviderAPIKey{}
