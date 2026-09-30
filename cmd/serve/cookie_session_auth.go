@@ -29,6 +29,11 @@ const activeOrgHeader = "x-org-id"
 // handleTokenExchange).
 const instanceTokenExchangePath = "/api/auth/exchange"
 
+// cloudCallbackPath is where the cloud relay sends the browser with a
+// single-use launch code (handleCloudCallback). Like the token exchange it
+// authenticates a credential against the host-selected instance.
+const cloudCallbackPath = "/auth/cloud-callback"
+
 // cookieSessionCookieAliases mirrors tenant_middleware.tenantSessionCookieAliases
 // in the services binary. The gateway accepts the same set so a session
 // minted by either pod is honored on the same browser.
@@ -85,8 +90,9 @@ type cookieOrganizationMembership struct {
 func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// The cloud instance-token exchange authenticates the presented
-			// token against the host-selected instance, so it needs that
+			// The cloud instance-token exchange and the launch-code callback
+			// authenticate the presented credential against the host-selected
+			// instance, so it needs that
 			// instance regardless of which cookies the browser carries: a
 			// user arriving from the cloud login holds the parent-domain
 			// cloud cookie, one re-entering after sign-out holds the
@@ -95,7 +101,7 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			// so resolve it here and skip cookie enrichment entirely: the
 			// handler never reads cookie identity, and host resolution alone
 			// does not mark the request authenticated.
-			if r.URL.Path == instanceTokenExchangePath {
+			if r.URL.Path == instanceTokenExchangePath || r.URL.Path == cloudCallbackPath {
 				next.ServeHTTP(w, withResolvedRequestInstance(r, dbFn()))
 				return
 			}

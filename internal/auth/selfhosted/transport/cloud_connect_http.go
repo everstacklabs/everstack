@@ -215,15 +215,20 @@ func bindExchangeTokenToInstance(claims jwt.MapClaims, r *http.Request, scope co
 		return errors.New("request host is not a managed instance")
 	}
 	tokenOrg, _ := claims["organization_id"].(string)
-	tokenOrgID, err := uuid.Parse(strings.TrimSpace(tokenOrg))
-	if err != nil {
-		return errors.New("token names no organization")
-	}
-	scopeOrgID, err := uuid.Parse(strings.TrimSpace(scope.OrganizationID))
-	if err != nil || scopeOrgID != tokenOrgID {
+	if !sameOrganization(tokenOrg, scope.OrganizationID) {
 		return errors.New("token organization does not own this instance")
 	}
 	return nil
+}
+
+// sameOrganization reports whether a and b are the same, valid org UUID.
+func sameOrganization(a, b string) bool {
+	aID, err := uuid.Parse(strings.TrimSpace(a))
+	if err != nil {
+		return false
+	}
+	bID, err := uuid.Parse(strings.TrimSpace(b))
+	return err == nil && aID == bID
 }
 
 // normalizeExchangeHost canonicalises a host the same way the gateway's
@@ -326,9 +331,35 @@ func (h *SelfHostedAuthHandler) handleCloudCallback(w http.ResponseWriter, r *ht
 		return
 	}
 
-	exch, err := exchangeLaunchCode(r.Context(), authSvcURL, masterKeyB64, code, instanceHost(r))
+	// The cloud bound the launch code to the host it redirected to. On a
+	// managed gateway, redeem it for the host this request was served and
+	// resolved on (normalized r.Host, never X-Forwarded-Host), and only when
+	// that host is one of our instances.
+	managed := enterprise.ManagedGateway()
+	callbackHost := instanceHost(r)
+	requestScope, hasRequestScope := contextkeys.RequestInstanceScopeFromContext(r.Context())
+	if managed {
+		if !hasRequestScope {
+			logger.WithFields("host", r.Host).Warn("auth: cloud-callback on a host that is not a managed instance")
+			http.Redirect(w, r, "/login?error=invalid_code", http.StatusFound)
+			return
+		}
+		callbackHost = normalizeExchangeHost(r.Host)
+	}
+
+	exch, err := exchangeLaunchCode(r.Context(), authSvcURL, masterKeyB64, code, callbackHost)
 	if err != nil {
 		logger.WithError(err).Warn("auth: cloud-callback launch-code exchange failed")
+		http.Redirect(w, r, "/login?error=invalid_code", http.StatusFound)
+		return
+	}
+	if managed && !sameOrganization(exch.OrganizationID, requestScope.OrganizationID) {
+		logger.WithFields(
+			"audit_event", true,
+			"event_type", "session.cloud_callback.rejected",
+			"host", r.Host,
+			"reason", "launch code organization does not own this instance",
+		).Warn("auth: cloud-callback launch code not bound to this instance")
 		http.Redirect(w, r, "/login?error=invalid_code", http.StatusFound)
 		return
 	}

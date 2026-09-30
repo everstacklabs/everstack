@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/oauthserver"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -262,6 +264,15 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 		return nil
 	}
 
+	// 3b. Managed gateway: the platform is the only authority on membership.
+	//     cookieSessionAuthMiddleware verified this user against the
+	//     host-selected instance's organization in the platform DB and put
+	//     that org (scope) and role in context. Gateway-local membership rows
+	//     are not maintained per tenant (logins no longer upsert them), so
+	//     they may be missing or name another tenant's org; the session is
+	//     scoped to exactly the host org with the platform role.
+	user = scopeManagedSessionToHostOrganization(ctx, user)
+
 	// 4. Final safety net for users whose local row exists but predates the
 	//    org feature. In cloud-relay mode the tenant_org context already
 	//    seeded an org, so this only kicks in for purely-self-hosted sessions.
@@ -277,6 +288,41 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 	}
 
 	return user
+}
+
+// scopeManagedSessionToHostOrganization replaces a session user's
+// organizations with the single host-selected organization and the role the
+// platform verified for it. It applies only on a managed gateway, and only
+// when the request was authenticated for the host instance; otherwise user is
+// returned unchanged.
+func scopeManagedSessionToHostOrganization(ctx context.Context, user *domain.UserWithOrganizations) *domain.UserWithOrganizations {
+	if user == nil || !enterprise.ManagedGateway() || !contextkeys.IsTenantAuthenticated(ctx) {
+		return user
+	}
+	scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx)
+	if !ok {
+		return user
+	}
+	orgID, err := uuid.Parse(scope.OrganizationID)
+	if err != nil {
+		return user
+	}
+	role := strings.TrimSpace(contextkeys.GetUserRole(ctx))
+	if role == "" {
+		role = "member"
+	}
+	membership := domain.OrganizationMembership{ID: orgID, Slug: scope.OrganizationSlug, Name: scope.OrganizationSlug, Role: role}
+	for _, local := range user.Organizations {
+		if local.ID == orgID && local.Name != "" {
+			membership.Name = local.Name
+			if membership.Slug == "" {
+				membership.Slug = local.Slug
+			}
+		}
+	}
+	scoped := *user
+	scoped.Organizations = []domain.OrganizationMembership{membership}
+	return &scoped
 }
 
 func sessionOrganizationID(ctx context.Context) string {
