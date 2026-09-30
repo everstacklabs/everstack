@@ -436,6 +436,24 @@ func (r *OrganizationRepository) List(ctx context.Context) ([]domain.Organizatio
 	return r.ListPaginated(ctx, 1000, 0)
 }
 
+// ListMembersBasicForOrg lists one organization's members. Team listings
+// must use this (scoped to the caller's organization), never ListAllMembers:
+// organization_members holds every organization in the database.
+func (r *OrganizationRepository) ListMembersBasicForOrg(ctx context.Context, orgID uuid.UUID) ([]OrganizationMemberBasic, error) {
+	query := `
+		SELECT user_id, role, created_at
+		FROM everstack.organization_members
+		WHERE organization_id = $1
+		ORDER BY created_at
+		LIMIT 1000
+	`
+	var members []OrganizationMemberBasic
+	if err := r.db.SelectContext(ctx, &members, query, orgID); err != nil {
+		return nil, err
+	}
+	return members, nil
+}
+
 // ListAllMembersPaginated lists all members across all organizations with pagination
 func (r *OrganizationRepository) ListAllMembersPaginated(ctx context.Context, limit, offset int) ([]OrganizationMemberBasic, error) {
 	if limit <= 0 {

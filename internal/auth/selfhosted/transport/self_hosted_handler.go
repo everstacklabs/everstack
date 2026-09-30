@@ -580,10 +580,17 @@ func (h *SelfHostedAuthHandler) ListTeamMembers(ctx context.Context, req *connec
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
 	}
 
-	if err != nil {
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
 
+	// Scope to the caller's own organizations; never list the whole table.
+	orgIDs := make([]uuid.UUID, 0, len(sessionUser.Organizations))
+	for _, org := range sessionUser.Organizations {
+		orgIDs = append(orgIDs, org.ID)
+	}
+	members, pending, err := h.selfHostedSvc.ListTeamMembers(ctx, orgIDs)
 	if err != nil {
 		logger.WithError(err).Error("auth: list team members failed")
 		return nil, connect.NewError(connect.CodeInternal, err)

@@ -463,3 +463,48 @@ type TeamMemberInfo struct {
 	Role     string
 	JoinedAt time.Time
 }
+
+// ListTeamMembers lists the members and pending invitations of the given
+// organizations, which must be the caller's own memberships. The table holds
+// every organization in the database, so an unscoped listing would hand any
+// signed-in user every other organization's members and invitees.
+func (s *SelfHostedAuthService) ListTeamMembers(ctx context.Context, orgIDs []uuid.UUID) ([]TeamMemberInfo, []repository.InvitationWithInviter, error) {
+	var members []repository.OrganizationMemberBasic
+	var pending []repository.InvitationWithInviter
+	seenOrg := make(map[uuid.UUID]bool, len(orgIDs))
+	for _, orgID := range orgIDs {
+		if orgID == uuid.Nil || seenOrg[orgID] {
+			continue
+		}
+		seenOrg[orgID] = true
+		orgMembers, err := s.orgRepo.ListMembersBasicForOrg(ctx, orgID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to list members: %w", err)
+		}
+		members = append(members, orgMembers...)
+		id := orgID
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to list invitations: %w", err)
+		}
+	}
+
+	var teamMembers []TeamMemberInfo
+	seenUser := make(map[uuid.UUID]bool, len(members))
+	for _, m := range members {
+		if seenUser[m.UserID] {
+			continue
+		}
+		seenUser[m.UserID] = true
+		user, err := s.userRepo.GetByID(ctx, m.UserID)
+		if err != nil || user == nil {
+			continue
+		}
+		teamMembers = append(teamMembers, TeamMemberInfo{
+			User:     user,
+			Role:     m.Role,
+			JoinedAt: m.CreatedAt,
+		})
+	}
+
+	return teamMembers, pending, nil
+}
