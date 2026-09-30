@@ -48,6 +48,7 @@ type CreditPricing struct {
 	RetentionPerGiBMonth    float64 `json:"retention_per_gib_month"`
 	ScoresPer1k             float64 `json:"scores_per_1k"`
 	ScoresPer1kFree         float64 `json:"scores_per_1k_free"`
+	ExtraInstancePerMonth   float64 `json:"extra_instance_per_month"`
 }
 
 // Plan defines a license and billing tier.
