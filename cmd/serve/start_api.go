@@ -681,6 +681,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	if managedGateway && cookieSessionAuthDB != nil {
 		pausedTenants = tenantstatus.New(cookieSessionAuthDB, tenantstatus.DefaultTTL)
+		// In-flight agent runs stop at their next iteration once paused.
+		agentrt.SetTenantActiveFn(pausedTenants.ActiveFn())
 	}
 
 	if managedGateway && cookieSessionAuthDB != nil {
