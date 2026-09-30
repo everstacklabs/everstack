@@ -33,7 +33,7 @@ func TestSPAHandlerInjectsRuntimeEnvIntoExactRootIndex(t *testing.T) {
 
 func requestWithOrganizationScope(t *testing.T) *http.Request {
 	t.Helper()
-	return req.WithContext(contextkeys.WithRequestInstanceScope(req.Context(), contextkeys.RequestInstanceScope{
+	return req.WithContext(contextkeys.WithRequestInstanceScope(authedAs(req.Context(), "org-1"), contextkeys.RequestInstanceScope{
 		InstanceID: "instance-1", OrganizationID: "org-1", OrganizationSlug: "everstack",
 	}))
 }
