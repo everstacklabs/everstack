@@ -302,6 +302,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if err != nil {
 		logger.WithFields("error", err.Error()).Error("CreateSandbox: failed to create sandbox")
 		telemetry.RecordError(span, err)
+		if errors.Is(err, sandbox.ErrTenantPaused) || errors.Is(err, sandbox.ErrSandboxBillingRequired) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
 		if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
 			return nil, connect.NewError(connect.CodeResourceExhausted, err)
 		}
