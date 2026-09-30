@@ -2708,7 +2708,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 			// Manifest flow endpoints (Dokploy-style): start + callback.
 			manifestHandler := ghpkg.NewManifestHandler(ghStore)
-			router.HandleFunc("/integrations/github/manifest/start", manifestHandler.Start).Methods("GET")
+			// Start binds the new app to the caller's tenant, so it needs an
+			// authenticated principal: the cloud cookie (cookieAuth, outer
+			// middleware), a self-hosted session cookie or an API key. The
+			// callback stays public; it is bound to Start's one-time state.
+			manifestAuthDB := cookieSessionAuthDB
+			if manifestAuthDB == nil {
+				manifestAuthDB = agentsDB
+			}
+			manifestStart := middleware.NewAPIKeyInterceptorWithSessionDB(false, manifestAuthDB).
+				WithAPIKeyValidation(http.HandlerFunc(manifestHandler.Start))
+			router.Handle("/integrations/github/manifest/start", manifestStart).Methods("GET")
 			router.HandleFunc("/integrations/github/callback", manifestHandler.Callback).Methods("GET")
 
 			// Dynamic per-tenant webhook path for manifest-created apps.

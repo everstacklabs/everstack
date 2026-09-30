@@ -1,0 +1,188 @@
+package v1
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jmoiron/sqlx"
+
+	"github.com/everstacklabs/everstack/internal/github"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/everstacklabs/everstack/pkg/tenant"
+)
+
+const (
+	ghOrgA = "11111111-1111-1111-1111-111111111111"
+	ghOrgB = "22222222-2222-2222-2222-222222222222"
+)
+
+var ghInstallationColumns = []string{
+	"id", "tenant_id", "installation_id", "account_login", "account_type", "app_id",
+	"permissions", "repository_selection", "status", "installed_by", "created_at", "updated_at",
+}
+
+func newGitHubTestServer(t *testing.T) (*Server, sqlmock.Sqlmock) {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	s := &Server{}
+	s.SetGitHubApp(nil, github.NewStore(sqlx.NewDb(db, "sqlmock")))
+	return s, mock
+}
+
+// sessionPrincipal mirrors what the session/API-key middleware installs for
+// a signed-in member of orgID.
+func sessionPrincipal(orgID string) context.Context {
+	ctx := contextkeys.WithUserID(context.Background(), "user-1")
+	ctx = contextkeys.WithTenantID(ctx, orgID)
+	return contextkeys.WithTenantAuthenticated(ctx)
+}
+
+// The admin UI's real request shape (apps/admin/src/server/github.ts): body
+// tenantId and x-tenant-id header both carry the caller's own org id. It must
+// keep working, and the list must be filtered to that org in SQL.
+func TestListGitHubInstallationsOwnOrgIsFilteredByTenant(t *testing.T) {
+	s, mock := newGitHubTestServer(t)
+	now := time.Now()
+	mock.ExpectQuery(regexp.QuoteMeta("WHERE tenant_id = $1 AND status = 'active'")).
+		WithArgs(ghOrgA).
+		WillReturnRows(sqlmock.NewRows(ghInstallationColumns).
+			AddRow(1, ghOrgA, 42, "acme", "Organization", 7, []byte(`{}`), "all", "active", nil, now, now))
+
+	req := connect.NewRequest(&agentspb.ListGitHubInstallationsRequest{TenantId: ghOrgA})
+	req.Header().Set("x-tenant-id", ghOrgA)
+	resp, err := s.ListGitHubInstallations(sessionPrincipal(ghOrgA), req)
+	if err != nil {
+		t.Fatalf("own-org list failed: %v", err)
+	}
+	if got := len(resp.Msg.Installations); got != 1 {
+		t.Fatalf("installations = %d, want 1", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("list must be scoped by tenant_id in SQL: %v", err)
+	}
+}
+
+// A member of org A naming org B in the body or header is refused before any
+// SQL runs.
+func TestGitHubRPCsRefuseAnotherTenantsID(t *testing.T) {
+	s, mock := newGitHubTestServer(t)
+	ctx := sessionPrincipal(ghOrgA)
+
+	listReq := connect.NewRequest(&agentspb.ListGitHubInstallationsRequest{TenantId: ghOrgB})
+	if _, err := s.ListGitHubInstallations(ctx, listReq); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("list with foreign body tenant_id: err = %v, want PermissionDenied", err)
+	}
+	headerReq := connect.NewRequest(&agentspb.ListGitHubInstallationsRequest{})
+	headerReq.Header().Set("x-tenant-id", ghOrgB)
+	if _, err := s.ListGitHubInstallations(ctx, headerReq); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("list with foreign x-tenant-id: err = %v, want PermissionDenied", err)
+	}
+	linkReq := connect.NewRequest(&agentspb.LinkGitHubInstallationRequest{TenantId: ghOrgB, InstallationId: 42})
+	if _, err := s.LinkGitHubInstallation(ctx, linkReq); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("link into foreign tenant: err = %v, want PermissionDenied", err)
+	}
+	removeReq := connect.NewRequest(&agentspb.RemoveGitHubInstallationRequest{TenantId: ghOrgB, InstallationId: 42})
+	if _, err := s.RemoveGitHubInstallation(ctx, removeReq); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("remove from foreign tenant: err = %v, want PermissionDenied", err)
+	}
+	reposReq := connect.NewRequest(&agentspb.ListGitHubRepositoriesRequest{TenantId: ghOrgB, InstallationId: 42})
+	if _, err := s.ListGitHubRepositories(ctx, reposReq); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("repos of foreign tenant: err = %v, want PermissionDenied", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("no SQL may run for a foreign tenant: %v", err)
+	}
+}
+
+// No authenticated principal: a bare x-tenant-id header is not a credential.
+func TestGitHubRPCsRequireAuthenticatedPrincipal(t *testing.T) {
+	s, _ := newGitHubTestServer(t)
+	req := connect.NewRequest(&agentspb.ListGitHubInstallationsRequest{TenantId: ghOrgA})
+	req.Header().Set("x-tenant-id", ghOrgA)
+	if _, err := s.ListGitHubInstallations(context.Background(), req); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("unauthenticated list: err = %v, want PermissionDenied", err)
+	}
+}
+
+// Linking only claims an unclaimed (pending) installation or one already
+// ours; the UPDATE carries that guard, so another tenant's installation id
+// cannot be re-pointed.
+func TestLinkGitHubInstallationNeverRepointsAnotherTenants(t *testing.T) {
+	s, mock := newGitHubTestServer(t)
+	mock.ExpectQuery(regexp.QuoteMeta("AND (tenant_id = '' OR tenant_id = $2)")).
+		WithArgs(int64(42), ghOrgA).
+		WillReturnRows(sqlmock.NewRows(ghInstallationColumns)) // owned by someone else: no row
+
+	req := connect.NewRequest(&agentspb.LinkGitHubInstallationRequest{TenantId: ghOrgA, InstallationId: 42})
+	if _, err := s.LinkGitHubInstallation(sessionPrincipal(ghOrgA), req); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("link of foreign installation: err = %v, want NotFound", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// On a managed instance the context tenant is the instance id while rows are
+// keyed by the owning org (what the admin UI sends). Both ids belong to the
+// principal; the org is canonical.
+func TestAuthorizedTenantIDManagedInstanceMapsToOrg(t *testing.T) {
+	const instanceID = "33333333-3333-3333-3333-333333333333"
+	ctx := contextkeys.WithCloudUserID(context.Background(), "user-1")
+	ctx = contextkeys.WithTenantID(ctx, instanceID)
+	ctx = contextkeys.WithTenantAuthenticated(ctx)
+	ctx = tenant.WithConfig(ctx, &tenant.Config{InstanceID: instanceID, OrganizationID: ghOrgA})
+
+	for _, requested := range []string{"", ghOrgA, instanceID} {
+		got, err := github.AuthorizedTenantID(ctx, requested)
+		if err != nil {
+			t.Fatalf("requested %q: %v", requested, err)
+		}
+		want := ghOrgA
+		if requested == instanceID {
+			want = instanceID
+		}
+		if got != want {
+			t.Fatalf("requested %q: got %q, want %q", requested, got, want)
+		}
+	}
+	if _, err := github.AuthorizedTenantID(ctx, ghOrgB); err == nil {
+		t.Fatal("foreign org accepted on a managed instance")
+	}
+}
+
+// GET /v1/integrations/github/tree used to take the tenant from x-tenant-id
+// alone.
+func TestGitHubRepoTreeRefusesForeignTenantHeader(t *testing.T) {
+	s, mock := newGitHubTestServer(t)
+	r := httptest.NewRequest(http.MethodGet, "/v1/integrations/github/tree?installation_id=42&owner=acme&repo=secret", nil)
+	r.Header.Set("x-tenant-id", ghOrgB)
+	r = r.WithContext(sessionPrincipal(ghOrgA))
+	w := httptest.NewRecorder()
+	s.handleListGitHubRepoTree(w, r, nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("tree with foreign x-tenant-id: status = %d, want 403", w.Code)
+	}
+
+	// Anonymous caller with a chosen header: refused too.
+	r = httptest.NewRequest(http.MethodGet, "/v1/integrations/github/tree?installation_id=42&owner=acme&repo=secret", nil)
+	r.Header.Set("x-tenant-id", ghOrgA)
+	w = httptest.NewRecorder()
+	s.handleListGitHubRepoTree(w, r, nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("anonymous tree: status = %d, want 403", w.Code)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

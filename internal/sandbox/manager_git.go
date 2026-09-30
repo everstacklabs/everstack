@@ -60,6 +60,17 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	branch := config.GitBranch
 	installationID := config.GitInstallationID
 
+	// The installation id comes from the caller's sandbox config. The shared
+	// (legacy, env-configured) app is installed by many tenants, so its
+	// installation tokens would open any tenant's repositories: require the
+	// installation to be linked to this tenant first. A tenant's own
+	// manifest app can only mint tokens for its own installations.
+	if m.githubApp != nil {
+		if err := m.requireTenantInstallation(ctx, tenantID, installationID); err != nil {
+			return "", "", 0, err
+		}
+	}
+
 	// Get installation token
 	token, err := appClient.GetInstallationToken(ctx, installationID)
 	if err != nil {
@@ -260,6 +271,18 @@ func redactToken(s, token string) string {
 		return s
 	}
 	return strings.ReplaceAll(s, token, "[REDACTED]")
+}
+
+// requireTenantInstallation refuses a GitHub installation that is not
+// linked to tenantID. Missing and foreign installations look the same.
+func (m *SandboxManager) requireTenantInstallation(ctx context.Context, tenantID string, installationID int64) error {
+	if m.db == nil {
+		return fmt.Errorf("github installation ownership cannot be verified")
+	}
+	if _, err := github.NewStore(m.db).GetInstallationForTenant(ctx, tenantID, installationID); err != nil {
+		return fmt.Errorf("github installation %d is not linked to this tenant", installationID)
+	}
+	return nil
 }
 
 func (m *SandboxManager) resolveGitHubApp(ctx context.Context, tenantID string) (*github.App, error) {
