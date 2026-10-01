@@ -684,6 +684,9 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	if strings.TrimSpace(p.cfg.APIKey) == "" {
 		return gw.ChatCompletionResponse{}, fmt.Errorf("openai api key not provided")
 	}
+	if err := gw.ValidateAPIKeyFormat("openai", p.cfg.APIKey); err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
 	if req.Stream {
 		return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("chat_stream_unary")
 	}
@@ -727,7 +730,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, errors.New("openai chat error: " + string(b))
+		return gw.ChatCompletionResponse{}, gw.NewUpstreamError("openai", resp.StatusCode, b)
 	}
 	var oa oaChatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&oa); err != nil {
@@ -801,7 +804,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, errors.New("openai responses error: " + string(b))
+		return gw.ChatCompletionResponse{}, gw.NewUpstreamError("openai", resp.StatusCode, b)
 	}
 
 	var oa oaResponsesResponse
@@ -901,6 +904,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 	if strings.TrimSpace(p.cfg.APIKey) == "" {
 		return fmt.Errorf("openai api key not provided")
 	}
+	if err := gw.ValidateAPIKeyFormat("openai", p.cfg.APIKey); err != nil {
+		return err
+	}
 
 	// Route Responses API models or explicit api_type=responses to /v1/responses streaming
 	if req.UseResponsesAPI || p.isResponsesModel(req.Model) {
@@ -929,7 +935,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return errors.New("openai chat stream error: " + string(b))
+		return gw.NewUpstreamError("openai", resp.StatusCode, b)
 	}
 	// OpenAI streams SSE events prefixed by "data: ", ending with [DONE].
 	// Use bufio.Reader (same as Anthropic/Cohere) for correct buffering across reads.
@@ -1118,7 +1124,7 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return errors.New("openai responses stream error: " + string(b))
+		return gw.NewUpstreamError("openai", resp.StatusCode, b)
 	}
 
 	// Bound the SSE read loop with an idle timeout. If no bytes arrive

@@ -8,6 +8,24 @@ import (
 	mf "github.com/everstacklabs/everstack/internal/lib/mferrors"
 )
 
+// httpStatusError is implemented by errors that carry an upstream HTTP status
+// (gateway.UpstreamError). When the status is known it decides the
+// classification; the string heuristics below are only for untyped errors.
+// Without this, a 400 body that happened to contain "401" or "unavailable"
+// was misclassified.
+type httpStatusError interface {
+	error
+	HTTPStatusCode() int
+}
+
+func upstreamStatus(err error) (int, bool) {
+	var se httpStatusError
+	if errors.As(err, &se) && se.HTTPStatusCode() > 0 {
+		return se.HTTPStatusCode(), true
+	}
+	return 0, false
+}
+
 // IsRetryable returns true for errors that are safe to retry or fallback on.
 // Heuristics: timeouts, unavailable, resource exhausted (rate limit), transient internal.
 // NOTE: Auth errors are NOT retryable with the same key, but should trigger key rotation.
@@ -18,6 +36,9 @@ func IsRetryable(err error) bool {
 	// Auth errors should not be retried with the same key
 	if IsAuthenticationError(err) {
 		return false
+	}
+	if status, ok := upstreamStatus(err); ok {
+		return status == 408 || status == 409 || status == 429 || status >= 500
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return true
@@ -53,6 +74,9 @@ func IsRateLimitError(err error) bool {
 	if mf.IsResourceExhausted(err) {
 		return true
 	}
+	if status, ok := upstreamStatus(err); ok {
+		return status == 429 || status == 529
+	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "rate limit") ||
 		strings.Contains(msg, "rate_limit") ||
@@ -71,6 +95,9 @@ func IsAuthenticationError(err error) bool {
 	// Check for explicit unauthenticated error type
 	if mf.IsUnauthenticated(err) {
 		return true
+	}
+	if status, ok := upstreamStatus(err); ok {
+		return status == 401 || status == 403
 	}
 	// Fuzzy checks for common auth error patterns
 	msg := strings.ToLower(err.Error())

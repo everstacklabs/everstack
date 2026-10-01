@@ -217,7 +217,11 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 }
 
 // Classic gRPC ChatCompletion
-func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv gatewaypb.GatewayService_ChatCompletionServer) error {
+func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv gatewaypb.GatewayService_ChatCompletionServer) (retErr error) {
+	// processChatCompletion reports statuses as Connect errors; the classic
+	// gRPC server only understands GRPCStatus, so translate on the way out.
+	defer func() { retErr = connectToGRPCError(retErr) }()
+
 	// Prepare metadata for headers (correlation ID + fallback info)
 	headerMD := metadata.New(map[string]string{})
 
