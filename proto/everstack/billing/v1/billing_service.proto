@@ -80,6 +80,17 @@ service BillingService {
   // at 0). Free / Enterprise tiers reject. Stripe handles proration on
   // the per-seat line item with create_prorations.
   rpc AdjustSeats(AdjustSeatsRequest) returns (AdjustSeatsResponse);
+
+  // GetCreditBalance returns the organization's prepaid credit wallet:
+  // ledger balance, credit reserved by in-flight requests, what is spendable
+  // now, and lifetime totals. Read by any organization member. A read that
+  // cannot reach the ledger fails with Unavailable, never a zero balance.
+  rpc GetCreditBalance(GetCreditBalanceRequest) returns (GetCreditBalanceResponse);
+
+  // ListCreditLedger pages the organization's credit history, newest first,
+  // with optional entry type, resource type and time filters. Read by any
+  // organization member. Internal deduplication keys are never returned.
+  rpc ListCreditLedger(ListCreditLedgerRequest) returns (ListCreditLedgerResponse);
 }
 
 
