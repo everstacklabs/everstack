@@ -24,4 +24,13 @@ var (
 		Name: "billing_usage_estimated_total",
 		Help: "Served platform-key attempts settled on an estimate because the provider reported no usage.",
 	}, []string{"provider", "modality"})
+	// abortedStreamSettled counts platform streams that ended abnormally
+	// (client disconnect, cancellation, timeout, upstream error) after
+	// content was produced and were settled anyway. usage is "reported"
+	// when the provider's usage chunk had arrived, "estimated" when the
+	// character estimate was billed instead.
+	abortedStreamSettled = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "billing_aborted_stream_settled_total",
+		Help: "Platform-key streams that ended abnormally after producing content and were settled, by usage source.",
+	}, []string{"provider", "modality", "usage"})
 )

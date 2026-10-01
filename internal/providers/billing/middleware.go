@@ -152,6 +152,24 @@ func (m *Middleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw
 	}
 }
 
+// ChatStream meters one streaming chat attempt. Usage arrives in the final
+// chunk, so a stream can end (client disconnect, cancellation, timeout,
+// upstream error) after the tokens were generated but before usage was
+// reported. The rule on a platform key: once any content was produced the
+// attempt is settled, however the stream ended. Reported usage wins; without
+// it the attempt settles the character estimate (prompt plus the output
+// streamed so far, including a chunk the client may not have received:
+// upstream generated it), marked usage_estimated. Every stream settle runs on
+// a context detached from the request, because a cancelled request context
+// would fail the settle-time org lookup and drop the unit. An attempt settles
+// at most once, under its single settle-unit id.
+//
+// After a client disconnect the upstream is cancelled immediately rather than
+// drained for its usage chunk: providers read on the request context, so
+// draining would mean detaching every provider call from cancellation, which
+// would also keep cancelled parallel-race losers and abandoned agent turns
+// generating (and costing) tokens nobody reads. The estimate covers what was
+// produced up to the cancel.
 func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	if err != nil {
 		return err
@@ -159,10 +177,13 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 	var usage *gw.Usage
 	var model string
 	outChars := 0
+	aborted := err != nil || ctx.Err() != nil
 	switch {
 	case usage != nil:
+		if aborted && m.debit {
+			abortedStreamSettled.WithLabelValues(m.inner.Name(), a.modality, "reported").Inc()
+		}
 	case err == nil:
-		m.count(ctx, a, 0, 0)
 	}
 	return err
 }
