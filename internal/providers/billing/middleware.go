@@ -26,6 +26,9 @@ type Sink interface {
 	// counters (requests and tokens), for any provenance. It must never
 	// block or fail the caller.
 	CountUsage(org string, d billingmeter.UsageDelta)
+	// ShadowAdmit reports one G1 dry-run admission. It must never block,
+	// fail or deny the caller.
+	ShadowAdmit(req billingmeter.AdmissionRequest)
 }
 
 // Config is what a provider factory knows about billing at construction.
@@ -122,6 +125,11 @@ type attempt struct {
 	// estimated marks a unit settled on the character estimate because
 	// the provider reported no usage.
 	estimated bool
+	// estimateMicros is the G1 admission estimate (the reservation S5
+	// would place), recorded on the settle unit to measure the estimator.
+	estimateMicros int64
+	// inflightOrg is set while the attempt holds an in-flight slot.
+	inflightOrg string
 }
 
 // count feeds the display counters for one served attempt, whatever its
@@ -146,6 +154,7 @@ func (m *Middleware) count(ctx context.Context, a *attempt, in, out int) {
 func (m *Middleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	if err != nil {
 	}
+	defer m.done(a)
 	resp, err := m.inner.Chat(ctx, req)
 	if err != nil {
 		return resp, err
@@ -174,6 +183,7 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 	if err != nil {
 		return err
 	}
+	defer m.done(a)
 	var usage *gw.Usage
 	var model string
 	outChars := 0
@@ -211,6 +221,7 @@ func (m *Middleware) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Em
 	if err != nil {
 		return gw.EmbeddingsResponse{}, err
 	}
+	defer m.done(a)
 	resp, err := m.inner.Embed(ctx, req)
 	if err != nil {
 		return resp, err
@@ -224,6 +235,7 @@ func (m *responsesMiddleware) CreateResponse(ctx context.Context, req gw.CreateR
 	if err != nil {
 		return gw.CreateResponseResponse{}, err
 	}
+	defer m.done(a)
 	resp, err := m.responses.CreateResponse(ctx, req)
 	if err != nil {
 		return resp, err
@@ -235,6 +247,7 @@ func (m *responsesMiddleware) CreateResponseStream(ctx context.Context, req gw.C
 	if err != nil {
 		return err
 	}
+	defer m.done(a)
 	var usage *gw.ResponseUsage
 	var model string
 	err = m.responses.CreateResponseStream(ctx, req, func(resp gw.CreateResponseResponse) error {

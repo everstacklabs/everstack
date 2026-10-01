@@ -33,4 +33,20 @@ var (
 		Name: "billing_aborted_stream_settled_total",
 		Help: "Platform-key streams that ended abnormally after producing content and were settled, by usage source.",
 	}, []string{"provider", "modality", "usage"})
+	// estimateRatio is the G1 estimator error: admission estimate over the
+	// settled charge, per platform attempt. The S4 verification publishes
+	// its median and tail before S5 trusts the estimate as a reservation.
+	estimateRatio = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "billing_admission_estimate_ratio",
+		Help:    "Admission estimate divided by the settled charge per platform-key attempt (>1: the reservation would have covered it).",
+		Buckets: []float64{0.25, 0.5, 0.8, 1, 1.25, 1.5, 2, 3, 5, 10, 25, 100},
+	}, []string{"modality"})
+	// inflightAtDispatch is the org's in-flight platform attempts on this
+	// replica at each dispatch (including the attempt itself): the data
+	// behind the MAX_INFLIGHT_PLATFORM_REQUESTS value decision.
+	inflightAtDispatch = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "billing_admission_inflight_at_dispatch",
+		Help:    "Per-organization in-flight platform-key attempts on this replica at dispatch, including the new attempt.",
+		Buckets: []float64{1, 2, 4, 8, 16, 32, 64, 128, 256},
+	})
 )

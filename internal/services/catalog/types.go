@@ -4,14 +4,17 @@ import "time"
 
 // ModelDefinition represents a model in the catalog
 type ModelDefinition struct {
-	Name             string  `yaml:"name"`
-	DisplayName      string  `yaml:"display_name"`
-	APIType          string  `yaml:"api_type,omitempty"`
-	Publisher        string  `yaml:"publisher,omitempty"`
-	CanonicalModelID string  `yaml:"canonical_model_id,omitempty"`
-	MaxTokens        int     `yaml:"max_tokens"`
-	InputCostPer1k   float64 `yaml:"input_cost_per_1k"`
-	OutputCostPer1k  float64 `yaml:"output_cost_per_1k"`
+	Name             string `yaml:"name"`
+	DisplayName      string `yaml:"display_name"`
+	APIType          string `yaml:"api_type,omitempty"`
+	Publisher        string `yaml:"publisher,omitempty"`
+	CanonicalModelID string `yaml:"canonical_model_id,omitempty"`
+	MaxTokens        int    `yaml:"max_tokens"`
+	// MaxOutputTokens is the model's output cap. The admission estimator
+	// uses it as max_tokens when a request omits one.
+	MaxOutputTokens int     `yaml:"max_output_tokens,omitempty"`
+	InputCostPer1k  float64 `yaml:"input_cost_per_1k"`
+	OutputCostPer1k float64 `yaml:"output_cost_per_1k"`
 	// Zero means the catalog does not price cache reads/writes for this model.
 	CacheReadCostPer1k          float64  `yaml:"cache_read_cost_per_1k,omitempty"`
 	CacheWriteCostPer1k         float64  `yaml:"cache_write_cost_per_1k,omitempty"`
