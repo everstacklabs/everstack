@@ -7,6 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmoiron/sqlx"
+
+	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/tenantstatus"
 )
@@ -36,6 +39,45 @@ func pausedTenantHostGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenantstatus.HostGuard(pausedTenants, cloudURL, next).ServeHTTP(w, r)
 	})
+}
+
+// pausedTenantViewerCheck reports whether a request to a paused tenant's
+// host carries a live session of a member of that tenant's organization.
+// Only such a caller is shown the org's billing page in the refusal; it
+// names the org slug, which an anonymous caller must not learn from a
+// hostname (EVS-324 item 7). Same cookies and signed-out rule as
+// cookieSessionAuthMiddleware; any failure means "not verified".
+func pausedTenantViewerCheck(dbFn func() *sqlx.DB) func(*http.Request, tenantstatus.Tenant) bool {
+	return func(r *http.Request, t tenantstatus.Tenant) bool {
+		if strings.TrimSpace(t.OrganizationID) == "" {
+			return false
+		}
+		if _, err := r.Cookie(authdomain.InstanceSignedOutCookie); err == nil {
+			return false
+		}
+		tokens := readSessionTokens(r)
+		if len(tokens) == 0 {
+			return false
+		}
+		db := dbFn()
+		if db == nil {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		for _, token := range tokens {
+			var one int
+			err := db.GetContext(ctx, &one,
+				`SELECT 1 FROM everstack.sessions AS s
+				 JOIN everstack.organization_members AS om ON om.user_id = s.user_id
+				 WHERE s.token = $1 AND s.expires_at > NOW() AND om.organization_id = $2::uuid
+				 LIMIT 1`, token, t.OrganizationID)
+			if err == nil {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // pausedTenantWorkloads is what the sweep stops for a paused tenant, and

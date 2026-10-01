@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,6 +123,26 @@ func serve(h http.Handler, method, path, host string) *httptest.ResponseRecorder
 func TestHostGuard(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
+	t.Run("over-limit pause gets 403 JSON with the billing link for a member, also on the custom domain", func(t *testing.T) {
+		c, mock, _ := newChecker(t)
+		mock.ExpectQuery(loadSQL).WillReturnRows(table("paused", ReasonOverLimitChoice))
+		c.SetViewerCheck(func(*http.Request, Tenant) bool { return true })
+		h := HostGuard(c, "https://app.everstack.ai", ok)
+		for _, host := range []string{"Dev-A1B2C3.eu.everstack.ai:443", "api.acme.com"} {
+			rec := serve(h, http.MethodPost, "/v1/chat/completions", host)
+			if rec.Code != http.StatusForbidden || rec.Header().Get("X-EVS-Instance-Paused") != "over_plan_instance_limit" {
+				t.Fatalf("%s: code=%d header=%q", host, rec.Code, rec.Header().Get("X-EVS-Instance-Paused"))
+			}
+			var body ErrorBody
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Error.Code != "instance_paused" || body.Error.BillingURL != "https://app.everstack.ai/acme/settings/billing" {
+				t.Fatalf("body = %+v", body)
+			}
+		}
+	})
+
 	t.Run("user stop gets 503", func(t *testing.T) {
 		c, mock, _ := newChecker(t)
 		mock.ExpectQuery(loadSQL).WillReturnRows(table("paused", ""))
@@ -197,4 +218,85 @@ func TestHostGuard(t *testing.T) {
 			t.Fatal("an accepted API request must record use")
 		}
 	})
+}
+
+// The managed host label is only the first DNS label; the rest of the Host
+// must be the tenant's canonical host (its stored gateway_url), or any
+// domain that routes here could name a tenant by label alone.
+func TestResolveHostRequiresCanonicalHost(t *testing.T) {
+	c, mock, _ := newChecker(t)
+	mock.ExpectQuery(loadSQL).WillReturnRows(
+		sqlmock.NewRows([]string{"instance_id", "organization_id", "slug", "org_slug", "status", "paused_reason", "custom_domain", "custom_domain_status", "gateway_url"}).
+			AddRow(pausedID, "org-1", "dev", "acme", "paused", "", "", "", "https://dev-a1b2c3.eu-gra-1.everstack.ai").
+			AddRow(activeID, "org-2", "prod", "acme", "active", "", "", "", ""))
+	ctx := context.Background()
+
+	for _, host := range []string{"dev-a1b2c3.eu-gra-1.everstack.ai", "DEV-A1B2C3.eu-gra-1.everstack.ai.", "dev-a1b2c3.eu-gra-1.everstack.ai:443"} {
+		if tn, found, _ := c.ResolveHost(ctx, host); !found || tn.InstanceID != pausedID || tn.OrganizationID != "org-1" {
+			t.Fatalf("%s: canonical spelling must resolve, got found=%t %+v", host, found, tn)
+		}
+	}
+	for _, host := range []string{"dev-a1b2c3.evil.example", "dev-a1b2c3.dev.eu-gra-1.everstack.ai", "dev-a1b2c3"} {
+		if _, found, _ := c.ResolveHost(ctx, host); found {
+			t.Fatalf("%s: label match on a non-canonical host must not resolve", host)
+		}
+	}
+	// A row with no recorded gateway URL keeps label matching.
+	if _, found, _ := c.ResolveHost(ctx, "prod-d4e5f6.anything.example"); !found {
+		t.Fatal("row without gateway_url must still resolve by label")
+	}
+}
+
+func TestHostMatchesCanonical(t *testing.T) {
+	cases := []struct {
+		host, gatewayURL string
+		want             bool
+	}{
+		{"a-123456.eu.everstack.ai", "https://a-123456.eu.everstack.ai", true},
+		{"A-123456.EU.everstack.ai:8443", "https://a-123456.eu.everstack.ai/", true},
+		{"a-123456.eu.everstack.ai", "http://a-123456.eu.everstack.ai:8089", true},
+		{"a-123456.other.example", "https://a-123456.eu.everstack.ai", false},
+		{"a-123456.eu.everstack.ai", "not a url", false},
+		{"a-123456.eu.everstack.ai", "", true},
+	}
+	for _, tc := range cases {
+		if got := HostMatchesCanonical(tc.host, tc.gatewayURL); got != tc.want {
+			t.Errorf("HostMatchesCanonical(%q, %q) = %t, want %t", tc.host, tc.gatewayURL, got, tc.want)
+		}
+	}
+}
+
+// A paused instance's refusal names the org's billing page, which carries
+// the org slug. Only a caller the viewer check verifies as a member may see
+// it; everyone else gets the refusal without the link.
+func TestHostGuardBillingLinkOnlyForVerifiedMembers(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	c, mock, _ := newChecker(t)
+	mock.ExpectQuery(loadSQL).WillReturnRows(table("paused", ReasonOverLimitChoice))
+	member := false
+	c.SetViewerCheck(func(r *http.Request, tn Tenant) bool { return member && tn.InstanceID == pausedID })
+	h := HostGuard(c, "https://app.everstack.ai", ok)
+
+	rec := serve(h, http.MethodPost, "/v1/chat/completions", "dev-a1b2c3.eu.everstack.ai")
+	var body ErrorBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusForbidden || body.Error.BillingURL != "" || strings.Contains(rec.Body.String(), "acme") {
+		t.Fatalf("anonymous caller: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// A browser navigation is not redirected to the org's billing page.
+	if rec := serve(h, http.MethodGet, "/dashboard", "dev-a1b2c3.eu.everstack.ai"); rec.Code == http.StatusFound || strings.Contains(rec.Header().Get("Location"), "acme") {
+		t.Fatalf("anonymous navigation redirected to %q", rec.Header().Get("Location"))
+	}
+
+	member = true
+	rec = serve(h, http.MethodPost, "/v1/chat/completions", "dev-a1b2c3.eu.everstack.ai")
+	body = ErrorBody{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.BillingURL != "https://app.everstack.ai/acme/settings/billing" {
+		t.Fatalf("member: billing_url = %q", body.Error.BillingURL)
+	}
 }

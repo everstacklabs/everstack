@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -54,12 +55,16 @@ func IsOverLimitReason(reason string) bool {
 // Tenant is one tenant_config row as far as pausing is concerned.
 type Tenant struct {
 	InstanceID         string `db:"instance_id"`
+	OrganizationID     string `db:"organization_id"`
 	Slug               string `db:"slug"`
 	OrgSlug            string `db:"org_slug"`
 	Status             string `db:"status"`
 	PausedReason       string `db:"paused_reason"`
 	CustomDomain       string `db:"custom_domain"`
 	CustomDomainStatus string `db:"custom_domain_status"`
+	// GatewayURL is the instance's canonical URL as provisioned; its host
+	// is the only spelling of the managed host that resolves to the tenant.
+	GatewayURL string `db:"gateway_url"`
 }
 
 // Active reports whether the tenant may serve and run work. Only a paused
@@ -103,6 +108,33 @@ type Checker struct {
 	touchMu  sync.Mutex
 	touched  map[string]time.Time
 	touchGap time.Duration
+
+	// viewer reports whether a request comes from a verified member of the
+	// tenant's organization. Only such a caller is shown the org's billing
+	// page (which names the org slug) when the instance is paused. Nil
+	// means nobody is verified.
+	viewer atomic.Pointer[func(*http.Request, Tenant) bool]
+}
+
+// SetViewerCheck installs the member check HostGuard uses before revealing
+// a paused tenant's billing page.
+func (c *Checker) SetViewerCheck(fn func(*http.Request, Tenant) bool) {
+	if c == nil {
+		return
+	}
+	if fn == nil {
+		c.viewer.Store(nil)
+		return
+	}
+	c.viewer.Store(&fn)
+}
+
+func (c *Checker) verifiedViewer(r *http.Request, t Tenant) bool {
+	if c == nil {
+		return false
+	}
+	fn := c.viewer.Load()
+	return fn != nil && (*fn)(r, t)
 }
 
 // pausedRecheck bounds how long a replica keeps refusing a host after the
@@ -230,8 +262,9 @@ func (c *Checker) ListPaused(ctx context.Context) ([]string, error) {
 	return ids, err
 }
 
-// ResolveHost maps a request host to its tenant: the managed host label
-// ({slug}-{last 6 hex of the instance id}) or a verified custom domain.
+// ResolveHost maps a request host to its tenant: the tenant's canonical
+// managed host (first label {slug}-{last 6 hex of the instance id}, the rest
+// matching its gateway_url) or a verified custom domain.
 // Served from memory; arbitrary hosts cost nothing.
 func (c *Checker) ResolveHost(ctx context.Context, host string) (Tenant, bool, error) {
 	host = normalizeHost(host)
@@ -255,7 +288,44 @@ func lookupHost(s *snapshot, host string) (Tenant, bool) {
 		label = host[:i]
 	}
 	t, ok := s.byLabel[label]
-	return t, ok
+	if !ok || !HostMatchesCanonical(host, t.GatewayURL) {
+		return Tenant{}, false
+	}
+	return t, true
+}
+
+// NormalizeHost canonicalises a Host header or URL host for comparison:
+// trimmed, no port, no trailing dot, lowercase.
+func NormalizeHost(host string) string { return normalizeHost(host) }
+
+// CanonicalHost is the normalized host of a tenant's gateway URL, or ""
+// when the URL is empty or has no host.
+func CanonicalHost(gatewayURL string) string {
+	gatewayURL = strings.TrimSpace(gatewayURL)
+	if gatewayURL == "" {
+		return ""
+	}
+	u, err := url.Parse(gatewayURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return normalizeHost(u.Host)
+}
+
+// HostMatchesCanonical reports whether a request host found by its first
+// label is the tenant's full canonical host. Lookups key on the first DNS
+// label only, so without this any domain routed to the gateway could name
+// a tenant ("acme-a1b2c3.attacker.example"). A row that records no gateway
+// URL keeps label-only matching: every provisioned row has one (the column
+// is NOT NULL and the controlplane backfills it at startup), so that is a
+// legacy fallback, not a path a real tenant takes. A URL that does not
+// parse matches nothing.
+func HostMatchesCanonical(host, gatewayURL string) bool {
+	if strings.TrimSpace(gatewayURL) == "" {
+		return true
+	}
+	canonical := CanonicalHost(gatewayURL)
+	return canonical != "" && canonical == normalizeHost(host)
 }
 
 // recheckPaused reloads the snapshot when a request was refused against one
@@ -400,6 +470,13 @@ func HostGuard(c *Checker, cloudAppURL string, next http.Handler) http.Handler {
 			t, found = c.recheckPaused(r.Context(), r.Host)
 		}
 		if found && !t.Active() {
+			// The billing page names the org slug: only a verified member
+			// of the tenant's org sees it (EVS-324 item 7).
+			billing := ""
+			if c.verifiedViewer(r, t) {
+				billing = BillingURL(cloudAppURL, t.OrgSlug)
+			}
+			WritePaused(w, r, IsAPIRequest(r), t.PausedReason, billing)
 			return
 		}
 		if !found {

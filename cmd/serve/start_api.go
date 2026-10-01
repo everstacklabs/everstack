@@ -681,6 +681,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	if managedGateway && cookieSessionAuthDB != nil {
 		pausedTenants = tenantstatus.New(cookieSessionAuthDB, tenantstatus.DefaultTTL)
+		// Only a verified member is shown a paused org's billing page.
+		pausedTenants.SetViewerCheck(pausedTenantViewerCheck(func() *sqlx.DB { return cookieSessionAuthDB }))
 		// In-flight agent runs stop at their next iteration once paused.
 		agentrt.SetTenantActiveFn(pausedTenants.ActiveFn())
 	}
