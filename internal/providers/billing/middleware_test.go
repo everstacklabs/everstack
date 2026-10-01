@@ -56,6 +56,9 @@ type fakeSink struct {
 	err     error
 	markup  float64
 	active  bool
+	// ctxErrs records ctx.Err() at every ResolveOrg and Settle call, so a
+	// test can prove settles run on a context detached from the request.
+	ctxErrs []error
 }
 
 func newSink() *fakeSink {
@@ -66,11 +69,18 @@ func (s *fakeSink) ResolveOrg(ctx context.Context) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.resolve++
+	s.ctxErrs = append(s.ctxErrs, ctx.Err())
 	if s.err != nil {
 		return "", false, s.err
 	}
 	org, ok := s.orgs[contextkeys.ExtractTenantID(ctx)]
 	return org, ok, nil
+}
+func (s *fakeSink) Settle(ctx context.Context, u billingmeter.SettleUnit) {
+	s.mu.Lock()
+	s.ctxErrs = append(s.ctxErrs, ctx.Err())
+	s.units = append(s.units, u)
+	s.mu.Unlock()
 }
 func (s *fakeSink) CountUsage(org string, d billingmeter.UsageDelta) {
 	s.mu.Lock()

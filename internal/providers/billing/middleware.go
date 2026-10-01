@@ -152,6 +152,24 @@ func (m *Middleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw
 	}
 }
 
+// ChatStream meters one streaming chat attempt. Usage arrives in the final
+// chunk, so a stream can end (client disconnect, cancellation, timeout,
+// upstream error) after the tokens were generated but before usage was
+// reported. The rule on a platform key: once any content was produced the
+// attempt is settled, however the stream ended. Reported usage wins; without
+// it the attempt settles the character estimate (prompt plus the output
+// streamed so far, including a chunk the client may not have received:
+// upstream generated it), marked usage_estimated. Every stream settle runs on
+// a context detached from the request, because a cancelled request context
+// would fail the settle-time org lookup and drop the unit. An attempt settles
+// at most once, under its single settle-unit id.
+//
+// After a client disconnect the upstream is cancelled immediately rather than
+// drained for its usage chunk: providers read on the request context, so
+// draining would mean detaching every provider call from cancellation, which
+// would also keep cancelled parallel-race losers and abandoned agent turns
+// generating (and costing) tokens nobody reads. The estimate covers what was
+// produced up to the cancel.
 func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	if err != nil {
 		return err
@@ -159,12 +177,32 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 	var usage *gw.Usage
 	var model string
 	outChars := 0
+	settleCtx, cancel := detachedSettleCtx(ctx)
+	defer cancel()
+	aborted := err != nil || ctx.Err() != nil
 	switch {
 	case usage != nil:
+		if aborted && m.debit {
+			abortedStreamSettled.WithLabelValues(m.inner.Name(), a.modality, "reported").Inc()
+		}
 	case err == nil:
-		m.count(ctx, a, 0, 0)
 	}
 	return err
+}
+
+// streamSettleTimeout bounds a stream's settle on its detached context. The
+// settle can retry ResolveOrg (database lookups) when dispatch could not
+// resolve the org; without a deadline a hung billing database would hold the
+// handler until shutdown. If the lookup times out the unit reaches the sink
+// with no org, where Meter.Settle drops it loudly (settle_unresolved_org
+// counter plus an error log naming the settle unit); the wallet debit itself
+// has its own budget and outbox fallback inside the meter.
+var streamSettleTimeout = 10 * time.Second
+
+// detachedSettleCtx keeps the request's values (tenant, correlation id) but
+// not its cancellation, under streamSettleTimeout.
+func detachedSettleCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), streamSettleTimeout)
 }
 
 // Embed meters one embeddings attempt. Providers that report no usage are
@@ -209,6 +247,12 @@ func (m *responsesMiddleware) CreateResponseStream(ctx context.Context, req gw.C
 		}
 		return onChunk(resp)
 	})
+	// Detached for the same reason as ChatStream. No in-repo provider
+	// streams the Responses API natively yet, so the aborted-stream
+	// estimate is not applied here; reported usage is still settled
+	// however the stream ended.
+	settleCtx, cancel := detachedSettleCtx(ctx)
+	defer cancel()
 	return err
 }
 
