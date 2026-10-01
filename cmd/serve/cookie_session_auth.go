@@ -455,7 +455,11 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 	// tenant's canonical host, or "acme-a1b2c3.attacker.example" would name
 	// the acme tenant.
 	if !tenantstatus.HostMatchesCanonical(host, row.GatewayURL) {
-		unknownHostCache.remember(db, host)
+		// Only a dotted host can be remembered: a dotless host IS the
+		// label, and caching it would lock the real tenant out.
+		if host != label {
+			unknownHostCache.remember(db, host)
+		}
 		return contextkeys.RequestInstanceScope{}, sql.ErrNoRows
 	}
 	return row.RequestInstanceScope, nil

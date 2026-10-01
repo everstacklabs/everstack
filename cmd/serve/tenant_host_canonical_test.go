@@ -100,3 +100,27 @@ func TestPausedTenantViewerCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A dotless Host ("acme-a1b2c3", reachable in-cluster) is its own label. Its
+// canonical-host miss must not negatively cache the label, or the real
+// tenant host is refused for the cache TTL.
+func TestResolveInstanceFromHost_DotlessMissDoesNotCacheLabel(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	xdb := sqlx.NewDb(db, "sqlmock")
+	row := func() *sqlmock.Rows {
+	}
+	for _, spoof := range []string{"acme-d0771e", "acme-d0771e:8089"} {
+		mock.ExpectQuery(tenantConfigLookup).WithArgs("acme-d0771e").WillReturnRows(row())
+		if _, err := resolveInstanceFromHost(context.Background(), xdb, spoof); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("%s: err = %v, want sql.ErrNoRows", spoof, err)
+		}
+		mock.ExpectQuery(tenantConfigLookup).WithArgs("acme-d0771e").WillReturnRows(row())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
