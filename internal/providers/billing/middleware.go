@@ -177,6 +177,8 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 	var usage *gw.Usage
 	var model string
 	outChars := 0
+	settleCtx, cancel := detachedSettleCtx(ctx)
+	defer cancel()
 	aborted := err != nil || ctx.Err() != nil
 	switch {
 	case usage != nil:
@@ -186,6 +188,21 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 	case err == nil:
 	}
 	return err
+}
+
+// streamSettleTimeout bounds a stream's settle on its detached context. The
+// settle can retry ResolveOrg (database lookups) when dispatch could not
+// resolve the org; without a deadline a hung billing database would hold the
+// handler until shutdown. If the lookup times out the unit reaches the sink
+// with no org, where Meter.Settle drops it loudly (settle_unresolved_org
+// counter plus an error log naming the settle unit); the wallet debit itself
+// has its own budget and outbox fallback inside the meter.
+var streamSettleTimeout = 10 * time.Second
+
+// detachedSettleCtx keeps the request's values (tenant, correlation id) but
+// not its cancellation, under streamSettleTimeout.
+func detachedSettleCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), streamSettleTimeout)
 }
 
 // Embed meters one embeddings attempt. Providers that report no usage are
@@ -230,6 +247,12 @@ func (m *responsesMiddleware) CreateResponseStream(ctx context.Context, req gw.C
 		}
 		return onChunk(resp)
 	})
+	// Detached for the same reason as ChatStream. No in-repo provider
+	// streams the Responses API natively yet, so the aborted-stream
+	// estimate is not applied here; reported usage is still settled
+	// however the stream ended.
+	settleCtx, cancel := detachedSettleCtx(ctx)
+	defer cancel()
 	return err
 }
 
