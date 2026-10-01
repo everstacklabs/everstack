@@ -26,6 +26,9 @@ type Sink interface {
 	// counters (requests and tokens), for any provenance. It must never
 	// block or fail the caller.
 	CountUsage(org string, d billingmeter.UsageDelta)
+	// ShadowAdmit reports one G1 dry-run admission. It must never block,
+	// fail or deny the caller.
+	ShadowAdmit(req billingmeter.AdmissionRequest)
 }
 
 // Config is what a provider factory knows about billing at construction.
@@ -122,6 +125,28 @@ type attempt struct {
 	// estimated marks a unit settled on the character estimate because
 	// the provider reported no usage.
 	estimated bool
+	// estimateMicros is the G1 admission estimate (the reservation S5
+	// would place), recorded on the settle unit to measure the estimator.
+	estimateMicros int64
+	// inflightOrg is set while the attempt holds an in-flight slot.
+	inflightOrg string
+}
+
+// preDispatch is the seam every attempt passes before the provider call:
+// the price check (fail closed), org resolution and, for platform attempts,
+// G1 shadow admission (never denies). Callers must defer m.done(a).
+func (m *Middleware) preDispatch(ctx context.Context, modality, model string, est func() estimateInput) (*attempt, error) {
+	org, ok, err := m.cfg.Meter.ResolveOrg(ctx)
+	switch {
+	case err != nil:
+		// Metering phase: the attempt is served; Settle reports the
+		// unresolved org loudly if it is still unresolved at settle time.
+		logger.WithFields("provider", m.inner.Name(), "model", model, "error", err.Error()).
+			Warn("billing: could not resolve billable organization at dispatch")
+	case ok:
+		a.org = org
+	}
+	return a, nil
 }
 
 // count feeds the display counters for one served attempt, whatever its
@@ -144,8 +169,10 @@ func (m *Middleware) count(ctx context.Context, a *attempt, in, out int) {
 
 // Chat meters one unary chat attempt.
 func (m *Middleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	a, err := m.preDispatch(ctx, billingmeter.MetricChat, req.Model, func() estimateInput { return chatEstimate(req) })
 	if err != nil {
 	}
+	defer m.done(a)
 	resp, err := m.inner.Chat(ctx, req)
 	if err != nil {
 		return resp, err
@@ -171,9 +198,11 @@ func (m *Middleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw
 // generating (and costing) tokens nobody reads. The estimate covers what was
 // produced up to the cancel.
 func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
+	a, err := m.preDispatch(ctx, billingmeter.MetricChat, req.Model, func() estimateInput { return chatEstimate(req) })
 	if err != nil {
 		return err
 	}
+	defer m.done(a)
 	var usage *gw.Usage
 	var model string
 	outChars := 0
@@ -208,9 +237,11 @@ func detachedSettleCtx(ctx context.Context) (context.Context, context.CancelFunc
 // Embed meters one embeddings attempt. Providers that report no usage are
 // billed on the same character estimate the tracing layer attributes.
 func (m *Middleware) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
+	a, err := m.preDispatch(ctx, billingmeter.MetricEmbeddings, req.Model, func() estimateInput { return embedEstimate(req) })
 	if err != nil {
 		return gw.EmbeddingsResponse{}, err
 	}
+	defer m.done(a)
 	resp, err := m.inner.Embed(ctx, req)
 	if err != nil {
 		return resp, err
@@ -221,9 +252,11 @@ func (m *Middleware) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Em
 
 // CreateResponse meters one unary Responses API attempt.
 func (m *responsesMiddleware) CreateResponse(ctx context.Context, req gw.CreateResponseRequest) (gw.CreateResponseResponse, error) {
+	a, err := m.preDispatch(ctx, billingmeter.MetricResponses, req.Model, func() estimateInput { return responsesEstimate(req) })
 	if err != nil {
 		return gw.CreateResponseResponse{}, err
 	}
+	defer m.done(a)
 	resp, err := m.responses.CreateResponse(ctx, req)
 	if err != nil {
 		return resp, err
@@ -232,9 +265,11 @@ func (m *responsesMiddleware) CreateResponse(ctx context.Context, req gw.CreateR
 
 // CreateResponseStream meters one streaming Responses API attempt.
 func (m *responsesMiddleware) CreateResponseStream(ctx context.Context, req gw.CreateResponseRequest, onChunk func(gw.CreateResponseResponse) error) error {
+	a, err := m.preDispatch(ctx, billingmeter.MetricResponses, req.Model, func() estimateInput { return responsesEstimate(req) })
 	if err != nil {
 		return err
 	}
+	defer m.done(a)
 	var usage *gw.ResponseUsage
 	var model string
 	err = m.responses.CreateResponseStream(ctx, req, func(resp gw.CreateResponseResponse) error {

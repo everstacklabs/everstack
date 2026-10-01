@@ -59,6 +59,7 @@ type fakeSink struct {
 	// ctxErrs records ctx.Err() at every ResolveOrg and Settle call, so a
 	// test can prove settles run on a context detached from the request.
 	ctxErrs []error
+	admits  []billingmeter.AdmissionRequest
 }
 
 func newSink() *fakeSink {
@@ -93,6 +94,16 @@ func (s *fakeSink) CountUsage(org string, d billingmeter.UsageDelta) {
 	c.OutputTokens += d.OutputTokens
 	s.counts[org] = c
 	s.mu.Unlock()
+}
+func (s *fakeSink) ShadowAdmit(req billingmeter.AdmissionRequest) {
+	s.mu.Lock()
+	s.admits = append(s.admits, req)
+	s.mu.Unlock()
+}
+func (s *fakeSink) admitted() []billingmeter.AdmissionRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]billingmeter.AdmissionRequest(nil), s.admits...)
 }
 func (s *fakeSink) counted(org string) billingmeter.UsageDelta {
 	s.mu.Lock()

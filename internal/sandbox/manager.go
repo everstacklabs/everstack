@@ -106,6 +106,10 @@ type SandboxManager struct {
 	// central Everstack billing does not apply.
 	sandboxBillingResolver atomic.Pointer[func(tenantID string) bool]
 
+	// computeAdmissionShadow is the G1 dry-run compute admission hook
+	// (admission_shadow.go). Nil on self-hosted.
+	computeAdmissionShadow atomic.Pointer[func(tenantID, surface string)]
+
 	// tenantActiveFn reports whether a tenant's managed instance may run
 	// compute (false = paused). Nil means every tenant is active, which is
 	// the self-hosted default.
@@ -995,6 +999,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	}
 	defer m.createSem.Release(1)
 
+	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
 	inst, err := m.backend.Create(ctx, sandboxID, instanceConfig)
 	if err != nil {
 		m.mu.Lock()
@@ -1516,6 +1521,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		// Fall through to acquire write lock and recreate
 	}
 
+	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
 	if err := m.RequireConcurrentSandboxSlot(ctx, tenantID, requestedSandboxID); err != nil {
 		return nil, err
 	}
