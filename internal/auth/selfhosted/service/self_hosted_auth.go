@@ -9,6 +9,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/emailaddr"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/google/uuid"
@@ -141,7 +142,15 @@ func (s *SelfHostedAuthService) CountAllUsers(ctx context.Context) (int, error) 
 }
 
 // Register creates the first admin user (instance owner)
+//
+// Never on a managed gateway: its database is shared by every tenant and its
+// users come from the Cloud identity flow, so "no users yet" there (a fresh
+// region, an emptied database) must not let an anonymous caller become the
+// owner of the gateway's first organization.
 func (s *SelfHostedAuthService) Register(ctx context.Context, email, password string, name *string, ipAddress, userAgent *string) (*domain.UserWithOrganizations, *domain.Session, error) {
+	if enterprise.ManagedGateway() {
+		return nil, nil, ErrSelfHostedOnly
+	}
 	// Check if self-hosted mode
 	mode, hasUsers, err := s.GetAuthMode(ctx)
 	if err != nil {
