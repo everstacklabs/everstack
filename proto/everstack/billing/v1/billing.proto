@@ -649,3 +649,95 @@ message ListCreditLedgerResponse {
   // Empty when there are no more entries.
   string next_page_token = 2;
 }
+
+// ---- Prepaid credit purchase (docs/design/prepaid-credits-v2.md S3) ----
+
+// CreditPurchaseState mirrors billing.credit_purchases.state.
+enum CreditPurchaseState {
+  CREDIT_PURCHASE_STATE_UNSPECIFIED = 0;
+  // Created; the customer is on (or left) the Stripe Checkout page.
+  CREDIT_PURCHASE_STATE_PENDING = 1;
+  // Paid and minted. The only state that means the credit is available.
+  CREDIT_PURCHASE_STATE_PAID = 2;
+  // A delayed payment method failed.
+  CREDIT_PURCHASE_STATE_FAILED = 3;
+  // The Checkout session expired unpaid.
+  CREDIT_PURCHASE_STATE_EXPIRED = 4;
+  CREDIT_PURCHASE_STATE_CANCELED = 5;
+  // Checkout completed; the payment is still processing.
+  CREDIT_PURCHASE_STATE_ACTION_REQUIRED = 6;
+  // Fully refunded; the credit was clawed back.
+  CREDIT_PURCHASE_STATE_REFUNDED = 7;
+  // A chargeback is open or was lost.
+  CREDIT_PURCHASE_STATE_DISPUTED = 8;
+  // Paid but held for manual review (for example a non-USD payment).
+  CREDIT_PURCHASE_STATE_NEEDS_REVIEW = 9;
+}
+
+// CreditPurchase is one prepaid credit purchase attempt.
+message CreditPurchase {
+  string id = 1;
+  string organization_id = 2;
+  CreditPurchaseState state = 3;
+  // Pre-tax credit requested, in micro-dollars (1 USD = 1,000,000).
+  int64 requested_micros = 4;
+  // Credit minted (0 until paid).
+  int64 minted_micros = 5;
+  // Credit clawed back by refunds and lost disputes.
+  int64 reversed_micros = 6;
+  // Amount charged including tax, in minor units of `currency` (0 until paid).
+  int64 amount_total_minor = 7;
+  int64 amount_tax_minor = 8;
+  string currency = 9;
+  google.protobuf.Timestamp created_at = 10;
+  optional google.protobuf.Timestamp paid_at = 11;
+}
+
+message PurchaseCreditsRequest {
+  string organization_id = 1;
+  // Pre-tax credit to buy, in USD cents. Whole dollars, at least the
+  // configured minimum ($10). Tax, if any, is added on top at checkout.
+  int64 amount_cents = 2;
+  // Relative path in the Cloud app to return to after Checkout (for example
+  // "/acme/settings/billing?tab=overview"). The server joins it to the
+  // configured app origin; absolute URLs are rejected.
+  string return_path = 3;
+}
+
+message PurchaseCreditsResponse {
+  CreditPurchase purchase = 1;
+  // Stripe Checkout URL to redirect the browser to.
+  string checkout_url = 2;
+}
+
+message GetCreditPurchaseRequest {
+  string organization_id = 1;
+  string purchase_id = 2;
+}
+
+message GetCreditPurchaseResponse {
+  CreditPurchase purchase = 1;
+}
+
+message ListCreditPurchasesRequest {
+  string organization_id = 1;
+  int32 limit = 2;
+  int32 offset = 3;
+}
+
+message ListCreditPurchasesResponse {
+  repeated CreditPurchase purchases = 1;
+}
+
+message GetCreditPurchaseOptionsRequest {
+  string organization_id = 1;
+}
+
+message GetCreditPurchaseOptionsResponse {
+  // False while self-serve purchase is switched off; the UI hides Buy.
+  bool enabled = 1;
+  // Preset top-up amounts, whole USD, pre-tax.
+  repeated int64 presets_usd = 2;
+  int64 min_usd = 3;
+  int64 max_usd = 4;
+}
