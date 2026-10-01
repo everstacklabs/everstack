@@ -540,3 +540,110 @@ message AdjustSeatsResponse {
   // ISO 4217 currency code (e.g. "usd").
   string currency = 3;
 }
+
+// ---------------------------------------------------------------------------
+// Prepaid credit wallet (docs/design/prepaid-credits-v2.md, slice S2).
+// Money is integer micro-dollars (1 USD = 1,000,000 micros), USD only.
+// ---------------------------------------------------------------------------
+
+// CreditEntryType is the kind of one credit ledger entry.
+enum CreditEntryType {
+  CREDIT_ENTRY_TYPE_UNSPECIFIED = 0;
+  // Credit issued by Everstack (signup grant, promotion, ops grant).
+  CREDIT_ENTRY_TYPE_GRANT = 1;
+  // Credit bought by the customer.
+  CREDIT_ENTRY_TYPE_PURCHASE = 2;
+  // Usage that consumed credit.
+  CREDIT_ENTRY_TYPE_DEBIT = 3;
+  // Reversal of a debit.
+  CREDIT_ENTRY_TYPE_REFUND = 4;
+  // Unused granted credit removed when it expired.
+  CREDIT_ENTRY_TYPE_EXPIRY = 5;
+  // Correction in either direction.
+  CREDIT_ENTRY_TYPE_ADJUSTMENT = 6;
+}
+
+// CreditWalletState summarises whether the wallet can pay for new usage.
+enum CreditWalletState {
+  CREDIT_WALLET_STATE_UNSPECIFIED = 0;
+  // Available credit is positive.
+  CREDIT_WALLET_STATE_ACTIVE = 1;
+  // Available credit is zero or negative.
+  CREDIT_WALLET_STATE_EXHAUSTED = 2;
+}
+
+message GetCreditBalanceRequest {
+  string organization_id = 1;
+}
+
+// CreditSpend is the net credit one resource consumed (debits minus refunds).
+message CreditSpend {
+  // inference | sandbox | browser | extra_instance | processed_data | ...
+  string resource_type = 1;
+  int64 spent_micros = 2;
+}
+
+message GetCreditBalanceResponse {
+  // Signed sum of every ledger entry. Can be negative.
+  int64 balance_micros = 1;
+  // Credit reserved by in-flight requests and not yet settled.
+  int64 held_micros = 2;
+  // balance_micros - held_micros: what new usage can spend now.
+  int64 available_micros = 3;
+  CreditWalletState wallet_state = 4;
+  // When the ledger was read (database clock).
+  google.protobuf.Timestamp as_of = 5;
+  // Lifetime totals. balance = granted + purchased - spent - expired + adjusted.
+  int64 granted_micros = 6;
+  int64 purchased_micros = 7;
+  // Net consumption: debits minus refunds, as a positive number.
+  int64 spent_micros = 8;
+  // Granted credit that expired unused, as a positive number.
+  int64 expired_micros = 9;
+  // Net of every adjustment entry (signed).
+  int64 adjusted_micros = 10;
+  // Lifetime spend per resource, largest first. Resources with no net
+  // spend are omitted.
+  repeated CreditSpend spend_by_resource = 11;
+}
+
+message ListCreditLedgerRequest {
+  string organization_id = 1;
+  // 1 to 100; 0 means the default of 25.
+  int32 page_size = 2;
+  // Opaque token from a previous response's next_page_token.
+  string page_token = 3;
+  // Only these entry types. Empty means all.
+  repeated CreditEntryType entry_types = 4;
+  // Only these resource types (inference, sandbox, browser, ...). Empty means all.
+  repeated string resource_types = 5;
+  // Inclusive lower bound on created_at.
+  google.protobuf.Timestamp start_time = 6;
+  // Exclusive upper bound on created_at.
+  google.protobuf.Timestamp end_time = 7;
+}
+
+// CreditLedgerEntry is one customer-visible ledger row.
+message CreditLedgerEntry {
+  string id = 1;
+  CreditEntryType entry_type = 2;
+  // Signed: positive adds credit, negative consumes it.
+  int64 amount_micros = 3;
+  // Empty when the entry is not tied to a resource.
+  string resource_type = 4;
+  string metric_type = 5;
+  // Human readable summary, for example "Inference: gpt-4o-mini".
+  string description = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp period_start = 8;
+  google.protobuf.Timestamp period_end = 9;
+  google.protobuf.Timestamp expires_at = 10;
+  // Model for inference entries, when recorded.
+  string model = 11;
+}
+
+message ListCreditLedgerResponse {
+  repeated CreditLedgerEntry entries = 1;
+  // Empty when there are no more entries.
+  string next_page_token = 2;
+}
