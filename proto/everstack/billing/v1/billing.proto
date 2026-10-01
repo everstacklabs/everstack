@@ -605,6 +605,8 @@ message GetCreditBalanceResponse {
   // Lifetime spend per resource, largest first. Resources with no net
   // spend are omitted.
   repeated CreditSpend spend_by_resource = 11;
+  // The one-time signup grant included in granted_micros (0 when none).
+  int64 signup_grant_micros = 12;
 }
 
 message ListCreditLedgerRequest {
