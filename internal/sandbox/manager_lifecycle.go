@@ -403,6 +403,9 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		return inst, nil
 	}
 
+	// Reconciler-delegated revives are reported by ExecuteRevive; this is
+	// the in-process allocation path.
+	m.shadowAdmitCompute(savedConfigForBilling.TenantID, ComputeSurfaceSandboxRevive)
 	// Phase 1: Claim (stopped → reviving, also check revivable_until).
 	// workspace_snapshot_ref is nullable in the schema — most stops happen
 	// before any snapshot is taken (or with snapshotting disabled), so the

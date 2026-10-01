@@ -41,6 +41,7 @@ import (
 // and registers it in the manager's routing caches. The reconciler owns
 // the row; this owns the VM.
 func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cfg InstanceConfig) (*Instance, error) {
+	m.shadowAdmitCompute(cfg.TenantID, ComputeSurfaceSandboxCreate)
 	if err := m.RequireSandboxBilling(cfg.TenantID); err != nil {
 		return nil, err
 	}
@@ -210,6 +211,7 @@ func (m *SandboxManager) ExecuteRevive(ctx context.Context, sandboxID, snapshotR
 	if err != nil {
 		return nil, fmt.Errorf("load saved config: %w", err)
 	}
+	m.shadowAdmitCompute(savedConfig.TenantID, ComputeSurfaceSandboxRevive)
 	if err := m.RequireConcurrentSandboxSlot(ctx, savedConfig.TenantID, sandboxID); err != nil {
 		return nil, err
 	}

@@ -41,6 +41,12 @@ var (
 		Help:    "Admission estimate divided by the settled charge per platform-key attempt (>1: the reservation would have covered it).",
 		Buckets: []float64{0.25, 0.5, 0.8, 1, 1.25, 1.5, 2, 3, 5, 10, 25, 100},
 	}, []string{"modality"})
+	// shadowPanics counts recovered panics in the dispatch-side shadow
+	// admission. Must stay 0.
+	shadowPanics = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "billing_admission_dispatch_panics_total",
+		Help: "Recovered panics in dispatch-side shadow admission; the attempt was served unaffected.",
+	})
 	// inflightAtDispatch is the org's in-flight platform attempts on this
 	// replica at each dispatch (including the attempt itself): the data
 	// behind the MAX_INFLIGHT_PLATFORM_REQUESTS value decision.
