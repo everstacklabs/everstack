@@ -53,6 +53,14 @@ type CreditPricing struct {
 	// limit (docs/design/instance-over-limit.md): $10 per instance per
 	// month, decided 2026-09-30. 0 disables the pay option.
 	ExtraInstancePerMonth float64 `json:"extra_instance_per_month"`
+	// Self-serve credit top-up policy (docs/design/prepaid-credits-v2.md
+	// 6.3, decided 2026-09-29): presets and floor are pre-tax USD; tax is
+	// added on top at checkout. The server rejects any amount below the floor
+	// or above the ceiling; the ceiling defaults to $5,000 pending a fraud
+	// review.
+	TopUpPresetsUSD []int64 `json:"topup_presets_usd,omitempty"`
+	TopUpMinUSD     int64   `json:"topup_min_usd,omitempty"`
+	TopUpMaxUSD     int64   `json:"topup_max_usd,omitempty"`
 }
 
 // Plan defines a license and billing tier.

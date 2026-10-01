@@ -91,6 +91,22 @@ service BillingService {
   // with optional entry type, resource type and time filters. Read by any
   // organization member. Internal deduplication keys are never returned.
   rpc ListCreditLedger(ListCreditLedgerRequest) returns (ListCreditLedgerResponse);
+
+  // PurchaseCredits starts a prepaid credit top-up: it records a pending
+  // purchase and returns a Stripe Checkout URL. Owner or admin only.
+  // FailedPrecondition while purchases are switched off.
+  rpc PurchaseCredits(PurchaseCreditsRequest) returns (PurchaseCreditsResponse);
+
+  // GetCreditPurchase returns one purchase of the organization. The return
+  // page polls it; only state PAID means the credit is available.
+  rpc GetCreditPurchase(GetCreditPurchaseRequest) returns (GetCreditPurchaseResponse);
+
+  // ListCreditPurchases lists the organization's purchases, newest first.
+  rpc ListCreditPurchases(ListCreditPurchasesRequest) returns (ListCreditPurchasesResponse);
+
+  // GetCreditPurchaseOptions returns whether self-serve purchase is on and
+  // the top-up presets and limits.
+  rpc GetCreditPurchaseOptions(GetCreditPurchaseOptionsRequest) returns (GetCreditPurchaseOptionsResponse);
 }
 
 
