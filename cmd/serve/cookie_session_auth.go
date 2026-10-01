@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/tenantstatus"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -429,12 +430,20 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 	if label == "" {
 		return contextkeys.RequestInstanceScope{}, fmt.Errorf("empty host label")
 	}
-	if unknownHostCache.known(db, label) {
+	// A recently confirmed unknown host answers exactly like the first miss
+	// without another unindexed scan (EVS-324 item 7). Label misses are
+	// keyed by label; a label that exists under a different full host is
+	// keyed by that full host, which never collides with a label (it has a
+	// dot) and so never hides the canonical spelling.
+	if unknownHostCache.known(db, label) || unknownHostCache.known(db, host) {
 		return contextkeys.RequestInstanceScope{}, sql.ErrNoRows
 	}
 
-	var scope contextkeys.RequestInstanceScope
-	err := db.GetContext(ctx, &scope,
+	var row struct {
+		contextkeys.RequestInstanceScope
+		GatewayURL string `db:"gateway_url"`
+	}
+	err := db.GetContext(ctx, &row,
 		label)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -442,7 +451,18 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 		}
 		return contextkeys.RequestInstanceScope{}, err
 	}
-	return scope, nil
+	// The label is only the first DNS label: the full host must be the
+	// tenant's canonical host, or "acme-a1b2c3.attacker.example" would name
+	// the acme tenant.
+	if !tenantstatus.HostMatchesCanonical(host, row.GatewayURL) {
+		// Only a dotted host can be remembered: a dotless host IS the
+		// label, and caching it would lock the real tenant out.
+		if host != label {
+			unknownHostCache.remember(db, host)
+		}
+		return contextkeys.RequestInstanceScope{}, sql.ErrNoRows
+	}
+	return row.RequestInstanceScope, nil
 }
 
 // normalizeRequestHost canonicalises a Host header before tenant lookup:

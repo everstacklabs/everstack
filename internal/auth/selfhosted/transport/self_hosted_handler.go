@@ -911,6 +911,9 @@ func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 			if errors.Is(err, service.ErrInstanceHasOwner) {
 				w.WriteHeader(http.StatusConflict)
 				json.NewEncoder(w).Encode(map[string]string{"error": "instance already has an owner"})
+			} else if errors.Is(err, service.ErrSelfHostedOnly) {
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{"error": "registration is not available on this instance"})
 			} else if errors.Is(err, service.ErrUserAlreadyExists) {
 				w.WriteHeader(http.StatusConflict)
 				json.NewEncoder(w).Encode(map[string]string{"error": "user already exists"})

@@ -42,7 +42,6 @@ func (m *oidcSessionMinter) Mint(w http.ResponseWriter, r *http.Request, claims 
 		return err
 	}
 	if claims.OrgID != "" {
-		_ = m.h.selfHostedSvc.SetCloudManaged(r.Context(), claims.OrgID, claims.OrgSlug, "", "", "")
 	}
 	m.h.selfHostedSvc.SetSessionCookieForRequest(w, r, session)
 	logger.WithFields(
