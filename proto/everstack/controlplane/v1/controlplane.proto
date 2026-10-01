@@ -150,6 +150,12 @@ message InstanceLimitStatus {
   bool extra_billing_available = 6;            // the pay-per-extra-instance option can be offered
   double extra_instance_usd_per_month = 7;     // its monthly price
   string plan_tier = 8;
+  // Spendable wallet balance (balance minus holds) in USD, valid when
+  // available_credit_known. Lets the UI disable the pay option up front.
+  double available_credit_usd = 9;
+  bool available_credit_known = 10;
+  // Customers can buy credit (prepaid v2 slice S3 is live).
+  bool credit_purchase_available = 11;
 }
 
 message GetInstanceLimitStatusResponse {
