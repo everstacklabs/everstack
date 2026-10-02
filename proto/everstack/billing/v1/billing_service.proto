@@ -107,6 +107,26 @@ service BillingService {
   // GetCreditPurchaseOptions returns whether self-serve purchase is on and
   // the top-up presets and limits.
   rpc GetCreditPurchaseOptions(GetCreditPurchaseOptionsRequest) returns (GetCreditPurchaseOptionsResponse);
+
+  // Saved payment methods (docs/design/payment-methods.md). Card data goes
+  // from Stripe Elements straight to Stripe; these RPCs only see references
+  // and display metadata. Webhooks are the source of truth for the list.
+
+  // CreateSetupIntent starts saving a card for the organization's Stripe
+  // customer (created if missing) and returns the SetupIntent client secret
+  // for Stripe Elements. Owner or admin only.
+  rpc CreateSetupIntent(CreateSetupIntentRequest) returns (CreateSetupIntentResponse);
+
+  // ListPaymentMethods lists the organization's active saved payment
+  // methods, default first. Any organization member.
+  rpc ListPaymentMethods(ListPaymentMethodsRequest) returns (ListPaymentMethodsResponse);
+
+  // SetDefaultPaymentMethod makes one saved payment method the default for
+  // future charges. Owner or admin only.
+  rpc SetDefaultPaymentMethod(SetDefaultPaymentMethodRequest) returns (SetDefaultPaymentMethodResponse);
+
+  // RemovePaymentMethod detaches a saved payment method in Stripe. Removing
+  // the default promotes the most recently added remaining card. Owner or
+  // admin only.
+  rpc RemovePaymentMethod(RemovePaymentMethodRequest) returns (RemovePaymentMethodResponse);
 }
-
-

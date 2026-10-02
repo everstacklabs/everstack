@@ -758,3 +758,72 @@ message GetCreditPurchaseOptionsResponse {
   int64 min_usd = 3;
   int64 max_usd = 4;
 }
+
+// ===== Saved payment methods =====
+
+// PaymentMethod is display metadata for a saved Stripe payment method. It
+// never carries a card number or security code: those never reach Everstack.
+message PaymentMethod {
+  // Everstack id of the saved method; pass it to SetDefault/Remove.
+  string id = 1;
+  // Stripe payment method type, for example "card" or "link".
+  string type = 2;
+  // Card network, for example "visa" or "mastercard". Empty for non-cards.
+  string brand = 3;
+  string last4 = 4;
+  int32 exp_month = 5;
+  int32 exp_year = 6;
+  // "credit", "debit", "prepaid" or "unknown".
+  string funding = 7;
+  // Issuing country, ISO 3166-1 alpha-2.
+  string country = 8;
+  bool is_default = 9;
+  // True in the card's last two months of validity (this month or next).
+  bool expiring_soon = 10;
+  // True once the expiry month has passed.
+  bool expired = 11;
+  string billing_name = 12;
+  string billing_postal_code = 13;
+  string billing_country = 14;
+  // Wallet the card was added through, for example "apple_pay". Empty
+  // for a card entered directly.
+  string wallet = 15;
+  google.protobuf.Timestamp created_at = 16;
+}
+
+message CreateSetupIntentRequest {
+  string organization_id = 1;
+}
+
+message CreateSetupIntentResponse {
+  // Stripe SetupIntent client secret for stripe.confirmSetup. Short-lived;
+  // never log or persist it.
+  string client_secret = 1;
+  string setup_intent_id = 2;
+}
+
+message ListPaymentMethodsRequest {
+  string organization_id = 1;
+}
+
+message ListPaymentMethodsResponse {
+  repeated PaymentMethod payment_methods = 1;
+}
+
+message SetDefaultPaymentMethodRequest {
+  string organization_id = 1;
+  string payment_method_id = 2;
+}
+
+message SetDefaultPaymentMethodResponse {
+  repeated PaymentMethod payment_methods = 1;
+}
+
+message RemovePaymentMethodRequest {
+  string organization_id = 1;
+  string payment_method_id = 2;
+}
+
+message RemovePaymentMethodResponse {
+  repeated PaymentMethod payment_methods = 1;
+}
