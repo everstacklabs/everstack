@@ -61,6 +61,10 @@ message GetSubscriptionRequest {
 
 message GetSubscriptionResponse {
   optional Subscription subscription = 1;
+  // True when the organization has a Stripe customer, so
+  // CreateBillingPortalSession can open the portal (payment methods and
+  // invoices) even without a subscription, e.g. after a credit top-up.
+  bool has_billing_portal = 2;
 }
 
 // CreateCheckoutSessionRequest - Create Stripe checkout for plan upgrade
