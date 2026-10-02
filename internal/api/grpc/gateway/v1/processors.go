@@ -57,6 +57,10 @@ func ProviderLatencyMsEWMA() int64 { return atomic.LoadInt64(&providerLatencyMsE
 
 // Shared handler for ChatCompletion across Connect & gRPC
 func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.ChatCompletionRequest, send func(*gatewaypb.ChatCompletionResponse) error) (err error) {
+	// Every exit: an upstream provider failure leaves with the matching
+	// status (a provider 400 is the caller's 400, not our 500).
+	defer func() { err = providerErrorToConnect(err) }()
+
 	// Per-tenant function-calling gate. Reject if the request includes
 	// `tools` while the tenant has function calling disabled. The chat
 	// itself still works without tools so we don't block the whole call.
@@ -517,6 +521,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					// If auth error on first attempt, try key rotation before giving up on this alias
 					if a == 1 && retrypolicy.IsAuthenticationError(err) {
 						logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "error", err.Error()).Info("gateway: stream auth error, attempting key rotation")
+						authErr := err
 						maxKeyRotations := 10
 						for keyRotation := 0; keyRotation < maxKeyRotations; keyRotation++ {
 							rotated, currentKeyID := base.attemptKeyRotation(ctx, alias)
@@ -554,8 +559,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							}
 							logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream key rotation failed")
 						}
-						// After all rotations, update lastErr and break to next alias
-						lastErr = err
+						// After all rotations, update lastErr and break to next alias.
+						// Keep the original auth failure: the last key's error alone
+						// can hide why the first one was rejected.
+						lastErr = keyRotationError(authErr, err)
 						break
 					}
 
@@ -1181,6 +1188,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			attribute.String("provider", telemetry.GetProviderForModel(model)),
 			attribute.String("reason", "auth_error"))
 
+		authErr := err
+
 		// Try rotating through all available keys for this provider
 		maxKeyRotations := 10 // Prevent infinite loop
 		keysTried := 0
@@ -1227,6 +1236,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1, "error", err.Error()).Info("gateway: key rotation attempt failed")
 		}
+
+		// Keep the original auth failure alongside whatever the rotated keys
+		// returned, so the actionable error is not replaced by a later one.
+		err = keyRotationError(authErr, err)
 
 		// Record key rotation completion if we exhausted keys without success
 		if !rotationSuccess && keysTried > 0 {
