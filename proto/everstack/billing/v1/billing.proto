@@ -607,6 +607,19 @@ message GetCreditBalanceResponse {
   repeated CreditSpend spend_by_resource = 11;
   // The one-time signup grant included in granted_micros (0 when none).
   int64 signup_grant_micros = 12;
+  // Plan credit from the earlier subscription model (fee converted into
+  // period credit, resource_type "subscription"). Included in granted_micros.
+  int64 plan_credit_granted_micros = 13;
+  // The part of plan_credit_granted_micros that expired, as a positive number.
+  // Included in expired_micros.
+  int64 plan_credit_expired_micros = 14;
+  // Headline totals: granted_micros and expired_micros with expired plan
+  // credit netted out of both, so credit that is gone and was never part of
+  // the prepaid wallet does not inflate either figure. The identity
+  // balance = granted_current + purchased - spent - expired_current + adjusted
+  // still holds.
+  int64 granted_current_micros = 15;
+  int64 expired_current_micros = 16;
 }
 
 message ListCreditLedgerRequest {
