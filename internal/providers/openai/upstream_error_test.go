@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -150,5 +151,63 @@ func TestMalformedAPIKeyIsRejectedBeforeSending(t *testing.T) {
 	}
 	if called {
 		t.Fatal("malformed key was sent upstream")
+	}
+}
+
+// Surrounding whitespace on a configured key (a YAML `api_key: "sk-... "` or a
+// pasted key with a trailing tab or newline) worked before key validation was
+// added, because net/http trims header values. It must keep working: the key
+// is trimmed once and sent as `Bearer <trimmed>`. Interior whitespace is still
+// rejected by TestMalformedAPIKeyIsRejectedBeforeSending.
+func TestSurroundingWhitespaceInAPIKeyIsTrimmed(t *testing.T) {
+	const trimmed = "sk-test-abc123"
+	keys := map[string]string{
+		"leading space":    " " + trimmed,
+		"trailing space":   trimmed + " ",
+		"leading tab":      "\t" + trimmed,
+		"trailing tab":     trimmed + "\t",
+		"trailing newline": trimmed + "\n",
+		"crlf and spaces":  "  " + trimmed + " \r\n",
+	}
+	for name, key := range keys {
+		for _, model := range []string{"gpt-5.2-codex", "gpt-4o"} {
+			for _, stream := range []bool{false, true} {
+				tn := name + "/" + model
+				if stream {
+					tn += "/stream"
+				}
+				t.Run(tn, func(t *testing.T) {
+					var gotAuth string
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						gotAuth = r.Header.Get("Authorization")
+						// Answer with an upstream error: it proves the request
+						// was sent without needing a full success fixture.
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusTeapot)
+						_, _ = w.Write([]byte(`{"error":{"message":"reached upstream"}}`))
+					}))
+					defer srv.Close()
+					p := NewProvider(Config{APIKey: key, BaseURL: srv.URL})
+					req := gw.ChatCompletionRequest{
+						Model:    model,
+						Messages: []gw.Message{{Role: gw.RoleUser, Content: []gw.ContentPart{gw.Text("hi")}}},
+					}
+					var err error
+					if stream {
+						req.Stream = true
+						err = p.ChatStream(t.Context(), req, func(gw.ChatResponseChunk) error { return nil })
+					} else {
+						_, err = p.Chat(t.Context(), req)
+					}
+					var cfgErr *gw.ProviderConfigError
+					if errors.As(err, &cfgErr) {
+						t.Fatalf("key with surrounding whitespace rejected as misconfigured: %v", err)
+					}
+					if gotAuth != "Bearer "+trimmed {
+						t.Fatalf("Authorization = %q, want %q", gotAuth, "Bearer "+trimmed)
+					}
+				})
+			}
+		}
 	}
 }

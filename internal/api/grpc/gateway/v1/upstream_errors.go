@@ -17,9 +17,10 @@ import (
 // provider's raw JSON body as the message.
 //
 // Upstream 401/403 deliberately map to FailedPrecondition, not
-// Unauthenticated/PermissionDenied: the rejected credential is the tenant's
-// configured provider key, not the caller's gateway key, and the dashboard
-// treats PermissionDenied as a reason to log the user out.
+// Unauthenticated/PermissionDenied: the rejected credential is the
+// configured provider key (tenant BYOK or platform-managed, so the message
+// stays neutral about who must fix it), not the caller's gateway key, and
+// the dashboard treats PermissionDenied as a reason to log the user out.
 func providerErrorToConnect(err error) error {
 	if err == nil {
 		return nil
@@ -39,7 +40,7 @@ func providerErrorToConnect(err error) error {
 	switch s := upstream.StatusCode; {
 	case s == http.StatusUnauthorized || s == http.StatusForbidden:
 		return connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("%s rejected the configured API key; update the provider key: %w", upstream.Provider, err))
+			fmt.Errorf("the upstream provider (%s) rejected the configured API key: %w", upstream.Provider, err))
 	case s == http.StatusNotFound:
 		return connect.NewError(connect.CodeNotFound, err)
 	case s == http.StatusRequestTimeout:

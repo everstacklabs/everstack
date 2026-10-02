@@ -34,6 +34,12 @@ type Provider struct {
 }
 
 func NewProvider(cfg Config) *Provider {
+	// Trim the key once, here, so every request path validates and sends the
+	// same value. Surrounding whitespace (a YAML `api_key: "sk-... "`, a pasted
+	// key with a trailing tab or newline) worked before key validation existed
+	// because net/http trims header values; interior whitespace is still
+	// rejected by gw.ValidateAPIKeyFormat.
+	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
 	cli := cfg.HTTPClient
 	if cli == nil {
 		cli = clientx.Default()
