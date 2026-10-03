@@ -72,6 +72,14 @@ func (c *Config) SenderFor(t types.EmailType) Sender {
 	switch t {
 	case types.EmailTypeInvitation:
 		return c.Senders.Invites
+	case types.EmailTypePaymentSuccess, types.EmailTypePaymentFailed,
+		types.EmailTypeUsageWarning, types.EmailTypeUsageExceeded,
+		types.EmailTypeSubscriptionStarted, types.EmailTypeSubscriptionChanged,
+		types.EmailTypeCreditPurchased,
+		types.EmailTypeCreditReversed,
+		types.EmailTypeCardAdded, types.EmailTypeCardRemoved,
+		types.EmailTypeCardDefaultChanged, types.EmailTypeCardExpiring:
+		return c.Senders.Billing
 	case types.EmailTypeMagicLink, types.EmailTypePasswordReset, types.EmailTypeEmailVerification:
 		// All identity-bearing transactional auth mails ship from the Accounts
 		// identity so users see a consistent sender across login, reset, and

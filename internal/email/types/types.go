@@ -17,11 +17,18 @@ const (
 	EmailTypeInstanceOverLimit         EmailType = "instance_over_limit"
 	EmailTypeInstanceOverLimitReminder EmailType = "instance_over_limit_reminder"
 	EmailTypeInstancesPaused           EmailType = "instances_paused"
-	EmailTypeSubscriptionStarted       EmailType = "subscription_started"
-	EmailTypeSubscriptionChanged       EmailType = "subscription_changed"
-	EmailTypeCreditPurchased           EmailType = "credit_purchased"
-	EmailTypeCreditReversed            EmailType = "credit_reversed"
-	EmailTypeMagicLink                 EmailType = "magic_link"
-	EmailTypePasswordReset             EmailType = "password_reset"
-	EmailTypeEmailVerification         EmailType = "email_verification"
+	// Billing lifecycle: plan started (including $0 plans), plan changed,
+	// cancellation scheduled or withdrawn, plan ended, credit top-up receipt, and a refund or dispute against credit.
+	EmailTypeSubscriptionStarted EmailType = "subscription_started"
+	EmailTypeSubscriptionChanged EmailType = "subscription_changed"
+	EmailTypeCreditPurchased     EmailType = "credit_purchased"
+	EmailTypeCreditReversed      EmailType = "credit_reversed"
+	EmailTypeMagicLink           EmailType = "magic_link"
+	EmailTypePasswordReset       EmailType = "password_reset"
+	EmailTypeEmailVerification   EmailType = "email_verification"
+	// Saved payment methods (docs/design/payment-methods.md).
+	EmailTypeCardAdded          EmailType = "card_added"
+	EmailTypeCardRemoved        EmailType = "card_removed"
+	EmailTypeCardDefaultChanged EmailType = "card_default_changed"
+	EmailTypeCardExpiring       EmailType = "card_expiring"
 )
