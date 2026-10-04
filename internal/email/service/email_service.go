@@ -132,12 +132,41 @@ func (s *EmailService) SendEmail(ctx context.Context, req SendEmailRequest) (*Se
 	}, nil
 }
 
+// authData is the data every sign-in, reset and verification email shares:
+// the account it is about, when it was asked for, and when it expires.
+func authData(to, expiresIn string, now time.Time) map[string]interface{} {
+	return map[string]interface{}{
+		"account_email": strings.TrimSpace(to),
+		"requested_at":  FormatNoticeTime(now),
+		"expires_in":    strings.TrimSpace(expiresIn),
+	}
+}
+
+func magicLinkData(to, magicLink, expiresIn string, now time.Time) map[string]interface{} {
+	data := authData(to, expiresIn, now)
+	data["magic_link"] = magicLink
+	return data
+}
+
+func passwordResetData(to, resetURL, expiresIn string, now time.Time) map[string]interface{} {
+	data := authData(to, expiresIn, now)
+	data["reset_link"] = resetURL
+	return data
+}
+
+func verificationData(to, code, expiresIn string, now time.Time) map[string]interface{} {
+	data := authData(to, expiresIn, now)
+	data["code"] = code
+	return data
+}
+
 // SendMagicLink sends a sign-in magic link to the given email.
 // expiresIn is a human-readable string like "10 minutes" or "24 hours".
 func (s *EmailService) SendMagicLink(ctx context.Context, to, magicLink, expiresIn string) error {
 	_, err := s.SendEmail(ctx, SendEmailRequest{
 		Type: EmailTypeMagicLink,
 		To:   to,
+		Data: magicLinkData(to, magicLink, expiresIn, time.Now()),
 	})
 	return err
 }
@@ -150,16 +179,76 @@ func (s *EmailService) SendPasswordReset(ctx context.Context, to, resetURL, expi
 	_, err := s.SendEmail(ctx, SendEmailRequest{
 		Type: EmailTypePasswordReset,
 		To:   to,
+		Data: passwordResetData(to, resetURL, expiresIn, time.Now()),
 	})
 	return err
 }
 
+// SendEmailVerification sends a branded verification code. The recipient
+// enters it on the /verify-email page (or the evs.run site claim) to prove
+// they own the address. expiresIn is a human-readable label (e.g. "10
+// minutes"). No clickable link is included because the flows require the
+// code regardless.
 func (s *EmailService) SendEmailVerification(ctx context.Context, to, code, expiresIn string) error {
 	_, err := s.SendEmail(ctx, SendEmailRequest{
 		Type: EmailTypeEmailVerification,
 		To:   to,
+		Data: verificationData(to, code, expiresIn, time.Now()),
 	})
 	return err
+}
+
+// roleLabel names an organization role for copy: "admin" -> "Admin".
+func roleLabel(role string) string {
+	role = strings.TrimSpace(role)
+	if role == "" {
+		return ""
+	}
+	return strings.ToUpper(role[:1]) + strings.ToLower(role[1:])
+}
+
+func invitationData(to, orgName, inviterName, inviterEmail, inviteLink, role string, expiresAt time.Time) map[string]interface{} {
+	name, addr := strings.TrimSpace(inviterName), strings.TrimSpace(inviterEmail)
+	inviter := name
+	switch {
+	case name != "" && addr != "":
+		inviter = name + " (" + addr + ")"
+	case name == "":
+		inviter = addr
+	}
+	who := name
+	if who == "" {
+		who = addr
+	}
+	if who == "" {
+		who = "A teammate"
+	}
+	return map[string]interface{}{
+		"organization_name": strings.TrimSpace(orgName),
+		"inviter":           inviter,
+		"inviter_name":      who,
+		"invite_link":       inviteLink,
+		"role":              roleLabel(role),
+		"account_email":     strings.TrimSpace(to),
+		"expires_at":        FormatNoticeTime(expiresAt),
+	}
+}
+
+func (s *EmailService) SendInvitation(ctx context.Context, to, orgName, inviterName, inviterEmail, inviteLink, role string, expiresAt time.Time) error {
+
+	_, err := s.SendEmail(ctx, SendEmailRequest{
+		Type: EmailTypeInvitation,
+		To:   to,
+		Data: invitationData(to, orgName, inviterName, inviterEmail, inviteLink, role, expiresAt),
+	})
+	return err
+}
+
+func welcomeData(to, userName string) map[string]interface{} {
+	return map[string]interface{}{
+		"user_name":     strings.TrimSpace(userName),
+		"account_email": strings.TrimSpace(to),
+	}
 }
 
 // SendWelcome sends a welcome email to a new user
@@ -167,6 +256,7 @@ func (s *EmailService) SendWelcome(ctx context.Context, to, userName string) err
 	_, err := s.SendEmail(ctx, SendEmailRequest{
 		Type: EmailTypeWelcome,
 		To:   to,
+		Data: welcomeData(to, userName),
 	})
 	return err
 }

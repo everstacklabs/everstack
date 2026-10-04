@@ -12,6 +12,7 @@ package email
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/email/config"
 	"github.com/everstacklabs/everstack/internal/email/service"
@@ -29,6 +30,7 @@ type Sender interface {
 	SendMagicLink(ctx context.Context, to, magicLink, expiresIn string) error
 	SendPasswordReset(ctx context.Context, to, resetURL, expiresIn string) error
 	SendEmailVerification(ctx context.Context, to, code, expiresIn string) error
+	SendInvitation(ctx context.Context, to, orgName, inviterName, inviterEmail, inviteLink, role string, expiresAt time.Time) error
 	SendWelcome(ctx context.Context, to, userName string) error
 }
 

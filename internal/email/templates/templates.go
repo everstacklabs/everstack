@@ -13,6 +13,9 @@ import (
 // init prepends darkModeStyleBlock to every template's <head> so callers
 // don't have to think about it. Templates that have no <head> are left alone.
 func init() {
+	for typ, tmpl := range accountTemplates {
+		emailTemplates[typ] = tmpl
+	}
 	for _, tmpl := range emailTemplates {
 		tmpl.HTMLTemplate = logoTag.ReplaceAllStringFunc(tmpl.HTMLTemplate, func(tag string) string {
 			return logoBlock(logoTag.FindStringSubmatch(tag)[1])
