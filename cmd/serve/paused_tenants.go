@@ -10,6 +10,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/tenantstatus"
 )
@@ -66,13 +67,18 @@ func pausedTenantViewerCheck(dbFn func() *sqlx.DB) func(*http.Request, tenantsta
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
 		for _, token := range tokens {
+			// sessionlive also refuses a mirror row whose Better Auth
+			// session is gone; any error (including an unreachable store)
+			// means "not verified".
+			session, err := sessionlive.Lookup(ctx, db, token)
+			if err != nil {
+				continue
+			}
 			var one int
-			err := db.GetContext(ctx, &one,
-				`SELECT 1 FROM everstack.sessions AS s
-				 JOIN everstack.organization_members AS om ON om.user_id = s.user_id
-				 WHERE s.token = $1 AND s.expires_at > NOW() AND om.organization_id = $2::uuid
-				 LIMIT 1`, token, t.OrganizationID)
-			if err == nil {
+			if err := db.GetContext(ctx, &one,
+				`SELECT 1 FROM everstack.organization_members
+				 WHERE user_id = $1::uuid AND organization_id = $2::uuid
+				 LIMIT 1`, session.UserID, t.OrganizationID); err == nil {
 				return true
 			}
 		}

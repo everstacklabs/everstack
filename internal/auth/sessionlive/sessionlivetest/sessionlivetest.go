@@ -145,7 +145,7 @@ func (e *Env) AddOrgMembership(t *testing.T, orgID uuid.UUID, role string) {
 // the session query with sqlmock use it in place of a two-column row.
 func LegacyRows(userID string, expiresAt time.Time) *sqlmock.Rows {
 	return sqlmock.NewRows(sessionlive.LookupColumns).
-		AddRow(userID, expiresAt, false, nil, nil, false)
+		AddRow(userID, expiresAt, false, nil, nil, false, uuid.NewString())
 }
 
 // NoRows is a sqlmock result for the lookup query with no matching row.

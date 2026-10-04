@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
 
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	"github.com/everstacklabs/everstack/internal/lib/tenantstatus"
 )
 
@@ -83,15 +85,19 @@ func TestPausedTenantViewerCheck(t *testing.T) {
 		t.Fatal("a signed-out browser must not be a verified viewer")
 	}
 
-	mock.ExpectQuery(`FROM everstack\.sessions[\s\S]*everstack\.organization_members`).
-		WithArgs("outsider", tenant.OrganizationID).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("outsider").
+		WillReturnRows(sessionlivetest.LegacyRows("00000000-0000-0000-0000-0000000000ff", time.Now().Add(time.Hour)))
+	mock.ExpectQuery(`FROM everstack\.organization_members`).
+		WithArgs("00000000-0000-0000-0000-0000000000ff", tenant.OrganizationID).
 		WillReturnError(sql.ErrNoRows)
 	if check(req(&http.Cookie{Name: "es_everstack_session", Value: "outsider"}), tenant) {
 		t.Fatal("a session outside the tenant's org must not be a verified viewer")
 	}
 
-	mock.ExpectQuery(`FROM everstack\.sessions[\s\S]*everstack\.organization_members`).
-		WithArgs("member", tenant.OrganizationID).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("member").
+		WillReturnRows(sessionlivetest.LegacyRows("00000000-0000-0000-0000-000000000009", time.Now().Add(time.Hour)))
+	mock.ExpectQuery(`FROM everstack\.organization_members`).
+		WithArgs("00000000-0000-0000-0000-000000000009", tenant.OrganizationID).
 		WillReturnRows(sqlmock.NewRows([]string{"ok"}).AddRow(1))
 	if !check(req(&http.Cookie{Name: "es_everstack_session", Value: "member"}), tenant) {
 		t.Fatal("a member's session must be a verified viewer")

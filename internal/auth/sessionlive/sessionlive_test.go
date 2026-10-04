@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -42,6 +43,18 @@ func TestCheck_LinkShapes(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLinkOf(t *testing.T) {
+	p, id := "better-auth", "s1"
+	if !sessionlive.LinkOf(nil, nil).Legacy() {
+		t.Fatal("nil/nil must be legacy")
+	}
+	for _, l := range []sessionlive.Link{sessionlive.LinkOf(&p, nil), sessionlive.LinkOf(nil, &id), sessionlive.LinkOf(&p, &id)} {
+		if l.Legacy() {
+			t.Fatalf("%+v must not be legacy", l)
+		}
 	}
 }
 
@@ -120,15 +133,27 @@ func TestLookup_Platform(t *testing.T) {
 			t.Fatalf("err = %v, want ErrUnavailable", err)
 		}
 	})
-	t.Run("half pair is revoked", func(t *testing.T) {
-		// sessions_identity_pair does NOT stop this: with one side NULL its
-		// second branch evaluates to NULL, and a NULL CHECK passes. A half
-		// link must therefore never be read as legacy.
-		token := "half_" + uuid.NewString()
-		e.Exec(t, `INSERT INTO everstack.sessions (user_id, token, expires_at, identity_provider)
-		           VALUES ($1, $2, now() + interval '1 hour', 'better-auth')`, e.UserID, token)
-		if _, err := sessionlive.Lookup(ctx, e.DB, token); !errors.Is(err, sessionlive.ErrRevoked) {
-			t.Fatalf("err = %v, want ErrRevoked", err)
+	t.Run("half or blank links are rejected by the schema", func(t *testing.T) {
+		// sessions_identity_pair originally let a half pair through (its
+		// second branch was NULL with one side NULL, and a NULL CHECK
+		// passes). The tightened constraint rejects every such shape.
+		for _, c := range []struct{ provider, id any }{
+			{"better-auth", nil},
+			{nil, "ba_sess_x"},
+			{"  ", "ba_sess_x"},
+			{"better-auth", "  "},
+		} {
+			_, err := e.DB.Exec(`INSERT INTO everstack.sessions (user_id, token, expires_at, identity_provider, identity_session_id)
+			                     VALUES ($1, $2, now() + interval '1 hour', $3, $4)`,
+				e.UserID, "bad_"+uuid.NewString(), c.provider, c.id)
+			if err == nil {
+				t.Errorf("provider=%v id=%v: insert accepted, want sessions_identity_pair violation", c.provider, c.id)
+			}
+		}
+		var validated bool
+		if err := e.DB.Get(&validated, `SELECT convalidated FROM pg_constraint
+		                                WHERE conrelid = 'everstack.sessions'::regclass AND conname = 'sessions_identity_pair'`); err != nil || !validated {
+			t.Fatalf("sessions_identity_pair validated=%v err=%v", validated, err)
 		}
 	})
 }
