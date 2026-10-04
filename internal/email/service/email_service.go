@@ -172,3 +172,17 @@ func (s *EmailService) SendWelcome(ctx context.Context, to, userName string) err
 }
 
 const ()
+
+// logoDarkURL is the light wordmark that replaces the logo in dark mode. A
+// configured LogoDarkURL wins; the built-in logo has a built-in light
+// variant; a custom logo without one gets none (it keeps its light chip in
+// dark mode, see templates.logoBlock).
+func logoDarkURL(cfg *config.Config, logoURL interface{}) string {
+	if cfg != nil && cfg.LogoDarkURL != "" {
+		return cfg.LogoDarkURL
+	}
+	if u, _ := logoURL.(string); u == config.DefaultLogoURL {
+		return config.DefaultLogoDarkURL
+	}
+	return ""
+}

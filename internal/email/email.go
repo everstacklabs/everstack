@@ -48,6 +48,9 @@ func NewSenderFromEnv() Sender {
 	if v := os.Getenv("EVS_SERVICES_EMAIL_LOGO_URL"); v != "" {
 		cfg.LogoURL = v
 	}
+	if v := os.Getenv("EVS_SERVICES_EMAIL_LOGO_DARK_URL"); v != "" {
+		cfg.LogoDarkURL = v
+	}
 	if v := os.Getenv("EVS_SERVICES_EMAIL_DEV_REDIRECT_TO"); v != "" {
 		cfg.DevRedirectTo = v
 	}
