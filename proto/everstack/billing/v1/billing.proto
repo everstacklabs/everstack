@@ -124,11 +124,19 @@ message CreateBillingPortalSessionResponse {
 // CancelSubscriptionRequest - Cancel subscription at period end
 message CancelSubscriptionRequest {
   string organization_id = 1;
+  // The managed instances to keep running on Starter. Required when the
+  // organization runs more instances than Starter allows
+  // (PreviewPlanChange with PLAN_CHOICE_STARTER reports keep_choice_required
+  // and max_keep); at most max_keep ids of its own slot-holding instances.
+  // Every other instance pauses at the end of the period. Ignored when the
+  // organization is within the Starter limit.
+  repeated string keep_instance_ids = 2;
 }
 
 message CancelSubscriptionResponse {
   bool success = 1;
   Subscription subscription = 2;
+  SubscriptionSummary summary = 3;
 }
 
 // ResumeSubscriptionRequest - Resume a cancelled subscription
@@ -139,6 +147,7 @@ message ResumeSubscriptionRequest {
 message ResumeSubscriptionResponse {
   bool success = 1;
   Subscription subscription = 2;
+  SubscriptionSummary summary = 3;
 }
 
 // ListInvoicesRequest - List invoices for an organization
