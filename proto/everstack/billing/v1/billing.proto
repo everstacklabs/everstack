@@ -789,6 +789,15 @@ message PaymentMethod {
   // for a card entered directly.
   string wallet = 15;
   google.protobuf.Timestamp created_at = 16;
+  // Email of the Link account, for type "link". Only returned to owners and
+  // admins; empty for other members and for every other type.
+  string link_email = 17;
+  // Billing address lines of a card. Only returned to owners and admins, to
+  // prefill the edit form.
+  string billing_address_line1 = 18;
+  string billing_address_line2 = 19;
+  string billing_address_city = 20;
+  string billing_address_state = 21;
 }
 
 message CreateSetupIntentRequest {
@@ -825,5 +834,30 @@ message RemovePaymentMethodRequest {
 }
 
 message RemovePaymentMethodResponse {
+  repeated PaymentMethod payment_methods = 1;
+}
+
+// UpdatePaymentMethodRequest replaces the editable details of a saved card.
+// Stripe never lets a card number change; to use a different card, add it
+// and remove the old one. Every field is sent: an empty billing field clears
+// it in Stripe.
+message UpdatePaymentMethodRequest {
+  string organization_id = 1;
+  string payment_method_id = 2;
+  // 1 to 12.
+  int32 exp_month = 3;
+  // Four digits. The expiry must not be in the past.
+  int32 exp_year = 4;
+  string billing_name = 5;
+  string billing_address_line1 = 6;
+  string billing_address_line2 = 7;
+  string billing_address_city = 8;
+  string billing_address_state = 9;
+  string billing_postal_code = 10;
+  // ISO 3166-1 alpha-2.
+  string billing_country = 11;
+}
+
+message UpdatePaymentMethodResponse {
   repeated PaymentMethod payment_methods = 1;
 }
