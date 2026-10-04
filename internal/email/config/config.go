@@ -7,6 +7,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/email/types"
 )
 
+const (
+	DefaultLogoURL     = "https://everstack.ai/everstack-wordmark-dark.png"
+	DefaultLogoDarkURL = "https://everstack.ai/everstack-wordmark-light.png"
+)
+
 // Config holds all configuration for the email service
 type Config struct {
 	HTTP     HTTPConfig    `mapstructure:"http" yaml:"http"`
@@ -15,6 +20,9 @@ type Config struct {
 	CloudURL string        `mapstructure:"cloud_url" yaml:"cloud_url" env:"CLOUD_URL"`
 	DocsURL  string        `mapstructure:"docs_url" yaml:"docs_url" env:"DOCS_URL"`
 	LogoURL  string        `mapstructure:"logo_url" yaml:"logo_url" env:"LOGO_URL"`
+	// LogoDarkURL is a light version of LogoURL, shown by mail clients in
+	// dark mode. Empty with the default LogoURL uses DefaultLogoDarkURL.
+	LogoDarkURL string `mapstructure:"logo_dark_url" yaml:"logo_dark_url" env:"LOGO_DARK_URL"`
 	// DevRedirectTo, when non-empty, overrides the To address of every outbound
 	// email. The original recipient is preserved in the subject line. Intended
 	// for dev/staging where you want to exercise the live Resend path without
@@ -111,6 +119,7 @@ func DefaultConfig() *Config {
 		},
 		CloudURL: "https://app.everstack.ai",
 		DocsURL:  "https://docs.everstack.ai",
+		LogoURL:  DefaultLogoURL,
 	}
 }
 
