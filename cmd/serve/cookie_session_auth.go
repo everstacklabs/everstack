@@ -12,6 +12,7 @@ import (
 	"time"
 
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -80,10 +81,10 @@ type cookieOrganizationMembership struct {
 // cookies, NOT touch shadow sessions — those belong to the full
 // TenantMiddleware. We just stop the "cookie present but ignored" leak.
 //
-// db lookup query mirrors tenant_middleware.validateCloudSession:
-//
-//	SELECT user_id FROM everstack.sessions
-//	WHERE token = $1 AND expires_at > NOW()
+// Session validation is sessionlive.Lookup, the same check
+// tenant_middleware.validateCloudSession uses: the mirror row must be
+// unexpired and, when linked to a Better Auth session, that session must
+// still exist and be unexpired.
 //
 // db is resolved through the supplied accessor closure so the middleware
 // can be installed before the DB pool is opened — the closure returns
@@ -155,28 +156,34 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			// Try every alias: an invalid (stale) cookie under one name
 			// must neither shadow a valid one under another nor leave the
 			// request for a downstream cookie branch to re-authenticate.
+			// sessionlive.Lookup also rejects a mirror row whose Better
+			// Auth session is gone (sign-out, revocation, user deletion).
 			var userID string
+			var storeUnavailable bool
 			for _, token := range tokens {
-				var uid string
-				err := db.GetContext(lookupCtx, &uid,
-					`SELECT user_id::text FROM everstack.sessions
-					 WHERE token = $1 AND expires_at > NOW() LIMIT 1`, token)
+				session, err := sessionlive.Lookup(lookupCtx, db, token)
 				if err != nil {
-					if err != sql.ErrNoRows {
-						logger.WithError(err).Debug("cookie_session_auth: lookup failed (non-row)")
+					if !sessionlive.IsRejected(err) {
+						storeUnavailable = true
+						logger.WithError(err).Warn("cookie_session_auth: session verification failed")
 					}
 					continue
 				}
-				if uid != "" {
-					userID = uid
-					break
-				}
+				userID = session.UserID
+				break
 			}
 			if userID == "" {
 				// A session cookie was presented and none validated. Mark
 				// the request so the API-key interceptors do not honour a
-				// cached answer for the same cookie.
-				next.ServeHTTP(w, r.WithContext(contextkeys.WithTenantAuthRejected(r.Context())))
+				// cached answer for the same cookie. When the store could
+				// not be reached, also say so: the request is still denied
+				// cookie identity, but an authenticated route answers 503
+				// rather than 401 (public routes are unaffected).
+				ctx := contextkeys.WithTenantAuthRejected(r.Context())
+				if storeUnavailable {
+					ctx = contextkeys.WithSessionUnavailable(ctx)
+				}
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
 

@@ -9,6 +9,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
 
@@ -25,9 +26,9 @@ func newSessionMock(t *testing.T) (*APIKeyConnectInterceptor, sqlmock.Sqlmock) {
 	}
 	t.Cleanup(func() { rawDB.Close() })
 	i := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(rawDB, "sqlmock"))
-	mock.ExpectQuery(`SELECT user_id::text, expires_at FROM everstack\.sessions`).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).
 		WithArgs("cookie").
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "expires_at"}).AddRow("user-1", time.Now().Add(time.Hour)))
+		WillReturnRows(sessionlivetest.LegacyRows("user-1", time.Now().Add(time.Hour)))
 	return i, mock
 }
 
@@ -77,9 +78,9 @@ func TestLookupSession_CacheIsPerHostInstance(t *testing.T) {
 		t.Fatal("first lookup should succeed")
 	}
 	// Same cookie, different host: fresh session + membership lookup, denied.
-	mock.ExpectQuery(`SELECT user_id::text, expires_at FROM everstack\.sessions`).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).
 		WithArgs("cookie").
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "expires_at"}).AddRow("user-1", time.Now().Add(time.Hour)))
+		WillReturnRows(sessionlivetest.LegacyRows("user-1", time.Now().Add(time.Hour)))
 	mock.ExpectQuery(`om\.organization_id = \$2::uuid`).
 		WithArgs("user-1", "22222222-2222-2222-2222-222222222222").
 		WillReturnRows(sqlmock.NewRows([]string{"role"}))

@@ -10,6 +10,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
 
@@ -29,9 +30,9 @@ func newHTTPSessionMock(t *testing.T) (*APIKeyInterceptor, sqlmock.Sqlmock) {
 }
 
 func expectSessionRow(mock sqlmock.Sqlmock) {
-	mock.ExpectQuery(`SELECT user_id::text, expires_at FROM everstack\.sessions`).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).
 		WithArgs("cookie").
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "expires_at"}).AddRow("user-1", time.Now().Add(time.Hour)))
+		WillReturnRows(sessionlivetest.LegacyRows("user-1", time.Now().Add(time.Hour)))
 }
 
 func httpHostScopedCtx() context.Context {
