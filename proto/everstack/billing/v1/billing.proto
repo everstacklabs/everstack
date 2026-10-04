@@ -843,6 +843,33 @@ message SetDefaultPaymentMethodRequest {
 
 message SetDefaultPaymentMethodResponse {
   repeated PaymentMethod payment_methods = 1;
+  // Set when a subscription was past due or unpaid with an open invoice
+  // and the new default card was tried on it. Every live subscription is
+  // moved to the new default card either way.
+  optional PaymentRecovery payment_recovery = 2;
+}
+
+// PaymentRecoveryStatus is the outcome of paying an overdue subscription
+// invoice with a newly chosen default card.
+enum PaymentRecoveryStatus {
+  PAYMENT_RECOVERY_STATUS_UNSPECIFIED = 0;
+  // Paid; the subscription returns to active through the usual webhooks.
+  PAYMENT_RECOVERY_STATUS_PAID = 1;
+  // The bank requires authentication: send the customer to client_action
+  // (CONFIRM_PAYMENT, Stripe's hosted invoice).
+  PAYMENT_RECOVERY_STATUS_ACTION_REQUIRED = 2;
+  // The card was declined or Stripe failed. The card stays the default and
+  // Stripe keeps retrying; client_action points at the hosted invoice to
+  // pay another way.
+  PAYMENT_RECOVERY_STATUS_FAILED = 3;
+}
+
+message PaymentRecovery {
+  PaymentRecoveryStatus status = 1;
+  // Smallest currency unit.
+  int64 amount_due = 2;
+  string currency = 3;
+  optional ClientAction client_action = 4;
 }
 
 message RemovePaymentMethodRequest {
