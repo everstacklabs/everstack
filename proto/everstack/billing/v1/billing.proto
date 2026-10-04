@@ -124,12 +124,11 @@ message CreateBillingPortalSessionResponse {
 // CancelSubscriptionRequest - Cancel subscription at period end
 message CancelSubscriptionRequest {
   string organization_id = 1;
-  // The managed instances to keep running on Starter. Required when the
-  // organization runs more instances than Starter allows
-  // (PreviewPlanChange with PLAN_CHOICE_STARTER reports keep_choice_required
-  // and max_keep); at most max_keep ids of its own slot-holding instances.
-  // Every other instance pauses at the end of the period. Ignored when the
-  // organization is within the Starter limit.
+  // The managed instances to keep running on Starter when the organization
+  // runs more than Starter allows (PreviewPlanChange with
+  // PLAN_CHOICE_STARTER reports keep_choice_required and max_keep); at most
+  // max_keep ids of its own slot-holding instances. Empty keeps the most
+  // recently active. Every other instance pauses at the end of the period.
   repeated string keep_instance_ids = 2;
 }
 
@@ -137,6 +136,11 @@ message CancelSubscriptionResponse {
   bool success = 1;
   Subscription subscription = 2;
   SubscriptionSummary summary = 3;
+  // What happens at the period end: the instances that keep running on
+  // Starter and the ones that pause. Without keep_instance_ids the most
+  // recently active are kept.
+  repeated PlanChangeInstance kept_instances = 4;
+  repeated PlanChangeInstance paused_instances = 5;
 }
 
 // ResumeSubscriptionRequest - Resume a cancelled subscription
@@ -1047,7 +1051,8 @@ message PreviewPlanChangeRequest {
   PlanChoice plan = 2;
   BillingPeriod billing_period = 3;
   // Optional keep choice to evaluate; empty uses the default (most
-  // recently active).
+  // recently active), which ChangePlan and CancelSubscription also apply
+  // when they get no choice.
   repeated string keep_instance_ids = 4;
 }
 
@@ -1066,7 +1071,9 @@ message PreviewPlanChangeResponse {
   // The instances that exceed the new limit and would pause at the switch
   // (would_pause = true), under keep_instance_ids or the default.
   repeated PlanChangeInstance over_limit_instances = 10;
-  // True when ChangePlan/CancelSubscription must carry keep_instance_ids.
+  // True when the new limit leaves instances to pause, so the UI should
+  // offer a keep choice (preselect the instances with would_pause = false).
+  // Not required: without one, the most recently active are kept.
   bool keep_choice_required = 11;
   // How many instances keep_instance_ids may name (the new instance limit).
   int32 max_keep = 12;
@@ -1126,8 +1133,9 @@ message ChangePlanRequest {
   // PLAN_CHOICE_BUILD or PLAN_CHOICE_SCALE.
   PlanChoice plan = 2;
   BillingPeriod billing_period = 3;
-  // Required for a downgrade that leaves the organization over the new
-  // instance limit (PreviewPlanChange.keep_choice_required).
+  // Instances to keep on a downgrade that leaves the organization over the
+  // new instance limit (at most max_keep). Empty keeps the most recently
+  // active.
   repeated string keep_instance_ids = 4;
   // App-relative path ("/acme/settings/billing") Stripe sends the customer
   // back to after a client action, joined onto the configured app origin.
@@ -1141,4 +1149,8 @@ message ChangePlanResponse {
   google.protobuf.Timestamp effective_at = 3;
   optional ClientAction client_action = 4;
   SubscriptionSummary summary = 5;
+  // A scheduled downgrade: the instances that keep running and the ones
+  // that pause at the switch.
+  repeated PlanChangeInstance kept_instances = 6;
+  repeated PlanChangeInstance paused_instances = 7;
 }
