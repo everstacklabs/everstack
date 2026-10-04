@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
@@ -168,9 +170,9 @@ func TestCookieSessionAuth_NonMemberCookieUserGetsNoHostScope(t *testing.T) {
 	defer db.Close()
 	xdb := sqlx.NewDb(db, "sqlmock")
 
-	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).
 		WithArgs("cookie-token").
-		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+		WillReturnRows(sessionlivetest.LegacyRows("00000000-0000-0000-0000-000000000009", time.Now().Add(time.Hour)))
 	mock.ExpectQuery(`SELECT[\s\S]*tc\.instance_id::text[\s\S]*FROM everstack\.tenant_config AS tc`).
 		WithArgs("prod-3fa6c9").
 		WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).
@@ -296,9 +298,9 @@ func TestCookieSessionAuth_PreservesVerifiedMembershipRole(t *testing.T) {
 	defer db.Close()
 	xdb := sqlx.NewDb(db, "sqlmock")
 
-	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).
 		WithArgs("session-token").
-		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("user-1"))
+		WillReturnRows(sessionlivetest.LegacyRows("user-1", time.Now().Add(time.Hour)))
 	mock.ExpectQuery(`SELECT organization_id::text AS organization_id, COALESCE\(role, ''\) AS role[\s\S]*FROM everstack\.organization_members`).
 		WithArgs("user-1").
 		WillReturnRows(sqlmock.NewRows([]string{"organization_id", "role"}).AddRow("tenant-1", "admin"))
@@ -445,9 +447,9 @@ func TestCookieSessionAuth_ManagedGateway_UnresolvedHostFailsClosed(t *testing.T
 	}
 	defer db.Close()
 	xdb := sqlx.NewDb(db, "sqlmock")
-	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).
 		WithArgs("cookie-token").
-		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+		WillReturnRows(sessionlivetest.LegacyRows("00000000-0000-0000-0000-000000000009", time.Now().Add(time.Hour)))
 	mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
 		WithArgs("victim-123456").
 		WillReturnError(sql.ErrNoRows)
@@ -485,9 +487,9 @@ func TestCookieSessionAuth_HostSpellingNormalizedBeforeLookup(t *testing.T) {
 	}
 	defer db.Close()
 	xdb := sqlx.NewDb(db, "sqlmock")
-	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).
 		WithArgs("cookie-token").
-		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+		WillReturnRows(sessionlivetest.LegacyRows("00000000-0000-0000-0000-000000000009", time.Now().Add(time.Hour)))
 	mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
 		WithArgs("prod-3fa6c9").
 		WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).
@@ -520,9 +522,9 @@ func TestCookieSessionAuth_SelfHosted_ZeroMembershipsNotAuthenticated(t *testing
 	}
 	defer db.Close()
 	xdb := sqlx.NewDb(db, "sqlmock")
-	mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).
+	mock.ExpectQuery(sessionlivetest.QueryPattern).
 		WithArgs("cookie-token").
-		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+		WillReturnRows(sessionlivetest.LegacyRows("00000000-0000-0000-0000-000000000009", time.Now().Add(time.Hour)))
 	mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
 		WithArgs("gateway").
 		WillReturnError(errors.New(`relation "everstack.tenant_config" does not exist`))
@@ -582,9 +584,9 @@ func TestCookieSessionAuth_AliasesAllTriedThenRejected(t *testing.T) {
 		}
 		defer db.Close()
 		xdb := sqlx.NewDb(db, "sqlmock")
-		mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).WithArgs("bad").WillReturnError(sql.ErrNoRows)
-		mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).WithArgs("good").
-			WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow("00000000-0000-0000-0000-000000000009"))
+		mock.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("bad").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("good").
+			WillReturnRows(sessionlivetest.LegacyRows("00000000-0000-0000-0000-000000000009", time.Now().Add(time.Hour)))
 		mock.ExpectQuery(`SELECT COALESCE\(role, ''\) FROM everstack\.organization_members`).
 			WithArgs("00000000-0000-0000-0000-000000000009", "org-1").
 			WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("member"))
@@ -608,7 +610,7 @@ func TestCookieSessionAuth_AliasesAllTriedThenRejected(t *testing.T) {
 		}
 		defer db.Close()
 		xdb := sqlx.NewDb(db, "sqlmock")
-		mock.ExpectQuery(`SELECT user_id::text FROM everstack\.sessions`).WithArgs("bad").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("bad").WillReturnError(sql.ErrNoRows)
 		mw := cookieSessionAuthMiddleware(func() *sqlx.DB { return xdb })
 		var rejected bool
 		h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { rejected = contextkeys.IsTenantAuthRejected(r.Context()) }))

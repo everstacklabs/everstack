@@ -46,3 +46,20 @@ func IsTenantAuthRejected(ctx context.Context) bool {
 	v, _ := ctx.Value(tenantAuthRejectedKey{}).(bool)
 	return v
 }
+
+type sessionUnavailableKey struct{}
+
+// WithSessionUnavailable records that a session cookie on this request could
+// not be verified because the session store was unreachable. It always
+// accompanies a deny (WithTenantAuthRejected); the flag only lets the layer
+// that finally refuses the request answer 503 instead of 401, so an outage
+// does not read as a sign-out.
+func WithSessionUnavailable(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sessionUnavailableKey{}, true)
+}
+
+// IsSessionUnavailable reports whether WithSessionUnavailable was applied.
+func IsSessionUnavailable(ctx context.Context) bool {
+	v, _ := ctx.Value(sessionUnavailableKey{}).(bool)
+	return v
+}

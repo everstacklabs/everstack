@@ -17,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
@@ -33,9 +34,12 @@ import (
 )
 
 const (
-	cacheExpiration        = 5 * time.Minute
-	cacheCleanup           = 10 * time.Minute
-	sessionCacheExpiration = 2 * time.Minute
+	cacheExpiration = 5 * time.Minute
+	cacheCleanup    = 10 * time.Minute
+	// sessionCacheExpiration bounds how long a session-cookie answer is
+	// reused. It must not exceed sessionlive.MaxCacheTTL: a cached "valid"
+	// keeps a revoked Better Auth session working until it expires.
+	sessionCacheExpiration = sessionlive.MaxCacheTTL
 )
 
 // cacheEntry holds cached API key validation results, including the owning
@@ -285,9 +289,13 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		// member, or unresolved host on a managed gateway) must not be
 		// re-authenticated here as the user's own tenant (EVS-309).
 		if token := extractSessionCookie(hdr, "es_everstack_session"); token != "" && !contextkeys.IsTenantAuthRejected(ctx) {
-			if newCtx, ok := i.applySessionContext(ctx, token); ok {
+			newCtx, ok, unavailable := i.applySessionContext(ctx, token)
+			if ok {
 				logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Authenticated via self-hosted session cookie")
 				return newCtx, nil
+			}
+			if unavailable {
+				ctx = contextkeys.WithSessionUnavailable(ctx)
 			}
 		}
 	}
@@ -303,6 +311,16 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	// legacy x-mf-api-key / x-everstack-api-key for deployed clients).
 	key := strings.TrimSpace(common.GetHeader(hdr.Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey))
 	if key == "" {
+		if contextkeys.IsSessionUnavailable(ctx) {
+			// The only credential was a session cookie the session store
+			// could not verify: deny, as Unavailable rather than
+			// Unauthenticated so an outage does not read as a sign-out.
+			return ctx, i.errorWithCorrelation(
+				connect.CodeUnavailable,
+				mferrors.CreateEverstackError(nil, "session verification unavailable, retry shortly", ""),
+				correlationID,
+			)
+		}
 		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
 			mferrors.CreateEverstackError(nil, "API key is required. Create one from the dashboard (Settings > Vault > API Keys). Docs: https://docs.everstack.ai/getting-started/vault/api-keys", ""),
@@ -481,10 +499,10 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 // resolveSession + applySessionAuth pair so admin requests reach
 // tenant-scoped handlers with a real tenant in context regardless of which
 // transport they entered through.
-func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, token string) (context.Context, bool) {
+func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, token string) (context.Context, bool, bool) {
 	auth := i.lookupSession(ctx, token)
 	if !auth.valid {
-		return ctx, false
+		return ctx, false, auth.unavailable
 	}
 	if auth.userID != "" {
 		ctx = contextkeys.WithUserID(ctx, auth.userID)
@@ -499,7 +517,7 @@ func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, toke
 		// at most one cache TTL. Explicit per-resource grants are unaffected.
 		ctx = contextkeys.WithUserRole(ctx, auth.role)
 	}
-	return contextkeys.WithTenantAuthenticated(ctx), true
+	return contextkeys.WithTenantAuthenticated(ctx), true, false
 }
 
 // sessionAuth is the cached result of a session-cookie lookup.
@@ -509,6 +527,9 @@ type sessionAuth struct {
 	tenantID  string
 	role      string // caller's role in the active org (owner/admin/member/viewer)
 	expiresAt time.Time
+	// unavailable marks a lookup that could not reach the session store.
+	// Such a result is a deny and is never cached.
+	unavailable bool
 }
 
 // errorWithCorrelation creates a connect error with correlation ID
@@ -625,23 +646,25 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	var (
-		userID         string
-		sessionExpires time.Time
-	)
-	err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT user_id::text, expires_at FROM everstack.sessions WHERE token = $1`, token,
-	).Scan(&userID, &sessionExpires)
+	// sessionlive.Lookup reads everstack.sessions (schema-qualified: the
+	// unqualified table resolves to public.* and is empty in real
+	// deployments) and, for a row mirrored from Better Auth, confirms the
+	// identity session is still live.
+	session, err := sessionlive.Lookup(queryCtx, i.sessionDB, token)
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			logger.WithFields("error", err.Error()).Warn("apikey: self-hosted session DB lookup failed")
+		if !sessionlive.IsRejected(err) {
+			logger.WithFields("error", err.Error()).Warn("apikey: session verification failed")
+			return sessionAuth{unavailable: true}
 		}
 		i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(sessionCacheExpiration)})
 		return sessionAuth{}
 	}
-	if !time.Now().Before(sessionExpires) {
-		i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(sessionCacheExpiration)})
-		return sessionAuth{}
+	userID := session.UserID
+	// A positive answer is reused for at most sessionCacheExpiration and
+	// never past the mirror row's own expiry.
+	validUntil := time.Now().Add(sessionCacheExpiration)
+	if session.ExpiresAt.Before(validUntil) {
+		validUntil = session.ExpiresAt
 	}
 
 	var tenantID, role string
@@ -661,7 +684,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 			return sessionAuth{}
 		}
 		auth := sessionAuth{valid: true, userID: userID, tenantID: hostScope.InstanceID, role: role,
-			expiresAt: time.Now().Add(sessionCacheExpiration)}
+			expiresAt: validUntil}
 		i.sessionCache.Store(cacheKey, auth)
 		return auth
 	}
@@ -695,7 +718,7 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 		userID:    userID,
 		tenantID:  tenantID,
 		role:      role,
-		expiresAt: time.Now().Add(sessionCacheExpiration),
+		expiresAt: validUntil,
 	}
 	i.sessionCache.Store(cacheKey, auth)
 	return auth
