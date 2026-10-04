@@ -65,6 +65,10 @@ message GetSubscriptionResponse {
   // CreateBillingPortalSession can open the portal (payment methods and
   // invoices) even without a subscription, e.g. after a credit top-up.
   bool has_billing_portal = 2;
+  // Everything one plan summary needs, computed server side. Set whenever
+  // subscription is set. Members without org:manage_billing get the
+  // read-only subset (see SubscriptionSummary).
+  optional SubscriptionSummary summary = 3;
 }
 
 // CreateCheckoutSessionRequest - Create Stripe checkout for plan upgrade
@@ -860,4 +864,120 @@ message UpdatePaymentMethodRequest {
 
 message UpdatePaymentMethodResponse {
   repeated PaymentMethod payment_methods = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Subscription management (docs/design/subscription-lifecycle.md slices 4-6)
+// ---------------------------------------------------------------------------
+
+// PlanChoice names a self-serve plan. The server maps it (with a
+// BillingPeriod) to the Stripe price; clients never send price ids.
+enum PlanChoice {
+  PLAN_CHOICE_UNSPECIFIED = 0;
+  // Starter (tier "free"). Reached by cancelling; ChangePlan rejects it.
+  PLAN_CHOICE_STARTER = 1;
+  // Build (tier "basic").
+  PLAN_CHOICE_BUILD = 2;
+  // Scale (tier "pro").
+  PLAN_CHOICE_SCALE = 3;
+}
+
+// SubscriptionPaymentMethod is the display summary of the card or method
+// that pays the subscription. Never a full number.
+message SubscriptionPaymentMethod {
+  // Stripe payment method type, for example "card" or "link".
+  string type = 1;
+  string brand = 2;
+  string last4 = 3;
+  int32 exp_month = 4;
+  int32 exp_year = 5;
+  // "subscription" when set on the subscription itself, "customer_default"
+  // when it falls back to the organization's default method.
+  string source = 6;
+}
+
+// UpcomingInvoice is the next invoice Stripe will raise for the
+// subscription (Stripe invoice preview, cached for a few minutes).
+message UpcomingInvoice {
+  // Smallest currency unit (cents for USD), tax and credits included.
+  int64 amount_due = 1;
+  string currency = 2;
+  // When Stripe will attempt to collect it.
+  google.protobuf.Timestamp date = 3;
+}
+
+// ScheduledPlanChange is a plan or interval change that takes effect at
+// the end of the current period.
+message ScheduledPlanChange {
+  PlanChoice target_plan = 1;
+  // Catalog display name of the target plan ("Build").
+  string target_plan_name = 2;
+  BillingPeriod target_billing_period = 3;
+  google.protobuf.Timestamp effective_at = 4;
+  // False when the change was scheduled outside the app (for example in
+  // the Stripe portal); keep_instance_ids is then empty.
+  bool scheduled_in_app = 5;
+}
+
+// SubscriptionAllowedActions is what the caller may do now. Server
+// computed; the UI should not re-derive it. All false for members without
+// org:manage_billing.
+message SubscriptionAllowedActions {
+  // CancelSubscription (at period end).
+  bool cancel = 1;
+  // ResumeSubscription: withdraws a scheduled cancellation or a scheduled
+  // plan change.
+  bool resume = 2;
+  // ChangePlan to another plan.
+  bool change_plan = 3;
+  // ChangePlan to the other billing period of the current plan.
+  bool switch_interval = 4;
+  // CreateBillingPortalSession / payment method RPCs.
+  bool update_payment = 5;
+}
+
+// SubscriptionSummary is the plan summary view. Fields marked "manager
+// only" are left unset for members without org:manage_billing.
+message SubscriptionSummary {
+  // Internal tier for logic ("free", "basic", "pro", "enterprise").
+  string plan_tier = 1;
+  PlanChoice plan = 2;
+  // Catalog display name ("Starter", "Build", "Scale"); never the tier.
+  string plan_name = 3;
+  SubscriptionStatus status = 4;
+  BillingPeriod billing_period = 5;
+  // The real period: Stripe's license item when it could be read, else the
+  // stored row. Never projected.
+  google.protobuf.Timestamp current_period_start = 6;
+  google.protobuf.Timestamp current_period_end = 7;
+  // Next renewal; unset when a cancellation is scheduled or the
+  // subscription has ended.
+  optional google.protobuf.Timestamp renews_at = 8;
+  // When a scheduled cancellation takes effect.
+  optional google.protobuf.Timestamp cancels_at = 9;
+  bool cancel_at_period_end = 10;
+  optional ScheduledPlanChange scheduled_change = 11;
+  // End of the past-due grace window. Reserved for the dunning slice; not
+  // set yet.
+  optional google.protobuf.Timestamp past_due_grace_ends_at = 12;
+  // Manager only. Unset when nothing is due (cancellation scheduled,
+  // ended) or Stripe could not be read.
+  optional UpcomingInvoice next_invoice = 13;
+  // Manager only.
+  optional SubscriptionPaymentMethod payment_method = 14;
+  SubscriptionAllowedActions allowed_actions = 15;
+  // True when the stored subscription disagrees with Stripe or with
+  // itself and someone should look (see review_reasons).
+  bool needs_review = 16;
+  // Machine-readable reasons: "stripe_subscription_missing",
+  // "stripe_status_mismatch", "period_ended", "unknown_price",
+  // "org_tier_mismatch".
+  repeated string review_reasons = 17;
+  // Manager only. Instances chosen to keep when the scheduled cancellation
+  // or downgrade takes effect; the rest pause then. Empty means "keep the
+  // most recently active".
+  repeated string keep_instance_ids = 18;
+  // False when the caller lacks org:manage_billing and manager-only fields
+  // were withheld.
+  bool manager_view = 19;
 }
