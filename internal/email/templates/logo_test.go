@@ -43,3 +43,7 @@ func TestLogoBlockRendersBothVariants(t *testing.T) {
 		t.Error("custom logo should keep a fixed chip and no dark variant")
 	}
 }
+
+func TestLogoIsSmallAndFlushLeft(t *testing.T) {
+	block := logoBlock("28")
+}

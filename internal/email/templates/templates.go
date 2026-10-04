@@ -36,19 +36,6 @@ func init() {
 // logoBlock, keeping its bottom margin.
 var logoTag = regexp.MustCompile(`<img src="\{\{\.logo_url\}\}" alt="Everstack" style="height: 40px; margin-bottom: (\d+)px;">`)
 
-// logoBlock renders the logo so it reads on light and dark backgrounds.
-//
-// logo_url is the dark wordmark on a transparent background. It sits on a
-// small white chip whose colour is pinned with a background-image gradient:
-// clients that recolour emails for dark mode without honouring
-// prefers-color-scheme (the Gmail apps, Outlook.com) recolour background
-// colours but leave background images alone, so the dark wordmark keeps a
-// light backdrop there.
-//
-// When logo_dark_url (a light wordmark) is set, clients that do honour
-// prefers-color-scheme (Apple Mail, iOS Mail, Outlook for Mac) drop the chip
-// and swap to it via darkModeStyleBlock. A custom logo_url without a dark
-// variant keeps its chip in dark mode instead.
 func logoBlock(marginBottom string) string {
 }
 
