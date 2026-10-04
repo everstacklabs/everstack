@@ -11,6 +11,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/tenantstatus"
 )
 
 type cookieAuthObservation struct {
@@ -73,4 +74,44 @@ func TestCookieSessionAuth_IdentitySessionRevocation(t *testing.T) {
 	restore := e.BreakIdentity(t)
 	defer restore()
 	denied(t, "identity unreachable", call(token), true)
+}
+
+// The paused-tenant refusal names the org's billing page only to a verified
+// member; a cookie whose Better Auth session is gone must not count, and an
+// unreachable identity store means "not verified". Real Postgres; requires
+// EVS_SESSION_TEST_DSN.
+func TestPausedTenantViewerCheck_IdentitySessionRevocation(t *testing.T) {
+	e := sessionlivetest.NewPlatform(t)
+	orgID := uuid.New()
+	e.AddOrgMembership(t, orgID, "member")
+	check := pausedTenantViewerCheck(func() *sqlx.DB { return e.DB })
+	tenant := tenantstatus.Tenant{InstanceID: "instance-1", OrganizationID: orgID.String()}
+	viewer := func(token string) bool {
+		r := httptest.NewRequest(http.MethodGet, "https://acme-a1b2c3.eu-gra-1.everstack.ai/", nil)
+		r.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: token})
+		return check(r, tenant)
+	}
+
+	id, token := e.LinkedSession(t, time.Hour)
+	if !viewer(token) {
+		t.Fatal("live member session must be a verified viewer")
+	}
+	if viewer(e.LegacySession(t)) != true {
+		t.Fatal("legacy member session must be a verified viewer")
+	}
+	e.RevokeIdentitySession(t, id)
+	if viewer(token) {
+		t.Fatal("signed-out session must not be a verified viewer")
+	}
+	id, token = e.LinkedSession(t, time.Hour)
+	e.ExpireIdentitySession(t, id)
+	if viewer(token) {
+		t.Fatal("expired identity session must not be a verified viewer")
+	}
+	_, token = e.LinkedSession(t, time.Hour)
+	restore := e.BreakIdentity(t)
+	defer restore()
+	if viewer(token) {
+		t.Fatal("unverifiable session must not be a verified viewer")
+	}
 }

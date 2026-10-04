@@ -14,9 +14,9 @@
 // Semantics (shared with billing, PR #820):
 //   - Legacy row: identity_provider and identity_session_id are both NULL.
 //     It is governed by its own expires_at alone. Only BOTH being NULL
-//     counts: the sessions_identity_pair CHECK does not actually forbid a
-//     half pair (its second branch is NULL when one side is NULL, and a
-//     NULL CHECK passes), so a half pair is treated as revoked.
+//     counts; a half pair is treated as revoked. (The sessions_identity_pair
+//     CHECK forbids half pairs since identity_pair_strict_*, but older or
+//     self-managed databases may predate it.)
 //   - Linked row: the provider must be one this package can verify
 //     ("better-auth") and identity.session must hold an unexpired row with
 //     that id. Anything else is revoked.
@@ -87,7 +87,21 @@ type Link struct {
 	SessionID sql.NullString
 }
 
-// Legacy reports whether the row carries no identity link at all.
+// LinkOf builds a Link from nullable column values as repositories scan
+// them (*string).
+func LinkOf(provider, sessionID *string) Link {
+	var l Link
+	if provider != nil {
+		l.Provider = sql.NullString{String: *provider, Valid: true}
+	}
+	if sessionID != nil {
+		l.SessionID = sql.NullString{String: *sessionID, Valid: true}
+	}
+	return l
+}
+
+// Legacy reports whether the row carries no identity link at all. Only
+// both columns NULL is legacy; either half alone is an (unverifiable) link.
 func (l Link) Legacy() bool { return !l.Provider.Valid && !l.SessionID.Valid }
 
 // Check decides whether the identity session behind link is still live.
@@ -99,7 +113,8 @@ func Check(ctx context.Context, q Querier, link Link) (Status, error) {
 	}
 	if !link.Provider.Valid || link.Provider.String != BetterAuthProvider ||
 		!link.SessionID.Valid || strings.TrimSpace(link.SessionID.String) == "" {
-		// A half pair (which sessions_identity_pair lets through) or
+		// A half pair (possible on databases predating the strict
+		// sessions_identity_pair) or
 		// a provider this package cannot verify is never trusted on the
 		// mirror row alone.
 		return Revoked, nil
@@ -125,6 +140,8 @@ func Check(ctx context.Context, q Querier, link Link) (Status, error) {
 
 // Session is a validated mirror row.
 type Session struct {
+	// ID is the everstack.sessions row id.
+	ID        string
 	UserID    string
 	ExpiresAt time.Time
 }
@@ -143,12 +160,13 @@ const lookupQuery = `SELECT user_id::text, expires_at,
 	jsonb_exists(to_jsonb(s), 'identity_provider') AS has_link_columns,
 	to_jsonb(s)->>'identity_provider' AS identity_provider,
 	to_jsonb(s)->>'identity_session_id' AS identity_session_id,
-	to_regclass('identity.session') IS NOT NULL AS has_identity
+	to_regclass('identity.session') IS NOT NULL AS has_identity,
+	s.id::text AS id
 FROM everstack.sessions AS s WHERE s.token = $1`
 
 // LookupColumns is the column list lookupQuery returns, for tests that
 // stub it.
-var LookupColumns = []string{"user_id", "expires_at", "has_link_columns", "identity_provider", "identity_session_id", "has_identity"}
+var LookupColumns = []string{"user_id", "expires_at", "has_link_columns", "identity_provider", "identity_session_id", "has_identity", "id"}
 
 // Lookup resolves token to a live session: the mirror row must exist, be
 // unexpired, and (when linked) point at a live identity session. Errors are
@@ -169,7 +187,7 @@ func Lookup(ctx context.Context, q Querier, token string) (Session, error) {
 		link           Link
 	)
 	err := q.QueryRowContext(ctx, lookupQuery, token).Scan(
-		&s.UserID, &s.ExpiresAt, &hasLinkColumns, &link.Provider, &link.SessionID, &hasIdentity)
+		&s.UserID, &s.ExpiresAt, &hasLinkColumns, &link.Provider, &link.SessionID, &hasIdentity, &s.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
