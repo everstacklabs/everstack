@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"regexp"
 	"strings"
+	texttemplate "text/template"
 
 	"github.com/everstacklabs/everstack/internal/email/types"
 )
@@ -47,6 +48,10 @@ type EmailTemplate struct {
 
 // Render renders the template with the given data
 func (t *EmailTemplate) Render(data map[string]interface{}) (subject string, html string, err error) {
+	// The subject is a plain-text header, so it renders with text/template:
+	// html/template would turn "O'Brien & Co" into "O&#39;Brien &amp; Co".
+	// The body stays on html/template, which escapes every value.
+	subjectTmpl, err := texttemplate.New("subject").Parse(t.Subject)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to parse subject template: %w", err)
 	}
