@@ -129,4 +129,9 @@ service BillingService {
   // the default promotes the most recently added remaining card. Owner or
   // admin only.
   rpc RemovePaymentMethod(RemovePaymentMethodRequest) returns (RemovePaymentMethodResponse);
+
+  // UpdatePaymentMethod changes a saved card's expiry and billing details
+  // in Stripe, then re-syncs it. Cards only (a Link method is replaced, not
+  // edited). Owner or admin only.
+  rpc UpdatePaymentMethod(UpdatePaymentMethodRequest) returns (UpdatePaymentMethodResponse);
 }
