@@ -88,6 +88,13 @@ func billingFooter(extra string) string {
 		`Questions? Reply to this email or write to ` + billingMailto + `.`)
 }
 
+// billingPageLine points at the billing page when the button goes elsewhere
+// (an invoice).
+const billingPageLine = `
+    <p style="color: #71717a; font-size: 13px; line-height: 20px; margin: 20px 0 0;">
+      Balance, usage and every past purchase are on the <a href="{{.billing_url}}" style="color: #6366f1; text-decoration: none;">billing page</a>.
+    </p>`
+
 // linkFallback prints a link's URL under its button for clients that drop
 // buttons. key is the data key holding the URL.
 func linkFallback(key string) string {
