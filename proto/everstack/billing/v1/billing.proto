@@ -891,6 +891,27 @@ enum PlanChoice {
   PLAN_CHOICE_SCALE = 3;
 }
 
+// PlanChangeTiming says when a plan change takes effect.
+enum PlanChangeTiming {
+  PLAN_CHANGE_TIMING_UNSPECIFIED = 0;
+  // Applied now, with a prorated charge for the rest of the period.
+  PLAN_CHANGE_TIMING_IMMEDIATE = 1;
+  // Scheduled for the end of the current period (downgrades, cheaper
+  // intervals, cancellation).
+  PLAN_CHANGE_TIMING_PERIOD_END = 2;
+}
+
+// PlanChangeDirection classifies a change: tier rank first, then the price
+// of the target interval for a same-plan interval switch.
+enum PlanChangeDirection {
+  PLAN_CHANGE_DIRECTION_UNSPECIFIED = 0;
+  PLAN_CHANGE_DIRECTION_UPGRADE = 1;
+  PLAN_CHANGE_DIRECTION_DOWNGRADE = 2;
+  // Target equals the current plan and interval. ChangePlan with no change
+  // withdraws any scheduled change instead.
+  PLAN_CHANGE_DIRECTION_NONE = 3;
+}
+
 // SubscriptionPaymentMethod is the display summary of the card or method
 // that pays the subscription. Never a full number.
 message SubscriptionPaymentMethod {
@@ -989,4 +1010,135 @@ message SubscriptionSummary {
   // False when the caller lacks org:manage_billing and manager-only fields
   // were withheld.
   bool manager_view = 19;
+}
+
+// PlanLimitsSummary is the part of a plan's limits a change affects.
+message PlanLimitsSummary {
+  // 0 means unlimited.
+  int32 instance_limit = 1;
+  int32 seat_limit = 2;
+  // Named usage limits from the catalog (-1 = unlimited).
+  repeated PlanUsageLimit usage_limits = 3;
+}
+
+message PlanUsageLimit {
+  string type = 1;
+  int64 value = 2;
+}
+
+// PlanChangeInstance is one managed instance that holds a plan slot.
+message PlanChangeInstance {
+  string id = 1;
+  string slug = 2;
+  string status = 3;
+  google.protobuf.Timestamp last_active_at = 4;
+  // True when it would pause at the switch under the given (or default)
+  // keep choice.
+  bool would_pause = 5;
+  // True when it already runs as a paid extra instance (credit-funded fee)
+  // and holds no plan slot.
+  bool paid_extra = 6;
+}
+
+// PreviewPlanChangeRequest previews a change to plan + billing_period.
+// PLAN_CHOICE_STARTER previews a cancellation.
+message PreviewPlanChangeRequest {
+  string organization_id = 1;
+  PlanChoice plan = 2;
+  BillingPeriod billing_period = 3;
+  // Optional keep choice to evaluate; empty uses the default (most
+  // recently active).
+  repeated string keep_instance_ids = 4;
+}
+
+message PreviewPlanChangeResponse {
+  PlanChangeDirection direction = 1;
+  PlanChangeTiming timing = 2;
+  PlanChoice target_plan = 3;
+  string target_plan_name = 4;
+  BillingPeriod target_billing_period = 5;
+  // Now for an immediate change; the end of the current period otherwise.
+  google.protobuf.Timestamp effective_at = 6;
+  PlanLimitsSummary current_limits = 7;
+  PlanLimitsSummary new_limits = 8;
+  // Every instance holding a slot under the current plan.
+  repeated PlanChangeInstance instances = 9;
+  // The instances that exceed the new limit and would pause at the switch
+  // (would_pause = true), under keep_instance_ids or the default.
+  repeated PlanChangeInstance over_limit_instances = 10;
+  // True when ChangePlan/CancelSubscription must carry keep_instance_ids.
+  bool keep_choice_required = 11;
+  // How many instances keep_instance_ids may name (the new instance limit).
+  int32 max_keep = 12;
+  // Immediate changes: the prorated amount charged now, smallest currency
+  // unit (Stripe invoice preview). Unset for scheduled changes or when
+  // Stripe could not price it.
+  optional int64 proration_amount_due = 13;
+  string currency = 14;
+  // The recurring price of the target plan and period, smallest unit.
+  int64 target_price_amount = 15;
+  // Credit-funded extra instances: the monthly wallet fee per instance
+  // beyond the plan limit, and what keeping every over-limit instance as an
+  // extra would cost per month. Both 0 when the option is unavailable.
+  int64 extra_instance_monthly_cents = 16;
+  int64 over_limit_extras_monthly_cents = 17;
+  // Upgrades charge the default saved card. False means ChangePlan will
+  // return an ADD_PAYMENT_METHOD action instead of charging.
+  bool has_payment_method = 18;
+  // Set when ChangePlan would refuse: "past_due", "cancel_scheduled",
+  // "no_subscription", "not_self_serve", "same_plan".
+  string blocked_reason = 19;
+}
+
+// ClientActionKind is a step the customer must finish in Stripe.
+enum ClientActionKind {
+  CLIENT_ACTION_KIND_UNSPECIFIED = 0;
+  // Pay or authenticate (SCA) the upgrade invoice on Stripe's hosted page.
+  // The change applies once it is paid; Stripe drops it if it is not paid
+  // within about a day.
+  CLIENT_ACTION_KIND_CONFIRM_PAYMENT = 1;
+  // Add a payment method in the Stripe portal, then retry ChangePlan.
+  // Nothing was changed.
+  CLIENT_ACTION_KIND_ADD_PAYMENT_METHOD = 2;
+}
+
+message ClientAction {
+  ClientActionKind kind = 1;
+  // Stripe-hosted URL to open.
+  string url = 2;
+}
+
+// PlanChangeOutcome is what ChangePlan did.
+enum PlanChangeOutcome {
+  PLAN_CHANGE_OUTCOME_UNSPECIFIED = 0;
+  // Upgrade applied and paid.
+  PLAN_CHANGE_OUTCOME_APPLIED = 1;
+  // Downgrade or cheaper interval scheduled for the period end.
+  PLAN_CHANGE_OUTCOME_SCHEDULED = 2;
+  // Already on the target (a scheduled change, if any, was withdrawn).
+  PLAN_CHANGE_OUTCOME_UNCHANGED = 3;
+  // The customer must finish client_action.
+  PLAN_CHANGE_OUTCOME_ACTION_REQUIRED = 4;
+}
+
+message ChangePlanRequest {
+  string organization_id = 1;
+  // PLAN_CHOICE_BUILD or PLAN_CHOICE_SCALE.
+  PlanChoice plan = 2;
+  BillingPeriod billing_period = 3;
+  // Required for a downgrade that leaves the organization over the new
+  // instance limit (PreviewPlanChange.keep_choice_required).
+  repeated string keep_instance_ids = 4;
+  // App-relative path ("/acme/settings/billing") Stripe sends the customer
+  // back to after a client action, joined onto the configured app origin.
+  // Defaults to "/".
+  string return_path = 5;
+}
+
+message ChangePlanResponse {
+  PlanChangeOutcome outcome = 1;
+  PlanChangeTiming timing = 2;
+  google.protobuf.Timestamp effective_at = 3;
+  optional ClientAction client_action = 4;
+  SubscriptionSummary summary = 5;
 }

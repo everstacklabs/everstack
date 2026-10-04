@@ -141,4 +141,14 @@ service BillingService {
   // in Stripe, then re-syncs it. Cards only (a Link method is replaced, not
   // edited). Owner or admin only.
   rpc UpdatePaymentMethod(UpdatePaymentMethodRequest) returns (UpdatePaymentMethodResponse);
+
+  // PreviewPlanChange prices and explains a plan or interval change before
+  // it is made: timing, new limits, instances over the new limit, the
+  // prorated charge for an upgrade. Owner or admin only.
+  rpc PreviewPlanChange(PreviewPlanChangeRequest) returns (PreviewPlanChangeResponse);
+
+  // ChangePlan upgrades now with proration (charging the default card) or
+  // schedules a downgrade for the period end. Owner or admin only. Refused
+  // while the organization is past due.
+  rpc ChangePlan(ChangePlanRequest) returns (ChangePlanResponse);
 }
