@@ -80,6 +80,7 @@ func (s *EmailService) SendEmail(ctx context.Context, req SendEmailRequest) (*Se
 	if req.Data == nil {
 		req.Data = make(map[string]interface{})
 	}
+	fillDefaults(s.config, req.Data)
 
 	subject, html, err := template.Render(req.Data)
 	if err != nil {
@@ -158,6 +159,36 @@ func verificationData(to, code, expiresIn string, now time.Time) map[string]inte
 	data := authData(to, expiresIn, now)
 	data["code"] = code
 	return data
+}
+
+// fillDefaults adds the links and logos every template uses, unless the
+// caller set them: the cloud app, the org billing page, the docs and the
+// logo pair.
+func fillDefaults(cfg *config.Config, data map[string]interface{}) {
+	if _, ok := data["cloud_url"]; !ok {
+		cloudURL := cfg.CloudURL
+		if cloudURL == "" {
+			cloudURL = "https://app.everstack.ai"
+		}
+		data["cloud_url"] = cloudURL
+	}
+	if _, ok := data["docs_url"]; !ok {
+		docsURL := cfg.DocsURL
+		if docsURL == "" {
+			docsURL = "https://docs.everstack.ai"
+		}
+		data["docs_url"] = docsURL
+	}
+	if _, ok := data["logo_url"]; !ok {
+		logoURL := cfg.LogoURL
+		if logoURL == "" {
+			logoURL = config.DefaultLogoURL
+		}
+		data["logo_url"] = logoURL
+	}
+	if _, ok := data["logo_dark_url"]; !ok {
+		data["logo_dark_url"] = logoDarkURL(cfg, data["logo_url"])
+	}
 }
 
 // SendMagicLink sends a sign-in magic link to the given email.
