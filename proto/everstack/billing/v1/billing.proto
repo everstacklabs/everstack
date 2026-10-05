@@ -173,11 +173,24 @@ message GetUsageRequest {
   optional string instance_id = 2;
 }
 
+// UsageMetering says whether billing has a producer for a usage metric, so a
+// client can tell a measured zero from a metric nobody reports yet.
+enum UsageMetering {
+  // Sent by servers older than this field. Clients render the value as before.
+  USAGE_METERING_UNSPECIFIED = 0;
+  // A producer reports this metric for the organization; used is a measurement.
+  USAGE_METERING_METERED = 1;
+  // Nothing reports this metric for the organization yet. used is 0 because
+  // there is no data, not because nothing was used.
+  USAGE_METERING_NOT_METERED = 2;
+}
+
 message UsageMetric {
   string name = 1;
   int64 used = 2;
   int64 limit = 3;  // -1 for unlimited
   string unit = 4;  // "requests", "tokens", etc.
+  UsageMetering metering = 5;
 }
 
 message GetUsageResponse {
@@ -209,6 +222,12 @@ message GetUsageResponse {
   int64 sandbox_starter_credit_remaining_micros = 18;
   bool sandbox_compute_allowed = 19;
   bool sandbox_billing_active = 20;
+  // Names of the top-level usage fields above that nothing reports for this
+  // organization yet, spelled as their proto field names (for example
+  // "cache_savings_micros", "network_rx_bytes"). Clients render these as not
+  // metered instead of 0. Empty from servers older than this field, which
+  // means render every field as before.
+  repeated string unmetered_fields = 21;
 }
 
 // GetUsageHistoryRequest - Get time-series usage data for charts
