@@ -105,6 +105,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/metricsserver"
 	"github.com/everstacklabs/everstack/internal/lib/region"
 	"github.com/everstacklabs/everstack/internal/lib/tenantstatus"
 	"github.com/everstacklabs/everstack/internal/logcolumns"
@@ -493,6 +494,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Store managed mode in context so request-scoped components, including
 	// provider routing, use tenant bundles for both supported cloud topologies.
 	ctx, managedGateway := gatewayRuntimeContext(ctx, sharedMode)
+	// Prometheus default registry (billing loss and stall signals) on its own
+	// listener, off the public API port. Opt-in via EVS_METRICS_ADDR.
+	metricsserver.StartFromEnv(ctx, "gateway")
 	// Entitlement resolution runs on request contexts that do not always
 	// descend from this one, so the managed flag is process state rather than
 	// a context value.
