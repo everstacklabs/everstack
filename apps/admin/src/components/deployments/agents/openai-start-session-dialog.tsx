@@ -139,7 +139,7 @@ export function OpenAIStartSessionDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="rounded-md border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-100 light:text-amber-800">
+        <div className="rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning">
           OpenAI retains session state in the United States. Self-hosted compute
           does not enable Zero Data Retention.
         </div>
@@ -147,7 +147,7 @@ export function OpenAIStartSessionDialog({
         {(capabilities.error || connections.error) && (
           <div
             role="alert"
-            className="rounded-md border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-300 light:text-red-700"
+            className="rounded-md border border-danger-border bg-danger-surface p-3 text-sm text-danger"
           >
             {errorText(capabilities.error ?? connections.error)}
           </div>
@@ -249,7 +249,7 @@ export function OpenAIStartSessionDialog({
                   </Button>
                 )}
               {currentConnection?.last_error && (
-                <p className="text-xs text-red-400">
+                <p className="text-xs text-danger">
                   {currentConnection.last_error}
                 </p>
               )}
@@ -318,7 +318,7 @@ export function OpenAIStartSessionDialog({
             {create.error && (
               <p
                 role="alert"
-                className="text-sm text-red-400 light:text-red-700"
+                className="text-sm text-danger"
               >
                 {errorText(create.error)}{' '}
                 {intent
@@ -400,4 +400,98 @@ export function OpenAIConnectionForm({
     retry: false,
     onSuccess: onDeleted,
   })
+  return (
+    <form
+      className="space-y-4 rounded-md border border-brand-main-700 bg-brand-main-950/40 p-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        save.mutate()
+      }}
+    >
+      <div>
+        <h3 className="text-sm font-medium">
+          {existing ? 'Manage OpenAI connection' : 'Connect an OpenAI project'}
+        </h3>
+        <p className="mt-1 text-xs text-white/50 light:text-black/50">
+          The application key stays on the server. Everstack sandbox sessions
+          require a separate restricted environment key.
+        </p>
+      </div>
+      {(
+        [
+          ['name', 'Connection name', false],
+          ['api_key', 'Application API key', true],
+          ['executor_key', 'Restricted executor key', true],
+          ['project_id', 'Project ID', false],
+          ['organization_id', 'Organization ID', false],
+          ['principal_id', 'Service account or user ID', false],
+        ] as const
+      ).map(([name, label, secret]) => (
+        <div className="space-y-2" key={name}>
+          <Label htmlFor={`openai-${name}`}>{label}</Label>
+          <Input
+            id={`openai-${name}`}
+            type={secret ? 'password' : 'text'}
+            autoComplete={secret ? 'new-password' : 'off'}
+            value={values[name] ?? ''}
+            required={name === 'name' || (!existing && name === 'api_key')}
+            onChange={(event) =>
+              setValues({ ...values, [name]: event.target.value })
+            }
+            className="border-brand-main-600 bg-brand-main-900"
+          />
+        </div>
+      ))}
+      {(save.error || remove.error) && (
+        <p role="alert" className="text-sm text-danger">
+          {errorText(save.error ?? remove.error)}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        {existing && (
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => setDeleteOpen(true)}
+            disabled={save.isPending || remove.isPending}
+          >
+            Delete
+          </Button>
+        )}
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Back
+        </Button>
+        <Button type="submit" disabled={save.isPending}>
+          {save.isPending
+            ? 'Saving…'
+            : existing
+              ? 'Update connection'
+              : 'Save connection'}
+        </Button>
+      </div>
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent className="border-brand-main-700 bg-brand-main-900 text-brand-main-100">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete connection?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Sessions using {existing?.name} may no longer be continued.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-danger-solid/90 text-white hover:bg-danger-solid"
+              onClick={(event) => {
+                event.preventDefault()
+                remove.mutate()
+                setDeleteOpen(false)
+              }}
+            >
+              Delete connection
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </form>
+  )
 }

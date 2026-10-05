@@ -259,7 +259,7 @@ export function FilesTab() {
                                             )}
                                             <button
                                                 onClick={() => handleDelete(entry)}
-                                                className="p-1 rounded text-white/45 light:text-black/45 hover:text-red-400 light:hover:text-red-600 hover:bg-red-500/10"
+                                                className="p-1 rounded text-white/45 light:text-black/45 hover:text-danger hover:bg-danger-surface"
                                                 title="Delete"
                                                 aria-label={`Delete ${entry.name}`}
                                             >

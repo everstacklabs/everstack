@@ -205,7 +205,7 @@ function SessionItem({
                   </DropdownMenuItem>
                   <DropdownMenuSeparator className="bg-brand-main-600" />
                   <DropdownMenuItem
-                    className="rounded text-red-400 hover:bg-red-500/10 hover:text-red-300 focus:bg-red-500/10 focus:text-red-300 light:text-red-600 light:hover:text-red-700 light:focus:text-red-700 cursor-pointer"
+                    className="rounded text-danger hover:bg-danger-surface focus:bg-danger-surface focus:text-danger cursor-pointer"
                     onClick={() => {
                       // TODO: wire up delete session API
                     }}

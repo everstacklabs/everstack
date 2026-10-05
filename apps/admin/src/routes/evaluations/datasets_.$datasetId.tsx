@@ -675,7 +675,7 @@ function DatasetDetailPageContent() {
         minWidth: 80,
         render: (item: any) =>
           item.sourceTraceId ? (
-            <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium bg-blue-500/15 text-blue-400 light:text-blue-600">
+            <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium bg-info-surface-strong text-info">
               trace
             </span>
           ) : (
