@@ -167,7 +167,7 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
                             {sessionEntries.length > 0 && (
                                 <button
                                     onClick={clearSessionVariables}
-                                    className="text-xs text-brand-main-400 hover:text-red-400 light:hover:text-red-600 transition-colors"
+                                    className="text-xs text-brand-main-400 hover:text-danger transition-colors"
                                 >
                                     Clear all
                                 </button>

@@ -1205,14 +1205,14 @@ function promptLineTone(line: string): string {
   const trimmed = line.trim()
   if (!trimmed) return 'text-brand-main-50 light:text-black'
   if (/^<\/?[a-z][\w:-]*(\s|>|$)/i.test(trimmed))
-    return 'text-sky-300 light:text-sky-700'
+    return 'text-info'
   if (/^[}\]],?$/.test(trimmed) || /^[{[]/.test(trimmed))
     return 'text-violet-200 light:text-violet-700'
   if (/^"[^"]+"\s*:/.test(trimmed) || /^[a-zA-Z0-9_.-]+\s*:/.test(trimmed)) {
-    return 'text-amber-200 light:text-amber-700'
+    return 'text-warning'
   }
   if (/^[-*]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed))
-    return 'text-emerald-200 light:text-emerald-700'
+    return 'text-success'
   return 'text-zinc-200 light:text-zinc-800'
 }
 
@@ -2786,7 +2786,7 @@ function MetricValue({ attrKey, value }: { attrKey: string; value: unknown }) {
         className={cn(
           'inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium',
           booleanValue
-            ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+            ? 'border-success-border bg-success-surface text-success'
             : 'border-zinc-500/25 bg-zinc-500/10 text-zinc-300',
         )}
       >
@@ -2898,21 +2898,21 @@ const GUARDRAIL_OUTCOME_STYLE: Record<
 > = {
   pass: {
     label: 'Pass',
-    text: 'text-emerald-300',
-    bg: 'bg-emerald-500/10',
-    border: 'border-emerald-500/25',
+    text: 'text-success',
+    bg: 'bg-success-surface',
+    border: 'border-success-border',
   },
   block: {
     label: 'Block',
-    text: 'text-red-400',
-    bg: 'bg-red-500/10',
-    border: 'border-red-500/25',
+    text: 'text-danger',
+    bg: 'bg-danger-surface',
+    border: 'border-danger-border',
   },
   flag: {
     label: 'Flag',
-    text: 'text-amber-300',
-    bg: 'bg-amber-500/10',
-    border: 'border-amber-500/25',
+    text: 'text-warning',
+    bg: 'bg-warning-surface',
+    border: 'border-warning-border',
   },
   unknown: {
     label: 'Ran',
@@ -2937,7 +2937,7 @@ function GuardrailSummaryPanel({
       className={cn(
         'mb-4 rounded border',
         guardrails.hasBlock
-          ? 'border-red-500/30 bg-red-500/5'
+          ? 'border-danger-border bg-danger-surface/60'
           : 'border-brand-main-600 bg-brand-main-800/30',
       )}
     >
@@ -2945,7 +2945,7 @@ function GuardrailSummaryPanel({
         <Shield
           className={cn(
             'h-4 w-4',
-            guardrails.hasBlock ? 'text-red-400' : 'text-brand-secondary-300',
+            guardrails.hasBlock ? 'text-danger' : 'text-brand-secondary-300',
           )}
         />
         <span className="text-xs font-medium text-brand-main-50 light:text-brand-main-50">

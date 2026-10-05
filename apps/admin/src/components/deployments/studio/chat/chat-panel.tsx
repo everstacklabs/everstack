@@ -131,7 +131,7 @@ function ChatAudioPlayer({
           step={0.1}
           value={currentTime}
           onChange={handleSeek}
-          className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-brand-main-700 accent-emerald-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-500"
+          className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-brand-main-700 accent-success [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-success-solid"
         />
         <div className="flex items-center justify-between">
           <span className="text-[10px] text-white/40 light:text-black/40">
@@ -271,7 +271,7 @@ function renderHeaders(
           />
           <button
             onClick={() => removeHeader(key)}
-            className="p-0.5 text-brand-main-500 hover:text-red-400 light:hover:text-red-600 transition-colors"
+            className="p-0.5 text-brand-main-500 hover:text-danger transition-colors"
           >
             <Icon icon="lucide:x" className="h-3 w-3" />
           </button>

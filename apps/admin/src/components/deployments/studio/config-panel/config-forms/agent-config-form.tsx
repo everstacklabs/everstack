@@ -309,7 +309,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
             <span
               className={`mt-1 shrink-0 rounded border px-2 py-0.5 text-[11px] ${
                 selectedAgentBrowser?.enabled
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  ? 'border-success-border bg-success-surface text-success'
                   : 'border-brand-main-600 bg-brand-main-900 text-brand-main-300'
               }`}
             >

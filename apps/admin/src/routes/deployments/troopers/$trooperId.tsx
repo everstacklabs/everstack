@@ -96,14 +96,14 @@ const STATUS_STYLES: Record<string, string> = {
   created:
     'bg-gray-500/20 text-gray-300 light:text-gray-700 border-gray-500/30',
   provisioning:
-    'bg-blue-500/20 text-blue-400 light:text-blue-600 border-blue-500/30',
+    'bg-info-surface-strong text-info border-info-border',
   running:
-    'bg-green-500/20 text-green-400 light:text-green-600 border-green-500/30',
+    'bg-success-surface-strong text-success border-success-border',
   sleeping:
-    'bg-yellow-500/20 text-yellow-400 light:text-yellow-700 border-yellow-500/30',
-  waking: 'bg-blue-500/20 text-blue-400 light:text-blue-600 border-blue-500/30',
-  failed: 'bg-red-500/20 text-red-400 light:text-red-600 border-red-500/30',
-  terminated: 'bg-red-500/20 text-red-300 light:text-red-600 border-red-500/30',
+    'bg-warning-surface-strong text-warning border-warning-border',
+  waking: 'bg-info-surface-strong text-info border-info-border',
+  failed: 'bg-danger-surface-strong text-danger border-danger-border',
+  terminated: 'bg-danger-surface-strong text-danger border-danger-border',
 }
 
 function formatTrooperStatus(status: string): string {
@@ -136,7 +136,7 @@ function TrooperDetailPage() {
   if (error || !trooper) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4">
-        <div className="text-red-400 light:text-red-600">
+        <div className="text-danger">
           {error?.message ?? 'Instance not found'}
         </div>
         <Link
@@ -759,7 +759,7 @@ function LinksTab({ trooperId }: { trooperId: string }) {
                   })
                 }
                 disabled={deleteLinkMutation.isPending}
-                className="p-1 rounded hover:bg-red-500/20 hover:text-red-400 light:hover:text-red-600 transition-colors"
+                className="p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors"
               >
                 <Trash2 size={14} />
               </button>

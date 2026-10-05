@@ -294,7 +294,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                         <Button
                           variant="ghost"
                           onClick={() => removeFactor(fi)}
-                          className="text-red-400 light:text-red-600 w-7.5 h-7.5 hover:text-red-300 light:hover:text-red-600"
+                          className="text-danger w-7.5 h-7.5"
                         >
                           <Trash2 className="size-3.5" />
                         </Button>
@@ -392,7 +392,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
                             <Button
                               variant="ghost"
                               onClick={() => removeModelFromFactor(fi, mi)}
-                              className="text-red-400 light:text-red-600 w-7.5 h-7.5 hover:text-red-300 light:hover:text-red-600"
+                              className="text-danger w-7.5 h-7.5"
                             >
                               <Trash2 className="size-3.5" />
                             </Button>

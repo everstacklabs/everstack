@@ -197,12 +197,12 @@ function Breadcrumbs({ crumbs }: { crumbs: SpanCrumb[] }) {
           <div key={`${c.spanId}-${i}`} className="flex items-start gap-2.5 px-3 py-2">
             <Iconify.Icon
               icon={isErr ? 'lucide:circle-x' : ok ? 'lucide:circle-check' : 'lucide:circle-dot'}
-              className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${isErr ? 'text-rose-400/70 light:text-rose-600/70' : ok ? 'text-emerald-400/50 light:text-emerald-600/50' : 'text-white/30 light:text-black/30'}`}
+              className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${isErr ? 'text-danger/70' : ok ? 'text-success/50' : 'text-white/30 light:text-black/30'}`}
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="truncate font-mono text-[11px] text-white/80 light:text-black/80">{c.name}</span>
-                {isErr && <span className="rounded bg-rose-500/10 px-1 text-[10px] uppercase text-rose-300/80 light:text-rose-600/80">error</span>}
+                {isErr && <span className="rounded bg-danger-surface px-1 text-[10px] uppercase text-danger/80">error</span>}
               </div>
               {c.statusMessage && <div className="mt-0.5 truncate text-[11px] text-white/45 light:text-black/45" title={c.statusMessage}>{c.statusMessage}</div>}
             </div>
@@ -242,7 +242,7 @@ function TracePreview({ crumbs, onOpen }: { crumbs: SpanCrumb[]; onOpen: () => v
           <span className="truncate font-mono text-[10px] text-white/55 light:text-black/55" title={r.name}>{r.name}</span>
           <div className="relative h-3 rounded bg-brand-main-800/40">
             <div
-              className={`absolute inset-y-0 rounded ${r.err ? 'bg-rose-400/60' : 'bg-white/25 light:bg-black/25'}`}
+              className={`absolute inset-y-0 rounded ${r.err ? 'bg-danger-solid/60' : 'bg-white/25 light:bg-black/25'}`}
               style={{ left: `${r.left}%`, width: `${r.width}%` }}
             />
           </div>

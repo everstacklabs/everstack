@@ -453,7 +453,7 @@ function DataCellInner<T>({
                             onClick={handleCopy}
                             className="rounded border border-brand-main-600 bg-brand-main-800/70 p-1 text-white/45 transition-colors hover:border-brand-secondary-500/50 hover:text-brand-secondary-300 light:text-black/45"
                         >
-                            {copied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
+                            {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
                         </button>
                     )}
                 </div>

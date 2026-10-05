@@ -1016,7 +1016,7 @@ function ApiKeyAction({
         Generate API key
       </Button>
       {error && (
-        <p className="text-[11px] text-red-300 light:text-red-600">{error}</p>
+        <p className="text-[11px] text-danger">{error}</p>
       )}
     </div>
   )
@@ -1071,6 +1071,9 @@ function ApiKeyPill({ keyValue }: { keyValue: string }) {
           icon={copied ? 'lucide:check' : 'lucide:copy'}
           className={cn(
             'size-3.5 shrink-0',
+            copied
+              ? 'text-success'
+              : 'text-brand-main-300 group-hover:text-brand-main-100',
           )}
         />
       </button>
@@ -1214,7 +1217,7 @@ function AgentGallery({
       }
     >
       {error && (
-        <div className="flex items-center gap-1.5 rounded border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px] text-red-200 light:text-red-700">
+        <div className="flex items-center gap-1.5 rounded border border-danger-border bg-danger-surface px-3 py-2 text-[11px] text-danger">
           <Iconify.Icon icon="lucide:triangle-alert" className="size-3.5" />
           {error}
         </div>
@@ -1455,13 +1458,13 @@ function SandboxGallery({
       bodyClassName="space-y-2"
     >
       {error && (
-        <div className="flex items-center gap-1.5 rounded border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px] text-red-200 light:text-red-700">
+        <div className="flex items-center gap-1.5 rounded border border-danger-border bg-danger-surface px-3 py-2 text-[11px] text-danger">
           <Iconify.Icon icon="lucide:triangle-alert" className="size-3.5" />
           {error}
         </div>
       )}
       {provisioned && !error && (
-        <div className="flex items-center gap-1.5 rounded border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200 light:text-emerald-700">
+        <div className="flex items-center gap-1.5 rounded border border-success-border bg-success-surface px-3 py-2 text-[11px] text-success">
           <Iconify.Icon icon="lucide:check" className="size-3.5" />
           {cloud
             ? 'Sandbox provisioned and linked to your agent.'
@@ -1640,7 +1643,7 @@ function ConsoleTerminal({
           <span className="ml-auto inline-flex items-center gap-1.5 rounded border border-brand-main-700 px-2 py-0.5 text-[10px] text-brand-main-200">
             {mode === 'received' ? (
               <>
-                <span className="size-1.5 rounded-full bg-emerald-400" />
+                <span className="size-1.5 rounded-full bg-success-solid" />
                 live
               </>
             ) : mode === 'listening' ? (
@@ -1771,6 +1774,9 @@ function TerminalOutput({
             icon={step.complete ? 'lucide:check' : 'lucide:circle-dashed'}
             className={cn(
               'size-3.5',
+              step.complete
+                ? 'text-success'
+                : 'text-brand-main-400',
             )}
           />
           <span
@@ -1787,9 +1793,9 @@ function TerminalOutput({
           <>
             <Iconify.Icon
               icon="lucide:check"
-              className="size-3.5 text-emerald-400 light:text-emerald-600"
+              className="size-3.5 text-success"
             />
-            <span className="text-emerald-300 light:text-emerald-600">
+            <span className="text-success">
               first request received
             </span>
           </>
@@ -1996,7 +2002,7 @@ function ChatBubble({ turn }: { turn: ChatTurn }) {
   }
   if (turn.role === 'error') {
     return (
-      <div className="max-w-[85%] rounded border border-red-500/25 bg-red-500/10 px-3 py-1.5 text-[11px] leading-5 text-red-200 light:text-red-700">
+      <div className="max-w-[85%] rounded border border-danger-border bg-danger-surface px-3 py-1.5 text-[11px] leading-5 text-danger">
         <span className="mr-1 inline-flex items-center align-[-2px]">
           <Iconify.Icon icon="lucide:triangle-alert" className="size-3.5" />
         </span>
