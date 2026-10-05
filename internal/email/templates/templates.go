@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"regexp"
 	"strings"
+	texttemplate "text/template"
 
 	"github.com/everstacklabs/everstack/internal/email/types"
 )
@@ -13,6 +14,9 @@ import (
 // init prepends darkModeStyleBlock to every template's <head> so callers
 // don't have to think about it. Templates that have no <head> are left alone.
 func init() {
+	for typ, tmpl := range accountTemplates {
+		emailTemplates[typ] = tmpl
+	}
 	for _, tmpl := range emailTemplates {
 		tmpl.HTMLTemplate = logoTag.ReplaceAllStringFunc(tmpl.HTMLTemplate, func(tag string) string {
 			return logoBlock(logoTag.FindStringSubmatch(tag)[1])
@@ -33,19 +37,6 @@ func init() {
 // logoBlock, keeping its bottom margin.
 var logoTag = regexp.MustCompile(`<img src="\{\{\.logo_url\}\}" alt="Everstack" style="height: 40px; margin-bottom: (\d+)px;">`)
 
-// logoBlock renders the logo so it reads on light and dark backgrounds.
-//
-// logo_url is the dark wordmark on a transparent background. It sits on a
-// small white chip whose colour is pinned with a background-image gradient:
-// clients that recolour emails for dark mode without honouring
-// prefers-color-scheme (the Gmail apps, Outlook.com) recolour background
-// colours but leave background images alone, so the dark wordmark keeps a
-// light backdrop there.
-//
-// When logo_dark_url (a light wordmark) is set, clients that do honour
-// prefers-color-scheme (Apple Mail, iOS Mail, Outlook for Mac) drop the chip
-// and swap to it via darkModeStyleBlock. A custom logo_url without a dark
-// variant keeps its chip in dark mode instead.
 func logoBlock(marginBottom string) string {
 }
 
@@ -57,6 +48,10 @@ type EmailTemplate struct {
 
 // Render renders the template with the given data
 func (t *EmailTemplate) Render(data map[string]interface{}) (subject string, html string, err error) {
+	// The subject is a plain-text header, so it renders with text/template:
+	// html/template would turn "O'Brien & Co" into "O&#39;Brien &amp; Co".
+	// The body stays on html/template, which escapes every value.
+	subjectTmpl, err := texttemplate.New("subject").Parse(t.Subject)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to parse subject template: %w", err)
 	}

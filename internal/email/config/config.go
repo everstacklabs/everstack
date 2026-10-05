@@ -86,7 +86,9 @@ func (c *Config) SenderFor(t types.EmailType) Sender {
 		types.EmailTypeCreditPurchased,
 		types.EmailTypeCreditReversed,
 		types.EmailTypeCardAdded, types.EmailTypeCardRemoved,
-		types.EmailTypeCardDefaultChanged, types.EmailTypeCardExpiring:
+		types.EmailTypeCardDefaultChanged, types.EmailTypeCardExpiring,
+		types.EmailTypeCreditLowBalance, types.EmailTypeInstanceOverLimit,
+		types.EmailTypeInstanceOverLimitReminder, types.EmailTypeInstancesPaused:
 		return c.Senders.Billing
 	case types.EmailTypeMagicLink, types.EmailTypePasswordReset, types.EmailTypeEmailVerification:
 		// All identity-bearing transactional auth mails ship from the Accounts

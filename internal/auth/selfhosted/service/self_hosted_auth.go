@@ -53,6 +53,7 @@ var (
 // services/email's Sender satisfies this structurally.
 type EmailSender interface {
 	SendMagicLink(ctx context.Context, to, magicLink, expiresIn string) error
+	SendInvitation(ctx context.Context, to, orgName, inviterName, inviterEmail, inviteLink, role string, expiresAt time.Time) error
 }
 
 // SelfHostedAuthService handles self-hosted authentication
