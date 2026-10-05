@@ -7,9 +7,13 @@ import (
 	"github.com/everstacklabs/everstack/internal/email/types"
 )
 
+// The built-in email logo: the dark wordmark (for light backgrounds) and its
+// light variant (for dark mode). Both are transparent PNGs served by the
+// landing site (apps/landing/public), padded for email: logoBlock in
+// internal/email/templates sizes the img to their exact 568x120 ratio.
 const (
-	DefaultLogoURL     = "https://everstack.ai/everstack-wordmark-dark.png"
-	DefaultLogoDarkURL = "https://everstack.ai/everstack-wordmark-light.png"
+	DefaultLogoURL     = "https://everstack.ai/everstack-wordmark-dark-email.png"
+	DefaultLogoDarkURL = "https://everstack.ai/everstack-wordmark-light-email.png"
 )
 
 // Config holds all configuration for the email service
