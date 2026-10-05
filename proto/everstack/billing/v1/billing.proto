@@ -65,6 +65,10 @@ message GetSubscriptionResponse {
   // CreateBillingPortalSession can open the portal (payment methods and
   // invoices) even without a subscription, e.g. after a credit top-up.
   bool has_billing_portal = 2;
+  // Everything one plan summary needs, computed server side. Set whenever
+  // subscription is set. Members without org:manage_billing get the
+  // read-only subset (see SubscriptionSummary).
+  optional SubscriptionSummary summary = 3;
 }
 
 // CreateCheckoutSessionRequest - Create Stripe checkout for plan upgrade
@@ -120,11 +124,23 @@ message CreateBillingPortalSessionResponse {
 // CancelSubscriptionRequest - Cancel subscription at period end
 message CancelSubscriptionRequest {
   string organization_id = 1;
+  // The managed instances to keep running on Starter when the organization
+  // runs more than Starter allows (PreviewPlanChange with
+  // PLAN_CHOICE_STARTER reports keep_choice_required and max_keep); at most
+  // max_keep ids of its own slot-holding instances. Empty keeps the most
+  // recently active. Every other instance pauses at the end of the period.
+  repeated string keep_instance_ids = 2;
 }
 
 message CancelSubscriptionResponse {
   bool success = 1;
   Subscription subscription = 2;
+  SubscriptionSummary summary = 3;
+  // What happens at the period end: the instances that keep running on
+  // Starter and the ones that pause. Without keep_instance_ids the most
+  // recently active are kept.
+  repeated PlanChangeInstance kept_instances = 4;
+  repeated PlanChangeInstance paused_instances = 5;
 }
 
 // ResumeSubscriptionRequest - Resume a cancelled subscription
@@ -135,6 +151,7 @@ message ResumeSubscriptionRequest {
 message ResumeSubscriptionResponse {
   bool success = 1;
   Subscription subscription = 2;
+  SubscriptionSummary summary = 3;
 }
 
 // ListInvoicesRequest - List invoices for an organization
@@ -826,6 +843,33 @@ message SetDefaultPaymentMethodRequest {
 
 message SetDefaultPaymentMethodResponse {
   repeated PaymentMethod payment_methods = 1;
+  // Set when a subscription was past due or unpaid with an open invoice
+  // and the new default card was tried on it. Every live subscription is
+  // moved to the new default card either way.
+  optional PaymentRecovery payment_recovery = 2;
+}
+
+// PaymentRecoveryStatus is the outcome of paying an overdue subscription
+// invoice with a newly chosen default card.
+enum PaymentRecoveryStatus {
+  PAYMENT_RECOVERY_STATUS_UNSPECIFIED = 0;
+  // Paid; the subscription returns to active through the usual webhooks.
+  PAYMENT_RECOVERY_STATUS_PAID = 1;
+  // The bank requires authentication: send the customer to client_action
+  // (CONFIRM_PAYMENT, Stripe's hosted invoice).
+  PAYMENT_RECOVERY_STATUS_ACTION_REQUIRED = 2;
+  // The card was declined or Stripe failed. The card stays the default and
+  // Stripe keeps retrying; client_action points at the hosted invoice to
+  // pay another way.
+  PAYMENT_RECOVERY_STATUS_FAILED = 3;
+}
+
+message PaymentRecovery {
+  PaymentRecoveryStatus status = 1;
+  // Smallest currency unit.
+  int64 amount_due = 2;
+  string currency = 3;
+  optional ClientAction client_action = 4;
 }
 
 message RemovePaymentMethodRequest {
@@ -860,4 +904,280 @@ message UpdatePaymentMethodRequest {
 
 message UpdatePaymentMethodResponse {
   repeated PaymentMethod payment_methods = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Subscription management (docs/design/subscription-lifecycle.md slices 4-6)
+// ---------------------------------------------------------------------------
+
+// PlanChoice names a self-serve plan. The server maps it (with a
+// BillingPeriod) to the Stripe price; clients never send price ids.
+enum PlanChoice {
+  PLAN_CHOICE_UNSPECIFIED = 0;
+  // Starter (tier "free"). Reached by cancelling; ChangePlan rejects it.
+  PLAN_CHOICE_STARTER = 1;
+  // Build (tier "basic").
+  PLAN_CHOICE_BUILD = 2;
+  // Scale (tier "pro").
+  PLAN_CHOICE_SCALE = 3;
+}
+
+// PlanChangeTiming says when a plan change takes effect.
+enum PlanChangeTiming {
+  PLAN_CHANGE_TIMING_UNSPECIFIED = 0;
+  // Applied now, with a prorated charge for the rest of the period.
+  PLAN_CHANGE_TIMING_IMMEDIATE = 1;
+  // Scheduled for the end of the current period (downgrades, cheaper
+  // intervals, cancellation).
+  PLAN_CHANGE_TIMING_PERIOD_END = 2;
+}
+
+// PlanChangeDirection classifies a change: tier rank first, then the price
+// of the target interval for a same-plan interval switch.
+enum PlanChangeDirection {
+  PLAN_CHANGE_DIRECTION_UNSPECIFIED = 0;
+  PLAN_CHANGE_DIRECTION_UPGRADE = 1;
+  PLAN_CHANGE_DIRECTION_DOWNGRADE = 2;
+  // Target equals the current plan and interval. ChangePlan with no change
+  // withdraws any scheduled change instead.
+  PLAN_CHANGE_DIRECTION_NONE = 3;
+}
+
+// SubscriptionPaymentMethod is the display summary of the card or method
+// that pays the subscription. Never a full number.
+message SubscriptionPaymentMethod {
+  // Stripe payment method type, for example "card" or "link".
+  string type = 1;
+  string brand = 2;
+  string last4 = 3;
+  int32 exp_month = 4;
+  int32 exp_year = 5;
+  // "subscription" when set on the subscription itself, "customer_default"
+  // when it falls back to the organization's default method.
+  string source = 6;
+}
+
+// UpcomingInvoice is the next invoice Stripe will raise for the
+// subscription (Stripe invoice preview, cached for a few minutes).
+message UpcomingInvoice {
+  // Smallest currency unit (cents for USD), tax and credits included.
+  int64 amount_due = 1;
+  string currency = 2;
+  // When Stripe will attempt to collect it.
+  google.protobuf.Timestamp date = 3;
+}
+
+// ScheduledPlanChange is a plan or interval change that takes effect at
+// the end of the current period.
+message ScheduledPlanChange {
+  PlanChoice target_plan = 1;
+  // Catalog display name of the target plan ("Build").
+  string target_plan_name = 2;
+  BillingPeriod target_billing_period = 3;
+  google.protobuf.Timestamp effective_at = 4;
+  // False when the change was scheduled outside the app (for example in
+  // the Stripe portal); keep_instance_ids is then empty.
+  bool scheduled_in_app = 5;
+}
+
+// SubscriptionAllowedActions is what the caller may do now. Server
+// computed; the UI should not re-derive it. All false for members without
+// org:manage_billing.
+message SubscriptionAllowedActions {
+  // CancelSubscription (at period end).
+  bool cancel = 1;
+  // ResumeSubscription: withdraws a scheduled cancellation or a scheduled
+  // plan change.
+  bool resume = 2;
+  // ChangePlan to another plan.
+  bool change_plan = 3;
+  // ChangePlan to the other billing period of the current plan.
+  bool switch_interval = 4;
+  // CreateBillingPortalSession / payment method RPCs.
+  bool update_payment = 5;
+}
+
+// SubscriptionSummary is the plan summary view. Fields marked "manager
+// only" are left unset for members without org:manage_billing.
+message SubscriptionSummary {
+  // Internal tier for logic ("free", "basic", "pro", "enterprise").
+  string plan_tier = 1;
+  PlanChoice plan = 2;
+  // Catalog display name ("Starter", "Build", "Scale"); never the tier.
+  string plan_name = 3;
+  SubscriptionStatus status = 4;
+  BillingPeriod billing_period = 5;
+  // The real period: Stripe's license item when it could be read, else the
+  // stored row. Never projected.
+  google.protobuf.Timestamp current_period_start = 6;
+  google.protobuf.Timestamp current_period_end = 7;
+  // Next renewal; unset when a cancellation is scheduled or the
+  // subscription has ended.
+  optional google.protobuf.Timestamp renews_at = 8;
+  // When a scheduled cancellation takes effect.
+  optional google.protobuf.Timestamp cancels_at = 9;
+  bool cancel_at_period_end = 10;
+  optional ScheduledPlanChange scheduled_change = 11;
+  // End of the past-due grace window. Reserved for the dunning slice; not
+  // set yet.
+  optional google.protobuf.Timestamp past_due_grace_ends_at = 12;
+  // Manager only. Unset when nothing is due (cancellation scheduled,
+  // ended) or Stripe could not be read.
+  optional UpcomingInvoice next_invoice = 13;
+  // Manager only.
+  optional SubscriptionPaymentMethod payment_method = 14;
+  SubscriptionAllowedActions allowed_actions = 15;
+  // True when the stored subscription disagrees with Stripe or with
+  // itself and someone should look (see review_reasons).
+  bool needs_review = 16;
+  // Machine-readable reasons: "stripe_subscription_missing",
+  // "stripe_status_mismatch", "period_ended", "unknown_price",
+  // "org_tier_mismatch".
+  repeated string review_reasons = 17;
+  // Manager only. Instances chosen to keep when the scheduled cancellation
+  // or downgrade takes effect; the rest pause then. Empty means "keep the
+  // most recently active".
+  repeated string keep_instance_ids = 18;
+  // False when the caller lacks org:manage_billing and manager-only fields
+  // were withheld.
+  bool manager_view = 19;
+}
+
+// PlanLimitsSummary is the part of a plan's limits a change affects.
+message PlanLimitsSummary {
+  // 0 means unlimited.
+  int32 instance_limit = 1;
+  int32 seat_limit = 2;
+  // Named usage limits from the catalog (-1 = unlimited).
+  repeated PlanUsageLimit usage_limits = 3;
+}
+
+message PlanUsageLimit {
+  string type = 1;
+  int64 value = 2;
+}
+
+// PlanChangeInstance is one managed instance that holds a plan slot.
+message PlanChangeInstance {
+  string id = 1;
+  string slug = 2;
+  string status = 3;
+  google.protobuf.Timestamp last_active_at = 4;
+  // True when it would pause at the switch under the given (or default)
+  // keep choice.
+  bool would_pause = 5;
+  // True when it already runs as a paid extra instance (credit-funded fee)
+  // and holds no plan slot.
+  bool paid_extra = 6;
+}
+
+// PreviewPlanChangeRequest previews a change to plan + billing_period.
+// PLAN_CHOICE_STARTER previews a cancellation.
+message PreviewPlanChangeRequest {
+  string organization_id = 1;
+  PlanChoice plan = 2;
+  BillingPeriod billing_period = 3;
+  // Optional keep choice to evaluate; empty uses the default (most
+  // recently active), which ChangePlan and CancelSubscription also apply
+  // when they get no choice.
+  repeated string keep_instance_ids = 4;
+}
+
+message PreviewPlanChangeResponse {
+  PlanChangeDirection direction = 1;
+  PlanChangeTiming timing = 2;
+  PlanChoice target_plan = 3;
+  string target_plan_name = 4;
+  BillingPeriod target_billing_period = 5;
+  // Now for an immediate change; the end of the current period otherwise.
+  google.protobuf.Timestamp effective_at = 6;
+  PlanLimitsSummary current_limits = 7;
+  PlanLimitsSummary new_limits = 8;
+  // Every instance holding a slot under the current plan.
+  repeated PlanChangeInstance instances = 9;
+  // The instances that exceed the new limit and would pause at the switch
+  // (would_pause = true), under keep_instance_ids or the default.
+  repeated PlanChangeInstance over_limit_instances = 10;
+  // True when the new limit leaves instances to pause, so the UI should
+  // offer a keep choice (preselect the instances with would_pause = false).
+  // Not required: without one, the most recently active are kept.
+  bool keep_choice_required = 11;
+  // How many instances keep_instance_ids may name (the new instance limit).
+  int32 max_keep = 12;
+  // Immediate changes: the prorated amount charged now, smallest currency
+  // unit (Stripe invoice preview). Unset for scheduled changes or when
+  // Stripe could not price it.
+  optional int64 proration_amount_due = 13;
+  string currency = 14;
+  // The recurring price of the target plan and period, smallest unit.
+  int64 target_price_amount = 15;
+  // Credit-funded extra instances: the monthly wallet fee per instance
+  // beyond the plan limit, and what keeping every over-limit instance as an
+  // extra would cost per month. Both 0 when the option is unavailable.
+  int64 extra_instance_monthly_cents = 16;
+  int64 over_limit_extras_monthly_cents = 17;
+  // Upgrades charge the default saved card. False means ChangePlan will
+  // return an ADD_PAYMENT_METHOD action instead of charging.
+  bool has_payment_method = 18;
+  // Set when ChangePlan would refuse: "past_due", "cancel_scheduled",
+  // "no_subscription", "not_self_serve", "same_plan".
+  string blocked_reason = 19;
+}
+
+// ClientActionKind is a step the customer must finish in Stripe.
+enum ClientActionKind {
+  CLIENT_ACTION_KIND_UNSPECIFIED = 0;
+  // Pay or authenticate (SCA) the upgrade invoice on Stripe's hosted page.
+  // The change applies once it is paid; Stripe drops it if it is not paid
+  // within about a day.
+  CLIENT_ACTION_KIND_CONFIRM_PAYMENT = 1;
+  // Add a payment method in the Stripe portal, then retry ChangePlan.
+  // Nothing was changed.
+  CLIENT_ACTION_KIND_ADD_PAYMENT_METHOD = 2;
+}
+
+message ClientAction {
+  ClientActionKind kind = 1;
+  // Stripe-hosted URL to open.
+  string url = 2;
+}
+
+// PlanChangeOutcome is what ChangePlan did.
+enum PlanChangeOutcome {
+  PLAN_CHANGE_OUTCOME_UNSPECIFIED = 0;
+  // Upgrade applied and paid.
+  PLAN_CHANGE_OUTCOME_APPLIED = 1;
+  // Downgrade or cheaper interval scheduled for the period end.
+  PLAN_CHANGE_OUTCOME_SCHEDULED = 2;
+  // Already on the target (a scheduled change, if any, was withdrawn).
+  PLAN_CHANGE_OUTCOME_UNCHANGED = 3;
+  // The customer must finish client_action.
+  PLAN_CHANGE_OUTCOME_ACTION_REQUIRED = 4;
+}
+
+message ChangePlanRequest {
+  string organization_id = 1;
+  // PLAN_CHOICE_BUILD or PLAN_CHOICE_SCALE.
+  PlanChoice plan = 2;
+  BillingPeriod billing_period = 3;
+  // Instances to keep on a downgrade that leaves the organization over the
+  // new instance limit (at most max_keep). Empty keeps the most recently
+  // active.
+  repeated string keep_instance_ids = 4;
+  // App-relative path ("/acme/settings/billing") Stripe sends the customer
+  // back to after a client action, joined onto the configured app origin.
+  // Defaults to "/".
+  string return_path = 5;
+}
+
+message ChangePlanResponse {
+  PlanChangeOutcome outcome = 1;
+  PlanChangeTiming timing = 2;
+  google.protobuf.Timestamp effective_at = 3;
+  optional ClientAction client_action = 4;
+  SubscriptionSummary summary = 5;
+  // A scheduled downgrade: the instances that keep running and the ones
+  // that pause at the switch.
+  repeated PlanChangeInstance kept_instances = 6;
+  repeated PlanChangeInstance paused_instances = 7;
 }
