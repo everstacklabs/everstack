@@ -34,6 +34,30 @@ type Sender interface {
 	SendWelcome(ctx context.Context, to, userName string) error
 }
 
+// NewSenderFromEnv builds a Sender from EVS_* environment variables.
+// Returns nil if EVS_SERVICES_EMAIL_RESEND_API_KEY is unset, signaling "no
+// outbound email configured" — callers should treat email as best-effort and
+// degrade gracefully (e.g., log magic-link tokens instead of mailing them).
+//
+// Recognized env vars (all optional except the API key):
+//
+//	EVS_SERVICES_EMAIL_RESEND_API_KEY   — Resend API key (required)
+//	EVS_SERVICES_EMAIL_CLOUD_URL        — overrides default https://app.everstack.ai
+//	EVS_SERVICES_EMAIL_DOCS_URL         — overrides default https://docs.everstack.ai
+//	EVS_SERVICES_EMAIL_LOGO_URL:        overrides default https://everstack.ai/everstack-wordmark-dark-email.png
+//	EVS_SERVICES_EMAIL_LOGO_DARK_URL:   light logo shown in dark mode; defaults to the
+//	                                    light wordmark only while LOGO_URL is the default
+//	EVS_SERVICES_EMAIL_FROM             — overrides the From on every message,
+//	                                      as "Name <address@example.com>" or a
+//	                                      bare address. Required to send from
+//	                                      your own domain.
+//	EVS_SERVICES_EMAIL_REPLY_TO         — overrides Reply-To on every message
+//	EVS_SERVICES_EMAIL_DEV_REDIRECT_TO  — when set (e.g. "delivered@resend.dev"),
+//	                                      ALL outbound mail is redirected to this
+//	                                      address with the original recipient
+//	                                      preserved in the subject. Use in dev
+//	                                      to exercise the live Resend path
+//	                                      without burning quota or mailing users.
 func NewSenderFromEnv() Sender {
 	apiKey := os.Getenv("EVS_SERVICES_EMAIL_RESEND_API_KEY")
 	if apiKey == "" {
