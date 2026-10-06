@@ -7,6 +7,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/orgident"
 	"github.com/google/uuid"
 )
 
@@ -44,6 +45,12 @@ func (s *OrganizationService) CreateOrganization(ctx context.Context, userID uui
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate slug: %w", err)
 		}
+	}
+
+	// Org slugs and ids are both accepted wherever an org is named, so a
+	// slug, given or generated, must never be readable as an id.
+	if err := orgident.ValidateSlug(orgSlug); err != nil {
+		return nil, err
 	}
 
 	// Create organization
