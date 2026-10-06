@@ -6,6 +6,8 @@ import { useAgents } from '@/hooks/deployments/use-agents'
 import { useCreateChannel, useUpdateChannel, useChannel, usePlatformChannels } from '@/hooks/deployments/use-channels'
 import { Platform, SessionMode } from '@/server/channels'
 import type { JsonObject } from '@everstack/client'
+import { PlanLimitNotice } from '@/components/billing/plan-limit-notice'
+import { isPlanLimitError } from '@/lib/plan-limit-error'
 
 const {
     Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetBody,
@@ -176,6 +178,8 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
             }
             onOpenChange(false)
         } catch (error) {
+            // A plan cap is shown inline with an Upgrade link, not as an error.
+            if (isPlanLimitError(error)) return
             toast.error(`Failed to ${mode} channel: ${error instanceof Error ? error.message : 'Unknown error'}`)
         }
     }
@@ -490,6 +494,9 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                                 </div>
                             </TabsContent>
 
+                            {mode === 'create' && (
+                                <PlanLimitNotice error={createChannel.error} className="mb-3" />
+                            )}
                             <Button
                                 type="submit"
                                 className="w-full"

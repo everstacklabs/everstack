@@ -53,6 +53,8 @@ import {
   sandboxMachineProfilesForTier,
 } from '@/lib/sandbox-pricing'
 import { Iconify } from '@everstack/ui/icons'
+import { PlanLimitNotice } from '@/components/billing/plan-limit-notice'
+import { isPlanLimitError } from '@/lib/plan-limit-error'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { ConfigureProviderSheet } from '@/components/providers'
@@ -1674,6 +1676,8 @@ export function AgentFormDialog({
       }
       onOpenChange(false)
     } catch (err) {
+      // A plan cap is shown inline with an Upgrade link, not as an error.
+      if (isPlanLimitError(err)) return
       toast.error(
         agentSaveErrorMessage(err, isEditing ? 'update' : 'create', name),
       )
