@@ -964,6 +964,9 @@ message AutoTopUpPolicy {
   // The consent on record.
   string consent_text = 14;
   optional google.protobuf.Timestamp consent_at = 15;
+  // Why it is PAUSED: "failed_payments", "dispute" or "refund". After a
+  // dispute or refund only an owner or admin turning it back on resumes it.
+  string paused_reason = 16;
 }
 
 message GetAutoTopUpPolicyRequest {
