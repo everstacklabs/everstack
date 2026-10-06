@@ -166,6 +166,24 @@ func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now 
 	// stays enabled and fires again at its next time. Self-hosted schedules
 	// are unchanged.
 	limitCtx := enterprise.WithServerResolvedTenant(ctx, sched.TenantID)
+	limitSlot, err := enterprise.ReserveLimitSlot(limitCtx, s.db, enterprise.LicenseMonitorFromContext(limitCtx),
+		enterprise.EvalRunsMonthlyLimit(sched.TenantID, now).Managed())
+	if err != nil {
+		if !errors.Is(err, enterprise.ErrResourceLimit) {
+			return fmt.Errorf("check eval run limit: %w", err)
+		}
+		logger.WithFields("tenant_id", sched.TenantID, "schedule_id", sched.ID).
+			Info("scheduler: monthly eval run limit reached, skipping this occurrence")
+		if _, updateErr := s.db.ExecContext(ctx, `
+		UPDATE eval_schedules
+		SET next_run_at = $2, updated_at = NOW()
+		WHERE id = $1
+	`, sched.ID, nextRun); updateErr != nil {
+			return fmt.Errorf("advance capped eval schedule: %w", updateErr)
+		}
+		return nil
+	}
+	defer limitSlot.Release()
 
 	// Create an eval run
 	runID := uuid.New().String()
@@ -187,6 +205,7 @@ func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now 
 	if err != nil {
 		return fmt.Errorf("create eval run: %w", err)
 	}
+	limitSlot.Confirm(ctx)
 
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE eval_schedules

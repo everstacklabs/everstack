@@ -284,3 +284,33 @@ func TestDetachedPathsKeepTheirPreviousCaps(t *testing.T) {
 		t.Fatal("CE limits must still apply on detached paths")
 	}
 }
+
+// Hosting follows the same rule as every other cap: a tenant that resolves no
+// live organization (or whose lookup failed) gets the Starter quota on its
+// own sites, never unlimited.
+func TestEnforcedManagedPlanGivesUnresolvedTenantsStarterQuota(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, failingScopeResolver{})
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	if !ok || ent.Tier != "free" || ent.Source != "managed-unresolved" {
+		t.Fatalf("unresolved hosting plan = %+v, %v; want Starter (managed-unresolved)", ent, ok)
+	}
+	if limit, capped := ent.Limit(UsageTypeHostedSites); !capped || limit != 3 {
+		t.Fatalf("HOSTED_SITES = %d %v, want the Starter cap 3", limit, capped)
+	}
+	if scope.Key != "tenant-gone" || len(scope.Aliases) != 1 {
+		t.Fatalf("scope = %+v, want the tenant alone", scope)
+	}
+}
+
+type failingScopeResolver struct{}
+
+func (failingScopeResolver) PlanTier(context.Context, string) (string, bool) { return "", false }
+
+func (failingScopeResolver) ResolveOrgScope(context.Context, string) (OrgScope, error) {
+}
