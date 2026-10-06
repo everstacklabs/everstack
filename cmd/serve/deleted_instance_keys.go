@@ -2,7 +2,9 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -21,6 +23,41 @@ import (
 //     time (immediately, including cached keys);
 //   - this sweep revokes those keys in the gateway database, so they stay
 //     dead even if the platform database is later unreachable.
+
+// deletedInstanceSiteTakedown is the hosting server's TakeDownTenantSites,
+// installed when evs.run hosting is enabled on this gateway.
+var deletedInstanceSiteTakedown atomic.Pointer[func(context.Context, string) (int, error)]
+
+// setDeletedInstanceSiteTakedown wires hosted-site takedown into the sweep.
+func setDeletedInstanceSiteTakedown(fn func(context.Context, string) (int, error)) {
+	if fn == nil {
+		deletedInstanceSiteTakedown.Store(nil)
+		return
+	}
+	deletedInstanceSiteTakedown.Store(&fn)
+}
+
+// takeDownDeletedInstanceSites unpublishes the hosted sites of each deleted
+// instance. Deleting an instance frees its HOSTED_SITES quota, so its sites
+// must stop serving at the edge. A failure is reported and retried on the
+// next sweep; until then the site stays deleting and keeps counting.
+func takeDownDeletedInstanceSites(ctx context.Context, deleted []string, takedown func(context.Context, string) (int, error)) (int, error) {
+	if takedown == nil {
+		return 0, nil
+	}
+	var (
+		total int
+		errs  error
+	)
+	for _, id := range deleted {
+		n, err := takedown(ctx, id)
+		total += n
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("instance %s: %w", id, err))
+		}
+	}
+	return total, errs
+}
 
 // revokeDeletedInstanceKeys revokes every live key scoped to a deleted managed
 // instance, by instance_id or by the org_id slot managed keys also use.
@@ -73,6 +110,17 @@ func startDeletedInstanceKeyGuard(ctx context.Context, platformDB, gatewayDB *sq
 				logger.WithError(err).Warn("api keys: deleted-instance revoke sweep failed")
 			case n > 0:
 				logger.WithFields("revoked", n).Info("api keys: revoked keys of deleted instances")
+			}
+			if fn := deletedInstanceSiteTakedown.Load(); fn != nil {
+				siteCtx, cancelSites := context.WithTimeout(ctx, 2*time.Minute)
+				sites, err := takeDownDeletedInstanceSites(siteCtx, deleted.List(), *fn)
+				cancelSites()
+				if err != nil {
+					logger.WithError(err).Warn("hosting: takedown of deleted instances' sites failed; retrying next sweep")
+				}
+				if sites > 0 {
+					logger.WithFields("sites", sites).Info("hosting: took down sites of deleted instances")
+				}
 			}
 			select {
 			case <-ctx.Done():

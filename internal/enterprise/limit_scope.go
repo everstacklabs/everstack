@@ -29,6 +29,9 @@ type OrgScope struct {
 	OrganizationID string
 	Tier           string
 	Aliases        []string
+	// DeletedAliases are the organization's deleted instances: excluded from
+	// counts, except for hosted sites still awaiting takedown.
+	DeletedAliases []string
 }
 
 // OrgScopeResolver maps a tenant id to its organization scope. Errors mean
