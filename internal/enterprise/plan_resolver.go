@@ -40,6 +40,17 @@ type PlanTierResolver interface {
 var (
 	planResolver atomic.Value // holds PlanTierResolver
 
+	// enforcementPolicy is the per-tier enforcement state. The zero value is
+	// all-shadow; a managed (Cloud) gateway replaces it at startup with
+	// ManagedEnforcementPolicy, which enforces every tier unless
+	// EVS_PLAN_LIMIT_ENFORCEMENT says otherwise. Self-hosted gateways never
+	// consult it: their limits come from the licence or CE defaults.
+	//
+	// Owner decision 2026-10-06: Cloud plans include their limits, count
+	// limits block at the cap, credit does not buy more objects, and orgs
+	// already over a cap keep everything they have (only new creation is
+	// refused). This supersedes the earlier "keep free in shadow until a
+	// funding-band resolver exists" note: plan_tier is the subscription tier.
 	enforcementPolicy = &tierEnforcementPolicy{enforce: map[string]bool{}}
 )
 
@@ -139,6 +150,15 @@ func SetEnforcementPolicy(defaultEnforce bool, overrides map[string]bool) {
 	publishEnforcementModesLocked()
 }
 
+// ParseEnforcementPolicy parses an enforcement policy string with an
+// all-shadow default. Managed gateways use ManagedEnforcementPolicy, which
+// defaults to enforce. Syntax:
+//   - "" (unset): all shadow (current default).
+//   - "enforce": every tier enforces (legacy global flip, unchanged).
+//   - "shadow": explicit all shadow.
+//   - "tier=mode,..." e.g. "free=enforce,basic=enforce,pro=shadow":
+//     per-tier rollout. Unknown tiers or modes are an error; callers must
+//     fall back to all-shadow on error, never to enforcement.
 func ParseEnforcementPolicy(s string) (defaultEnforce bool, overrides map[string]bool, err error) {
 	s = strings.TrimSpace(s)
 	if s == "" || strings.EqualFold(s, "shadow") {
@@ -167,6 +187,29 @@ func ParseEnforcementPolicy(s string) (defaultEnforce bool, overrides map[string
 		}
 	}
 	return false, overrides, nil
+}
+
+// ManagedEnforcementPolicy parses EVS_PLAN_LIMIT_ENFORCEMENT for a managed
+// (Cloud) gateway, where plan caps are enforced by default:
+//   - "" (unset) or "enforce": every tier enforces.
+//   - "shadow": the kill switch; every tier only reports.
+//   - "tier=mode,...": per-tier exceptions on top of enforcement, e.g.
+//     "pro=shadow" enforces every tier except pro.
+//
+// Errors are returned unchanged; the caller decides the fallback.
+func ManagedEnforcementPolicy(s string) (defaultEnforce bool, overrides map[string]bool, err error) {
+	s = strings.TrimSpace(s)
+	switch {
+	case s == "", strings.EqualFold(s, "enforce"):
+		return true, nil, nil
+	case strings.EqualFold(s, "shadow"):
+		return false, nil, nil
+	}
+	_, overrides, err = ParseEnforcementPolicy(s)
+	if err != nil {
+		return false, nil, err
+	}
+	return true, overrides, nil
 }
 
 // publishEnforcementModesLocked mirrors the policy into the
