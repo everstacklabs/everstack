@@ -35,6 +35,12 @@ func ConnectError(err error, resource string) *connect.Error {
 	if errors.Is(err, enterprise.ErrResourceLimit) {
 		return connect.NewError(connect.CodeResourceExhausted, err)
 	}
+	if errors.Is(err, enterprise.ErrLimitCheckUnavailable) {
+		// Retryable: the organization-wide count could not be taken, and a
+		// partial count must never decide a create.
+		logger.WithError(err).Warn("plan limit: organization scope unavailable; create refused")
+		return connect.NewError(connect.CodeUnavailable, enterprise.ErrLimitCheckUnavailable)
+	}
 	logger.WithError(err).Errorf("plan limit: %s limit check failed", resource)
 	return connect.NewError(connect.CodeInternal, fmt.Errorf("could not check the %s limit; try again", resource))
 }
