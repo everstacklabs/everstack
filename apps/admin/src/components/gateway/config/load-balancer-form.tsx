@@ -26,6 +26,19 @@ import {
 interface LoadBalancerFormProps {
   config: LoadBalancerConfig
   onChange: (config: LoadBalancerConfig) => void
+  /**
+   * The instance bills inference to the organization's credit (Everstack
+   * Cloud), so the form must say that every attempt is billed.
+   */
+  billedAttempts?: boolean
+}
+
+/**
+ * Everstack Cloud bills every provider attempt on an Everstack-provided key
+ * that generated tokens, so racing and fallback can cost more than one call.
+ * Self-hosted gateways do not bill and never show this.
+ */
+export function BilledAttemptsNote() {
 }
 
 function Field({
@@ -79,7 +92,7 @@ const FALLBACK_STRATEGIES = [
   { value: 'parallel', label: 'Parallel (race)' },
 ] as const
 
-export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
+export function LoadBalancerForm({ config, onChange, billedAttempts = false }: LoadBalancerFormProps) {
   const { data: gatewayModels = [] } = useGatewayModels()
 
   const updateConfig = (updates: Partial<LoadBalancerConfig>) => {
@@ -222,6 +235,7 @@ export function LoadBalancerForm({ config, onChange }: LoadBalancerFormProps) {
 
             {fallback.enabled && (
               <div className="space-y-4 mt-2">
+                {billedAttempts && <BilledAttemptsNote />}
                 {/* Default fallback model */}
                 <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/30 p-4 space-y-3">
                   <Label className="text-white light:text-brand-main-50 text-xs font-medium">Default Fallback Model</Label>

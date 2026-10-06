@@ -99,6 +99,13 @@ service BillingService {
   // organization member. Internal deduplication keys are never returned.
   rpc ListCreditLedger(ListCreditLedgerRequest) returns (ListCreditLedgerResponse);
 
+  // ListInferenceAttempts pages the organization's inference requests,
+  // newest first, each with every provider attempt it made: what was served,
+  // what lost a race or failed before a fallback, and what each attempt was
+  // charged. Read by any organization member. Internal identifiers (request,
+  // key and ledger ids) are never returned.
+  rpc ListInferenceAttempts(ListInferenceAttemptsRequest) returns (ListInferenceAttemptsResponse);
+
   // PurchaseCredits starts a prepaid credit top-up: it records a pending
   // purchase and returns a Stripe Checkout URL. Owner or admin only.
   // FailedPrecondition while purchases are switched off.

@@ -703,6 +703,85 @@ message ListCreditLedgerResponse {
   string next_page_token = 2;
 }
 
+// ---- Billed inference attempts ----
+// One gateway request can make several provider attempts: a parallel race
+// dispatches every leg, a fallback tries the next provider after a failure,
+// and a retry repeats a target. Every attempt on an Everstack key that
+// generated tokens is charged, except a retry Everstack made for its own
+// reasons. Attempts on the customer's own provider key are listed and never
+// charged.
+
+// InferenceAttemptRole is why an attempt was made and how it ended.
+enum InferenceAttemptRole {
+  // Not recorded (history from before attempts were recorded).
+  INFERENCE_ATTEMPT_ROLE_UNSPECIFIED = 0;
+  // Its response was returned to the caller.
+  INFERENCE_ATTEMPT_ROLE_SERVED = 1;
+  // A leg of a parallel race that another leg won.
+  INFERENCE_ATTEMPT_ROLE_RACE_LOSER = 2;
+  // Failed, after which fallback tried the next provider.
+  INFERENCE_ATTEMPT_ROLE_FAILED_FALLBACK = 3;
+  // A repeat of the same target that the routing configuration asked for.
+  INFERENCE_ATTEMPT_ROLE_RETRY = 4;
+  // A repeat Everstack made for its own reasons. Never charged.
+  INFERENCE_ATTEMPT_ROLE_PLATFORM_RETRY = 5;
+}
+
+// InferenceAttempt is one provider attempt.
+message InferenceAttempt {
+  InferenceAttemptRole role = 1;
+  string provider = 2;
+  string model = 3;
+  // chat | embeddings | responses | ...
+  string modality = 4;
+  // True when the attempt ran on the customer's own provider key. Such
+  // attempts are never charged.
+  bool customer_key = 5;
+  // Unset when not recorded (history from before attempts were recorded).
+  optional int64 input_tokens = 6;
+  optional int64 output_tokens = 7;
+  // The provider reported no usage (the stream was cut off, or sent no usage
+  // chunk), so the tokens are Everstack's estimate.
+  bool estimated = 8;
+  // Whether the attempt consumed credit, and how much (positive).
+  bool charged = 9;
+  int64 amount_micros = 10;
+  google.protobuf.Timestamp occurred_at = 11;
+}
+
+// InferenceRequestAttempts is every attempt of one request, oldest first.
+message InferenceRequestAttempts {
+  // Opaque key, stable across pages, for UI state such as which groups are
+  // expanded. Not an identifier to show.
+  string group_key = 1;
+  google.protobuf.Timestamp first_attempt_at = 2;
+  google.protobuf.Timestamp last_attempt_at = 3;
+  int32 attempt_count = 4;
+  int32 served_count = 5;
+  // Sum of the charged attempts' amounts (positive).
+  int64 charged_micros = 6;
+  repeated InferenceAttempt attempts = 7;
+}
+
+message ListInferenceAttemptsRequest {
+  string organization_id = 1;
+  // Request groups per page: 1 to 50; 0 means the default of 20.
+  int32 page_size = 2;
+  // Opaque token from a previous response's next_page_token.
+  string page_token = 3;
+  // Inclusive lower bound on the group's latest attempt.
+  google.protobuf.Timestamp start_time = 4;
+  // Exclusive upper bound on the group's latest attempt.
+  google.protobuf.Timestamp end_time = 5;
+}
+
+message ListInferenceAttemptsResponse {
+  // Newest request first.
+  repeated InferenceRequestAttempts requests = 1;
+  // Empty when there are no more requests.
+  string next_page_token = 2;
+}
+
 // ---- Prepaid credit purchase (docs/design/prepaid-credits-v2.md S3) ----
 
 // CreditPurchaseState mirrors billing.credit_purchases.state.
