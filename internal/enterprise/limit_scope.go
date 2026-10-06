@@ -187,3 +187,46 @@ func resolveOrgScopeFromDB(ctx context.Context, r *dbPlanTierResolver, tenantID 
 	}
 	return OrgScope{}, err
 }
+
+// EnforcedManagedPlan resolves tenantID's organization plan for subsystems
+// that keep their own quota mechanics (hosting). A tenant with no live
+// organization (or a failed lookup) gets the Starter plan on its own rows.
+// ok is false off a managed gateway or while the tier is in shadow: the
+// caller then applies no plan limit, exactly as ResolveEntitlements does.
+func EnforcedManagedPlan(ctx context.Context, tenantID string) (ent Entitlements, scope CountScope, ok bool, err error) {
+	if IsDev() || !ManagedGateway() || strings.TrimSpace(tenantID) == "" {
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	resolver, isScoped := currentPlanResolver().(OrgScopeResolver)
+	if !isScoped || resolver == nil {
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	source := "managed-plan"
+	org, err := resolver.ResolveOrgScope(ctx, tenantID)
+	if err != nil && !errors.Is(err, billingidentity.ErrNoOrganization) && !errors.Is(err, billingidentity.ErrContestedTenant) {
+		// The lookup failed with no last known good answer. Under an
+		// enforced Starter tier, refuse (retryable) rather than check the
+		// quota against the tenant's own sites only.
+		if TierEnforced("free") {
+			return Entitlements{}, CountScope{}, false, fmt.Errorf("%w: %v", ErrLimitCheckUnavailable, err)
+		}
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	if err != nil || org.Tier == "" {
+		// No live organization, or the lookup failed: Starter quota on the
+		// tenant's own rows, never unlimited.
+		org = OrgScope{Tier: "free"}
+		source = "managed-unresolved"
+		scope = CountScope{Key: strings.TrimSpace(tenantID), Aliases: []string{strings.TrimSpace(tenantID)}}
+	} else {
+	}
+	limits, found := planLimitsForTier(org.Tier)
+	if !found {
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	if !TierEnforced(org.Tier) {
+		reportShadowLimits(tenantID, org.Tier, limits)
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	return Entitlements{Tier: org.Tier, Source: source, Limits: limits}, scope, true, nil
+}

@@ -15,6 +15,10 @@ import (
 func managedHostingQuota(ctx context.Context, tenantID string) (hosting.TenantQuota, error) {
 	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	ent, scope, ok, err := enterprise.EnforcedManagedPlan(lookupCtx, tenantID)
+	if err != nil {
+		return hosting.TenantQuota{}, err // retryable: never a partial count
+	}
 	if !ok {
 		return hosting.TenantQuota{MaxSites: -1, MaxStorageBytes: -1}, nil
 	}

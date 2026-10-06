@@ -191,10 +191,17 @@ func TestEnforcedManagedPlan(t *testing.T) {
 	if IsDev() {
 		t.Skip("dev builds resolve everything unlimited")
 	}
+	if _, _, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-abc"); ok {
+		t.Fatal("self-hosted resolved a managed plan")
+	}
 	withManagedGateway(t)
 	withResolver(t, scopedStub{tier: "free", org: "org-1", aliases: []string{"org-1", "tenant-abc"}})
 	withShadow(t, true)
+	if _, _, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-abc"); ok {
+		t.Fatal("a shadow tier must not enforce")
+	}
 	SetEnforcementPolicy(true, nil)
+	ent, scope, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-abc")
 	if !ok || ent.Tier != "free" || scope.Key != "org:org-1" || len(scope.Aliases) != 2 {
 		t.Fatalf("enforced plan = %+v %+v %v", ent, scope, ok)
 	}
@@ -298,6 +305,7 @@ func TestEnforcedManagedPlanGivesUnresolvedTenantsStarterQuota(t *testing.T) {
 	SetEnforcementPolicy(true, nil)
 	t.Cleanup(func() { SetShadowEnforcement(true) })
 
+	ent, scope, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-gone")
 	if !ok || ent.Tier != "free" || ent.Source != "managed-unresolved" {
 		t.Fatalf("unresolved hosting plan = %+v, %v; want Starter (managed-unresolved)", ent, ok)
 	}
@@ -398,4 +406,33 @@ func TestUnresolvableOrgScopeFailsClosed(t *testing.T) {
 	if !strings.Contains(err.Error(), "try again") {
 		t.Fatalf("message %q must say the refusal is temporary", err.Error())
 	}
+}
+
+// Hosting fails closed like every other cap: when the organization cannot be
+// resolved because the lookup failed (no last known good answer), the quota
+// is unavailable rather than counted over the tenant's own sites only.
+func TestEnforcedManagedPlanFailsClosedOnLookupError(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, transientScopeResolver{})
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	if _, _, ok, err := EnforcedManagedPlan(context.Background(), "tenant-x"); ok || !errors.Is(err, ErrLimitCheckUnavailable) {
+		t.Fatalf("ok=%v err=%v, want ErrLimitCheckUnavailable", ok, err)
+	}
+	SetShadowEnforcement(true)
+	if _, _, ok, err := EnforcedManagedPlan(context.Background(), "tenant-x"); ok || err != nil {
+		t.Fatalf("shadow: ok=%v err=%v, want no quota and no error", ok, err)
+	}
+}
+
+type transientScopeResolver struct{}
+
+func (transientScopeResolver) PlanTier(context.Context, string) (string, bool) { return "", false }
+
+func (transientScopeResolver) ResolveOrgScope(context.Context, string) (OrgScope, error) {
+	return OrgScope{}, errors.New("connection refused")
 }
