@@ -13,6 +13,8 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
+
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 )
 
 const (
@@ -298,5 +300,24 @@ func TestHostGuardBillingLinkOnlyForVerifiedMembers(t *testing.T) {
 	}
 	if body.Error.BillingURL != "https://app.everstack.ai/acme/settings/billing" {
 		t.Fatalf("member: billing_url = %q", body.Error.BillingURL)
+	}
+}
+
+// A deleted managed instance is inactive whether its tenant_config row is
+// gone or was left behind as active: the background loops must not run it.
+func TestDeletedInstanceIsInactive(t *testing.T) {
+	tenantlive.SetDeletedCheck(func(id string) bool { return id == activeID || id == "gone" })
+	t.Cleanup(func() { tenantlive.SetDeletedCheck(nil) })
+	c, mock, _ := newChecker(t)
+	mock.ExpectQuery(loadSQL).WillReturnRows(table("active", ""))
+
+	if c.Active(context.Background(), activeID) {
+		t.Fatal("a deleted instance with a leftover active row reported active")
+	}
+	if c.Active(context.Background(), "gone") {
+		t.Fatal("a deleted instance with no row reported active")
+	}
+	if !c.Active(context.Background(), "unknown-self-hosted") {
+		t.Fatal("an unknown, undeleted tenant must stay active")
 	}
 }

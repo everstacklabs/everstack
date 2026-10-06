@@ -59,6 +59,7 @@ func startDeletedInstanceKeyGuard(ctx context.Context, platformDB, gatewayDB *sq
 	}
 	cancel()
 	tenantlive.SetDeletedCheck(deleted.Deleted)
+	tenantlive.SetDeletedLister(deleted.List)
 
 	go func() {
 		ticker := time.NewTicker(interval)

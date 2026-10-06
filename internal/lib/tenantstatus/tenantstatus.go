@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -231,7 +232,15 @@ func (c *Checker) Lookup(ctx context.Context, instanceID string) (Tenant, bool, 
 
 // Active reports whether tenantID may run work. Unknown tenants and a
 // checker that has never loaded count as active (see the package comment).
+//
+// A deleted managed instance is never active, with or without a leftover
+// tenant_config row: deleting it frees its plan quota, so its channels,
+// triggers, schedules and agent turns must stop (tenantlive, managed
+// gateways only).
 func (c *Checker) Active(ctx context.Context, tenantID string) bool {
+	if tenantlive.Deleted(tenantID) {
+		return false
+	}
 	t, found, err := c.Lookup(ctx, tenantID)
 	if err != nil {
 		logger.WithFields("tenant_id", tenantID).WithError(err).Warn("tenantstatus: snapshot reload failed; using the last known state")
