@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strings"
 	"time"
@@ -105,6 +106,9 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resolve API key: %w", err))
+	}
+	if tenantlive.Deleted(result.OrgID) {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 	}
 
 	if result.OrgID == "" {

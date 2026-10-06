@@ -3,8 +3,11 @@ package enterprise
 import (
 	"context"
 	"errors"
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jmoiron/sqlx"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lib/pq"
 
@@ -209,4 +212,75 @@ func (s scopedStub) PlanTier(context.Context, string) (string, bool) { return s.
 
 func (s scopedStub) ResolveOrgScope(context.Context, string) (OrgScope, error) {
 	return OrgScope{OrganizationID: s.org, Tier: s.tier, Aliases: s.aliases}, nil
+}
+
+// A failed organization lookup on Cloud must not fail open: the request gets
+// Starter caps, and the error is not cached, so the next request retries.
+func TestTransientLookupErrorGetsStarterCapsAndIsNotCached(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	withManagedGateway(t)
+	withResolver(t, NewDBPlanTierResolver(sqlx.NewDb(rawDB, "sqlmock"), time.Minute))
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+	ent := ResolveEntitlements(verifiedTenantCtx("tenant-flaky"), nil)
+	if ent.Source != "managed-unresolved" {
+		t.Fatalf("lookup error resolved %q, want managed-unresolved (Starter caps)", ent.Source)
+	}
+	if _, capped := ent.Limit(UsageTypeAgents); !capped {
+		t.Fatal("a lookup error must not resolve unlimited on Cloud")
+	}
+
+	// Not cached: the next request queries again and gets the real plan.
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnRows(
+		sqlmock.NewRows([]string{"organization_id", "plan_tier"}).AddRow("org-1", "pro"))
+	mock.ExpectQuery(`WITH claims`).WillReturnRows(sqlmock.NewRows([]string{"alias"}).AddRow("tenant-flaky"))
+	if ent := ResolveEntitlements(verifiedTenantCtx("tenant-flaky"), nil); ent.Tier != "pro" {
+		t.Fatalf("after recovery tier = %q (%s), want pro: the error must not be cached", ent.Tier, ent.Source)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Before plan enforcement, a detached server path (channel session) on a
+// managed gateway resolved Community Edition limits: agent storage uploads
+// were capped at 500 MB and channel-started runs at one concurrent agent.
+// Resolving the organization's plan must never make those looser.
+func TestDetachedPathsKeepTheirPreviousCaps(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, &stubResolver{tier: "pro", known: true})
+
+	marked := WithServerResolvedTenant(context.Background(), "tenant-abc")
+	for _, policy := range []bool{false, true} { // shadow, then enforced
+		SetEnforcementPolicy(policy, nil)
+		ent := ResolveEntitlements(marked, nil)
+		if limit, capped := ent.Limit(UsageTypeStorageBytes); !capped || limit != CEUsageLimits[UsageTypeStorageBytes] {
+			t.Fatalf("enforce=%v: STORAGE_BYTES = %d %v, want the previous CE cap %d", policy, limit, capped, CEUsageLimits[UsageTypeStorageBytes])
+		}
+		if limit, capped := ent.Limit(UsageTypeConcurrentRunning); !capped || limit != CEUsageLimits[UsageTypeConcurrentRunning] {
+			t.Fatalf("enforce=%v: CONCURRENT_RUNNING = %d %v, want the previous CE cap", policy, limit, capped)
+		}
+	}
+	SetShadowEnforcement(true)
+
+	// The floor is for detached paths only: a verified request is unchanged.
+	if _, capped := ResolveEntitlements(verifiedTenantCtx("tenant-abc"), nil).Limit(UsageTypeStorageBytes); capped {
+		t.Fatal("a verified request must not pick up the detached-path floor")
+	}
+	// And CheckCELimit keeps applying CE caps on detached paths, as before.
+	if !ShouldEnforceCELimits(marked, nil) {
+		t.Fatal("CE limits must still apply on detached paths")
+	}
 }

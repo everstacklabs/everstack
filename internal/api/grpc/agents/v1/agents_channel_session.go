@@ -718,7 +718,14 @@ func (s *Server) prepareAndLaunchChannelSession(
 	// itself so a new turn on an already-running agent is never blocked.
 	isPersistent := agent.LifecycleMode == "persistent"
 	if isPersistent && s.db != nil {
+		// Lock held across the status write; see runTurnStreamInternal.
+		runSlot, err := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+			enterprise.ConcurrentRunningLimit(result.loopInput.TenantID, agent.ID))
+		if err != nil {
+			return nil, err
+		}
 		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, result.loopInput.TenantID)
+		runSlot.Release()
 	}
 
 	// Launch in goroutine so caller can attach sinks before events flow
