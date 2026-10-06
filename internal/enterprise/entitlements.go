@@ -72,7 +72,50 @@ func ManagedGateway() bool { return managedGateway.Load() }
 // truth-table logic to resolveEntitlements.
 func ResolveEntitlements(ctx context.Context, monitor LicenseMonitor) Entitlements {
 	ent := resolveEntitlements(ctx, monitor)
+	ent = applyDetachedFloor(ctx, monitor, ent)
 	observeEntitlementResolution(ent)
+	return ent
+}
+
+// detachedFloorTypes are the caps that detached server paths (channel
+// sessions, internal triggers) on a managed gateway enforced before plan
+// enforcement existed, because those contexts fell through to Community
+// Edition limits: agent storage uploads (STORAGE_BYTES) and channel-started
+// persistent runs (CONCURRENT_RUNNING). They are the only CE caps those
+// paths consulted.
+var detachedFloorTypes = []UsageType{UsageTypeStorageBytes, UsageTypeConcurrentRunning}
+
+// applyDetachedFloor keeps those caps for a server-resolved (not verified)
+// tenant on a managed gateway: resolving the organization's plan may tighten
+// them, never loosen them below what applied before.
+func applyDetachedFloor(ctx context.Context, monitor LicenseMonitor, ent Entitlements) Entitlements {
+	if IsDev() || !ManagedGateway() || contextkeys.HasVerifiedTenantPrincipal(ctx) {
+		return ent
+	}
+	if marked, _ := ctx.Value(serverResolvedTenantKey{}).(string); marked == "" || marked != contextkeys.GetTenantID(ctx) {
+		return ent
+	}
+	legacy := selfHostedEntitlements(monitor)
+	var limits map[UsageType]int64
+	for _, t := range detachedFloorTypes {
+		floor, capped := legacy.Limit(t)
+		if !capped {
+			continue
+		}
+		if current, has := ent.Limit(t); has && current <= floor {
+			continue
+		}
+		if limits == nil {
+			limits = make(map[UsageType]int64, len(ent.Limits)+len(detachedFloorTypes))
+			for k, v := range ent.Limits {
+				limits[k] = v
+			}
+		}
+		limits[t] = floor
+	}
+	if limits != nil {
+		ent.Limits = limits
+	}
 	return ent
 }
 
@@ -115,9 +158,41 @@ func resolveEntitlements(ctx context.Context, monitor LicenseMonitor) Entitlemen
 	// requires validated API-key or user-session evidence, so spoofed headers
 	// retain the stricter default.
 	if ManagedGateway() && hasEntitlementPrincipal(ctx) {
+		// A gateway-side resolver can now supply the plan tier the tenant
+		// config never carried. Until enforcement is switched on, report what
+		// would apply and keep returning unlimited, because these tenants have
+		// been running without caps and abruptly capping them would break live
+		// workloads that are currently legal.
+		if currentPlanResolver() == nil {
+			// No platform database to resolve against: nothing is known.
+			return Entitlements{Tier: "", Source: "managed-bypass"}
+		}
+		source := "managed-plan"
+		tier, ok := resolveManagedPlanTier(ctx)
+		if !ok {
+			// A verified tenant that maps to no live organization (a deleted
+			// instance whose key still authenticates, an orphan or contested
+			// id) or whose lookup failed gets Starter caps, never unlimited.
+			tier, source = "free", "managed-unresolved"
+		}
+		if limits, found := planLimitsForTier(tier); found {
+			if !TierEnforced(tier) {
+				reportShadowLimits(contextkeys.GetTenantID(ctx), tier, limits)
+				return Entitlements{Tier: tier, Source: "managed-shadow"}
+			}
+			return Entitlements{Tier: tier, Source: source, Limits: limits}
+		}
+		logger.Warnf("entitlements: resolved unknown plan tier %q for managed tenant, applying managed bypass", tier)
 		return Entitlements{Tier: "", Source: "managed-bypass"}
 	}
 
+	return selfHostedEntitlements(monitor)
+}
+
+// selfHostedEntitlements is the licence-or-CE resolution every non-managed
+// request gets (and every detached managed request got before plan
+// enforcement).
+func selfHostedEntitlements(monitor LicenseMonitor) Entitlements {
 	if Edition() != "ce" && monitor != nil {
 		if state := monitor.GetLicenseState(); state != nil && state.Active {
 			if len(state.UsageLimits) == 0 {

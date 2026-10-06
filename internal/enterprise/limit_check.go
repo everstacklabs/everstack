@@ -58,6 +58,13 @@ func CheckLimit(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, c Limi
 	return countAgainstLimit(ctx, db, ent, limit, c, c.Query, c.args(scope))
 }
 
+// PrecheckLimit is an advisory, unlocked check for refusing early, before
+// expensive work such as a model call. It is not enforcement: the create
+// itself must still take ReserveLimitSlot, which serializes racing creators.
+func PrecheckLimit(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, c LimitCheck) error {
+	return CheckLimit(ctx, db, monitor, c)
+}
+
 // ReserveLimitSlot is CheckLimit serialized per (organization, limit type)
 // with an advisory lock; see ReserveResourceSlot for the slot lifecycle.
 func ReserveLimitSlot(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, c LimitCheck) (*ResourceSlot, error) {

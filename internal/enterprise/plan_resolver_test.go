@@ -90,6 +90,27 @@ func TestEnforcementAppliesResolvedPlanLimits(t *testing.T) {
 	}
 }
 
+// A verified tenant the resolver cannot place (no live organization, or a
+// failed lookup) gets Starter caps on Cloud: never unlimited (review of #842:
+// a deleted instance's still-valid key ran unlimited).
+func TestUnknownTenantGetsStarterCaps(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, &stubResolver{known: false})
+	withShadow(t, false)
+
+	ent := ResolveEntitlements(verifiedTenantCtx("tenant-unknown"), nil)
+
+	if ent.Source != "managed-unresolved" || ent.Tier != "free" {
+		t.Fatalf("Source/Tier = %q/%q, want managed-unresolved/free", ent.Source, ent.Tier)
+	}
+	if limit, capped := ent.Limit(UsageTypeAgents); !capped || limit != 3 {
+		t.Fatalf("AGENTS = %d %v, want the Starter cap", limit, capped)
+	}
+}
+
 func TestUnknownTierStringFallsBackToBypass(t *testing.T) {
 	if IsDev() {
 		t.Skip("dev builds resolve everything unlimited")
