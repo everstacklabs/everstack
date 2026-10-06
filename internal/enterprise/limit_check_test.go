@@ -230,3 +230,86 @@ func TestDetachedPathsKeepTheirPreviousCaps(t *testing.T) {
 		t.Fatal("CE limits must still apply on detached paths")
 	}
 }
+
+// A platform DB outage must not drop a paying org to Starter caps: the last
+// known good answer for that tenant is served for up to 24 hours. Errors are
+// still never cached, and with no prior answer the tenant gets Starter.
+func TestLookupErrorServesLastKnownGoodTierFor24Hours(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	base := time.Now()
+	now := base
+	timeNow = func() time.Time { return now }
+	t.Cleanup(func() { timeNow = time.Now })
+
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	withManagedGateway(t)
+	withResolver(t, NewDBPlanTierResolver(sqlx.NewDb(rawDB, "sqlmock"), time.Minute))
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnRows(
+		sqlmock.NewRows([]string{"organization_id", "plan_tier"}).AddRow("org-1", "pro"))
+	mock.ExpectQuery(`WITH claims`).WillReturnRows(sqlmock.NewRows([]string{"alias"}).AddRow("tenant-paid").AddRow("org-1"))
+	if ent := ResolveEntitlements(verifiedTenantCtx("tenant-paid"), nil); ent.Tier != "pro" {
+		t.Fatalf("tier = %q, want pro", ent.Tier)
+	}
+
+	// The cache entry expires and the platform DB is down: still pro, with
+	// the organization's full scope, and the error itself is not cached.
+	now = base.Add(2 * time.Hour)
+	for i := 0; i < 2; i++ {
+		mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+		if ent := ResolveEntitlements(verifiedTenantCtx("tenant-paid"), nil); ent.Tier != "pro" || ent.Source != "managed-plan" {
+			t.Fatalf("outage %d: %q/%q, want the last known pro plan", i, ent.Tier, ent.Source)
+		}
+	}
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+	if scope := ResolveCountScope(verifiedTenantCtx("tenant-paid"), "tenant-paid"); scope.Key != "org:org-1" {
+		t.Fatalf("outage scope = %+v, want the last known organization scope", scope)
+	}
+
+	// Past 24 hours the stale answer is no longer trusted: Starter.
+	now = base.Add(25 * time.Hour)
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+	if ent := ResolveEntitlements(verifiedTenantCtx("tenant-paid"), nil); ent.Source != "managed-unresolved" {
+		t.Fatalf("after 24h: %q/%q, want Starter (managed-unresolved)", ent.Tier, ent.Source)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// If the organization-wide count cannot be resolved, a create must not fall
+// back to counting only its own instance's rows (an under-count): it is
+// refused with a retryable "temporarily unavailable" error.
+func TestUnresolvableOrgScopeFailsClosed(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	withManagedGateway(t)
+	withResolver(t, NewDBPlanTierResolver(sqlx.NewDb(rawDB, "sqlmock"), time.Minute))
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	// Tier lookup and scope lookup both fail; there is no prior answer.
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+	err = CheckLimit(verifiedTenantCtx("tenant-x"), sqlx.NewDb(rawDB, "sqlmock"), nil, AgentsLimit("tenant-x"))
+	if !errors.Is(err, ErrLimitCheckUnavailable) || errors.Is(err, ErrResourceLimit) {
+		t.Fatalf("err = %v, want ErrLimitCheckUnavailable (never a partial count)", err)
+	}
+	if !strings.Contains(err.Error(), "try again") {
+		t.Fatalf("message %q must say the refusal is temporary", err.Error())
+	}
+}

@@ -3,6 +3,7 @@ package enterprise
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -97,6 +98,38 @@ func ResolveCountScope(ctx context.Context, tenantID string) CountScope {
 		return single
 	}
 	return CountScope{Key: "org:" + scope.OrganizationID, Aliases: scope.Aliases}
+}
+
+// ErrLimitCheckUnavailable means a cap could not be checked right now (the
+// organization's tenant ids could not be resolved). The create is refused
+// rather than counted against a partial scope; callers map it to a
+// retryable Unavailable error.
+var ErrLimitCheckUnavailable = errors.New("plan limits cannot be checked right now; please try again in a moment")
+
+// resolveCountScopeStrict is ResolveCountScope for enforcement: an
+// organization lookup failure is an error, never a quiet fall back to the
+// tenant's own rows (which would under-count and let the create through).
+// "No organization" and "contested" are definite answers and count the
+// tenant alone, as before.
+func resolveCountScopeStrict(ctx context.Context, tenantID string) (CountScope, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	single := CountScope{Key: tenantID, Aliases: []string{tenantID}}
+	if tenantID == "" || !ManagedGateway() {
+		return single, nil
+	}
+	resolver, ok := currentPlanResolver().(OrgScopeResolver)
+	if !ok || resolver == nil {
+		return single, nil
+	}
+	scope, err := resolver.ResolveOrgScope(ctx, tenantID)
+	switch {
+	case err == nil && scope.OrganizationID != "" && len(scope.Aliases) > 0:
+		return CountScope{Key: "org:" + scope.OrganizationID, Aliases: scope.Aliases}, nil
+	case err == nil, errors.Is(err, billingidentity.ErrNoOrganization), errors.Is(err, billingidentity.ErrContestedTenant):
+		return single, nil
+	default:
+		return CountScope{}, fmt.Errorf("%w: %v", ErrLimitCheckUnavailable, err)
+	}
 }
 
 // --- Trusted server-side tenant ------------------------------------------
