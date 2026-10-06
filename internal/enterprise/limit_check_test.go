@@ -156,3 +156,57 @@ func TestCountScopeOffManagedGatewayIsTheTenantAlone(t *testing.T) {
 		t.Fatalf("uuid array = %v, want empty", *uuidArg)
 	}
 }
+
+// New checks are Cloud-only: off a managed gateway they never run, so a
+// self-hosted or CE install keeps its behaviour even where CE defaults carry
+// the same cap.
+func TestManagedOnlyChecksSkipSelfHosted(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	saved := CEUsageLimits[UsageTypePersistentAgents]
+	CEUsageLimits[UsageTypePersistentAgents] = 0
+	t.Cleanup(func() { CEUsageLimits[UsageTypePersistentAgents] = saved })
+
+	ctx := contextkeys.WithTenantID(context.Background(), "tenant-abc")
+	if err := CheckLimit(ctx, nil, nil, PersistentAgentsLimit("tenant-abc").Managed()); err != nil {
+		t.Fatalf("managed-only check ran on a self-hosted gateway: %v", err)
+	}
+	if slot, err := ReserveLimitSlot(ctx, nil, nil, PersistentAgentsLimit("tenant-abc").Managed()); err != nil || slot == nil {
+		t.Fatalf("managed-only slot = %v, %v; want a no-op slot", slot, err)
+	}
+	// The same check without the flag still applies the CE cap.
+	if err := CheckLimit(ctx, nil, nil, PersistentAgentsLimit("tenant-abc")); !errors.Is(err, ErrResourceLimit) {
+		t.Fatalf("unflagged check err = %v, want the CE refusal", err)
+	}
+}
+
+// EnforcedManagedPlan answers only for an enforced managed plan; shadow and
+// self-hosted get ok=false, which hosting turns into "no quota".
+func TestEnforcedManagedPlan(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, scopedStub{tier: "free", org: "org-1", aliases: []string{"org-1", "tenant-abc"}})
+	withShadow(t, true)
+	SetEnforcementPolicy(true, nil)
+	if !ok || ent.Tier != "free" || scope.Key != "org:org-1" || len(scope.Aliases) != 2 {
+		t.Fatalf("enforced plan = %+v %+v %v", ent, scope, ok)
+	}
+	if limit, capped := ent.Limit(UsageTypeHostedSites); !capped || limit != 3 {
+		t.Fatalf("HOSTED_SITES = %d %v, want 3", limit, capped)
+	}
+}
+
+type scopedStub struct {
+	tier    string
+	org     string
+	aliases []string
+}
+
+func (s scopedStub) PlanTier(context.Context, string) (string, bool) { return s.tier, true }
+
+func (s scopedStub) ResolveOrgScope(context.Context, string) (OrgScope, error) {
+	return OrgScope{OrganizationID: s.org, Tier: s.tier, Aliases: s.aliases}, nil
+}

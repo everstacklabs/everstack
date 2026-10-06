@@ -31,6 +31,7 @@ import (
 	apikeycmd "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	hostinglib "github.com/everstacklabs/everstack/internal/hosting"
 	hostingmoderation "github.com/everstacklabs/everstack/internal/hosting/moderation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -222,6 +223,12 @@ func buildHostingServer(ctx context.Context, initRes *database.InitResult, embed
 		}
 		return plaintext, nil
 	})
+
+	// HOSTED_SITES and HOSTING_STORAGE_BYTES apply on a managed gateway only,
+	// per organization. Self-hosted hosting keeps running without plan quotas.
+	if enterprise.ManagedGateway() {
+		hostingServer.SetQuotaResolver(hostinglib.QuotaResolverFunc(managedHostingQuota))
+	}
 
 	logger.WithFields("bucket", hostingCfg.Bucket, "base_domain", baseDomain).Info("hosting: evs.run control plane enabled")
 	return hostingServer, true

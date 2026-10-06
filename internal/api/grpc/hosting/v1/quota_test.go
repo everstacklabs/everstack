@@ -26,7 +26,7 @@ func TestEnforceTenantQuotaSerializesAndRejectsSiteOverflow(t *testing.T) {
 		WithArgs("hosting-quota:tenant-1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("COUNT\\(DISTINCT s.id\\)").
-		WithArgs("tenant-1").
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"sites", "storage_bytes"}).AddRow(3, 100))
 	mock.ExpectRollback()
 
@@ -65,7 +65,7 @@ func TestEnforceTenantQuotaCountsRetainedAndPendingVersionStorage(t *testing.T) 
 		WithArgs("hosting-quota:tenant-1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("v.status IN \\('pending', 'finalized'\\)").
-		WithArgs("tenant-1").
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"sites", "storage_bytes"}).AddRow(1, 450))
 	mock.ExpectRollback()
 
@@ -103,8 +103,8 @@ func TestEnforceTenantQuotaCountsPendingStorageAfterSiteDeletion(t *testing.T) {
 	mock.ExpectExec("pg_advisory_xact_lock").
 		WithArgs("hosting-quota:tenant-1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery("(?s)COUNT\\(DISTINCT s.id\\) FILTER \\(WHERE s.status <> 'deleted'\\).*WHERE s.tenant_id = \\$1").
-		WithArgs("tenant-1").
+	mock.ExpectQuery("(?s)COUNT\\(DISTINCT s.id\\) FILTER \\(WHERE s.status <> 'deleted'\\).*WHERE s.tenant_id::text = ANY\\(\\$1::text\\[\\]\\)").
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"sites", "storage_bytes"}).AddRow(0, 450))
 	mock.ExpectRollback()
 
@@ -152,7 +152,7 @@ func TestInsertPublishEnforcesQuotaBeforeWritingSite(t *testing.T) {
 		WithArgs("hosting-quota:tenant-1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("COUNT\\(DISTINCT s.id\\)").
-		WithArgs("tenant-1").
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"sites", "storage_bytes"}).AddRow(3, 100))
 	mock.ExpectRollback()
 
@@ -204,7 +204,7 @@ func TestBindClaimedSiteEnforcesDestinationTenantQuota(t *testing.T) {
 		WithArgs("hosting-quota:tenant-1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("COUNT\\(DISTINCT s.id\\)").
-		WithArgs("tenant-1").
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"sites", "storage_bytes"}).AddRow(0, 0))
 	mock.ExpectRollback()
 

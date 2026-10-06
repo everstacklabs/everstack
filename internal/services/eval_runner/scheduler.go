@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/robfig/cron/v3"
 
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -158,6 +160,12 @@ func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now 
 		}
 		return nil
 	}
+
+	// A scheduled run is an eval run. On a managed gateway, an organization
+	// at its monthly EVAL_RUNS_MONTHLY cap skips this occurrence: the schedule
+	// stays enabled and fires again at its next time. Self-hosted schedules
+	// are unchanged.
+	limitCtx := enterprise.WithServerResolvedTenant(ctx, sched.TenantID)
 
 	// Create an eval run
 	runID := uuid.New().String()

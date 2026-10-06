@@ -506,6 +506,18 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 	defer slot.Release()
 
+	// A persistent agent also takes a PERSISTENT_AGENTS slot. Locks are always
+	// taken AGENTS then PERSISTENT_AGENTS, so two creators cannot deadlock.
+	var persistentSlot *enterprise.ResourceSlot
+	if protoAgentLifecycleModeToString(req.Msg.GetLifecycleMode()) == "persistent" {
+		persistentSlot, err = enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+			enterprise.PersistentAgentsLimit(tenantID).Managed())
+		if err != nil {
+			return nil, planlimit.ConnectError(err, "persistent agent")
+		}
+		defer persistentSlot.Release()
+	}
+
 	// Check for duplicate agent name within tenant
 	if s.db != nil {
 		var exists bool
@@ -632,6 +644,7 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	// Hold the quota slot until the read model reflects this agent so the
 	// next serialized creator counts it (bounded wait; see ResourceSlot).
 	slot.Confirm(ctx)
+	persistentSlot.Confirm(ctx)
 
 	return connect.NewResponse(&agentspb.CreateAgentResponse{
 		Agent: &agentspb.AgentDefinition{
@@ -1294,9 +1307,19 @@ func (s *Server) ImportAgentFromOpencode(ctx context.Context, req *connect.Reque
 		contextkeys.GetUserID(ctx),
 		"", // traceID
 	)
+	// An imported agent is a new agent: it takes an AGENTS slot like
+	// CreateAgent does (imports are always ephemeral). Managed gateways only,
+	// so self-hosted import behaviour is unchanged.
+	slot, err := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+		enterprise.AgentsLimit(tenantID).Managed())
+	if err != nil {
+		return nil, agentLimitError(err)
+	}
+	defer slot.Release()
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	slot.Confirm(ctx)
 	preview.Id = cmd.ID
 
 	return connect.NewResponse(&agentspb.ImportAgentFromOpencodeResponse{
@@ -2431,7 +2454,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	loopInput.APIType = agentrt.ParseAPIType(agentConfig)
 
 	// Parse spawn config and sandbox config, wire tool interceptor if any synthetic tools are enabled
-	spawnConfig := agenttools.ParseSpawnConfig(agentConfig)
+	spawnConfig := agenttools.PlanSpawnConfig(ctx, agenttools.ParseSpawnConfig(agentConfig))
 	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
 	forkConfig := agentrt.ParseForkConfig(agentConfig)
 	monitorConfig := agentrt.ParseMonitorConfig(agentConfig)
@@ -3164,6 +3187,16 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				UserID:     s.resolveUserID(ctx),
 				Emitter:    emitter,
 				SessionID:  swt.Session.ID,
+				// The platform meta-agent creates agents too; on a managed
+				// gateway they count against the same AGENTS cap.
+				ReserveAgentSlot: func(toolCtx context.Context) (func(context.Context), error) {
+					slot, err := enterprise.ReserveLimitSlot(toolCtx, s.db, enterprise.LicenseMonitorFromContext(toolCtx),
+						enterprise.AgentsLimit(tenantID).Managed())
+					if err != nil {
+						return nil, err
+					}
+					return func(done context.Context) { slot.Confirm(done); slot.Release() }, nil
+				},
 			}
 			for _, h := range agenttools.NewPlatformHandlers(platformCtx) {
 				if !isRuntimeToolEnabled(h.Name()) {

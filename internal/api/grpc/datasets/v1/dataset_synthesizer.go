@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+
+	"github.com/everstacklabs/everstack/internal/api/grpc/planlimit"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
