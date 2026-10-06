@@ -61,6 +61,11 @@ func TestPGResolveLimitScopeCoversEveryAliasOfTheOrganization(t *testing.T) {
 		if scope.ID != scopeOrgA || scope.Tier != "basic" {
 			t.Fatalf("ResolveLimitScope(%q) = org %q tier %q, want %q basic", tenant, scope.ID, scope.Tier, scopeOrgA)
 		}
+		// A deleted instance's objects are unreachable to the customer, so
+		// they no longer count (deleting an instance frees the cap). The
+		// contested and half-claimed ids are another organization's too, so
+		// counting them would leak B's objects into A's cap.
+		want := []string{scopeOrgA, scopeInstA}
 		if !sameSet(scope.Aliases, want) {
 			t.Fatalf("aliases for %q = %v, want %v", tenant, scope.Aliases, want)
 		}
@@ -81,6 +86,13 @@ func TestPGResolveLimitScopeRefusesAmbiguousOrUnknownTenants(t *testing.T) {
 
 	if _, err := ResolveLimitScope(ctx, db, scopeContested); !errors.Is(err, ErrContestedTenant) {
 		t.Fatalf("contested tenant err = %v, want ErrContestedTenant", err)
+	}
+	// Live for A only, but B still claims it through a deleted instance: its
+	// rows cannot be attributed to A alone, so it resolves to nobody.
+	// Its managed-instance row (B's) is deleted, so it is not a live
+	// identity at all; either refusal means it is attributed to nobody.
+	if _, err := ResolveLimitScope(ctx, db, scopeHalfClaimed); !errors.Is(err, ErrContestedTenant) && !errors.Is(err, ErrNoOrganization) {
+		t.Fatalf("half-claimed tenant err = %v, want no organization scope", err)
 	}
 	if _, err := ResolveLimitScope(ctx, db, scopeOrphan); !errors.Is(err, ErrNoOrganization) {
 		t.Fatalf("orphan tenant err = %v, want ErrNoOrganization", err)
@@ -135,5 +147,22 @@ func TestPGResolveLimitScopeReadsTheExemptFlag(t *testing.T) {
 	}
 	if scope, err := ResolveLimitScope(ctx, db, scopeTenantB); err != nil || scope.Exempt {
 		t.Fatalf("B: scope = %+v, %v; another organization's flag must not apply", scope, err)
+	}
+}
+
+// An instance deleted from managed_instances whose tenant_config row was left
+// behind must not resolve as live, and its id is not counted for the org.
+func TestPGDeletedInstanceWithLeftoverTenantConfigDoesNotResolve(t *testing.T) {
+	db := seedLimitScope(t)
+	ctx := context.Background()
+	pgscratch.MustExec(t, db, `INSERT INTO everstack.tenant_config (instance_id, organization_id)
+		VALUES ('`+scopeDeletedA+`', '`+scopeOrgA+`')`)
+
+	if _, err := ResolveLimitScope(ctx, db, scopeDeletedA); !errors.Is(err, ErrNoOrganization) {
+		t.Fatalf("deleted instance with a tenant_config row: err = %v, want ErrNoOrganization", err)
+	}
+	scope, err := ResolveLimitScope(ctx, db, scopeOrgA)
+	if err != nil || !sameSet(scope.Aliases, []string{scopeOrgA, scopeInstA}) {
+		t.Fatalf("A scope = %+v, %v; the deleted instance must not be an alias", scope, err)
 	}
 }

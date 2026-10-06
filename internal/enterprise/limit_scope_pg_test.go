@@ -137,6 +137,9 @@ func checkFor(limit UsageType, tenant string) LimitCheck {
 	panic("unknown limit " + limit)
 }
 
+// Every capped resource counts over the whole organization: rows A keeps
+// under its own id and its live instance add up, while rows under its deleted
+// instance, B's rows, a contested tenant's rows and an orphan's rows never do.
 func TestPGCapsCountEveryAliasOfTheOrganizationAndNothingElse(t *testing.T) {
 	free, ok := planLimitsForTier("free")
 	if !ok {
@@ -155,8 +158,13 @@ func TestPGCapsCountEveryAliasOfTheOrganizationAndNothingElse(t *testing.T) {
 				t.Fatalf("free %s cap = %d, want a positive cap to test", limit, cap)
 			}
 
+			// A is one short of its cap, spread over its two live ids. Rows
+			// under its deleted instance are unreachable to the customer and
+			// must not hold the cap.
 			below := cap - 1
 			seed(t, db, limit, capOrgA, below/2)
+			seed(t, db, limit, capInstA, below-below/2)
+			seed(t, db, limit, capDeletedA, cap+3)
 			// Other organizations' and unattributable rows, far past A's cap.
 			seed(t, db, limit, capTenantB, cap+3)
 			seed(t, db, limit, capContested, cap+3)
@@ -189,6 +197,13 @@ func TestPGCapsCountEveryAliasOfTheOrganizationAndNothingElse(t *testing.T) {
 				t.Fatalf("B: err = %v, want a refusal counting exactly B's %d rows", err, cap+3)
 			}
 
+			// A contested tenant resolves no organization. It gets Starter
+			// caps counted over its own rows only: never someone else's plan,
+			// never counted into another organization, never unlimited.
+			err = CheckLimit(verifiedTenantCtx(capContested), db, nil, checkFor(limit, capContested))
+			if !errors.As(err, &le) || le.Used != int64(cap+3) {
+				t.Fatalf("contested tenant: err = %v, want Starter refusal counting its own %d rows", err, cap+3)
+			}
 		})
 	}
 }
@@ -207,6 +222,17 @@ func TestPGPlanTierResolvesThroughManagedInstanceIDs(t *testing.T) {
 	}
 	if _, capped := ent.Limit(UsageTypeAgents); !capped {
 		t.Fatal("an enforced basic plan must cap AGENTS")
+	}
+	// A verified tenant with no live organization (a deleted instance whose
+	// key still authenticates, an orphan) gets Starter caps, never unlimited.
+	for _, tenant := range []string{capDeletedA, capOrphan} {
+		ent := ResolveEntitlements(verifiedTenantCtx(tenant), nil)
+		if ent.Source != "managed-unresolved" || ent.Tier != "free" {
+			t.Fatalf("%s resolved %q/%q, want managed-unresolved/free", tenant, ent.Source, ent.Tier)
+		}
+		if limit, capped := ent.Limit(UsageTypeAgents); !capped || limit != 3 {
+			t.Fatalf("%s AGENTS = %d %v, want the Starter cap 3", tenant, limit, capped)
+		}
 	}
 }
 
@@ -293,4 +319,73 @@ func TestPGExemptOrganizationCreatesPastItsCap(t *testing.T) {
 	if err := CheckLimit(verifiedTenantCtx(capTenantB), db, nil, AgentsLimit(capTenantB)); !errors.Is(err, ErrResourceLimit) {
 		t.Fatalf("customer org at cap: err = %v, want a refusal", err)
 	}
+}
+
+// Racing creators at cap minus one: with the per-organization advisory lock
+// exactly one wins, for every capped resource. The unlocked control (the old
+// count-then-insert) lets more than one through, which is what this test
+// exists to catch.
+func TestPGLastSlotIsSerializedForEveryCap(t *testing.T) {
+	for _, limit := range []UsageType{
+		UsageTypeAgents, UsageTypePersistentAgents, UsageTypeConcurrentRunning, UsageTypeDatasetItems,
+		UsageTypeEvalRunsMonthly, UsageTypeAnnotationQueues, UsageTypeChannels, UsageTypeChannelBindings,
+	} {
+		t.Run(string(limit), func(t *testing.T) {
+			if got := raceLastSlot(t, limit, true); got != 1 {
+				t.Fatalf("locked: %d creators got through the last slot, want 1", got)
+			}
+			if got := raceLastSlot(t, limit, false); got < 2 {
+				t.Fatalf("unlocked control: %d got through; the race harness no longer reproduces the race", got)
+			}
+		})
+	}
+}
+
+// raceLastSlot starts four creators (two per alias of org A) at cap minus
+// one and returns how many were admitted. locked uses ReserveLimitSlot;
+// unlocked uses CheckLimit with a pause before the insert, as a handler that
+// counts then writes would.
+func raceLastSlot(t *testing.T, limit UsageType, locked bool) int {
+	t.Helper()
+	db := capScratch(t)
+	withEnforcedOrgScopes(t, db)
+	free, _ := planLimitsForTier("free")
+	seed(t, db, limit, capOrgA, int(free[limit])-1)
+
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		granted int
+	)
+	start := make(chan struct{})
+	for _, alias := range []string{capOrgA, capInstA, capOrgA, capInstA} {
+		wg.Add(1)
+		go func(alias string) {
+			defer wg.Done()
+			<-start
+			ctx := verifiedTenantCtx(alias)
+			check := checkFor(limit, alias)
+			if locked {
+				slot, err := ReserveLimitSlot(ctx, db, nil, check)
+				if err != nil {
+					return
+				}
+				defer slot.Release()
+				seed(t, db, limit, alias, 1)
+				slot.Confirm(ctx)
+			} else {
+				if err := CheckLimit(ctx, db, nil, check); err != nil {
+					return
+				}
+				time.Sleep(150 * time.Millisecond)
+				seed(t, db, limit, alias, 1)
+			}
+			mu.Lock()
+			granted++
+			mu.Unlock()
+		}(alias)
+	}
+	close(start)
+	wg.Wait()
+	return granted
 }

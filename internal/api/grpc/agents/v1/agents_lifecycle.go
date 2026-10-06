@@ -727,6 +727,21 @@ func (s *Server) BindAgentChannel(ctx context.Context, req *connect.Request[agen
 	}
 	userID := contextkeys.GetUserID(ctx)
 
+	// CHANNEL_BINDINGS covers agent AND trooper bindings together (the legacy
+	// trooper RPC counts against the same cap).
+	// agent_channel_bindings has no deleted_at column (bindings are hard
+	// deleted), and trooper bindings already copied into agent bindings are
+	// counted once (enterprise.CountChannelBindingsQuery).
+	// Serialized per organization: two creators racing for the last slot
+	// take the same advisory lock, and the slot is held until the read
+	// model shows this create.
+	limitSlot, limitErr := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+		enterprise.ChannelBindingsLimit(tenantID))
+	if limitErr != nil {
+		return nil, planlimit.ConnectError(limitErr, "channel binding")
+	}
+	defer limitSlot.Release()
+
 	cmd := agentscmd.NewBindAgentChannelCommand(
 		tenantID, req.Msg.GetAgentId(), req.Msg.GetChannelConfigId(),
 		userID, "",
@@ -735,6 +750,7 @@ func (s *Server) BindAgentChannel(ctx context.Context, req *connect.Request[agen
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	limitSlot.Confirm(ctx)
 
 	return connect.NewResponse(&agentspb.BindAgentChannelResponse{
 		Binding: &agentspb.AgentChannelBinding{

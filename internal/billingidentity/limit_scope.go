@@ -20,12 +20,64 @@ var ErrContestedTenant = errors.New("tenant is claimed by more than one organiza
 // every tenant id whose rows belong to it.
 type LimitScope struct {
 	Organization
+	// Aliases are lowercase tenant ids of the organization's live identities.
+	// Deleted instances are excluded (their objects are unreachable and must
+	// not hold the cap), and so is any id another organization also claims.
 	Aliases []string
 	// Exempt marks an internal organization: plan caps do not apply. It is
 	// read from organizations.plan_limit_exempt, which only migrations and
 	// ops tooling write; no customer API can reach it.
 	Exempt bool
 }
+
+// activeOwnersQuery lists the organizations that claim a tenant id for new
+// allocations. plan_limit_exempt is read through to_jsonb so a gateway that
+// deploys before the services migration adds the column reads FALSE instead
+// of failing every lookup. A soft-deleted managed instance claims nothing here, so it
+// cannot regain an allocation scope. LIMIT 2 is enough to detect ambiguity.
+const activeOwnersQuery = `
+	SELECT o.id::text AS organization_id, LOWER(TRIM(o.plan_tier)) AS plan_tier,
+	       COALESCE((to_jsonb(o) ->> 'plan_limit_exempt')::boolean, FALSE) AS plan_limit_exempt
+	FROM everstack.organizations AS o
+	WHERE o.id::text = $1
+	   OR EXISTS (SELECT 1 FROM everstack.managed_instances AS mi
+	              WHERE mi.organization_id = o.id AND mi.deleted_at IS NULL AND mi.id::text = $1)
+	   OR EXISTS (SELECT 1 FROM everstack.tenant_config AS tc
+	              WHERE tc.organization_id = o.id AND tc.instance_id::text = $1
+	                AND NOT EXISTS (SELECT 1 FROM everstack.managed_instances AS gone
+	                                WHERE gone.id = tc.instance_id AND gone.deleted_at IS NOT NULL))
+	ORDER BY o.id
+	LIMIT 2`
+
+// uncontestedAliasesQuery lists an organization's LIVE aliases (its own id,
+// managed instances that are not deleted, and tenant_config instances whose
+// managed instance is not deleted) minus any alias a different organization
+// also claims. Claims by other organizations count even when deleted, so an
+// id once owned elsewhere is never attributed here.
+//
+// Deleted instances are excluded on purpose: the customer can no longer
+// reach their objects, so they must not hold the organization's cap. This
+// differs from the billing reporter (ListOrganizationAliases), which keeps
+// deleted aliases so cumulative meters never move backwards.
+const uncontestedAliasesQuery = `
+	WITH claims AS (
+		SELECT id AS organization_id, id::text AS alias, TRUE AS live FROM everstack.organizations
+		UNION
+		SELECT organization_id, id::text, deleted_at IS NULL FROM everstack.managed_instances
+		UNION
+		SELECT tc.organization_id, tc.instance_id::text,
+		       NOT EXISTS (SELECT 1 FROM everstack.managed_instances AS gone
+		                   WHERE gone.id = tc.instance_id AND gone.deleted_at IS NOT NULL)
+		FROM everstack.tenant_config AS tc
+	)
+	SELECT DISTINCT c.alias
+	FROM claims AS c
+	WHERE c.organization_id::text = $1
+	  AND c.live
+	  AND NOT EXISTS (
+		SELECT 1 FROM claims AS other
+		WHERE other.alias = c.alias AND other.organization_id <> c.organization_id)
+	ORDER BY c.alias`
 
 // ResolveLimitScope maps a tenant id (organization, managed instance or
 // tenant-config instance) to the organization a plan cap is counted over.
