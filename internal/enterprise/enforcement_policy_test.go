@@ -127,3 +127,51 @@ func TestEnforcementGaugeMirrorsPolicy(t *testing.T) {
 		t.Fatalf("gauge pro=%v free=%v, want 0/1", gauge("pro"), gauge("free"))
 	}
 }
+
+// Cloud enforces plan caps by default (owner decision 2026-10-06). Unset
+// means enforce every tier; "shadow" is the kill switch; per-tier entries
+// layer on top of enforcement, so "pro=shadow" exempts only pro.
+func TestManagedEnforcementPolicyDefaultsOn(t *testing.T) {
+	cases := []struct {
+		raw       string
+		wantDef   bool
+		wantOver  map[string]bool
+		wantError bool
+	}{
+		{raw: "", wantDef: true},
+		{raw: "  ", wantDef: true},
+		{raw: "enforce", wantDef: true},
+		{raw: "shadow", wantDef: false},
+		{raw: "SHADOW", wantDef: false},
+		{raw: "pro=shadow", wantDef: true, wantOver: map[string]bool{"pro": false}},
+		{raw: "free=enforce,basic=shadow", wantDef: true, wantOver: map[string]bool{"free": true, "basic": false}},
+		{raw: "free=maybe", wantError: true},
+	}
+	for _, tc := range cases {
+		def, over, err := ManagedEnforcementPolicy(tc.raw)
+		if tc.wantError {
+			if err == nil {
+				t.Fatalf("%q: want an error", tc.raw)
+			}
+			continue
+		}
+		if err != nil || def != tc.wantDef || len(over) != len(tc.wantOver) {
+			t.Fatalf("%q = (%v, %v, %v), want (%v, %v)", tc.raw, def, over, err, tc.wantDef, tc.wantOver)
+		}
+		for tier, want := range tc.wantOver {
+			if over[tier] != want {
+				t.Fatalf("%q: override %s = %v, want %v", tc.raw, tier, over[tier], want)
+			}
+		}
+	}
+
+	// Applied, the unset default enforces every catalog tier.
+	resetPolicy(t)
+	def, over, _ := ManagedEnforcementPolicy("")
+	SetEnforcementPolicy(def, over)
+	for _, tier := range []string{"free", "basic", "pro", "enterprise"} {
+		if !TierEnforced(tier) {
+			t.Fatalf("tier %s in shadow under the Cloud default", tier)
+		}
+	}
+}

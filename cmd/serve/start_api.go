@@ -683,6 +683,22 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		cookieSessionAuthDB = initRes.Primary.RW
 	}
 
+	// Managed gateways never receive tenant config, so until now every
+	// authenticated cloud tenant resolved entitlements as "managed-bypass" and
+	// ran with no plan limits at all. Give the resolver a way to look the plan
+	// tier up directly. organizations.plan_tier lives on the platform DB, which
+	// is the same handle the cookie-session middleware just resolved (and which
+	// collapses to the primary pool on single-binary deployments).
+	//
+	// Enforcement is ON by default on a managed gateway (owner decision
+	// 2026-10-06): count caps block new creation at the plan cap; orgs
+	// already over a cap keep everything they have. EVS_PLAN_LIMIT_ENFORCEMENT
+	// overrides it: "shadow" is the kill switch (report only), "pro=shadow"
+	// exempts one tier. A value that does not parse keeps every tier in
+	// shadow and logs an error, so a typo can never tighten enforcement.
+	// Paused managed instances: one cached tenant_config.status lookup that
+	// the host guard, the pause sweep and every background loop consult
+	// (docs/design/instance-over-limit.md).
 	if managedGateway && cookieSessionAuthDB != nil {
 		pausedTenants = tenantstatus.New(cookieSessionAuthDB, tenantstatus.DefaultTTL)
 		// Only a verified member is shown a paused org's billing page.
@@ -694,6 +710,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if managedGateway && cookieSessionAuthDB != nil {
 		enterprise.SetPlanTierResolver(enterprise.NewDBPlanTierResolver(cookieSessionAuthDB, time.Minute))
 		rawPolicy := os.Getenv("EVS_PLAN_LIMIT_ENFORCEMENT")
+		defaultEnforce, overrides, err := enterprise.ManagedEnforcementPolicy(rawPolicy)
 		if err != nil {
 			logger.WithFields("error", err.Error(), "value", rawPolicy).Error("entitlements: invalid enforcement policy, keeping all tiers in shadow")
 			enterprise.SetShadowEnforcement(true)
@@ -707,6 +724,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					logger.Info("entitlements: managed plan limits resolve in shadow mode (reported, not enforced)")
 				}
 			} else {
+				logger.WithFields("overrides", rawPolicy).Info("entitlements: managed plan limits are ENFORCED with per-tier exceptions")
 			}
 		}
 	}
