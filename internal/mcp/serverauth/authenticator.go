@@ -13,6 +13,7 @@ package serverauth
 
 import (
 	"context"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -92,8 +93,8 @@ func (a *APIKeyAuthenticator) Authenticate(r *http.Request) (string, bool) {
 	} else if rm.OrgID != nil {
 		tenantID = strings.TrimSpace(*rm.OrgID)
 	}
-	if tenantID == "" {
-		return "", false
+	if tenantID == "" || tenantlive.Deleted(tenantID) {
+		return "", false // no tenant, or a deleted managed instance
 	}
 	return tenantID, true
 }

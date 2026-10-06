@@ -3,6 +3,7 @@ package serverauth
 import (
 	"context"
 	"errors"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -102,5 +103,15 @@ func TestEmptyBearerFailsClosed(t *testing.T) {
 	a := newWithLookup(fakeLookup{result: apikey.APIKeyReadModel{OrgID: strptr("org-A")}}, nil)
 	if tid, ok := a.Authenticate(req(t, "Authorization", "Bearer ")); ok || tid != "" {
 		t.Fatalf("expected fail-closed for empty bearer, got (%q,%v)", tid, ok)
+	}
+}
+
+// A key of a deleted managed instance does not authenticate.
+func TestKeyOfADeletedInstanceFailsClosed(t *testing.T) {
+	tenantlive.SetDeletedCheck(func(id string) bool { return id == "inst-deleted" })
+	t.Cleanup(func() { tenantlive.SetDeletedCheck(nil) })
+	a := newWithLookup(fakeLookup{result: apikey.APIKeyReadModel{InstanceID: strptr("inst-deleted")}}, nil)
+	if tid, ok := a.Authenticate(req(t, "Authorization", "Bearer sk-test")); ok || tid != "" {
+		t.Fatalf("deleted instance key authenticated as (%q,%v)", tid, ok)
 	}
 }
