@@ -40,6 +40,8 @@ describe('LoadBalancerForm billed attempts', () => {
     const note = screen.getByRole('note')
     expect(note.textContent).toMatch(/Each attempt is billed/)
     expect(note.textContent).toMatch(/including the ones that lose the race/)
+    expect(note.textContent).toMatch(/interrupted stream is charged for the tokens it generated/)
+    expect(note.textContent).toMatch(/context summaries/)
     expect(note.textContent ?? '').not.toMatch(/[—–]/)
   })
 

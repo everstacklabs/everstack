@@ -478,8 +478,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 		var lastErr error
 		streamDispatches := 0
-		for _, step := range steps {
-			for _, alias := range step.Aliases {
+		for si, step := range steps {
+			for ai, alias := range step.Aliases {
 				attempts := step.MaxAttempts
 				if attempts <= 0 {
 					attempts = 1
@@ -497,6 +497,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						kind = billingmeter.KindPrimary
 					}
 					streamDispatches++
+					// Nothing is configured after the last repeat of the last
+					// target: a failure there is interrupted, not a fallback.
+					last := si == len(steps)-1 && ai == len(step.Aliases)-1 && a == attempts
+					tx := billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, kind), last)
 					var cancel context.CancelFunc = func() {}
 					if step.TimeoutMs > 0 {
 						tx, cancel = context.WithTimeout(tx, time.Duration(step.TimeoutMs)*time.Millisecond)
@@ -909,6 +913,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	}
 
 	requestedModel := model // Store for fallback tracking
+	// Every dispatch below tags its attempt (billingmeter.AttemptKind, Race)
+	// so the metering seam records why it was made: that decides its role in
+	// billing.inference_attempts and whether a failed attempt is charged.
+	// A failed first try (or tool-loop turn) falls back only when a fallback
+	// target is configured; otherwise it is interrupted.
+	primaryCtx := billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, billingmeter.KindPrimary),
+		!hasFallbackTarget(base.fallbackPlan(ctx), model))
+	resp, err := gw.HandleChat(primaryCtx, base.routerFor(ctx), norm)
 
 	// Tool Loop: Execute serverless functions if response contains tool calls
 	// This loop continues until the LLM returns a response without tool calls
@@ -951,6 +963,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// Clear tool_choice after first tool execution to allow the LLM to respond with text
 		// If tool_choice was "required", the LLM would keep calling tools forever
 		norm.ToolChoice = nil
+
+		// Re-invoke the LLM with the updated conversation
+		resp, err = gw.HandleChat(primaryCtx, base.routerFor(ctx), norm)
 
 		// Add telemetry for tool loop iteration
 		span.AddEvent("tool_loop_iteration", trace.WithAttributes(
@@ -1273,7 +1288,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	// User info already extracted earlier for OTEL logging
 
-	for _, step := range plan {
+	for si, step := range plan {
 		if len(step.Aliases) == 0 {
 			continue
 		}
@@ -1375,7 +1390,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			continue
 		}
 		// priority / round_robin already expanded into single-alias steps
-		for _, alias := range step.Aliases {
+		for ai, alias := range step.Aliases {
 			if alias == "" || alias == model {
 				continue
 			}
@@ -1391,6 +1406,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				if a > 1 {
 					kind = billingmeter.KindRetry
 				}
+				final := si == len(plan)-1 && ai == len(step.Aliases)-1 && a == attempts
+				var tx context.Context = billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, kind), final)
 				var cancel context.CancelFunc = func() {}
 				if step.TimeoutMs > 0 {
 					tx, cancel = context.WithTimeout(tx, time.Duration(step.TimeoutMs)*time.Millisecond)
@@ -2216,4 +2233,17 @@ func rtconfigFromCtx(ctx context.Context, base *Server) *rtconfig.Service {
 		}
 	}
 	return nil
+}
+
+// hasFallbackTarget reports whether the fallback plan names any target other
+// than the requested model, i.e. whether a failed first try can fall back.
+func hasFallbackTarget(plan []FallbackStep, model string) bool {
+	for _, step := range plan {
+		for _, alias := range step.Aliases {
+			if alias != "" && alias != model {
+				return true
+			}
+		}
+	}
+	return false
 }

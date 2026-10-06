@@ -5,6 +5,30 @@ import (
 	"sync"
 )
 
+// How a provider attempt gets its role. The metering middleware sits at
+// provider dispatch and sees one attempt at a time; only the handler that
+// dispatched it knows why it was made (the first try, a fallback, a retry the
+// routing configuration asked for, a retry the platform made for its own
+// reasons, a leg of a parallel race). The handler states that in the
+// attempt's context (WithAttemptKind, Race.Leg) and the middleware derives
+// the role from it and from how the attempt ended (ResolveRole, Race).
+//
+// Role vocabulary, as recorded:
+//   - served: its output was returned to the caller (including a stream the
+//     client walked away from part way: the output it received was served).
+//   - race_loser: a leg of a parallel race that did not win.
+//   - failed_fallback: failed, and the routing has a later target configured
+//     to take over.
+//   - interrupted: failed (a stream that broke part way) with nothing
+//     configured after it, or from a caller that does not say. Charged for
+//     the tokens it generated.
+//   - retry: a repeat of the same target, made because the customer's routing
+//     configuration allows several attempts, that failed.
+//   - platform_retry: an attempt the platform made for its own reasons (key
+//     rotation after the previous key was rejected) that failed. Never
+//     charged. A platform retry that serves is the served attempt: the
+//     customer pays for the response they got, once.
+
 // AttemptKind is why the handler dispatched an attempt.
 type AttemptKind int
 
@@ -30,6 +54,24 @@ func WithAttemptKind(ctx context.Context, kind AttemptKind) context.Context {
 	return context.WithValue(ctx, attemptKindKey{}, kind)
 }
 
+type lastAttemptKey struct{}
+
+// WithLastAttempt marks whether nothing is configured to run after the
+// attempts dispatched under ctx (no fallback target, no further repeat), so
+// a failure is reported as interrupted rather than as a fallback.
+func WithLastAttempt(ctx context.Context, last bool) context.Context {
+	return context.WithValue(ctx, lastAttemptKey{}, last)
+}
+
+// IsLastAttempt reads the mark; false when there is none.
+func IsLastAttempt(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	last, _ := ctx.Value(lastAttemptKey{}).(bool)
+	return last
+}
+
 // AttemptKindFrom reads the tag; KindUnset when there is none.
 func AttemptKindFrom(ctx context.Context) AttemptKind {
 	if ctx == nil {
@@ -37,6 +79,30 @@ func AttemptKindFrom(ctx context.Context) AttemptKind {
 	}
 	k, _ := ctx.Value(attemptKindKey{}).(AttemptKind)
 	return k
+}
+
+// ResolveRole is the role of a non-race attempt of kind that ended as
+// described. last means nothing is configured to run after it. clientGone
+// means the caller cancelled the request while the attempt ran: whatever it
+// streamed so far was served.
+func ResolveRole(kind AttemptKind, last, succeeded, clientGone bool) string {
+	if succeeded {
+		return RoleServed
+	}
+	if kind == KindPlatformRetry {
+		return RolePlatformRetry
+	}
+	if clientGone {
+		return RoleServed
+	}
+	switch {
+	case kind == KindRetry:
+		return RoleRetry
+	case kind == KindUnset || last:
+		return RoleInterrupted
+	default:
+		return RoleFailedFallback
+	}
 }
 
 // Race arbitrates one parallel-race step. The handler decides the winner (the

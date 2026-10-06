@@ -39,6 +39,26 @@ interface LoadBalancerFormProps {
  * Self-hosted gateways do not bill and never show this.
  */
 export function BilledAttemptsNote() {
+  return (
+    <div
+      role="note"
+      className="flex items-start gap-2 rounded-lg border border-brand-main-600 bg-brand-main-800/30 p-3"
+    >
+      <Iconify.Icon icon="lucide:receipt" className="mt-0.5 size-4 shrink-0 text-brand-secondary-400" aria-hidden />
+      <p className="text-xs leading-5 text-brand-main-200">
+        Each attempt is billed for the tokens it generated. With fallback on,
+        an attempt that fails after generating tokens is charged before the
+        next model takes over. A Parallel (race) factor sends the request to
+        every model in it at once, and every model that generates tokens is
+        charged, including the ones that lose the race. Max attempts repeats a
+        failing model, and each repeat is billed the same way. Without any of
+        these, an interrupted stream is charged for the tokens it generated,
+        and calls Everstack makes for the request, such as context summaries
+        and cache lookups, are charged too. Requests on your own provider keys
+        are not billed. The Usage tab of the Billing page lists every attempt.
+      </p>
+    </div>
+  )
 }
 
 function Field({

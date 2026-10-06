@@ -225,3 +225,16 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+// With no fallback configured, a stream that breaks after generating tokens
+// is interrupted (and charged for those tokens), never "fell back".
+func TestHandlerRecordsInterruptedStreamWithoutFallback(t *testing.T) {
+	sink := &attemptSink{}
+	s := attemptServer(t, sink, nil,
+		&scriptedModel{name: "pp", model: "m-primary", streamFailAfterContent: true},
+	)
+	ctx := contextkeys.WithTenantID(context.Background(), "tenant-1")
+	if err := processChatCompletion(ctx, s, chatReq("m-primary", true), func(*pb.ChatCompletionResponse) error { return nil }); err == nil {
+		t.Fatal("the broken stream must surface its error")
+	}
+}

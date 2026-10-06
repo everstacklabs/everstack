@@ -12,17 +12,48 @@ func TestResolveRoleTable(t *testing.T) {
 	cases := []struct {
 		name       string
 		kind       AttemptKind
+		last       bool
 		succeeded  bool
 		clientGone bool
 		want       string
-	}{}
+	}{
+		{"untagged success", KindUnset, false, true, false, RoleServed},
+		// An untagged caller says nothing about fallback, so a failure is
+		// not claimed to have fallen back.
+		{"untagged failure", KindUnset, false, false, false, RoleInterrupted},
+		{"untagged client abort", KindUnset, false, false, true, RoleServed},
+		{"primary success", KindPrimary, false, true, false, RoleServed},
+		{"primary failure with fallback configured", KindPrimary, false, false, false, RoleFailedFallback},
+		{"primary failure with nothing configured after it", KindPrimary, true, false, false, RoleInterrupted},
+		{"primary client abort", KindPrimary, true, false, true, RoleServed},
+		{"fallback success", KindFallback, false, true, false, RoleServed},
+		{"fallback failure", KindFallback, false, false, false, RoleFailedFallback},
+		{"last fallback failure", KindFallback, true, false, false, RoleInterrupted},
+		{"retry success", KindRetry, false, true, false, RoleServed},
+		{"retry failure", KindRetry, false, false, false, RoleRetry},
+		{"retry client abort", KindRetry, false, false, true, RoleServed},
+		{"platform retry success", KindPlatformRetry, false, true, false, RoleServed},
+		{"platform retry failure", KindPlatformRetry, false, false, false, RolePlatformRetry},
+		{"platform retry client abort", KindPlatformRetry, false, false, true, RolePlatformRetry},
+	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			require.Equal(t, c.want, ResolveRole(c.kind, c.last, c.succeeded, c.clientGone))
 		})
 	}
 }
 
+func TestLastAttemptContext(t *testing.T) {
+	ctx := WithAttemptKind(context.Background(), KindPrimary)
+	require.False(t, IsLastAttempt(ctx))
+	require.True(t, IsLastAttempt(WithLastAttempt(ctx, true)))
+	require.False(t, IsLastAttempt(WithLastAttempt(ctx, false)))
+}
+
 func TestRoleCharged(t *testing.T) {
+	for _, r := range []string{RoleServed, RoleRaceLoser, RoleFailedFallback, RoleRetry, RoleInterrupted} {
+		require.True(t, RoleCharged(r), r)
+	}
 	require.False(t, RoleCharged(RolePlatformRetry))
 	require.False(t, RoleCharged(""))
 	require.False(t, RoleCharged("bogus"))

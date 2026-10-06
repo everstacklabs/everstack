@@ -725,6 +725,9 @@ enum InferenceAttemptRole {
   INFERENCE_ATTEMPT_ROLE_RETRY = 4;
   // A repeat Everstack made for its own reasons. Never charged.
   INFERENCE_ATTEMPT_ROLE_PLATFORM_RETRY = 5;
+  // Broke off part way (for example a stream that failed) with nothing
+  // configured to take over. Charged for the tokens it generated.
+  INFERENCE_ATTEMPT_ROLE_INTERRUPTED = 6;
 }
 
 // InferenceAttempt is one provider attempt.
@@ -747,6 +750,10 @@ message InferenceAttempt {
   bool charged = 9;
   int64 amount_micros = 10;
   google.protobuf.Timestamp occurred_at = 11;
+  // A call Everstack made for the request itself (a context summary or a
+  // cache lookup), not an answer to it. Charged like any other attempt;
+  // never counted as served.
+  bool internal = 12;
 }
 
 // InferenceRequestAttempts is every attempt of one request, oldest first.
@@ -757,6 +764,7 @@ message InferenceRequestAttempts {
   google.protobuf.Timestamp first_attempt_at = 2;
   google.protobuf.Timestamp last_attempt_at = 3;
   int32 attempt_count = 4;
+  // Attempts whose answer was returned, internal calls excluded.
   int32 served_count = 5;
   // Sum of the charged attempts' amounts (positive).
   int64 charged_micros = 6;
