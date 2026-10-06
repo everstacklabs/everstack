@@ -65,6 +65,12 @@ func (s *DatasetServer) GenerateRedTeamDataset(
 		}
 		planned += int64(n)
 	}
+	limitSlot, limitErr := enterprise.ReserveLimitSlot(ctx, db, enterprise.LicenseMonitorFromContext(ctx),
+		enterprise.DatasetItemsLimit(tenantID, planned).Managed())
+	if limitErr != nil {
+		return nil, planlimit.ConnectError(limitErr, "dataset item")
+	}
+	defer limitSlot.Release()
 
 	tx, err := db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -127,6 +133,7 @@ func (s *DatasetServer) GenerateRedTeamDataset(
 	if err := tx.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	limitSlot.Confirm(ctx)
 
 	return connect.NewResponse(&datasetspb.GenerateRedTeamDatasetResponse{
 		ItemsCreated:   itemsCreated,

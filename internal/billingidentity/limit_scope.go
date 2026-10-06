@@ -20,8 +20,41 @@ var ErrContestedTenant = errors.New("tenant is claimed by more than one organiza
 // every tenant id whose rows belong to it.
 type LimitScope struct {
 	Organization
+	// Aliases are lowercase tenant ids of the organization's live identities.
+	// Deleted instances are excluded (their objects are unreachable and must
+	// not hold the cap), and so is any id another organization also claims.
 	Aliases []string
 }
+
+// uncontestedAliasesQuery lists an organization's LIVE aliases (its own id,
+// managed instances that are not deleted, and tenant_config instances whose
+// managed instance is not deleted) minus any alias a different organization
+// also claims. Claims by other organizations count even when deleted, so an
+// id once owned elsewhere is never attributed here.
+//
+// Deleted instances are excluded on purpose: the customer can no longer
+// reach their objects, so they must not hold the organization's cap. This
+// differs from the billing reporter (ListOrganizationAliases), which keeps
+// deleted aliases so cumulative meters never move backwards.
+const uncontestedAliasesQuery = `
+	WITH claims AS (
+		SELECT id AS organization_id, id::text AS alias, TRUE AS live FROM everstack.organizations
+		UNION
+		SELECT organization_id, id::text, deleted_at IS NULL FROM everstack.managed_instances
+		UNION
+		SELECT tc.organization_id, tc.instance_id::text,
+		       NOT EXISTS (SELECT 1 FROM everstack.managed_instances AS gone
+		                   WHERE gone.id = tc.instance_id AND gone.deleted_at IS NOT NULL)
+		FROM everstack.tenant_config AS tc
+	)
+	SELECT DISTINCT c.alias
+	FROM claims AS c
+	WHERE c.organization_id::text = $1
+	  AND c.live
+	  AND NOT EXISTS (
+		SELECT 1 FROM claims AS other
+		WHERE other.alias = c.alias AND other.organization_id <> c.organization_id)
+	ORDER BY c.alias`
 
 // ResolveLimitScope maps a tenant id (organization, managed instance or
 // tenant-config instance) to the organization a plan cap is counted over.

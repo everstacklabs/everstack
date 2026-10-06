@@ -1607,6 +1607,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
 
 	if managedGateway && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		// A deleted instance's API keys stop authenticating at once and are
+		// revoked in the gateway DB within a minute (instance deletion runs
+		// in the services pod and cannot reach this table).
+		if cookieSessionAuthDB != nil {
+			startDeletedInstanceKeyGuard(ctx, cookieSessionAuthDB, initRes.Primary.RW, time.Minute)
+		}
 	}
 
 	// Set isolation availability in context for functions service to check

@@ -2,6 +2,7 @@ package enterprise
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/billingidentity"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
@@ -341,12 +343,20 @@ func (r *dbPlanTierResolver) PlanTier(ctx context.Context, tenantID string) (str
 	return scope.Tier, true
 }
 
+// ResolveOrgScope implements OrgScopeResolver with a per-tenant TTL cache.
+// "No organization" and "contested" answers are cached so a missing
+// organization costs one lookup per TTL; transient errors are not cached.
 func (r *dbPlanTierResolver) ResolveOrgScope(ctx context.Context, tenantID string) (OrgScope, error) {
 	tenantID = strings.ToLower(strings.TrimSpace(tenantID))
 	if entry, ok := r.lookup(tenantID); ok {
 		return entry.scope, entry.err
 	}
 	scope, err := resolveOrgScopeFromDB(ctx, r, tenantID)
+	if err != nil && !errors.Is(err, billingidentity.ErrNoOrganization) && !errors.Is(err, billingidentity.ErrContestedTenant) {
+		// A failed lookup (database down, cancelled caller) says nothing
+		// about the tenant: never cache it, so the next request retries.
+		return OrgScope{}, err
+	}
 	r.store(tenantID, scope, err)
 	return scope, err
 }

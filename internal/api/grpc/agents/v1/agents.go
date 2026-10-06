@@ -3240,7 +3240,16 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	// the agent itself excluded from the count so another turn on an
 	// already-running agent is never blocked.
 	if isPersistent && s.db != nil {
+		// The per-organization lock is held across the status write, so two
+		// agents starting at once cannot both take the last running slot.
+		// (Release, not Confirm: the count excludes this agent itself.)
+		runSlot, err := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+			enterprise.ConcurrentRunningLimit(tenantID, agent.ID))
+		if err != nil {
+			return planlimit.ConnectError(err, "concurrently running agent")
+		}
 		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, tenantID)
+		runSlot.Release()
 	}
 
 	// Now launch the session goroutine with sinks already wired
