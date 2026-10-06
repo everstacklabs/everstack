@@ -98,6 +98,94 @@ func TestEnforcedManagedPlanOmitsDisplayOnlyUsageTypes(t *testing.T) {
 			t.Errorf("%s is capped on an enforced managed plan; it must stay display only", ut)
 		}
 	}
+	for _, ut := range []UsageType{UsageTypeAgents, UsageTypeHostedSites} {
+		if _, capped := ent.Limit(ut); !capped {
+			t.Errorf("%s must be capped on an enforced free plan", ut)
+		}
+	}
+}
+
+// Owner decision 2026-10-06: creation caps are enforced, activity caps stay
+// shadow (logged only) behind their own switch, so they can be turned on
+// later without touching the creation caps.
+func TestActivityCapsHaveTheirOwnSwitch(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, &stubResolver{tier: "free", known: true})
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true); SetActivityEnforcement(false) })
+
+	creation := []UsageType{UsageTypeAgents, UsageTypePersistentAgents, UsageTypeDatasetItems,
+		UsageTypeEvalRunsMonthly, UsageTypeAnnotationQueues, UsageTypeChannels, UsageTypeChannelBindings,
+		UsageTypeHostedSites, UsageTypeHostingStorageBytes}
+	activity := []UsageType{UsageTypeMessagesMonthly, UsageTypeConcurrentRunning,
+		UsageTypeConcurrentSandboxes, UsageTypeConcurrentBrowsers, UsageTypeSpawnDepth}
+
+	ent := ResolveEntitlements(verifiedTenantCtx("tenant-activity"), nil)
+	for _, ut := range creation {
+		if _, capped := ent.Limit(ut); !capped {
+			t.Errorf("creation cap %s must be enforced", ut)
+		}
+	}
+	for _, ut := range activity {
+		if _, capped := ent.Limit(ut); capped {
+			t.Errorf("activity cap %s must stay shadow by default", ut)
+		}
+	}
+
+	SetActivityEnforcement(true)
+	ent = ResolveEntitlements(verifiedTenantCtx("tenant-activity"), nil)
+	for _, ut := range append(creation, activity...) {
+		if _, capped := ent.Limit(ut); !capped {
+			t.Errorf("%s must be enforced once the activity switch is on", ut)
+		}
+	}
+
+	for raw, want := range map[string]bool{"": false, "shadow": false, " ENFORCE ": true} {
+		if got, err := ParseActivityEnforcement(raw); err != nil || got != want {
+			t.Errorf("ParseActivityEnforcement(%q) = %v, %v; want %v", raw, got, err, want)
+		}
+	}
+	if _, err := ParseActivityEnforcement("on"); err == nil {
+		t.Error("an unknown activity mode must be an error")
+	}
+}
+
+// An internal (exempt) organization skips plan caps entirely: creation and
+// activity, in the request path and in hosting. The flag comes only from the
+// organization lookup.
+func TestExemptOrganizationSkipsPlanCaps(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, exemptStub{exempt: true})
+	SetEnforcementPolicy(true, nil)
+	SetActivityEnforcement(true)
+	t.Cleanup(func() { SetShadowEnforcement(true); SetActivityEnforcement(false) })
+
+	ent := ResolveEntitlements(verifiedTenantCtx("tenant-internal"), nil)
+	if ent.Source != "managed-exempt" || ent.Limits != nil {
+		t.Fatalf("exempt org resolved %q with %v, want managed-exempt and no limits", ent.Source, ent.Limits)
+	}
+	if err := CheckLimit(verifiedTenantCtx("tenant-internal"), nil, nil, AgentsLimit("tenant-internal")); err != nil {
+		t.Fatalf("exempt org refused: %v", err)
+	}
+
+	withResolver(t, exemptStub{exempt: false})
+	if ent := ResolveEntitlements(verifiedTenantCtx("tenant-customer"), nil); ent.Source != "managed-plan" {
+		t.Fatalf("non-exempt org resolved %q, want managed-plan", ent.Source)
+	}
+}
+
+type exemptStub struct{ exempt bool }
+
+func (s exemptStub) PlanTier(context.Context, string) (string, bool) { return "free", true }
+
+func (s exemptStub) ResolveOrgScope(_ context.Context, tenantID string) (OrgScope, error) {
+	return OrgScope{OrganizationID: "org-" + tenantID, Tier: "free", Aliases: []string{tenantID}, Exempt: s.exempt}, nil
 }
 
 // The server-resolved mark is not a bare tenant header: it only counts while

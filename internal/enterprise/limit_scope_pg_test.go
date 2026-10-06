@@ -79,6 +79,9 @@ func withEnforcedOrgScopes(t *testing.T, db *sqlx.DB) {
 	withManagedGateway(t)
 	withResolver(t, NewDBPlanTierResolver(db, time.Minute))
 	SetEnforcementPolicy(true, nil)
+	// These tests pin counting, not class policy: apply activity caps too.
+	SetActivityEnforcement(true)
+	t.Cleanup(func() { SetShadowEnforcement(true); SetActivityEnforcement(false) })
 }
 
 // seed inserts n rows for tenant into the table behind one limit type.
@@ -266,5 +269,28 @@ func TestPGServerResolvedTenantGetsTheOrganizationPlan(t *testing.T) {
 	ent := ResolveEntitlements(ctx, nil)
 	if ent.Source != "managed-plan" || ent.Tier != "free" {
 		t.Fatalf("server-resolved tenant resolved %q/%q, want managed-plan/free", ent.Source, ent.Tier)
+	}
+}
+
+// An internal organization at (or past) its cap still creates, through every
+// alias, while a customer organization at its cap is refused. The flag is
+// the organizations column alone.
+func TestPGExemptOrganizationCreatesPastItsCap(t *testing.T) {
+	db := capScratch(t)
+	withEnforcedOrgScopes(t, db)
+	pgscratch.MustExec(t, db,
+		`ALTER TABLE everstack.organizations ADD COLUMN plan_limit_exempt BOOLEAN NOT NULL DEFAULT FALSE`,
+		`UPDATE everstack.organizations SET plan_limit_exempt = TRUE WHERE id = '`+capOrgA+`'`)
+	free, _ := planLimitsForTier("free")
+	seed(t, db, UsageTypeAgents, capInstA, int(free[UsageTypeAgents])+4)
+	seed(t, db, UsageTypeAgents, capTenantB, int(free[UsageTypeAgents]))
+
+	for _, alias := range []string{capOrgA, capInstA} {
+		if err := CheckLimit(verifiedTenantCtx(alias), db, nil, AgentsLimit(alias)); err != nil {
+			t.Fatalf("exempt org via %s refused: %v", alias, err)
+		}
+	}
+	if err := CheckLimit(verifiedTenantCtx(capTenantB), db, nil, AgentsLimit(capTenantB)); !errors.Is(err, ErrResourceLimit) {
+		t.Fatalf("customer org at cap: err = %v, want a refusal", err)
 	}
 }

@@ -21,6 +21,10 @@ var ErrContestedTenant = errors.New("tenant is claimed by more than one organiza
 type LimitScope struct {
 	Organization
 	Aliases []string
+	// Exempt marks an internal organization: plan caps do not apply. It is
+	// read from organizations.plan_limit_exempt, which only migrations and
+	// ops tooling write; no customer API can reach it.
+	Exempt bool
 }
 
 // ResolveLimitScope maps a tenant id (organization, managed instance or
@@ -36,6 +40,10 @@ func ResolveLimitScope(ctx context.Context, db *sqlx.DB, tenantID string) (Limit
 		return LimitScope{}, fmt.Errorf("managed organization database and tenant ID are required")
 	}
 
+	var owners []struct {
+		Organization
+		Exempt bool `db:"plan_limit_exempt"`
+	}
 	if err := db.SelectContext(ctx, &owners, activeOwnersQuery, tenantID); err != nil {
 		return LimitScope{}, fmt.Errorf("resolve tenant owner: %w", err)
 	}
@@ -48,6 +56,9 @@ func ResolveLimitScope(ctx context.Context, db *sqlx.DB, tenantID string) (Limit
 	}
 
 	var aliases []string
+	if err := db.SelectContext(ctx, &aliases, uncontestedAliasesQuery, owners[0].Organization.ID); err != nil {
+		return LimitScope{}, fmt.Errorf("list organization aliases: %w", err)
+	}
 	found := false
 	for i, alias := range aliases {
 		aliases[i] = strings.ToLower(strings.TrimSpace(alias))

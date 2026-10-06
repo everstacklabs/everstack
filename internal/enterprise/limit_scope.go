@@ -28,6 +28,9 @@ type OrgScope struct {
 	OrganizationID string
 	Tier           string
 	Aliases        []string
+	// Exempt is an internal organization: no plan cap applies. Read from a
+	// column only migrations and ops tooling write.
+	Exempt bool
 }
 
 // OrgScopeResolver maps a tenant id to its organization scope. Errors mean
@@ -153,4 +156,20 @@ func resolveOrgScopeFromDB(ctx context.Context, r *dbPlanTierResolver, tenantID 
 			Warn("entitlements: organization scope lookup failed")
 	}
 	return OrgScope{}, err
+}
+
+// managedTenantExempt reports whether the request's tenant belongs to an
+// internal organization exempt from plan caps. The answer comes from the
+// cached organization lookup only; nothing on the request can set it.
+func managedTenantExempt(ctx context.Context) bool {
+	resolver, ok := currentPlanResolver().(OrgScopeResolver)
+	if !ok || resolver == nil {
+		return false
+	}
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		return false
+	}
+	scope, err := resolver.ResolveOrgScope(ctx, tenantID)
+	return err == nil && scope.Exempt
 }

@@ -84,6 +84,7 @@ func resolveEntitlements(ctx context.Context, monitor LicenseMonitor) Entitlemen
 	if tc := tenant.ConfigFromContext(ctx); tc != nil {
 		if tc.PlanTier != nil && *tc.PlanTier != "" {
 			if limits, ok := planLimitsForTier(*tc.PlanTier); ok {
+				limits = enforcedClasses(tc.InstanceID, *tc.PlanTier, limits)
 				return Entitlements{Tier: *tc.PlanTier, Source: "managed-plan", Limits: limits}
 			}
 			// Unknown tier string or unparseable plans data: fail open for
