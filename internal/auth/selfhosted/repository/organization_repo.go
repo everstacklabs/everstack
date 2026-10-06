@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/lib/orgident"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -120,10 +121,14 @@ func (r *OrganizationRepository) SlugExists(ctx context.Context, slug string) (b
 
 // GenerateUniqueSlug generates a unique slug from a name
 func (r *OrganizationRepository) GenerateUniqueSlug(ctx context.Context, name string) (string, error) {
-	baseSlug := slugify(name)
+	baseSlug := orgident.FitSlug(slugify(name))
 	slug := baseSlug
 
 	for i := 1; i <= 100; i++ {
+		if orgident.ValidateSlug(slug) != nil {
+			slug = fmt.Sprintf("%s-%d", baseSlug, i)
+			continue
+		}
 		exists, err := r.SlugExists(ctx, slug)
 		if err != nil {
 			return "", err

@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/orgident"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	orgv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
@@ -42,6 +44,9 @@ func NewOrgHandler(cfg *domain.InternalConfig, authSvc *service.AuthService, org
 func mapOrgError(err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, orgident.ErrInvalidSlug) {
+		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
