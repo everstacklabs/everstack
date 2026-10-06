@@ -166,3 +166,21 @@ func TestPGDeletedInstanceWithLeftoverTenantConfigDoesNotResolve(t *testing.T) {
 		t.Fatalf("A scope = %+v, %v; the deleted instance must not be an alias", scope, err)
 	}
 }
+
+// Hosted sites of a deleted instance keep counting until they are taken down
+// (a failed takedown must not free the quota), so the scope also lists the
+// organization's deleted instances, separately from its live aliases and
+// never including another organization's ids.
+func TestPGResolveLimitScopeListsDeletedInstances(t *testing.T) {
+	db := seedLimitScope(t)
+	scope, err := ResolveLimitScope(context.Background(), db, scopeInstA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameSet(scope.DeletedAliases, []string{scopeDeletedA}) {
+		t.Fatalf("deleted aliases = %v, want [%s]", scope.DeletedAliases, scopeDeletedA)
+	}
+	if b, err := ResolveLimitScope(context.Background(), db, scopeTenantB); err != nil || len(b.DeletedAliases) != 0 {
+		t.Fatalf("B deleted aliases = %v, %v; want none (the half-claimed id is contested)", b.DeletedAliases, err)
+	}
+}
