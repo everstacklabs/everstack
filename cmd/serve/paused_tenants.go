@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/everstacklabs/everstack/internal/lib/tenantstatus"
 )
 
@@ -131,6 +133,9 @@ func (s *pausedTenantSweeper) sweep(ctx context.Context) {
 		logger.WithError(err).Warn("paused tenants: list failed")
 		return
 	}
+	// Deleted managed instances stop exactly like paused ones, and since
+	// Checker.Active never reports them active they are never restored.
+	ids = mergeSortedIDs(ids, tenantlive.DeletedIDs())
 	now := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		if ctx.Err() != nil {
@@ -212,4 +217,23 @@ func startPausedTenantSweep(ctx context.Context, checker *tenantstatus.Checker, 
 			}
 		}
 	}()
+}
+
+// mergeSortedIDs returns the sorted union of a and b.
+func mergeSortedIDs(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, id := range list {
+			if _, ok := seen[id]; !ok {
+				seen[id] = struct{}{}
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
