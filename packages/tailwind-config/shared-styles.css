@@ -44,45 +44,45 @@
    errors, meters, toasts, destructive buttons) resolves through these instead
    of raw palette classes. Values are deliberately low-chroma: text is a light,
    desaturated tone on dark and a muted mid tone on light (both WCAG AA on the
-   page, card and raised surfaces), tints sit at 6-8% and borders at 16-20%.
+   page, card and raised surfaces), tints sit at 10-14% and borders at 26-30%.
    `-solid` is for dots, meter fills and buttons; `-solid-foreground` is the
    label on it. Surface and border are written out per theme (not derived from
    the solid via var()) so a theme switch never inherits the other theme's
    mix. `static` keeps them emitted for inline-style and chart consumers. */
 @theme static {
-  --color-success: oklch(0.83 0.05 160);
-  --color-success-surface: color-mix(in oklab, oklch(0.7 0.08 158) 6%, transparent);
-  --color-success-surface-strong: color-mix(in oklab, oklch(0.7 0.08 158) 10%, transparent);
-  --color-success-border: color-mix(in oklab, oklch(0.7 0.08 158) 16%, transparent);
-  --color-success-solid: oklch(0.7 0.08 158);
-  --color-success-solid-foreground: oklch(0.18 0.02 160);
+  --color-success: oklch(0.82 0.095 156);
+  --color-success-surface: color-mix(in oklab, oklch(0.72 0.135 154) 13%, transparent);
+  --color-success-surface-strong: color-mix(in oklab, oklch(0.72 0.135 154) 20%, transparent);
+  --color-success-border: color-mix(in oklab, oklch(0.72 0.135 154) 28%, transparent);
+  --color-success-solid: oklch(0.72 0.135 154);
+  --color-success-solid-foreground: oklch(0.18 0.03 156);
 
-  --color-info: oklch(0.82 0.05 245);
-  --color-info-surface: color-mix(in oklab, oklch(0.66 0.09 248) 7%, transparent);
-  --color-info-surface-strong: color-mix(in oklab, oklch(0.66 0.09 248) 12%, transparent);
-  --color-info-border: color-mix(in oklab, oklch(0.66 0.09 248) 18%, transparent);
-  --color-info-solid: oklch(0.66 0.09 248);
-  --color-info-solid-foreground: oklch(0.16 0.02 250);
+  --color-info: oklch(0.8 0.09 248);
+  --color-info-surface: color-mix(in oklab, oklch(0.68 0.125 250) 13%, transparent);
+  --color-info-surface-strong: color-mix(in oklab, oklch(0.68 0.125 250) 20%, transparent);
+  --color-info-border: color-mix(in oklab, oklch(0.68 0.125 250) 28%, transparent);
+  --color-info-solid: oklch(0.68 0.125 250);
+  --color-info-solid-foreground: oklch(0.16 0.03 250);
 
-  --color-warning: oklch(0.84 0.065 82);
-  --color-warning-surface: color-mix(in oklab, oklch(0.75 0.09 78) 7%, transparent);
-  --color-warning-surface-strong: color-mix(in oklab, oklch(0.75 0.09 78) 12%, transparent);
-  --color-warning-border: color-mix(in oklab, oklch(0.75 0.09 78) 18%, transparent);
-  --color-warning-solid: oklch(0.75 0.09 78);
-  --color-warning-solid-foreground: oklch(0.18 0.02 70);
+  --color-warning: oklch(0.84 0.115 78);
+  --color-warning-surface: color-mix(in oklab, oklch(0.79 0.135 74) 12%, transparent);
+  --color-warning-surface-strong: color-mix(in oklab, oklch(0.79 0.135 74) 19%, transparent);
+  --color-warning-border: color-mix(in oklab, oklch(0.79 0.135 74) 28%, transparent);
+  --color-warning-solid: oklch(0.79 0.135 74);
+  --color-warning-solid-foreground: oklch(0.2 0.03 70);
 
-  --color-danger: oklch(0.8 0.065 22);
-  --color-danger-surface: color-mix(in oklab, oklch(0.56 0.12 24) 8%, transparent);
-  --color-danger-surface-strong: color-mix(in oklab, oklch(0.56 0.12 24) 13%, transparent);
-  --color-danger-border: color-mix(in oklab, oklch(0.56 0.12 24) 20%, transparent);
-  --color-danger-solid: oklch(0.56 0.12 24);
+  --color-danger: oklch(0.78 0.11 22);
+  --color-danger-surface: color-mix(in oklab, oklch(0.57 0.15 24) 14%, transparent);
+  --color-danger-surface-strong: color-mix(in oklab, oklch(0.57 0.15 24) 21%, transparent);
+  --color-danger-border: color-mix(in oklab, oklch(0.57 0.15 24) 30%, transparent);
+  --color-danger-solid: oklch(0.57 0.15 24);
   --color-danger-solid-foreground: oklch(1 0 0);
 
-  --color-neutral: oklch(0.8 0.01 270);
-  --color-neutral-surface: color-mix(in oklab, oklch(0.62 0.012 270) 7%, transparent);
-  --color-neutral-surface-strong: color-mix(in oklab, oklch(0.62 0.012 270) 11%, transparent);
-  --color-neutral-border: color-mix(in oklab, oklch(0.62 0.012 270) 18%, transparent);
-  --color-neutral-solid: oklch(0.62 0.012 270);
+  --color-neutral: oklch(0.8 0.012 270);
+  --color-neutral-surface: color-mix(in oklab, oklch(0.64 0.014 270) 12%, transparent);
+  --color-neutral-surface-strong: color-mix(in oklab, oklch(0.64 0.014 270) 18%, transparent);
+  --color-neutral-border: color-mix(in oklab, oklch(0.64 0.014 270) 26%, transparent);
+  --color-neutral-solid: oklch(0.64 0.014 270);
   --color-neutral-solid-foreground: oklch(0.16 0.008 270);
 }
 
@@ -122,39 +122,39 @@
   --color-brand-secondary-900: oklch(0.28 0.085 282);
   --color-brand-secondary-950: oklch(0.2 0.055 282);
 
-  --color-success: oklch(0.5 0.07 158);
-  --color-success-surface: color-mix(in oklab, oklch(0.6 0.09 158) 6%, transparent);
-  --color-success-surface-strong: color-mix(in oklab, oklch(0.6 0.09 158) 10%, transparent);
-  --color-success-border: color-mix(in oklab, oklch(0.6 0.09 158) 18%, transparent);
-  --color-success-solid: oklch(0.6 0.09 158);
-  --color-success-solid-foreground: oklch(0.2 0.03 158);
+  --color-success: oklch(0.47 0.105 154);
+  --color-success-surface: color-mix(in oklab, oklch(0.57 0.13 152) 12%, transparent);
+  --color-success-surface-strong: color-mix(in oklab, oklch(0.57 0.13 152) 18%, transparent);
+  --color-success-border: color-mix(in oklab, oklch(0.57 0.13 152) 28%, transparent);
+  --color-success-solid: oklch(0.57 0.13 152);
+  --color-success-solid-foreground: oklch(0.14 0.03 152);
 
-  --color-info: oklch(0.5 0.1 250);
-  --color-info-surface: color-mix(in oklab, oklch(0.56 0.11 252) 6%, transparent);
-  --color-info-surface-strong: color-mix(in oklab, oklch(0.56 0.11 252) 10%, transparent);
-  --color-info-border: color-mix(in oklab, oklch(0.56 0.11 252) 18%, transparent);
-  --color-info-solid: oklch(0.56 0.11 252);
+  --color-info: oklch(0.49 0.13 252);
+  --color-info-surface: color-mix(in oklab, oklch(0.56 0.15 254) 12%, transparent);
+  --color-info-surface-strong: color-mix(in oklab, oklch(0.56 0.15 254) 18%, transparent);
+  --color-info-border: color-mix(in oklab, oklch(0.56 0.15 254) 28%, transparent);
+  --color-info-solid: oklch(0.56 0.15 254);
   --color-info-solid-foreground: oklch(1 0 0);
 
-  --color-warning: oklch(0.5 0.085 65);
-  --color-warning-surface: color-mix(in oklab, oklch(0.64 0.105 70) 8%, transparent);
-  --color-warning-surface-strong: color-mix(in oklab, oklch(0.64 0.105 70) 12%, transparent);
-  --color-warning-border: color-mix(in oklab, oklch(0.64 0.105 70) 20%, transparent);
-  --color-warning-solid: oklch(0.64 0.105 70);
-  --color-warning-solid-foreground: oklch(0.21 0.03 60);
+  --color-warning: oklch(0.5 0.115 60);
+  --color-warning-surface: color-mix(in oklab, oklch(0.6 0.14 62) 13%, transparent);
+  --color-warning-surface-strong: color-mix(in oklab, oklch(0.6 0.14 62) 19%, transparent);
+  --color-warning-border: color-mix(in oklab, oklch(0.6 0.14 62) 30%, transparent);
+  --color-warning-solid: oklch(0.6 0.14 62);
+  --color-warning-solid-foreground: oklch(0.14 0.03 60);
 
-  --color-danger: oklch(0.52 0.12 25);
-  --color-danger-surface: color-mix(in oklab, oklch(0.55 0.13 25) 6%, transparent);
-  --color-danger-surface-strong: color-mix(in oklab, oklch(0.55 0.13 25) 10%, transparent);
-  --color-danger-border: color-mix(in oklab, oklch(0.55 0.13 25) 18%, transparent);
-  --color-danger-solid: oklch(0.55 0.13 25);
+  --color-danger: oklch(0.5 0.16 25);
+  --color-danger-surface: color-mix(in oklab, oklch(0.55 0.175 25) 12%, transparent);
+  --color-danger-surface-strong: color-mix(in oklab, oklch(0.55 0.175 25) 18%, transparent);
+  --color-danger-border: color-mix(in oklab, oklch(0.55 0.175 25) 28%, transparent);
+  --color-danger-solid: oklch(0.55 0.175 25);
   --color-danger-solid-foreground: oklch(1 0 0);
 
-  --color-neutral: oklch(0.48 0.01 270);
-  --color-neutral-surface: color-mix(in oklab, oklch(0.55 0.01 270) 5%, transparent);
-  --color-neutral-surface-strong: color-mix(in oklab, oklch(0.55 0.01 270) 8%, transparent);
-  --color-neutral-border: color-mix(in oklab, oklch(0.55 0.01 270) 16%, transparent);
-  --color-neutral-solid: oklch(0.55 0.01 270);
+  --color-neutral: oklch(0.47 0.012 270);
+  --color-neutral-surface: color-mix(in oklab, oklch(0.55 0.012 270) 10%, transparent);
+  --color-neutral-surface-strong: color-mix(in oklab, oklch(0.55 0.012 270) 15%, transparent);
+  --color-neutral-border: color-mix(in oklab, oklch(0.55 0.012 270) 26%, transparent);
+  --color-neutral-solid: oklch(0.55 0.012 270);
   --color-neutral-solid-foreground: oklch(1 0 0);
 }
 
