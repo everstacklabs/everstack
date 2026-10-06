@@ -27,7 +27,9 @@ func managedHostingQuota(ctx context.Context, tenantID string) (hosting.TenantQu
 		MaxSites:        -1,
 		MaxStorageBytes: -1,
 		ScopeKey:        scope.Key,
-		ScopeTenantIDs:  scope.Aliases,
+		// A deleted instance's sites keep counting until the takedown sweep
+		// has removed them, so a failed takedown never frees quota.
+		ScopeTenantIDs: append(append([]string(nil), scope.Aliases...), scope.DeletedAliases...),
 	}
 	if limit, capped := ent.Limit(enterprise.UsageTypeHostedSites); capped {
 		quota.MaxSites = limit

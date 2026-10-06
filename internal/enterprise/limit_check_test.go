@@ -251,6 +251,7 @@ func TestTransientLookupErrorGetsStarterCapsAndIsNotCached(t *testing.T) {
 	mock.ExpectQuery(`SELECT o.id::text`).WillReturnRows(
 		sqlmock.NewRows([]string{"organization_id", "plan_tier"}).AddRow("org-1", "pro"))
 	mock.ExpectQuery(`WITH claims`).WillReturnRows(sqlmock.NewRows([]string{"alias"}).AddRow("tenant-flaky"))
+	mock.ExpectQuery(`WITH claims`).WillReturnRows(sqlmock.NewRows([]string{"alias"})) // deleted instances
 	if ent := ResolveEntitlements(verifiedTenantCtx("tenant-flaky"), nil); ent.Tier != "pro" {
 		t.Fatalf("after recovery tier = %q (%s), want pro: the error must not be cached", ent.Tier, ent.Source)
 	}
@@ -350,6 +351,7 @@ func TestLookupErrorServesLastKnownGoodTierFor24Hours(t *testing.T) {
 	mock.ExpectQuery(`SELECT o.id::text`).WillReturnRows(
 		sqlmock.NewRows([]string{"organization_id", "plan_tier"}).AddRow("org-1", "pro"))
 	mock.ExpectQuery(`WITH claims`).WillReturnRows(sqlmock.NewRows([]string{"alias"}).AddRow("tenant-paid").AddRow("org-1"))
+	mock.ExpectQuery(`WITH claims`).WillReturnRows(sqlmock.NewRows([]string{"alias"})) // deleted instances
 	if ent := ResolveEntitlements(verifiedTenantCtx("tenant-paid"), nil); ent.Tier != "pro" {
 		t.Fatalf("tier = %q, want pro", ent.Tier)
 	}

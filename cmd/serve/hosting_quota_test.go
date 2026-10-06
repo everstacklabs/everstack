@@ -71,3 +71,43 @@ func TestManagedHostingQuotaFailsClosedOnLookupError(t *testing.T) {
 		t.Fatalf("err = %v, want ErrLimitCheckUnavailable", err)
 	}
 }
+
+type hostingDeletedInstanceStub struct{}
+
+func (hostingDeletedInstanceStub) PlanTier(context.Context, string) (string, bool) { return "free", true }
+
+func (hostingDeletedInstanceStub) ResolveOrgScope(context.Context, string) (enterprise.OrgScope, error) {
+	return enterprise.OrgScope{OrganizationID: "org-1", Tier: "free",
+		Aliases: []string{"org-1", "inst-live"}, DeletedAliases: []string{"inst-deleted"}}, nil
+}
+
+// Sites of a deleted instance keep counting toward the organization's hosted
+// site quota until the takedown sweep has removed them (a failed takedown
+// leaves the site deleting, still counted), so deleting an instance cannot be
+// used to publish past the cap.
+func TestManagedHostingQuotaCountsDeletedInstancesUntilTakenDown(t *testing.T) {
+	if enterprise.IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	enterprise.SetManagedGateway(true)
+	enterprise.SetPlanTierResolver(hostingDeletedInstanceStub{})
+	enterprise.SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() {
+		enterprise.SetManagedGateway(false)
+		enterprise.SetPlanTierResolver(nil)
+		enterprise.SetShadowEnforcement(true)
+	})
+	q, err := managedHostingQuota(context.Background(), "inst-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"org-1": true, "inst-live": true, "inst-deleted": true}
+	if len(q.ScopeTenantIDs) != len(want) {
+		t.Fatalf("scope = %v, want the live ids plus the deleted instance", q.ScopeTenantIDs)
+	}
+	for _, id := range q.ScopeTenantIDs {
+		if !want[id] {
+			t.Fatalf("scope = %v contains %q", q.ScopeTenantIDs, id)
+		}
+	}
+}

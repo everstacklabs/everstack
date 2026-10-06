@@ -2980,6 +2980,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// a server that answers Unavailable rather than nothing at all, which is a
 	// far better signal than a 404 for a service that is supposed to exist.
 	hostingServer, hostingEnabled := buildHostingServer(ctx, initRes, embeddedDefaults)
+	if hostingEnabled && managedGateway {
+		// A deleted instance's hosted sites are taken down by the
+		// deleted-instance sweep (its HOSTED_SITES quota is freed).
+		setDeletedInstanceSiteTakedown(hostingServer.TakeDownTenantSites)
+	}
 	if err := apis.RegisterService(ctx, hostingServer); err != nil {
 		return nil, err
 	}

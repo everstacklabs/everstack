@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
@@ -39,5 +40,35 @@ func TestPGRevokeDeletedInstanceKeys(t *testing.T) {
 	}
 	if n, err := revokeDeletedInstanceKeys(context.Background(), db, db); err != nil || n != 0 {
 		t.Fatalf("second sweep revoked %d, %v; want an idempotent 0", n, err)
+	}
+}
+
+// The sweep takes down every deleted instance's hosted sites (and only
+// theirs), keeps retrying an instance whose takedown failed, and does nothing
+// when hosting is not wired.
+func TestTakeDownDeletedInstanceSites(t *testing.T) {
+	var calls []string
+	failing := map[string]bool{"inst-x": true}
+	takedown := func(_ context.Context, id string) (int, error) {
+		calls = append(calls, id)
+		if failing[id] {
+			return 0, errors.New("manifest delete failed")
+		}
+		return 1, nil
+	}
+	n, err := takeDownDeletedInstanceSites(context.Background(), []string{"inst-x", "inst-z"}, takedown)
+	if n != 1 || err == nil {
+		t.Fatalf("n=%d err=%v; want one instance done and the failure reported", n, err)
+	}
+	if len(calls) != 2 || calls[0] != "inst-x" || calls[1] != "inst-z" {
+		t.Fatalf("calls = %v; want both deleted instances, nothing else", calls)
+	}
+	delete(failing, "inst-x")
+	calls = nil
+	if _, err := takeDownDeletedInstanceSites(context.Background(), []string{"inst-x"}, takedown); err != nil || len(calls) != 1 {
+		t.Fatalf("retry: calls=%v err=%v", calls, err)
+	}
+	if n, err := takeDownDeletedInstanceSites(context.Background(), []string{"inst-x"}, nil); n != 0 || err != nil {
+		t.Fatalf("without hosting: n=%d err=%v; want a no-op", n, err)
 	}
 }
