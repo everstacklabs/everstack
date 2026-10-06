@@ -67,17 +67,17 @@ const SEMANTICS: Record<
     dark: {
         // Mirror --color-success / --color-danger / --color-warning (dark)
         // in @everstack/tailwind-config/shared-styles.css.
-        success: '#acd2bc',
-        error: '#e5aeab',
-        warning: '#e0c79b',
+        success: '#90d7aa',
+        error: '#f69b98',
+        warning: '#f4c170',
         info: '#826cf5',
         neutral: 'rgba(255,255,255,0.45)',
     },
     light: {
         // Mirror the light -solid status tokens.
-        success: '#4d916b',
-        error: '#b14e49',
-        warning: '#b5803e',
+        success: '#2a8d4f',
+        error: '#c33939',
+        warning: '#ba6900',
         info: '#6d55e8',
         neutral: 'rgba(0,0,0,0.45)',
     },
