@@ -328,72 +328,12 @@ function AddItemSheet({
         setError('Input and expected output must be valid JSON.')
         return
       }
+      // A plan cap is shown inline with an Upgrade link, not as an error.
+      if (isPlanLimitError(err)) return
       toast.error('Failed to add dataset item')
     }
   }
 
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className={`${evaluationSheetContentClass} sm:max-w-[480px]`}
-      >
-        <SheetHeader>
-          <SheetTitle>Add Dataset Item</SheetTitle>
-        </SheetHeader>
-
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <SheetBody className={evaluationSheetBodyClass}>
-            {(error || createItemMutation.error) && (
-              <div className={evaluationErrorClass}>
-                {error ?? (createItemMutation.error as Error).message}
-              </div>
-            )}
-
-            <DatasetJsonEditorDropdown
-              label="Input JSON"
-              value={inputJson}
-              onChange={setInputJson}
-              open={inputOpen}
-              onOpenChange={setInputOpen}
-              height="260px"
-            />
-            <DatasetJsonEditorDropdown
-              label="Expected output JSON"
-              value={expectedOutputJson}
-              onChange={setExpectedOutputJson}
-              open={expectedOutputOpen}
-              onOpenChange={setExpectedOutputOpen}
-              height="260px"
-            />
-          </SheetBody>
-          <SheetFooter className={evaluationSheetSplitFooterClass}>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={reset}
-              disabled={createItemMutation.isPending}
-            >
-              Reset
-            </Button>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => onOpenChange(false)}
-                disabled={createItemMutation.isPending}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={createItemMutation.isPending}>
-                {createItemMutation.isPending ? 'Adding...' : 'Add Item'}
-              </Button>
-            </div>
-          </SheetFooter>
-        </form>
-      </SheetContent>
-    </Sheet>
-  )
 }
 
 function EmptyDatasetDropzone({
@@ -431,6 +371,8 @@ function EmptyDatasetDropzone({
           `Imported ${items.length} item${items.length === 1 ? '' : 's'}`,
         )
       } catch (err) {
+        // A plan cap is shown inline with an Upgrade link, not as an error.
+        if (isPlanLimitError(err)) return
         toast.error(
           `Failed to import file: ${err instanceof Error ? err.message : String(err)}`,
         )
@@ -450,110 +392,6 @@ function EmptyDatasetDropzone({
     toast.success(`Copied ${selectedExample.label} example`)
   }
 
-  return (
-    <div className="flex flex-1 items-center justify-center px-8 py-12">
-      <div className="grid w-full max-w-6xl gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(420px,0.85fr)]">
-        <label
-          onDragOver={(e) => {
-            e.preventDefault()
-            setIsDragging(true)
-          }}
-          onDragLeave={(e) => {
-            e.preventDefault()
-            setIsDragging(false)
-          }}
-          onDrop={(e) => {
-            e.preventDefault()
-            setIsDragging(false)
-            handleFiles(e.dataTransfer.files)
-          }}
-          className={`flex min-h-[420px] w-full cursor-pointer flex-col items-center justify-center rounded border border-dashed px-8 text-center transition-colors ${
-            isDragging
-              ? 'border-brand-secondary-500 bg-brand-secondary-500/10'
-              : 'border-brand-main-600 bg-brand-main-950 hover:border-brand-main-500 light:border-brand-main-200 light:bg-brand-main-50'
-          }`}
-        >
-          <input
-            type="file"
-            accept=".csv,.json"
-            className="hidden"
-            onChange={(e) => handleFiles(e.target.files)}
-          />
-          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded border border-brand-main-600 bg-brand-main-950/70 text-white/40 light:border-brand-main-200 light:bg-white light:text-black/40">
-            {batchMutation.isPending ? (
-              <Loader loaderText="" />
-            ) : (
-              <UploadCloud className="h-6 w-6" />
-            )}
-          </div>
-          <div className="text-sm font-medium text-white light:text-brand-main-50">
-            {batchMutation.isPending ? 'Importing...' : 'Drop CSV or JSON'}
-          </div>
-          <div className="mt-1 text-xs text-white/40 light:text-black/45">
-            CSV requires <span className="font-mono">input</span>;{' '}
-            <span className="font-mono">expected_output</span> is optional.
-          </div>
-        </label>
-
-        <div className="flex min-h-[420px] flex-col rounded border border-brand-main-700 bg-brand-main-950 light:border-brand-main-200 light:bg-brand-main-50">
-          <div className="flex items-center justify-between gap-3 border-b border-brand-main-700 px-4 py-3 light:border-brand-main-200">
-            <div className="flex min-w-0 items-center gap-2">
-              <Code2 className="h-3.5 w-3.5 text-brand-secondary-300 light:text-brand-secondary-700" />
-              <span className="truncate text-xs font-medium text-white light:text-brand-main-50">
-                SDK examples
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <a
-                href={selectedExample.docsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-7 items-center gap-1 rounded border border-brand-main-700 px-2 text-xs text-white/65 transition-colors hover:border-brand-main-500 hover:text-white light:border-brand-main-200 light:text-black/60 light:hover:text-black"
-              >
-                <ExternalLink className="h-3 w-3" />
-                Docs
-              </a>
-              <Button variant="outline" onClick={copySdkExample}>
-                <Copy className="h-3 w-3" />
-                Copy
-              </Button>
-            </div>
-          </div>
-          <div className="space-y-4 p-4">
-            <div className="flex rounded border border-brand-main-700 bg-brand-main-900 p-0.5 light:border-brand-main-200 light:bg-white">
-              {SDK_EXAMPLES.map((example) => (
-                <button
-                  key={example.id}
-                  type="button"
-                  onClick={() => setSelectedSdk(example.id)}
-                  className={`flex-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
-                    selectedSdk === example.id
-                      ? 'bg-brand-main-700 text-white light:bg-brand-main-100 light:text-brand-main-950'
-                      : 'text-white/45 hover:text-white light:text-black/45 light:hover:text-black'
-                  }`}
-                >
-                  {example.label}
-                </button>
-              ))}
-            </div>
-            <ShikiCodeBlock
-              code={selectedExample.code}
-              language={selectedExample.language}
-            />
-            <Button
-              variant="default"
-              className="w-full"
-              onClick={onAddItem}
-              disabled={batchMutation.isPending}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add Item
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
 }
 
 function DatasetDetailPage() {
