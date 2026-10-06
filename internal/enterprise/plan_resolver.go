@@ -2,6 +2,7 @@ package enterprise
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/billingidentity"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
@@ -252,17 +254,44 @@ func ResetShadowReportingForTest() { shadowSeen = sync.Map{} }
 
 // --- Database-backed resolver -------------------------------------------
 
+// dbPlanTierResolver resolves a tenant to its organization on the platform
+// database (the gateway already mounts EVS_PLATFORM_DSN, so no new credential
+// is needed). It answers both the plan tier and the organization scope a cap
+// is counted over, from one cached lookup.
+//
+// The tenant id may be the organization id, a managed instance id or a legacy
+// tenant_config instance id. Resolving only organizations.id, as this resolver
+// once did, left every tenant that runs under an instance id unresolved, and
+// an unresolved tenant runs with no limits at all.
 type dbPlanTierResolver struct {
 	db    *sqlx.DB
 	ttl   time.Duration
 	mu    sync.RWMutex
 	cache map[string]planCacheEntry
+	// lastGood is the most recent successful answer per tenant. A failed
+	// lookup (platform DB outage) serves it for up to staleScopeMaxAge, so a
+	// paying organization is not dropped to Starter caps by an outage.
+	lastGood map[string]staleScope
 }
 
+type staleScope struct {
+	scope OrgScope
+	at    time.Time
+}
+
+// staleScopeMaxAge bounds how long a last known good answer may stand in
+// for a failed lookup.
+const staleScopeMaxAge = 24 * time.Hour
+
 type planCacheEntry struct {
+	scope     OrgScope
+	err       error
 	expiresAt time.Time
 }
 
+// NewDBPlanTierResolver builds a caching resolver over the platform database.
+// ttl bounds how long a plan or instance change takes to take effect; zero
+// picks a conservative default. The result also implements OrgScopeResolver.
 func NewDBPlanTierResolver(db *sqlx.DB, ttl time.Duration) PlanTierResolver {
 	if db == nil {
 		return nil
@@ -270,15 +299,53 @@ func NewDBPlanTierResolver(db *sqlx.DB, ttl time.Duration) PlanTierResolver {
 	if ttl <= 0 {
 		ttl = time.Minute
 	}
+	return &dbPlanTierResolver{db: db, ttl: ttl, cache: make(map[string]planCacheEntry), lastGood: make(map[string]staleScope)}
 }
 
+// PlanTier returns the tenant's organization plan tier. Unknown, contested or
+// unavailable tenants report ok=false, which keeps the managed bypass rather
+// than inventing a tier. Never fail a request because billing metadata was
+// unavailable.
 func (r *dbPlanTierResolver) PlanTier(ctx context.Context, tenantID string) (string, bool) {
-	if entry, ok := r.lookup(tenantID); ok {
-	}
-
-	if err != nil {
+	scope, err := r.ResolveOrgScope(ctx, tenantID)
+	if err != nil || scope.Tier == "" {
 		return "", false
 	}
+	return scope.Tier, true
+}
+
+// ResolveOrgScope implements OrgScopeResolver with a per-tenant TTL cache.
+// "No organization" and "contested" answers are cached so a missing
+// organization costs one lookup per TTL; transient errors are not cached.
+func (r *dbPlanTierResolver) ResolveOrgScope(ctx context.Context, tenantID string) (OrgScope, error) {
+	tenantID = strings.ToLower(strings.TrimSpace(tenantID))
+	if entry, ok := r.lookup(tenantID); ok {
+		return entry.scope, entry.err
+	}
+	scope, err := resolveOrgScopeFromDB(ctx, r, tenantID)
+	if err != nil && !errors.Is(err, billingidentity.ErrNoOrganization) && !errors.Is(err, billingidentity.ErrContestedTenant) {
+		// A failed lookup (database down, cancelled caller) says nothing
+		// about the tenant: never cache it, so the next request retries.
+		// Serve the last known good answer if it is recent enough.
+		if stale, ok := r.recentGood(tenantID); ok {
+			logger.WithFields("tenant", tenantID, "age", timeNow().Sub(stale.at).Round(time.Second).String()).
+				Warn("entitlements: organization lookup failed; using the last known good plan")
+			return stale.scope, nil
+		}
+		return OrgScope{}, err
+	}
+	r.store(tenantID, scope, err)
+	return scope, err
+}
+
+func (r *dbPlanTierResolver) recentGood(tenantID string) (staleScope, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	stale, ok := r.lastGood[tenantID]
+	if !ok || timeNow().Sub(stale.at) > staleScopeMaxAge {
+		return staleScope{}, false
+	}
+	return stale, true
 }
 
 func (r *dbPlanTierResolver) lookup(tenantID string) (planCacheEntry, bool) {
@@ -289,6 +356,22 @@ func (r *dbPlanTierResolver) lookup(tenantID string) (planCacheEntry, bool) {
 		return planCacheEntry{}, false
 	}
 	return entry, true
+}
+
+func (r *dbPlanTierResolver) store(tenantID string, scope OrgScope, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cache[tenantID] = planCacheEntry{scope: scope, err: err, expiresAt: timeNow().Add(r.ttl)}
+	if err == nil {
+		if r.lastGood == nil {
+			r.lastGood = make(map[string]staleScope)
+		}
+		r.lastGood[tenantID] = staleScope{scope: scope, at: timeNow()}
+	} else {
+		// A definite "no organization" or "contested" answer supersedes any
+		// earlier one: never serve a stale scope for it.
+		delete(r.lastGood, tenantID)
+	}
 }
 
 // timeNow is a seam for tests.

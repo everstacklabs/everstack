@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strings"
 	"sync"
@@ -340,6 +341,11 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 
 	// Validate against DB with caching (pass both apiKey and hash for fast-path)
 	orgID, valid := i.validateCached(ctx, key, hash)
+	// A key of a deleted managed instance stops working, even while its
+	// positive answer is still cached (tenantlive, managed gateways only).
+	if valid && tenantlive.Deleted(orgID) {
+		valid = false
+	}
 	if !valid {
 		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,

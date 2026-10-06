@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strings"
 	"sync"
@@ -290,6 +291,11 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Cache fast-path
 		cacheStart := time.Now()
 		if orgID, valid, hit := i.lookupCache(hash); hit {
+			// A key of a deleted managed instance stops working even while
+			// its positive answer is cached (managed gateways only).
+			if valid && tenantlive.Deleted(orgID) {
+				valid = false
+			}
 			if valid {
 				cacheDuration := time.Since(cacheStart)
 				totalDuration := time.Since(start)
@@ -340,6 +346,11 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				} else if rm.OrgID != nil {
 					resolvedOrgID = *rm.OrgID
 				}
+			}
+			if tenantlive.Deleted(resolvedOrgID) {
+				i.rememberCache(hash, false, "")
+				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
+				return
 			}
 			i.rememberCache(hash, true, resolvedOrgID)
 
