@@ -61,4 +61,10 @@ service ControlPlaneService {
   // SetInstanceExtraBilling opts an instance into (or out of) the monthly
   // extra-instance fee debited from the prepaid wallet.
   rpc SetInstanceExtraBilling(SetInstanceExtraBillingRequest) returns (SetInstanceExtraBillingResponse);
+
+  // GetOrgActivity summarises model-call activity across the organization's
+  // own instances (docs/design/org-overview-redesign.md, section 4.3). Any
+  // member may read it. The instance set is resolved server-side from the
+  // organization; the request carries no instance or tenant identifiers.
+  rpc GetOrgActivity(GetOrgActivityRequest) returns (GetOrgActivityResponse);
 }
