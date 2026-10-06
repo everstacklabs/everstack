@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/api/grpc/planlimit"
 	annotationscmd "github.com/everstacklabs/everstack/internal/commands/handlers/annotations"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/enterprise"

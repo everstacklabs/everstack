@@ -3,6 +3,7 @@ package enterprise
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -36,6 +37,13 @@ func TestResourceLimitErrorsAreTagged(t *testing.T) {
 	err = CheckResourceLimit(context.Background(), db, mon, UsageTypeAgents, "SELECT COUNT(*) FROM agents", nil, 1, "agent")
 	if !errors.Is(err, ErrResourceLimit) {
 		t.Fatalf("over-limit err = %v, want ErrResourceLimit", err)
+	}
+	var le *LimitError
+	if !errors.As(err, &le) || le.Limit != 2 || le.Used != 2 || le.Type != UsageTypeAgents {
+		t.Fatalf("over-limit err = %#v, want a *LimitError carrying 2/2 AGENTS", err)
+	}
+	if strings.ContainsRune(err.Error(), '\u2014') || !strings.Contains(err.Error(), "https://everstack.ai/pricing") {
+		t.Fatalf("over-limit message must name an upgrade path and carry no em dash: %q", err.Error())
 	}
 
 	mock.ExpectQuery(`SELECT COUNT`).WillReturnError(errors.New("dial tcp 10.0.3.7:5432: connection refused"))

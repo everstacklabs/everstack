@@ -16,6 +16,7 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
+	"github.com/everstacklabs/everstack/internal/api/grpc/planlimit"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -492,6 +493,14 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
+	// Serialized quota gate: holds a per-(tenant, AGENTS) advisory lock across
+	// check -> command dispatch -> read-model confirmation, so concurrent
+	// CreateAgent calls cannot race past the cap through the async projection
+	// window (editions-and-billing.md, atomic enforcement).
+	// The cap is the organization's: every tenant id it owns counts, and two
+	// of its instances creating at once take the same lock.
+	slot, err := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+		enterprise.AgentsLimit(tenantID))
 	if err != nil {
 		return nil, agentLimitError(err)
 	}
@@ -5931,8 +5940,7 @@ func agentSaveError(err error, name string) error {
 // the raw driver error, with DB user, database, and host) is logged and
 // returned as a generic Internal.
 func agentLimitError(err error) error {
-	logger.WithError(err).Error("agents: agent limit check failed")
-	return connect.NewError(connect.CodeInternal, errors.New("could not check the agent limit; try again"))
+	return planlimit.ConnectError(err, "agent")
 }
 
 const agentNameConstraint = "uq_agent_definitions_tenant_name"

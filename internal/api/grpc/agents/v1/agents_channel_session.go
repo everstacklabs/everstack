@@ -222,13 +222,14 @@ func channelTenantContext(ctx context.Context, tenantID string) (context.Context
 	if tenantID == "" {
 		return nil, fmt.Errorf("channel tenant ID is required")
 	}
-	if existing := contextkeys.GetTenantID(ctx); existing != "" {
-		if existing != tenantID {
-			return nil, fmt.Errorf("channel tenant context mismatch")
-		}
-		return ctx, nil
+	if existing := contextkeys.GetTenantID(ctx); existing != "" && existing != tenantID {
+		return nil, fmt.Errorf("channel tenant context mismatch")
 	}
-	return contextkeys.WithTenantID(ctx, tenantID), nil
+	// The tenant comes from the stored channel config, not from the platform
+	// user, so it may resolve the organization's plan on a managed gateway.
+	// Without the mark this detached context resolved Community Edition
+	// limits for a cloud customer.
+	return enterprise.WithServerResolvedTenant(ctx, tenantID), nil
 }
 
 func (s *Server) loadSessionWithRetry(ctx context.Context, sys *cqrs.System, sessionID, tenantID string) (*agentsquery.SessionWithTurns, error) {

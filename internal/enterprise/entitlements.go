@@ -94,6 +94,30 @@ func resolveEntitlements(ctx context.Context, monitor LicenseMonitor) Entitlemen
 		return Entitlements{Tier: "", Source: "managed-bypass"}
 	}
 
+	// A managed gateway serving an identified tenant must never continue into
+	// the self-hosted licensing path below. That path resolves the INSTANCE's
+	// licence, and a shared cloud gateway has exactly one of those for every
+	// tenant on it, so reaching it stamps whatever the instance is (in
+	// practice: nothing, hence CE) across paying customers alike.
+	//
+	// This is the same truth-table row as the branch above, "managed tenant,
+	// plan nil -> unlimited". It is reached instead of that branch only
+	// because nothing populates tenant config on the gateway pod: the
+	// controlplane TenantMiddleware that calls WithTenantConfig runs in the
+	// services pod. Until a gateway-side resolver lands, a tenant bound to
+	// verified API-key or session evidence on a managed gateway resolves the
+	// documented managed-bypass rather than silently inheriting free-plan
+	// limits.
+	//
+	// A bare tenant id is not authority. In particular, the legacy same-origin
+	// compatibility path can copy x-tenant-id from the request while marking
+	// the context authenticated. HasVerifiedTenantPrincipal additionally
+	// requires validated API-key or user-session evidence, so spoofed headers
+	// retain the stricter default.
+	if ManagedGateway() && hasEntitlementPrincipal(ctx) {
+		return Entitlements{Tier: "", Source: "managed-bypass"}
+	}
+
 	if Edition() != "ce" && monitor != nil {
 		if state := monitor.GetLicenseState(); state != nil && state.Active {
 			if len(state.UsageLimits) == 0 {
@@ -113,6 +137,21 @@ func resolveEntitlements(ctx context.Context, monitor LicenseMonitor) Entitlemen
 	return Entitlements{Tier: "free", Source: "ce", Limits: ceLimitsCopy()}
 }
 
+// managedDisplayOnlyUsageTypes are plan limits a managed (Cloud) gateway shows
+// but never enforces through the entitlement path. Token and request volume
+// are BYOK usage for most tenants and are display only by owner decision
+// (2026-10-06); STORAGE_BYTES is a usage-type allowance whose overage model is
+// pending review, and its existing checks count per tenant id rather than per
+// organization. Self-hosted licences are unaffected: this applies only to
+// limits resolved from a managed organization's plan.
+var managedDisplayOnlyUsageTypes = map[UsageType]bool{
+	UsageTypeTokens:       true,
+	UsageTypeRequests:     true,
+	UsageTypeStorageBytes: true,
+}
+
+// planLimitsForTier reads a managed tier's enforceable usage limits from the
+// embedded canonical plans data.
 func planLimitsForTier(tier string) (map[UsageType]int64, bool) {
 	cfg, err := plans.Embedded()
 	if err != nil || cfg == nil {
@@ -124,6 +163,9 @@ func planLimitsForTier(tier string) (map[UsageType]int64, bool) {
 	}
 	limits := make(map[UsageType]int64, len(plan.UsageLimits))
 	for _, ul := range plan.UsageLimits {
+		if managedDisplayOnlyUsageTypes[UsageType(ul.Type)] {
+			continue
+		}
 		limits[UsageType(ul.Type)] = ul.Value
 	}
 	return limits, true
@@ -137,24 +179,48 @@ func ceLimitsCopy() map[UsageType]int64 {
 	return limits
 }
 
+// ErrResourceLimit tags a genuine quota refusal from the cap checks: the plan
+// does not include the resource, or the organization is at its cap. Those
+// errors are *LimitError, written for end users. Any other error from the
+// checks (for example a failed count query, which wraps raw driver text) is an
+// internal failure and must not be shown to users.
 var ErrResourceLimit = errors.New("resource limit reached")
 
+// CheckResourceLimit is the legacy creation-time gate: countQuery binds its
+// own args and counts only what they select. New callers use CheckLimit,
+// which counts over the whole organization on a managed gateway.
+//
+// Known limitation (Phase 1 follow-up in editions-and-billing.md): the check
+// is COUNT-then-write at the transport layer, so concurrent requests can race
+// past the cap; ReserveLimitSlot closes that.
 func CheckResourceLimit(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, limitType UsageType, countQuery string, args []interface{}, delta int64, resourceName string) error {
 	ent := ResolveEntitlements(ctx, monitor)
 	limit, capped := ent.Limit(limitType)
 	if !capped {
 		return nil
 	}
+	c := LimitCheck{Type: limitType, Resource: resourceName, Delta: delta}
 	if limit == 0 {
+		return unavailableError(ent, c)
 	}
 	if db == nil {
 		return nil
 	}
+	return countAgainstLimit(ctx, db, ent, limit, c, countQuery, args)
+}
 
+// countAgainstLimit runs the count and compares it with the cap.
+func countAgainstLimit(ctx context.Context, db *sqlx.DB, ent Entitlements, limit int64, c LimitCheck, query string, args []interface{}) error {
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	var count int64
+	if err := db.GetContext(queryCtx, &count, query, args...); err != nil {
+		return fmt.Errorf("failed to check %s limit: %w", c.Resource, err)
+	}
+	if count+c.delta() > limit {
+		return capError(ent, c, limit, count)
+	}
 	return nil
 }
 

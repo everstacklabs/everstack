@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/api/grpc/planlimit"
 	"github.com/everstacklabs/everstack/internal/authzresource"
 	datasetscmd "github.com/everstacklabs/everstack/internal/commands/handlers/datasets"
 	"github.com/everstacklabs/everstack/internal/cqrs"

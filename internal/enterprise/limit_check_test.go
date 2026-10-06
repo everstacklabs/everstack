@@ -1,0 +1,158 @@
+package enterprise
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/lib/pq"
+
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+)
+
+// The refusal is read by customers: it must say what was refused, the cap and
+// their count, and where to upgrade, in plain text with no em dash.
+func TestLimitErrorMessagesAreCustomerFacing(t *testing.T) {
+	cases := []struct {
+		name string
+		err  *LimitError
+		want string
+	}{
+		{
+			name: "at cap on a plan",
+			err:  &LimitError{Type: UsageTypeAgents, Resource: "agent", Limit: 3, Used: 3, Requested: 1, Tier: "free"},
+			want: "Agent limit reached: your plan includes 3 and you have 3. Upgrade your plan to add more agents: https://everstack.ai/pricing",
+		},
+		{
+			name: "grandfathered over cap",
+			err:  &LimitError{Type: UsageTypeAgents, Resource: "agent", Limit: 3, Used: 7, Requested: 1, Tier: "free"},
+			want: "Agent limit reached: your plan includes 3 and you have 7. Upgrade your plan to add more agents: https://everstack.ai/pricing",
+		},
+		{
+			name: "batch that would not fit",
+			err:  &LimitError{Type: UsageTypeDatasetItems, Resource: "dataset item", Limit: 1000, Used: 998, Requested: 5, Tier: "free"},
+			want: "Dataset item limit reached: your plan includes 1000 and you have 998, so 5 more would not fit. Upgrade your plan to add more dataset items: https://everstack.ai/pricing",
+		},
+		{
+			name: "not included in the plan",
+			err:  &LimitError{Type: UsageTypeChannels, Resource: "channel", Limit: 0, Requested: 1, Tier: "free"},
+			want: "Channels are not included in your current plan. Upgrade your plan to use them: https://everstack.ai/pricing",
+		},
+		{
+			name: "community edition",
+			err:  &LimitError{Type: UsageTypeAgents, Resource: "agent", Limit: 3, Used: 3, Requested: 1, Tier: "free", CommunityEdition: true},
+			want: "Agent limit reached: the Community Edition includes 3 and you have 3. Upgrade for higher limits: https://everstack.ai/pricing",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.err.Error(); got != tc.want {
+				t.Fatalf("message\n got: %q\nwant: %q", got, tc.want)
+			}
+			if strings.ContainsRune(tc.err.Error(), '\u2014') {
+				t.Fatal("message carries an em dash")
+			}
+			if !errors.Is(tc.err, ErrResourceLimit) {
+				t.Fatal("a LimitError must match ErrResourceLimit")
+			}
+		})
+	}
+}
+
+// Clients recognise a cap structurally, not by parsing the message.
+func TestLimitErrorInfoCarriesTheCap(t *testing.T) {
+	info := (&LimitError{Type: UsageTypeAgents, Resource: "agent", Limit: 3, Used: 7, Requested: 1, Tier: "free"}).ErrorInfo()
+	if info.GetReason() != PlanLimitReason || info.GetDomain() != "everstack.ai" {
+		t.Fatalf("reason/domain = %q/%q", info.GetReason(), info.GetDomain())
+	}
+	md := info.GetMetadata()
+	for k, want := range map[string]string{
+		"limit_type": "AGENTS", "limit": "3", "used": "7", "requested": "1", "tier": "free",
+		"upgrade_url": UpgradeURL, "resource": "agent",
+	} {
+		if md[k] != want {
+			t.Errorf("metadata[%q] = %q, want %q", k, md[k], want)
+		}
+	}
+}
+
+// Token, request and storage volume are display only on Cloud: an enforced
+// managed plan must not carry them, so no existing STORAGE_BYTES check starts
+// refusing writes when enforcement turns on.
+func TestEnforcedManagedPlanOmitsDisplayOnlyUsageTypes(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, &stubResolver{tier: "free", known: true})
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	ent := ResolveEntitlements(verifiedTenantCtx("tenant-abc"), nil)
+	if ent.Source != "managed-plan" {
+		t.Fatalf("Source = %q, want managed-plan", ent.Source)
+	}
+	for _, ut := range []UsageType{UsageTypeTokens, UsageTypeRequests, UsageTypeStorageBytes} {
+		if _, capped := ent.Limit(ut); capped {
+			t.Errorf("%s is capped on an enforced managed plan; it must stay display only", ut)
+		}
+	}
+}
+
+// The server-resolved mark is not a bare tenant header: it only counts while
+// the context still carries the tenant it was set for, and only on a managed
+// gateway.
+func TestServerResolvedTenantMark(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, &stubResolver{tier: "free", known: true})
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	marked := WithServerResolvedTenant(context.Background(), "tenant-abc")
+	if got := contextkeys.GetTenantID(marked); got != "tenant-abc" {
+		t.Fatalf("tenant = %q, want tenant-abc", got)
+	}
+	if ent := ResolveEntitlements(marked, nil); ent.Source != "managed-plan" {
+		t.Fatalf("marked tenant resolved %q, want managed-plan", ent.Source)
+	}
+
+	// Rebinding a different tenant on top must not inherit the mark.
+	rebound := contextkeys.WithTenantID(marked, "tenant-other")
+	if ent := ResolveEntitlements(rebound, nil); ent.Source == "managed-plan" {
+		t.Fatal("a rebound tenant inherited the server-resolved mark")
+	}
+
+	// A tenant header marked authenticated but with no verified principal
+	// keeps the strict path.
+	spoofed := contextkeys.WithTenantAuthenticated(contextkeys.WithTenantID(context.Background(), "tenant-abc"))
+	if ent := ResolveEntitlements(spoofed, nil); ent.Source == "managed-plan" {
+		t.Fatal("a bare tenant header resolved a managed plan")
+	}
+	if got := WithServerResolvedTenant(context.Background(), "  "); contextkeys.GetTenantID(got) != "" {
+		t.Fatal("an empty tenant must not be bound")
+	}
+}
+
+// Self-hosted and CE keep counting the request's tenant alone, so their
+// behaviour is unchanged by organization scoping.
+func TestCountScopeOffManagedGatewayIsTheTenantAlone(t *testing.T) {
+	withResolver(t, &stubResolver{tier: "free", known: true})
+	scope := ResolveCountScope(context.Background(), "tenant-abc")
+	if scope.Key != "tenant-abc" || len(scope.Aliases) != 1 || scope.Aliases[0] != "tenant-abc" {
+		t.Fatalf("scope = %+v, want the tenant alone", scope)
+	}
+	textArg := scope.Arg(TenantText).(*pq.StringArray)
+	if len(*textArg) != 1 || (*textArg)[0] != "tenant-abc" {
+		t.Fatalf("text array = %v", *textArg)
+	}
+	// A non-UUID tenant can never match a uuid column; it is dropped rather
+	// than failing the cast.
+	uuidArg := scope.Arg(TenantUUID).(*pq.StringArray)
+	if len(*uuidArg) != 0 {
+		t.Fatalf("uuid array = %v, want empty", *uuidArg)
+	}
+}

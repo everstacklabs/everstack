@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/api/grpc/planlimit"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"

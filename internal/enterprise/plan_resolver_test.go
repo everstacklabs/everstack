@@ -151,6 +151,7 @@ func TestCacheEntriesExpire(t *testing.T) {
 	t.Cleanup(func() { timeNow = time.Now })
 
 	r := &dbPlanTierResolver{ttl: time.Minute, cache: map[string]planCacheEntry{}}
+	r.store("tenant-abc", OrgScope{OrganizationID: "org-abc", Tier: "pro", Aliases: []string{"tenant-abc"}}, nil)
 
 	if _, ok := r.lookup("tenant-abc"); !ok {
 		t.Fatal("entry missing immediately after store")

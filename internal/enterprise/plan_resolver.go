@@ -252,6 +252,15 @@ func ResetShadowReportingForTest() { shadowSeen = sync.Map{} }
 
 // --- Database-backed resolver -------------------------------------------
 
+// dbPlanTierResolver resolves a tenant to its organization on the platform
+// database (the gateway already mounts EVS_PLATFORM_DSN, so no new credential
+// is needed). It answers both the plan tier and the organization scope a cap
+// is counted over, from one cached lookup.
+//
+// The tenant id may be the organization id, a managed instance id or a legacy
+// tenant_config instance id. Resolving only organizations.id, as this resolver
+// once did, left every tenant that runs under an instance id unresolved, and
+// an unresolved tenant runs with no limits at all.
 type dbPlanTierResolver struct {
 	db    *sqlx.DB
 	ttl   time.Duration
@@ -260,9 +269,14 @@ type dbPlanTierResolver struct {
 }
 
 type planCacheEntry struct {
+	scope     OrgScope
+	err       error
 	expiresAt time.Time
 }
 
+// NewDBPlanTierResolver builds a caching resolver over the platform database.
+// ttl bounds how long a plan or instance change takes to take effect; zero
+// picks a conservative default. The result also implements OrgScopeResolver.
 func NewDBPlanTierResolver(db *sqlx.DB, ttl time.Duration) PlanTierResolver {
 	if db == nil {
 		return nil
@@ -272,13 +286,26 @@ func NewDBPlanTierResolver(db *sqlx.DB, ttl time.Duration) PlanTierResolver {
 	}
 }
 
+// PlanTier returns the tenant's organization plan tier. Unknown, contested or
+// unavailable tenants report ok=false, which keeps the managed bypass rather
+// than inventing a tier. Never fail a request because billing metadata was
+// unavailable.
 func (r *dbPlanTierResolver) PlanTier(ctx context.Context, tenantID string) (string, bool) {
-	if entry, ok := r.lookup(tenantID); ok {
-	}
-
-	if err != nil {
+	scope, err := r.ResolveOrgScope(ctx, tenantID)
+	if err != nil || scope.Tier == "" {
 		return "", false
 	}
+	return scope.Tier, true
+}
+
+func (r *dbPlanTierResolver) ResolveOrgScope(ctx context.Context, tenantID string) (OrgScope, error) {
+	tenantID = strings.ToLower(strings.TrimSpace(tenantID))
+	if entry, ok := r.lookup(tenantID); ok {
+		return entry.scope, entry.err
+	}
+	scope, err := resolveOrgScopeFromDB(ctx, r, tenantID)
+	r.store(tenantID, scope, err)
+	return scope, err
 }
 
 func (r *dbPlanTierResolver) lookup(tenantID string) (planCacheEntry, bool) {
@@ -289,6 +316,12 @@ func (r *dbPlanTierResolver) lookup(tenantID string) (planCacheEntry, bool) {
 		return planCacheEntry{}, false
 	}
 	return entry, true
+}
+
+func (r *dbPlanTierResolver) store(tenantID string, scope OrgScope, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cache[tenantID] = planCacheEntry{scope: scope, err: err, expiresAt: timeNow().Add(r.ttl)}
 }
 
 // timeNow is a seam for tests.
