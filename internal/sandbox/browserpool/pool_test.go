@@ -742,3 +742,24 @@ func (r *fakeRuntime) delete(ctx context.Context, podName string) error {
 }
 
 func (r *fakeRuntime) close() error { return nil }
+
+// In shadow the organization scope only reports; the per-tenant count is the
+// gate, as before.
+func TestBrowserShadowOrgScopeEnforcesPerTenantOnly(t *testing.T) {
+	runtime := newFakeRuntime(fake.NewSimpleClientset())
+	p := newPoolWithRuntime(testConfig(), runtime)
+	p.SetLimitsResolver(func(_ context.Context, tenantID string) (TenantLimits, error) {
+		return TenantLimits{MaxConcurrent: 1, MaxSession: time.Hour, ShadowScopeTenantIDs: []string{"org-a", "inst-a1"}}, nil
+	}, true)
+	t.Cleanup(func() { _ = p.Close() })
+	cfg := sandbox.BrowserConfig{Headless: true}
+	if _, err := p.EnsureBrowser(context.Background(), "s1", "org-a", cfg); err != nil {
+		t.Fatalf("first lease: %v", err)
+	}
+	if _, err := p.EnsureBrowser(context.Background(), "s2", "inst-a1", cfg); err != nil {
+		t.Fatalf("shadow: inst-a1 under its own cap must lease: %v", err)
+	}
+	if _, err := p.EnsureBrowser(context.Background(), "s3", "org-a", cfg); !errors.Is(err, ErrConcurrentBrowserLimit) {
+		t.Fatalf("org-a at its own cap: err = %v, want the per-tenant refusal", err)
+	}
+}

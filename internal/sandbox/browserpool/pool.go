@@ -227,6 +227,12 @@ func (p *Pool) ensureBrowser(
 			}
 			return cloneLease(call.lease), call.err
 		}
+		if limits.MaxConcurrent >= 0 && len(limits.ShadowScopeTenantIDs) > 0 {
+			if orgUsed := p.tenantAllocationCountLocked(tenantID, limits.ShadowScopeTenantIDs); orgUsed >= limits.MaxConcurrent {
+				logger.WithFields("tenant", tenantID, "used", orgUsed, "limit", limits.MaxConcurrent).
+					Info("browser concurrency shadow: organization-wide count would refuse this browser (not enforced)")
+			}
+		}
 		if limits.MaxConcurrent >= 0 {
 			if used := p.tenantAllocationCountLocked(tenantID, limits.ScopeTenantIDs); used >= limits.MaxConcurrent {
 				p.mu.Unlock()

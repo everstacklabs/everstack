@@ -116,3 +116,18 @@ func TestPGLastSandboxSlotIsSerializedAcrossOrganizationIDs(t *testing.T) {
 		t.Fatalf("granted=%d denied=%d, want exactly one through the last slot", granted, denied)
 	}
 }
+
+// A shadow-only scope locks and counts the sandbox's own tenant, as the
+// pre-existing gate did.
+func TestPGShadowScopeCountsTheTenantAlone(t *testing.T) {
+	db := pgscratch.New(t, "sandbox_shadow")
+	pgscratch.MustExec(t, db, sandboxInstancesDDL)
+	repo := NewRepository(db)
+	seedSandbox(t, repo, "sbx_a1", sbxOrgA, "running")
+	seedSandbox(t, repo, "sbx_a2", sbxOrgA, "running")
+	shadow := sbxScopeA
+	shadow.ShadowOnly = true
+	if _, err := repo.InsertPendingWithLimit(context.Background(), pendingRow("sbx_i1", sbxInstA), 2, shadow); err != nil {
+		t.Fatalf("shadow: the instance has no sandboxes of its own and must fit: %v", err)
+	}
+}

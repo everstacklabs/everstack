@@ -16,6 +16,10 @@ type TenantLimits struct {
 	// MaxConcurrent: the whole organization on a managed gateway. Empty
 	// means the requesting tenant alone.
 	ScopeTenantIDs []string
+	// ShadowScopeTenantIDs is the organization scope while it is reported,
+	// not enforced: admission still counts the tenant alone and only logs
+	// what the organization-wide count would decide.
+	ShadowScopeTenantIDs []string
 }
 
 // ErrConcurrentBrowserLimit marks an admission refused at the plan's

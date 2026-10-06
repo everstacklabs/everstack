@@ -906,7 +906,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	if limit := m.ConcurrentSandboxLimit(tenantID); limit != UnlimitedSandboxLimit {
 		used := 0
 		for _, candidate := range m.instancesBySandbox {
-			if sandboxReservesConcurrentSlot(candidate, scope, sandboxID) {
+			if sandboxReservesConcurrentSlot(candidate, scope.Enforced(tenantID), sandboxID) {
 				used++
 			}
 		}
@@ -1594,7 +1594,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if limit := m.ConcurrentSandboxLimit(tenantID); limit != UnlimitedSandboxLimit {
 		used := 0
 		for _, candidate := range m.instancesBySandbox {
-			if sandboxReservesConcurrentSlot(candidate, scope, requestedSandboxID) {
+			if sandboxReservesConcurrentSlot(candidate, scope.Enforced(tenantID), requestedSandboxID) {
 				used++
 			}
 		}
@@ -2945,7 +2945,7 @@ func (m *SandboxManager) ConcurrentSandboxCount(
 	tenantID string,
 	excludeSandboxID string,
 ) (int, error) {
-	return m.concurrentSandboxCountIn(ctx, m.ConcurrencyScope(ctx, tenantID), excludeSandboxID)
+	return m.concurrentSandboxCountIn(ctx, m.ConcurrencyScope(ctx, tenantID).Enforced(tenantID), excludeSandboxID)
 }
 
 func (m *SandboxManager) concurrentSandboxCountIn(
@@ -2993,7 +2993,15 @@ func (m *SandboxManager) requireConcurrentSandboxSlotIn(
 	if limit == UnlimitedSandboxLimit {
 		return nil
 	}
-	used, err := m.concurrentSandboxCountIn(ctx, scope, excludeSandboxID)
+	if scope.ShadowOnly {
+		// Report what organization-wide counting would decide; never refuse
+		// on it while the activity class is in shadow.
+		if orgUsed, err := m.concurrentSandboxCountIn(ctx, scope, excludeSandboxID); err == nil && orgUsed >= limit {
+			logger.WithFields("tenant", tenantID, "scope", scope.Key, "used", orgUsed, "limit", limit).
+				Info("sandbox concurrency shadow: organization-wide count would refuse this sandbox (not enforced)")
+		}
+	}
+	used, err := m.concurrentSandboxCountIn(ctx, scope.Enforced(tenantID), excludeSandboxID)
 	if err != nil {
 		return err
 	}

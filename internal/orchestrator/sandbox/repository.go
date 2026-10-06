@@ -981,10 +981,11 @@ func nextBackoffAt(attempts int) time.Time {
 // (pq.Array is used directly in ClaimDue's stampQ now — the local
 // shim was reinventing what lib/pq already does correctly.)
 
-// scopeIncluding returns scope, or the tenant alone when scope is empty, and
+// scopeIncluding returns scope, or the tenant alone when scope is empty or
+// shadow only (the pre-existing per-tenant gate), and
 // always includes tenantID so a sandbox's own tenant is never left uncounted.
 func scopeIncluding(scope runtimesandbox.TenantScope, tenantID string) runtimesandbox.TenantScope {
-	if scope.Key == "" || len(scope.Aliases) == 0 {
+	if scope.ShadowOnly || scope.Key == "" || len(scope.Aliases) == 0 {
 		return runtimesandbox.SingleTenantScope(tenantID)
 	}
 	if scope.Contains(tenantID) {

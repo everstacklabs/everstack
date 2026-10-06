@@ -77,3 +77,31 @@ func TestConcurrencyScopeAlwaysIncludesTheCheckedTenant(t *testing.T) {
 		t.Fatal("an empty scope counts every sandbox, as the empty-tenant call always did")
 	}
 }
+
+// Org-wide counting follows the activity enforcement switch. In shadow it
+// only reports: the pre-existing per-tenant hard gate is what refuses, so an
+// instance under its own cap still starts while its organization is over.
+func TestShadowOrgScopeEnforcesPerTenantOnly(t *testing.T) {
+	t.Parallel()
+
+	manager := &SandboxManager{instancesBySandbox: make(map[string]*Instance)}
+	manager.SetTenantTierResolver(func(string) string { return "free" })
+	manager.SetTenantScopeResolver(func(context.Context, string) (TenantScope, bool) {
+		return TenantScope{Key: "org:a", Aliases: []string{"org-a", "inst-a1"}, ShadowOnly: true}, true
+	})
+	// The organization is at the cap, all of it under org-a.
+	for i := 0; i < FreeConcurrentSandboxLimit; i++ {
+		id := fmt.Sprintf("sbx_a_%d", i)
+		manager.instancesBySandbox[id] = &Instance{ID: id, Status: StatusRunning, Config: InstanceConfig{TenantID: "org-a"}}
+	}
+
+	if err := manager.RequireConcurrentSandboxSlot(context.Background(), "inst-a1", ""); err != nil {
+		t.Fatalf("shadow: inst-a1 is under its own cap and must start: %v", err)
+	}
+	if err := manager.RequireConcurrentSandboxSlot(context.Background(), "org-a", ""); !errors.Is(err, ErrConcurrentSandboxLimit) {
+		t.Fatalf("shadow: org-a at its own per-tenant cap: err = %v, want the pre-existing refusal", err)
+	}
+	if got := manager.ConcurrencyScope(context.Background(), "inst-a1").Enforced("inst-a1"); got.Key != "inst-a1" {
+		t.Fatalf("shadow enforcement scope = %+v, want the tenant alone", got)
+	}
+}

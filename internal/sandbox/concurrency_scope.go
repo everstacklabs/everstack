@@ -20,6 +20,19 @@ type TenantScope struct {
 	Key string
 	// Aliases are the tenant ids whose sandboxes count.
 	Aliases []string
+	// ShadowOnly marks an organization scope that is reported, not enforced
+	// (the activity class of plan caps is in shadow). Enforcement then uses
+	// the pre-existing per-tenant gate; see Enforced.
+	ShadowOnly bool
+}
+
+// Enforced returns the scope a refusal is decided on: this scope, or the
+// tenant alone while the organization scope is shadow only.
+func (s TenantScope) Enforced(tenantID string) TenantScope {
+	if s.ShadowOnly || s.Key == "" || len(s.Aliases) == 0 {
+		return SingleTenantScope(tenantID)
+	}
+	return s
 }
 
 // SingleTenantScope is the scope of one tenant id alone.

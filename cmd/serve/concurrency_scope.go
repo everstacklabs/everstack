@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 
@@ -21,5 +22,27 @@ func managedSandboxConcurrencyScope(ctx context.Context, tenantID string) (sandb
 	if !strings.HasPrefix(scope.Key, "org:") {
 		return sandbox.TenantScope{}, false
 	}
-	return sandbox.TenantScope{Key: scope.Key, Aliases: scope.Aliases}, true
+	return sandbox.TenantScope{
+		Key:        scope.Key,
+		Aliases:    scope.Aliases,
+		ShadowOnly: !orgConcurrencyEnforced(lookupCtx, tenantID),
+	}, true
+}
+
+// orgConcurrencyEnforced decides whether organization-wide sandbox and
+// browser counting refuses or only reports. CONCURRENT_SANDBOXES and
+// CONCURRENT_BROWSERS are activity caps: they are enforced only when
+// EVS_PLAN_LIMIT_ENFORCEMENT_ACTIVITY=enforce AND the organization's tier is
+// enforced under EVS_PLAN_LIMIT_ENFORCEMENT. Otherwise the scope is shadow:
+// refusals come from the pre-existing per-tenant hard gate, and the
+// organization-wide result is logged.
+//
+// The activity switch is read here with the same values the entitlement
+// layer uses ("" or "shadow" off, "enforce" on); anything else stays shadow.
+func orgConcurrencyEnforced(ctx context.Context, tenantID string) bool {
+	if strings.ToLower(strings.TrimSpace(os.Getenv("EVS_PLAN_LIMIT_ENFORCEMENT_ACTIVITY"))) != "enforce" {
+		return false
+	}
+	tier, ok := enterprise.ManagedPlanTier(ctx, tenantID)
+	return ok && enterprise.TierEnforced(tier)
 }
