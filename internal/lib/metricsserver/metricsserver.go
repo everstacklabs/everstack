@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -62,21 +63,45 @@ func Serve(ctx context.Context, ln net.Listener) error {
 // bind failure is logged, never fatal: losing metrics must not take the
 // process down with it.
 func StartFromEnv(ctx context.Context, component string) {
+	startFromEnv(ctx, component, net.Listen)
+}
+
+// started records the one listener this process serves. The services binary
+// runs both its own entry point and the gateway's startAPI, and each calls
+// StartFromEnv; both would serve the same default registry, so the first call
+// binds and later calls reuse it instead of failing on the taken port.
+var started struct {
+	sync.Mutex
+	addr      string
+	component string
+}
+
+// startFromEnv reports whether the process serves /metrics after the call.
+func startFromEnv(ctx context.Context, component string, listen func(network, address string) (net.Listener, error)) bool {
 	addr := AddrFromEnv()
 	if addr == "" {
 		logger.WithFields("component", component).Debug("metrics: listener disabled (" + EnvAddr + " unset)")
-		return
+		return false
 	}
-	ln, err := net.Listen("tcp", addr)
+	started.Lock()
+	defer started.Unlock()
+	if started.addr != "" {
+		logger.WithFields("component", component, "addr", started.addr, "started_by", started.component).
+			Debug("metrics: process already serves /metrics; reusing it")
+		return true
+	}
+	ln, err := listen("tcp", addr)
 	if err != nil {
 		logger.WithFields("component", component, "addr", addr, "error", err.Error()).
 			Error("metrics: listener failed to bind; Prometheus metrics are unavailable")
-		return
+		return false
 	}
-	logger.WithFields("component", component, "addr", ln.Addr().String()).Info("metrics: serving /metrics")
+	started.addr, started.component = ln.Addr().String(), component
+	logger.WithFields("component", component, "addr", started.addr).Info("metrics: serving /metrics")
 	go func() {
 		if err := Serve(ctx, ln); err != nil {
 			logger.WithFields("component", component, "error", err.Error()).Error("metrics: listener stopped")
 		}
 	}()
+	return true
 }

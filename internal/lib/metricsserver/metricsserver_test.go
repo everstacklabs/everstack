@@ -74,3 +74,50 @@ func get(t *testing.T, url string, want int) string {
 	}
 	return string(b)
 }
+
+// The services binary also runs the gateway's startAPI, so both call
+// StartFromEnv in one process. Prod 2026-10-06: the second call tried to bind
+// the same port and logged "listener failed to bind" at ERROR on every boot.
+// Both serve the same default registry, so one listener per process is the
+// whole job: later calls must not bind again.
+func TestStartFromEnvBindsOncePerProcess(t *testing.T) {
+	resetStartedForTest(t)
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.Addr().String()
+	free.Close()
+	t.Setenv(EnvAddr, addr)
+
+	var binds int
+	listen := func(network, address string) (net.Listener, error) {
+		binds++
+		return net.Listen(network, address)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if !startFromEnv(ctx, "services", listen) {
+		t.Fatal("first start did not serve")
+	}
+	if !startFromEnv(ctx, "gateway", listen) {
+		t.Fatal("second start reported metrics unavailable, but the process already serves them")
+	}
+	if binds != 1 {
+		t.Fatalf("bound %d listeners, want exactly one per process", binds)
+	}
+	get(t, "http://"+addr+"/metrics", http.StatusOK)
+}
+
+func resetStartedForTest(t *testing.T) {
+	t.Helper()
+	started.Lock()
+	started.addr, started.component = "", ""
+	started.Unlock()
+	t.Cleanup(func() {
+		started.Lock()
+		started.addr, started.component = "", ""
+		started.Unlock()
+	})
+}
