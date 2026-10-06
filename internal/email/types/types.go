@@ -23,9 +23,12 @@ const (
 	EmailTypeSubscriptionChanged EmailType = "subscription_changed"
 	EmailTypeCreditPurchased     EmailType = "credit_purchased"
 	EmailTypeCreditReversed      EmailType = "credit_reversed"
-	EmailTypeMagicLink           EmailType = "magic_link"
-	EmailTypePasswordReset       EmailType = "password_reset"
-	EmailTypeEmailVerification   EmailType = "email_verification"
+	// Auto top-up: a charge went through, or failed and needs action.
+	EmailTypeAutoTopUpCharged  EmailType = "auto_topup_charged"
+	EmailTypeAutoTopUpFailed   EmailType = "auto_topup_failed"
+	EmailTypeMagicLink         EmailType = "magic_link"
+	EmailTypePasswordReset     EmailType = "password_reset"
+	EmailTypeEmailVerification EmailType = "email_verification"
 	// Saved payment methods (docs/design/payment-methods.md).
 	EmailTypeCardAdded          EmailType = "card_added"
 	EmailTypeCardRemoved        EmailType = "card_removed"

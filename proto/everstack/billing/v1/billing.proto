@@ -842,6 +842,24 @@ message PurchaseCreditsRequest {
   // "/acme/settings/billing?tab=overview"). The server joins it to the
   // configured app origin; absolute URLs are rejected.
   string return_path = 3;
+  // Set when the buyer left the pre-checked auto top-up box ticked: the
+  // terms shown next to it. Absent (unticked) writes no policy. The policy
+  // is written enabled only once this purchase is paid, and only if the
+  // organization has no auto top-up policy yet.
+  optional AutoTopUpConsent auto_top_up = 4;
+}
+
+// AutoTopUpConsent is the disclosed auto top-up terms a buyer agreed to.
+message AutoTopUpConsent {
+  // Whole USD cents. Charge when the balance drops below this.
+  int64 threshold_cents = 1;
+  // Whole USD cents charged per top-up.
+  int64 amount_cents = 2;
+  // Whole USD cents; at most this much is charged per calendar month (UTC).
+  int64 monthly_cap_cents = 3;
+  // The consent wording version the client rendered
+  // (GetCreditPurchaseOptionsResponse.auto_top_up_consent_version).
+  string consent_version = 4;
 }
 
 message PurchaseCreditsResponse {
@@ -880,6 +898,107 @@ message GetCreditPurchaseOptionsResponse {
   repeated int64 presets_usd = 2;
   int64 min_usd = 3;
   int64 max_usd = 4;
+  // True when the Buy dialog should show the pre-checked auto top-up box:
+  // auto top-up is available and the organization has no policy yet.
+  bool offer_auto_top_up = 5;
+  // Defaults for that box: the threshold, and the monthly cap as a multiple
+  // of the amount being bought (the refill amount is the amount bought).
+  int64 auto_top_up_default_threshold_usd = 6;
+  int64 auto_top_up_default_cap_multiple = 7;
+  // Version of the consent wording; send it back in AutoTopUpConsent.
+  string auto_top_up_consent_version = 8;
+}
+
+// ===== Auto top-up (docs/design/auto-top-up.md) =====
+
+enum AutoTopUpStatus {
+  AUTO_TOP_UP_STATUS_UNSPECIFIED = 0;
+  // Not set up, or turned off.
+  AUTO_TOP_UP_STATUS_OFF = 1;
+  // On and healthy.
+  AUTO_TOP_UP_STATUS_ACTIVE = 2;
+  // On, but the last charge failed; retried automatically after a wait.
+  AUTO_TOP_UP_STATUS_ACTION_REQUIRED = 3;
+  // Stopped after repeated failed charges. Saving the settings resumes it.
+  AUTO_TOP_UP_STATUS_PAUSED = 4;
+}
+
+enum AutoTopUpAttemptOutcome {
+  AUTO_TOP_UP_ATTEMPT_OUTCOME_UNSPECIFIED = 0;
+  // Charge sent to the card, not confirmed yet.
+  AUTO_TOP_UP_ATTEMPT_OUTCOME_PENDING = 1;
+  AUTO_TOP_UP_ATTEMPT_OUTCOME_SUCCEEDED = 2;
+  AUTO_TOP_UP_ATTEMPT_OUTCOME_FAILED = 3;
+}
+
+// AutoTopUpAttempt is one auto top-up charge.
+message AutoTopUpAttempt {
+  AutoTopUpAttemptOutcome outcome = 1;
+  int64 amount_micros = 2;
+  google.protobuf.Timestamp attempted_at = 3;
+  // Customer-safe reason and next step, for a failed attempt.
+  string failure_message = 4;
+}
+
+message AutoTopUpPolicy {
+  // False when the organization never set up auto top-up.
+  bool configured = 1;
+  bool enabled = 2;
+  AutoTopUpStatus status = 3;
+  // Micro-dollars (1 USD = 1,000,000).
+  int64 threshold_micros = 4;
+  int64 amount_micros = 5;
+  int64 monthly_cap_micros = 6;
+  // Charged or in flight this calendar month (UTC), and what is left.
+  int64 used_this_month_micros = 7;
+  int64 remaining_this_month_micros = 8;
+  // Pass back as expected_version when saving.
+  int64 version = 9;
+  optional AutoTopUpAttempt last_attempt = 10;
+  // A charge has been sent to the card and is not settled yet.
+  bool charge_in_flight = 11;
+  // Customer-safe explanation of ACTION_REQUIRED or PAUSED.
+  string action_message = 12;
+  // When the next charge may happen after a failure (ACTION_REQUIRED).
+  optional google.protobuf.Timestamp next_attempt_at = 13;
+  // The consent on record.
+  string consent_text = 14;
+  optional google.protobuf.Timestamp consent_at = 15;
+}
+
+message GetAutoTopUpPolicyRequest {
+  string organization_id = 1;
+}
+
+message GetAutoTopUpPolicyResponse {
+  AutoTopUpPolicy policy = 1;
+  // False while auto top-up is switched off for this deployment; the UI
+  // hides it.
+  bool available = 2;
+  // Bounds for the edit dialog, whole USD.
+  int64 min_amount_usd = 3;
+  int64 max_amount_usd = 4;
+  int64 min_threshold_usd = 5;
+  int64 max_monthly_cap_usd = 6;
+  string consent_version = 7;
+}
+
+message SetAutoTopUpPolicyRequest {
+  string organization_id = 1;
+  bool enabled = 2;
+  // Whole USD cents. Required when enabled; ignored when turning off.
+  int64 threshold_cents = 3;
+  int64 amount_cents = 4;
+  int64 monthly_cap_cents = 5;
+  // The version the customer edited (0 when no policy existed). A stale
+  // version is refused with Aborted.
+  int64 expected_version = 6;
+  // The consent wording version the dialog showed. Required when enabled.
+  string consent_version = 7;
+}
+
+message SetAutoTopUpPolicyResponse {
+  AutoTopUpPolicy policy = 1;
 }
 
 // ===== Saved payment methods =====

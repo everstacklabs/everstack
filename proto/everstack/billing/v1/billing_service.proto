@@ -122,6 +122,16 @@ service BillingService {
   // the top-up presets and limits.
   rpc GetCreditPurchaseOptions(GetCreditPurchaseOptionsRequest) returns (GetCreditPurchaseOptionsResponse);
 
+  // GetAutoTopUpPolicy returns the organization's auto top-up settings,
+  // this month's usage of the cap and the last attempt. Any organization
+  // member (docs/design/auto-top-up.md).
+  rpc GetAutoTopUpPolicy(GetAutoTopUpPolicyRequest) returns (GetAutoTopUpPolicyResponse);
+
+  // SetAutoTopUpPolicy turns auto top-up on or off or changes its terms.
+  // Turning it on or editing records consent to the exact terms shown.
+  // A charge already in progress is not affected. Owner or admin only.
+  rpc SetAutoTopUpPolicy(SetAutoTopUpPolicyRequest) returns (SetAutoTopUpPolicyResponse);
+
   // Saved payment methods (docs/design/payment-methods.md). Card data goes
   // from Stripe Elements straight to Stripe; these RPCs only see references
   // and display metadata. Webhooks are the source of truth for the list.
