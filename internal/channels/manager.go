@@ -534,7 +534,11 @@ func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) 
 		return nil
 	}
 
-	if !m.meterMessage(ctx, msg) {
+	// Meter the trusted tenant (the stored channel config), not the one the
+	// inbound message carries.
+	metered := msg
+	metered.TenantID = tenantID
+	if !m.meterMessage(ctx, metered) {
 		return nil
 	}
 
@@ -978,6 +982,10 @@ func (m *ChannelManager) meterMessage(ctx context.Context, msg InboundMessage) b
 		return true // nothing to meter against
 	}
 
+	// This runs on the connector's background context. The tenant comes from
+	// stored channel config, so mark it server-resolved: on a managed gateway
+	// it then resolves the organization's plan instead of CE limits.
+	ctx = enterprise.WithServerResolvedTenant(ctx, msg.TenantID)
 	ent := enterprise.ResolveEntitlements(ctx, m.licenseMonitor)
 	limit, onExceeded := messageCeiling(ent)
 	if onExceeded != meterOff {
@@ -1011,7 +1019,7 @@ func (m *ChannelManager) meterMessage(ctx context.Context, msg InboundMessage) b
 			Warn("channels: failed to record message for metering")
 		return true
 	}
-	m.bumpMessageCount(msg.TenantID)
+	m.bumpMessageCount(enterprise.ResolveCountScope(ctx, msg.TenantID).Key)
 	return true
 }
 
@@ -1033,6 +1041,15 @@ func messageCeiling(ent enterprise.Entitlements) (limit int64, onExceeded overag
 	if ent.Source == "ce" {
 		return limit, meterOff
 	}
+	// Cloud plans block at the cap on every tier (owner decision 2026-10-06:
+	// count limits block, credit does not buy more). The channel is told once
+	// per notice interval and messages resume when the month rolls over.
+	if ent.Source == "managed-plan" {
+		return limit, meterBlock
+	}
+	// Self-hosted licences keep their behaviour: paid tiers keep delivering.
+	// Messages have no overage rate, so there is nothing to bill and nothing
+	// the customer could buy in the moment.
 	if ent.Tier != "free" {
 		return limit, meterWarn
 	}
@@ -1048,33 +1065,42 @@ func messageCeiling(ent enterprise.Entitlements) (limit int64, onExceeded overag
 // chose for limits: a tenant can cross the allowance by up to a TTL's worth of
 // traffic before the meter notices. That matters for a notice, not for
 // billing, which counts rows rather than this number.
+//
+// The count covers the tenant's whole organization on a managed gateway (every
+// tenant id it owns) and is cached per organization.
 func (m *ChannelManager) monthlyMessageCount(ctx context.Context, tenantID string) (int64, error) {
-	month := time.Now().UTC().Format("2006-01")
+	now := time.Now().UTC()
+	month := now.Format("2006-01")
+	scope := enterprise.ResolveCountScope(ctx, tenantID)
+	key := scope.Key
 
 	m.messageCountMu.Lock()
-	if c, ok := m.messageCounts[tenantID]; ok && c.month == month && time.Since(c.fetchedAt) < messageCountTTL {
+	if c, ok := m.messageCounts[key]; ok && c.month == month && time.Since(c.fetchedAt) < messageCountTTL {
 		count := c.count
 		m.messageCountMu.Unlock()
 		return count, nil
 	}
 	m.messageCountMu.Unlock()
 
-	count, err := m.store.CountChannelMessagesThisMonth(ctx, tenantID)
+	count, err := m.store.CountChannelMessagesSince(ctx, scope.Aliases, enterprise.MonthStartUTC(now))
 	if err != nil {
 		return 0, err
 	}
 
 	m.messageCountMu.Lock()
-	m.messageCounts[tenantID] = &cachedMessageCount{count: count, month: month, fetchedAt: time.Now()}
+	m.messageCounts[key] = &cachedMessageCount{count: count, month: month, fetchedAt: time.Now()}
 	m.messageCountMu.Unlock()
 	return count, nil
 }
 
-func (m *ChannelManager) bumpMessageCount(tenantID string) {
+// bumpMessageCount keeps the cached count moving between refreshes so a burst
+// inside one TTL window still trips the allowance. key is the count scope key
+// (the organization on a managed gateway).
+func (m *ChannelManager) bumpMessageCount(key string) {
 	month := time.Now().UTC().Format("2006-01")
 	m.messageCountMu.Lock()
 	defer m.messageCountMu.Unlock()
-	if c, ok := m.messageCounts[tenantID]; ok && c.month == month {
+	if c, ok := m.messageCounts[key]; ok && c.month == month {
 		c.count++
 	}
 }

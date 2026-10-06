@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/billingidentity"
 	"github.com/jmoiron/sqlx"
 	"strings"
 	"testing"
@@ -160,6 +161,67 @@ func TestCountScopeOffManagedGatewayIsTheTenantAlone(t *testing.T) {
 	}
 }
 
+// New checks are Cloud-only: off a managed gateway they never run, so a
+// self-hosted or CE install keeps its behaviour even where CE defaults carry
+// the same cap.
+func TestManagedOnlyChecksSkipSelfHosted(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	saved := CEUsageLimits[UsageTypePersistentAgents]
+	CEUsageLimits[UsageTypePersistentAgents] = 0
+	t.Cleanup(func() { CEUsageLimits[UsageTypePersistentAgents] = saved })
+
+	ctx := contextkeys.WithTenantID(context.Background(), "tenant-abc")
+	if err := CheckLimit(ctx, nil, nil, PersistentAgentsLimit("tenant-abc").Managed()); err != nil {
+		t.Fatalf("managed-only check ran on a self-hosted gateway: %v", err)
+	}
+	if slot, err := ReserveLimitSlot(ctx, nil, nil, PersistentAgentsLimit("tenant-abc").Managed()); err != nil || slot == nil {
+		t.Fatalf("managed-only slot = %v, %v; want a no-op slot", slot, err)
+	}
+	// The same check without the flag still applies the CE cap.
+	if err := CheckLimit(ctx, nil, nil, PersistentAgentsLimit("tenant-abc")); !errors.Is(err, ErrResourceLimit) {
+		t.Fatalf("unflagged check err = %v, want the CE refusal", err)
+	}
+}
+
+// EnforcedManagedPlan answers only for an enforced managed plan; shadow and
+// self-hosted get ok=false, which hosting turns into "no quota".
+func TestEnforcedManagedPlan(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	if _, _, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-abc"); ok {
+		t.Fatal("self-hosted resolved a managed plan")
+	}
+	withManagedGateway(t)
+	withResolver(t, scopedStub{tier: "free", org: "org-1", aliases: []string{"org-1", "tenant-abc"}})
+	withShadow(t, true)
+	if _, _, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-abc"); ok {
+		t.Fatal("a shadow tier must not enforce")
+	}
+	SetEnforcementPolicy(true, nil)
+	ent, scope, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-abc")
+	if !ok || ent.Tier != "free" || scope.Key != "org:org-1" || len(scope.Aliases) != 2 {
+		t.Fatalf("enforced plan = %+v %+v %v", ent, scope, ok)
+	}
+	if limit, capped := ent.Limit(UsageTypeHostedSites); !capped || limit != 3 {
+		t.Fatalf("HOSTED_SITES = %d %v, want 3", limit, capped)
+	}
+}
+
+type scopedStub struct {
+	tier    string
+	org     string
+	aliases []string
+}
+
+func (s scopedStub) PlanTier(context.Context, string) (string, bool) { return s.tier, true }
+
+func (s scopedStub) ResolveOrgScope(context.Context, string) (OrgScope, error) {
+	return OrgScope{OrganizationID: s.org, Tier: s.tier, Aliases: s.aliases}, nil
+}
+
 // A failed organization lookup on Cloud must not fail open: the request gets
 // Starter caps, and the error is not cached, so the next request retries.
 func TestTransientLookupErrorGetsStarterCapsAndIsNotCached(t *testing.T) {
@@ -230,6 +292,38 @@ func TestDetachedPathsKeepTheirPreviousCaps(t *testing.T) {
 	if !ShouldEnforceCELimits(marked, nil) {
 		t.Fatal("CE limits must still apply on detached paths")
 	}
+}
+
+// Hosting follows the same rule as every other cap: a tenant that resolves no
+// live organization (or whose lookup failed) gets the Starter quota on its
+// own sites, never unlimited.
+func TestEnforcedManagedPlanGivesUnresolvedTenantsStarterQuota(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, failingScopeResolver{})
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	ent, scope, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-gone")
+	if !ok || ent.Tier != "free" || ent.Source != "managed-unresolved" {
+		t.Fatalf("unresolved hosting plan = %+v, %v; want Starter (managed-unresolved)", ent, ok)
+	}
+	if limit, capped := ent.Limit(UsageTypeHostedSites); !capped || limit != 3 {
+		t.Fatalf("HOSTED_SITES = %d %v, want the Starter cap 3", limit, capped)
+	}
+	if scope.Key != "tenant-gone" || len(scope.Aliases) != 1 {
+		t.Fatalf("scope = %+v, want the tenant alone", scope)
+	}
+}
+
+type failingScopeResolver struct{}
+
+func (failingScopeResolver) PlanTier(context.Context, string) (string, bool) { return "", false }
+
+func (failingScopeResolver) ResolveOrgScope(context.Context, string) (OrgScope, error) {
+	return OrgScope{}, billingidentity.ErrNoOrganization
 }
 
 // A platform DB outage must not drop a paying org to Starter caps: the last
@@ -314,4 +408,33 @@ func TestUnresolvableOrgScopeFailsClosed(t *testing.T) {
 	if !strings.Contains(err.Error(), "try again") {
 		t.Fatalf("message %q must say the refusal is temporary", err.Error())
 	}
+}
+
+// Hosting fails closed like every other cap: when the organization cannot be
+// resolved because the lookup failed (no last known good answer), the quota
+// is unavailable rather than counted over the tenant's own sites only.
+func TestEnforcedManagedPlanFailsClosedOnLookupError(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, transientScopeResolver{})
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	if _, _, ok, err := EnforcedManagedPlan(context.Background(), "tenant-x"); ok || !errors.Is(err, ErrLimitCheckUnavailable) {
+		t.Fatalf("ok=%v err=%v, want ErrLimitCheckUnavailable", ok, err)
+	}
+	SetShadowEnforcement(true)
+	if _, _, ok, err := EnforcedManagedPlan(context.Background(), "tenant-x"); ok || err != nil {
+		t.Fatalf("shadow: ok=%v err=%v, want no quota and no error", ok, err)
+	}
+}
+
+type transientScopeResolver struct{}
+
+func (transientScopeResolver) PlanTier(context.Context, string) (string, bool) { return "", false }
+
+func (transientScopeResolver) ResolveOrgScope(context.Context, string) (OrgScope, error) {
+	return OrgScope{}, errors.New("connection refused")
 }

@@ -28,6 +28,15 @@ type LimitCheck struct {
 	Args     []interface{}
 	// Delta is how many resources the request creates (batch size, min 1).
 	Delta int64
+	// ManagedOnly applies the check on a managed (Cloud) gateway only. New
+	// checks use it so self-hosted and CE installs keep their behaviour.
+	ManagedOnly bool
+}
+
+// Managed returns c restricted to managed gateways.
+func (c LimitCheck) Managed() LimitCheck {
+	c.ManagedOnly = true
+	return c
 }
 
 func (c LimitCheck) args(scope CountScope) []interface{} {
@@ -44,6 +53,9 @@ func (c LimitCheck) delta() int64 {
 // CheckLimit is the unserialized creation-time gate: COUNT then compare.
 // Prefer ReserveLimitSlot where two concurrent creates could both pass.
 func CheckLimit(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, c LimitCheck) error {
+	if c.ManagedOnly && !ManagedGateway() {
+		return nil
+	}
 	ent := ResolveEntitlements(ctx, monitor)
 	limit, capped := ent.Limit(c.Type)
 	if !capped {
@@ -72,6 +84,9 @@ func PrecheckLimit(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, c L
 // ReserveLimitSlot is CheckLimit serialized per (organization, limit type)
 // with an advisory lock; see ReserveResourceSlot for the slot lifecycle.
 func ReserveLimitSlot(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, c LimitCheck) (*ResourceSlot, error) {
+	if c.ManagedOnly && !ManagedGateway() {
+		return &ResourceSlot{}, nil
+	}
 	ent := ResolveEntitlements(ctx, monitor)
 	limit, capped := ent.Limit(c.Type)
 	if !capped {

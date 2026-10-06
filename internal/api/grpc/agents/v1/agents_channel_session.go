@@ -348,7 +348,7 @@ func (s *Server) buildChannelSessionLoop(
 	}
 
 	// Spawn + sandbox config
-	spawnConfig := agenttools.ParseSpawnConfig(agentConfig)
+	spawnConfig := agenttools.PlanSpawnConfig(ctx, agenttools.ParseSpawnConfig(agentConfig))
 	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
 	executionMode, persistenceMode, templateConfigured := classifySessionModes(agentConfig, sandboxConfig)
 	loopInput.ExecutionMode = executionMode
