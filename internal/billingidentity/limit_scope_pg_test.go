@@ -123,6 +123,33 @@ func sameSet(got, want []string) bool {
 	return true
 }
 
+// The exemption comes only from organizations.plan_limit_exempt, and only for
+// the organization that owns the tenant. A gateway deployed before the
+// services migration (no column yet) reads FALSE rather than failing.
+func TestPGResolveLimitScopeReadsTheExemptFlag(t *testing.T) {
+	db := seedLimitScope(t)
+	ctx := context.Background()
+
+	scope, err := ResolveLimitScope(ctx, db, scopeInstA)
+	if err != nil || scope.Exempt {
+		t.Fatalf("before the column exists: scope = %+v, %v; want not exempt, no error", scope, err)
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tenant := range []string{scopeOrgA, scopeInstA} {
+		scope, err := ResolveLimitScope(ctx, db, tenant)
+		if err != nil || !scope.Exempt {
+			t.Fatalf("A via %s: scope = %+v, %v; want exempt", tenant, scope, err)
+		}
+	}
+	if scope, err := ResolveLimitScope(ctx, db, scopeTenantB); err != nil || scope.Exempt {
+		t.Fatalf("B: scope = %+v, %v; another organization's flag must not apply", scope, err)
+	}
+}
+
 // An instance deleted from managed_instances whose tenant_config row was left
 // behind must not resolve as live, and its id is not counted for the org.
 func TestPGDeletedInstanceWithLeftoverTenantConfigDoesNotResolve(t *testing.T) {

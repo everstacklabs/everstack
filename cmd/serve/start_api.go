@@ -727,6 +727,24 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				logger.WithFields("overrides", rawPolicy).Info("entitlements: managed plan limits are ENFORCED with per-tier exceptions")
 			}
 		}
+		// Activity caps (MESSAGES_MONTHLY, CONCURRENT_RUNNING,
+		// CONCURRENT_SANDBOXES, CONCURRENT_BROWSERS, SPAWN_DEPTH) have their
+		// own switch and stay shadow (logged only) unless
+		// EVS_PLAN_LIMIT_ENFORCEMENT_ACTIVITY=enforce. The sandbox and browser
+		// concurrency hard gates are enforced by their own subsystems and are
+		// not affected by this switch.
+		rawActivity := os.Getenv("EVS_PLAN_LIMIT_ENFORCEMENT_ACTIVITY")
+		activity, activityErr := enterprise.ParseActivityEnforcement(rawActivity)
+		if activityErr != nil {
+			logger.WithFields("error", activityErr.Error(), "value", rawActivity).
+				Error("entitlements: invalid activity enforcement mode, keeping activity caps in shadow")
+		}
+		enterprise.SetActivityEnforcement(activity)
+		if activity {
+			logger.Info("entitlements: activity plan caps are ENFORCED")
+		} else {
+			logger.Info("entitlements: activity plan caps resolve in shadow mode (reported, not enforced)")
+		}
 	}
 
 	// Initialize CQRS system and inject into context for downstream services/middleware

@@ -29,6 +29,9 @@ type OrgScope struct {
 	OrganizationID string
 	Tier           string
 	Aliases        []string
+	// Exempt is an internal organization: no plan cap applies. Read from a
+	// column only migrations and ops tooling write.
+	Exempt bool
 	// DeletedAliases are the organization's deleted instances: excluded from
 	// counts, except for hosted sites still awaiting takedown.
 	DeletedAliases []string
@@ -179,6 +182,7 @@ func resolveOrgScopeFromDB(ctx context.Context, r *dbPlanTierResolver, tenantID 
 	scope, err := billingidentity.ResolveLimitScope(ctx, r.db, tenantID)
 	switch {
 	case err == nil:
+		return OrgScope{OrganizationID: scope.ID, Tier: scope.Tier, Aliases: scope.Aliases, Exempt: scope.Exempt, DeletedAliases: scope.DeletedAliases}, nil
 	case errors.Is(err, billingidentity.ErrContestedTenant):
 		// Two organizations claim this tenant id. Counting it for either would
 		// put one customer's objects in the other's cap, so it gets neither.
@@ -218,6 +222,9 @@ func EnforcedManagedPlan(ctx context.Context, tenantID string) (ent Entitlements
 		}
 		return Entitlements{}, CountScope{}, false, nil
 	}
+	if err == nil && org.Exempt {
+		return Entitlements{}, CountScope{}, false, nil // internal organization: no quota
+	}
 	if err != nil || org.Tier == "" {
 		// No live organization, or the lookup failed: Starter quota on the
 		// tenant's own rows, never unlimited.
@@ -235,5 +242,22 @@ func EnforcedManagedPlan(ctx context.Context, tenantID string) (ent Entitlements
 		reportShadowLimits(tenantID, org.Tier, limits)
 		return Entitlements{}, CountScope{}, false, nil
 	}
+	limits = enforcedClasses(tenantID, org.Tier, limits)
 	return Entitlements{Tier: org.Tier, Source: source, Limits: limits}, scope, true, nil
+}
+
+// managedTenantExempt reports whether the request's tenant belongs to an
+// internal organization exempt from plan caps. The answer comes from the
+// cached organization lookup only; nothing on the request can set it.
+func managedTenantExempt(ctx context.Context) bool {
+	resolver, ok := currentPlanResolver().(OrgScopeResolver)
+	if !ok || resolver == nil {
+		return false
+	}
+	tenantID := contextkeys.GetTenantID(ctx)
+	if tenantID == "" {
+		return false
+	}
+	scope, err := resolver.ResolveOrgScope(ctx, tenantID)
+	return err == nil && scope.Exempt
 }

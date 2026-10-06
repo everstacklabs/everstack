@@ -24,11 +24,34 @@ type LimitScope struct {
 	// Deleted instances are excluded (their objects are unreachable and must
 	// not hold the cap), and so is any id another organization also claims.
 	Aliases []string
+	// Exempt marks an internal organization: plan caps do not apply. It is
+	// read from organizations.plan_limit_exempt, which only migrations and
+	// ops tooling write; no customer API can reach it.
+	Exempt bool
 	// DeletedAliases are the organization's deleted managed instances (not
 	// claimed by any other organization). Their objects no longer count, but
 	// their hosted sites do until the takedown sweep has removed them.
 	DeletedAliases []string
 }
+
+// activeOwnersQuery lists the organizations that claim a tenant id for new
+// allocations. plan_limit_exempt is read through to_jsonb so a gateway that
+// deploys before the services migration adds the column reads FALSE instead
+// of failing every lookup. A soft-deleted managed instance claims nothing here, so it
+// cannot regain an allocation scope. LIMIT 2 is enough to detect ambiguity.
+const activeOwnersQuery = `
+	SELECT o.id::text AS organization_id, LOWER(TRIM(o.plan_tier)) AS plan_tier,
+	       COALESCE((to_jsonb(o) ->> 'plan_limit_exempt')::boolean, FALSE) AS plan_limit_exempt
+	FROM everstack.organizations AS o
+	WHERE o.id::text = $1
+	   OR EXISTS (SELECT 1 FROM everstack.managed_instances AS mi
+	              WHERE mi.organization_id = o.id AND mi.deleted_at IS NULL AND mi.id::text = $1)
+	   OR EXISTS (SELECT 1 FROM everstack.tenant_config AS tc
+	              WHERE tc.organization_id = o.id AND tc.instance_id::text = $1
+	                AND NOT EXISTS (SELECT 1 FROM everstack.managed_instances AS gone
+	                                WHERE gone.id = tc.instance_id AND gone.deleted_at IS NOT NULL))
+	ORDER BY o.id
+	LIMIT 2`
 
 // uncontestedAliasesQuery lists an organization's LIVE aliases (its own id,
 // managed instances that are not deleted, and tenant_config instances whose
@@ -95,6 +118,10 @@ func ResolveLimitScope(ctx context.Context, db *sqlx.DB, tenantID string) (Limit
 		return LimitScope{}, fmt.Errorf("managed organization database and tenant ID are required")
 	}
 
+	var owners []struct {
+		Organization
+		Exempt bool `db:"plan_limit_exempt"`
+	}
 	if err := db.SelectContext(ctx, &owners, activeOwnersQuery, tenantID); err != nil {
 		return LimitScope{}, fmt.Errorf("resolve tenant owner: %w", err)
 	}
@@ -107,6 +134,9 @@ func ResolveLimitScope(ctx context.Context, db *sqlx.DB, tenantID string) (Limit
 	}
 
 	var aliases []string
+	if err := db.SelectContext(ctx, &aliases, uncontestedAliasesQuery, owners[0].Organization.ID); err != nil {
+		return LimitScope{}, fmt.Errorf("list organization aliases: %w", err)
+	}
 	var deletedAliases []string
 	if err := db.SelectContext(ctx, &deletedAliases, deletedAliasesQuery, owners[0].ID); err != nil {
 		return LimitScope{}, fmt.Errorf("list deleted organization aliases: %w", err)
@@ -127,4 +157,5 @@ func ResolveLimitScope(ctx context.Context, db *sqlx.DB, tenantID string) (Limit
 		// organization's alone.
 		return LimitScope{}, ErrContestedTenant
 	}
+	return LimitScope{Organization: owners[0].Organization, Aliases: aliases, Exempt: owners[0].Exempt, DeletedAliases: deletedAliases}, nil
 }

@@ -419,3 +419,72 @@ func (r *dbPlanTierResolver) store(tenantID string, scope OrgScope, err error) {
 
 // timeNow is a seam for tests.
 var timeNow = time.Now
+
+// --- Enforcement classes ---------------------------------------------------
+
+// Plan caps come in two classes with separate switches (owner decision
+// 2026-10-06):
+//
+//   - creation caps (AGENTS, PERSISTENT_AGENTS, DATASET_ITEMS,
+//     EVAL_RUNS_MONTHLY, ANNOTATION_QUEUES, CHANNELS, CHANNEL_BINDINGS,
+//     HOSTED_SITES, HOSTING_STORAGE_BYTES) follow the tier policy above
+//     (EVS_PLAN_LIMIT_ENFORCEMENT);
+//   - activity caps, which gate work on objects a customer already has,
+//     follow EVS_PLAN_LIMIT_ENFORCEMENT_ACTIVITY and default to shadow.
+//
+// The sandbox and browser concurrency hard gates predate this policy and
+// are enforced by the sandbox manager and browser pool themselves; this
+// switch never loosens them.
+var activityUsageTypes = map[UsageType]bool{
+	UsageTypeMessagesMonthly:     true,
+	UsageTypeConcurrentRunning:   true,
+	UsageTypeConcurrentSandboxes: true,
+	UsageTypeConcurrentBrowsers:  true,
+	UsageTypeSpawnDepth:          true,
+}
+
+// IsActivityUsageType reports whether t is an activity cap.
+func IsActivityUsageType(t UsageType) bool { return activityUsageTypes[t] }
+
+var activityEnforced atomic.Bool
+
+// SetActivityEnforcement switches the activity class between shadow (false,
+// the default) and enforcing. Safe to call at runtime.
+func SetActivityEnforcement(enforce bool) { activityEnforced.Store(enforce) }
+
+// ActivityEnforced reports whether activity caps are applied.
+func ActivityEnforced() bool { return activityEnforced.Load() }
+
+// ParseActivityEnforcement parses EVS_PLAN_LIMIT_ENFORCEMENT_ACTIVITY: ""
+// or "shadow" report only (the default), "enforce" applies the activity caps
+// for every tier whose creation caps are enforced. Anything else is an
+// error; the caller keeps shadow.
+func ParseActivityEnforcement(s string) (bool, error) {
+	switch normalizeTier(s) {
+	case "", "shadow":
+		return false, nil
+	case "enforce":
+		return true, nil
+	}
+	return false, fmt.Errorf("invalid activity enforcement mode %q (want enforce|shadow)", s)
+}
+
+// enforcedClasses returns the limits that apply for an enforced tier: the
+// activity caps are removed (and reported as shadow) unless the activity
+// class is enforced too.
+func enforcedClasses(tenantID, tier string, limits map[UsageType]int64) map[UsageType]int64 {
+	if ActivityEnforced() {
+		return limits
+	}
+	kept := make(map[UsageType]int64, len(limits))
+	shadow := map[UsageType]int64{}
+	for t, v := range limits {
+		if activityUsageTypes[t] {
+			shadow[t] = v
+			continue
+		}
+		kept[t] = v
+	}
+	reportShadowLimits(tenantID, tier, shadow)
+	return kept
+}

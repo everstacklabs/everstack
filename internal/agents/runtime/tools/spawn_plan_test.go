@@ -21,10 +21,12 @@ func enforcedManagedTier(t *testing.T, tier string) context.Context {
 	enterprise.SetManagedGateway(true)
 	enterprise.SetPlanTierResolver(spawnTierStub{tier: tier})
 	enterprise.SetEnforcementPolicy(true, nil)
+	enterprise.SetActivityEnforcement(true)
 	t.Cleanup(func() {
 		enterprise.SetManagedGateway(false)
 		enterprise.SetPlanTierResolver(nil)
 		enterprise.SetShadowEnforcement(true)
+		enterprise.SetActivityEnforcement(false)
 	})
 	return contextkeys.WithAuthenticatedAPIKey(context.Background(), "tenant-a", "verified-key-hash")
 }
@@ -63,5 +65,16 @@ func TestPlanSpawnConfigLeavesSelfHostedAlone(t *testing.T) {
 	cfg := DefaultSpawnConfig()
 	if got := PlanSpawnConfig(context.Background(), cfg); got.MaxDepth != cfg.MaxDepth || got.PlanCapped {
 		t.Fatalf("self-hosted config changed: %+v", got)
+	}
+}
+
+// SPAWN_DEPTH is an activity cap: while the activity class is in shadow
+// (the default), an enforced creation policy leaves spawn depth untouched.
+func TestPlanSpawnConfigIsShadowUntilActivityCapsAreEnforced(t *testing.T) {
+	ctx := enforcedManagedTier(t, "free")
+	enterprise.SetActivityEnforcement(false)
+	cfg := DefaultSpawnConfig()
+	if got := PlanSpawnConfig(ctx, cfg); got.MaxDepth != cfg.MaxDepth || got.PlanCapped {
+		t.Fatalf("activity shadow changed spawn depth: %+v", got)
 	}
 }

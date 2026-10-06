@@ -127,6 +127,7 @@ func resolveEntitlements(ctx context.Context, monitor LicenseMonitor) Entitlemen
 	if tc := tenant.ConfigFromContext(ctx); tc != nil {
 		if tc.PlanTier != nil && *tc.PlanTier != "" {
 			if limits, ok := planLimitsForTier(*tc.PlanTier); ok {
+				limits = enforcedClasses(tc.InstanceID, *tc.PlanTier, limits)
 				return Entitlements{Tier: *tc.PlanTier, Source: "managed-plan", Limits: limits}
 			}
 			// Unknown tier string or unparseable plans data: fail open for
@@ -174,12 +175,17 @@ func resolveEntitlements(ctx context.Context, monitor LicenseMonitor) Entitlemen
 			// instance whose key still authenticates, an orphan or contested
 			// id) or whose lookup failed gets Starter caps, never unlimited.
 			tier, source = "free", "managed-unresolved"
+		} else if managedTenantExempt(ctx) {
+			// Internal organizations (the organization exempt flag, set
+			// only by migration or ops tooling) run without plan caps.
+			return Entitlements{Tier: tier, Source: "managed-exempt"}
 		}
 		if limits, found := planLimitsForTier(tier); found {
 			if !TierEnforced(tier) {
 				reportShadowLimits(contextkeys.GetTenantID(ctx), tier, limits)
 				return Entitlements{Tier: tier, Source: "managed-shadow"}
 			}
+			limits = enforcedClasses(contextkeys.GetTenantID(ctx), tier, limits)
 			return Entitlements{Tier: tier, Source: source, Limits: limits}
 		}
 		logger.Warnf("entitlements: resolved unknown plan tier %q for managed tenant, applying managed bypass", tier)
