@@ -62,6 +62,9 @@ type CountScope struct {
 	// Aliases are the tenant ids whose rows count. Never empty for a
 	// non-empty tenant id.
 	Aliases []string
+	// DeletedAliases are the organization's deleted instances. Only hosted
+	// sites count them (until the takedown sweep removes their sites).
+	DeletedAliases []string
 }
 
 // Arg returns the alias list bound for a query whose tenant column is typed
@@ -222,6 +225,7 @@ func EnforcedManagedPlan(ctx context.Context, tenantID string) (ent Entitlements
 		source = "managed-unresolved"
 		scope = CountScope{Key: strings.TrimSpace(tenantID), Aliases: []string{strings.TrimSpace(tenantID)}}
 	} else {
+		scope = CountScope{Key: "org:" + org.OrganizationID, Aliases: org.Aliases, DeletedAliases: org.DeletedAliases}
 	}
 	limits, found := planLimitsForTier(org.Tier)
 	if !found {
