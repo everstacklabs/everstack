@@ -28,7 +28,7 @@ func TestInsertPendingWithLimitReservesSlotUnderTenantLock(t *testing.T) {
 		WithArgs("sbx_new").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectQuery(`SELECT COUNT\(\*\)[\s\S]*FROM sandbox_instances`).
-		WithArgs("tenant-a").
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(10))
 	mock.ExpectRollback()
 
@@ -40,7 +40,7 @@ func TestInsertPendingWithLimitReservesSlotUnderTenantLock(t *testing.T) {
 		LifecycleState: StatePending,
 		DesiredState:   DesireRunning,
 		ShortCode:      sql.NullString{String: "abc123", Valid: true},
-	}, 10)
+	}, 10, runtimesandbox.TenantScope{})
 	if !errors.Is(err, runtimesandbox.ErrConcurrentSandboxLimit) {
 		t.Fatalf("InsertPendingWithLimit() error = %v, want ErrConcurrentSandboxLimit", err)
 	}

@@ -504,14 +504,15 @@ func (s *Server) createSandboxAsync(
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	concurrentLimit := s.sandboxMgr.ConcurrentSandboxLimit(tenantID)
-	inserted, err := s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit)
+	concurrencyScope := s.sandboxMgr.ConcurrencyScope(insCtx, tenantID)
+	inserted, err := s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit, concurrencyScope)
 	if errors.Is(err, sandboxlc.ErrTerminalRow) {
 		// A previous sandbox with this id terminated; can't resurrect.
 		// Append a uniqueness suffix and try once more — most callers
 		// use a fresh sessionID per Create so this is rare, but we
 		// avoid hard-failing on the user's click.
 		row.ID = row.ID + "_" + uuid.New().String()[:6]
-		inserted, err = s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit)
+		inserted, err = s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit, concurrencyScope)
 	}
 	if err != nil {
 		logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
