@@ -189,15 +189,18 @@ func (r *Repository) InsertPending(ctx context.Context, row Row) (Row, error) {
 	return existing, nil
 }
 
-// InsertPendingWithLimit serializes plan-slot reservations per tenant across
-// gateway replicas. The advisory lock and pending-row insert share one
-// transaction, so two simultaneous requests for the final slot cannot both
-// pass the count.
+// InsertPendingWithLimit serializes plan-slot reservations per concurrency
+// scope (the tenant's organization on a managed gateway, the tenant alone
+// elsewhere) across gateway replicas. The advisory lock and pending-row insert
+// share one transaction, so two simultaneous requests for the final slot, even
+// from two instances of one organization, cannot both pass the count.
 func (r *Repository) InsertPendingWithLimit(
 	ctx context.Context,
 	row Row,
 	limit int,
+	scope runtimesandbox.TenantScope,
 ) (Row, error) {
+	scope = scopeIncluding(scope, row.TenantID)
 	if limit == runtimesandbox.UnlimitedSandboxLimit {
 		return r.InsertPending(ctx, row)
 	}
@@ -225,7 +228,7 @@ func (r *Repository) InsertPendingWithLimit(
 		if _, err := tx.ExecContext(
 			ctx,
 			`SELECT pg_advisory_xact_lock(hashtext($1))`,
-			"sandbox-concurrency:"+row.TenantID,
+			scope.LockName(),
 		); err != nil {
 			rollback()
 			return Row{}, fmt.Errorf("InsertPendingWithLimit: lock tenant: %w", err)
@@ -810,10 +813,14 @@ func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) er
 // SetDesiredStateWithLimit applies a running/revive request under the same
 // cross-replica tenant lock used by creates. Non-running desired states do not
 // consume a new slot and use the ordinary path.
+//
+// scope is the concurrency scope of the sandbox's tenant; a zero scope counts
+// the sandbox's own tenant alone.
 func (r *Repository) SetDesiredStateWithLimit(
 	ctx context.Context,
 	id, desired string,
 	limit int,
+	scope runtimesandbox.TenantScope,
 ) error {
 	if desired != DesireRunning || limit == runtimesandbox.UnlimitedSandboxLimit {
 		return r.SetDesiredState(ctx, id, desired)
@@ -835,10 +842,11 @@ func (r *Repository) SetDesiredStateWithLimit(
 		}
 		return fmt.Errorf("SetDesiredStateWithLimit: resolve tenant: %w", err)
 	}
+	scope = scopeIncluding(scope, tenantID)
 	if _, err := tx.ExecContext(
 		ctx,
 		`SELECT pg_advisory_xact_lock(hashtext($1))`,
-		"sandbox-concurrency:"+tenantID,
+		scope.LockName(),
 	); err != nil {
 		return fmt.Errorf("SetDesiredStateWithLimit: lock tenant: %w", err)
 	}
@@ -972,3 +980,16 @@ func nextBackoffAt(attempts int) time.Time {
 
 // (pq.Array is used directly in ClaimDue's stampQ now — the local
 // shim was reinventing what lib/pq already does correctly.)
+
+// scopeIncluding returns scope, or the tenant alone when scope is empty, and
+// always includes tenantID so a sandbox's own tenant is never left uncounted.
+func scopeIncluding(scope runtimesandbox.TenantScope, tenantID string) runtimesandbox.TenantScope {
+	if scope.Key == "" || len(scope.Aliases) == 0 {
+		return runtimesandbox.SingleTenantScope(tenantID)
+	}
+	if scope.Contains(tenantID) {
+		return scope
+	}
+	scope.Aliases = append(append([]string(nil), scope.Aliases...), tenantID)
+	return scope
+}

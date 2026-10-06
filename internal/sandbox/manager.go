@@ -101,6 +101,11 @@ type SandboxManager struct {
 	// concept.
 	tenantTierResolver atomic.Pointer[func(tenantID string) string]
 
+	// tenantScopeResolver widens the CONCURRENT_SANDBOXES count from one
+	// tenant id to its whole organization on a managed gateway. Nil counts
+	// the tenant alone (self-hosted).
+	tenantScopeResolver atomic.Pointer[scopeResolverHolder]
+
 	// sandboxBillingResolver reports whether a managed tenant may allocate
 	// paid sandbox compute. Nil means this is a self-hosted/local manager where
 	// central Everstack billing does not apply.
@@ -789,7 +794,9 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	}
 
 	requestedSandboxID := fmt.Sprintf("wks_%s", agentID)
-	if err := m.RequireConcurrentSandboxSlot(ctx, tenantID, requestedSandboxID); err != nil {
+	// Resolved before m.mu: the resolver may query the platform database.
+	scope := m.ConcurrencyScope(ctx, tenantID)
+	if err := m.requireConcurrentSandboxSlotIn(ctx, tenantID, scope, requestedSandboxID); err != nil {
 		return nil, err
 	}
 
@@ -899,7 +906,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	if limit := m.ConcurrentSandboxLimit(tenantID); limit != UnlimitedSandboxLimit {
 		used := 0
 		for _, candidate := range m.instancesBySandbox {
-			if sandboxReservesConcurrentSlot(candidate, tenantID, sandboxID) {
+			if sandboxReservesConcurrentSlot(candidate, scope, sandboxID) {
 				used++
 			}
 		}
@@ -1522,7 +1529,9 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	}
 
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
-	if err := m.RequireConcurrentSandboxSlot(ctx, tenantID, requestedSandboxID); err != nil {
+	// Resolved before m.mu: the resolver may query the platform database.
+	scope := m.ConcurrencyScope(ctx, tenantID)
+	if err := m.requireConcurrentSandboxSlotIn(ctx, tenantID, scope, requestedSandboxID); err != nil {
 		return nil, err
 	}
 
@@ -1585,7 +1594,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if limit := m.ConcurrentSandboxLimit(tenantID); limit != UnlimitedSandboxLimit {
 		used := 0
 		for _, candidate := range m.instancesBySandbox {
-			if sandboxReservesConcurrentSlot(candidate, tenantID, requestedSandboxID) {
+			if sandboxReservesConcurrentSlot(candidate, scope, requestedSandboxID) {
 				used++
 			}
 		}
@@ -2926,16 +2935,26 @@ func (m *SandboxManager) ConcurrentSandboxLimit(tenantID string) int {
 }
 
 // ConcurrentSandboxCount reports sandboxes that currently reserve compute
-// capacity. Pending creates count immediately; sleeping, stopped, archived,
-// failed, and terminated rows do not. The DB and in-memory IDs are unioned so
-// a just-created placeholder cannot slip through the short persistence gap.
+// capacity across the tenant's concurrency scope (its whole organization on a
+// managed gateway). Pending creates count immediately; sleeping, stopped,
+// archived, failed, and terminated rows do not. The DB and in-memory IDs are
+// unioned so a just-created placeholder cannot slip through the short
+// persistence gap.
 func (m *SandboxManager) ConcurrentSandboxCount(
 	ctx context.Context,
 	tenantID string,
 	excludeSandboxID string,
 ) (int, error) {
+	return m.concurrentSandboxCountIn(ctx, m.ConcurrencyScope(ctx, tenantID), excludeSandboxID)
+}
+
+func (m *SandboxManager) concurrentSandboxCountIn(
+	ctx context.Context,
+	scope TenantScope,
+	excludeSandboxID string,
+) (int, error) {
 	ids := make(map[string]struct{})
-	if m != nil && m.db != nil && strings.TrimSpace(tenantID) != "" {
+	if m != nil && m.db != nil && scope.Key != "" {
 		var persisted []string
 		for _, id := range persisted {
 			ids[id] = struct{}{}
@@ -2945,7 +2964,7 @@ func (m *SandboxManager) ConcurrentSandboxCount(
 	if m != nil {
 		m.mu.RLock()
 		for _, inst := range m.instancesBySandbox {
-			if sandboxReservesConcurrentSlot(inst, tenantID, excludeSandboxID) {
+			if sandboxReservesConcurrentSlot(inst, scope, excludeSandboxID) {
 				ids[inst.ID] = struct{}{}
 			}
 		}
@@ -2955,17 +2974,26 @@ func (m *SandboxManager) ConcurrentSandboxCount(
 }
 
 // RequireConcurrentSandboxSlot fails before any backend allocation when the
-// tenant has exhausted its per-instance plan quota.
+// tenant's organization has exhausted its plan quota.
 func (m *SandboxManager) RequireConcurrentSandboxSlot(
 	ctx context.Context,
 	tenantID string,
+	excludeSandboxID string,
+) error {
+	return m.requireConcurrentSandboxSlotIn(ctx, tenantID, m.ConcurrencyScope(ctx, tenantID), excludeSandboxID)
+}
+
+func (m *SandboxManager) requireConcurrentSandboxSlotIn(
+	ctx context.Context,
+	tenantID string,
+	scope TenantScope,
 	excludeSandboxID string,
 ) error {
 	limit := m.ConcurrentSandboxLimit(tenantID)
 	if limit == UnlimitedSandboxLimit {
 		return nil
 	}
-	used, err := m.ConcurrentSandboxCount(ctx, tenantID, excludeSandboxID)
+	used, err := m.concurrentSandboxCountIn(ctx, scope, excludeSandboxID)
 	if err != nil {
 		return err
 	}
@@ -2982,13 +3010,13 @@ func (m *SandboxManager) RequireConcurrentSandboxSlot(
 
 func sandboxReservesConcurrentSlot(
 	inst *Instance,
-	tenantID string,
+	scope TenantScope,
 	excludeSandboxID string,
 ) bool {
 	if inst == nil || inst.ID == excludeSandboxID {
 		return false
 	}
-	if strings.TrimSpace(tenantID) != "" && inst.Config.TenantID != tenantID {
+	if !scope.Contains(inst.Config.TenantID) {
 		return false
 	}
 	if !inst.BillingStartedAt.IsZero() && inst.BillingEndedAt.IsZero() {
