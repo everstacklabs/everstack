@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/billingidentity"
 	"github.com/jmoiron/sqlx"
 	"strings"
 	"testing"
@@ -176,6 +177,9 @@ func TestExemptOrganizationSkipsPlanCaps(t *testing.T) {
 	if err := CheckLimit(verifiedTenantCtx("tenant-internal"), nil, nil, AgentsLimit("tenant-internal")); err != nil {
 		t.Fatalf("exempt org refused: %v", err)
 	}
+	if _, _, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-internal"); ok {
+		t.Fatal("hosting must not apply a quota to an exempt org")
+	}
 
 	withResolver(t, exemptStub{exempt: false})
 	if ent := ResolveEntitlements(verifiedTenantCtx("tenant-customer"), nil); ent.Source != "managed-plan" {
@@ -278,10 +282,17 @@ func TestEnforcedManagedPlan(t *testing.T) {
 	if IsDev() {
 		t.Skip("dev builds resolve everything unlimited")
 	}
+	if _, _, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-abc"); ok {
+		t.Fatal("self-hosted resolved a managed plan")
+	}
 	withManagedGateway(t)
 	withResolver(t, scopedStub{tier: "free", org: "org-1", aliases: []string{"org-1", "tenant-abc"}})
 	withShadow(t, true)
+	if _, _, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-abc"); ok {
+		t.Fatal("a shadow tier must not enforce")
+	}
 	SetEnforcementPolicy(true, nil)
+	ent, scope, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-abc")
 	if !ok || ent.Tier != "free" || scope.Key != "org:org-1" || len(scope.Aliases) != 2 {
 		t.Fatalf("enforced plan = %+v %+v %v", ent, scope, ok)
 	}
@@ -385,6 +396,7 @@ func TestEnforcedManagedPlanGivesUnresolvedTenantsStarterQuota(t *testing.T) {
 	SetEnforcementPolicy(true, nil)
 	t.Cleanup(func() { SetShadowEnforcement(true) })
 
+	ent, scope, ok, _ := EnforcedManagedPlan(context.Background(), "tenant-gone")
 	if !ok || ent.Tier != "free" || ent.Source != "managed-unresolved" {
 		t.Fatalf("unresolved hosting plan = %+v, %v; want Starter (managed-unresolved)", ent, ok)
 	}
@@ -401,4 +413,117 @@ type failingScopeResolver struct{}
 func (failingScopeResolver) PlanTier(context.Context, string) (string, bool) { return "", false }
 
 func (failingScopeResolver) ResolveOrgScope(context.Context, string) (OrgScope, error) {
+	return OrgScope{}, billingidentity.ErrNoOrganization
+}
+
+// A platform DB outage must not drop a paying org to Starter caps: the last
+// known good answer for that tenant is served for up to 24 hours. Errors are
+// still never cached, and with no prior answer the tenant gets Starter.
+func TestLookupErrorServesLastKnownGoodTierFor24Hours(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	base := time.Now()
+	now := base
+	timeNow = func() time.Time { return now }
+	t.Cleanup(func() { timeNow = time.Now })
+
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	withManagedGateway(t)
+	withResolver(t, NewDBPlanTierResolver(sqlx.NewDb(rawDB, "sqlmock"), time.Minute))
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnRows(
+		sqlmock.NewRows([]string{"organization_id", "plan_tier"}).AddRow("org-1", "pro"))
+	mock.ExpectQuery(`WITH claims`).WillReturnRows(sqlmock.NewRows([]string{"alias"}).AddRow("tenant-paid").AddRow("org-1"))
+	if ent := ResolveEntitlements(verifiedTenantCtx("tenant-paid"), nil); ent.Tier != "pro" {
+		t.Fatalf("tier = %q, want pro", ent.Tier)
+	}
+
+	// The cache entry expires and the platform DB is down: still pro, with
+	// the organization's full scope, and the error itself is not cached.
+	now = base.Add(2 * time.Hour)
+	for i := 0; i < 2; i++ {
+		mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+		if ent := ResolveEntitlements(verifiedTenantCtx("tenant-paid"), nil); ent.Tier != "pro" || ent.Source != "managed-plan" {
+			t.Fatalf("outage %d: %q/%q, want the last known pro plan", i, ent.Tier, ent.Source)
+		}
+	}
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+	if scope := ResolveCountScope(verifiedTenantCtx("tenant-paid"), "tenant-paid"); scope.Key != "org:org-1" {
+		t.Fatalf("outage scope = %+v, want the last known organization scope", scope)
+	}
+
+	// Past 24 hours the stale answer is no longer trusted: Starter.
+	now = base.Add(25 * time.Hour)
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+	if ent := ResolveEntitlements(verifiedTenantCtx("tenant-paid"), nil); ent.Source != "managed-unresolved" {
+		t.Fatalf("after 24h: %q/%q, want Starter (managed-unresolved)", ent.Tier, ent.Source)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// If the organization-wide count cannot be resolved, a create must not fall
+// back to counting only its own instance's rows (an under-count): it is
+// refused with a retryable "temporarily unavailable" error.
+func TestUnresolvableOrgScopeFailsClosed(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	withManagedGateway(t)
+	withResolver(t, NewDBPlanTierResolver(sqlx.NewDb(rawDB, "sqlmock"), time.Minute))
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	// Tier lookup and scope lookup both fail; there is no prior answer.
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+	mock.ExpectQuery(`SELECT o.id::text`).WillReturnError(errors.New("connection refused"))
+	err = CheckLimit(verifiedTenantCtx("tenant-x"), sqlx.NewDb(rawDB, "sqlmock"), nil, AgentsLimit("tenant-x"))
+	if !errors.Is(err, ErrLimitCheckUnavailable) || errors.Is(err, ErrResourceLimit) {
+		t.Fatalf("err = %v, want ErrLimitCheckUnavailable (never a partial count)", err)
+	}
+	if !strings.Contains(err.Error(), "try again") {
+		t.Fatalf("message %q must say the refusal is temporary", err.Error())
+	}
+}
+
+// Hosting fails closed like every other cap: when the organization cannot be
+// resolved because the lookup failed (no last known good answer), the quota
+// is unavailable rather than counted over the tenant's own sites only.
+func TestEnforcedManagedPlanFailsClosedOnLookupError(t *testing.T) {
+	if IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	withManagedGateway(t)
+	withResolver(t, transientScopeResolver{})
+	SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() { SetShadowEnforcement(true) })
+
+	if _, _, ok, err := EnforcedManagedPlan(context.Background(), "tenant-x"); ok || !errors.Is(err, ErrLimitCheckUnavailable) {
+		t.Fatalf("ok=%v err=%v, want ErrLimitCheckUnavailable", ok, err)
+	}
+	SetShadowEnforcement(true)
+	if _, _, ok, err := EnforcedManagedPlan(context.Background(), "tenant-x"); ok || err != nil {
+		t.Fatalf("shadow: ok=%v err=%v, want no quota and no error", ok, err)
+	}
+}
+
+type transientScopeResolver struct{}
+
+func (transientScopeResolver) PlanTier(context.Context, string) (string, bool) { return "", false }
+
+func (transientScopeResolver) ResolveOrgScope(context.Context, string) (OrgScope, error) {
+	return OrgScope{}, errors.New("connection refused")
 }

@@ -10,6 +10,7 @@ package tenantlive
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,6 +40,28 @@ func Deleted(tenantID string) bool {
 		return false
 	}
 	return (*fn)(tenantID)
+}
+
+var deletedLister atomic.Pointer[func() []string]
+
+// SetDeletedLister installs the source of deleted instance ids for sweeps
+// that stop their workloads. Nil clears it.
+func SetDeletedLister(fn func() []string) {
+	if fn == nil {
+		deletedLister.Store(nil)
+		return
+	}
+	deletedLister.Store(&fn)
+}
+
+// DeletedIDs lists the deleted managed instances known to this replica,
+// sorted. Empty when no lister is installed (self-hosted).
+func DeletedIDs() []string {
+	fn := deletedLister.Load()
+	if fn == nil {
+		return nil
+	}
+	return (*fn)()
 }
 
 // DeletedInstances is a periodically refreshed set of deleted managed
@@ -98,4 +121,16 @@ func (d *DeletedInstances) Deleted(tenantID string) bool {
 		}()
 	}
 	return deleted
+}
+
+// List returns the known deleted instance ids, sorted.
+func (d *DeletedInstances) List() []string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	out := make([]string, 0, len(d.ids))
+	for id := range d.ids {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
 }

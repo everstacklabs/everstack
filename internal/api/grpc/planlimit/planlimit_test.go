@@ -2,6 +2,7 @@ package planlimit
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -45,5 +46,12 @@ func TestInternalCheckFailureNeverLeaksDriverText(t *testing.T) {
 	}
 	if ConnectError(nil, "agent") != nil {
 		t.Fatal("nil error must map to nil")
+	}
+}
+
+func TestUnavailableLimitCheckIsRetryable(t *testing.T) {
+	cErr := ConnectError(fmt.Errorf("check: %w", enterprise.ErrLimitCheckUnavailable), "agent")
+	if cErr.Code() != connect.CodeUnavailable {
+		t.Fatalf("code = %v, want Unavailable (retryable)", cErr.Code())
 	}
 }

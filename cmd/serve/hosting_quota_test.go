@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/enterprise"
@@ -41,5 +42,32 @@ func TestManagedHostingQuotaFollowsTheEnforcedPlan(t *testing.T) {
 	q, err := managedHostingQuota(context.Background(), "inst-1")
 	if err != nil || q.MaxSites != 3 || q.MaxStorageBytes != 524288000 || q.ScopeKey != "org:org-1" || len(q.ScopeTenantIDs) != 2 {
 		t.Fatalf("enforced free quota = %+v, %v; want 3 sites, 500 MiB, organization scope", q, err)
+	}
+}
+
+type hostingOutageStub struct{}
+
+func (hostingOutageStub) PlanTier(context.Context, string) (string, bool) { return "", false }
+
+func (hostingOutageStub) ResolveOrgScope(context.Context, string) (enterprise.OrgScope, error) {
+	return enterprise.OrgScope{}, errors.New("connection refused")
+}
+
+// A failed organization lookup refuses the publish (retryable) rather than
+// checking the quota against the tenant's own sites only.
+func TestManagedHostingQuotaFailsClosedOnLookupError(t *testing.T) {
+	if enterprise.IsDev() {
+		t.Skip("dev builds resolve everything unlimited")
+	}
+	enterprise.SetManagedGateway(true)
+	enterprise.SetPlanTierResolver(hostingOutageStub{})
+	enterprise.SetEnforcementPolicy(true, nil)
+	t.Cleanup(func() {
+		enterprise.SetManagedGateway(false)
+		enterprise.SetPlanTierResolver(nil)
+		enterprise.SetShadowEnforcement(true)
+	})
+	if _, err := managedHostingQuota(context.Background(), "inst-1"); !errors.Is(err, enterprise.ErrLimitCheckUnavailable) {
+		t.Fatalf("err = %v, want ErrLimitCheckUnavailable", err)
 	}
 }

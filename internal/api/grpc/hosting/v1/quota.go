@@ -11,6 +11,7 @@ import (
 	"github.com/lib/pq"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/hosting"
 )
 
@@ -21,6 +22,11 @@ func (s *Server) resolveTenantQuota(ctx context.Context, tenantID string) (hosti
 		return hosting.TenantQuota{}, false, nil
 	}
 	quota, err := s.quotaResolver.Resolve(ctx, tenantID)
+	if errors.Is(err, enterprise.ErrLimitCheckUnavailable) {
+		// The organization-wide quota cannot be checked right now: refuse
+		// the publish with a retryable error rather than a partial count.
+		return hosting.TenantQuota{}, false, connect.NewError(connect.CodeUnavailable, enterprise.ErrLimitCheckUnavailable)
+	}
 	if err != nil {
 		return hosting.TenantQuota{}, false, fmt.Errorf("resolve hosting plan quota: %w", err)
 	}

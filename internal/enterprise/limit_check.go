@@ -67,6 +67,10 @@ func CheckLimit(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, c Limi
 	if db == nil {
 		return nil
 	}
+	scope, err := resolveCountScopeStrict(ctx, c.TenantID)
+	if err != nil {
+		return err
+	}
 	return countAgainstLimit(ctx, db, ent, limit, c, c.Query, c.args(scope))
 }
 
@@ -93,6 +97,10 @@ func ReserveLimitSlot(ctx context.Context, db *sqlx.DB, monitor LicenseMonitor, 
 	}
 	if db == nil {
 		return &ResourceSlot{}, nil
+	}
+	scope, err := resolveCountScopeStrict(ctx, c.TenantID)
+	if err != nil {
+		return nil, err
 	}
 	return reserveCountedSlot(ctx, db, ent, limit, c, c.Query, c.args(scope), scope.Key)
 }

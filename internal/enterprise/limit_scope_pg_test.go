@@ -389,3 +389,25 @@ func raceLastSlot(t *testing.T, limit UsageType, locked bool) int {
 	wg.Wait()
 	return granted
 }
+
+// Fill instance X to the Starter cap, delete X: a new instance of the same
+// organization counts only live objects (X's are excluded because X no
+// longer runs; see the cmd/serve deleted-instance sweep test), while X
+// itself, if anything still reaches it, resolves no organization and is
+// held to Starter caps on its own rows, so it can never create again.
+func TestPGDeletedInstanceFreesTheCapButCannotCreate(t *testing.T) {
+	db := capScratch(t)
+	withEnforcedOrgScopes(t, db)
+	free, _ := planLimitsForTier("free")
+	cap := int(free[UsageTypeAgents])
+	seed(t, db, UsageTypeAgents, capDeletedA, cap) // X, now deleted, holds a full cap
+
+	err := CheckLimit(verifiedTenantCtx(capInstA), db, nil, AgentsLimit(capInstA))
+	if err != nil {
+		t.Fatalf("Y (live) after X's deletion: %v, want room (X's agents no longer run or count)", err)
+	}
+	var le *LimitError
+	if err := CheckLimit(verifiedTenantCtx(capDeletedA), db, nil, AgentsLimit(capDeletedA)); !errors.As(err, &le) || le.Used != int64(cap) {
+		t.Fatalf("deleted X creating: err = %v, want a Starter refusal at %d", err, cap)
+	}
+}

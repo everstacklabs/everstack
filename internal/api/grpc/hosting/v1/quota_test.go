@@ -3,6 +3,8 @@ package v1
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"testing"
 	"time"
 
@@ -214,5 +216,17 @@ func TestBindClaimedSiteEnforcesDestinationTenantQuota(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An unavailable organization quota surfaces as a retryable Unavailable,
+// never as an internal error or a partial count.
+func TestUnavailableQuotaIsRetryable(t *testing.T) {
+	s := &Server{quotaResolver: hosting.QuotaResolverFunc(func(context.Context, string) (hosting.TenantQuota, error) {
+		return hosting.TenantQuota{}, fmt.Errorf("lookup: %w", enterprise.ErrLimitCheckUnavailable)
+	})}
+	_, _, err := s.resolveTenantQuota(context.Background(), "tenant-1")
+	if connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("err = %v, want Unavailable", err)
 	}
 }

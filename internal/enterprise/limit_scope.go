@@ -3,6 +3,7 @@ package enterprise
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -102,6 +103,38 @@ func ResolveCountScope(ctx context.Context, tenantID string) CountScope {
 	return CountScope{Key: "org:" + scope.OrganizationID, Aliases: scope.Aliases}
 }
 
+// ErrLimitCheckUnavailable means a cap could not be checked right now (the
+// organization's tenant ids could not be resolved). The create is refused
+// rather than counted against a partial scope; callers map it to a
+// retryable Unavailable error.
+var ErrLimitCheckUnavailable = errors.New("plan limits cannot be checked right now; please try again in a moment")
+
+// resolveCountScopeStrict is ResolveCountScope for enforcement: an
+// organization lookup failure is an error, never a quiet fall back to the
+// tenant's own rows (which would under-count and let the create through).
+// "No organization" and "contested" are definite answers and count the
+// tenant alone, as before.
+func resolveCountScopeStrict(ctx context.Context, tenantID string) (CountScope, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	single := CountScope{Key: tenantID, Aliases: []string{tenantID}}
+	if tenantID == "" || !ManagedGateway() {
+		return single, nil
+	}
+	resolver, ok := currentPlanResolver().(OrgScopeResolver)
+	if !ok || resolver == nil {
+		return single, nil
+	}
+	scope, err := resolver.ResolveOrgScope(ctx, tenantID)
+	switch {
+	case err == nil && scope.OrganizationID != "" && len(scope.Aliases) > 0:
+		return CountScope{Key: "org:" + scope.OrganizationID, Aliases: scope.Aliases}, nil
+	case err == nil, errors.Is(err, billingidentity.ErrNoOrganization), errors.Is(err, billingidentity.ErrContestedTenant):
+		return single, nil
+	default:
+		return CountScope{}, fmt.Errorf("%w: %v", ErrLimitCheckUnavailable, err)
+	}
+}
+
 // --- Trusted server-side tenant ------------------------------------------
 
 type serverResolvedTenantKey struct{}
@@ -156,6 +189,53 @@ func resolveOrgScopeFromDB(ctx context.Context, r *dbPlanTierResolver, tenantID 
 			Warn("entitlements: organization scope lookup failed")
 	}
 	return OrgScope{}, err
+}
+
+// EnforcedManagedPlan resolves tenantID's organization plan for subsystems
+// that keep their own quota mechanics (hosting). A tenant with no live
+// organization (or a failed lookup) gets the Starter plan on its own rows.
+// ok is false off a managed gateway or while the tier is in shadow: the
+// caller then applies no plan limit, exactly as ResolveEntitlements does.
+func EnforcedManagedPlan(ctx context.Context, tenantID string) (ent Entitlements, scope CountScope, ok bool, err error) {
+	if IsDev() || !ManagedGateway() || strings.TrimSpace(tenantID) == "" {
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	resolver, isScoped := currentPlanResolver().(OrgScopeResolver)
+	if !isScoped || resolver == nil {
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	source := "managed-plan"
+	org, err := resolver.ResolveOrgScope(ctx, tenantID)
+	if err != nil && !errors.Is(err, billingidentity.ErrNoOrganization) && !errors.Is(err, billingidentity.ErrContestedTenant) {
+		// The lookup failed with no last known good answer. Under an
+		// enforced Starter tier, refuse (retryable) rather than check the
+		// quota against the tenant's own sites only.
+		if TierEnforced("free") {
+			return Entitlements{}, CountScope{}, false, fmt.Errorf("%w: %v", ErrLimitCheckUnavailable, err)
+		}
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	if err == nil && org.Exempt {
+		return Entitlements{}, CountScope{}, false, nil // internal organization: no quota
+	}
+	if err != nil || org.Tier == "" {
+		// No live organization, or the lookup failed: Starter quota on the
+		// tenant's own rows, never unlimited.
+		org = OrgScope{Tier: "free"}
+		source = "managed-unresolved"
+		scope = CountScope{Key: strings.TrimSpace(tenantID), Aliases: []string{strings.TrimSpace(tenantID)}}
+	} else {
+	}
+	limits, found := planLimitsForTier(org.Tier)
+	if !found {
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	if !TierEnforced(org.Tier) {
+		reportShadowLimits(tenantID, org.Tier, limits)
+		return Entitlements{}, CountScope{}, false, nil
+	}
+	limits = enforcedClasses(tenantID, org.Tier, limits)
+	return Entitlements{Tier: org.Tier, Source: source, Limits: limits}, scope, true, nil
 }
 
 // managedTenantExempt reports whether the request's tenant belongs to an
