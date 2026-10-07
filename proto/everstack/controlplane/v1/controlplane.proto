@@ -308,6 +308,15 @@ message OrgActivityBucket {
   int64 errors = 5;
 }
 
+// p95 latency of one bucket across all of the org's instances (quantiles
+// do not add up across instances, so this is not per instance). Only
+// buckets with at least one timed call are sent.
+message OrgActivityLatencyBucket {
+  google.protobuf.Timestamp start = 1;
+  double p95_latency_ms = 2;
+  int64 samples = 3;
+}
+
 message OrgActivityTotals {
   int64 requests = 1;
   int64 tokens = 2;
@@ -353,4 +362,7 @@ message GetOrgActivityResponse {
   // False when this deployment has no telemetry store; every number is then
   // zero because it was not measured, not because nothing happened.
   bool available = 13;
+  // Per-bucket p95 over the current window, same bucket starts as buckets.
+  // Sparse: a bucket with no timed calls is absent.
+  repeated OrgActivityLatencyBucket latency_buckets = 14;
 }
