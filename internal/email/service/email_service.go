@@ -265,14 +265,27 @@ func invitationData(to, orgName, inviterName, inviterEmail, inviteLink, role str
 	}
 }
 
+// SendInvitation sends an organization invitation email.
+// role and expiresAt describe the invitation; empty or zero hides the row.
 func (s *EmailService) SendInvitation(ctx context.Context, to, orgName, inviterName, inviterEmail, inviteLink, role string, expiresAt time.Time) error {
-
-	_, err := s.SendEmail(ctx, SendEmailRequest{
-		Type: EmailTypeInvitation,
-		To:   to,
-		Data: invitationData(to, orgName, inviterName, inviterEmail, inviteLink, role, expiresAt),
-	})
+	_, err := s.SendEmail(ctx, s.invitationRequest(to, orgName, inviterName, inviterEmail, inviteLink, role, expiresAt))
 	return err
+}
+
+// invitationRequest builds the invitation. Its headers carry nothing the
+// inviter chose: the From name is always "Everstack" and Reply-To stays the
+// invites sender's own. An inviter's display name in the From header let
+// anyone send mail that an inbox shows as, say, "PayPal Billing (via
+// Everstack)", and Reply-To would have sent the recipient's answer to an
+// address of the inviter's choosing. The inviter is named in the body only,
+// where html/template escapes it.
+func (s *EmailService) invitationRequest(to, orgName, inviterName, inviterEmail, inviteLink, role string, expiresAt time.Time) SendEmailRequest {
+	return SendEmailRequest{
+		Type:         EmailTypeInvitation,
+		To:           to,
+		Data:         invitationData(to, orgName, inviterName, inviterEmail, inviteLink, role, expiresAt),
+		FromOverride: "Everstack <" + s.config.Senders.Invites.Email + ">",
+	}
 }
 
 func welcomeData(to, userName string) map[string]interface{} {
