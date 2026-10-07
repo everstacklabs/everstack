@@ -30,7 +30,7 @@ export {
     bucketAxis,
     sparkline,
     viewportTooltipPosition,
-    SPARKLINE_DOTS,
+    SPARKLINE_BRIDGE,
 } from './presets.js'
 export {
     bucketTicks,

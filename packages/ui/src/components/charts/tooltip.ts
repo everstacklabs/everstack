@@ -11,7 +11,7 @@
  * the surrounding option object is memoized.
  */
 import { AXIS, panelColors } from './theme.js'
-import { SPARKLINE_DOTS } from './presets.js'
+import { SPARKLINE_BRIDGE } from './presets.js'
 
 /**
  * The subset of an ECharts tooltip callback parameter this module reads.
@@ -112,7 +112,7 @@ export function brandTooltip(opts: BrandTooltipOptions = {}): Record<string, unk
         },
         formatter: (params: EChartsTooltipParam | EChartsTooltipParam[]) => {
             const list: EChartsTooltipParam[] = (Array.isArray(params) ? params : [params]).filter(
-                (p) => p.seriesId !== SPARKLINE_DOTS,
+                (p) => p.seriesId !== SPARKLINE_BRIDGE,
             )
             if (list.length === 0) return ''
 

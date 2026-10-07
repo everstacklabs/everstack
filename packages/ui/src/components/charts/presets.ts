@@ -78,25 +78,34 @@ export function bucketAxis(
 }
 
 /**
- * A compact sparkline: one line, no axes, a hover dot and crosshair from the
- * tooltip's axis pointer. Nulls stay gaps (`connectNulls: false`), so "no
- * data" never looks like a zero; a point with no neighbours (which a line
- * cannot draw) gets a small dot so it is not lost. Pair with `brandTooltip`
- * (set `nullText` to say what a gap means). x values are category keys,
- * typically bucket starts, which the tooltip receives as the axis value.
+ * A compact sparkline in two layers: a faint dashed bridge across every value
+ * (`connectNulls: true`) so the trend reads as one line, and the solid line
+ * on top with gaps where a bucket has no value (`connectNulls: false`). A
+ * no-data stretch is therefore a faint dashed span, never a zero, and a lone
+ * value sits on the bridge instead of floating. No symbols except the hover
+ * dot. Pair with `brandTooltip` (set `nullText` to say what a gap means). x
+ * values are category keys, typically bucket starts, which the tooltip
+ * receives as the axis value.
  */
 export function sparkline(
     values: readonly (number | null)[],
     opts: { name: string; color: string; categories?: readonly (string | number)[]; min?: number },
 ) {
     const { name, color, min = 0 } = opts
-    const n = values.length
-    const lone = values.map((v, i) =>
-        v !== null && (i === 0 || values[i - 1] === null) && (i === n - 1 || values[i + 1] === null)
-            ? v
-            : null,
-    )
     const series: Record<string, unknown>[] = [
+        {
+            id: SPARKLINE_BRIDGE,
+            type: 'line',
+            data: [...values],
+            connectNulls: true,
+            symbol: 'none',
+            silent: true,
+            tooltip: { show: false },
+            lineStyle: { width: 1, type: [2, 3], color: withAlpha(color, 0.4) },
+            emphasis: { disabled: true },
+            animation: false,
+            z: 1,
+        },
         {
             name,
             type: 'line',
@@ -112,19 +121,6 @@ export function sparkline(
             z: 2,
         },
     ]
-    if (lone.some((v) => v !== null)) {
-        series.push({
-            id: SPARKLINE_DOTS,
-            type: 'scatter',
-            data: lone,
-            symbolSize: 3,
-            itemStyle: { color },
-            silent: true,
-            tooltip: { show: false },
-            animation: false,
-            z: 1,
-        })
-    }
     return {
         grid: { left: 3, right: 3, top: 4, bottom: 3, containLabel: false },
         xAxis: {
@@ -140,7 +136,8 @@ export function sparkline(
 
 /**
  * Tooltip `position` for charts too small to hold their tooltip (sparklines):
- * centred on the pointer, above the chart (below when there is no room), and
+ * centred on the pointer, below the chart so it never covers the card's
+ * title and value above it (above only when there is no room below), and
  * kept inside the viewport. `confine` would squeeze it into the chart itself.
  * Use with `brandTooltip`, which appends the tooltip to the body.
  */
@@ -154,18 +151,18 @@ export function viewportTooltipPosition(getContainer: () => Element | null, gap 
     ): number[] => {
         const [w = 0, h = 0] = size.contentSize
         let x = (point[0] ?? 0) - w / 2
-        let y = -h - gap
         const rect = getContainer()?.getBoundingClientRect()
+        let y = (rect?.height ?? 0) + gap
         if (rect && typeof window !== 'undefined') {
             x = Math.max(gap - rect.left, Math.min(window.innerWidth - gap - w - rect.left, x))
-            if (rect.top + y < gap) y = rect.height + gap
+            if (rect.top + y + h > window.innerHeight - gap) y = -h - gap
         }
         return [x, y]
     }
 }
 
-/** Series id of the lone-point dots `sparkline` adds; tooltips skip it. */
-export const SPARKLINE_DOTS = 'sparkline-dots'
+/** Series id of the dashed bridge `sparkline` draws; tooltips skip it. */
+export const SPARKLINE_BRIDGE = 'sparkline-bridge'
 
 /**
  * Vertical fade for area series (bright at the line, transparent at the base) —
