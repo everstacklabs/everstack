@@ -19,6 +19,21 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
+// AuthRateLimiter is a per-IP token-bucket rate limiter intended for the
+// authentication endpoints (login, register, magic-link request, token
+// exchange, OAuth callback). It exists separately from the gateway's
+// tenant-aware RateLimiter because auth requests have no tenant identity
+// before login completes.
+//
+// Limits are intentionally conservative: enough to allow a legitimate user
+// to retry on slow networks, low enough to make credential stuffing or
+// magic-link email bombing impractical from a single source. Distributed
+// attacks across many IPs are not addressed here — that's a CDN / WAF
+// concern and out of scope for the in-memory limiter.
+//
+// Single-process: counters live in this process's memory. The gateway's
+// self-hosted server and billing still use it; the multi-replica cloud auth
+// service uses Limiter (limiter.go), which counts in a shared Store.
 type AuthRateLimiter struct {
 	mu       sync.Mutex
 	limiters map[string]*ipEntry
@@ -185,6 +200,30 @@ func clientIP(r *http.Request) string {
 }
 
 func clientIPFrom(r *http.Request, proxies []*net.IPNet) string {
+	return clientIPFromParts(r.Header.Get("X-Forwarded-For"), r.RemoteAddr, proxies)
+}
+
+// clientIPFromParts is clientIPFrom for callers that hold the header and peer
+// address rather than an *http.Request, such as a Connect interceptor.
+func clientIPFromParts(xff, remoteAddr string, proxies []*net.IPNet) string {
+	if xff != "" && len(proxies) > 0 {
+		parts := strings.Split(xff, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			candidate := strings.TrimSpace(parts[i])
+			ip := net.ParseIP(candidate)
+			if ip == nil {
+				continue
+			}
+			if isTrustedProxy(ip, proxies) {
+				continue
+			}
+			return candidate
+		}
+	}
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		return host
+	}
+	return remoteAddr
 }
 
 // SensitiveProcedure reports whether a Connect RPC path names a procedure that
