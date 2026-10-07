@@ -5,6 +5,7 @@
  * only set structural defaults (axis type, padding, gradients).
  */
 import { echarts } from './core.js'
+import type { BucketTick } from './buckets.js'
 
 /** Compact grid that leaves room for right-aligned value axes. */
 export function baseGrid(over: Record<string, unknown> = {}) {
@@ -44,6 +45,127 @@ export function valueAxis(
         ...over,
     }
 }
+
+/**
+ * x-axis for fixed-width time buckets (see `bucketTicks`). A value axis over
+ * epoch ms, pinned to [first start, last start + width], with ticks and
+ * labels exactly where `ticks` says, so they sit on bucket starts instead of
+ * wherever ECharts' auto interval lands. Plot bars at `start + width / 2`.
+ */
+export function bucketAxis(
+    starts: readonly number[],
+    bucketMs: number,
+    ticks: readonly BucketTick[],
+    over: Record<string, unknown> = {},
+) {
+    const first = starts[0] ?? 0
+    const last = starts[starts.length - 1] ?? first
+    const labels = new Map(ticks.map((t) => [t.value, t.label]))
+    const values = ticks.map((t) => t.value)
+    return {
+        type: 'value',
+        min: first,
+        max: last + bucketMs,
+        splitLine: { show: false },
+        axisTick: { show: true, customValues: values, length: 3 },
+        axisLabel: {
+            customValues: values,
+            hideOverlap: true,
+            formatter: (v: number) => labels.get(v) ?? '',
+        },
+        ...over,
+    }
+}
+
+/**
+ * A compact sparkline: one line, no axes, a hover dot and crosshair from the
+ * tooltip's axis pointer. Nulls stay gaps (`connectNulls: false`), so "no
+ * data" never looks like a zero; a point with no neighbours (which a line
+ * cannot draw) gets a small dot so it is not lost. Pair with `brandTooltip`
+ * (set `nullText` to say what a gap means). x values are category keys,
+ * typically bucket starts, which the tooltip receives as the axis value.
+ */
+export function sparkline(
+    values: readonly (number | null)[],
+    opts: { name: string; color: string; categories?: readonly (string | number)[]; min?: number },
+) {
+    const { name, color, min = 0 } = opts
+    const n = values.length
+    const lone = values.map((v, i) =>
+        v !== null && (i === 0 || values[i - 1] === null) && (i === n - 1 || values[i + 1] === null)
+            ? v
+            : null,
+    )
+    const series: Record<string, unknown>[] = [
+        {
+            name,
+            type: 'line',
+            data: [...values],
+            connectNulls: false,
+            symbol: 'circle',
+            symbolSize: 5,
+            showSymbol: false,
+            lineStyle: { width: 1.5, color },
+            itemStyle: { color },
+            emphasis: { scale: false, lineStyle: { width: 1.5 } },
+            animation: false,
+            z: 2,
+        },
+    ]
+    if (lone.some((v) => v !== null)) {
+        series.push({
+            id: SPARKLINE_DOTS,
+            type: 'scatter',
+            data: lone,
+            symbolSize: 3,
+            itemStyle: { color },
+            silent: true,
+            tooltip: { show: false },
+            animation: false,
+            z: 1,
+        })
+    }
+    return {
+        grid: { left: 3, right: 3, top: 4, bottom: 3, containLabel: false },
+        xAxis: {
+            type: 'category',
+            data: opts.categories ? [...opts.categories] : values.map((_, i) => i),
+            boundaryGap: false,
+            show: false,
+        },
+        yAxis: { type: 'value', show: false, min },
+        series,
+    }
+}
+
+/**
+ * Tooltip `position` for charts too small to hold their tooltip (sparklines):
+ * centred on the pointer, above the chart (below when there is no room), and
+ * kept inside the viewport. `confine` would squeeze it into the chart itself.
+ * Use with `brandTooltip`, which appends the tooltip to the body.
+ */
+export function viewportTooltipPosition(getContainer: () => Element | null, gap = 8) {
+    return (
+        point: number[],
+        _params: unknown,
+        _dom: unknown,
+        _rect: unknown,
+        size: { contentSize: number[] },
+    ): number[] => {
+        const [w = 0, h = 0] = size.contentSize
+        let x = (point[0] ?? 0) - w / 2
+        let y = -h - gap
+        const rect = getContainer()?.getBoundingClientRect()
+        if (rect && typeof window !== 'undefined') {
+            x = Math.max(gap - rect.left, Math.min(window.innerWidth - gap - w - rect.left, x))
+            if (rect.top + y < gap) y = rect.height + gap
+        }
+        return [x, y]
+    }
+}
+
+/** Series id of the lone-point dots `sparkline` adds; tooltips skip it. */
+export const SPARKLINE_DOTS = 'sparkline-dots'
 
 /**
  * Vertical fade for area series (bright at the line, transparent at the base) —
