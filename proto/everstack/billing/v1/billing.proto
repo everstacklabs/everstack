@@ -660,6 +660,10 @@ message GetCreditBalanceResponse {
   // still holds.
   int64 granted_current_micros = 15;
   int64 expired_current_micros = 16;
+  // When the signup grant's unspent remainder expires (30 days after it was
+  // granted). Unset when the org holds no signup grant or its grant predates
+  // the 30-day rule and never expires.
+  google.protobuf.Timestamp signup_grant_expires_at = 17;
 }
 
 message ListCreditLedgerRequest {
