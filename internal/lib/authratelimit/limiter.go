@@ -27,10 +27,12 @@ import (
 // What is account-wide is deliberately softer. Password failures past an
 // account-wide cap slow further FAILED attempts by a bounded delay and log a
 // warning; a correct password is never refused or delayed because of other
-// addresses' failures. Mail to one account is capped well above legitimate
-// use: that can pause sends to an account under a large distributed attack,
-// the price of not letting the service bomb an inbox, and it never touches
-// password sign-in. Counts do not depend on whether the account exists.
+// addresses' failures. Mail to one account is capped per address across all
+// flows, so one address cannot spend the account's mail by cycling flows,
+// and then account-wide far above legitimate use: only a large distributed
+// attack reaches that, it can then pause mail to the account (the price of
+// not letting the service bomb an inbox), and it never touches password
+// sign-in. Counts do not depend on whether the account exists.
 type AccountPolicy struct {
 	// PasswordProcedure names the procedure whose failures are counted.
 	PasswordProcedure string
@@ -44,8 +46,10 @@ type AccountPolicy struct {
 	FailureDelayMax            time.Duration
 	// SendProcedures name the procedures that mail the address in the
 	// request; registration counts, since it mails the owner.
-	SendProcedures       map[string]bool
+	SendProcedures map[string]bool
+	// SendsPerAccountAndIP is per procedure; MailPerAccountAndIP spans them.
 	SendsPerAccountAndIP Rule
+	MailPerAccountAndIP  Rule
 	SendsPerAccount      Rule
 }
 
@@ -66,7 +70,11 @@ func DefaultAccountPolicy(passwordProcedure string, sendProcedures ...string) Ac
 		FailureDelayMax:            3 * time.Second,
 		SendProcedures:             sends,
 		SendsPerAccountAndIP:       Rule{Limit: 3, Window: 10 * time.Minute},
-		SendsPerAccount:            Rule{Limit: 20, Window: time.Hour},
+		// Without it one address cycling flows gets 3 per flow every 10
+		// minutes; with it, what a person might plausibly ask for in an hour.
+		MailPerAccountAndIP: Rule{Limit: 10, Window: time.Hour},
+		// Ten addresses' worth of mail in an hour: a distributed attack.
+		SendsPerAccount: Rule{Limit: 100, Window: time.Hour},
 	}
 }
 
@@ -206,13 +214,18 @@ func (l *Limiter) guard(ctx context.Context, procedure, xff, peerAddr string, ms
 		return resourceExhausted(decision.RetryAfter)
 	}
 
+	accountScoped := name == l.accounts.PasswordProcedure || l.accounts.SendProcedures[name]
+	if !accountScoped {
+		return handler()
+	}
 	email := ""
 	if bearer, ok := msg.(emailBearer); ok {
 		email = normalizeEmail(bearer.GetEmail())
 	}
 	if email == "" {
-		// No account named, nothing to charge; the per-IP limit applied.
-		return handler()
+		// These procedures need the account key. Running one without it
+		// would be a guess or a mail no account budget counted.
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("a valid email is required"))
 	}
 	account := emailDigest(email)
 
@@ -220,12 +233,15 @@ func (l *Limiter) guard(ctx context.Context, procedure, xff, peerAddr string, ms
 	case name == l.accounts.PasswordProcedure:
 		return l.guardPassword(ctx, procedure, ip, account, handler)
 	case l.accounts.SendProcedures[name]:
+		// Each budget is charged only if the one before allowed the mail, so
+		// a mail refused per address does not spend the account-wide cap.
 		if err := l.charge(ctx, procedure, ip, "account:send:"+account+":"+ip+"|"+name, l.accounts.SendsPerAccountAndIP); err != nil {
 			return err
 		}
-		// Only reached when the pair allowed it, so a request refused per
-		// pair does not spend the account-wide cap.
-		if err := l.charge(ctx, procedure, ip, "account:send:"+account+"|mail", l.accounts.SendsPerAccount); err != nil {
+		if err := l.charge(ctx, procedure, ip, "account:mail:"+account+":"+ip+"|mail", l.accounts.MailPerAccountAndIP); err != nil {
+			return err
+		}
+		if err := l.charge(ctx, procedure, ip, "account:mail:"+account+"|mail", l.accounts.SendsPerAccount); err != nil {
 			return err
 		}
 	}

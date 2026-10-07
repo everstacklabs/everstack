@@ -234,6 +234,44 @@ func TestSendsAreLimitedPerAccountAndAddress(t *testing.T) {
 	}
 }
 
+func TestOneAddressCyclingEveryMailFlowCannotStopTheOwnersMail(t *testing.T) {
+	f := newFixture(t, nil)
+	flows := []string{"RequestMagicLink", "RequestPasswordReset", "Register"}
+	sentThisHour := 0
+
+	for tick := 0; tick < 240; tick++ { // every 30s for two hours
+		for _, flow := range flows {
+			if f.send(flow, attackerIP, victim) == nil {
+				sentThisHour++
+			}
+		}
+		if tick%20 == 10 {
+			if err := f.send("RequestMagicLink", victimIP, victim); err != nil {
+				t.Fatalf("tick %d: the owner's magic link = %v; want it sent", tick, err)
+			}
+		}
+		if tick%120 == 119 {
+			if sentThisHour > 10 {
+				t.Fatalf("the attacker's address got %d mails in an hour; want at most 10 across flows", sentThisHour)
+			}
+			sentThisHour = 0
+		}
+		f.clock.advance(30 * time.Second)
+	}
+}
+
+func TestAccountProceduresRefuseAnUnusableEmailBeforeTheHandler(t *testing.T) {
+	f := newFixture(t, nil)
+	for _, procedure := range []string{"Login", "RequestMagicLink", "RequestPasswordReset", "Register"} {
+		for _, email := range []string{"", "   ", strings.Repeat("a", 321) + "@example.com"} {
+			reached, err := f.call(procedure, attackerIP, email, func() error { return nil })
+			if reached || connect.CodeOf(err) != connect.CodeInvalidArgument {
+				t.Fatalf("%s with email %q: reached=%v err=%v; want InvalidArgument before the handler", procedure, email, reached, err)
+			}
+		}
+	}
+}
+
 func TestSendsHaveAnAccountWideCapThatRefusedRequestsDoNotSpend(t *testing.T) {
 	f := newFixture(t, func(cfg *LimiterConfig) {
 		cfg.Accounts.SendsPerAccount = Rule{Limit: 5, Window: time.Hour}
@@ -276,8 +314,8 @@ func TestPerIPLimitIsCheckedFirstAndRefusedRequestsSpendNoAccountBudget(t *testi
 		}
 	}
 	// Two requests per IP got through: one login (a peek and two failure
-	// counts) and one send (pair and account-wide charges).
-	if accountCharges != 5 {
+	// counts) and one send (per flow, per address, account-wide).
+	if accountCharges != 6 {
 		t.Fatalf("account keys touched %d times (%v); requests refused per IP must not touch them", accountCharges, keys)
 	}
 }
