@@ -89,6 +89,7 @@ func (c *Config) SenderFor(t types.EmailType) Sender {
 		types.EmailTypeSubscriptionStarted, types.EmailTypeSubscriptionChanged,
 		types.EmailTypeCreditPurchased,
 		types.EmailTypeCreditReversed,
+		types.EmailTypeAutoTopUpCharged, types.EmailTypeAutoTopUpFailed,
 		types.EmailTypeCardAdded, types.EmailTypeCardRemoved,
 		types.EmailTypeCardDefaultChanged, types.EmailTypeCardExpiring,
 		types.EmailTypeCreditLowBalance, types.EmailTypeInstanceOverLimit,
