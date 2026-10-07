@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/requesthost"
 	"github.com/everstacklabs/everstack/pkg/authz/authzhttp"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
@@ -421,8 +422,12 @@ func (h *SelfHostedAuthHandler) Register(ctx context.Context, req *connect.Reque
 	resp := connect.NewResponse(&authv1.RegisterResponse{
 		Success: true,
 		User:    protoUser,
+		// SessionToken is left empty on purpose: the HttpOnly cookie below
+		// carries the session, and a token in the body is readable by script.
 	})
 
+	// Set session cookie in response header
+	cookie := h.buildSessionCookie(ctx, req.Header(), session)
 	resp.Header().Add("Set-Cookie", cookie)
 
 	return resp, nil
@@ -454,8 +459,12 @@ func (h *SelfHostedAuthHandler) Login(ctx context.Context, req *connect.Request[
 	resp := connect.NewResponse(&authv1.LoginResponse{
 		Success: true,
 		User:    protoUser,
+		// SessionToken is left empty on purpose: the HttpOnly cookie below
+		// carries the session, and a token in the body is readable by script.
 	})
 
+	// Set session cookie in response header
+	cookie := h.buildSessionCookie(ctx, req.Header(), session)
 	resp.Header().Add("Set-Cookie", cookie)
 
 	return resp, nil
@@ -490,7 +499,6 @@ func (h *SelfHostedAuthHandler) VerifyMagicLink(ctx context.Context, req *connec
 	ipAddress := getClientIP(req.Header())
 	userAgent := req.Header().Get("User-Agent")
 
-	userWithOrgs, session, err := h.selfHostedSvc.VerifyMagicLink(ctx, token, &ipAddress, &userAgent)
 	if err != nil {
 		if errors.Is(err, service.ErrInvalidToken) {
 			return nil, connect.NewError(connect.CodeUnauthenticated, err)
@@ -596,6 +604,7 @@ func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *conne
 	ipAddress := getClientIP(req.Header())
 	userAgent := req.Header().Get("User-Agent")
 
+	userWithOrgs, _, err := h.selfHostedSvc.AcceptInvitation(ctx, token, password, name, &ipAddress, &userAgent)
 	if err != nil {
 		if errors.Is(err, service.ErrInvitationNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, err)
@@ -615,6 +624,8 @@ func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *conne
 	return connect.NewResponse(&authv1.AcceptInvitationResponse{
 		Success: true,
 		User:    protoUser,
+		// SessionToken is left empty on purpose: no caller reads it, and a
+		// session token in a response body is readable by page script.
 	}), nil
 }
 
@@ -759,6 +770,9 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 // NewSelfHostedConnectHandler creates an http.Handler for the self-hosted auth service
 func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int) (string, http.Handler) {
 	h := NewSelfHostedAuthHandler(cfg, svc, seatLimit, nil)
+	path, handler := authconnect.NewAuthServiceHandler(h)
+	// See Server.RegisterConnectServer: the cookie helpers need the Host.
+	return path, requesthost.Middleware(handler)
 }
 
 // Limiter exposes the handler's rate limiter so the Connect surface can share

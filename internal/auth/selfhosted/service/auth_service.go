@@ -204,15 +204,27 @@ func (s *AuthService) SetSessionCookieForRequest(w http.ResponseWriter, r *http.
 	s.setSessionCookie(w, r, session)
 }
 
-func (s *AuthService) setSessionCookie(w http.ResponseWriter, r *http.Request, session *domain.Session) {
+// CookieSecurity returns the Secure and SameSite attributes for a session
+// cookie set in response to r: the configured values, relaxed to non-Secure
+// for a plain-HTTP request to a loopback, private or Tailscale (CGNAT) host so
+// local, port-forward and tailnet access keep working. Public hosts keep the
+// configured flag. The HTTP routes and the Connect Login/Register path both
+// use it so they cannot disagree.
+func (s *AuthService) CookieSecurity(r *http.Request) (bool, http.SameSite) {
 	secure := s.config.Session.Secure
 	sameSite := parseSameSite(s.config.Session.SameSite)
 	if shouldRelaxSecureCookie(r) {
 		secure = false
+		// Browsers reject SameSite=None cookies without Secure.
 		if sameSite == http.SameSiteNoneMode {
 			sameSite = http.SameSiteLaxMode
 		}
 	}
+	return secure, sameSite
+}
+
+func (s *AuthService) setSessionCookie(w http.ResponseWriter, r *http.Request, session *domain.Session) {
+	secure, sameSite := s.CookieSecurity(r)
 
 	cookie := &http.Cookie{
 		Name:     s.config.Session.CookieName,

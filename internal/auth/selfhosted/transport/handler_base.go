@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
+	"github.com/everstacklabs/everstack/internal/lib/requesthost"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -58,11 +59,19 @@ func instanceSignedOut(header http.Header) bool {
 	return err == nil && cookie.Value != ""
 }
 
-func (h *AuthHandler) buildSessionCookie(session *domain.Session) string {
+// buildSessionCookie builds a Set-Cookie header value for the session on the
+// Connect Login/Register path. Secure and SameSite come from the same rule as
+// the HTTP routes (AuthService.CookieSecurity); the Host it needs is carried
+// in ctx by requesthost.Middleware on the Connect registration.
+func (h *AuthHandler) buildSessionCookie(ctx context.Context, header http.Header, session *domain.Session) string {
+	secure, sameSite := h.svc.CookieSecurity(requesthost.Request(ctx, header))
 	cookie := &http.Cookie{
-		Name: h.cfg.Session.CookieName,
-		Path: "/",
+		Name:     h.cfg.Session.CookieName,
+		Path:     "/",
+		Secure:   secure,
+		SameSite: sameSite,
 	}
+	return cookie.String()
 }
 
 // ============================================
