@@ -494,7 +494,6 @@ func (h *SelfHostedAuthHandler) VerifyMagicLink(ctx context.Context, req *connec
 	ipAddress := getClientIP(req.Header())
 	userAgent := req.Header().Get("User-Agent")
 
-	userWithOrgs, session, err := h.selfHostedSvc.VerifyMagicLink(ctx, token, &ipAddress, &userAgent)
 	if err != nil {
 		if errors.Is(err, service.ErrInvalidToken) {
 			return nil, connect.NewError(connect.CodeUnauthenticated, err)
@@ -600,6 +599,7 @@ func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *conne
 	ipAddress := getClientIP(req.Header())
 	userAgent := req.Header().Get("User-Agent")
 
+	userWithOrgs, _, err := h.selfHostedSvc.AcceptInvitation(ctx, token, password, name, &ipAddress, &userAgent)
 	if err != nil {
 		if errors.Is(err, service.ErrInvitationNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, err)
@@ -619,6 +619,8 @@ func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *conne
 	return connect.NewResponse(&authv1.AcceptInvitationResponse{
 		Success: true,
 		User:    protoUser,
+		// SessionToken is left empty on purpose: no caller reads it, and a
+		// session token in a response body is readable by page script.
 	}), nil
 }
 
