@@ -23,12 +23,26 @@ type Rule struct {
 type Decision struct {
 	Allowed    bool
 	RetryAfter time.Duration
+	// Count is the number of requests in the window, this one included.
+	Count int64
 }
 
-// Store records one request against a key and decides it in a single atomic
-// step, so concurrent requests cannot all pass a stale read.
+// Window is a read of a counter: how many requests it holds and how long
+// until it resets. A missing counter reads as zero.
+type Window struct {
+	Count      int64
+	RetryAfter time.Duration
+}
+
+// Store holds fixed-window counters.
 type Store interface {
+	// Consume records one request against a key and decides it in a single
+	// atomic step, so concurrent requests cannot all pass a stale read.
 	Consume(ctx context.Context, key string, rule Rule) (Decision, error)
+	// Peek reads a counter without recording anything. It is for checks that
+	// must run before the outcome that decides whether to count is known,
+	// such as a password attempt that only counts if it fails.
+	Peek(ctx context.Context, key string) (Window, error)
 }
 
 // ErrUnavailable means the shared store is required and could not answer.
@@ -80,9 +94,20 @@ func (m *MemoryStore) Consume(_ context.Context, key string, rule Rule) (Decisio
 	}
 	w.count++
 	if w.count <= rule.Limit {
-		return Decision{Allowed: true}, nil
+		return Decision{Allowed: true, Count: int64(w.count)}, nil
 	}
-	return Decision{RetryAfter: w.resetAt.Sub(now)}, nil
+	return Decision{RetryAfter: w.resetAt.Sub(now), Count: int64(w.count)}, nil
+}
+
+func (m *MemoryStore) Peek(_ context.Context, key string) (Window, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	w, ok := m.windows[key]
+	if !ok || !now.Before(w.resetAt) {
+		return Window{}, nil
+	}
+	return Window{Count: int64(w.count), RetryAfter: w.resetAt.Sub(now)}, nil
 }
 
 // fixedWindowScript makes INCR and the first expiry one step, so replicas
@@ -101,6 +126,14 @@ if ttl < 0 then
   ttl = tonumber(ARGV[1])
 end
 return {count, ttl}
+`)
+
+var peekScript = redis.NewScript(`
+local count = redis.call('GET', KEYS[1])
+if not count then
+  return {0, -2}
+end
+return {tonumber(count), redis.call('PTTL', KEYS[1])}
 `)
 
 // RedisStore counts fixed windows in Redis, shared by every replica.
@@ -129,9 +162,23 @@ func (r *RedisStore) Consume(ctx context.Context, key string, rule Rule) (Decisi
 		return Decision{}, fmt.Errorf("authratelimit: unexpected redis reply %v", reply)
 	}
 	if reply[0] <= int64(rule.Limit) {
-		return Decision{Allowed: true}, nil
+		return Decision{Allowed: true, Count: reply[0]}, nil
 	}
-	return Decision{RetryAfter: time.Duration(reply[1]) * time.Millisecond}, nil
+	return Decision{RetryAfter: time.Duration(reply[1]) * time.Millisecond, Count: reply[0]}, nil
+}
+
+func (r *RedisStore) Peek(ctx context.Context, key string) (Window, error) {
+	reply, err := peekScript.Run(ctx, r.client, []string{r.keyPrefix + key}).Int64Slice()
+	if err != nil {
+		return Window{}, fmt.Errorf("authratelimit: redis peek: %w", err)
+	}
+	if len(reply) < 2 {
+		return Window{}, fmt.Errorf("authratelimit: unexpected redis reply %v", reply)
+	}
+	if reply[0] <= 0 || reply[1] <= 0 {
+		return Window{Count: max(reply[0], 0)}, nil
+	}
+	return Window{Count: reply[0], RetryAfter: time.Duration(reply[1]) * time.Millisecond}, nil
 }
 
 const fallbackWarningInterval = time.Minute
@@ -162,6 +209,18 @@ func (f *FallbackStore) Consume(ctx context.Context, key string, rule Rule) (Dec
 	}
 	f.warn(err)
 	return f.fallback.Consume(ctx, key, rule)
+}
+
+func (f *FallbackStore) Peek(ctx context.Context, key string) (Window, error) {
+	window, err := f.primary.Peek(ctx, key)
+	if err == nil {
+		return window, nil
+	}
+	if f.required {
+		return Window{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	f.warn(err)
+	return f.fallback.Peek(ctx, key)
 }
 
 // warn is throttled: an outage would otherwise log once per login attempt.

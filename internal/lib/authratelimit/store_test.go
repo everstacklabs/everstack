@@ -41,11 +41,40 @@ func TestMemoryStoreCountsAFixedWindow(t *testing.T) {
 	}
 }
 
+func TestMemoryStorePeeksWithoutCounting(t *testing.T) {
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, time.UTC)
+	store := NewMemoryStore()
+	store.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	if w, _ := store.Peek(ctx, "k"); w.Count != 0 {
+		t.Fatalf("empty peek = %+v", w)
+	}
+	for range 2 {
+		_, _ = store.Consume(ctx, "k", Rule{Limit: 5, Window: time.Minute})
+	}
+	now = now.Add(20 * time.Second)
+	for range 2 {
+		if w, _ := store.Peek(ctx, "k"); w.Count != 2 || w.RetryAfter != 40*time.Second {
+			t.Fatalf("peek = %+v; want count 2, 40s left, unchanged by peeking", w)
+		}
+	}
+	now = now.Add(41 * time.Second)
+	if w, _ := store.Peek(ctx, "k"); w.Count != 0 {
+		t.Fatalf("expired peek = %+v", w)
+	}
+}
+
 type failingStore struct{ calls int }
 
 func (f *failingStore) Consume(context.Context, string, Rule) (Decision, error) {
 	f.calls++
 	return Decision{}, errors.New("dial tcp: connection refused")
+}
+
+func (f *failingStore) Peek(context.Context, string) (Window, error) {
+	f.calls++
+	return Window{}, errors.New("dial tcp: connection refused")
 }
 
 func TestFallbackStoreFailsClosedWhenRedisIsRequired(t *testing.T) {
@@ -128,5 +157,12 @@ func TestRedisStoreSharesOneWindowAcrossReplicas(t *testing.T) {
 	}
 	if ttl := podA.PTTL(ctx, prefix+"k").Val(); ttl <= 0 {
 		t.Fatalf("key ttl = %s; the window must expire or the caller is locked out forever", ttl)
+	}
+	window, err := stores[1].Peek(ctx, "k")
+	if err != nil || window.Count != 8 || window.RetryAfter <= 0 {
+		t.Fatalf("peek = %+v, %v; want all 8 requests and the time left", window, err)
+	}
+	if empty, err := stores[0].Peek(ctx, "absent"); err != nil || empty.Count != 0 {
+		t.Fatalf("peek of a missing key = %+v, %v", empty, err)
 	}
 }
