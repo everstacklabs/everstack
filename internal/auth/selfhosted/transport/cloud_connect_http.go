@@ -20,6 +20,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/jtiseen"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/returnurl"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/hkdf"
@@ -307,10 +308,7 @@ func (h *SelfHostedAuthHandler) handleCloudCallback(w http.ResponseWriter, r *ht
 
 	// `next` is the post-login destination on this tenant; must be a relative
 	// path so an attacker can't smuggle in an open-redirect via the URL.
-	next := r.URL.Query().Get("next")
-	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		next = "/"
-	}
+	next := returnurl.Path(r.URL.Query().Get("next"), "/")
 
 	masterKeyB64 := os.Getenv("EVS_M2M_SIGNING_KEY")
 	if masterKeyB64 == "" {
