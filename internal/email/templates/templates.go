@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	texttemplate "text/template"
+	"unicode"
 
 	"github.com/everstacklabs/everstack/internal/email/types"
 )
@@ -98,6 +99,34 @@ func (t *EmailTemplate) Render(data map[string]interface{}) (subject string, htm
 		return "", "", fmt.Errorf("failed to execute HTML template: %w", err)
 	}
 
+	return cleanSubject(subjectBuf.String()), htmlBuf.String(), nil
+}
+
+// MaxSubjectLength caps a rendered subject, in characters. Subjects carry
+// organization, inviter and user names, which their owners choose.
+const MaxSubjectLength = 160
+
+// cleanSubject makes a rendered subject one line of printable text: control
+// characters and bidirectional overrides and isolates (which can make a name
+// read as something else) are dropped, runs of whitespace, line breaks
+// included, become one space, and anything past MaxSubjectLength is cut.
+func cleanSubject(raw string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r),
+			r >= 0x202A && r <= 0x202E,
+			r >= 0x2066 && r <= 0x2069:
+			return -1
+		}
+		return r
+	}, raw)
+	subject := strings.Join(strings.Fields(cleaned), " ")
+	if runes := []rune(subject); len(runes) > MaxSubjectLength {
+		subject = strings.TrimSpace(string(runes[:MaxSubjectLength-3])) + "..."
+	}
+	return subject
 }
 
 // GetTemplate returns the template for a given email type
