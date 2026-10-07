@@ -34,4 +34,7 @@ const (
 	EmailTypeCardRemoved        EmailType = "card_removed"
 	EmailTypeCardDefaultChanged EmailType = "card_default_changed"
 	EmailTypeCardExpiring       EmailType = "card_expiring"
+	// An organization's billing email followed an owner's sign-in email
+	// change; sent to the organization's other owners.
+	EmailTypeBillingContactChanged EmailType = "billing_contact_changed"
 )
