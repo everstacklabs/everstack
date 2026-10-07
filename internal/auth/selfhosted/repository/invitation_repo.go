@@ -173,6 +173,21 @@ func (r *InvitationRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+// DeleteIfPending removes an invitation that has not been accepted and
+// reports how many rows went. The accepted_at guard makes a decline lose
+// cleanly to an accept that committed after the caller read the row: the
+// delete then matches nothing and the caller must not report success.
+// Deleting (rather than flagging) matches Delete, since the table has no
+// status column and a deleted token can never be redeemed.
+func (r *InvitationRepository) DeleteIfPending(ctx context.Context, id uuid.UUID) (int64, error) {
+	query := `DELETE FROM everstack.invitations WHERE id = $1 AND accepted_at IS NULL`
+	result, err := r.db.ExecContext(ctx, query, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 // DeleteExpired deletes all expired invitations
 func (r *InvitationRepository) DeleteExpired(ctx context.Context) (int64, error) {
 	query := `DELETE FROM everstack.invitations WHERE expires_at < $1`
