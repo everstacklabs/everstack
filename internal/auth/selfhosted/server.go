@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/requesthost"
 	"github.com/everstacklabs/everstack/pkg/authz"
 	"github.com/everstacklabs/everstack/pkg/authz/authzhttp"
 	authpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
@@ -172,6 +173,10 @@ func (s *Server) OrgService() *OrgServer {
 // RegisterConnectServer returns the path and handler for Connect RPC.
 func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
 	path, handler := authconnect.NewAuthServiceHandler(s.handler, opts...)
+	// Login/Register set the session cookie from a Connect handler, which
+	// cannot see the request Host; this hands it over so plain-HTTP access on
+	// loopback, private and Tailscale addresses gets a cookie it can store.
+	handler = requesthost.Middleware(handler)
 	// The Connect surface carries the same credential operations as the HTTP
 	// routes, and on instance hosts it is the only way to reach some of them:
 	// RequestMagicLink has no HTTP route, so limiting the routes alone would
