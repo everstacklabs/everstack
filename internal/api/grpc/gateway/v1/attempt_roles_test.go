@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/billingmeter"
@@ -22,10 +21,31 @@ import (
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 )
 
-// attemptSink captures settle units; every tenant bills to one org.
+// attemptSink captures settle units; every tenant bills to one org. Each
+// settle is signalled on settled so a test can wait for the units it expects
+// instead of polling the clock.
 type attemptSink struct {
-	mu    sync.Mutex
-	units []billingmeter.SettleUnit
+	mu      sync.Mutex
+	units   []billingmeter.SettleUnit
+	settled chan struct{}
+}
+
+func newAttemptSink() *attemptSink {
+	return &attemptSink{settled: make(chan struct{}, 64)}
+}
+
+// waitUnits blocks until at least n units have settled. No deadline of its
+// own: a missing settle fails through the test binary's -timeout.
+func (s *attemptSink) waitUnits(n int) {
+	for {
+		s.mu.Lock()
+		have := len(s.units)
+		s.mu.Unlock()
+		if have >= n {
+			return
+		}
+		<-s.settled
+	}
 }
 
 func (s *attemptSink) Active() bool    { return true }
@@ -37,6 +57,12 @@ func (s *attemptSink) Settle(_ context.Context, u billingmeter.SettleUnit) {
 	s.mu.Lock()
 	s.units = append(s.units, u)
 	s.mu.Unlock()
+	if s.settled != nil {
+		select {
+		case s.settled <- struct{}{}:
+		default:
+		}
+	}
 }
 func (s *attemptSink) CountUsage(string, billingmeter.UsageDelta) {}
 func (s *attemptSink) ShadowAdmit(billingmeter.AdmissionRequest)  {}
@@ -63,8 +89,15 @@ func (s *attemptSink) byModel() map[string][]string {
 type scriptedModel struct {
 	name  string
 	model string
-	delay time.Duration
-	fail  error
+	// untilCancelled makes Chat block until its context is cancelled and
+	// then fail: a race leg that can never win, whatever the scheduling.
+	untilCancelled bool
+	// entered, when set, is closed as Chat starts; waitFor, when set, holds
+	// Chat until it is closed. Together they order two race legs without
+	// relying on the scheduler.
+	entered chan struct{}
+	waitFor chan struct{}
+	fail    error
 	// streamFailAfterContent streams 400 characters, then fails.
 	streamFailAfterContent bool
 	calls                  int
@@ -77,12 +110,15 @@ func (p *scriptedModel) Chat(ctx context.Context, r gw.ChatCompletionRequest) (g
 	p.mu.Lock()
 	p.calls++
 	p.mu.Unlock()
-	if p.delay > 0 {
-		select {
-		case <-time.After(p.delay):
-		case <-ctx.Done():
-			return gw.ChatCompletionResponse{}, ctx.Err()
-		}
+	if p.entered != nil {
+		close(p.entered)
+	}
+	if p.waitFor != nil {
+		<-p.waitFor
+	}
+	if p.untilCancelled {
+		<-ctx.Done()
+		return gw.ChatCompletionResponse{}, ctx.Err()
 	}
 	if p.fail != nil {
 		return gw.ChatCompletionResponse{}, p.fail
@@ -145,29 +181,29 @@ func models(names ...string) []validator.FallbackModelConfig {
 	return out
 }
 
-// Primary fails, a parallel race of two fallbacks runs: the faster leg is
-// served, the slower one that also finished is a charged race loser, and the
-// failed first try is recorded uncharged (it generated nothing).
+// Primary fails, a parallel race of two fallbacks runs: the leg that answers
+// is served, the leg the winner cancels is an uncharged race loser, and the
+// failed first try is recorded uncharged (it generated nothing). The losing
+// leg blocks until cancelled, and the winner answers only once the loser is
+// inside its provider call, so the outcome does not depend on scheduling (a
+// leg first dispatched after the race was already decided would reach no
+// provider and leave no record).
 func TestHandlerRecordsRaceAndFailedPrimary(t *testing.T) {
-	sink := &attemptSink{}
+	sink := newAttemptSink()
+	loserInFlight := make(chan struct{})
 	s := attemptServer(t, sink,
 		[]validator.FallbackFactorConfig{{Name: "race", Priority: 1, Strategy: "parallel", Models: models("m-a", "m-b")}},
 		&scriptedModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")},
-		&scriptedModel{name: "pa", model: "m-a"},
-		&scriptedModel{name: "pb", model: "m-b", delay: 30 * time.Millisecond},
+		&scriptedModel{name: "pa", model: "m-a", waitFor: loserInFlight},
+		&scriptedModel{name: "pb", model: "m-b", untilCancelled: true, entered: loserInFlight},
 	)
 	ctx := contextkeys.WithTenantID(context.Background(), "tenant-1")
 	if err := processChatCompletion(ctx, s, chatReq("m-primary", false), func(*pb.ChatCompletionResponse) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	// The slow leg is cancelled by the winner; give it a moment to unwind.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if got := sink.byModel(); len(got["m-b"]) == 1 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	// The losing leg settles once the winner's cancel reaches it, possibly
+	// after the handler returned: wait for all three attempts.
+	sink.waitUnits(3)
 	got := sink.byModel()
 	if want := []string{billingmeter.RoleFailedFallback}; !equalStrings(got["m-primary"], want) {
 		t.Fatalf("primary = %v, want %v", got["m-primary"], want)
@@ -194,7 +230,7 @@ func TestHandlerRecordsRaceAndFailedPrimary(t *testing.T) {
 // target is a failed_fallback, its repeat a retry, and the served fallback
 // is charged.
 func TestHandlerRecordsStreamFallbackAndRetry(t *testing.T) {
-	sink := &attemptSink{}
+	sink := newAttemptSink()
 	s := attemptServer(t, sink,
 		[]validator.FallbackFactorConfig{
 			{Name: "retrying", Priority: 1, Strategy: "priority", Models: models("m-b"), MaxAttempts: 2},
@@ -229,7 +265,7 @@ func equalStrings(a, b []string) bool {
 // With no fallback configured, a stream that breaks after generating tokens
 // is interrupted (and charged for those tokens), never "fell back".
 func TestHandlerRecordsInterruptedStreamWithoutFallback(t *testing.T) {
-	sink := &attemptSink{}
+	sink := newAttemptSink()
 	s := attemptServer(t, sink, nil,
 		&scriptedModel{name: "pp", model: "m-primary", streamFailAfterContent: true},
 	)
