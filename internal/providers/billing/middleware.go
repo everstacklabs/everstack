@@ -130,6 +130,10 @@ type attempt struct {
 	estimateMicros int64
 	// inflightOrg is set while the attempt holds an in-flight slot.
 	inflightOrg string
+	// deadAtDispatch is true when the request was already over when the
+	// attempt was dispatched (a handler retrying on a cancelled request):
+	// such an attempt reaches no provider and is not recorded.
+	deadAtDispatch bool
 }
 
 // preDispatch is the seam every attempt passes before the provider call:
@@ -165,6 +169,27 @@ func (m *Middleware) count(ctx context.Context, a *attempt, in, out int) {
 		return
 	}
 	m.cfg.Meter.CountUsage(a.org, billingmeter.UsageDelta{Requests: 1, InputTokens: int64(in), OutputTokens: int64(out)})
+}
+
+// attemptEnd is how a dispatched attempt ended, for its attempt record.
+type attemptEnd struct {
+	// succeeded: the provider call returned without error.
+	succeeded bool
+	// clientGone: the caller cancelled the request while the attempt ran.
+	clientGone bool
+}
+
+// endOf classifies a finished provider call. ctx is the attempt's own
+// (undetached) context.
+func endOf(ctx context.Context, err error) attemptEnd {
+	return attemptEnd{succeeded: err == nil, clientGone: err != nil && errors.Is(ctx.Err(), context.Canceled)}
+}
+
+func (m *Middleware) failed(ctx context.Context, a *attempt, end attemptEnd) {
+	if a == nil || a.deadAtDispatch {
+		return
+	}
+	_, _, isLeg := billingmeter.RaceLegFrom(ctx)
 }
 
 // Chat meters one unary chat attempt.
@@ -209,12 +234,15 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 	settleCtx, cancel := detachedSettleCtx(ctx)
 	defer cancel()
 	aborted := err != nil || ctx.Err() != nil
+	end := endOf(ctx, err)
 	switch {
 	case usage != nil:
 		if aborted && m.debit {
 			abortedStreamSettled.WithLabelValues(m.inner.Name(), a.modality, "reported").Inc()
 		}
 	case err == nil:
+	default:
+		m.failed(settleCtx, a, end)
 	}
 	return err
 }
@@ -288,7 +316,18 @@ func (m *responsesMiddleware) CreateResponseStream(ctx context.Context, req gw.C
 	// however the stream ended.
 	settleCtx, cancel := detachedSettleCtx(ctx)
 	defer cancel()
+	end := endOf(ctx, err)
+	switch {
+	case usage != nil:
+		m.settleResponse(settleCtx, a, end, model, usage)
+	case err == nil:
+	default:
+		m.failed(settleCtx, a, end)
+	}
 	return err
+}
+
+func (m *responsesMiddleware) settleResponse(ctx context.Context, a *attempt, end attemptEnd, model string, usage *gw.ResponseUsage) {
 }
 
 // Character-based token estimate for streams that report no usage: about

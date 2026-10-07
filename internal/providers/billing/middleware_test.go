@@ -195,6 +195,8 @@ func counterValue(c interface{ Write(*dto.Metric) error }) float64 {
 	return m.GetCounter().GetValue()
 }
 
+// BYOK attempts are counted on the display counters and recorded as
+// attempts, but never priced, never refused and never charged.
 func TestBYOKCountedNeverDebited(t *testing.T) {
 	sink := newSink()
 	inner := &fakeProvider{usage: gw.Usage{PromptTokens: 120, CompletionTokens: 30}}
@@ -208,6 +210,15 @@ func TestBYOKCountedNeverDebited(t *testing.T) {
 	}
 	if _, err := p.Embed(ctx, gw.EmbeddingsRequest{Model: "priced-embed", Input: "x"}); err != nil {
 		t.Fatal(err)
+	}
+	// Recorded as attempts for display, never charged.
+	if units := sink.settled(); len(units) != 3 || len(chargedUnits(units)) != 0 {
+		t.Fatalf("BYOK attempts must be recorded and never charged: %+v", units)
+	}
+	for _, u := range sink.settled() {
+		if u.Attempt == nil || u.Attempt.Provenance != billingmeter.ProvenanceBYOK || u.Metadata[billingmeter.MetaCatalogUSD] != nil {
+			t.Fatalf("BYOK record must say byok and carry no price: %+v", u)
+		}
 	}
 	got := sink.counted("org-a")
 	if got.Requests != 3 || got.InputTokens != 120+120+120 || got.OutputTokens != 30+30 {
@@ -252,5 +263,8 @@ func TestStreamWithoutUsageCountsRequest(t *testing.T) {
 		if err := p.ChatStream(tenantCtx("tenant-a"), gw.ChatCompletionRequest{Model: "priced-1"}, func(gw.ChatResponseChunk) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if len(chargedUnits(sink.settled())) != 0 {
+		t.Fatal("no tokens, no debit")
 	}
 }

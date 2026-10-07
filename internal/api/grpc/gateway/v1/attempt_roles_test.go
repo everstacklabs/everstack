@@ -1,0 +1,240 @@
+package v1
+
+// End-to-end through the chat handler: the dispatch sites tag every attempt
+// (first try, parallel race leg, fallback, configured retry) so the metering
+// seam records each one with the right role and charge.
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/providers/billing"
+	"github.com/everstacklabs/everstack/internal/services/catalog"
+	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+)
+
+// attemptSink captures settle units; every tenant bills to one org.
+type attemptSink struct {
+	mu    sync.Mutex
+	units []billingmeter.SettleUnit
+}
+
+func (s *attemptSink) Active() bool    { return true }
+func (s *attemptSink) Markup() float64 { return 1 }
+func (s *attemptSink) ResolveOrg(context.Context) (string, bool, error) {
+	return "org-1", true, nil
+}
+func (s *attemptSink) Settle(_ context.Context, u billingmeter.SettleUnit) {
+	s.mu.Lock()
+	s.units = append(s.units, u)
+	s.mu.Unlock()
+}
+func (s *attemptSink) CountUsage(string, billingmeter.UsageDelta) {}
+func (s *attemptSink) ShadowAdmit(billingmeter.AdmissionRequest)  {}
+
+// byModel lists (role, charged) per served model name, sorted.
+func (s *attemptSink) byModel() map[string][]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string][]string{}
+	for _, u := range s.units {
+		tag := u.Attempt.Role
+		if u.Micros > 0 {
+			tag += "+charged"
+		}
+		out[u.Attempt.Model] = append(out[u.Attempt.Model], tag)
+	}
+	for k := range out {
+		sort.Strings(out[k])
+	}
+	return out
+}
+
+// scriptedModel serves exactly one model with a fixed behaviour.
+type scriptedModel struct {
+	name  string
+	model string
+	delay time.Duration
+	fail  error
+	// streamFailAfterContent streams 400 characters, then fails.
+	streamFailAfterContent bool
+	calls                  int
+	mu                     sync.Mutex
+}
+
+func (p *scriptedModel) Name() string                { return p.name }
+func (p *scriptedModel) SupportsModel(m string) bool { return m == p.model }
+func (p *scriptedModel) Chat(ctx context.Context, r gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	if p.delay > 0 {
+		select {
+		case <-time.After(p.delay):
+		case <-ctx.Done():
+			return gw.ChatCompletionResponse{}, ctx.Err()
+		}
+	}
+	if p.fail != nil {
+		return gw.ChatCompletionResponse{}, p.fail
+	}
+	return gw.ChatCompletionResponse{ID: "x", Model: r.Model, Choices: []gw.Choice{{Message: gw.NewMessage(gw.RoleAssistant, gw.Text("ok"))}},
+		Usage: gw.Usage{PromptTokens: 1000, CompletionTokens: 100, TotalTokens: 1100}}, nil
+}
+func (p *scriptedModel) ChatStream(ctx context.Context, r gw.ChatCompletionRequest, on func(gw.ChatResponseChunk) error) error {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	if p.streamFailAfterContent {
+		msg := gw.NewMessage(gw.RoleAssistant, gw.Text(strings.Repeat("o", 400)))
+		if err := on(gw.ChatResponseChunk{ID: "x", Model: r.Model, Choices: []gw.ChoiceDelta{{Delta: msg}}}); err != nil {
+			return err
+		}
+		return errors.New("upstream 503: connection reset mid-stream")
+	}
+	if p.fail != nil {
+		return p.fail
+	}
+	u := gw.Usage{PromptTokens: 1000, CompletionTokens: 100, TotalTokens: 1100}
+	return on(gw.ChatResponseChunk{ID: "x", Model: r.Model, Usage: &u})
+}
+func (p *scriptedModel) Embed(context.Context, gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
+	return gw.EmbeddingsResponse{}, errors.New("not used")
+}
+
+const attemptCatalog = `
+providers:
+  pp: {name: pp, models: [{name: m-primary, input_cost_per_1k: 0.01, output_cost_per_1k: 0.03, capabilities: [chat], status: available}]}
+  pa: {name: pa, models: [{name: m-a, input_cost_per_1k: 0.01, output_cost_per_1k: 0.03, capabilities: [chat], status: available}]}
+  pb: {name: pb, models: [{name: m-b, input_cost_per_1k: 0.01, output_cost_per_1k: 0.03, capabilities: [chat], status: available}]}
+  pc: {name: pc, models: [{name: m-c, input_cost_per_1k: 0.01, output_cost_per_1k: 0.03, capabilities: [chat], status: available}]}
+`
+
+func attemptServer(t *testing.T, sink *attemptSink, factors []validator.FallbackFactorConfig, providers ...*scriptedModel) *Server {
+	t.Helper()
+	cat := catalog.NewCache()
+	if err := cat.Load([]byte(attemptCatalog), []byte("providers: {}\n")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &validator.GatewayConfig{LoadBalancer: validator.LoadBalancerConfig{Fallback: validator.FallbackConfig{Enabled: true, Factors: factors}}}
+	s := CreateServerWithContext(context.Background(), cfg, &validator.FeaturesConfig{})
+	s.feat.Gateway.EnableStreaming = true
+	for _, p := range providers {
+	}
+	return s
+}
+
+func chatReq(model string, stream bool) *pb.ChatCompletionRequest {
+	return &pb.ChatCompletionRequest{Model: model, Stream: &stream, Messages: []*pb.Message{{Role: pb.Role_ROLE_USER, Content: []*pb.ContentPart{{Type: "text", Data: &pb.ContentPart_Text{Text: "hello"}}}}}}
+}
+
+func models(names ...string) []validator.FallbackModelConfig {
+	out := make([]validator.FallbackModelConfig, len(names))
+	for i, n := range names {
+		out[i] = validator.FallbackModelConfig{Model: n}
+	}
+	return out
+}
+
+// Primary fails, a parallel race of two fallbacks runs: the faster leg is
+// served, the slower one that also finished is a charged race loser, and the
+// failed first try is recorded uncharged (it generated nothing).
+func TestHandlerRecordsRaceAndFailedPrimary(t *testing.T) {
+	sink := &attemptSink{}
+	s := attemptServer(t, sink,
+		[]validator.FallbackFactorConfig{{Name: "race", Priority: 1, Strategy: "parallel", Models: models("m-a", "m-b")}},
+		&scriptedModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")},
+		&scriptedModel{name: "pa", model: "m-a"},
+		&scriptedModel{name: "pb", model: "m-b", delay: 30 * time.Millisecond},
+	)
+	ctx := contextkeys.WithTenantID(context.Background(), "tenant-1")
+	if err := processChatCompletion(ctx, s, chatReq("m-primary", false), func(*pb.ChatCompletionResponse) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// The slow leg is cancelled by the winner; give it a moment to unwind.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if got := sink.byModel(); len(got["m-b"]) == 1 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := sink.byModel()
+	if want := []string{billingmeter.RoleFailedFallback}; !equalStrings(got["m-primary"], want) {
+		t.Fatalf("primary = %v, want %v", got["m-primary"], want)
+	}
+	// Cancelled before it returned anything: a race loser, uncharged.
+	if want := []string{billingmeter.RoleRaceLoser}; !equalStrings(got["m-b"], want) {
+		t.Fatalf("loser = %v, want %v", got["m-b"], want)
+	}
+	// One request id across every attempt.
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	ids := map[string]bool{}
+	for _, u := range sink.units {
+		ids[u.Attempt.RequestID] = true
+	}
+	if len(ids) != 1 {
+		t.Fatalf("attempts must share the request id: %v", ids)
+	}
+}
+
+// A stream that fails part way after generating tokens and is taken over by
+// a fallback whose configured retries repeat a failing target: the failed
+// stream is a charged failed_fallback, the failed first try of the retried
+// target is a failed_fallback, its repeat a retry, and the served fallback
+// is charged.
+func TestHandlerRecordsStreamFallbackAndRetry(t *testing.T) {
+	sink := &attemptSink{}
+	s := attemptServer(t, sink,
+		[]validator.FallbackFactorConfig{
+			{Name: "retrying", Priority: 1, Strategy: "priority", Models: models("m-b"), MaxAttempts: 2},
+			{Name: "last", Priority: 2, Strategy: "priority", Models: models("m-c")},
+		},
+		&scriptedModel{name: "pp", model: "m-primary", streamFailAfterContent: true},
+		&scriptedModel{name: "pb", model: "m-b", fail: errors.New("upstream temporarily unavailable")},
+		&scriptedModel{name: "pc", model: "m-c"},
+	)
+	ctx := contextkeys.WithTenantID(context.Background(), "tenant-1")
+	if err := processChatCompletion(ctx, s, chatReq("m-primary", true), func(*pb.ChatCompletionResponse) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	got := sink.byModel()
+	if want := []string{billingmeter.RoleFailedFallback, billingmeter.RoleRetry}; !equalStrings(got["m-b"], want) {
+		t.Fatalf("retried target = %v, want %v", got["m-b"], want)
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// With no fallback configured, a stream that breaks after generating tokens
+// is interrupted (and charged for those tokens), never "fell back".
+func TestHandlerRecordsInterruptedStreamWithoutFallback(t *testing.T) {
+	sink := &attemptSink{}
+	s := attemptServer(t, sink, nil,
+		&scriptedModel{name: "pp", model: "m-primary", streamFailAfterContent: true},
+	)
+	ctx := contextkeys.WithTenantID(context.Background(), "tenant-1")
+	if err := processChatCompletion(ctx, s, chatReq("m-primary", true), func(*pb.ChatCompletionResponse) error { return nil }); err == nil {
+		t.Fatal("the broken stream must surface its error")
+	}
+}
