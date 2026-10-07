@@ -421,6 +421,8 @@ func (h *SelfHostedAuthHandler) Register(ctx context.Context, req *connect.Reque
 	resp := connect.NewResponse(&authv1.RegisterResponse{
 		Success: true,
 		User:    protoUser,
+		// SessionToken is left empty on purpose: the HttpOnly cookie below
+		// carries the session, and a token in the body is readable by script.
 	})
 
 	resp.Header().Add("Set-Cookie", cookie)
@@ -454,6 +456,8 @@ func (h *SelfHostedAuthHandler) Login(ctx context.Context, req *connect.Request[
 	resp := connect.NewResponse(&authv1.LoginResponse{
 		Success: true,
 		User:    protoUser,
+		// SessionToken is left empty on purpose: the HttpOnly cookie below
+		// carries the session, and a token in the body is readable by script.
 	})
 
 	resp.Header().Add("Set-Cookie", cookie)

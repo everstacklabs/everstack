@@ -113,6 +113,9 @@ func Load(path string) (*ServicesConfig, error) {
 	// subdomains (e.g. .everstack.ai so the cookie works for both
 	// app.everstack.ai and *.tenants.everstack.ai).
 	_ = vp.BindEnv("services.auth.session.domain", "EVS_SESSION_COOKIE_DOMAIN")
+	// Secure flag for that cookie. The checked-in config says false for local
+	// HTTP development; deployments served over HTTPS set this to true.
+	_ = vp.BindEnv("services.auth.session.secure", "EVS_SERVICES_AUTH_SESSION_SECURE")
 
 	// M2M authentication settings
 	_ = vp.BindEnv("security.m2m.enabled", "EVS_SECURITY_M2M_ENABLED")
