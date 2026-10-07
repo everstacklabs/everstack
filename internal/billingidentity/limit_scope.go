@@ -159,3 +159,26 @@ func ResolveLimitScope(ctx context.Context, db *sqlx.DB, tenantID string) (Limit
 	}
 	return LimitScope{Organization: owners[0].Organization, Aliases: aliases, Exempt: owners[0].Exempt, DeletedAliases: deletedAliases}, nil
 }
+
+// countOwnedFreeOrganizationsQuery counts the organizations a user owns that
+// are on the free (Starter) plan and are not internal, the set the free
+// organization cap is counted over. Paid orgs are not limited. The exempt
+// flag is read the same tolerant way as activeOwnersQuery.
+const countOwnedFreeOrganizationsQuery = `
+	SELECT COUNT(DISTINCT o.id)
+	FROM everstack.organizations AS o
+	JOIN everstack.organization_members AS m ON m.organization_id = o.id
+	WHERE m.user_id = $1::uuid AND m.role = 'owner'
+	  AND COALESCE(LOWER(TRIM(o.plan_tier)), '') IN ('', 'free', 'starter')
+	  AND NOT COALESCE((to_jsonb(o) ->> 'plan_limit_exempt')::boolean, FALSE)`
+
+// CountOwnedFreeOrganizations returns how many free, non-internal
+// organizations userID owns. It only reads. q may be a transaction so the
+// count can sit under the caller's lock.
+func CountOwnedFreeOrganizations(ctx context.Context, q sqlx.QueryerContext, userID string) (int, error) {
+	var n int
+	if err := sqlx.GetContext(ctx, q, &n, countOwnedFreeOrganizationsQuery, userID); err != nil {
+		return 0, fmt.Errorf("count owned free organizations: %w", err)
+	}
+	return n, nil
+}
