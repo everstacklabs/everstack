@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	api_keycmd "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -19,8 +20,8 @@ import (
 )
 
 var (
-	svcAcctPrefix = "sk-mf-svcacct-"
-	usrAcctPrefix = "sk-mf-usracct-"
+	svcAcctPrefix = apikeylib.PlatformKeyPrefix + "svcacct-"
+	usrAcctPrefix = apikeylib.PlatformKeyPrefix + "usracct-"
 	apiVersion    = "api01"
 )
 

@@ -228,13 +228,15 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		}
 
 		// Explicitly reject Authorization header for non-exempt routes.
-		// A Bearer token here is almost always an OpenAI SDK pointed at /v1
-		// instead of /openai/v1, so name the endpoint that does accept Bearer
-		// rather than only the header this surface wants.
+		// An issued API key sent as Bearer to an OpenAI verb under /v1 never
+		// gets here: the /v1 mount moves it onto the api-key header first
+		// (see withV1OpenAICompat in internal/api). What remains is a
+		// device-auth JWT, a session token, or a key on a route that takes
+		// only the api-key header, so name both accepted forms.
 		if hasAuthBearer(r.Header) {
 			i.writeErrorResponse(w, http.StatusUnauthorized,
 				"Invalid authorization token; use "+common.EverstackApiKey+
-					", or send OpenAI-compatible requests to /openai/v1, which accepts Authorization: Bearer",
+					", or send an Everstack API key as Authorization: Bearer to the OpenAI-compatible endpoints under /v1",
 				correlationID)
 			return
 		}

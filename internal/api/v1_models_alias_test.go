@@ -23,7 +23,7 @@ func TestV1ModelsAliasServesOpenAIListing(t *testing.T) {
 	})
 
 	rec := httptest.NewRecorder()
-	withV1ModelsAlias(inner).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	withV1OpenAICompat(inner).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -66,7 +66,7 @@ func TestV1ModelsAliasPassesEverythingElseThrough(t *testing.T) {
 			passed, gotPath = true, r.URL.Path
 		})
 
-		withV1ModelsAlias(inner).ServeHTTP(httptest.NewRecorder(), req)
+		withV1OpenAICompat(inner).ServeHTTP(httptest.NewRecorder(), req)
 
 		if !passed {
 			t.Fatalf("%s was intercepted by the alias", name)
@@ -86,7 +86,7 @@ func TestV1ModelsAliasConvertsErrors(t *testing.T) {
 	})
 
 	rec := httptest.NewRecorder()
-	withV1ModelsAlias(inner).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	withV1OpenAICompat(inner).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
 
 	if rec.Code == http.StatusOK {
 		t.Fatal("inner failure was reported as success")
