@@ -32,7 +32,7 @@ const {
 } = ui
 
 const EVAL_RUNS_DOCS_URL =
-  'https://docs.everstack.ai/getting-started/evaluations/runs'
+  'https://docs.everstack.ai/getting-started/evaluations/running-evals/'
 
 type EvalRunSdkExample = {
   id: 'node' | 'python' | 'go'
