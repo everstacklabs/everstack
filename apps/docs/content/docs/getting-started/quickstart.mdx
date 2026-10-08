@@ -87,12 +87,14 @@ This is the key your applications will use when calling the gateway.
 <Step>
 ## Send Your First Request
 
-Everstack is OpenAI API-compatible — any existing OpenAI SDK or tool works by changing the base URL and API key.
+Everstack is OpenAI API-compatible: any existing OpenAI SDK or tool works by changing the base URL and API key.
+
+Use `https://{instance}.{region}.everstack.ai/v1` as the base URL. OpenAI SDKs expect the base URL to end in `/v1` and append the endpoint path, such as `/chat/completions`, themselves, so do not add it to `base_url`. The SDK sends your Everstack API key as `Authorization: Bearer`, which the gateway accepts.
 
 <Tabs items={["curl", "Python", "Node.js"]}>
   <Tab value="curl">
     ```bash
-    curl -X POST https://{instance}.{region}.everstack.ai/openai/v1/chat/completions \
+    curl -X POST https://{instance}.{region}.everstack.ai/v1/chat/completions \
       -H "Content-Type: application/json" \
       -H "Authorization: Bearer YOUR_EVERSTACK_API_KEY" \
       -d '{
@@ -107,6 +109,21 @@ Everstack is OpenAI API-compatible — any existing OpenAI SDK or tool works by 
 
   </Tab>
   <Tab value="Node.js">
+    ```typescript
+    import OpenAI from "openai";
+
+    const client = new OpenAI({
+      baseURL: "https://{instance}.{region}.everstack.ai/v1",
+      apiKey: "YOUR_EVERSTACK_API_KEY",
+    });
+
+    const response = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "Hello!" }],
+    });
+
+    console.log(response.choices[0].message.content);
+    ```
 
   </Tab>
 </Tabs>

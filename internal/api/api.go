@@ -31,6 +31,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -260,9 +261,13 @@ func NewAPI(
 		// Ensure the JSON shim targets the wrapped/validated gateway handler
 		api.grpcGateway = handler
 
-		api.RegisterHandlerPrefixes(handler, "/v1")
-		// Fully OpenAI-wire-compatible surface (request + response + Bearer auth)
-		// for OpenAI SDK / LiteLLM clients such as ADK agents. Reuses the same
+		// /v1 is the documented OpenAI-compatible base URL: an OpenAI SDK
+		// sending its key as Bearer gets OpenAI-shaped answers on the OpenAI
+		// verbs, native x-evs-api-key callers keep proto-JSON. See
+		// withV1OpenAICompat.
+		api.RegisterHandlerPrefixes(withV1OpenAICompat(handler), "/v1")
+		// /openai/v1 is the older alias of the same OpenAI-compatible surface,
+		// still served for clients configured against it. Reuses the same
 		// authed + metered /v1 chain; see withOpenAIRoundTrip.
 		api.RegisterHandlerPrefixes(withOpenAIRoundTrip(handler), "/openai/v1")
 	} else {
@@ -664,32 +669,141 @@ func (w *bufferingResponseWriter) Write(b []byte) (int, error) {
 	return w.buf.Write(b)
 }
 
+// serveOpenAIModels answers a model listing in the OpenAI `{"object":"list",
+// "data":[...]}` shape by delegating to the gateway's own /v1/gateway/models
+// handler and reshaping its response.
+//
+// The listing is the tenant's enabled models, which is what OpenAI semantics
+// require: `client.models.list()` must return what the caller can actually
+// invoke. It is deliberately not the upstream model catalog
+// (catalog.everstack.ai, the signed metadata bundle instances sync from):
+// serving that here would offer thousands of models the tenant has not enabled
+// and fail on the first call to any of them.
+//
+// r must already have its path rewritten for the inner handler.
+func serveOpenAIModels(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	r.URL.Path = "/v1/gateway/models"
+	rec := &bufferingResponseWriter{}
+	next.ServeHTTP(rec, r)
+	body, status := rec.buf.Bytes(), rec.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if status == http.StatusOK {
+		if conv, ok := gatewayModelsToOpenAI(body); ok {
+			body = conv
+		}
+	} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
+		body, status = conv, mapped
+	}
+	writeOpenAIBuffered(w, rec.Header(), status, body)
+}
+
+// openAIBearerAPIKey returns the API key an OpenAI-style client carries in
+// `Authorization: Bearer <key>`, or "" when the header is absent or carries
+// anything other than a key this platform issued.
+//
+// It is an allowlist on the issued-key prefixes (apikeylib.HasIssuedKeyPrefix)
+// rather than "any bearer": Authorization is also how a device-auth JWT and a
+// session token arrive, and those must keep falling through to the API-key
+// interceptor's rejection instead of being probed against the key store as if
+// they were keys.
+func openAIBearerAPIKey(h http.Header) string {
+	a := strings.TrimSpace(h.Get(common.Authorization))
+	if !strings.HasPrefix(a, "Bearer ") {
+		return ""
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(a, "Bearer "))
+	if !apikeylib.HasIssuedKeyPrefix(token) {
+		return ""
+	}
+	return token
+}
+
+// hasBearerAuth reports whether the request carries a non-empty
+// Authorization: Bearer credential of any kind.
+func hasBearerAuth(h http.Header) bool {
+	a := strings.TrimSpace(h.Get(common.Authorization))
+	return strings.HasPrefix(a, "Bearer ") && strings.TrimSpace(strings.TrimPrefix(a, "Bearer ")) != ""
+}
+
+// isV1OpenAIPath reports whether a /v1 request is one of the OpenAI verbs an
+// OpenAI SDK sends when its base URL is https://<instance>/v1. Only these take
+// a Bearer key on /v1: the rest of the prefix (OTLP receivers, deploy invoke,
+// native REST) has its own auth contract and is left alone.
+func isV1OpenAIPath(r *http.Request) bool {
+	p := r.URL.Path
+	switch {
+	case p == "/v1/chat/completions" && r.Method == http.MethodPost,
+		p == "/v1/embeddings" && r.Method == http.MethodPost,
+		p == "/v1/models" && r.Method == http.MethodGet,
+		p == "/v1/responses", strings.HasPrefix(p, "/v1/responses/"):
+		return true
+	}
+	return false
+}
+
+// withV1OpenAICompat makes the documented base URL, https://<instance>/v1,
+// work with an unmodified OpenAI SDK.
+//
+// An SDK can only send its key as `Authorization: Bearer`, and it parses the
+// OpenAI response envelope. /v1 rejected the first and answered in proto-JSON
+// (grpc-gateway `{"result":...}` frames), so the SDK failed at both ends. When
+// an OpenAI verb on /v1 arrives with an issued key as its bearer, this serves
+// it exactly as /openai/v1 does: the key moves onto the api-key header, the
+// Authorization header is dropped (the grpc-gateway forwards it as metadata,
+// and the Connect interceptor still refuses any bearer), and the response is
+// reshaped by serveOpenAICompat.
+//
+// The key is not trusted here. It goes through the unchanged API-key
+// interceptor (hash, bloom filter, revocation, deleted-instance check), so
+// this widens how a credential is carried, never what it grants. An explicit
+// x-evs-api-key (or a legacy alias) wins over the bearer, which is then
+// dropped unread. A bearer that is not an issued key (device-auth JWT,
+// session token) and comes without an explicit header is passed through
+// untouched and still gets the interceptor's 401.
+//
+// Native callers that send x-evs-api-key without a bearer keep the proto-JSON
+// response they have always had: the reshaping keys off the bearer, which /v1
+// rejected outright until now, so no working caller changes behaviour.
+//
+// GET /v1/models is served regardless of credential shape: the grpc-gateway
+// has no route for it, so it used to 404 even for an authenticated caller.
+func withV1OpenAICompat(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isV1OpenAIPath(r) {
+			explicit := common.GetHTTPHeader(r.Header, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey) != ""
+			key := openAIBearerAPIKey(r.Header)
+			// An OpenAI SDK always sends a bearer. With an explicit api-key
+			// header that bearer is the SDK's placeholder (createOpenAIConfig
+			// sends apiKey "everstack" plus x-evs-api-key) and is dropped
+			// unread; the header is the credential either way.
+			if key != "" || (explicit && hasBearerAuth(r.Header)) {
+				r2 := r.Clone(r.Context())
+				if !explicit {
+					r2.Header.Set(common.EverstackApiKey, key)
+				}
+				r2.Header.Del(common.Authorization)
+				serveOpenAICompat(w, r2, next)
+				return
+			}
+		}
+		if r.URL.Path == "/v1/models" && r.Method == http.MethodGet {
+			serveOpenAIModels(w, r.Clone(r.Context()), next)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // withOpenAIRoundTrip exposes a fully OpenAI-wire-compatible surface under
-// /openai/v1/*. The gateway's /v1/chat/completions accepts OpenAI-format requests
-// (via withOpenAICompatTransform) but returns proto-JSON, and it authenticates
-// with x-mf-api-key while rejecting Authorization: Bearer — so a standard OpenAI
-// client (e.g. an ADK agent via LiteLLM) cannot talk to it directly. This wrapper
-// bridges that gap WITHOUT touching the existing /v1 surface (zero blast radius on
-// proto-JSON consumers): it translates Bearer -> x-mf-api-key, rewrites the path to
-// /v1/* so the request flows through the same authed + metered chain, then converts
-// the proto-JSON response back to OpenAI JSON.
-//
-// Covered routes:
-//   - POST /openai/v1/chat/completions — unary and SSE streaming. Streaming
-//     rides the /v1 SSE middleware with X-SSE-Format: openai; when the
-//     instance has SSE disabled the response degrades to a single
-//     chat.completion JSON body (see sseSniffWriter).
-//   - GET  /openai/v1/models — rewritten to /v1/gateway/models and reshaped
-//     into the OpenAI model list.
-//   - POST /openai/v1/embeddings — stream-envelope unwrap (the inner frame is
-//     already OpenAI-shaped).
-//
-// Error bodies on all buffered paths are rewritten into the OpenAI error
-// envelope with a gRPC-code-derived HTTP status.
+// /openai/v1/*, kept as an alias of the OpenAI verbs on /v1 for clients
+// configured before /v1 accepted a Bearer key. It translates any Bearer onto
+// the api-key header, rewrites the path to /v1/* so the request flows through
+// the same authed + metered chain, and reshapes the response (see
+// serveOpenAICompat).
 func withOpenAIRoundTrip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		inner := strings.TrimPrefix(r.URL.Path, "/openai")
-
 		// OpenAI clients authenticate with Authorization: Bearer <key>; the
 		// gateway expects the api-key header and rejects Bearer. Map it across
 		// (the key is still validated downstream). Only when no api-key header
@@ -704,91 +818,99 @@ func withOpenAIRoundTrip(next http.Handler) http.Handler {
 		r.Header.Del("Authorization")
 
 		r2 := r.Clone(r.Context())
-		r2.URL.Path = inner
+		r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/openai")
+		serveOpenAICompat(w, r2, next)
+	})
+}
 
-		// GET /openai/v1/models -> /v1/gateway/models, reshaped.
-		if inner == "/v1/models" && r.Method == http.MethodGet {
-			r2.URL.Path = "/v1/gateway/models"
-			rec := &bufferingResponseWriter{}
-			next.ServeHTTP(rec, r2)
-			body, status := rec.buf.Bytes(), rec.status
-			if status == 0 {
-				status = http.StatusOK
-			}
-			if status == http.StatusOK {
-				if conv, ok := gatewayModelsToOpenAI(body); ok {
-					body = conv
+// serveOpenAICompat runs an OpenAI-shaped request through the native /v1 chain
+// and converts the proto-JSON answer back to OpenAI JSON. r2 is owned by this
+// call, already carries its credential on the api-key header, and has its
+// path set to the native /v1 route.
+//
+// Covered routes:
+//   - POST /v1/chat/completions: unary and SSE streaming. Streaming rides the
+//     /v1 SSE middleware with X-SSE-Format: openai; when the instance has SSE
+//     disabled the response degrades to a single chat.completion JSON body
+//     (see sseSniffWriter).
+//   - GET  /v1/models: rewritten to /v1/gateway/models and reshaped into the
+//     OpenAI model list.
+//   - POST /v1/embeddings: stream-envelope unwrap (the inner frame is already
+//     OpenAI-shaped).
+//
+// Error bodies on all buffered paths are rewritten into the OpenAI error
+// envelope with a gRPC-code-derived HTTP status.
+func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handler) {
+	inner := r2.URL.Path
+
+	// GET /v1/models -> /v1/gateway/models, reshaped.
+	if inner == "/v1/models" && r2.Method == http.MethodGet {
+		serveOpenAIModels(w, r2, next)
+		return
+	}
+
+	isChat := inner == "/v1/chat/completions"
+	isEmbeddings := inner == "/v1/embeddings"
+
+	// Read the body once to learn whether the caller wants a stream.
+	streamWanted := false
+	if isChat && r2.Body != nil {
+		if b, err := io.ReadAll(r2.Body); err == nil {
+			_ = r2.Body.Close()
+			var m map[string]interface{}
+			if json.Unmarshal(b, &m) == nil {
+				if s, ok := m["stream"].(bool); ok && s {
+					streamWanted = true
 				}
+			}
+			r2.Body = io.NopCloser(bytes.NewReader(b))
+			r2.ContentLength = int64(len(b))
+		}
+	}
+
+	if streamWanted {
+		// Let the /v1 SSE middleware do the streaming; it reframes the
+		// grpc-gateway delta frames into OpenAI chat.completion.chunk
+		// events when the format is "openai" and closes with [DONE].
+		// No Accept override: the middleware engages on stream:true +
+		// this header and sets Accept downstream itself, so when SSE is
+		// disabled the chain stays on plain NDJSON and the sniff writer
+		// degrades to a single JSON body.
+		r2.Header.Set("X-SSE-Format", "openai")
+		sniff := &sseSniffWriter{w: w}
+		next.ServeHTTP(sniff, r2)
+		sniff.finishBuffered()
+		return
+	}
+
+	rec := &bufferingResponseWriter{}
+	next.ServeHTTP(rec, r2)
+
+	body := rec.buf.Bytes()
+	status := rec.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if status == http.StatusOK {
+		switch {
+		case isChat:
+			if conv, ok := protoChatCompletionToOpenAI(body); ok {
+				body = conv
+			} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
+				// Some error paths report 200 with an error body.
+				body, status = conv, mapped
+			}
+		case isEmbeddings:
+			if conv, ok := protoEmbeddingsToOpenAI(body); ok {
+				body = conv
 			} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
 				body, status = conv, mapped
 			}
-			writeOpenAIBuffered(w, rec.Header(), status, body)
-			return
 		}
-
-		isChat := inner == "/v1/chat/completions"
-		isEmbeddings := inner == "/v1/embeddings"
-
-		// Read the body once to learn whether the caller wants a stream.
-		streamWanted := false
-		if isChat && r2.Body != nil {
-			if b, err := io.ReadAll(r2.Body); err == nil {
-				_ = r2.Body.Close()
-				var m map[string]interface{}
-				if json.Unmarshal(b, &m) == nil {
-					if s, ok := m["stream"].(bool); ok && s {
-						streamWanted = true
-					}
-				}
-				r2.Body = io.NopCloser(bytes.NewReader(b))
-				r2.ContentLength = int64(len(b))
-			}
-		}
-
-		if streamWanted {
-			// Let the /v1 SSE middleware do the streaming; it reframes the
-			// grpc-gateway delta frames into OpenAI chat.completion.chunk
-			// events when the format is "openai" and closes with [DONE].
-			// No Accept override: the middleware engages on stream:true +
-			// this header and sets Accept downstream itself, so when SSE is
-			// disabled the chain stays on plain NDJSON and the sniff writer
-			// degrades to a single JSON body.
-			r2.Header.Set("X-SSE-Format", "openai")
-			sniff := &sseSniffWriter{w: w}
-			next.ServeHTTP(sniff, r2)
-			sniff.finishBuffered()
-			return
-		}
-
-		rec := &bufferingResponseWriter{}
-		next.ServeHTTP(rec, r2)
-
-		body := rec.buf.Bytes()
-		status := rec.status
-		if status == 0 {
-			status = http.StatusOK
-		}
-		if status == http.StatusOK {
-			switch {
-			case isChat:
-				if conv, ok := protoChatCompletionToOpenAI(body); ok {
-					body = conv
-				} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
-					// Some error paths report 200 with an error body.
-					body, status = conv, mapped
-				}
-			case isEmbeddings:
-				if conv, ok := protoEmbeddingsToOpenAI(body); ok {
-					body = conv
-				} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
-					body, status = conv, mapped
-				}
-			}
-		} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
-			body, status = conv, mapped
-		}
-		writeOpenAIBuffered(w, rec.Header(), status, body)
-	})
+	} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
+		body, status = conv, mapped
+	}
+	writeOpenAIBuffered(w, rec.Header(), status, body)
 }
 
 // writeOpenAIBuffered sends a converted buffered response, dropping the stale
