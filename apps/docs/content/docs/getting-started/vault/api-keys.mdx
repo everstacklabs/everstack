@@ -61,8 +61,16 @@ response = requests.post(
 
 ### OpenAI SDK
 
-Everstack is compatible with the OpenAI SDK. Point the base URL to your instance and use your API key:
+Everstack is compatible with the OpenAI SDK. Set the base URL to your instance's `/v1` and use your API key; the SDK appends paths such as `/chat/completions` itself and sends the key as `Authorization: Bearer`:
 
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://{instance}.{region}.everstack.ai/v1",
+    api_key="YOUR_EVERSTACK_API_KEY",
+)
+```
 
 ## Production: Reverse Proxy Configuration
 
