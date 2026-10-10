@@ -160,6 +160,29 @@ func ResolveLimitScope(ctx context.Context, db *sqlx.DB, tenantID string) (Limit
 	return LimitScope{Organization: owners[0].Organization, Aliases: aliases, Exempt: owners[0].Exempt, DeletedAliases: deletedAliases}, nil
 }
 
+// organizationExemptQuery reads one organization's exemption by its id, the
+// same tolerant way as activeOwnersQuery. No row reads as not exempt.
+const organizationExemptQuery = `
+	SELECT COALESCE((SELECT (to_jsonb(o) ->> 'plan_limit_exempt')::boolean
+	                 FROM everstack.organizations AS o
+	                 WHERE o.id::text = $1), FALSE)`
+
+// OrganizationExempt reports whether organizationID is an internal
+// organization (the same flag LimitScope.Exempt carries). It only reads, and
+// it matches the organization id exactly: an instance or tenant id is never
+// exempt here, so a caller must resolve the organization first.
+func OrganizationExempt(ctx context.Context, q sqlx.QueryerContext, organizationID string) (bool, error) {
+	organizationID = strings.ToLower(strings.TrimSpace(organizationID))
+	if q == nil || organizationID == "" {
+		return false, nil
+	}
+	var exempt bool
+	if err := sqlx.GetContext(ctx, q, &exempt, organizationExemptQuery, organizationID); err != nil {
+		return false, fmt.Errorf("read organization exemption: %w", err)
+	}
+	return exempt, nil
+}
+
 // countOwnedFreeOrganizationsQuery counts the organizations a user owns that
 // are on the free (Starter) plan and are not internal, the set the free
 // organization cap is counted over. Paid orgs are not limited. The exempt
