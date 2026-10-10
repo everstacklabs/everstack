@@ -51,7 +51,9 @@ export function AuthGuard({ children }: AuthGuardProps) {
         if (typeof window === 'undefined') return
         // Carry this instance as the return target: a user whose cloud
         // session is still alive comes straight back into the console, and
-        // one who has to sign in again lands here rather than on the cloud
+        // one who has to sign in again lands on this instance (the cloud
+        // keeps only the origin) rather than on the cloud home. See
+        // cloudLoginURL for the allowlist and the loop guard.
         const target = cloudLoginURLForPage()
         if (window.location.href !== target) {
             window.location.href = target

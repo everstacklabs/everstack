@@ -5,6 +5,7 @@ import {
   cloudLoginURL,
   cloudLoginURLForPage,
   isAuthError,
+  resetCloudLoginURLForPage,
 } from './auth-redirect'
 
 describe('isAuthError', () => {
@@ -106,6 +107,35 @@ describe('cloudLoginURL', () => {
 describe('cloudLoginURLForPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    resetCloudLoginURLForPage()
+  })
+
+  it('computes the target once per page load, so parallel bounces agree', () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('window', {
+      __env: { CLOUD_URL: cloud },
+      location: { origin: instanceOrigin, pathname: '/deployments/agents' },
+      sessionStorage: storage,
+    })
+    // A failed data request and the session poll both bounce in the same
+    // tick (for example refocusing a tab after expiry); the second must not
+    // read the first one's stamp as a loop.
+    expect(cloudLoginURLForPage()).toBe(withReturn)
+    expect(cloudLoginURLForPage()).toBe(withReturn)
+    expect(storage.store.get(CLOUD_LOGIN_BOUNCE_AT_KEY)).toBeDefined()
+  })
+
+  it('falls back only on a real second bounce, after a completed round trip', () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('window', {
+      __env: { CLOUD_URL: cloud },
+      location: { origin: instanceOrigin, pathname: '/' },
+      sessionStorage: storage,
+    })
+    expect(cloudLoginURLForPage()).toBe(`${bare}?returnUrl=${encodeURIComponent(`${instanceOrigin}/`)}`)
+    // The cloud relays the user straight back; this is a new page load.
+    resetCloudLoginURLForPage()
+    expect(cloudLoginURLForPage()).toBe(bare)
   })
 
   it('returns to this origin and path, leaving query and hash behind', () => {

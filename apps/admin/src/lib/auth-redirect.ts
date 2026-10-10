@@ -24,7 +24,8 @@ type BounceStorage = Pick<Storage, 'getItem' | 'setItem'>
  *
  * `returnTo` names this instance so the cloud can bring the user back: a
  * live cloud session relays into the console without another click, and a
- * fresh sign-in lands here instead of on the cloud home. Without it the
+ * fresh sign-in lands on this instance instead of on the cloud home. The
+ * cloud keeps only the origin and opens the console root. Without it the
  * cloud has no idea where the user was going, so a lost session on the
  * instance ended on a sign-in page that led nowhere. The cloud honours a
  * return target only when it is on its tenant allowlist (the configured
@@ -52,12 +53,20 @@ export function cloudLoginURL(
     return `${bare}?returnUrl=${encodeURIComponent(returnTo)}`
 }
 
+// The bounce target of this page load, computed once. Several callers can
+// bounce in the same tick (a failed data request and the session poll when a
+// tab is refocused after expiry, or effects running twice in development);
+// they must all agree, and only a real second bounce, on a later page load
+// after a completed round trip, counts for the loop guard.
+let pageBounceTarget: string | null = null
+
 /**
  * cloudLoginURL for the running page: returns to this origin and path. The
  * query and hash stay behind; they are not needed to come back and would
  * otherwise end up in the cloud's URL and history.
  */
 export function cloudLoginURLForPage(): string {
+    if (pageBounceTarget !== null) return pageBounceTarget
     const base = getCloudConsoleUrl()
     if (typeof window === 'undefined') return cloudLoginURL(base, '', null, 0)
     let storage: BounceStorage | null = null
@@ -66,6 +75,18 @@ export function cloudLoginURLForPage(): string {
     } catch {
         storage = null
     }
+    pageBounceTarget = cloudLoginURL(
+        base,
+        window.location.origin + window.location.pathname,
+        storage,
+        Date.now(),
+    )
+    return pageBounceTarget
+}
+
+/** Forgets the page's bounce target. Tests only; a real page never needs it. */
+export function resetCloudLoginURLForPage(): void {
+    pageBounceTarget = null
 }
 
 /**
