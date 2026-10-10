@@ -31,6 +31,14 @@ type Sink interface {
 	ShadowAdmit(req billingmeter.AdmissionRequest)
 }
 
+// spendLimiter is the optional Sink capability that checks the
+// organization's Cloud spend limits before a platform-key attempt
+// (*billingmeter.Meter implements it). It returns an error only when the
+// limit is enforced and reached.
+type spendLimiter interface {
+	CheckSpendLimit(ctx context.Context, org string, internal bool) error
+}
+
 // Config is what a provider factory knows about billing at construction.
 type Config struct {
 	// Meter is the wallet sink. Nil or inactive means the provider is not
