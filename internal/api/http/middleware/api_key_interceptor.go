@@ -298,6 +298,12 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			if valid && tenantlive.Deleted(orgID) {
 				valid = false
 			}
+			// A valid key on another tenant's hostname is answered exactly
+			// like an unknown key. The cache keeps the positive answer: the
+			// key still works on its own host.
+			if valid && keyRefusedOnHost(r, orgID, hash) {
+				valid = false
+			}
 			if valid {
 				cacheDuration := time.Since(cacheStart)
 				totalDuration := time.Since(start)
@@ -360,6 +366,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
 				engine.MarkAPIKeyValid(apiKey)
 			}
+			if keyRefusedOnHost(r, resolvedOrgID, hash) {
+				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
+				return
+			}
 		} else {
 			i.rememberCache(hash, false, "")
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
@@ -388,6 +398,39 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Call the next handler
 		next.ServeHTTP(w, r)
 	})
+}
+
+// keyRefusedOnHost reports whether a valid key that resolves to tenantID must
+// be refused because the request's hostname names a different tenant (see
+// contextkeys.HostScopeAdmitsTenant). Without this, tenant A's key sent to
+// tenant B's hostname ran as A while host-based attribution, limits and
+// last-use tracking filed it under B. Callers answer with the same 401 as an
+// unknown key, so the response does not reveal that the key is valid
+// elsewhere. Only ids and a hash prefix are logged, never the key.
+func keyRefusedOnHost(r *http.Request, tenantID, hash string) bool {
+	if contextkeys.HostScopeAdmitsTenant(r.Context(), tenantID) {
+		return false
+	}
+	hashPrefix := hash
+	if len(hashPrefix) > 8 {
+		hashPrefix = hashPrefix[:8]
+	}
+	hostInstance := ""
+	if scope, ok := contextkeys.HostSelectedTenantFromContext(r.Context()); ok {
+		hostInstance = scope.InstanceID
+	} else if scope, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
+		hostInstance = scope.InstanceID
+	}
+	logger.WithFields(map[string]interface{}{
+		"audit_event":   true,
+		"event_type":    "apikey.host_mismatch",
+		"key_tenant_id": tenantID,
+		"host_instance": hostInstance,
+		"host":          r.Host,
+		"hash_prefix":   hashPrefix,
+		"path":          r.URL.Path,
+	}).Warn("apikey: key presented on another tenant's host; refused as invalid")
+	return true
 }
 
 // isViteDevServerPath checks if the request is for Vite dev server assets

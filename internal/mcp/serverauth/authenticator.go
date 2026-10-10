@@ -22,6 +22,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/api/common"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/mcp/server"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikey "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
@@ -95,6 +96,12 @@ func (a *APIKeyAuthenticator) Authenticate(r *http.Request) (string, bool) {
 	}
 	if tenantID == "" || tenantlive.Deleted(tenantID) {
 		return "", false // no tenant, or a deleted managed instance
+	}
+	// A key presented on another tenant's hostname fails like an unknown
+	// key (see contextkeys.HostScopeAdmitsTenant).
+	if !contextkeys.HostScopeAdmitsTenant(r.Context(), tenantID) {
+		a.logger.Warn("MCP auth: key presented on another tenant's host; refused", "key_tenant_id", tenantID, "host", r.Host)
+		return "", false
 	}
 	return tenantID, true
 }

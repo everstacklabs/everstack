@@ -3,6 +3,7 @@ package serverauth
 import (
 	"context"
 	"errors"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"net/http/httptest"
@@ -113,5 +114,28 @@ func TestKeyOfADeletedInstanceFailsClosed(t *testing.T) {
 	a := newWithLookup(fakeLookup{result: apikey.APIKeyReadModel{InstanceID: strptr("inst-deleted")}}, nil)
 	if tid, ok := a.Authenticate(req(t, "Authorization", "Bearer sk-test")); ok || tid != "" {
 		t.Fatalf("deleted instance key authenticated as (%q,%v)", tid, ok)
+	}
+}
+
+// MCP and OTLP ingest authenticate keys here, outside the API-key
+// interceptors: a key bound to one tenant is refused on another tenant's
+// hostname exactly like an unknown key, and keeps working on its own host and
+// where the Host names no tenant.
+func TestKeyOnAnotherTenantsHostFailsClosed(t *testing.T) {
+	a := newWithLookup(fakeLookup{result: apikey.APIKeyReadModel{OrgID: strptr("inst-A")}}, nil)
+	onHost := func(instance string) *http.Request {
+		r := req(t, "Authorization", "Bearer sk-test")
+		if instance == "" {
+			return r
+		}
+		return r.WithContext(contextkeys.WithHostSelectedTenant(r.Context(), contextkeys.RequestInstanceScope{InstanceID: instance, OrganizationID: "org-of-" + instance}))
+	}
+	if tid, ok := a.Authenticate(onHost("inst-B")); ok || tid != "" {
+		t.Fatalf("key of inst-A authenticated on inst-B's host as (%q,%v)", tid, ok)
+	}
+	for _, host := range []string{"inst-A", ""} {
+		if tid, ok := a.Authenticate(onHost(host)); !ok || tid != "inst-A" {
+			t.Fatalf("host %q: want inst-A, got (%q,%v)", host, tid, ok)
+		}
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/jmoiron/sqlx"
@@ -492,6 +493,14 @@ func HostGuard(c *Checker, cloudAppURL string, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Name the Host's tenant for the credential validators, so a key of
+		// another tenant is refused here instead of running (and being
+		// counted as this tenant's use) on this host. Routing evidence
+		// only; see contextkeys.WithHostSelectedTenant.
+		r = r.WithContext(contextkeys.WithHostSelectedTenant(r.Context(), contextkeys.RequestInstanceScope{
+			InstanceID:     t.InstanceID,
+			OrganizationID: t.OrganizationID,
+		}))
 		ServeAndRecordUse(w, r, next, func() { c.TouchLastUsed(r.Context(), t.InstanceID) })
 	})
 }

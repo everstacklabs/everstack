@@ -346,6 +346,32 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	if valid && tenantlive.Deleted(orgID) {
 		valid = false
 	}
+	// A valid key on another tenant's hostname is answered exactly like an
+	// unknown key, so the response does not reveal that it is valid
+	// elsewhere. The cached positive answer stays: the key still works on
+	// its own host. See contextkeys.HostScopeAdmitsTenant.
+	if valid && !contextkeys.HostScopeAdmitsTenant(ctx, orgID) {
+		hashPrefix := hash
+		if len(hashPrefix) > 8 {
+			hashPrefix = hashPrefix[:8]
+		}
+		hostInstance := ""
+		if scope, ok := contextkeys.HostSelectedTenantFromContext(ctx); ok {
+			hostInstance = scope.InstanceID
+		} else if scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx); ok {
+			hostInstance = scope.InstanceID
+		}
+		logger.WithFields(
+			"audit_event", true,
+			"event_type", "apikey.host_mismatch",
+			"key_tenant_id", orgID,
+			"host_instance", hostInstance,
+			"hash_prefix", hashPrefix,
+			"procedure", proc,
+			"correlation_id", correlationID,
+		).Warn("apikey: key presented on another tenant's host; refused as invalid")
+		valid = false
+	}
 	if !valid {
 		return ctx, i.errorWithCorrelation(
 			connect.CodeUnauthenticated,
