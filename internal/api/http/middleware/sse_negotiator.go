@@ -86,6 +86,16 @@ type sseWriter struct {
 	streamModel   string
 	streamCreated int64
 	roleSent      map[int]bool
+
+	// responses carries the OpenAI Responses event state when format is
+	// SSEFormatOpenAIResponses.
+	responses *responsesStreamState
+
+	// passthrough is set when the downstream answered with an error status
+	// before streaming began (a refused key, a spend block, a grpc-gateway
+	// error). Its JSON body is passed through untouched so the caller gets
+	// the error, not an empty event stream.
+	passthrough bool
 }
 
 // Implement http.Flusher to avoid "Flush not supported" errors.
@@ -101,6 +111,16 @@ func (s *sseWriter) WriteHeader(status int) {
 		return
 	}
 	s.wroteHeader = true
+	if status >= http.StatusBadRequest {
+		s.passthrough = true
+		h := s.ResponseWriter.Header()
+		if strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/event-stream") {
+			h.Set("Content-Type", "application/json")
+		}
+		h.Del("X-Accel-Buffering")
+		s.ResponseWriter.WriteHeader(status)
+		return
+	}
 	// Enforce SSE headers at the moment of sending headers to the client,
 	// so downstream handlers cannot override Content-Type.
 	h := s.ResponseWriter.Header()
@@ -112,6 +132,9 @@ func (s *sseWriter) WriteHeader(status int) {
 }
 
 func (s *sseWriter) Write(p []byte) (int, error) {
+	if s.passthrough {
+		return s.ResponseWriter.Write(p)
+	}
 	s.buf = append(s.buf, p...)
 	reader := bufio.NewReader(bytes.NewReader(s.buf))
 	var consumed int
@@ -142,6 +165,13 @@ func (s *sseWriter) Write(p []byte) (int, error) {
 		// Ensure headers are written once before body
 		if !s.wroteHeader {
 			s.WriteHeader(http.StatusOK)
+		}
+
+		if s.format == SSEFormatOpenAIResponses {
+			if e := s.writeResponsesEvents(trimmed); e != nil {
+				return 0, e
+			}
+			continue
 		}
 
 		payload := s.reframeChunk(trimmed)
@@ -345,13 +375,46 @@ func openAIErrorFromFrame(obj map[string]interface{}) []byte {
 }
 
 func (s *sseWriter) flushPending() {
+	if s.passthrough {
+		return
+	}
 	// Emit [DONE] to signal end of stream
 	if !s.wroteHeader {
 		s.WriteHeader(http.StatusOK)
 	}
-	_, _ = s.ResponseWriter.Write([]byte("data: [DONE]\n\n"))
+	if s.passthrough {
+		return
+	}
+	// The OpenAI Responses stream ends with its terminal response.* event;
+	// [DONE] belongs to the chat chunk stream only.
+	if s.format != SSEFormatOpenAIResponses {
+		_, _ = s.ResponseWriter.Write([]byte("data: [DONE]\n\n"))
+	}
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 	s.buf = s.buf[:0]
+}
+
+// writeResponsesEvents writes the OpenAI Responses events one stream frame
+// implies, each as "event: <name>" plus its JSON data, and flushes them.
+func (s *sseWriter) writeResponsesEvents(line string) error {
+	if s.responses == nil {
+		s.responses = &responsesStreamState{}
+	}
+	for _, ev := range s.responses.events(line) {
+		if _, err := s.ResponseWriter.Write([]byte("event: " + ev.name + "\ndata: ")); err != nil {
+			return err
+		}
+		if _, err := s.ResponseWriter.Write(ev.data); err != nil {
+			return err
+		}
+		if _, err := s.ResponseWriter.Write([]byte("\n\n")); err != nil {
+			return err
+		}
+	}
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+	return nil
 }

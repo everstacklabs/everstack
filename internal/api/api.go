@@ -837,6 +837,12 @@ func withOpenAIRoundTrip(next http.Handler) http.Handler {
 //     OpenAI model list.
 //   - POST /v1/embeddings: stream-envelope unwrap (the inner frame is already
 //     OpenAI-shaped).
+//   - POST /v1/responses: unary and SSE streaming. Streaming rides the /v1
+//     SSE middleware with X-SSE-Format: openai-responses, which reframes the
+//     CreateResponse server stream into OpenAI Responses events
+//     (response.created ... response.completed) as each frame arrives. The
+//     unary answer, and a stream on an instance with SSE disabled, is the
+//     final response object.
 //
 // Error bodies on all buffered paths are rewritten into the OpenAI error
 // envelope with a gRPC-code-derived HTTP status.
@@ -851,10 +857,11 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 
 	isChat := inner == "/v1/chat/completions"
 	isEmbeddings := inner == "/v1/embeddings"
+	isResponses := inner == "/v1/responses" && r2.Method == http.MethodPost
 
 	// Read the body once to learn whether the caller wants a stream.
 	streamWanted := false
-	if isChat && r2.Body != nil {
+	if (isChat || isResponses) && r2.Body != nil {
 		if b, err := io.ReadAll(r2.Body); err == nil {
 			_ = r2.Body.Close()
 			var m map[string]interface{}
@@ -878,9 +885,21 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 		// degrades to a single JSON body.
 		r2.Header.Set("X-SSE-Format", "openai")
 		sniff := &sseSniffWriter{w: w}
+		if isResponses {
+			// Same path for the Responses API, in its own event format
+			// (the chat chunk format cannot carry a response object).
+			r2.Header.Set("X-SSE-Format", httpmw.SSEFormatOpenAIResponses)
+			sniff.convert = protoResponseStreamToOpenAI
+			sniff.convertErr = protoResponseStreamErrorToOpenAI
+		}
 		next.ServeHTTP(sniff, r2)
 		sniff.finishBuffered()
 		return
+	}
+	if isResponses {
+		// A unary request must come back as NDJSON frames to be reshaped,
+		// whatever SSE format the instance defaults to.
+		r2.Header.Set("X-SSE-Format", "proto")
 	}
 
 	rec := &bufferingResponseWriter{}
@@ -898,6 +917,12 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 				body = conv
 			} else if conv, mapped, ok := protoErrorToOpenAI(body, status); ok {
 				// Some error paths report 200 with an error body.
+				body, status = conv, mapped
+			}
+		case isResponses:
+			if conv, ok := protoResponseStreamToOpenAI(body); ok {
+				body = conv
+			} else if conv, mapped, ok := protoResponseStreamErrorToOpenAI(body, status); ok {
 				body, status = conv, mapped
 			}
 		case isEmbeddings:
