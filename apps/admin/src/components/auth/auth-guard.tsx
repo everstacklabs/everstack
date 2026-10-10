@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { Navigate, useLocation } from '@tanstack/react-router'
 import { useAuthMode, useSession, useGlobalLogoutWatcher } from '@/hooks/auth'
+import { isCloudManaged } from '@/lib/cloud-mode'
+import { cloudLoginURLForPage } from '@/lib/auth-redirect'
 
 interface AuthGuardProps {
     children: React.ReactNode
@@ -46,7 +48,12 @@ export function AuthGuard({ children }: AuthGuardProps) {
         if (authModeLoading || sessionLoading) return
         if (!cloudManaged) return
         if (!unauthed && !authModeUnknown) return
-        if (typeof window !== 'undefined' && window.location.href !== target) {
+        if (typeof window === 'undefined') return
+        // Carry this instance as the return target: a user whose cloud
+        // session is still alive comes straight back into the console, and
+        // one who has to sign in again lands here rather than on the cloud
+        const target = cloudLoginURLForPage()
+        if (window.location.href !== target) {
             window.location.href = target
         }
     }, [
