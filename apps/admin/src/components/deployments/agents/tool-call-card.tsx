@@ -1,4 +1,5 @@
 import { useState, useMemo, lazy, Suspense } from 'react'
+import { replayMask } from '@/lib/replay-privacy'
 import {
   Terminal,
   Database,
@@ -1089,7 +1090,7 @@ export function ToolCallCard({
       : 'text-white/40 light:text-black/40'
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
+    <Collapsible {...replayMask} open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger asChild>
         <button
           type="button"

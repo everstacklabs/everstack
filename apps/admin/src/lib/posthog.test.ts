@@ -92,9 +92,10 @@ describe('initPostHog / identifyUser', () => {
     expect(ph.group).not.toHaveBeenCalled()
   })
 
-  it('never records page text, recordings or exception payloads', async () => {
+  it('records replay with inputs and sensitive text masked, and no payloads or exceptions', async () => {
     setRuntimeEnv({ POSTHOG_KEY: 'phc_x', POSTHOG_HOST: 'https://ph.everstack.ai' })
     const { initPostHog, ph } = await load()
+    const privacy = await import('./replay-privacy')
     initPostHog()
     expect(ph.init).toHaveBeenCalledTimes(1)
     const [key, options] = ph.init.mock.calls[0]
@@ -103,10 +104,19 @@ describe('initPostHog / identifyUser', () => {
       api_host: 'https://ph.everstack.ai',
       mask_all_text: true,
       mask_all_element_attributes: true,
-      disable_session_recording: true,
+      disable_session_recording: false,
       capture_exceptions: false,
+      session_recording: {
+        maskAllInputs: true,
+        maskTextSelector: privacy.REPLAY_MASK_TEXT_SELECTOR,
+        blockSelector: privacy.REPLAY_BLOCK_SELECTOR,
+        captureCanvas: { recordCanvas: false },
+        recordCrossOriginIframes: false,
+        recordHeaders: false,
+        recordBody: false,
+        maskCapturedNetworkRequestFn: privacy.stripNetworkPayload,
+      },
     })
-    expect(options).not.toHaveProperty('session_recording')
   })
 
   it('identifies the user and groups by organization and instance', async () => {

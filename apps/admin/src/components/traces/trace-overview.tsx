@@ -1,4 +1,5 @@
 import { Route } from '@/routes/observability/traces'
+import { replayMask } from '@/lib/replay-privacy'
 import {
   getSpanDisplayConfig,
   humanizeSpanName,
@@ -1538,7 +1539,7 @@ function IOViewer({
           </div>
         )}
       </div>
-      <div data-slot="trace-details-card-body" className="overflow-auto p-3">
+      <div data-slot="trace-details-card-body" {...replayMask} className="overflow-auto p-3">
         {viewMode === 'formatted' ? renderFormatted() : renderJson()}
       </div>
     </div>

@@ -1,5 +1,10 @@
 import posthog from 'posthog-js'
 import { env } from '@/env'
+import {
+  REPLAY_BLOCK_SELECTOR,
+  REPLAY_MASK_TEXT_SELECTOR,
+  stripNetworkPayload,
+} from '@/lib/replay-privacy'
 
 let initialized = false
 
@@ -53,14 +58,26 @@ export function initPostHog(): void {
     capture_pageview: false,
     capture_pageleave: true,
     // The instance console renders prompts, completions, trace payloads and
-    // freshly created API keys as page text. Autocapture keeps the click
-    // events but never their text or attribute values, and there are no
-    // session recordings or exception payloads, so none of that content
-    // can reach analytics.
+    // API keys as page text. Autocapture keeps the click events but never
+    // their text or attribute values. Session replay records the page with
+    // every input masked, the text of secret and customer-content renderers
+    // masked, canvases and iframes blocked, and no network headers or
+    // bodies. See replay-privacy.ts. Exceptions are not captured: their
+    // messages can echo prompts and there is no reliable scrubber.
     autocapture: true,
     mask_all_text: true,
     mask_all_element_attributes: true,
-    disable_session_recording: true,
+    disable_session_recording: false,
+    session_recording: {
+      maskAllInputs: true,
+      maskTextSelector: REPLAY_MASK_TEXT_SELECTOR,
+      blockSelector: REPLAY_BLOCK_SELECTOR,
+      captureCanvas: { recordCanvas: false },
+      recordCrossOriginIframes: false,
+      recordHeaders: false,
+      recordBody: false,
+      maskCapturedNetworkRequestFn: stripNetworkPayload,
+    },
     capture_exceptions: false,
     loaded: (ph) => {
       if (import.meta.env.DEV) {

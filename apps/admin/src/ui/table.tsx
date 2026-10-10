@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils';
+import { replayMask } from '@/lib/replay-privacy';
 import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, ui } from '@everstack/ui';
 import { Check, Copy, Eye, GripVertical } from 'lucide-react';
 import { toast } from '@everstack/ui/components';
@@ -379,6 +380,7 @@ function DataCellInner<T>({
     const contentNode = (
         <div
             ref={contentRef}
+            {...replayMask}
             className={cn(
                 'min-w-0 max-w-full',
                 truncate ? 'w-fit truncate' : 'whitespace-normal break-words',
