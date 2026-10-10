@@ -74,6 +74,7 @@ type SendersConfig struct {
 	Accounts Sender `mapstructure:"accounts" yaml:"accounts"` // auth, account lifecycle, MFA, magic links
 	Invites  Sender `mapstructure:"invites" yaml:"invites"`   // workspace/org invitations (From name overridden per-send)
 	Billing  Sender `mapstructure:"billing" yaml:"billing"`   // receipts, invoices, payment failures
+	Licenses Sender `mapstructure:"licenses" yaml:"licenses"` // license events (no email uses it today)
 	Security Sender `mapstructure:"security" yaml:"security"` // new login, API key created, etc.
 	Arnab    Sender `mapstructure:"arnab" yaml:"arnab"`       // personal onboarding/welcome
 }
