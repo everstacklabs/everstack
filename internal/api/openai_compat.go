@@ -76,6 +76,18 @@ func protoErrorToOpenAI(body []byte, fallbackStatus int) ([]byte, int, bool) {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
+	// Already OpenAI-shaped: a string error code (the spend limit refusal's
+	// "spend_limit_exceeded") is neither an HTTP status nor a gRPC code, so
+	// the body and its status are kept as they are.
+	var shaped struct {
+		Error *struct {
+			Code json.RawMessage `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(trimmed, &shaped) == nil && shaped.Error != nil &&
+		len(shaped.Error.Code) > 0 && shaped.Error.Code[0] == '"' {
+		return nil, 0, false
+	}
 	if json.Unmarshal(trimmed, &probe) != nil {
 		return nil, 0, false
 	}

@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -297,7 +298,7 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 		return nil
 	})
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return responsesConnectError(err)
 	}
 
 	// Record ownership of the streamed response so the tenant can retrieve
@@ -339,7 +340,7 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 	)
 	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return responsesConnectError(err)
 	}
 	cacheType := "miss"
 	if cacheOutcome.Hit {
@@ -1224,4 +1225,15 @@ func generateItemID() string {
 
 func stringPtr(s string) *string {
 	return &s
+}
+
+// responsesConnectError keeps a Connect status the provider chain already
+// chose (the spend limit refusal is ResourceExhausted with a reason detail
+// the HTTP layer turns into 402); anything else stays Internal.
+func responsesConnectError(err error) error {
+	var ce *connect.Error
+	if errors.As(err, &ce) {
+		return err
+	}
+	return connect.NewError(connect.CodeInternal, err)
 }

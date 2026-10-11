@@ -120,7 +120,11 @@ func NewAPI(
 		api.grpcDialOpts = grpcserver.GatewayDialOpts()
 		// Mount the gateway under /v1; streaming is controlled by request body and config only.
 		cfg := apiConfigFromCtx(ctx)
-		handler := middleware.TraceContextHTTPHandler(gw)
+		// SpendLimitStatus sits directly on the grpc-gateway mux, inside the
+		// OpenAI and SSE wrappers, so the Cloud spend limit refusal reaches
+		// every /v1 and /openai/v1 caller as 402, not the 429 its gRPC code
+		// maps to (OpenAI SDKs retry 429; the limit resets at 00:00 UTC).
+		handler := middleware.TraceContextHTTPHandler(httpmw.SpendLimitStatus(gw))
 
 		// Apply OpenAI compatibility transformation FIRST before grpc-gateway processes the request
 		// This converts OpenAI format (content as string) to proto format (content as array of ContentPart)
