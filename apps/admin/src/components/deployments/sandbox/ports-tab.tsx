@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { replayBlock } from '@/lib/replay-privacy'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Loader, toast } from '@everstack/ui/components'
@@ -377,6 +378,7 @@ export function PortsTab() {
                                                                 <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5" />
                                                             </button>
                                                             <a
+                                                                {...replayBlock}
                                                                 href={p.url}
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"

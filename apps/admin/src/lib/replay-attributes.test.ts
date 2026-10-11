@@ -65,6 +65,15 @@ const ALLOWED: Allowed[] = [
   { file: 'routes/evaluations/runs_.compare.tsx', attribute: 'title', expression: '`${d.name}: ${fmtMean(d.baseline)} → ${fmtMean(d.candidate)}`', reason: 'scorer name and numbers' },
   { file: 'routes/observability/saved-queries.tsx', attribute: 'aria-label', expression: 'label', reason: 'icon button label; callers pass literals' },
   { file: 'routes/observability/saved-queries.tsx', attribute: 'title', expression: 'label', reason: 'icon button label; callers pass literals' },
+  { file: 'components/evaluations/create-eval-run-page.tsx', attribute: 'href', expression: 'EVAL_RUNS_DOCS_URL', reason: 'docs URL constant' },
+  { file: 'components/ee/feature-gate-banner.tsx', attribute: 'href', expression: 'upgradeUrl', reason: 'plan upgrade URL from the feature gate response' },
+  { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'href', expression: 'link.href', reason: 'help link constants' },
+  { file: 'components/layout/sidebar/sidebar-nav.tsx', attribute: 'href', expression: 'learnMoreHref', reason: 'docs URL constants' },
+  { file: 'components/layout/chat-first-layout.tsx', attribute: 'href', expression: '`/deployments/agents/${agentId}/overview`', reason: 'same-origin path with a generated id' },
+  { file: 'routes/evaluations/runs_.$runId.tsx', attribute: 'href', expression: '`/observability/traces?trace=${encodeURIComponent(tid)}`', reason: 'same-origin path; the query is a generated trace id (and the block selector hides it anyway)' },
+  { file: 'routes/evaluations/datasets_.$datasetId.tsx', attribute: 'href', expression: 'selectedExample.docsUrl', reason: 'docs URL constants' },
+  { file: 'routes/evaluations/runs.tsx', attribute: 'href', expression: 'selectedExample.docsUrl', reason: 'docs URL constants' },
+  { file: 'routes/observability/issues_.$issueId.tsx', attribute: 'href', expression: '`#sec-${a.toLowerCase()}`', reason: 'in-page section anchor from constants' },
 ]
 
 const SRC = join(__dirname, '..')
@@ -106,6 +115,11 @@ describe('recorded DOM attributes carry no customer content', () => {
     expect(scan('<div title={copied ? "Copied" : "Copy"} aria-label="Copy" />')).toHaveLength(0)
     // A component prop rendered as visible text is covered by the text mask.
     expect(scan('<SectionHeader title={view.name} />')).toHaveLength(0)
+    // Links built from data must be blocked in replay or reviewed.
+    expect(scan('<a href={p.url}>open</a>')).toHaveLength(1)
+    expect(scan('<a {...replayBlock} href={p.url}>open</a>')).toHaveLength(0)
+    expect(scan('<a data-ph-block="" href={p.url}>open</a>')).toHaveLength(0)
+    expect(scan('<a href="/docs">docs</a>')).toHaveLength(0)
   })
 
   it('treats only literal-valued expressions as static', () => {

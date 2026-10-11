@@ -4,6 +4,7 @@
  */
 
 import { useState } from 'react'
+import { replayBlock } from '@/lib/replay-privacy'
 import { ui } from '@everstack/ui'
 import { Check, Copy, ExternalLink, CheckCircle, XCircle } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
@@ -105,6 +106,7 @@ export function AttributeDisplay({
       case 'url':
         return (
           <a
+            {...replayBlock}
             href={valueText}
             target="_blank"
             rel="noopener noreferrer"

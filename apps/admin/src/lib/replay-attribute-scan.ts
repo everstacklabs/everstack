@@ -9,8 +9,8 @@
  */
 import ts from 'typescript'
 
-/** Attributes rrweb records verbatim that could carry customer text. */
-export const RECORDED_TEXT_ATTRIBUTES = new Set(['title', 'aria-label', 'aria-description', 'aria-valuetext', 'alt'])
+/** Attributes rrweb records verbatim that could carry customer text or tokens. */
+export const RECORDED_TEXT_ATTRIBUTES = new Set(['title', 'aria-label', 'aria-description', 'aria-valuetext', 'alt', 'href'])
 
 /**
  * Capitalized components known to forward these attributes to a DOM
@@ -44,6 +44,15 @@ export function isStaticExpression(node: ts.Expression): boolean {
   return false
 }
 
+/** The element spreads `replayBlock` or sets `data-ph-block`, so replay records none of its attributes. */
+function isReplayBlocked(owner: ts.JsxOpeningElement | ts.JsxSelfClosingElement, sf: ts.SourceFile): boolean {
+  return owner.attributes.properties.some(
+    (attr) =>
+      (ts.isJsxSpreadAttribute(attr) && attr.expression.getText(sf) === 'replayBlock') ||
+      (ts.isJsxAttribute(attr) && attr.name.getText(sf) === 'data-ph-block'),
+  )
+}
+
 export function scanSource(file: string, source: string): AttributeFinding[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const findings: AttributeFinding[] = []
@@ -55,6 +64,7 @@ export function scanSource(file: string, source: string): AttributeFinding[] {
         RECORDED_TEXT_ATTRIBUTES.has(name) &&
         (ts.isJsxOpeningElement(owner) || ts.isJsxSelfClosingElement(owner)) &&
         isIntrinsic(owner.tagName.getText(sf)) &&
+        !isReplayBlocked(owner, sf) &&
         node.initializer &&
         ts.isJsxExpression(node.initializer) &&
         node.initializer.expression &&

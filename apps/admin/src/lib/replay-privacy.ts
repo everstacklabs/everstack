@@ -27,6 +27,14 @@ import { stripUrl } from './analytics-sanitize'
 /** Spread onto the root element of a component whose text must never be recorded. */
 export const replayMask = { 'data-ph-mask': '' } as const
 
+/**
+ * Spread onto an element replay must not record at all, attributes
+ * included: links whose href comes from customer data (sandbox port URLs,
+ * presigned storage links, attachments, sources, served sites). The user
+ * sees the real link; the replay shows an empty box of the same size.
+ */
+export const replayBlock = { 'data-ph-block': '' } as const
+
 export const REPLAY_MASK_TEXT_SELECTOR = [
   '[data-ph-mask]',
   '.ph-mask',
@@ -61,7 +69,7 @@ export const REPLAY_MASK_TEXT_SELECTOR = [
 
 /**
  * Elements replay does not record at all (an empty placeholder of the same
- * size). Canvases back the sandbox browser stream and charts; iframes,
+ * size, no attributes). Canvases back the sandbox browser stream and charts; iframes,
  * embeds and video can show sandbox or customer pages; images inside masked
  * regions and inline images are screenshots and attachments, whose URLs or
  * data would otherwise be recorded verbatim.
@@ -72,6 +80,14 @@ export const REPLAY_BLOCK_SELECTOR = [
   'video',
   'embed',
   'object',
+  '[data-ph-block]',
+  // rrweb records attributes verbatim, so link hrefs keep tokens and query
+  // strings even where the text is masked: block links with a query, and
+  // every link in masked content or rendered markdown.
+  'a[href*="?"]',
+  '[data-ph-mask] a[href]',
+  '.prose a[href]',
+  '.sd-prose a[href]',
   '[data-ph-mask] img',
   'main img',
   'img[src^="data:"]',

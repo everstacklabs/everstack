@@ -39,6 +39,21 @@ describe('REPLAY_MASK_TEXT_SELECTOR', () => {
 })
 
 describe('REPLAY_BLOCK_SELECTOR', () => {
+  // rrweb records attributes verbatim, so a link's href would keep tokens
+  // and query strings even when its text is masked. Blocked elements are
+  // recorded as a placeholder with no attributes.
+  it('blocks links that can carry tokens or free-text queries', () => {
+    const blocked = (html: string) => {
+      document.body.innerHTML = html
+      return document.getElementById('t')!.matches(REPLAY_BLOCK_SELECTOR)
+    }
+    expect(blocked('<a id="t" data-ph-block href="https://p-3000.sbx.example/app">port</a>')).toBe(true)
+    expect(blocked('<a id="t" href="/observability/traces?q=password">x</a>')).toBe(true)
+    expect(blocked('<div data-ph-mask><a id="t" href="https://files.example/doc">x</a></div>')).toBe(true)
+    expect(blocked('<div class="prose"><a id="t" href="https://x.example/a">x</a></div>')).toBe(true)
+    expect(blocked('<nav><a id="t" href="/observability/traces">Traces</a></nav>')).toBe(false)
+  })
+
   it('blocks canvases and iframes', () => {
     document.body.innerHTML = '<canvas id="c"></canvas><iframe id="f"></iframe><div id="d"></div>'
     expect(document.getElementById('c')!.matches(REPLAY_BLOCK_SELECTOR)).toBe(true)

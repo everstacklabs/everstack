@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
+import { replayBlock } from '@/lib/replay-privacy'
 import { useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
@@ -174,6 +175,7 @@ function SiteOverview({
               </div>
 
               <a
+                {...replayBlock}
                 href={site.url}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -233,6 +235,7 @@ function SiteOverview({
               </ConfigField>
               <ConfigField label="Domain">
                 <a
+                  {...replayBlock}
                   href={site.url}
                   target="_blank"
                   rel="noopener noreferrer"
