@@ -14,6 +14,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 )
 
@@ -220,6 +221,41 @@ func TestHostGuard(t *testing.T) {
 			t.Fatal("an accepted API request must record use")
 		}
 	})
+}
+
+// HostGuard hands the tenant a resolved Host names to the credential
+// validators, so an API key bound to another tenant can be refused there. It
+// is stamped only for a resolved, serving tenant: an unknown host (localhost,
+// the shared apex, the grpc-gateway's loopback hop) carries no host scope.
+func TestHostGuardStampsTheHostSelectedTenant(t *testing.T) {
+	c, mock, _ := newChecker(t)
+	mock.ExpectQuery(loadSQL).WillReturnRows(
+		sqlmock.NewRows([]string{"instance_id", "organization_id", "slug", "org_slug", "status", "paused_reason", "custom_domain", "custom_domain_status", "gateway_url"}).
+			AddRow(activeID, "org-2", "prod", "acme", "active", "", "api.acme.com", "active", "https://prod-d4e5f6.eu-gra-1.everstack.ai"))
+	var got contextkeys.RequestInstanceScope
+	var stamped bool
+	h := HostGuard(c, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, stamped = contextkeys.HostSelectedTenantFromContext(r.Context())
+		if _, verified := contextkeys.RequestInstanceScopeFromContext(r.Context()); verified {
+			t.Error("HostGuard must not stamp a verified RequestInstanceScope")
+		}
+		w.WriteHeader(http.StatusUnauthorized) // keep TouchLastUsed out of the way
+	}))
+
+	for _, host := range []string{"prod-d4e5f6.eu-gra-1.everstack.ai", "PROD-D4E5F6.eu-gra-1.everstack.ai:443", "api.acme.com"} {
+		stamped = false
+		serve(h, http.MethodPost, "/v1/chat/completions", host)
+		if !stamped || got.InstanceID != activeID || got.OrganizationID != "org-2" {
+			t.Fatalf("%s: host-selected tenant = %+v (stamped %t), want %s/org-2", host, got, stamped, activeID)
+		}
+	}
+	for _, host := range []string{"localhost:8089", "gateway.eu-gra-1.everstack.ai", "prod-d4e5f6.evil.example"} {
+		stamped = false
+		serve(h, http.MethodPost, "/v1/chat/completions", host)
+		if stamped {
+			t.Fatalf("%s: an unresolved host must carry no host scope, got %+v", host, got)
+		}
+	}
 }
 
 // The managed host label is only the first DNS label; the rest of the Host
