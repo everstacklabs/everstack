@@ -257,7 +257,7 @@ function LabelsEditor({ promptId, version }: { promptId: string; version: Prompt
                         type="button"
                         onClick={() => void save(labels.filter((l) => l !== label))}
                         className="hover:text-danger"
-                        title={`Remove ${label}`}
+                        title="Remove"
                     >
                         <X className="h-2.5 w-2.5" />
                     </button>

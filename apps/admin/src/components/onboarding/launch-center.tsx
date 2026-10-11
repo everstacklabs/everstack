@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { replayMask } from '@/lib/replay-privacy'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
@@ -1059,6 +1060,7 @@ function ApiKeyPill({ keyValue }: { keyValue: string }) {
           className="size-3.5 shrink-0 text-brand-secondary-300"
         />
         <span
+          {...replayMask}
           className={cn(
             'flex-1 text-xs text-brand-main-100',
             revealed && 'break-all',

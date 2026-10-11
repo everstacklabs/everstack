@@ -323,7 +323,6 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
       render: (cron) => (
         <span
           className="block truncate font-mono text-xs text-white/50 light:text-black/50"
-          title={cron.command}
         >
           {cron.command}
         </span>

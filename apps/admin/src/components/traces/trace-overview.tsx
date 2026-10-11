@@ -1,4 +1,5 @@
 import { Route } from '@/routes/observability/traces'
+import { replayMask } from '@/lib/replay-privacy'
 import {
   getSpanDisplayConfig,
   humanizeSpanName,
@@ -1531,14 +1532,13 @@ function IOViewer({
             </Badge>
             <span
               className="min-w-0 truncate text-[10px] text-brand-main-50 light:text-black"
-              title={source?.key}
             >
               {source?.key}
             </span>
           </div>
         )}
       </div>
-      <div data-slot="trace-details-card-body" className="overflow-auto p-3">
+      <div data-slot="trace-details-card-body" {...replayMask} className="overflow-auto p-3">
         {viewMode === 'formatted' ? renderFormatted() : renderJson()}
       </div>
     </div>
@@ -2974,14 +2974,12 @@ function GuardrailSummaryPanel({
               <div className="min-w-0 flex-1">
                 <div
                   className="truncate text-xs text-brand-main-50 light:text-brand-main-50"
-                  title={check.name}
                 >
                   {check.rule || check.name}
                 </div>
                 {check.detail && (
                   <div
                     className="truncate text-[11px] text-brand-main-50 light:text-black"
-                    title={check.detail}
                   >
                     {check.detail}
                   </div>

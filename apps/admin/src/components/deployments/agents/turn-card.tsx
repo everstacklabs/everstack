@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { replayBlock } from '@/lib/replay-privacy'
 import {
   Copy,
   RotateCcw,
@@ -188,6 +189,7 @@ export function AttachedFilesPreview({
           {images.map((att) => (
             <a
               key={att.url}
+              {...replayBlock}
               href={att.url}
               target="_blank"
               rel="noopener noreferrer"
@@ -195,7 +197,7 @@ export function AttachedFilesPreview({
             >
               <img
                 src={att.url}
-                alt={att.name}
+                alt="Attachment"
                 className="max-w-[240px] max-h-[180px] object-contain rounded-lg"
                 loading="lazy"
               />
@@ -213,6 +215,7 @@ export function AttachedFilesPreview({
           {files.map((att) => (
             <a
               key={att.url}
+              {...replayBlock}
               href={att.url}
               target="_blank"
               rel="noopener noreferrer"
@@ -801,6 +804,7 @@ export function TurnCard({
                   return (
                     <a
                       key={`${src.url}-${i}`}
+                      {...replayBlock}
                       href={src.url}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -838,6 +842,7 @@ export function TurnCard({
                 {linkEmbeds.map((url) => (
                   <a
                     key={url}
+                    {...replayBlock}
                     href={url}
                     target="_blank"
                     rel="noopener noreferrer"

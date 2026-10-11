@@ -1432,7 +1432,6 @@ function WaterfallSpanRow({
             <div
                 className="flex min-w-0 items-center gap-1.5"
                 style={{ paddingLeft: Math.min(row.depth * 12, 48) }}
-                title={config.subtitle ? `${config.title} · ${config.subtitle}` : config.title}
             >
                 <span
                     className="h-2 w-2 shrink-0 rounded-full"
@@ -1704,11 +1703,9 @@ function ScoreMarks({ scores }: { scores: CellState['scores'] }) {
                 const pass = scorePassed(value)
                 const fail = scoreFailed(value)
                 const label = typeof value === 'number' ? value.toFixed(2) : String(value)
-                const reason = scores?.[`${name}_reason`]
                 return (
                     <span
                         key={name}
-                        title={typeof reason === 'string' ? reason : undefined}
                         className={
                             pass
                                 ? 'text-success'

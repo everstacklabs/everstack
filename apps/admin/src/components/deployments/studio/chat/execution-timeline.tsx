@@ -92,7 +92,7 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
 
                         {/* Error message */}
                         {isError && nodeEvt.error && (
-                            <span className="text-[10px] text-danger truncate max-w-[120px]" title={nodeEvt.error}>
+                            <span className="text-[10px] text-danger truncate max-w-[120px]">
                                 {nodeEvt.error}
                             </span>
                         )}

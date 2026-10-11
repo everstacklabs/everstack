@@ -184,7 +184,6 @@ export function MetricsTab() {
                     />
                     <span
                       className="font-mono text-white/70 light:text-black/70 truncate flex-1"
-                      title={exec.command}
                     >
                       {exec.command.length > 80
                         ? exec.command.slice(0, 80) + '...'

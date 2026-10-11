@@ -405,7 +405,7 @@ export function TaggedSearchInput({
                         </button>
                         <button
                             type="button"
-                            aria-label={`Remove ${pill.prefix}${pill.value}`}
+                            aria-label="Remove filter"
                             className="text-current/60 hover:text-current"
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={(e) => {

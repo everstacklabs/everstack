@@ -257,7 +257,7 @@ export function EsqlFilterBar({
                         </button>
                         <button
                             type="button"
-                            aria-label={`Remove ${chip.token}`}
+                            aria-label="Remove filter"
                             className="text-white/35 hover:text-white/80 light:text-black/35 light:hover:text-black/70"
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={(e) => {

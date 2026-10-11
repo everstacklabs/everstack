@@ -1,4 +1,5 @@
 import { useState, useMemo, lazy, Suspense } from 'react'
+import { replayMask, replayBlock } from '@/lib/replay-privacy'
 import {
   Terminal,
   Database,
@@ -358,6 +359,7 @@ function PortResult({ result }: { result: string }) {
         <div className="flex items-center gap-2 rounded bg-brand-secondary-500/8 border border-brand-secondary-500/15 px-3 py-2">
           <ExternalLink className="w-3.5 h-3.5 text-brand-secondary-400/70 shrink-0" />
           <a
+            {...replayBlock}
             href={urlMatch[1]}
             target="_blank"
             rel="noopener noreferrer"
@@ -723,6 +725,7 @@ function WebSearchResult({ result }: { result: string }) {
           return (
             <a
               key={i}
+              {...replayBlock}
               href={src.url}
               target="_blank"
               rel="noopener noreferrer"
@@ -1089,7 +1092,7 @@ export function ToolCallCard({
       : 'text-white/40 light:text-black/40'
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
+    <Collapsible {...replayMask} open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger asChild>
         <button
           type="button"

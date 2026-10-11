@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { replayMask } from '@/lib/replay-privacy'
 import { CornerDownLeft, X } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
@@ -104,6 +105,7 @@ export function EsqlEditor({
                 <div
                     ref={overlayRef}
                     aria-hidden="true"
+                    {...replayMask}
                     className="pointer-events-none absolute inset-0 overflow-auto whitespace-pre-wrap break-words px-3 py-3 font-mono text-[13px] leading-[1.7]"
                 >
                     {tokens.map((t, i) => (

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { replayBlock } from '@/lib/replay-privacy'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Loader, toast } from '@everstack/ui/components'
@@ -298,7 +299,7 @@ export function PortsTab() {
                                             onClick={() => handleQuickExpose(dp.port)}
                                             disabled={exposeMutation.isPending}
                                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-brand-main-600 bg-brand-main-800/50 hover:bg-brand-main-700/50 hover:border-brand-secondary-500/40 transition-colors text-xs disabled:opacity-50"
-                                            title={`Expose port ${dp.port}${dp.process ? ` (${dp.process})` : ''}`}
+                                            title={`Expose port ${dp.port}`}
                                         >
                                             <span className="font-mono text-white/80 light:text-black/80">{dp.port}</span>
                                             {dp.process && (
@@ -366,7 +367,6 @@ export function PortsTab() {
                                                         <div className="flex items-center gap-2 min-w-0">
                                                             <span
                                                                 className="font-mono text-xs text-brand-secondary-400 truncate max-w-[280px]"
-                                                                title={p.url}
                                                             >
                                                                 {p.url}
                                                             </span>
@@ -378,6 +378,7 @@ export function PortsTab() {
                                                                 <Iconify.Icon icon="heroicons:clipboard-document" className="size-3.5" />
                                                             </button>
                                                             <a
+                                                                {...replayBlock}
                                                                 href={p.url}
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"

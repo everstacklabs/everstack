@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
+import { replayBlock } from '@/lib/replay-privacy'
 import {
   ArrowUp,
   Paperclip,
@@ -3633,6 +3634,7 @@ export function SessionTimeline({
                     const [, url] = urlEntries[0]
                     return (
                       <a
+                        {...replayBlock}
                         href={url}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -3660,6 +3662,7 @@ export function SessionTimeline({
                           {urlEntries.map(([port, url]) => (
                             <a
                               key={port}
+                              {...replayBlock}
                               href={url}
                               target="_blank"
                               rel="noopener noreferrer"
@@ -4186,6 +4189,7 @@ export function SessionTimeline({
                           </div>
                           {url && (
                             <a
+                              {...replayBlock}
                               href={url}
                               target="_blank"
                               rel="noopener noreferrer"
@@ -4553,7 +4557,7 @@ export function SessionTimeline({
                               {isImage ? (
                                 <img
                                   src={URL.createObjectURL(af.file)}
-                                  alt={af.file.name}
+                                  alt="Attachment"
                                   className="max-w-[300px] max-h-[300px] rounded object-contain"
                                   onLoad={(e) =>
                                     URL.revokeObjectURL(

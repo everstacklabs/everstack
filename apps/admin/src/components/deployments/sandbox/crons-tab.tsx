@@ -164,7 +164,7 @@ export function CronsTab() {
                                     >
                                         <td className="py-2.5 px-3 text-white/80 light:text-black/80 font-medium">{cron.name}</td>
                                         <td className="py-2.5 px-3 font-mono text-xs text-white/60 light:text-black/60">{cron.schedule}</td>
-                                        <td className="py-2.5 px-3 font-mono text-xs text-white/50 light:text-black/50 max-w-[200px] truncate" title={cron.command}>
+                                        <td className="py-2.5 px-3 font-mono text-xs text-white/50 light:text-black/50 max-w-[200px] truncate">
                                             {cron.command}
                                         </td>
                                         <td className="py-2.5 px-3">

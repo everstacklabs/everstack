@@ -200,7 +200,6 @@ export function SavedViews({ path, search, onApply, className }: SavedViewsProps
                                                     type="button"
                                                     onClick={() => onApply(v.search)}
                                                     className="flex-1 min-w-0 text-left text-xs text-brand-main-50 hover:text-brand-main-50 truncate light:text-black light:hover:text-brand-main-50"
-                                                    title={v.name}
                                                 >
                                                     {v.name}
                                                 </button>
