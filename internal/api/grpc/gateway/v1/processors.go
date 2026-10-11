@@ -1302,65 +1302,39 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				tx, cancel = context.WithCancel(ctx)
 			}
 			defer cancel()
-			resCh := make(chan gw.ChatCompletionResponse, 1)
-			errCh := make(chan error, len(step.Aliases))
 			cfg := telemetry.GetGlobalTracingConfig()
 			// The race decides which leg is served; every leg is recorded
 			// (served or race_loser) and charged for what it generated.
 			race := billingmeter.NewRace()
 			defer race.Close()
-			for i, alias := range step.Aliases {
-				al := alias
-				leg := i
-				attemptNum := int(fallbackAttempts) + i + 1
-				go func(attemptIdx int) {
-					r := requestForModel(al)
+			legBase := int(fallbackAttempts)
+			rr, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (gw.ChatCompletionResponse, error) {
+				al := step.Aliases[leg]
+				r := requestForModel(al)
 
-					// Create fallback span for this parallel attempt if tracing is enabled
-					var fallbackCtx context.Context = race.Leg(tx, leg)
-					var fallbackSpan trace.Span
-					if cfg != nil && cfg.TraceFallbacks {
-						fallbackCtx, fallbackSpan = telemetry.StartFallbackSpan(fallbackCtx, attemptIdx, step.Name+" (parallel)",
-							telemetry.WithRequestID(correlationID),
-							telemetry.WithModel(al))
-						defer fallbackSpan.End()
-					}
-
-					if rr, e := gw.HandleChat(fallbackCtx, base.routerFor(ctx), r); e == nil {
-						if fallbackSpan != nil {
-							fallbackSpan.SetStatus(codes.Ok, "parallel fallback succeeded")
-						}
-						// Only the leg whose claim wins is served, so the
-						// served attempt record and the served response
-						// always agree; every other leg is a race loser.
-						if race.Claim(leg) {
-							select {
-							case resCh <- rr:
-							default:
-							}
-						}
-					} else {
-						if fallbackSpan != nil {
-							telemetry.RecordError(fallbackSpan, e)
-						}
-						errCh <- e
-					}
-				}(attemptNum)
-			}
-			var rr gw.ChatCompletionResponse
-			won := false
-			select {
-			case rr = <-resCh:
-				won = true
-			case <-tx.Done():
-				// timeout/cancel. A leg that claimed the race just before
-				// is still served (its result is already on its way);
-				// otherwise the race closes with no winner.
-				if !race.Close() {
-					rr = <-resCh
-					won = true
+				// Create fallback span for this parallel attempt if tracing is enabled
+				fallbackCtx := legCtx
+				var fallbackSpan trace.Span
+				if cfg != nil && cfg.TraceFallbacks {
+					fallbackCtx, fallbackSpan = telemetry.StartFallbackSpan(fallbackCtx, legBase+leg+1, step.Name+" (parallel)",
+						telemetry.WithRequestID(correlationID),
+						telemetry.WithModel(al))
+					defer fallbackSpan.End()
 				}
-			}
+
+				rr, e := gw.HandleChat(fallbackCtx, base.routerFor(ctx), r)
+				if e != nil {
+					if fallbackSpan != nil {
+						telemetry.RecordError(fallbackSpan, e)
+					}
+					return rr, fmt.Errorf("%s: %w", al, e)
+				}
+				if fallbackSpan != nil {
+					fallbackSpan.SetStatus(codes.Ok, "parallel fallback succeeded")
+				}
+				return rr, nil
+			})
+			won := raceErr == nil
 			cancel()
 			if won {
 				fallbackAttempts++
@@ -1386,7 +1360,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 				return send(attachFallbackInfo(toProtoResponse(rr), requestedModel, rr.Model, step.Name, fallbackAttempts))
 			}
-			// No winner; proceed to next step.
+			// No winner; proceed to next step, keeping the legs' failures on
+			// the error the request returns if nothing later succeeds.
+			logger.WithFields(
+				"requested_model", requestedModel,
+				"fallback_reason", step.Name,
+				"legs", len(step.Aliases),
+				"error", raceErr.Error(),
+				"correlation_id", correlationID,
+			).Warn("gateway: parallel fallback step had no winner")
+			err = withRaceFailure(err, step.Name, raceErr)
 			continue
 		}
 		// priority / round_robin already expanded into single-alias steps
@@ -1875,38 +1858,21 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		}
 		if step.Strategy == "parallel" && len(step.Aliases) > 1 {
 			tx, cancel := context.WithCancel(ctx)
-			resCh := make(chan gw.EmbeddingsResponse, 1)
-			errCh := make(chan error, len(step.Aliases))
 			race := billingmeter.NewRace()
 			defer race.Close()
-			for i, alias := range step.Aliases {
-				al := alias
-				leg := i
-				go func() {
-					if rr, e := gw.HandleEmbeddings(race.Leg(tx, leg), base.routerFor(ctx), gw.EmbeddingsRequest{Model: al, Input: inputText}); e == nil {
-						if race.Claim(leg) {
-							select {
-							case resCh <- rr:
-							default:
-							}
-						}
-					} else {
-						errCh <- e
-					}
-				}()
-			}
-			var rr gw.EmbeddingsResponse
-			won := false
-			select {
-			case rr = <-resCh:
-				won = true
-			case <-tx.Done():
-				if !race.Close() {
-					rr = <-resCh
-					won = true
+			rr, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (gw.EmbeddingsResponse, error) {
+				al := step.Aliases[leg]
+				rr, e := gw.HandleEmbeddings(legCtx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: al, Input: inputText})
+				if e != nil {
+					return rr, fmt.Errorf("%s: %w", al, e)
 				}
-			}
+				return rr, nil
+			})
+			won := raceErr == nil
 			cancel()
+			if !won {
+				err = withRaceFailure(err, step.Name, raceErr)
+			}
 			if won {
 
 				// Record fallback success
