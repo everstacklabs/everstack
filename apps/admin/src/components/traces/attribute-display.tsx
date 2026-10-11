@@ -210,13 +210,11 @@ export function AttributeDisplay({
       <div className="min-w-0">
         <div
           className="truncate text-xs font-medium text-brand-main-50 light:text-black"
-          title={formattedName}
         >
           {formattedName}
         </div>
         <div
           className="truncate text-[10px] text-brand-main-50 light:text-black"
-          title={attrKey}
         >
           {attrKey}
         </div>

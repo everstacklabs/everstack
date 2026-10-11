@@ -151,7 +151,7 @@ export function ProvidersTable({
                 const baseUrl = provider.configuration?.customBaseUrl || provider.catalog?.baseUrl
                 if (!baseUrl) return <span className="text-white/30 light:text-black/30 text-xs">-</span>
                 return (
-                    <span className="text-xs text-white/50 light:text-black/50 truncate block max-w-[200px]" title={baseUrl}>
+                    <span className="text-xs text-white/50 light:text-black/50 truncate block max-w-[200px]">
                         {baseUrl}
                     </span>
                 )

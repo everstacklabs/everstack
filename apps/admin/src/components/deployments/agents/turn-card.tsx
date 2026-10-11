@@ -195,7 +195,7 @@ export function AttachedFilesPreview({
             >
               <img
                 src={att.url}
-                alt={att.name}
+                alt="Attachment"
                 className="max-w-[240px] max-h-[180px] object-contain rounded-lg"
                 loading="lazy"
               />

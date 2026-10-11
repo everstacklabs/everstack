@@ -63,4 +63,13 @@ describe('stripNetworkPayload', () => {
     expect(out).toMatchObject({ method: 'POST', status: 200, startTime: 1, endTime: 2 })
     expect(JSON.stringify(out)).not.toMatch(/secret|prompt|sk-live|set-cookie/)
   })
+
+  // posthog-js runs the same function over replay page URLs
+  // ($url_changed, $pageview) as well as captured requests.
+  it('drops query strings and hashes from request and page URLs', () => {
+    expect(stripNetworkPayload({ name: 'https://i.example/observability/traces?q=prompt#x' }).name).toBe(
+      'https://i.example/observability/traces',
+    )
+    expect(stripNetworkPayload({ url: '/v1/logs?query=password' }).url).toBe('/v1/logs')
+  })
 })

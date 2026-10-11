@@ -76,7 +76,7 @@ export function UserMenu() {
           {user?.avatarUrl ? (
             <img
               src={user.avatarUrl}
-              alt={user.name || user.email || ''}
+              alt=""
               className="size-8 rounded-full object-cover"
               referrerPolicy="no-referrer"
             />

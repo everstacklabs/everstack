@@ -96,6 +96,7 @@ describe('initPostHog / identifyUser', () => {
     setRuntimeEnv({ POSTHOG_KEY: 'phc_x', POSTHOG_HOST: 'https://ph.everstack.ai' })
     const { initPostHog, ph } = await load()
     const privacy = await import('./replay-privacy')
+    const sanitize = await import('./analytics-sanitize')
     initPostHog()
     expect(ph.init).toHaveBeenCalledTimes(1)
     const [key, options] = ph.init.mock.calls[0]
@@ -106,6 +107,8 @@ describe('initPostHog / identifyUser', () => {
       mask_all_element_attributes: true,
       disable_session_recording: false,
       capture_exceptions: false,
+      enable_recording_console_log: false,
+      before_send: sanitize.sanitizeCaptureResult,
       session_recording: {
         maskAllInputs: true,
         maskTextSelector: privacy.REPLAY_MASK_TEXT_SELECTOR,

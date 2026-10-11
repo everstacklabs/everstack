@@ -1,3 +1,5 @@
+import { stripUrl } from './analytics-sanitize'
+
 /**
  * What session replay on the instance console may and may not see.
  *
@@ -94,6 +96,8 @@ export function isReplayReadableRoute(pathname: string): boolean {
 }
 
 type NetworkRequest = {
+  name?: string
+  url?: string
   requestHeaders?: unknown
   requestBody?: unknown
   responseHeaders?: unknown
@@ -101,13 +105,17 @@ type NetworkRequest = {
 }
 
 /**
- * Network timing may be recorded, but never headers or bodies: they carry
- * session cookies, API keys, prompts and completions. Applied even if the
- * project's remote settings turn payload capture on.
+ * Network timing may be recorded, but never headers or bodies (they carry
+ * session cookies, API keys, prompts and completions) and never a query
+ * string or hash (free-text search and ESQL). Applied even if the project's
+ * remote settings turn payload capture on. posthog-js also passes replay
+ * page URLs ($url_changed, $pageview) through this function.
  */
 export function stripNetworkPayload<T extends NetworkRequest>(request: T): T {
   return {
     ...request,
+    ...(typeof request.name === 'string' ? { name: stripUrl(request.name) } : {}),
+    ...(typeof request.url === 'string' ? { url: stripUrl(request.url) } : {}),
     requestHeaders: undefined,
     requestBody: undefined,
     responseHeaders: undefined,

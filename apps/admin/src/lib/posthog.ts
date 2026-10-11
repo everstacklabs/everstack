@@ -1,5 +1,6 @@
 import posthog from 'posthog-js'
 import { env } from '@/env'
+import { sanitizeCaptureResult } from '@/lib/analytics-sanitize'
 import {
   REPLAY_BLOCK_SELECTOR,
   REPLAY_MASK_TEXT_SELECTOR,
@@ -79,6 +80,12 @@ export function initPostHog(): void {
       maskCapturedNetworkRequestFn: stripNetworkPayload,
     },
     capture_exceptions: false,
+    // Console output includes workflow stream events and API errors; the
+    // shared project's remote setting must not turn it on here.
+    enable_recording_console_log: false,
+    // Strips query strings, hashes and link hrefs from every event,
+    // including replay batches. See analytics-sanitize.ts.
+    before_send: sanitizeCaptureResult,
     loaded: (ph) => {
       if (import.meta.env.DEV) {
         ph.debug(false)

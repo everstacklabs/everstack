@@ -128,14 +128,14 @@ export function FunctionsTable({ functions, onEdit }: FunctionsTableProps) {
             render: (fn: Function) => {
                 if (fn.mode === ExecutionMode.WEBHOOK && fn.webhook) {
                     return (
-                        <span className='truncate text-sm inline-flex items-center space-x-1 text-brand-main-100' title={fn.webhook.url}>
+                        <span className='truncate text-sm inline-flex items-center space-x-1 text-brand-main-100'>
                             <MethodBadge method={fn.webhook.method} /> {fn.webhook.url}
                         </span>
                     )
                 }
                 if (fn.mode === ExecutionMode.PROXY && fn.proxy) {
                     return (
-                        <span className='truncate inline-flex items-center space-x-1 text-sm text-brand-main-100' title={`${fn.proxy.baseUrl}${fn.proxy.path}`}>
+                        <span className='truncate inline-flex items-center space-x-1 text-sm text-brand-main-100'>
                             <MethodBadge method={fn.proxy.method} /> {fn.proxy.baseUrl}{fn.proxy.path}
                         </span>
                     )

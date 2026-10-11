@@ -4553,7 +4553,7 @@ export function SessionTimeline({
                               {isImage ? (
                                 <img
                                   src={URL.createObjectURL(af.file)}
-                                  alt={af.file.name}
+                                  alt="Attachment"
                                   className="max-w-[300px] max-h-[300px] rounded object-contain"
                                   onLoad={(e) =>
                                     URL.revokeObjectURL(

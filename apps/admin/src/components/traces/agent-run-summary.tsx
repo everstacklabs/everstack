@@ -75,7 +75,7 @@ export function AgentRunSummary({ spans }: { spans: Span[] }) {
                   <Icon className="h-3 w-3" />
                   {s.label}
                 </div>
-                <div className="text-sm text-brand-main-50 mt-0.5 truncate light:text-black" title={s.value}>
+                <div className="text-sm text-brand-main-50 mt-0.5 truncate light:text-black">
                   {s.value}
                 </div>
               </div>

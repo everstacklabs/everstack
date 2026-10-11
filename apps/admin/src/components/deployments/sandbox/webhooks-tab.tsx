@@ -186,7 +186,7 @@ export function WebhooksTab() {
                                                 <span className="text-white/30 light:text-black/30 text-xs">--</span>
                                             )}
                                         </td>
-                                        <td className="py-2.5 px-3 font-mono text-xs text-white/50 light:text-black/50 max-w-[160px] truncate" title={wh.command}>
+                                        <td className="py-2.5 px-3 font-mono text-xs text-white/50 light:text-black/50 max-w-[160px] truncate">
                                             {wh.command}
                                         </td>
                                         <td className="py-2.5 px-3">

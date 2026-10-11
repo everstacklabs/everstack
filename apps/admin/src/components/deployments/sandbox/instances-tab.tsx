@@ -634,7 +634,6 @@ function ResourceSegments({ parts }: { parts: string[] }) {
   return (
     <div
       className="flex min-w-0 items-center overflow-hidden font-mono text-xs text-white/65 light:text-black/65"
-      title={parts.join(' | ')}
     >
       {parts.map((part, index) => (
         <span key={part} className="flex min-w-0 items-center">
@@ -732,7 +731,6 @@ function InfoLine({
       <div className="flex min-w-0 items-center gap-2 text-right">
         <span
           className={`min-w-0 truncate text-sm text-brand-main-100 ${mono ? 'font-mono text-xs' : ''}`}
-          title={value}
         >
           {value || '--'}
         </span>
@@ -790,7 +788,6 @@ function DetailRow({ label, value }: { label: string; value?: string }) {
       <div className="text-xs text-white/35 light:text-black/35">{label}</div>
       <div
         className="min-w-0 truncate font-mono text-xs text-white/65 light:text-black/65"
-        title={value}
       >
         {value || '--'}
       </div>
@@ -894,7 +891,6 @@ export function InstancesTab() {
           />
           <span
             className="truncate text-sm font-medium text-white/85 light:text-black/85"
-            title={sandboxDisplayName(inst)}
           >
             {sandboxDisplayName(inst)}
           </span>
@@ -921,7 +917,6 @@ export function InstancesTab() {
       render: (inst) => (
         <span
           className="truncate font-mono text-xs text-white/70 light:text-black/70"
-          title={inst.image}
         >
           {inst.image}
         </span>

@@ -141,7 +141,7 @@ export function SnapshotsTab() {
                                                 {snap.state}
                                             </span>
                                         </td>
-                                        <td className="py-2.5 px-3 font-mono text-xs text-white/50 light:text-black/50 max-w-[220px] truncate" title={snap.baseImage}>
+                                        <td className="py-2.5 px-3 font-mono text-xs text-white/50 light:text-black/50 max-w-[220px] truncate">
                                             {snap.baseImage || '--'}
                                         </td>
                                         <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{formatBytes(snap.sizeBytes)}</td>
