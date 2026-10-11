@@ -186,3 +186,15 @@ func TestChatCompletionHTTPSurfacesUpstream4xx(t *testing.T) {
 		}
 	}
 }
+
+// The Responses API keeps a Connect status from the provider chain (the
+// spend limit refusal) instead of turning it into Internal (HTTP 500).
+func TestResponsesKeepsProviderConnectStatus(t *testing.T) {
+	refusal := connect.NewError(connect.CodeResourceExhausted, errors.New("spend limit"))
+	if got := responsesConnectError(refusal); got != error(refusal) {
+		t.Fatalf("connect error replaced: %v", got)
+	}
+	if connect.CodeOf(responsesConnectError(errors.New("boom"))) != connect.CodeInternal {
+		t.Fatal("a plain error must stay Internal")
+	}
+}

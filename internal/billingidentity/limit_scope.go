@@ -205,3 +205,7 @@ func CountOwnedFreeOrganizations(ctx context.Context, q sqlx.QueryerContext, use
 	}
 	return n, nil
 }
+
+func OrganizationExempt(ctx context.Context, q sqlx.QueryerContext, organizationID string) (bool, error) {
+	var exempt bool
+}

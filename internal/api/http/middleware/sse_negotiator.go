@@ -346,9 +346,18 @@ func providerContentValue(part map[string]interface{}) (interface{}, bool) {
 // status), or nil when the frame is a normal delta.
 func openAIErrorFromFrame(obj map[string]interface{}) []byte {
 	var message string
+	// An error that is already OpenAI-shaped (a string code, as the spend
+	// limit refusal carries) keeps its type and code.
+	errType, errCode := "api_error", interface{}(nil)
 	if e, ok := obj["error"].(map[string]interface{}); ok {
 		if m, ok := e["message"].(string); ok && m != "" {
 			message = m
+		}
+		if c, ok := e["code"].(string); ok && c != "" {
+			errCode = c
+			if t, ok := e["type"].(string); ok && t != "" {
+				errType = t
+			}
 		}
 	} else if m, ok := obj["message"].(string); ok && m != "" {
 		if _, hasCode := obj["code"]; hasCode {
@@ -363,9 +372,9 @@ func openAIErrorFromFrame(obj map[string]interface{}) []byte {
 	b, err := json.Marshal(map[string]interface{}{
 		"error": map[string]interface{}{
 			"message": message,
-			"type":    "api_error",
+			"type":    errType,
 			"param":   nil,
-			"code":    nil,
+			"code":    errCode,
 		},
 	})
 	if err != nil {

@@ -747,6 +747,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
+	if managedGateway {
+	}
+
 	// Initialize CQRS system and inject into context for downstream services/middleware
 	if initRes != nil && initRes.Primary != nil {
 		var sys *cqrs.System
