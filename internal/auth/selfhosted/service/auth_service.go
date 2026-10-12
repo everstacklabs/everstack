@@ -319,6 +319,13 @@ func (s *AuthService) ClearSessionCookieForRequest(w http.ResponseWriter, r *htt
 	s.clearSessionCookie(w, r)
 }
 
+// ExpiredSessionCookie returns the session cookie in delete form, with the
+// same request-aware policy used to set it. For handlers that cannot write
+// to an http.ResponseWriter, such as Connect RPCs.
+func (s *AuthService) ExpiredSessionCookie(r *http.Request) *http.Cookie {
+	return s.expiredSessionCookie(r)
+}
+
 func (s *AuthService) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, s.expiredSessionCookie(r))
 }
