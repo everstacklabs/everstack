@@ -374,6 +374,10 @@ func protoResponseStreamToOpenAI(body []byte) ([]byte, bool) {
 			}
 			continue
 		}
+		if _, isDelta := obj["delta"]; isDelta {
+			// An incremental frame, not a snapshot of the response.
+			continue
+		}
 		last = obj
 	}
 	if last == nil {

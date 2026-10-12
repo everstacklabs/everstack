@@ -435,7 +435,8 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 			MaxTokens:             req.MaxOutputTokens,
 			ReasoningEffort:       reasoningEffort(req.Reasoning),
 		},
-		// The fallback loop uses unary provider.Chat calls internally.
+		// Each turn is a unary provider.Chat call, or a provider stream when
+		// the caller asked for one (streamAgenticTurn sets Stream itself).
 		Stream:     false,
 		ToolChoice: req.ToolChoice,
 	}
@@ -473,8 +474,22 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 			chatReq.Messages = truncateChatHistory(chatReq.Messages, maxHistoryMessages)
 		}
 
-		// Call the chat completion
-		chatResp, cacheHit, err := s.processChatCompletionInternal(ctx, chatReq)
+		// Call the chat completion. A streamed turn adds its output items to
+		// the response as they are generated and sends each change; a unary
+		// turn's items are added below once it returns.
+		var chatResp gw.ChatCompletionResponse
+		var cacheHit bool
+		var err error
+		if req.Stream {
+			chatResp, err = s.streamAgenticTurn(ctx, chatReq, response, responseStreamSender{
+				snapshot: func() error { return stream.Send(convertResponseToProto(response)) },
+				delta: func(d *gatewaypb.ResponseDelta) error {
+					return stream.Send(&gatewaypb.CreateResponseResponse{Id: response.ID, Object: "response", Delta: d})
+				},
+			})
+		} else {
+			chatResp, cacheHit, err = s.processChatCompletionInternal(ctx, chatReq)
+		}
 		if err != nil {
 			response.Status = "failed"
 			response.Error = &gw.ResponseError{
@@ -514,29 +529,33 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		if len(chatResp.Choices) > 0 {
 			choice := chatResp.Choices[0]
 
-			// Add assistant message to output
-			outputItem := gw.ResponseOutputItem{
-				ID:      generateItemID(),
-				Type:    "message",
-				Status:  "completed",
-				Role:    gw.RoleAssistant,
-				Content: choice.Message.Content,
+			if !req.Stream {
+				// Add assistant message to output
+				outputItem := gw.ResponseOutputItem{
+					ID:      generateItemID(),
+					Type:    "message",
+					Status:  "completed",
+					Role:    gw.RoleAssistant,
+					Content: choice.Message.Content,
+				}
+				response.Output = append(response.Output, outputItem)
 			}
-			response.Output = append(response.Output, outputItem)
 
 			// Check for tool calls
 			if len(choice.Message.ToolCalls) > 0 {
-				// Add tool call items to output
-				for _, tc := range choice.Message.ToolCalls {
-					toolCallItem := gw.ResponseOutputItem{
-						ID:        tc.ID,
-						Type:      "function_call",
-						Status:    "completed",
-						CallID:    tc.ID,
-						Name:      tc.Function.Name,
-						Arguments: tc.Function.Arguments,
+				// Add tool call items to output (a streamed turn already has)
+				if !req.Stream {
+					for _, tc := range choice.Message.ToolCalls {
+						toolCallItem := gw.ResponseOutputItem{
+							ID:        tc.ID,
+							Type:      "function_call",
+							Status:    "completed",
+							CallID:    tc.ID,
+							Name:      tc.Function.Name,
+							Arguments: tc.Function.Arguments,
+						}
+						response.Output = append(response.Output, toolCallItem)
 					}
-					response.Output = append(response.Output, toolCallItem)
 				}
 
 				// Execute tool calls using the tool loop manager
@@ -575,6 +594,14 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 						}
 					}
 
+					// A streaming caller sees the tool outputs now, not
+					// after the next turn's first token.
+					if req.Stream {
+						if err := stream.Send(convertResponseToProto(response)); err != nil {
+							return err
+						}
+					}
+
 					// Continue the loop to get the model's response to the tool results
 					continue
 				}
@@ -602,6 +629,215 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	}
 	s.storeResponse(ctx, responseID, response)
 	return stream.Send(convertResponseToProto(response))
+}
+
+// responseStreamSender sends the two kinds of CreateResponse stream frame:
+// a full snapshot of the response, and a delta frame carrying only what one
+// item grew by.
+type responseStreamSender struct {
+	snapshot func() error
+	delta    func(*gatewaypb.ResponseDelta) error
+}
+
+// streamAgenticTurn runs one turn of the chat-based fallback loop as a
+// provider stream, for a Responses request with stream:true. The turn's
+// output items are added to response.Output as they appear, append-only so
+// every item keeps its output index: the assistant message first (where the
+// unary loop puts it), then one function_call item per tool call.
+//
+// What reaches the stream is proportional to what the model generates: a
+// chunk that only grows existing text or arguments is sent as delta frames
+// (the new fragment plus its item id and indexes), and a full snapshot is
+// sent only when the structure changes (a new item or content part, a tool
+// name), so a reply of N chunks costs O(N) bytes, not O(N^2). The SSE layer
+// turns delta frames into output_text and function_call_arguments delta
+// events and keeps the running text for the done events; response.Output
+// here keeps the full turn for the final snapshot, the store and the next
+// turn.
+//
+// The provider is resolved and called exactly as a unary turn is (through
+// the router, so billing and tracing wrap the call once), but without the
+// response cache, as chat streaming skips it. A send error (the client went
+// away) is returned from the chunk callback, which ends the provider stream
+// and cancels the upstream request.
+//
+// On success the turn's items are marked completed and the turn is returned
+// accumulated as a ChatCompletionResponse, so the rest of the loop (usage,
+// tool execution, history) is the same for both paths. On error, items left
+// in progress are marked incomplete; an item nobody was sent is dropped.
+func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender) (gw.ChatCompletionResponse, error) {
+	router := s.routerFor(ctx)
+	if router == nil {
+		return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("responses stream: no providers configured for this tenant")
+	}
+	provider, route, err := router.ResolveWithContext(ctx, chatReq.Model)
+	if err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
+	if route.ModelName != "" {
+		chatReq.Model = route.ModelName
+	}
+	chatReq.Stream = true
+
+	start := len(response.Output)
+	msgIdx := start
+	response.Output = append(response.Output, gw.ResponseOutputItem{
+		ID:     generateItemID(),
+		Type:   "message",
+		Status: "in_progress",
+		Role:   gw.RoleAssistant,
+	})
+	sent := false
+	var acc gw.ChatCompletionResponse
+	var toolCalls []gw.ToolCall
+	var toolItems []int // output index of each entry in toolCalls
+	finishReason := ""
+
+	err = provider.ChatStream(ctx, chatReq, func(chunk gw.ChatResponseChunk) error {
+		if chunk.Model != "" {
+			acc.Model = chunk.Model
+		}
+		if chunk.ID != "" {
+			acc.ID = chunk.ID
+		}
+		if chunk.Usage != nil {
+			acc.Usage = *chunk.Usage
+		}
+		// structural: the chunk added an item or part (or renamed a tool),
+		// which only a snapshot can announce. Otherwise its growth goes out
+		// as deltas.
+		structural := false
+		var deltas []*gatewaypb.ResponseDelta
+		msg := &response.Output[msgIdx]
+		for _, delta := range chunk.Choices {
+			if delta.FinishReason != "" {
+				finishReason = delta.FinishReason
+			}
+			for _, part := range delta.Delta.Content {
+				grown, newPart := appendStreamedPart(msg, part)
+				switch {
+				case newPart:
+					structural = true
+				case grown != "":
+					deltas = append(deltas, &gatewaypb.ResponseDelta{
+						ItemId:       msg.ID,
+						OutputIndex:  int32(msgIdx),
+						ContentIndex: int32(len(msg.Content) - 1),
+						ContentDelta: grown,
+					})
+				}
+			}
+			for _, tc := range delta.Delta.ToolCalls {
+				i := -1
+				if tc.ID != "" {
+					for j := range toolCalls {
+						if toolCalls[j].ID == tc.ID {
+							i = j
+							break
+						}
+					}
+					if i < 0 {
+						toolCalls = append(toolCalls, gw.ToolCall{ID: tc.ID, Type: tc.Type})
+						toolItems = append(toolItems, len(response.Output))
+						response.Output = append(response.Output, gw.ResponseOutputItem{
+							ID:     tc.ID,
+							Type:   "function_call",
+							Status: "in_progress",
+							CallID: tc.ID,
+						})
+						i = len(toolCalls) - 1
+						structural = true
+					}
+				} else if len(toolCalls) > 0 {
+					// Argument fragments after the first carry no id: they
+					// continue the most recent call.
+					i = len(toolCalls) - 1
+				} else {
+					continue
+				}
+				if tc.Type != "" {
+					toolCalls[i].Type = tc.Type
+				}
+				item := &response.Output[toolItems[i]]
+				if tc.Function.Name != "" {
+					toolCalls[i].Function.Name += tc.Function.Name
+					item.Name = toolCalls[i].Function.Name
+					structural = true
+				}
+				if tc.Function.Arguments != "" {
+					toolCalls[i].Function.Arguments += tc.Function.Arguments
+					item.Arguments = toolCalls[i].Function.Arguments
+					deltas = append(deltas, &gatewaypb.ResponseDelta{
+						ItemId:         item.ID,
+						OutputIndex:    int32(toolItems[i]),
+						ArgumentsDelta: tc.Function.Arguments,
+					})
+				}
+			}
+		}
+		if structural {
+			// The snapshot already holds this chunk's growth.
+			sent = true
+			return send.snapshot()
+		}
+		for _, d := range deltas {
+			if err := send.delta(d); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if !sent {
+			response.Output = response.Output[:start]
+		} else {
+			for i := start; i < len(response.Output); i++ {
+				response.Output[i].Status = "incomplete"
+			}
+		}
+		return gw.ChatCompletionResponse{}, err
+	}
+
+	for i := start; i < len(response.Output); i++ {
+		response.Output[i].Status = "completed"
+	}
+	msg := gw.Message{Role: gw.RoleAssistant, ToolCalls: toolCalls}
+	if content := response.Output[msgIdx].Content; len(content) > 0 {
+		msg.Content = append([]gw.ContentPart(nil), content...)
+	}
+	acc.Choices = []gw.Choice{{Message: msg, FinishReason: finishReason}}
+	if acc.Model == "" {
+		acc.Model = chatReq.Model
+	}
+	return acc, nil
+}
+
+// appendStreamedPart adds one streamed content part to a message item: text
+// extends the trailing text part (one output_text part grows, so its content
+// index is stable), anything else (a provider-native thinking block) is
+// appended as its own part. It returns the text the trailing part grew by,
+// or newPart when the item gained a part (text or not), which a snapshot
+// must announce.
+func appendStreamedPart(item *gw.ResponseOutputItem, part gw.ContentPart) (grown string, newPart bool) {
+	isText := part.Text != nil && part.ProviderJSON == nil && (part.Type == "" || part.Type == "text" || part.Type == "output_text")
+	if !isText {
+		item.Content = append(item.Content, part)
+		return "", true
+	}
+	if *part.Text == "" {
+		return "", false
+	}
+	if n := len(item.Content); n > 0 {
+		last := &item.Content[n-1]
+		if last.Type == "text" && last.Text != nil && last.ProviderJSON == nil {
+			joined := *last.Text + *part.Text
+			last.Text = &joined
+			return *part.Text, false
+		}
+	}
+	text := *part.Text
+	item.Content = append(item.Content, gw.ContentPart{Type: "text", Text: &text})
+	return "", true
 }
 
 func reasoningEffort(reasoning *gw.ReasoningConfig) string {

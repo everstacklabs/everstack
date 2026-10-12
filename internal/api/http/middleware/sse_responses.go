@@ -74,6 +74,9 @@ func (st *responsesStreamState) events(line string) []responsesEvent {
 	if st.terminal {
 		return nil
 	}
+	if d, ok := obj["delta"].(map[string]interface{}); ok {
+		return st.deltaEvents(out, d)
+	}
 
 	resp := ProtoResponseToOpenAI(obj)
 	status, _ := resp["status"].(string)
@@ -227,6 +230,47 @@ func (st *responsesStreamState) itemEvents(out []responsesEvent, idx int, item m
 		"output_index": idx,
 		"item":         item,
 	})
+}
+
+// deltaEvents converts a delta frame (what one item grew by since the
+// previous frame) into its OpenAI delta event, and adds the fragment to the
+// running text so the item's done events, and any later snapshot of it, are
+// measured against everything already delivered. The handler announces an
+// item and its part in a snapshot before the first delta naming them; a
+// delta for anything else cannot be placed and is dropped.
+func (st *responsesStreamState) deltaEvents(out []responsesEvent, d map[string]interface{}) []responsesEvent {
+	idx := int(toInt64(d["output_index"]))
+	if !st.created || idx < 0 || idx >= len(st.items) {
+		return out
+	}
+	is := st.items[idx]
+	if !is.added || is.done {
+		return out
+	}
+	itemID, _ := d["item_id"].(string)
+	if text, _ := d["content_delta"].(string); text != "" {
+		ci := int(toInt64(d["content_index"]))
+		if !is.partSeen[ci] {
+			return out
+		}
+		is.sent[ci] += text
+		out = st.emit(out, "response.output_text.delta", map[string]interface{}{
+			"item_id":       itemID,
+			"output_index":  idx,
+			"content_index": ci,
+			"delta":         text,
+			"logprobs":      []interface{}{},
+		})
+	}
+	if args, _ := d["arguments_delta"].(string); args != "" {
+		is.sent[0] += args
+		out = st.emit(out, "response.function_call_arguments.delta", map[string]interface{}{
+			"item_id":      itemID,
+			"output_index": idx,
+			"delta":        args,
+		})
+	}
+	return out
 }
 
 // textDelta returns what text adds to sent. A snapshot that is not an
