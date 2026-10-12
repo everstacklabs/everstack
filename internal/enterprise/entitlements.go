@@ -247,6 +247,12 @@ func planLimitsForTier(tier string) (map[UsageType]int64, bool) {
 		if managedDisplayOnlyUsageTypes[UsageType(ul.Type)] {
 			continue
 		}
+		if ul.IsAllowance() {
+			// Cloud usage allowances are priced by the billing service's
+			// usage-debit loop (usage beyond them is paid from credit), never
+			// enforced as an entitlement cap.
+			continue
+		}
 		limits[UsageType(ul.Type)] = ul.Value
 	}
 	return limits, true

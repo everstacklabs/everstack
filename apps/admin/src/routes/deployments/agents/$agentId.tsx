@@ -87,6 +87,8 @@ type SandboxHealthState =
 
 const SANDBOX_PAUSED: SandboxHealthState = {
   status: 'paused',
+  message:
+    "This month's included sandbox hours are used up. Add credit to keep running.",
 }
 
 function useSandboxHealth(

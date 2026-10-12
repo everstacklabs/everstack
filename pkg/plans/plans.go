@@ -117,10 +117,38 @@ type Feature struct {
 }
 
 // UsageLimit represents a named plan usage limit. A value of -1 is unlimited.
+//
+// Billing says what crossing the limit means. Absent (the default) it is a
+// hard cap that credit cannot buy past. UsageLimitBillingAllowance marks a
+// Cloud usage allowance: usage up to Value each period is included in the
+// plan and usage beyond it is paid from prepaid credit at OverageRateUSD per
+// Unit (docs/design/cloud-plan-allowances.md). Allowances are a Cloud wallet
+// concept, so they never travel in a license (ToProtoUsageLimits skips them).
 type UsageLimit struct {
 	Type    string `json:"type"`
 	Value   int64  `json:"value"`
 	SubText string `json:"subText,omitempty"`
+
+	Unit           string  `json:"unit,omitempty"`
+	Billing        string  `json:"billing,omitempty"`
+	OverageRateUSD float64 `json:"overage_rate_usd,omitempty"`
+}
+
+// UsageLimitBillingAllowance is the UsageLimit.Billing value of a Cloud usage
+// allowance (included each period, overage paid from credit).
+const UsageLimitBillingAllowance = "allowance"
+
+// Cloud compute allowance limit types (docs/design/cloud-plan-allowances.md).
+const (
+	UsageLimitSandboxVCPUHours      = "SANDBOX_VCPU_HOURS"
+	UsageLimitSandboxMemoryGiBHours = "SANDBOX_MEMORY_GIB_HOURS"
+	UsageLimitBrowserHours          = "BROWSER_HOURS"
+)
+
+// IsAllowance reports whether the limit is a Cloud usage allowance rather
+// than a hard cap.
+func (l UsageLimit) IsAllowance() bool {
+	return strings.EqualFold(strings.TrimSpace(l.Billing), UsageLimitBillingAllowance)
 }
 
 // Pricing represents plan pricing for the supported billing periods.
@@ -352,10 +380,17 @@ func (p *Plan) ToProtoFeatures() []*licv1.FeatureFlag {
 
 // ToProtoUsageLimits converts catalog limits without dropping their identity.
 // STORAGE is the legacy wire name for the catalog's object STORAGE_BYTES.
+// Cloud usage allowances (UsageLimit.IsAllowance) are not license limits and
+// are left out.
 func (p *Plan) ToProtoUsageLimits() ([]*licv1.UsageLimits, error) {
 	limits := make([]*licv1.UsageLimits, 0, len(p.UsageLimits))
 	seen := make(map[licv1.UsageLimitsType]bool, len(p.UsageLimits))
 	for _, limit := range p.UsageLimits {
+		if limit.IsAllowance() {
+			// A Cloud wallet allowance, not a license limit: self-hosted
+			// gateways have no compute wallet to apply it to.
+			continue
+		}
 		name := limit.Type
 		if name == "STORAGE_BYTES" {
 			name = "STORAGE"

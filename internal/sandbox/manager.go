@@ -25,6 +25,14 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
+// ErrSandboxBillingRequired is returned before compute allocation when a
+// managed tenant's organization has used this period's included sandbox hours
+// (its plan's compute allowance) and has no credit available to pay for more.
+// An Enterprise contract or an internal organization is never refused. The
+// message is shown to the customer. A nil resolver keeps Community Edition
+// and local development independent of central billing.
+var ErrSandboxBillingRequired = errors.New("You have used this month's included sandbox hours. Add credit to keep running.")
+
 // ErrTenantPaused is returned before compute allocation when the tenant's
 // managed instance is paused (over its plan's instance limit, or stopped by
 // the user). A paused instance must not run any compute until it is resumed.
