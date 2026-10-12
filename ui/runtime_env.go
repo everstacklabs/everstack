@@ -112,13 +112,29 @@ func resolveAuthenticatedTenant(r *http.Request) (authenticatedTenant, bool) {
 	return authenticatedTenant{}, true
 }
 
+// servesManagedInstance reports whether the server resolved this request's
+// host to a managed instance: the tenant config or host scope installed by
+// the tenant and session middleware from a tenant_config lookup. Nothing the
+// client sends (headers, cookies) sets either, and a host that resolves to
+// no instance has neither. Self-hosted gateways have no tenant_config, so
+// this is always false there.
+func servesManagedInstance(r *http.Request) bool {
+	ctx := r.Context()
+	if tc := tenant.ConfigFromContext(ctx); tc != nil && strings.TrimSpace(tc.InstanceID) != "" {
+		return true
+	}
+	scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx)
+	return ok && strings.TrimSpace(scope.InstanceID) != ""
+}
+
 // buildRuntimeEnvScript builds the `<script>window.__env = ...</script>`
 // block injected into the SPA shell. Values are read from environment
 // variables at request time so a single SPA bundle can target multiple
 // environments (dev / staging / prod) without rebuild.
 //
-// The PostHog key and the tenant identifiers are *only* included for a
-// verified principal of the tenant being served. Other values (API base URL,
+// The tenant identifiers are *only* included for a verified principal of the
+// tenant being served. The PostHog key goes to that principal and, on a
+// managed instance host, to signed-out visitors (recorded anonymously). Other values (API base URL,
 // cloud URL, PostHog *host*) are public and always included: the SPA
 // bootstrap (login form, AuthGuard, relay redirect) needs them before any
 // auth state exists.
@@ -143,13 +159,16 @@ func buildRuntimeEnvScript(r *http.Request) string {
 	}
 	postHogHost := strings.TrimSpace(os.Getenv("EVS_POSTHOG_HOST"))
 	env.PostHogHost = postHogHost
-	if t, ok := resolveAuthenticatedTenant(r); ok {
+	t, authenticated := resolveAuthenticatedTenant(r)
+	if authenticated {
 		env.OrganizationSlug = t.OrganizationSlug
 		env.OrganizationID = t.OrganizationID
 		env.InstanceID = t.InstanceID
-		if postHogHost != "" {
-			env.PostHogKey = strings.TrimSpace(os.Getenv("EVS_POSTHOG_KEY"))
-		}
+	}
+	// Signed-out visitors of a managed instance are recorded too (anonymous,
+	// with no tenant ids), so the sign-in handoff and bounces are visible.
+	if postHogHost != "" && (authenticated || servesManagedInstance(r)) {
+		env.PostHogKey = strings.TrimSpace(os.Getenv("EVS_POSTHOG_KEY"))
 	}
 
 	payload, err := json.Marshal(env)

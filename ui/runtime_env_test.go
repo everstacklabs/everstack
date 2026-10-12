@@ -95,11 +95,11 @@ func TestBuildRuntimeEnvScript_LegacyCookieDoesNotUnlockPosthogKey(t *testing.T)
 	}
 }
 
-// The analytics key, and the organization and instance ids used to group
-// events, must not reach an anonymous visitor (the /login shell still gets
-// the host-selected tenant in context), a member of a different
-// organization, or a context whose auth flag lacks a verified identity.
-func TestBuildRuntimeEnvScript_PosthogKeyRequiresMatchingPrincipal(t *testing.T) {
+// The organization and instance ids used to group events must not reach an
+// anonymous visitor (the /login shell still gets the host-selected tenant in
+// context), a member of a different organization, or a context whose auth
+// flag lacks a verified identity.
+func TestBuildRuntimeEnvScript_GroupingIdsRequireMatchingPrincipal(t *testing.T) {
 	t.Setenv("EVS_POSTHOG_HOST", "https://ph.everstack.ai")
 	t.Setenv("EVS_POSTHOG_KEY", "phc_secret_should_not_leak")
 
@@ -114,12 +114,52 @@ func TestBuildRuntimeEnvScript_PosthogKeyRequiresMatchingPrincipal(t *testing.T)
 	}
 	for name, req := range cases {
 		got := buildRuntimeEnvScript(req)
-		assertNoPosthogKey(t, name, got)
-		for _, leaked := range []string{"ORGANIZATION_ID", "INSTANCE_ID", "instance-1", "org-1"} {
+		for _, leaked := range []string{"ORGANIZATION_ID", "INSTANCE_ID", "ORGANIZATION_SLUG", "instance-1", "org-1", "victim-org"} {
 			if strings.Contains(got, leaked) {
 				t.Errorf("%s: %q leaked: %s", name, leaked, got)
 			}
 		}
+	}
+}
+
+// Signed-out visitors of a managed instance are recorded too, so the sign-in
+// handoff and any bounce are visible. "Managed" is the server-resolved host
+// scope (or tenant config): a Host that resolves to no instance gets
+// nothing, and nothing the client sends can make it resolve.
+func TestBuildRuntimeEnvScript_AnonymousOnManagedInstanceGetsKeyOnly(t *testing.T) {
+	t.Setenv("EVS_POSTHOG_HOST", "https://ph.everstack.ai")
+	t.Setenv("EVS_POSTHOG_KEY", "phc_cloud_project")
+
+	cfg := &tenant.Config{InstanceID: "instance-1", OrganizationID: "org-1", OrgSlug: "victim-org"}
+	for name, req := range map[string]*http.Request{
+		"anonymous, host scope":    managedInstanceRequest(context.Background()),
+		"anonymous, tenant config": requestWithContext(tenant.WithConfig(context.Background(), cfg)),
+		"rejected session":         managedInstanceRequest(contextkeys.WithTenantAuthRejected(context.Background())),
+		"other org":                managedInstanceRequest(authedAs(context.Background(), "org-2")),
+	} {
+		if got := buildRuntimeEnvScript(req); !strings.Contains(got, `"POSTHOG_KEY":"phc_cloud_project"`) {
+			t.Errorf("%s: signed-out visitor of a managed instance should get the key: %s", name, got)
+		}
+	}
+}
+
+// Unknown hosts (no instance resolved) and self-hosted gateways never send
+// the key to a visitor who is not signed in, whatever the request carries.
+func TestBuildRuntimeEnvScript_AnonymousWithoutManagedInstanceGetsNothing(t *testing.T) {
+	t.Setenv("EVS_POSTHOG_HOST", "https://ph.everstack.ai")
+	t.Setenv("EVS_POSTHOG_KEY", "phc_secret_should_not_leak")
+
+	plain := httptest.NewRequest(http.MethodGet, "https://unknown.eu-gra-1.everstack.ai/login", nil)
+	spoofed := httptest.NewRequest(http.MethodGet, "https://unknown.eu-gra-1.everstack.ai/login", nil)
+	spoofed.Header.Set("X-Tenant-Id", "instance-1")
+	spoofed.AddCookie(&http.Cookie{Name: "es_tenant_session", Value: "x"})
+	for name, req := range map[string]*http.Request{
+		"unknown host":           plain,
+		"client-supplied tenant": spoofed,
+		"self-hosted, rejected":  requestWithContext(contextkeys.WithTenantAuthRejected(context.Background())),
+		"auth flag, no identity": requestWithContext(contextkeys.WithTenantAuthenticated(contextkeys.WithTenantID(context.Background(), "org-1"))),
+	} {
+		assertNoPosthogKey(t, name, buildRuntimeEnvScript(req))
 	}
 }
 

@@ -1,6 +1,6 @@
 import posthog from 'posthog-js'
 import { env } from '@/env'
-import { sanitizeCaptureResult } from '@/lib/analytics-sanitize'
+import { sanitizeCaptureResult, scrubPersistedProps } from '@/lib/analytics-sanitize'
 import {
   REPLAY_BLOCK_SELECTOR,
   REPLAY_MASK_TEXT_SELECTOR,
@@ -86,16 +86,41 @@ export function initPostHog(): void {
     // Strips query strings, hashes and link hrefs from every event,
     // including replay batches. See analytics-sanitize.ts.
     before_send: sanitizeCaptureResult,
+    // Browser storage stays on this host and holds no URL beyond its path.
+    // The default cookie persistence wrote the raw landing URL (invite token,
+    // handoff codes) into a year-long cookie on everstack.ai, sent to every
+    // other instance and readable by script. localStorage is per origin and
+    // never sent to a server; nothing is shared across subdomains; the
+    // referrer and campaign capture that persist the initial URL are off,
+    // and what posthog-js still persists is scrubbed (scrubPersistence).
+    persistence: 'localStorage',
+    cross_subdomain_cookie: false,
+    save_referrer: false,
+    save_campaign_params: false,
     loaded: (ph) => {
       if (import.meta.env.DEV) {
         ph.debug(false)
       }
+      ph.onSessionId(() => scrubPersistence(posthog))
+      ph.on('eventCaptured', () => scrubPersistence(posthog))
     },
   })
 
   posthog.register({ surface: 'admin', app_env: detectAppEnv() })
 
   initialized = true
+}
+
+/** Rewrites persisted posthog-js state so it holds no query string or path token. */
+function scrubPersistence(ph: typeof posthog): void {
+  for (const store of [ph.persistence, ph.sessionPersistence]) {
+    if (!store?.props) continue
+    const next = scrubPersistedProps(store.props)
+    if (next) {
+      store.props = next
+      store.save()
+    }
+  }
 }
 
 function detectAppEnv(): 'production' | 'development' | 'preview' {
@@ -167,6 +192,17 @@ export function identifyUser(args: {
       organization_id: groups.instance.organizationId,
     })
   }
+}
+
+/**
+ * For a browser found signed out without an explicit sign-out (expired or
+ * revoked session, the bounce to sign-in): forget the previous user so the
+ * next visitor on a shared browser is not tagged as them. Anonymous
+ * visitors keep their id, so a signed-out visit still links up on sign-in.
+ */
+export function resetIfIdentified(): void {
+  if (!initialized) return
+  if (posthog.get_property('$user_state') === 'identified') posthog.reset()
 }
 
 export function resetPostHog(): void {

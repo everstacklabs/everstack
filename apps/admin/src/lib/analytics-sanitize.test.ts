@@ -14,6 +14,14 @@ describe('stripUrl', () => {
     expect(stripUrl('/settings')).toBe('/settings')
   })
 
+  // /invite/$token is the only admin route with a secret in the path.
+  it('redacts tokens carried in the path', () => {
+    expect(stripUrl('https://i.everstack.ai/invite/inv_9f8e7d6c5b?x=1')).toBe('https://i.everstack.ai/invite/:token')
+    expect(stripUrl('/invite/inv_9f8e7d6c5b/')).toBe('/invite/:token/')
+    expect(stripUrl('/invite')).toBe('/invite')
+    expect(stripUrl('/settings/invites')).toBe('/settings/invites')
+  })
+
   it('leaves non-URL text alone', () => {
     expect(stripUrl('hello?')).toBe('hello?')
     expect(stripUrl('')).toBe('')
@@ -82,6 +90,51 @@ describe('sanitizeCaptureResult', () => {
     )!
     expect(out.properties.$snapshot_data[0].data.href).toBe('https://i.everstack.ai/observability/logs')
     expect(out.properties.$snapshot_data[1]).toEqual({ type: 2, data: 'compressed' })
+  })
+
+  it('redacts invite tokens from pageview and replay URLs', () => {
+    const page = sanitizeCaptureResult(
+      event({ properties: { $current_url: 'https://i.everstack.ai/invite/inv_secret', $pathname: '/invite/inv_secret' } }),
+    )!
+    expect(JSON.stringify(page)).not.toContain('inv_secret')
+    const replay = sanitizeCaptureResult(
+      event({
+        event: '$snapshot',
+        properties: { $snapshot_data: [{ type: 4, data: { href: 'https://i.everstack.ai/invite/inv_secret' } }] },
+      }),
+    )!
+    expect(JSON.stringify(replay)).not.toContain('inv_secret')
+  })
+
+  it('sanitizes $identify events and their person properties', () => {
+    const out = sanitizeCaptureResult(
+      event({
+        event: '$identify',
+        properties: {
+          $current_url: 'https://i.everstack.ai/invite/inv_secret?code=DEV-1',
+          $session_entry_url: 'https://i.everstack.ai/invite/inv_secret?code=DEV-1',
+          $anon_distinct_id: 'anon-1',
+        },
+        $set: { $current_url: 'https://i.everstack.ai/a?q=1', email: 'a@example.com' },
+        $set_once: { $initial_current_url: 'https://i.everstack.ai/invite/inv_secret?code=DEV-1', $initial_pathname: '/invite/inv_secret' },
+      }),
+    )!
+    const json = JSON.stringify(out)
+    expect(json).not.toMatch(/inv_secret|DEV-1|\?q=/)
+    expect(out.properties.$anon_distinct_id).toBe('anon-1')
+    expect(out.$set?.email).toBe('a@example.com')
+  })
+
+  it('sanitizes person properties on replay batches too', () => {
+    const out = sanitizeCaptureResult(
+      event({
+        event: '$snapshot',
+        properties: { $snapshot_data: [] },
+        $set: { $current_url: 'https://i.everstack.ai/a?q=1' },
+        $set_once: { $initial_current_url: 'https://i.everstack.ai/invite/inv_secret?code=DEV-1' },
+      }),
+    )!
+    expect(JSON.stringify(out)).not.toMatch(/inv_secret|DEV-1|\?q=/)
   })
 
   it('passes null through', () => {

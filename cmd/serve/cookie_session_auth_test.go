@@ -224,7 +224,10 @@ func TestCookieSessionAuth_SignedOutMarkerSkipsEnrichment(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
-	req := httptest.NewRequest("GET", "/", nil)
+	// An API call, not a shell load: a load of the SPA shell resolves the
+	// host (no identity) so the signed-out visit can be recorded
+	// anonymously; see spa_analytics_env_test.go.
+	req := httptest.NewRequest("POST", "/everstack.agents.v1.AgentsService/ListAgents", nil)
 	req.AddCookie(&http.Cookie{Name: "es_everstack_session", Value: "cloud-tok"})
 	req.AddCookie(&http.Cookie{Name: authdomain.InstanceSignedOutCookie, Value: "1"})
 	h.ServeHTTP(httptest.NewRecorder(), req)
