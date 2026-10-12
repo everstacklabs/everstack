@@ -173,6 +173,66 @@ func (h *SelfHostedAuthHandler) handleTokenExchange(w http.ResponseWriter, r *ht
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
+// recordCloudLogin persists that this instance is cloud-managed after a
+// cloud-brokered sign-in.
+//
+// A self-hosted gateway connected to the cloud is one instance with one
+// auth_config row, so the row records the cloud org/workspace and the user is
+// attached to that org.
+//
+// A managed gateway serves every tenant from one process and one auth_config
+// row. Writing the signing-in tenant's org into that row on every login made
+// it name whichever tenant logged in last, and attaching the user to "the
+// configured cloud organization" then read that row back and upserted the
+// user as OWNER of whatever org it named: a member was promoted to owner of
+// their own org on every login, and two concurrent logins could make a user
+// owner of the other tenant's org. On a managed gateway, membership already
+// lives in the platform's organization_members (the cloud verified it before
+// minting the token or launch code), so the only thing recorded is the
+// tenant-independent fact that the gateway is in cloud mode, which keeps
+// local registration and password login disabled.
+//
+// orgRole is the user's role in that organization as the cloud vouched for
+// it in this sign-in; the local membership takes that role (never a blanket
+// owner), or least privilege when the cloud named none.
+func (h *SelfHostedAuthHandler) recordCloudLogin(ctx context.Context, userID uuid.UUID, orgID, orgSlug, orgRole, workspaceID, workspaceSlug, instanceURL string) {
+	if enterprise.ManagedGateway() {
+		if err := h.selfHostedSvc.MarkCloudManaged(ctx); err != nil {
+			logger.WithError(err).Warn("auth: failed to persist cloud-managed auth mode")
+		}
+		return
+	}
+	if err := h.selfHostedSvc.SetCloudManaged(ctx, orgID, orgSlug, workspaceID, workspaceSlug, instanceURL); err != nil {
+		logger.WithError(err).Warn("auth: failed to persist cloud-managed auth mode")
+	}
+	if _, err := h.selfHostedSvc.EnsureUserHasConfiguredCloudOrganization(ctx, userID, orgRole, nil); err != nil {
+		logger.WithError(err).Warn("auth: failed to attach user to cloud organization")
+	}
+}
+
+// cloudOrganizationRole returns the user's role in orgID from an instance
+// exchange token's "orgs" claim (a JSON list of {id, slug, name, role}), or
+// "" when the token does not say.
+func cloudOrganizationRole(claims jwt.MapClaims, orgID string) string {
+	raw, _ := claims["orgs"].(string)
+	if raw == "" || orgID == "" {
+		return ""
+	}
+	var orgs []struct {
+		ID   string `json:"id"`
+		Role string `json:"role"`
+	}
+	if err := json.Unmarshal([]byte(raw), &orgs); err != nil {
+		return ""
+	}
+	for _, o := range orgs {
+		if strings.EqualFold(o.ID, orgID) {
+			return o.Role
+		}
+	}
+	return ""
+}
+
 // bindExchangeTokenToInstance verifies that an instance-exchange token was
 // issued for the instance serving this request. Both cloud mint paths
 // (instance-token and CompleteInstanceConnect) always set instance_url and
@@ -296,6 +356,9 @@ type launchCodeExchangeResponse struct {
 	AvatarURL        string `json:"avatar_url,omitempty"`
 	OrganizationID   string `json:"organization_id,omitempty"`
 	OrganizationSlug string `json:"organization_slug,omitempty"`
+	// OrganizationRole is the user's role in that organization. Older
+	// clouds do not send it.
+	OrganizationRole string `json:"organization_role,omitempty"`
 	CodeID           string `json:"code_id"`
 }
 

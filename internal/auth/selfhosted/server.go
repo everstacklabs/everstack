@@ -1,6 +1,7 @@
 package selfhosted
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"time"
@@ -205,5 +206,22 @@ func (s *Server) RegisterHTTPRoutes(router *mux.Router) {
 	if s.selfHostedHandler != nil {
 		s.selfHostedHandler.RegisterHTTPRoutes(router)
 		logger.Info("auth: HTTP routes registered for self-hosted mode")
+	}
+}
+
+// RevokeOrglessSessions deletes the sessions of users who belong to no
+// organization. Sign-in now refuses such users, but sessions minted before
+// that (for example for a member removed before this release) would
+// otherwise stay valid credentials. Run once at self-hosted startup; it is
+// idempotent. Not for a managed gateway, whose memberships are the
+// platform's.
+func RevokeOrglessSessions(ctx context.Context, db *sqlx.DB) {
+	n, err := repository.NewOrganizationRepository(db).RevokeSessionsWithoutMembership(ctx)
+	if err != nil {
+		logger.WithError(err).Warn("auth: failed to revoke sessions of users without an organization")
+		return
+	}
+	if n > 0 {
+		logger.Infof("auth: revoked %d session(s) of users without an organization", n)
 	}
 }

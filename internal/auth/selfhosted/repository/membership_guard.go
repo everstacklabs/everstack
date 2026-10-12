@@ -25,36 +25,157 @@ var ErrLastOwner = errors.New("cannot remove the last owner")
 // invited role there.
 var ErrInviterCannotGrant = errors.New("inviter can no longer grant this role")
 
+// ErrInstanceHasUsers refuses first-run registration on an instance that
+// already has a user.
+var ErrInstanceHasUsers = errors.New("instance already has users")
+
+// ErrLastOrganization refuses deleting an instance's only organization.
+var ErrLastOrganization = errors.New("cannot delete the last organization")
+
 // bootstrapLockKey serializes first-run bootstrap across every gateway
 // process sharing the database.
 const bootstrapLockKey = "everstack.selfhosted.instance_bootstrap"
 
+// BootstrapFirstOrganization creates the instance's first organization with
+// userID as its owner, and reports whether it did. It does so only on a
+// genuinely fresh instance: no organization, and userID is its only user.
+// "No organization" alone is not enough; an instance whose organizations
+// were deleted still has its other users, and none of them is entitled to
+// ownership. It never adds anyone to an organization that already exists.
+// Concurrent callers are serialized by an advisory lock.
 func (r *OrganizationRepository) BootstrapFirstOrganization(ctx context.Context, userID uuid.UUID, slug, name string) (*domain.Organization, bool, error) {
 	var org *domain.Organization
 	err := r.inTx(ctx, func(tx *sqlx.Tx) error {
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, bootstrapLockKey); err != nil {
 			return fmt.Errorf("bootstrap lock: %w", err)
 		}
-		var hasOrg bool
-		if err := tx.GetContext(ctx, &hasOrg, `SELECT EXISTS (SELECT 1 FROM everstack.organizations)`); err != nil {
+		fresh, err := freshInstanceFor(ctx, tx, userID)
+		if err != nil || !fresh {
 			return err
 		}
-		if hasOrg {
-			return nil
-		}
-		now := time.Now()
-		o := &domain.Organization{ID: uuid.New(), Slug: slug, Name: name, CreatedAt: now, UpdatedAt: now}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO everstack.organizations (id, slug, name, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)`,
-			o.ID, o.Slug, o.Name, o.CreatedAt, o.UpdatedAt); err != nil {
-		}
+		o, err := insertOrganizationWithOwner(ctx, tx, userID, slug, name)
 		org = o
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, false, err
 	}
 	return org, org != nil, nil
+}
+
+// RegisterFirstOwner creates user, with passwordHash as their password, and
+// the instance's first organization with them as owner, all in one
+// transaction under the bootstrap lock. On an instance that already has any
+// user it writes nothing and returns ErrInstanceHasUsers, so concurrent
+// first registrations produce exactly one account and one owner.
+func (r *OrganizationRepository) RegisterFirstOwner(ctx context.Context, user *domain.User, passwordHash, slug, name string) (*domain.Organization, error) {
+	var org *domain.Organization
+	err := r.inTx(ctx, func(tx *sqlx.Tx) error {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, bootstrapLockKey); err != nil {
+			return fmt.Errorf("bootstrap lock: %w", err)
+		}
+		var hasUser bool
+		if err := tx.GetContext(ctx, &hasUser, `SELECT EXISTS (SELECT 1 FROM everstack.users)`); err != nil {
+			return err
+		}
+		if hasUser {
+			return ErrInstanceHasUsers
+		}
+		if user.ID == uuid.Nil {
+			user.ID = uuid.New()
+		}
+		if user.ExternalID == "" {
+			user.ExternalID = "local:" + user.ID.String()
+		}
+		now := time.Now()
+		user.CreatedAt, user.UpdatedAt = now, now
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO everstack.users (id, external_id, email, name, avatar_url, created_at, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			user.ID, user.ExternalID, user.Email, user.Name, user.AvatarURL, user.CreatedAt, user.UpdatedAt); err != nil {
+			return fmt.Errorf("create user: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO everstack.user_credentials (user_id, password_hash, created_at, updated_at) VALUES ($1, $2, $3, $4)`,
+			user.ID, passwordHash, now, now); err != nil {
+			return fmt.Errorf("store credentials: %w", err)
+		}
+		o, err := insertOrganizationWithOwner(ctx, tx, user.ID, slug, name)
+		org = o
+		return err
+	})
+	return org, err
+}
+
+// DeleteOrganizationKeepingOne deletes orgID unless it is the instance's
+// only organization (ErrLastOrganization). It takes the bootstrap lock, so
+// two concurrent deletes of the last two organizations cannot both succeed.
+func (r *OrganizationRepository) DeleteOrganizationKeepingOne(ctx context.Context, orgID uuid.UUID) error {
+	return r.inTx(ctx, func(tx *sqlx.Tx) error {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, bootstrapLockKey); err != nil {
+			return fmt.Errorf("bootstrap lock: %w", err)
+		}
+		var others bool
+		if err := tx.GetContext(ctx, &others,
+			`SELECT EXISTS (SELECT 1 FROM everstack.organizations WHERE id <> $1)`, orgID); err != nil {
+			return err
+		}
+		if !others {
+			return ErrLastOrganization
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM everstack.organizations WHERE id = $1`, orgID)
+		return err
+	})
+}
+
+// RevokeSessionsWithoutMembership deletes every session whose user belongs
+// to no organization and returns how many it deleted. Such a session grants
+// nothing in the UI, but it is still a credential, so self-hosted startup
+// sweeps the ones minted before sign-in started refusing users without a
+// membership.
+func (r *OrganizationRepository) RevokeSessionsWithoutMembership(ctx context.Context) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM everstack.sessions s
+		WHERE NOT EXISTS (SELECT 1 FROM everstack.organization_members m WHERE m.user_id = s.user_id)`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// freshInstanceFor reports whether the instance has no organization and
+// userID is its only user.
+func freshInstanceFor(ctx context.Context, tx *sqlx.Tx, userID uuid.UUID) (bool, error) {
+	var hasOrg bool
+	if err := tx.GetContext(ctx, &hasOrg, `SELECT EXISTS (SELECT 1 FROM everstack.organizations)`); err != nil {
+		return false, err
+	}
+	if hasOrg {
+		return false, nil
+	}
+	var otherUser bool
+	if err := tx.GetContext(ctx, &otherUser,
+		`SELECT EXISTS (SELECT 1 FROM everstack.users WHERE id <> $1)`, userID); err != nil {
+		return false, err
+	}
+	return !otherUser, nil
+}
+
+// insertOrganizationWithOwner creates an organization with ownerID as owner.
+func insertOrganizationWithOwner(ctx context.Context, tx *sqlx.Tx, ownerID uuid.UUID, slug, name string) (*domain.Organization, error) {
+	now := time.Now()
+	o := &domain.Organization{ID: uuid.New(), Slug: slug, Name: name, CreatedAt: now, UpdatedAt: now}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO everstack.organizations (id, slug, name, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)`,
+		o.ID, o.Slug, o.Name, o.CreatedAt, o.UpdatedAt); err != nil {
+		return nil, fmt.Errorf("create organization: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO everstack.organization_members (id, organization_id, user_id, role, joined_at) VALUES ($1, $2, $3, $4, $5)`,
+		uuid.New(), o.ID, ownerID, domain.RoleOwner, now); err != nil {
+		return nil, fmt.Errorf("add owner: %w", err)
+	}
+	return o, nil
 }
 
 // RemoveMemberKeepingOwner removes userID from orgID unless that would leave
@@ -140,6 +261,16 @@ func (r *OrganizationRepository) AddInvitedMember(ctx context.Context, orgID, us
 			uuid.New(), orgID, userID, role, inviterID, time.Now())
 		return err
 	})
+}
+
+// AddMemberIfAbsent adds userID to orgID with role unless they are already a
+// member, in which case their role is left as it is.
+func (r *OrganizationRepository) AddMemberIfAbsent(ctx context.Context, orgID, userID uuid.UUID, role string) error {
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO everstack.organization_members (id, organization_id, user_id, role, joined_at)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (organization_id, user_id) DO NOTHING`, uuid.New(), orgID, userID, role, time.Now())
+	return err
 }
 
 // lockMemberAndOwners locks orgID's owner rows (in a fixed order, so

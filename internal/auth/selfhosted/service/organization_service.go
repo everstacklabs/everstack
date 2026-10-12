@@ -29,6 +29,21 @@ func NewOrganizationService(orgRepo *repository.OrganizationRepository, authConf
 
 // CreateOrganization creates a new organization and adds the user as owner
 func (s *OrganizationService) CreateOrganization(ctx context.Context, userID uuid.UUID, name string, slug *string, billingEmail *string) (*domain.Organization, error) {
+	// On a self-hosted instance a session alone does not entitle anyone to
+	// an organization: only an owner or admin of an existing one may create
+	// another. Otherwise a user with no membership (removed, or never
+	// invited) could create one and own it. A managed gateway's
+	// organizations are the platform's, so this rule is not applied there.
+	if !enterprise.ManagedGateway() {
+		allowed, err := s.managesAnOrganization(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check memberships: %w", err)
+		}
+		if !allowed {
+			return nil, fmt.Errorf("insufficient permissions: only an owner or admin of an organization can create one")
+		}
+	}
+
 	// Generate slug if not provided
 	var orgSlug string
 	var err error
@@ -76,6 +91,21 @@ func (s *OrganizationService) CreateOrganization(ctx context.Context, userID uui
 
 	logger.Infof("org: created organization %s (%s) by user %s", org.Name, org.Slug, userID)
 	return org, nil
+}
+
+// managesAnOrganization reports whether userID is an owner or admin of any
+// organization.
+func (s *OrganizationService) managesAnOrganization(ctx context.Context, userID uuid.UUID) (bool, error) {
+	orgs, err := s.orgRepo.ListByUserID(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	for _, o := range orgs {
+		if domain.CanManageMembers(o.Role) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // GetOrganization gets an organization by ID or slug
@@ -167,7 +197,17 @@ func (s *OrganizationService) DeleteOrganization(ctx context.Context, userID, or
 		return fmt.Errorf("only owners can delete organizations")
 	}
 
-	if err := s.orgRepo.Delete(ctx, orgID); err != nil {
+	// A self-hosted instance keeps at least one organization: deleting the
+	// last would leave every user, its owner included, with nothing to sign
+	// in to. A managed gateway's organizations are the platform's.
+	if enterprise.ManagedGateway() {
+		if err := s.orgRepo.Delete(ctx, orgID); err != nil {
+			return fmt.Errorf("failed to delete organization: %w", err)
+		}
+	} else if err := s.orgRepo.DeleteOrganizationKeepingOne(ctx, orgID); err != nil {
+		if errors.Is(err, repository.ErrLastOrganization) {
+			return fmt.Errorf("cannot delete the last organization on this instance")
+		}
 		return fmt.Errorf("failed to delete organization: %w", err)
 	}
 

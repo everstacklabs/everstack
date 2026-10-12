@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
@@ -159,33 +161,58 @@ func TestRemovedMemberSigningInAgainGetsNoMembership(t *testing.T) {
 	}
 }
 
+// An instance whose only user has no organization (registration that failed
+// to create one) bootstraps it on sign-in. Concurrent sign-ins by that user
+// create exactly one organization, and every one of them succeeds.
 func TestFirstRunBootstrapMakesExactlyOneOwner(t *testing.T) {
 	ctx := context.Background()
 	e := newLifecycleEnv(t)
+	e.addPasswordUser(t, "first@example.test")
 	const n = 8
-
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	errs := make([]error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, _, errs[i] = e.auth.Login(ctx, "first@example.test", lifecyclePassword, nil, nil)
+		}(i)
+	}
 	close(start)
 	wg.Wait()
-	ok := 0
 	for i, err := range errs {
-		switch {
-		case err == nil:
-			ok++
-		default:
+		if err != nil {
 			t.Fatalf("login %d: %v", i, err)
 		}
 	}
-	if ok != 1 {
-	}
-
 	if got := e.count(t, `SELECT COUNT(*) FROM everstack.organizations`); got != 1 {
 		t.Fatalf("organizations = %d, want 1", got)
 	}
 	if got := e.count(t, `SELECT COUNT(*) FROM everstack.organization_members WHERE role = 'owner'`); got != 1 {
 		t.Fatalf("owners = %d, want 1", got)
+	}
+}
+
+// "No organization" is not "fresh instance". Once an instance has had more
+// than one user, losing every organization must not hand ownership to
+// whoever signs in first, least of all its earliest (long-removed) user.
+func TestNoBootstrapOnceTheInstanceHasOtherUsers(t *testing.T) {
+	ctx := context.Background()
+	e := newLifecycleEnv(t)
+	e.registerOwner(t)
+	early := e.addPasswordUser(t, "early@example.test")
+	e.Exec(t, `UPDATE everstack.users SET created_at = '2000-01-01' WHERE id = $1`, early)
+	e.Exec(t, `DELETE FROM everstack.organizations`)
+
+	for _, email := range []string{"early@example.test", "owner@example.test"} {
+		if _, _, err := e.auth.Login(ctx, email, lifecyclePassword, nil, nil); !errors.Is(err, ErrNoOrganization) {
+			t.Fatalf("%s: err = %v, want ErrNoOrganization", email, err)
+		}
+	}
+	if got := e.count(t, `SELECT COUNT(*) FROM everstack.organizations`); got != 0 {
+		t.Fatalf("sign-in bootstrapped %d organization(s) on a used instance", got)
 	}
 }
 
@@ -389,5 +416,187 @@ func TestRemovedMemberCanBeInvitedBack(t *testing.T) {
 	}
 	if _, _, err := e.auth.Login(ctx, "member@example.test", lifecyclePassword, nil, nil); err != nil {
 		t.Fatalf("login after rejoining: %v", err)
+	}
+}
+
+// Only an owner or admin of an existing organization may create another
+// one. A session alone (an organization-less user, or a member) must not be
+// able to mint a fresh organization and own it.
+func TestOnlyOwnersAndAdminsCreateOrganizations(t *testing.T) {
+	ctx := context.Background()
+	e := newLifecycleEnv(t)
+	ownerID, orgID := e.registerOwner(t)
+	orgless := e.addPasswordUser(t, "orgless@example.test")
+	member := e.addPasswordUser(t, "member@example.test")
+	admin := e.addPasswordUser(t, "admin@example.test")
+	for id, role := range map[uuid.UUID]string{member: domain.RoleMember, admin: domain.RoleAdmin} {
+		if err := e.orgs.orgRepo.AddMemberSimple(ctx, orgID, id, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for name, id := range map[string]uuid.UUID{"organization-less user": orgless, "member": member} {
+		if _, err := e.orgs.CreateOrganization(ctx, id, "Mine "+name, nil, nil); err == nil {
+			t.Fatalf("%s created an organization", name)
+		}
+	}
+	if got := e.count(t, `SELECT COUNT(*) FROM everstack.organizations`); got != 1 {
+		t.Fatalf("organizations = %d after refused creates, want 1", got)
+	}
+	for name, id := range map[string]uuid.UUID{"admin": admin, "owner": ownerID} {
+		if _, err := e.orgs.CreateOrganization(ctx, id, "Second "+name, nil, nil); err != nil {
+			t.Fatalf("%s create: %v", name, err)
+		}
+	}
+}
+
+// Sessions minted before this fix for users who have since lost every
+// membership are swept at startup; members keep theirs.
+func TestRevokeSessionsWithoutMembership(t *testing.T) {
+	ctx := context.Background()
+	e := newLifecycleEnv(t)
+	_, orgID := e.registerOwner(t)
+	orgless := e.addPasswordUser(t, "orgless@example.test")
+	member := e.addPasswordUser(t, "member@example.test")
+	if err := e.orgs.orgRepo.AddMemberSimple(ctx, orgID, member, domain.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []uuid.UUID{orgless, member} {
+		e.Exec(t, `INSERT INTO everstack.sessions (user_id, token, expires_at) VALUES ($1, $2, now() + interval '1 hour')`, id, "tok-"+id.String())
+	}
+
+	n, err := e.orgs.orgRepo.RevokeSessionsWithoutMembership(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || e.sessions(t, orgless) != 0 || e.sessions(t, member) != 1 {
+		t.Fatalf("revoked %d; orgless sessions %d, member sessions %d; want 1, 0, 1", n, e.sessions(t, orgless), e.sessions(t, member))
+	}
+}
+
+// Deleting the instance's last organization would leave every user
+// (including its owner) with nothing to sign in to. It is refused, also when
+// two owners delete the last two at once.
+func TestLastOrganizationCannotBeDeleted(t *testing.T) {
+	ctx := context.Background()
+	e := newLifecycleEnv(t)
+	ownerID, orgID := e.registerOwner(t)
+	if err := e.orgs.DeleteOrganization(ctx, ownerID, orgID); err == nil {
+		t.Fatal("deleted the last organization")
+	}
+
+	for round := 0; round < 20; round++ {
+		second, err := e.orgs.CreateOrganization(ctx, ownerID, fmt.Sprintf("Second %d", round), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []uuid.UUID
+		if err := e.DB.Select(&ids, `SELECT id FROM everstack.organizations`); err != nil {
+			t.Fatal(err)
+		}
+		if len(ids) != 2 {
+			t.Fatalf("round %d: %d organizations, want 2", round, len(ids))
+		}
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for _, id := range ids {
+			wg.Add(1)
+			go func(id uuid.UUID) {
+				defer wg.Done()
+				<-start
+				_ = e.orgs.DeleteOrganization(ctx, ownerID, id)
+			}(id)
+		}
+		close(start)
+		wg.Wait()
+		if got := e.count(t, `SELECT COUNT(*) FROM everstack.organizations`); got != 1 {
+			t.Fatalf("round %d: %d organizations left, want 1", round, got)
+		}
+		_ = second
+	}
+}
+
+// A gateway connected to Everstack Cloud attaches each cloud user who signs
+// in to the cloud organization. It used to attach every one of them as an
+// owner, so a cloud viewer or member was an owner on the gateway. The local
+// role now follows the role the cloud vouched for; when the cloud names no
+// role (an older cloud) a new user gets member and an existing role is left
+// alone.
+func TestCloudConnectedUserGetsTheirCloudRole(t *testing.T) {
+	ctx := context.Background()
+	e := newLifecycleEnv(t)
+	ddl, err := os.ReadFile("../../../database/migrations/sql/postgres/auth_config_cloud_connection_20260323150000/up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Exec(t, `SET search_path TO everstack; `+string(ddl))
+	// The gateway's DSN puts everstack on the search path; auth_config is
+	// queried unqualified.
+	sep := "?"
+	if strings.Contains(e.DSN, "?") {
+		sep = "&"
+	}
+	db, err := sqlx.Open("pgx", e.DSN+sep+"search_path=everstack,public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	auth := NewSelfHostedAuthService(e.auth.config,
+		repository.NewUserRepository(e.DB), repository.NewSessionRepository(e.DB),
+		repository.NewCredentialsRepository(e.DB), repository.NewInvitationRepository(e.DB),
+		repository.NewMagicLinkRepository(e.DB), repository.NewOrganizationRepository(e.DB),
+		repository.NewAuthConfigRepository(db),
+	)
+	cloudOrg := uuid.New()
+	if err := auth.SetCloudManaged(ctx, cloudOrg.String(), "acme", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	role := func(user uuid.UUID) string {
+		var r string
+		if err := e.DB.Get(&r, `SELECT role FROM everstack.organization_members WHERE organization_id = $1 AND user_id = $2`, cloudOrg, user); err != nil {
+			t.Fatalf("membership: %v", err)
+		}
+		return r
+	}
+
+	viewer := e.addPasswordUser(t, "viewer@example.test")
+	if _, err := auth.EnsureUserHasConfiguredCloudOrganization(ctx, viewer, domain.RoleViewer, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := role(viewer); got != domain.RoleViewer {
+		t.Fatalf("cloud viewer is %q on the gateway, want viewer", got)
+	}
+
+	// The cloud is the authority: a later sign-in with a new cloud role
+	// moves the local one, down as well as up.
+	if _, err := auth.EnsureUserHasConfiguredCloudOrganization(ctx, viewer, domain.RoleAdmin, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := role(viewer); got != domain.RoleAdmin {
+		t.Fatalf("after cloud promotion: %q, want admin", got)
+	}
+
+	// No role from the cloud: least privilege for a newcomer, and never an
+	// owner by default.
+	newcomer := e.addPasswordUser(t, "newcomer@example.test")
+	if _, err := auth.EnsureUserHasConfiguredCloudOrganization(ctx, newcomer, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := role(newcomer); got != domain.RoleMember {
+		t.Fatalf("roleless newcomer is %q, want member", got)
+	}
+	// ...and an existing role is not changed.
+	if _, err := auth.EnsureUserHasConfiguredCloudOrganization(ctx, viewer, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := role(viewer); got != domain.RoleAdmin {
+		t.Fatalf("roleless sign-in changed admin to %q", got)
+	}
+	// An unknown role is treated as no role.
+	if _, err := auth.EnsureUserHasConfiguredCloudOrganization(ctx, newcomer, "superuser", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := role(newcomer); got != domain.RoleMember {
+		t.Fatalf("unknown cloud role made the newcomer %q", got)
 	}
 }

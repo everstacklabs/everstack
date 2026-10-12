@@ -9,6 +9,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/pkg/oidc"
@@ -35,13 +36,13 @@ func (m *oidcSessionMinter) Mint(w http.ResponseWriter, r *http.Request, claims 
 	if err != nil {
 		return err
 	}
+	if claims.OrgID != "" {
+	}
 	ip := getClientIP(r.Header)
 	ua := r.UserAgent()
 	session, err := m.h.selfHostedSvc.CreateSession(r.Context(), user.ID, &ip, &ua)
 	if err != nil {
 		return err
-	}
-	if claims.OrgID != "" {
 	}
 	m.h.selfHostedSvc.SetSessionCookieForRequest(w, r, session)
 	logger.WithFields(
