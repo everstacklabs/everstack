@@ -278,7 +278,7 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 	var streamModel string
 	var streamID string
 	var lastSnapshot gw.CreateResponseResponse
-	err := provider.CreateResponseStream(ctx, req, func(resp gw.CreateResponseResponse) error {
+	err := provider.CreateResponseStream(responsesAttempt(ctx), req, func(resp gw.CreateResponseResponse) error {
 		if resp.ID != "" {
 			lastSnapshot = resp
 		}
@@ -335,7 +335,7 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesProvider, providerName string, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
 	resp, cacheOutcome, err := cacheexec.ExecuteResponseWithCacheOutcome(ctx, req,
 		func(callCtx context.Context, callReq gw.CreateResponseRequest) (gw.CreateResponseResponse, error) {
-			return provider.CreateResponse(callCtx, callReq)
+			return provider.CreateResponse(responsesAttempt(callCtx), callReq)
 		},
 	)
 	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)
@@ -480,8 +480,11 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		var chatResp gw.ChatCompletionResponse
 		var cacheHit bool
 		var err error
+		// metered is the turn's usage as the metering seam settled it, for
+		// the license-side record.
+		var metered turnUsage
 		if req.Stream {
-			chatResp, err = s.streamAgenticTurn(ctx, chatReq, response, responseStreamSender{
+			chatResp, metered, err = s.streamAgenticTurn(ctx, chatReq, response, responseStreamSender{
 				snapshot: func() error { return stream.Send(convertResponseToProto(response)) },
 				delta: func(d *gatewaypb.ResponseDelta) error {
 					return stream.Send(&gatewaypb.CreateResponseResponse{Id: response.ID, Object: "response", Delta: d})
@@ -489,7 +492,12 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 			})
 		} else {
 			chatResp, cacheHit, err = s.processChatCompletionInternal(ctx, chatReq)
+			metered = turnUsage{model: chatResp.Model, usage: chatResp.Usage}
 		}
+		// Record usage metrics for this agentic loop iteration. A turn that
+		// broke off (client gone, upstream error) was still metered, on its
+		// reported usage or its estimate, and is recorded the same way.
+		s.recordTurnUsage(ctx, metered, cacheHit)
 		if err != nil {
 			response.Status = "failed"
 			response.Error = &gw.ResponseError{
@@ -498,31 +506,6 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 			}
 			s.storeResponse(ctx, responseID, response)
 			return stream.Send(convertResponseToProto(response))
-		}
-
-		// Record usage metrics for this agentic loop iteration
-		if chatResp.Usage.PromptTokens > 0 || chatResp.Usage.CompletionTokens > 0 {
-			iterProvider := s.getProviderForModel(ctx, chatResp.Model)
-			iterCost := metrics.CalculateCostWithCacheTokens(
-				iterProvider,
-				chatResp.Model,
-				chatResp.Usage.PromptTokens,
-				chatResp.Usage.CompletionTokens,
-				chatResp.Usage.CacheReadCount(),
-				chatResp.Usage.CacheWriteCount(),
-			)
-			estimatedCost := iterCost.EstimatedUSD
-			cacheSavings := 0.0
-			if cacheHit {
-				estimatedCost = 0
-				cacheSavings = iterCost.EstimatedUSD
-			}
-			s.recordUsageMetrics(
-				int64(chatResp.Usage.PromptTokens),
-				int64(chatResp.Usage.CompletionTokens),
-				estimatedCost,
-				cacheSavings, cacheHit,
-			)
 		}
 
 		// Check if we have tool calls to execute
@@ -631,6 +614,44 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	return stream.Send(convertResponseToProto(response))
 }
 
+// turnUsage is one turn's usage and the model it is priced for.
+type turnUsage struct {
+	model string
+	usage gw.Usage
+}
+
+func (s *Server) recordTurnUsage(ctx context.Context, t turnUsage, cacheHit bool) {
+	u := t.usage
+	if u.PromptTokens <= 0 && u.CompletionTokens <= 0 {
+		return
+	}
+	cost := metrics.CalculateCostWithCacheTokens(
+		s.getProviderForModel(ctx, t.model),
+		t.model,
+		u.PromptTokens,
+		u.CompletionTokens,
+		u.CacheReadCount(),
+		u.CacheWriteCount(),
+	)
+	estimatedCost := cost.EstimatedUSD
+	cacheSavings := 0.0
+	if cacheHit {
+		estimatedCost = 0
+		cacheSavings = cost.EstimatedUSD
+	}
+	s.recordUsageMetrics(int64(u.PromptTokens), int64(u.CompletionTokens), estimatedCost, cacheSavings, cacheHit)
+}
+
+// responsesAttempt tags a provider attempt of the Responses path for the
+// metering seam, as the chat path does: each one (every tool-loop turn
+// included) is a first try, and nothing is configured to take over, since
+// this path has no fallback. Without the tag an attempt that fails before
+// generating anything (a client gone before the first token) leaves no
+// billing.inference_attempts record.
+func responsesAttempt(ctx context.Context) context.Context {
+	return billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, billingmeter.KindPrimary), true)
+}
+
 // responseStreamSender sends the two kinds of CreateResponse stream frame:
 // a full snapshot of the response, and a delta frame carrying only what one
 // item grew by.
@@ -665,14 +686,14 @@ type responseStreamSender struct {
 // accumulated as a ChatCompletionResponse, so the rest of the loop (usage,
 // tool execution, history) is the same for both paths. On error, items left
 // in progress are marked incomplete; an item nobody was sent is dropped.
-func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender) (gw.ChatCompletionResponse, error) {
+func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender) (gw.ChatCompletionResponse, turnUsage, error) {
 	router := s.routerFor(ctx)
 	if router == nil {
-		return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("responses stream: no providers configured for this tenant")
+		return gw.ChatCompletionResponse{}, turnUsage{}, gw.ErrNotImplemented("responses stream: no providers configured for this tenant")
 	}
 	provider, route, err := router.ResolveWithContext(ctx, chatReq.Model)
 	if err != nil {
-		return gw.ChatCompletionResponse{}, err
+		return gw.ChatCompletionResponse{}, turnUsage{}, err
 	}
 	if route.ModelName != "" {
 		chatReq.Model = route.ModelName
@@ -693,7 +714,7 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 	var toolItems []int // output index of each entry in toolCalls
 	finishReason := ""
 
-	err = provider.ChatStream(ctx, chatReq, func(chunk gw.ChatResponseChunk) error {
+	err = provider.ChatStream(attemptCtx, chatReq, func(chunk gw.ChatResponseChunk) error {
 		if chunk.Model != "" {
 			acc.Model = chunk.Model
 		}
@@ -787,6 +808,22 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 		}
 		return nil
 	})
+	if acc.Model == "" {
+		acc.Model = chatReq.Model
+	}
+	// Unmetered providers (self-hosted) settle nothing: their reported
+	// usage, if any arrived, is the turn's usage.
+	metered := turnUsage{model: acc.Model, usage: acc.Usage}
+	if settled != nil {
+		metered = turnUsage{model: settled.Model, usage: gw.Usage{
+			PromptTokens:     settled.InputTokens,
+			CompletionTokens: settled.OutputTokens,
+			TotalTokens:      settled.InputTokens + settled.OutputTokens,
+		}}
+		if settled.CacheReadTokens > 0 || settled.CacheWriteTokens > 0 {
+			metered.usage.PromptDetails = &gw.TokenDetails{CacheReadTokens: settled.CacheReadTokens, CacheWriteTokens: settled.CacheWriteTokens}
+		}
+	}
 	if err != nil {
 		if !sent {
 			response.Output = response.Output[:start]
@@ -795,7 +832,7 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 				response.Output[i].Status = "incomplete"
 			}
 		}
-		return gw.ChatCompletionResponse{}, err
+		return gw.ChatCompletionResponse{}, metered, err
 	}
 
 	for i := start; i < len(response.Output); i++ {
@@ -806,10 +843,7 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 		msg.Content = append([]gw.ContentPart(nil), content...)
 	}
 	acc.Choices = []gw.Choice{{Message: msg, FinishReason: finishReason}}
-	if acc.Model == "" {
-		acc.Model = chatReq.Model
-	}
-	return acc, nil
+	return acc, metered, nil
 }
 
 // appendStreamedPart adds one streamed content part to a message item: text
@@ -897,7 +931,7 @@ func (s *Server) processChatCompletionInternal(ctx context.Context, req gw.ChatC
 				callReq.Model = route.ModelName
 			}
 
-			return provider.Chat(callCtx, callReq)
+			return provider.Chat(responsesAttempt(callCtx), callReq)
 		},
 	)
 	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)

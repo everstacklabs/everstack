@@ -58,6 +58,11 @@ type scriptedStream struct {
 	cancelled chan struct{}
 	// fail ends the last scripted stream with this error instead of nil.
 	fail error
+	// holdFirst holds the first stream before its first chunk, like
+	// holdAfter does after one.
+	holdFirst bool
+	// unaryErr fails every Chat call.
+	unaryErr error
 
 	mu          sync.Mutex
 	streamCalls int
@@ -75,6 +80,9 @@ func (p *scriptedStream) Chat(_ context.Context, r gw.ChatCompletionRequest) (gw
 	p.mu.Lock()
 	p.chatCalls++
 	p.mu.Unlock()
+	if p.unaryErr != nil {
+		return gw.ChatCompletionResponse{}, p.unaryErr
+	}
 	return gw.ChatCompletionResponse{ID: "x", Model: r.Model, Choices: []gw.Choice{{Message: gw.NewMessage(gw.RoleAssistant, gw.Text("Hello world")), FinishReason: "stop"}},
 		Usage: gw.Usage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10}}, nil
 }
@@ -87,6 +95,15 @@ func (p *scriptedStream) ChatStream(ctx context.Context, r gw.ChatCompletionRequ
 	p.mu.Unlock()
 	if turn >= len(p.turns) {
 		return errors.New("unscripted turn")
+	}
+	if turn == 0 && p.holdFirst {
+		close(p.held)
+		select {
+		case <-p.hold:
+		case <-ctx.Done():
+			close(p.cancelled)
+			return ctx.Err()
+		}
 	}
 	for i, c := range p.turns[turn] {
 		if err := on(c); err != nil {
@@ -154,6 +171,9 @@ type streamHarness struct {
 	mon  *countingMonitor
 	// backend is the Connect handler itself, below the REST gateway.
 	backend *httptest.Server
+	// inflight counts running handlers: Wait returns once every request
+	// has finished, metering included.
+	inflight *sync.WaitGroup
 }
 
 func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
@@ -176,7 +196,7 @@ func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
 	// The test's cleanups (restoring the response store) wait for every
 	// handler to return, including one still finishing after its client
 	// disconnected.
-	var inflight sync.WaitGroup
+	inflight := &sync.WaitGroup{}
 	t.Cleanup(inflight.Wait)
 	mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inflight.Add(1)
@@ -205,7 +225,7 @@ func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
 		return "proto"
 	}))
 	t.Cleanup(front.Close)
-	return &streamHarness{url: front.URL, sink: sink, mon: mon, backend: backend}
+	return &streamHarness{url: front.URL, sink: sink, mon: mon, backend: backend, inflight: inflight}
 }
 
 func responsesBody(stream bool) string {
@@ -516,9 +536,7 @@ func TestResponsesFallbackStreamsDeltasBeforeUpstreamCompletes(t *testing.T) {
 	}
 	h.sink.waitUnits(1)
 	u := onlyUnitOf(t, h.sink)
-	if u.Attempt == nil || u.Attempt.InputTokens != 7 || u.Attempt.OutputTokens != 3 || u.Attempt.Estimated || u.Micros <= 0 {
-		t.Fatalf("settle unit: %+v attempt %+v", u, u.Attempt)
-	}
+	h.inflight.Wait()
 	recs := h.mon.records()
 	if len(recs) != 1 || recs[0].InputTokens != 7 || recs[0].OutputTokens != 3 {
 		t.Fatalf("usage records = %+v, want exactly one of 7/3", recs)
@@ -607,9 +625,78 @@ func TestResponsesFallbackStreamDisconnectCancelsUpstream(t *testing.T) {
 		close(p.hold)
 		t.Fatal("upstream was not cancelled after the client disconnected")
 	}
-	// The aborted attempt is still settled once (on its estimate).
+	// The aborted attempt is settled once, on its estimate, and the
+	// license-side usage record carries the same tokens the wallet was
+	// debited for.
 	h.sink.waitUnits(1)
-	_ = onlyUnitOf(t, h.sink)
+	h.inflight.Wait()
+	assertAbortedTurnRecordedOnce(t, h)
+}
+
+// assertAbortedTurnRecordedOnce checks an aborted turn that produced text:
+// exactly one attempt, charged on its estimate, and exactly one license-side
+// usage record of the same tokens.
+func assertAbortedTurnRecordedOnce(t *testing.T, h *streamHarness) {
+	t.Helper()
+	u := onlyUnitOf(t, h.sink)
+	if u.Attempt == nil || !u.Attempt.Estimated || u.Attempt.OutputTokens <= 0 || u.Micros <= 0 {
+		t.Fatalf("aborted attempt: %+v attempt %+v", u, u.Attempt)
+	}
+	recs := h.mon.records()
+	if len(recs) != 1 || recs[0].InputTokens != u.Attempt.InputTokens || recs[0].OutputTokens != u.Attempt.OutputTokens {
+		t.Fatalf("usage records = %+v, want exactly one of %d/%d (the debited estimate)", recs, u.Attempt.InputTokens, u.Attempt.OutputTokens)
+	}
+}
+
+// A client that goes away before the first token still leaves its attempt
+// on record (billing.inference_attempts): served, as everything it was sent,
+// with no tokens and no charge. Nothing was generated, so there is no usage
+// to record.
+func TestResponsesFallbackStreamDisconnectBeforeFirstToken(t *testing.T) {
+	p := &scriptedStream{
+		turns:     [][]gw.ChatResponseChunk{{textChunk("Hel"), finishChunk("stop", 7, 1)}},
+		holdFirst: true,
+		hold:      make(chan struct{}),
+		held:      make(chan struct{}),
+		cancelled: make(chan struct{}),
+	}
+	h := newStreamHarness(t, p)
+	ctx, cancel := context.WithCancel(context.Background())
+	evs := h.postStream(t, ctx)
+	for {
+		if ev := nextEvent(t, evs, "response.in_progress"); ev.name == "response.in_progress" {
+			break
+		}
+	}
+	<-p.held
+	cancel()
+	select {
+	case <-p.cancelled:
+	case <-time.After(5 * time.Second):
+		close(p.hold)
+		t.Fatal("upstream was not cancelled after the client disconnected")
+	}
+	h.sink.waitUnits(1)
+	h.inflight.Wait()
+	u := onlyUnitOf(t, h.sink)
+	if recs := h.mon.records(); len(recs) != 0 {
+		t.Fatalf("usage records = %+v, want none", recs)
+	}
+}
+
+// A unary turn the provider fails is on record too, as interrupted: nothing
+// is configured to take over on this path.
+func TestResponsesFallbackUnaryFailureRecordsAttempt(t *testing.T) {
+	p := &scriptedStream{unaryErr: errors.New("upstream 500")}
+	h := newStreamHarness(t, p)
+	resp, err := http.Post(h.url+"/v1/responses", "application/json", strings.NewReader(responsesBody(false)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	h.sink.waitUnits(1)
+	u := onlyUnitOf(t, h.sink)
 }
 
 // An upstream error after some text ends the stream with response.failed.
@@ -633,9 +720,11 @@ func TestResponsesFallbackStreamMidStreamErrorFails(t *testing.T) {
 	if errObj == nil || !strings.Contains(fmt.Sprint(errObj["message"]), "connection reset") {
 		t.Fatalf("failed response error = %v", acc.final["error"])
 	}
-	if recs := h.mon.records(); len(recs) != 0 {
-		t.Fatalf("usage records for a failed turn = %+v", recs)
-	}
+	// The tokens generated before the failure were paid for upstream and
+	// debited on the estimate; the usage record matches.
+	h.sink.waitUnits(1)
+	h.inflight.Wait()
+	assertAbortedTurnRecordedOnce(t, h)
 }
 
 // Non-streaming requests keep the unary chat call and one final response.
