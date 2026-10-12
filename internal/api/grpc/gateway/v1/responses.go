@@ -481,8 +481,11 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		var cacheHit bool
 		var err error
 		if req.Stream {
-			chatResp, err = s.streamAgenticTurn(ctx, chatReq, response, func() error {
-				return stream.Send(convertResponseToProto(response))
+			chatResp, err = s.streamAgenticTurn(ctx, chatReq, response, responseStreamSender{
+				snapshot: func() error { return stream.Send(convertResponseToProto(response)) },
+				delta: func(d *gatewaypb.ResponseDelta) error {
+					return stream.Send(&gatewaypb.CreateResponseResponse{Id: response.ID, Object: "response", Delta: d})
+				},
 			})
 		} else {
 			chatResp, cacheHit, err = s.processChatCompletionInternal(ctx, chatReq)
@@ -628,16 +631,29 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	return stream.Send(convertResponseToProto(response))
 }
 
+// responseStreamSender sends the two kinds of CreateResponse stream frame:
+// a full snapshot of the response, and a delta frame carrying only what one
+// item grew by.
+type responseStreamSender struct {
+	snapshot func() error
+	delta    func(*gatewaypb.ResponseDelta) error
+}
+
 // streamAgenticTurn runs one turn of the chat-based fallback loop as a
 // provider stream, for a Responses request with stream:true. The turn's
 // output items are added to response.Output as they appear, append-only so
 // every item keeps its output index: the assistant message first (where the
-// unary loop puts it), then one function_call item per tool call. After each
-// chunk that changes them, send delivers a snapshot of the response; the
-// SSE layer diffs successive snapshots into output_text and
-// function_call_arguments deltas, so text reaches the client as the model
-// generates it. Snapshots carry the whole response so far, which keeps the
-// CreateResponse stream's snapshot contract for every other consumer.
+// unary loop puts it), then one function_call item per tool call.
+//
+// What reaches the stream is proportional to what the model generates: a
+// chunk that only grows existing text or arguments is sent as delta frames
+// (the new fragment plus its item id and indexes), and a full snapshot is
+// sent only when the structure changes (a new item or content part, a tool
+// name), so a reply of N chunks costs O(N) bytes, not O(N^2). The SSE layer
+// turns delta frames into output_text and function_call_arguments delta
+// events and keeps the running text for the done events; response.Output
+// here keeps the full turn for the final snapshot, the store and the next
+// turn.
 //
 // The provider is resolved and called exactly as a unary turn is (through
 // the router, so billing and tracing wrap the call once), but without the
@@ -649,7 +665,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 // accumulated as a ChatCompletionResponse, so the rest of the loop (usage,
 // tool execution, history) is the same for both paths. On error, items left
 // in progress are marked incomplete; an item nobody was sent is dropped.
-func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send func() error) (gw.ChatCompletionResponse, error) {
+func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender) (gw.ChatCompletionResponse, error) {
 	router := s.routerFor(ctx)
 	if router == nil {
 		return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("responses stream: no providers configured for this tenant")
@@ -687,14 +703,28 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 		if chunk.Usage != nil {
 			acc.Usage = *chunk.Usage
 		}
-		changed := false
+		// structural: the chunk added an item or part (or renamed a tool),
+		// which only a snapshot can announce. Otherwise its growth goes out
+		// as deltas.
+		structural := false
+		var deltas []*gatewaypb.ResponseDelta
+		msg := &response.Output[msgIdx]
 		for _, delta := range chunk.Choices {
 			if delta.FinishReason != "" {
 				finishReason = delta.FinishReason
 			}
 			for _, part := range delta.Delta.Content {
-				if appendStreamedPart(&response.Output[msgIdx], part) {
-					changed = true
+				grown, newPart := appendStreamedPart(msg, part)
+				switch {
+				case newPart:
+					structural = true
+				case grown != "":
+					deltas = append(deltas, &gatewaypb.ResponseDelta{
+						ItemId:       msg.ID,
+						OutputIndex:  int32(msgIdx),
+						ContentIndex: int32(len(msg.Content) - 1),
+						ContentDelta: grown,
+					})
 				}
 			}
 			for _, tc := range delta.Delta.ToolCalls {
@@ -716,7 +746,7 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 							CallID: tc.ID,
 						})
 						i = len(toolCalls) - 1
-						changed = true
+						structural = true
 					}
 				} else if len(toolCalls) > 0 {
 					// Argument fragments after the first carry no id: they
@@ -728,21 +758,34 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 				if tc.Type != "" {
 					toolCalls[i].Type = tc.Type
 				}
-				if tc.Function.Name != "" || tc.Function.Arguments != "" {
+				item := &response.Output[toolItems[i]]
+				if tc.Function.Name != "" {
 					toolCalls[i].Function.Name += tc.Function.Name
-					toolCalls[i].Function.Arguments += tc.Function.Arguments
-					item := &response.Output[toolItems[i]]
 					item.Name = toolCalls[i].Function.Name
+					structural = true
+				}
+				if tc.Function.Arguments != "" {
+					toolCalls[i].Function.Arguments += tc.Function.Arguments
 					item.Arguments = toolCalls[i].Function.Arguments
-					changed = true
+					deltas = append(deltas, &gatewaypb.ResponseDelta{
+						ItemId:         item.ID,
+						OutputIndex:    int32(toolItems[i]),
+						ArgumentsDelta: tc.Function.Arguments,
+					})
 				}
 			}
 		}
-		if !changed {
-			return nil
+		if structural {
+			// The snapshot already holds this chunk's growth.
+			sent = true
+			return send.snapshot()
 		}
-		sent = true
-		return send()
+		for _, d := range deltas {
+			if err := send.delta(d); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		if !sent {
@@ -772,27 +815,29 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 // appendStreamedPart adds one streamed content part to a message item: text
 // extends the trailing text part (one output_text part grows, so its content
 // index is stable), anything else (a provider-native thinking block) is
-// appended as its own part. Reports whether the item changed.
-func appendStreamedPart(item *gw.ResponseOutputItem, part gw.ContentPart) bool {
+// appended as its own part. It returns the text the trailing part grew by,
+// or newPart when the item gained a part (text or not), which a snapshot
+// must announce.
+func appendStreamedPart(item *gw.ResponseOutputItem, part gw.ContentPart) (grown string, newPart bool) {
 	isText := part.Text != nil && part.ProviderJSON == nil && (part.Type == "" || part.Type == "text" || part.Type == "output_text")
-	if isText {
-		if *part.Text == "" {
-			return false
-		}
-		if n := len(item.Content); n > 0 {
-			last := &item.Content[n-1]
-			if last.Type == "text" && last.Text != nil && last.ProviderJSON == nil {
-				joined := *last.Text + *part.Text
-				last.Text = &joined
-				return true
-			}
-		}
-		text := *part.Text
-		item.Content = append(item.Content, gw.ContentPart{Type: "text", Text: &text})
-		return true
+	if !isText {
+		item.Content = append(item.Content, part)
+		return "", true
 	}
-	item.Content = append(item.Content, part)
-	return true
+	if *part.Text == "" {
+		return "", false
+	}
+	if n := len(item.Content); n > 0 {
+		last := &item.Content[n-1]
+		if last.Type == "text" && last.Text != nil && last.ProviderJSON == nil {
+			joined := *last.Text + *part.Text
+			last.Text = &joined
+			return *part.Text, false
+		}
+	}
+	text := *part.Text
+	item.Content = append(item.Content, gw.ContentPart{Type: "text", Text: &text})
+	return "", true
 }
 
 func reasoningEffort(reasoning *gw.ReasoningConfig) string {

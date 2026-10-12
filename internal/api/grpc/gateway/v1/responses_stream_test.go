@@ -23,6 +23,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
@@ -32,6 +35,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/providers/billing"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
+	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	gatewayconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 )
 
@@ -148,6 +152,8 @@ type streamHarness struct {
 	url  string
 	sink *attemptSink
 	mon  *countingMonitor
+	// backend is the Connect handler itself, below the REST gateway.
+	backend *httptest.Server
 }
 
 func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
@@ -199,7 +205,7 @@ func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
 		return "proto"
 	}))
 	t.Cleanup(front.Close)
-	return &streamHarness{url: front.URL, sink: sink, mon: mon}
+	return &streamHarness{url: front.URL, sink: sink, mon: mon, backend: backend}
 }
 
 func responsesBody(stream bool) string {
@@ -664,4 +670,71 @@ func onlyUnitOf(t *testing.T, s *attemptSink) billingmeter.SettleUnit {
 		t.Fatalf("settle units = %d, want 1", len(s.units))
 	}
 	return s.units[0]
+}
+
+// internalStreamBytes streams a reply of n equal text chunks through the
+// CreateResponse RPC itself (a gRPC client on the Connect handler, the hop
+// the REST gateway makes) and returns the total size of the messages, with
+// the text the frames carry reassembled the way the SSE layer does.
+func internalStreamBytes(t *testing.T, n int) (total int, text string) {
+	t.Helper()
+	chunks := make([]gw.ChatResponseChunk, 0, n+1)
+	for i := 0; i < n; i++ {
+		chunks = append(chunks, textChunk("word "))
+	}
+	chunks = append(chunks, finishChunk("stop", 7, n))
+	h := newStreamHarness(t, &scriptedStream{turns: [][]gw.ChatResponseChunk{chunks}})
+	client := gatewayconnect.NewGatewayServiceClient(h.backend.Client(), h.backend.URL, connect.WithGRPC())
+	stream, err := client.CreateResponse(context.Background(), connect.NewRequest(&gatewaypb.CreateResponseRequest{
+		Model: streamModelName, Stream: true,
+		Input: []*gatewaypb.ResponseInput{{Type: "message", Role: gatewaypb.Role_ROLE_USER,
+			Content: []*gatewaypb.ContentPart{{Type: "text", Data: &gatewaypb.ContentPart_Text{Text: "hi"}}}}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var b strings.Builder
+	var final *gatewaypb.CreateResponseResponse
+	for stream.Receive() {
+		msg := stream.Msg()
+		total += proto.Size(msg)
+		if d := msg.GetDelta(); d != nil {
+			b.WriteString(d.GetContentDelta())
+			continue
+		}
+		final = msg
+		// A snapshot restates the text so far; resume after it.
+		if out := msg.GetOutput(); len(out) > 0 && len(out[0].GetContent()) > 0 {
+			b.Reset()
+			b.WriteString(out[0].GetContent()[0].GetText())
+		}
+	}
+	if err := stream.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if final.GetStatus() != "completed" {
+		t.Fatalf("final frame status %q", final.GetStatus())
+	}
+	return total, b.String()
+}
+
+// Internal traffic is linear in the reply: each chunk adds its own fragment,
+// not a restatement of everything before it. Quadrupling the chunks must
+// roughly quadruple the bytes (a full snapshot per chunk would multiply them
+// by sixteen).
+func TestResponsesFallbackStreamInternalBytesAreLinear(t *testing.T) {
+	small, smallText := internalStreamBytes(t, 100)
+	large, largeText := internalStreamBytes(t, 400)
+	if smallText != strings.Repeat("word ", 100) || largeText != strings.Repeat("word ", 400) {
+		t.Fatalf("reassembled text wrong: %d and %d bytes", len(smallText), len(largeText))
+	}
+	if ratio := float64(large) / float64(small); ratio > 5 {
+		t.Fatalf("internal bytes: %d for 100 chunks, %d for 400 (x%.1f): not linear", small, large, ratio)
+	}
+	// And in absolute terms: the 5-byte fragment, its ids and indexes, and
+	// its share of the one final snapshot (about 70 bytes today).
+	if perChunk := large / 400; perChunk > 96 {
+		t.Fatalf("internal bytes per chunk = %d", perChunk)
+	}
 }
