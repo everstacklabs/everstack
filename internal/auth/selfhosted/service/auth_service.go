@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/secretlog"
 	"github.com/google/uuid"
 )
 
@@ -56,7 +57,7 @@ func (s *AuthService) GetConfig() *domain.InternalConfig {
 
 // ValidateSession validates a session token and returns the session if valid
 func (s *AuthService) ValidateSession(ctx context.Context, token string) (*domain.Session, error) {
-	tokenPrefix := token
+	logger.WithFields("token_sha256", secretlog.Fingerprint(token)).Debug("auth: ValidateSession - looking up session")
 
 	session, err := s.sessionRepo.GetByToken(ctx, token)
 	if err != nil {

@@ -402,6 +402,14 @@ message CreateResponseResponse {
 
   // Truncation configuration used
   TruncationStrategy truncation = 16;
+
+  // Set only on incremental frames of a streamed response (stream: true):
+  // the text or arguments one output item grew by since the previous frame.
+  // A delta frame is not a snapshot: it carries id and object, and its other
+  // fields are empty. Every other frame, including the final one, is a full
+  // snapshot of the response and leaves delta unset. An item or content part
+  // always appears in a snapshot before the first delta that names it.
+  ResponseDelta delta = 17;
 }
 
 // Streaming chunk for response events
@@ -425,6 +433,12 @@ message ResponseDelta {
 
   // Arguments delta (for function calls)
   string arguments_delta = 3;
+
+  // Index of the item in the response output
+  int32 output_index = 4;
+
+  // Index of the content part within a message item (content_delta only)
+  int32 content_index = 5;
 }
 
 message GetResponseRequest {

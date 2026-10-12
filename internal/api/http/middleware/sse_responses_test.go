@@ -109,3 +109,57 @@ func TestSSENegotiatorResponsesFormatFraming(t *testing.T) {
 		t.Fatalf("framing: %q", body)
 	}
 }
+
+// Delta frames carry only the fragment: each becomes one delta event, the
+// running text is kept here, and the done events and a final snapshot that
+// restates the text produce no duplicate delta.
+func TestResponsesStreamStateDeltaFrames(t *testing.T) {
+	st := &responsesStreamState{}
+	var all []responsesEvent
+	for _, line := range []string{
+		`{"result":{"id":"r","object":"response","created_at":"5","status":"in_progress","model":"m"}}`,
+		`{"result":{"id":"r","object":"response","status":"in_progress","output":[{"id":"i","type":"message","status":"in_progress","role":3,"content":[{"type":"text","text":"Hel"}]}]}}`,
+		`{"result":{"id":"r","object":"response","delta":{"item_id":"i","content_delta":"lo"}}}`,
+		`{"result":{"id":"r","object":"response","delta":{"item_id":"i","content_delta":" world"}}}`,
+		`{"result":{"id":"r","object":"response","status":"in_progress","output":[{"id":"i","type":"message","status":"in_progress","role":3,"content":[{"type":"text","text":"Hello world"}]},{"id":"fc","type":"function_call","status":"in_progress","call_id":"fc","name":"f","arguments":"{\"a\":"}]}}`,
+		`{"result":{"id":"r","object":"response","delta":{"item_id":"fc","output_index":1,"arguments_delta":"1}"}}}`,
+		// A delta naming an item never announced is dropped.
+		`{"result":{"id":"r","object":"response","delta":{"item_id":"x","output_index":7,"content_delta":"lost"}}}`,
+		`{"result":{"id":"r","object":"response","status":"completed","output":[{"id":"i","type":"message","status":"completed","role":3,"content":[{"type":"text","text":"Hello world"}]},{"id":"fc","type":"function_call","status":"completed","call_id":"fc","name":"f","arguments":"{\"a\":1}"}]}}`,
+	} {
+		all = append(all, st.events(line)...)
+	}
+	want := []string{
+		"response.created", "response.in_progress",
+		"response.output_item.added", "response.content_part.added", "response.output_text.delta",
+		"response.output_text.delta", "response.output_text.delta",
+		"response.output_item.added", "response.function_call_arguments.delta",
+		"response.function_call_arguments.delta",
+		"response.output_text.done", "response.content_part.done", "response.output_item.done",
+		"response.function_call_arguments.done", "response.output_item.done",
+		"response.completed",
+	}
+	if got := eventNames(all); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("events:\n got %v\nwant %v", got, want)
+	}
+	var text, args []string
+	for i, e := range all {
+		var m map[string]interface{}
+		if err := json.Unmarshal(e.data, &m); err != nil || int(m["sequence_number"].(float64)) != i {
+			t.Fatalf("event %d: %s", i, e.data)
+		}
+		switch e.name {
+		case "response.output_text.delta":
+			text = append(text, m["delta"].(string))
+		case "response.function_call_arguments.delta":
+			args = append(args, m["delta"].(string))
+		case "response.output_text.done":
+			if m["text"] != "Hello world" {
+				t.Fatalf("done text = %v", m["text"])
+			}
+		}
+	}
+	if strings.Join(text, "|") != "Hel|lo| world" || strings.Join(args, "|") != `{"a":|1}` {
+		t.Fatalf("deltas: text %q args %q", text, args)
+	}
+}

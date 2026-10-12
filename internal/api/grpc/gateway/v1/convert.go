@@ -169,7 +169,7 @@ func toProtoResponse(resp gw.ChatCompletionResponse) *gatewaypb.ChatCompletionRe
 		Id:      resp.ID,
 		Created: resp.Created.Unix(),
 		Model:   resp.Model,
-		Usage:   &gatewaypb.Usage{PromptTokens: int32(resp.Usage.PromptTokens), CompletionTokens: int32(resp.Usage.CompletionTokens), TotalTokens: int32(resp.Usage.TotalTokens)},
+		Usage:   toProtoUsage(&resp.Usage),
 	}
 	for _, c := range resp.Choices {
 		out.Choices = append(out.Choices, &gatewaypb.Choice{
@@ -248,14 +248,37 @@ func toProtoResponseFromChunk(ch gw.ChatResponseChunk) *gatewaypb.ChatCompletion
 	// could not attribute cost at all. The counts were already being read here
 	// for internal cost metrics; they were simply never returned to the caller.
 	if ch.Usage != nil {
-		resp.Usage = &gatewaypb.Usage{
-			PromptTokens:     int32(ch.Usage.PromptTokens),
-			CompletionTokens: int32(ch.Usage.CompletionTokens),
-			TotalTokens:      int32(ch.Usage.TotalTokens),
-		}
+		resp.Usage = toProtoUsage(ch.Usage)
 	}
 
 	return resp
+}
+
+// toProtoUsage converts usage to the OpenAI-shaped proto, including the
+// prompt and completion breakdowns when the provider reported them. cached
+// tokens follow OpenAI's meaning (prompt tokens read from cache), and
+// reasoning tokens are a subset of completion_tokens, never extra.
+func toProtoUsage(u *gw.Usage) *gatewaypb.Usage {
+	out := &gatewaypb.Usage{
+		PromptTokens:     int32(u.PromptTokens),
+		CompletionTokens: int32(u.CompletionTokens),
+		TotalTokens:      int32(u.TotalTokens),
+	}
+	if d := u.PromptDetails; d != nil {
+		if cached := u.CacheReadCount(); cached > 0 || d.AudioTokens > 0 {
+			out.PromptTokensDetails = &gatewaypb.UsageTokenDetails{
+				CachedTokens: int32(cached),
+				AudioTokens:  int32(d.AudioTokens),
+			}
+		}
+	}
+	if d := u.CompletionDetails; d != nil && (d.ReasoningTokens > 0 || d.AudioTokens > 0) {
+		out.CompletionTokensDetails = &gatewaypb.UsageTokenDetails{
+			ReasoningTokens: int32(d.ReasoningTokens),
+			AudioTokens:     int32(d.AudioTokens),
+		}
+	}
+	return out
 }
 
 func toProtoMessage(m gw.Message) *gatewaypb.Message {

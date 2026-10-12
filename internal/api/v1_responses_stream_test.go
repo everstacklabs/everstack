@@ -386,3 +386,14 @@ func TestResponsesNativeCallersKeepProtoStream(t *testing.T) {
 		t.Fatalf("native stream was reshaped: %s", body)
 	}
 }
+
+// The buffered answer (unary, or SSE disabled) is the last snapshot: a delta
+// frame after it is not a response and must not replace it.
+func TestResponsesBufferedSkipsDeltaFrames(t *testing.T) {
+	body := []byte(respFrameInProgress + respFrameCompleted +
+		`{"result":{"id":"resp_1","object":"response","delta":{"item_id":"msg_1","content_delta":"x"}}}` + "\n")
+	out, ok := protoResponseStreamToOpenAI(body)
+	if !ok || !strings.Contains(string(out), `"status":"completed"`) || !strings.Contains(string(out), `"hello"`) {
+		t.Fatalf("buffered response = %s (ok=%v)", out, ok)
+	}
+}
