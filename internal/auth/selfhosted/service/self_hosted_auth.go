@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/emailaddr"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/secretlog"
 	"github.com/google/uuid"
 )
 
@@ -357,6 +358,10 @@ func (s *SelfHostedAuthService) RequestMagicLink(ctx context.Context, email stri
 	}
 
 	if s.email == nil {
+		// No email provider configured. The token signs the user in, so it is
+		// not logged: anyone who can read the logs could use it. Password
+		// sign-in still works without email.
+		logger.WithFields("token_sha256", secretlog.Fingerprint(magicLink.Token)).Warn("auth: magic link not delivered because no email sender is configured")
 	} else {
 		magicLinkURL := s.externalURL + "/auth/verify-magic-link?token=" + magicLink.Token
 	}
