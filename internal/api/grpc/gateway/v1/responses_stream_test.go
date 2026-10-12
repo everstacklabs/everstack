@@ -633,6 +633,11 @@ func TestResponsesFallbackUnaryReturnsFunctionCalls(t *testing.T) {
 	if fc == nil || fc["arguments"] != `{"city":"Paris"}` || fc["name"] != "get_weather" || fc["call_id"] != "call_1" {
 		t.Fatalf("function_call item = %v", fc)
 	}
+	// A turn with tool calls and no text has no message item, as OpenAI's
+	// output does: just the function_call.
+	if out, _ := last.Result["output"].([]interface{}); len(out) != 1 {
+		t.Fatalf("output = %v, want only the function_call item", out)
+	}
 	if sc, cc := p.counts(); sc != 0 || cc != 1 {
 		t.Fatalf("provider calls: stream=%d chat=%d, want one unary turn", sc, cc)
 	}

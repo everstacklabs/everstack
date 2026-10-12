@@ -512,8 +512,10 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		if len(chatResp.Choices) > 0 {
 			choice := chatResp.Choices[0]
 
-			if !req.Stream {
-				// Add assistant message to output
+			// Add the assistant message to the output (a streamed turn
+			// already has). A turn that only calls tools has no message
+			// item, as in OpenAI's output.
+			if !req.Stream && (len(choice.Message.Content) > 0 || len(choice.Message.ToolCalls) == 0) {
 				outputItem := gw.ResponseOutputItem{
 					ID:      generateItemID(),
 					Type:    "message",
