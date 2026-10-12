@@ -9,15 +9,22 @@ package v1
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"connectrpc.com/connect"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/billingmeter"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/providers/billing"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	gatewayconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 )
 
 func byokAttemptServer(t *testing.T, sink *attemptSink, factors []validator.FallbackFactorConfig, providers ...*scriptedModel) (*Server, *catalog.Cache) {
@@ -148,4 +155,89 @@ func TestBYOKAttemptWithoutAPIKeyHasNoKeyID(t *testing.T) {
 	if len(got["m-primary"]) != 1 {
 		t.Fatalf("attempts = %+v", got)
 	}
+}
+
+// keyIDInterceptor stands in for the API key interceptor: it installs a
+// verified key id on every handler context.
+type keyIDInterceptor struct{ keyID string }
+
+func (k keyIDInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
+	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		return next(contextkeys.WithAuthenticatedAPIKeyID(ctx, "tenant-1", "hash", k.keyID), req)
+	}
+}
+func (k keyIDInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
+	return next
+}
+func (k keyIDInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
+	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
+		return next(contextkeys.WithAuthenticatedAPIKeyID(ctx, "tenant-1", "hash", k.keyID), conn)
+	}
+}
+
+// runBYOKResponse serves one Responses request over the Connect handler on
+// a BYOK provider and returns the sink and catalog.
+func runBYOKResponse(t *testing.T, p *scriptedStream, stream bool, keyID string) (*attemptSink, *catalog.Cache) {
+	t.Helper()
+	prev := globalResponseStore
+	globalResponseStore = newResponseStore()
+	t.Cleanup(func() { globalResponseStore = prev })
+	cat := catalog.NewCache()
+	if err := cat.Load([]byte(streamCatalog), []byte("providers: {}\n")); err != nil {
+		t.Fatal(err)
+	}
+	sink := newAttemptSink()
+	s := CreateServerWithContext(context.Background(), &validator.GatewayConfig{}, &validator.FeaturesConfig{})
+	s.defaultBundle.Load().reg.Register(billing.Wrap(p, billing.Config{Meter: sink, Provenance: billingmeter.ProvenanceBYOK, KeyID: "provider-key", CatalogCache: cat}))
+	path, handler := gatewayconnect.NewGatewayServiceHandler(s, connect.WithInterceptors(keyIDInterceptor{keyID}))
+	mux := http.NewServeMux()
+	mux.Handle(path, handler)
+	backend := httptest.NewUnstartedServer(mux)
+	backend.EnableHTTP2 = true
+	backend.StartTLS()
+	t.Cleanup(backend.Close)
+
+	client := gatewayconnect.NewGatewayServiceClient(backend.Client(), backend.URL, connect.WithGRPC())
+	rs, err := client.CreateResponse(context.Background(), connect.NewRequest(&pb.CreateResponseRequest{
+		Model: streamModelName, Stream: stream,
+		Input: []*pb.ResponseInput{{Type: "message", Role: pb.Role_ROLE_USER,
+			Content: []*pb.ContentPart{{Type: "text", Data: &pb.ContentPart_Text{Text: "hi"}}}}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rs.Receive() {
+	}
+	_ = rs.Close()
+	sink.waitUnits(1)
+	return sink, cat
+}
+
+// Responses, unary and streaming, through the handler: one attempt each,
+// attributed to the key, with its list-price estimate; a stream that breaks
+// before its usage chunk carries the character estimate.
+func TestBYOKResponsesAttributedOnce(t *testing.T) {
+	t.Run("unary", func(t *testing.T) {
+		sink, cat := runBYOKResponse(t, &scriptedStream{}, false, "key-resp")
+		got := sink.attributed(t, "key-resp")
+		if r := got[streamModelName]; len(r) != 1 || r[0].est != listMicros(t, cat, "ps", streamModelName, 7, 3) {
+			t.Fatalf("unary = %+v", got)
+		}
+	})
+	t.Run("streaming", func(t *testing.T) {
+		p := &scriptedStream{turns: [][]gw.ChatResponseChunk{{textChunk("hello"), finishChunk("stop", 7, 5)}}}
+		sink, cat := runBYOKResponse(t, p, true, "key-resp")
+		got := sink.attributed(t, "key-resp")
+		if r := got[streamModelName]; len(r) != 1 || r[0].est != listMicros(t, cat, "ps", streamModelName, 7, 5) {
+			t.Fatalf("streaming = %+v", got)
+		}
+	})
+	t.Run("stream broke before usage", func(t *testing.T) {
+		p := &scriptedStream{turns: [][]gw.ChatResponseChunk{{textChunk(strings.Repeat("o", 400))}}, fail: errors.New("upstream reset")}
+		sink, _ := runBYOKResponse(t, p, true, "key-resp")
+		got := sink.attributed(t, "key-resp")
+		if r := got[streamModelName]; len(r) != 1 || r[0].est <= 0 {
+			t.Fatalf("aborted stream = %+v, want one attempt with a positive estimate", got)
+		}
+	})
 }
