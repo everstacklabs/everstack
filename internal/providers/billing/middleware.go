@@ -357,12 +357,57 @@ func messageChars(msg gw.Message) int {
 	for _, part := range msg.Content {
 		if part.Text != nil {
 			n += len(*part.Text)
+			continue
 		}
+		n += reasoningChars(part)
 	}
 	for _, tc := range msg.ToolCalls {
 		n += len(tc.Function.Name) + len(tc.Function.Arguments)
 	}
 	return n
+}
+
+// reasoningChars is the visible reasoning in a provider-native thinking part
+// (Anthropic and Mistral thinking blocks, OpenAI reasoning items), which
+// carries no normalized Text. Reasoning is billed as output, so an aborted
+// stream's estimate must count it. The signature and encrypted payloads are
+// not text and are skipped.
+func reasoningChars(part gw.ContentPart) int {
+	if part.ProviderJSON == nil {
+		return 0
+	}
+	switch part.Type {
+	case "thinking", "redacted_thinking", "reasoning":
+	default:
+		return 0
+	}
+	var v any
+	if err := json.Unmarshal(*part.ProviderJSON, &v); err != nil {
+		return 0
+	}
+	return reasoningTextChars(v, "")
+}
+
+func reasoningTextChars(v any, key string) int {
+	switch x := v.(type) {
+	case string:
+		if key == "thinking" || key == "text" {
+			return len(x)
+		}
+	case map[string]any:
+		n := 0
+		for k, e := range x {
+			n += reasoningTextChars(e, k)
+		}
+		return n
+	case []any:
+		n := 0
+		for _, e := range x {
+			n += reasoningTextChars(e, key)
+		}
+		return n
+	}
+	return 0
 }
 
 func estimatePromptTokens(req gw.ChatCompletionRequest) int {
