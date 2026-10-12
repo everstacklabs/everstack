@@ -232,6 +232,16 @@ func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *devi
 		}
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
 	}
+	// Refused once the account's credentials were revoked after the token
+	// was issued (an undone email change).
+	revoked, err := deviceauth.CredentialsRevoked(queryCtx, s.authDB, membership.UserID, identity.IssuedAt)
+	if err != nil {
+		logger.WithError(err).Warn("cli: credential revocation check failed")
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token could not be checked"))
+	}
+	if revoked {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
+	}
 	return nil
 }
 
