@@ -61,18 +61,12 @@ func instanceSignedOut(header http.Header) bool {
 }
 
 // buildSessionCookie builds a Set-Cookie header value for the session on the
-// Connect Login/Register path. Secure and SameSite come from the same rule as
-// the HTTP routes (AuthService.CookieSecurity); the Host it needs is carried
-// in ctx by requesthost.Middleware on the Connect registration.
+// Connect Login/Register path. It is the same cookie the HTTP routes set
+// (AuthService.SessionCookie), Domain included, so sign-out clears it; the
+// Host it needs is carried in ctx by requesthost.Middleware on the Connect
+// registration.
 func (h *AuthHandler) buildSessionCookie(ctx context.Context, header http.Header, session *domain.Session) string {
-	secure, sameSite := h.svc.CookieSecurity(requesthost.Request(ctx, header))
-	cookie := &http.Cookie{
-		Name:     h.cfg.Session.CookieName,
-		Path:     "/",
-		Secure:   secure,
-		SameSite: sameSite,
-	}
-	return cookie.String()
+	return h.svc.SessionCookie(requesthost.Request(ctx, header), session).String()
 }
 
 // ============================================

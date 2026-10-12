@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
+	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/jtiseen"
@@ -147,8 +149,22 @@ func (h *SelfHostedAuthHandler) handleTokenExchange(w http.ResponseWriter, r *ht
 		avatarURL = &v
 	}
 
-	user, _, err := h.selfHostedSvc.GetOrCreateUser(r.Context(), externalID, email, name, avatarURL)
+	orgID, _ := claims["organization_id"].(string)
+	orgSlug, _ := claims["organization_slug"].(string)
+	workspaceID, _ := claims["workspace_id"].(string)
+	workspaceSlug, _ := claims["workspace_slug"].(string)
+	instanceURL, _ := claims["instance_url"].(string)
+	user, err := h.admitCloudSignIn(r.Context(), cloudSignIn{
+		ExternalID: externalID, Email: email, Name: name, AvatarURL: avatarURL,
+		OrgID: orgID, OrgSlug: orgSlug, OrgRole: cloudOrganizationRole(claims, orgID),
+		WorkspaceID: workspaceID, WorkspaceSlug: workspaceSlug, InstanceURL: instanceURL,
+	})
 	if err != nil {
+		if errors.Is(err, service.ErrNoOrganization) {
+			http.Redirect(w, r, "/login?error=no_organization", http.StatusFound)
+			return
+		}
+		logger.WithError(err).Error("auth: exchange - failed to admit user")
 		http.Redirect(w, r, "/login?error=user_error", http.StatusFound)
 		return
 	}
@@ -162,15 +178,130 @@ func (h *SelfHostedAuthHandler) handleTokenExchange(w http.ResponseWriter, r *ht
 		return
 	}
 
-	orgID, _ := claims["organization_id"].(string)
-	orgSlug, _ := claims["organization_slug"].(string)
-	workspaceID, _ := claims["workspace_id"].(string)
-	workspaceSlug, _ := claims["workspace_slug"].(string)
-	instanceURL, _ := claims["instance_url"].(string)
-
 	h.selfHostedSvc.SetSessionCookieForRequest(w, r, session)
 	logger.Infof("auth: exchange - user %s authenticated on instance via cloud token", user.Email)
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// recordCloudLogin persists that this instance is cloud-managed after a
+// cloud-brokered sign-in.
+//
+// A self-hosted gateway connected to the cloud is one instance with one
+// auth_config row, so the row records the cloud org/workspace and the user is
+// attached to that org.
+//
+// A managed gateway serves every tenant from one process and one auth_config
+// row. Writing the signing-in tenant's org into that row on every login made
+// it name whichever tenant logged in last, and attaching the user to "the
+// configured cloud organization" then read that row back and upserted the
+// user as OWNER of whatever org it named: a member was promoted to owner of
+// their own org on every login, and two concurrent logins could make a user
+// owner of the other tenant's org. On a managed gateway, membership already
+// lives in the platform's organization_members (the cloud verified it before
+// minting the token or launch code), so the only thing recorded is the
+// tenant-independent fact that the gateway is in cloud mode, which keeps
+// local registration and password login disabled.
+//
+// orgRole is the user's role in that organization as the cloud vouched for
+// it in this sign-in; the local membership takes that role (never a blanket
+// owner), or least privilege when the cloud named none.
+func (h *SelfHostedAuthHandler) recordCloudLogin(ctx context.Context, userID uuid.UUID, orgID, orgSlug, orgRole, workspaceID, workspaceSlug, instanceURL string) {
+	if enterprise.ManagedGateway() {
+		if err := h.selfHostedSvc.MarkCloudManaged(ctx); err != nil {
+			logger.WithError(err).Warn("auth: failed to persist cloud-managed auth mode")
+		}
+		return
+	}
+	if err := h.selfHostedSvc.SetCloudManaged(ctx, orgID, orgSlug, workspaceID, workspaceSlug, instanceURL); err != nil {
+		logger.WithError(err).Warn("auth: failed to persist cloud-managed auth mode")
+	}
+	if _, err := h.selfHostedSvc.EnsureUserHasConfiguredCloudOrganization(ctx, userID, orgRole, nil); err != nil {
+		logger.WithError(err).Warn("auth: failed to attach user to cloud organization")
+	}
+}
+
+// cloudSignIn is a sign-in the cloud vouched for: the cloud identity and,
+// when the cloud named one, the organization (with the user's role in it)
+// the user enters this instance through.
+type cloudSignIn struct {
+	ExternalID, Email                       string
+	Name, AvatarURL                         *string
+	OrgID, OrgSlug, OrgRole                 string
+	WorkspaceID, WorkspaceSlug, InstanceURL string
+}
+
+// admitCloudSignIn resolves the local user for a cloud sign-in and decides,
+// before any session exists, whether they may have one. With an
+// organization, the user is created or linked and attached to it with
+// their cloud role (recordCloudLogin; it also persists cloud-managed mode
+// and context). On a self-hosted gateway the user must then belong to an
+// organization here; a sign-in that names none is checked against an
+// existing account without writing anything, so a refusal never leaves an
+// account behind. A managed gateway's memberships are the platform's and are
+// checked per request. Every cloud sign-in path (exchange token, launch
+// code, OIDC) goes through here.
+func (h *SelfHostedAuthHandler) admitCloudSignIn(ctx context.Context, in cloudSignIn) (*domain.User, error) {
+	managed := enterprise.ManagedGateway()
+	if !managed && in.OrgID == "" {
+		user, err := h.selfHostedSvc.FindCloudUser(ctx, in.ExternalID, in.Email)
+		if err != nil {
+			return nil, err
+		}
+		if user == nil {
+			return nil, service.ErrNoOrganization
+		}
+		if err := h.requireMembership(ctx, user.ID); err != nil {
+			return nil, err
+		}
+		return user, nil
+	}
+	user, _, err := h.selfHostedSvc.GetOrCreateUser(ctx, in.ExternalID, in.Email, in.Name, in.AvatarURL)
+	if err != nil {
+		return nil, err
+	}
+	h.recordCloudLogin(ctx, user.ID, in.OrgID, in.OrgSlug, in.OrgRole, in.WorkspaceID, in.WorkspaceSlug, in.InstanceURL)
+	if !managed {
+		if err := h.requireMembership(ctx, user.ID); err != nil {
+			return nil, err
+		}
+	}
+	return user, nil
+}
+
+// requireMembership returns service.ErrNoOrganization unless userID belongs
+// to an organization here.
+func (h *SelfHostedAuthHandler) requireMembership(ctx context.Context, userID uuid.UUID) error {
+	withOrgs, err := h.selfHostedSvc.GetUserWithOrganizations(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if withOrgs == nil || len(withOrgs.Organizations) == 0 {
+		return service.ErrNoOrganization
+	}
+	return nil
+}
+
+// cloudOrganizationRole returns the user's role in orgID from an instance
+// exchange token's "orgs" claim (a JSON list of {id, slug, name, role}), or
+// "" when the token does not say.
+func cloudOrganizationRole(claims jwt.MapClaims, orgID string) string {
+	raw, _ := claims["orgs"].(string)
+	if raw == "" || orgID == "" {
+		return ""
+	}
+	var orgs []struct {
+		ID   string `json:"id"`
+		Role string `json:"role"`
+	}
+	if err := json.Unmarshal([]byte(raw), &orgs); err != nil {
+		return ""
+	}
+	for _, o := range orgs {
+		if strings.EqualFold(o.ID, orgID) {
+			return o.Role
+		}
+	}
+	return ""
 }
 
 // bindExchangeTokenToInstance verifies that an instance-exchange token was
@@ -296,6 +427,9 @@ type launchCodeExchangeResponse struct {
 	AvatarURL        string `json:"avatar_url,omitempty"`
 	OrganizationID   string `json:"organization_id,omitempty"`
 	OrganizationSlug string `json:"organization_slug,omitempty"`
+	// OrganizationRole is the user's role in that organization. Older
+	// clouds do not send it.
+	OrganizationRole string `json:"organization_role,omitempty"`
 	CodeID           string `json:"code_id"`
 }
 
@@ -375,9 +509,16 @@ func (h *SelfHostedAuthHandler) handleCloudCallback(w http.ResponseWriter, r *ht
 
 	// GetOrCreateUser keys on external_id (the cloud user id). Idempotent on
 	// repeat sign-ins — same external_id → same local user row.
-	user, _, err := h.selfHostedSvc.GetOrCreateUser(r.Context(), exch.UserID, exch.Email, name, avatar)
+	user, err := h.admitCloudSignIn(r.Context(), cloudSignIn{
+		ExternalID: exch.UserID, Email: exch.Email, Name: name, AvatarURL: avatar,
+		OrgID: exch.OrganizationID, OrgSlug: exch.OrganizationSlug, OrgRole: exch.OrganizationRole,
+	})
 	if err != nil {
-		logger.WithError(err).Error("auth: cloud-callback - GetOrCreateUser failed")
+		if errors.Is(err, service.ErrNoOrganization) {
+			http.Redirect(w, r, "/login?error=no_organization", http.StatusFound)
+			return
+		}
+		logger.WithError(err).Error("auth: cloud-callback - admitting user failed")
 		http.Redirect(w, r, "/login?error=user_error", http.StatusFound)
 		return
 	}

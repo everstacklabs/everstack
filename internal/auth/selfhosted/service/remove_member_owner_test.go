@@ -34,8 +34,19 @@ func newRemoveMemberService(t *testing.T, orgID, actorID uuid.UUID, actorRole st
 	getMember := regexp.QuoteMeta("WHERE om.organization_id = $1 AND om.user_id = $2")
 	mock.ExpectQuery(getMember).WithArgs(orgID, actorID).WillReturnRows(member(actorID, actorRole))
 	mock.ExpectQuery(getMember).WithArgs(orgID, targetID).WillReturnRows(member(targetID, targetRole))
+	// The removal itself is one transaction that locks the owners and the
+	// target; the other owner keeps the last-owner guard satisfied.
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY user_id")).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(actorID).AddRow(targetID))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT role FROM everstack.organization_members")).
+		WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow(targetRole))
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM everstack.organization_members")).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS")).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectCommit()
+	mock.ExpectRollback()
 
 	removed := false
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM everstack.organization_members WHERE organization_id = $1 AND user_id = $2")).

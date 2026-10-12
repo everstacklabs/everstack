@@ -287,9 +287,20 @@ func expectAcceptance(mock sqlmock.Sqlmock, invOrg *uuid.UUID, invRole string, i
 		WillReturnRows(sqlmock.NewRows([]string{"id", "slug", "name", "plan_tier", "billing_email", "stripe_customer_id", "created_at", "updated_at"}).
 			AddRow(orgB, "org-b", "Org B", "", nil, nil, now, now).
 			AddRow(inviterOrg, "org-a", "Org A", "", nil, nil, now, now))
+	// The membership is written in one transaction that re-reads the
+	// inviter's role under a share lock; a refusal deletes the new account.
+	lockedRole := sqlmock.NewRows([]string{"role"})
+	if inviterRole != "" {
+		lockedRole.AddRow(inviterRole)
+	}
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta("FOR SHARE")).WithArgs(inviterOrg, inviterID).WillReturnRows(lockedRole)
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO everstack.organization_members")).
-		WithArgs(sqlmock.AnyArg(), f.memberOrg, sqlmock.AnyArg(), f.memberRole, sqlmock.AnyArg()).
+		WithArgs(sqlmock.AnyArg(), f.memberOrg, sqlmock.AnyArg(), f.memberRole, sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	mock.ExpectRollback()
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM everstack.users")).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE everstack.invitations SET accepted_at")).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO everstack.sessions")).
