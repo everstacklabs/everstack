@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
@@ -61,6 +62,39 @@ func (r *OrganizationRepository) BootstrapFirstOrganization(ctx context.Context,
 		return nil, false, err
 	}
 	return org, org != nil, nil
+}
+
+// BootstrapOwnerByEmail makes the existing user with email the owner of a
+// new first organization and returns it, or nil when it did nothing. It is
+// the operator's way out of an instance that has users but no organization,
+// where sign-in cannot bootstrap: it does nothing once any organization
+// exists, or when no user has that email. It takes the bootstrap lock.
+func (r *OrganizationRepository) BootstrapOwnerByEmail(ctx context.Context, email, slug, name string) (*domain.Organization, error) {
+	var org *domain.Organization
+	err := r.inTx(ctx, func(tx *sqlx.Tx) error {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, bootstrapLockKey); err != nil {
+			return fmt.Errorf("bootstrap lock: %w", err)
+		}
+		var hasOrg bool
+		if err := tx.GetContext(ctx, &hasOrg, `SELECT EXISTS (SELECT 1 FROM everstack.organizations)`); err != nil {
+			return err
+		}
+		if hasOrg {
+			return nil
+		}
+		var userID uuid.UUID
+		if err := tx.GetContext(ctx, &userID,
+			`SELECT id FROM everstack.users WHERE lower(email) = lower($1) LIMIT 1`, strings.TrimSpace(email)); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		o, err := insertOrganizationWithOwner(ctx, tx, userID, slug, name)
+		org = o
+		return err
+	})
+	return org, err
 }
 
 // RegisterFirstOwner creates user, with passwordHash as their password, and

@@ -3503,6 +3503,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				} else {
 					logger.Info("auth: builtin authentication enabled")
 					if !enterprise.ManagedGateway() {
+						selfhostedauth.BootstrapOwnerFromEnv(ctx, initRes.Primary.RW)
 						selfhostedauth.RevokeOrglessSessions(ctx, initRes.Primary.RW)
 					}
 					// Register HTTP routes for login/register (needed because ConnectRPC can't set cookies)

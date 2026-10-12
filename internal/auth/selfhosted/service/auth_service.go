@@ -119,6 +119,20 @@ func (s *AuthService) CleanupExpiredSessions(ctx context.Context) (int64, error)
 	return s.sessionRepo.DeleteExpired(ctx)
 }
 
+// FindCloudUser returns the local user GetOrCreateUser would resolve for a
+// cloud identity (by external_id, then by email), or nil, without writing
+// anything.
+func (s *AuthService) FindCloudUser(ctx context.Context, externalID, email string) (*domain.User, error) {
+	user, err := s.userRepo.GetByExternalID(ctx, externalID)
+	if err != nil || user != nil {
+		return user, err
+	}
+	if email == "" {
+		return nil, nil
+	}
+	return s.userRepo.GetByEmail(ctx, email)
+}
+
 // GetOrCreateUser gets or creates a user from an external identity profile.
 //
 // Lookup order:

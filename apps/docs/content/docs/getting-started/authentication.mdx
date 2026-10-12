@@ -98,6 +98,16 @@ Membership only comes from registering the instance's first account or from an i
 - A removed member can be invited again. They accept with their existing password.
 - Only an owner or admin of an organization can create another one, and the last organization on an instance can't be deleted.
 
+#### Instances with users but no organization
+
+Signing in only creates the first organization on a fresh instance, with no organization and a single account. An instance that has several accounts and no organization (for example, after several cloud sign-ins before anyone registered) needs the operator to name its owner. Set this and restart Everstack:
+
+```bash
+EVS_SELFHOSTED_BOOTSTRAP_OWNER_EMAIL=you@example.com
+```
+
+On startup, if the instance has no organization, the existing account with that email becomes owner of a new organization. If any organization exists, the setting does nothing. Unset it after use.
+
 #### Recovering owner access
 
 If no one can sign in as an owner (for example, the only owner's account was removed directly in the database), promote an existing user from the database. Connect to the instance's PostgreSQL database and run:

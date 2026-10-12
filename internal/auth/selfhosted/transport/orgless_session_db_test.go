@@ -2,14 +2,17 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
@@ -113,6 +116,27 @@ func TestOIDCSignInWithoutOrganizationMintsNoSession(t *testing.T) {
 		t.Fatalf("organization-less user has %d session(s)", n)
 	}
 
+	// A refused sign-in by someone the gateway has never seen creates no
+	// account: otherwise two such sign-ins on a fresh instance would leave
+	// users and no organization, and no one could ever register.
+	var before, after int
+	if err := e.DB.Get(&before, `SELECT COUNT(*) FROM everstack.users`); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"cloud-stranger-1", "cloud-stranger-2"} {
+		stranger := &oidc.IDClaims{Email: sub + "@example.test"}
+		stranger.Subject = sub
+		if err := m.Mint(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://gw.example/auth/oidc/callback", nil), stranger); err == nil {
+			t.Errorf("%s: minted a session without an organization", sub)
+		}
+	}
+	if err := e.DB.Get(&after, `SELECT COUNT(*) FROM everstack.users`); err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("refused sign-ins created %d account(s)", after-before)
+	}
+
 	member := &oidc.IDClaims{Email: "member@example.test"}
 	member.Subject = "cloud-member"
 	if err := m.Mint(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://gw.example/auth/oidc/callback", nil), member); err != nil {
@@ -120,5 +144,70 @@ func TestOIDCSignInWithoutOrganizationMintsNoSession(t *testing.T) {
 	}
 	if n := sessions(memberID); n != 1 {
 		t.Fatalf("member has %d session(s), want 1", n)
+	}
+}
+
+// Every cloud sign-in path (exchange token, launch code, OIDC) admits the
+// user through admitCloudSignIn before any session exists. With an
+// organization the cloud vouched for, the user is attached with their cloud
+// role; without one, an unknown user is refused before any account is
+// created.
+func TestAdmitCloudSignIn(t *testing.T) {
+	ctx := context.Background()
+	e := sessionlivetest.NewCE(t)
+	for _, m := range []string{"organizations_billing_columns_20260501234812", "auth_config_cloud_connection_20260323150000"} {
+		ddl, err := os.ReadFile("../../../database/migrations/sql/postgres/" + m + "/up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Exec(t, `SET search_path TO everstack; `+string(ddl))
+	}
+	sep := "?"
+	if strings.Contains(e.DSN, "?") {
+		sep = "&"
+	}
+	cfgDB, err := sqlx.Open("pgx", e.DSN+sep+"search_path=everstack,public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cfgDB.Close() })
+	cfg := &domain.InternalConfig{Session: domain.SessionConfig{CookieName: "everstack_session", MaxAge: time.Hour}}
+	svc := service.NewSelfHostedAuthService(cfg,
+		repository.NewUserRepository(e.DB), repository.NewSessionRepository(e.DB),
+		repository.NewCredentialsRepository(e.DB), repository.NewInvitationRepository(e.DB),
+		repository.NewMagicLinkRepository(e.DB), repository.NewOrganizationRepository(e.DB),
+		repository.NewAuthConfigRepository(cfgDB),
+	)
+	h := NewSelfHostedAuthHandler(cfg, svc, 0, nil)
+	users := func() int {
+		var n int
+		if err := e.DB.Get(&n, `SELECT COUNT(*) FROM everstack.users`); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	before := users()
+	if _, err := h.admitCloudSignIn(ctx, cloudSignIn{ExternalID: "cloud-x", Email: "x@example.test"}); !errors.Is(err, service.ErrNoOrganization) {
+		t.Fatalf("no organization: err = %v, want ErrNoOrganization", err)
+	}
+	if users() != before {
+		t.Fatal("refused cloud sign-in created an account")
+	}
+
+	orgID := uuid.New()
+	user, err := h.admitCloudSignIn(ctx, cloudSignIn{
+		ExternalID: "cloud-v", Email: "v@example.test",
+		OrgID: orgID.String(), OrgSlug: "acme", OrgRole: "viewer",
+	})
+	if err != nil {
+		t.Fatalf("vouched sign-in: %v", err)
+	}
+	var role string
+	if err := e.DB.Get(&role, `SELECT role FROM everstack.organization_members WHERE organization_id = $1 AND user_id = $2`, orgID, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if role != "viewer" {
+		t.Fatalf("attached as %q, want viewer", role)
 	}
 }

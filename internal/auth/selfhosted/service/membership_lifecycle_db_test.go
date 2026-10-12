@@ -600,3 +600,34 @@ func TestCloudConnectedUserGetsTheirCloudRole(t *testing.T) {
 		t.Fatalf("unknown cloud role made the newcomer %q", got)
 	}
 }
+
+// An instance that has users but no organization (OIDC sign-ins before any
+// registration, or an old install) cannot bootstrap by sign-in. The
+// operator names the owner explicitly; that works only while there is no
+// organization, and only for an existing account.
+func TestBootstrapOwnerByEmail(t *testing.T) {
+	ctx := context.Background()
+	e := newLifecycleEnv(t)
+	a := e.addPasswordUser(t, "a@example.test")
+	e.addPasswordUser(t, "b@example.test")
+
+	if _, _, err := e.auth.Login(ctx, "a@example.test", lifecyclePassword, nil, nil); !errors.Is(err, ErrNoOrganization) {
+		t.Fatalf("sign-in on a used instance: err = %v, want ErrNoOrganization", err)
+	}
+	if org, err := e.orgs.orgRepo.BootstrapOwnerByEmail(ctx, "nobody@example.test", "default", "Default Organization"); err != nil || org != nil {
+		t.Fatalf("unknown email: org=%v err=%v, want nothing done", org, err)
+	}
+	if org, err := e.orgs.orgRepo.BootstrapOwnerByEmail(ctx, "A@example.test", "default", "Default Organization"); err != nil || org == nil {
+		t.Fatalf("bootstrap: org=%v err=%v", org, err)
+	}
+	if got := e.count(t, `SELECT COUNT(*) FROM everstack.organization_members WHERE user_id = $1 AND role = 'owner'`, a); got != 1 {
+		t.Fatalf("named owner has %d owner membership(s), want 1", got)
+	}
+	// Once an organization exists it never runs again.
+	if org, err := e.orgs.orgRepo.BootstrapOwnerByEmail(ctx, "b@example.test", "default", "Default Organization"); err != nil || org != nil {
+		t.Fatalf("second bootstrap: org=%v err=%v, want nothing done", org, err)
+	}
+	if _, _, err := e.auth.Login(ctx, "a@example.test", lifecyclePassword, nil, nil); err != nil {
+		t.Fatalf("owner sign-in after bootstrap: %v", err)
+	}
+}
