@@ -12,9 +12,35 @@ import (
 // paid-for reasoning that no chunk ever carried. The metering seam installs
 // a PendingOutput on the attempt's context; a provider that buffers keeps it
 // current, and an aborted stream's estimate adds what is still pending.
+//
+// It also carries the prompt usage when the provider knows it before the
+// stream's final usage (Anthropic reports it in message_start), so an
+// aborted stream's prompt is priced on the real counts, cache reads at the
+// cache rate, instead of the character estimate at the full input rate.
 type PendingOutput struct {
 	mu             sync.Mutex
 	reasoningChars int
+	promptKnown    bool
+}
+
+// SetPromptUsage records the request's exact prompt usage in the gateway's
+// convention: promptTokens includes cacheRead and cacheWrite.
+func (p *PendingOutput) SetPromptUsage(promptTokens, cacheRead, cacheWrite int) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.promptKnown = true
+	p.mu.Unlock()
+}
+
+// PromptUsage reports the prompt usage set by SetPromptUsage; ok is false
+// when the provider reported none.
+func (p *PendingOutput) PromptUsage() (promptTokens, cacheRead, cacheWrite int, ok bool) {
+	if p == nil {
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 }
 
 type pendingOutputKey struct{}

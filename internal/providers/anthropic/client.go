@@ -613,6 +613,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		signature strings.Builder
 	}
 	activeThinkingBlocks := make(map[int]*streamingThinkingBlock)
+	sawMessageDelta := false
 	// Thinking is billed as it is generated but emitted only when its block
 	// ends; keep the metering seam told how much is buffered, so a stream
 	// that breaks off mid-thinking is still estimated.
@@ -675,6 +676,11 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 						if v, ok := usage["cache_creation_input_tokens"].(float64); ok {
 							cacheCreationInputTokens = int(v)
 						}
+						// The prompt usage is exact from here on: hand it
+						// to the metering seam, so a stream that breaks off
+						// before message_delta prices its prompt on it.
+						cached := cacheReadInputTokens + cacheCreationInputTokens
+						pending.SetPromptUsage(inputTokens+cached, cacheReadInputTokens, cacheCreationInputTokens)
 					}
 				}
 
@@ -807,6 +813,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				}
 
 			case "message_delta":
+				sawMessageDelta = true
 				// Extract stop_reason
 				if deltaObj, ok := m["delta"].(map[string]any); ok {
 					if sr, ok := deltaObj["stop_reason"].(string); ok {
@@ -884,6 +891,11 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		}
 		if err != nil {
 			if err == io.EOF {
+				if !sawMessageDelta {
+					// Cut off before the final events: an aborted stream,
+					// not a completed one (its usage never arrived).
+					return fmt.Errorf("anthropic stream ended before message_delta: %w", io.ErrUnexpectedEOF)
+				}
 				return nil
 			}
 			return err
