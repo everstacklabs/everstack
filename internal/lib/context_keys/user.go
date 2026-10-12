@@ -126,11 +126,17 @@ func WithAuthenticatedAPIKey(ctx context.Context, tenantID, hash string) context
 // (docs/design/spend-limits-v2.md). Call this only after key verification
 // succeeds; the id comes from the key record, never from the request.
 func WithAuthenticatedAPIKeyID(ctx context.Context, tenantID, hash, keyID string) context.Context {
-	ctx = WithAuthenticatedAPIKey(ctx, tenantID, hash)
-	if keyID != "" {
-		ctx = context.WithValue(ctx, APIKeyIDKey, keyID)
+	return WithAPIKeyID(WithAuthenticatedAPIKey(ctx, tenantID, hash), keyID)
+}
+
+// WithAPIKeyID installs only the verified key's id, for surfaces that resolve
+// the tenant themselves and pass it explicitly (the inbound MCP and A2A
+// servers). Call it only with an id taken from a verified key record.
+func WithAPIKeyID(ctx context.Context, keyID string) context.Context {
+	if keyID == "" {
+		return ctx
 	}
-	return ctx
+	return context.WithValue(ctx, APIKeyIDKey, keyID)
 }
 
 // GetAPIKeyID returns the id of the verified gateway API key the request
