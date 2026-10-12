@@ -14,6 +14,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/jmoiron/sqlx"
 )
@@ -144,6 +145,24 @@ func TestSPAShell_AnalyticsEnvFollowsVerifiedSession(t *testing.T) {
 	// A Host that resolves to no instance gets nothing, signed in or not.
 	t.Run("unknown host", func(t *testing.T) {
 		got := serveHost(t, "nope-000000.eu-gra-1.everstack.ai", nil, func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
+				WithArgs("nope-000000").
+				WillReturnError(sql.ErrNoRows)
+		})
+		if strings.Contains(got, "POSTHOG_KEY") {
+			t.Errorf("unknown host must not get the key: %s", got)
+		}
+	})
+
+	// The production gateway runs managed: a valid session on a host that
+	// resolves to nothing fails closed before any scope is attached.
+	t.Run("managed gateway, valid session on an unknown host", func(t *testing.T) {
+		enterprise.SetManagedGateway(true)
+		t.Cleanup(func() { enterprise.SetManagedGateway(false) })
+		got := serveHost(t, "nope-000000.eu-gra-1.everstack.ai", []*http.Cookie{{Name: "es_everstack_session", Value: "cookie-token"}}, func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(sessionlivetest.QueryPattern).
+				WithArgs("cookie-token").
+				WillReturnRows(sessionlivetest.LegacyRows(userID, time.Now().Add(time.Hour)))
 			mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
 				WithArgs("nope-000000").
 				WillReturnError(sql.ErrNoRows)
