@@ -233,8 +233,11 @@ message CreateResponseRequest {
   // Truncation strategy for long contexts
   TruncationStrategy truncation = 13;
 
-  // Whether to store the response for retrieval
-  bool store = 14;
+  // Whether to store the response for retrieval and previous_response_id
+  // chaining. Unset means true, as in OpenAI's API. Declared optional so an
+  // explicit false is distinguishable from unset; the wire format is
+  // unchanged.
+  optional bool store = 14;
 
   // Optional previous response ID to continue from
   string previous_response_id = 15;

@@ -673,6 +673,7 @@ type CreateResponseRequest struct {
 	TopPConfigured        bool                `json:"-"`
 	Truncation            *TruncationStrategy `json:"truncation,omitempty"`
 	Store                 bool                `json:"store,omitempty"`
+	StoreConfigured       bool                `json:"-"`
 	PreviousResponseID    string              `json:"previous_response_id,omitempty"`
 	Stream                bool                `json:"stream,omitempty"`
 	Metadata              map[string]string   `json:"metadata,omitempty"`
