@@ -476,8 +476,16 @@ func (s *SelfHostedAuthService) InviteTeamMember(ctx context.Context, inviter *d
 	if err != nil {
 		return nil, fmt.Errorf("failed to check existing user: %w", err)
 	}
+	// An existing account (a removed member, say) can be invited back; only
+	// someone already in this organization cannot.
 	if existing != nil {
-		return nil, ErrUserAlreadyExists
+		member, err := s.orgRepo.GetMember(ctx, org.ID, existing.ID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check existing membership: %w", err)
+		}
+		if member != nil {
+			return nil, ErrUserAlreadyExists
+		}
 	}
 
 	// Check for existing pending invitation
@@ -568,36 +576,12 @@ func (s *SelfHostedAuthService) AcceptInvitation(ctx context.Context, token, pas
 		return nil, nil, err
 	}
 
-	// Validate password
-	if err := ValidatePasswordStrength(password); err != nil {
+	// An existing account (a removed member invited back) joins with the
+	// password it already has; nothing about the account changes. Anyone
+	// else gets a new account with the password they chose.
+	user, created, err := s.invitationAccount(ctx, invitation.Email, password, name)
+	if err != nil {
 		return nil, nil, err
-	}
-
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to check existing user: %w", err)
-	}
-	if existing != nil {
-		return nil, nil, ErrUserAlreadyExists
-	}
-
-	// Hash password
-	passwordHash, err := HashPassword(password)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to hash password: %w", err)
-	}
-
-	// Create user
-	user := &domain.User{
-		ID:        uuid.New(),
-		Name:      name,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-	}
-
-	if err := s.userRepo.Create(ctx, user); err != nil {
-	}
-
-	if err := s.credentialsRepo.Create(ctx, user.ID, passwordHash); err != nil {
 	}
 
 	// Join exactly the invitation's organization with the invited role. The
@@ -605,8 +589,10 @@ func (s *SelfHostedAuthService) AcceptInvitation(ctx context.Context, token, pas
 	// a demotion racing this acceptance is seen. A refused or failed join
 	// leaves no account behind.
 	if err := s.orgRepo.AddInvitedMember(ctx, orgID, user.ID, invitation.Role, *invitation.InvitedBy); err != nil {
-		if delErr := s.userRepo.Delete(ctx, user.ID); delErr != nil {
-			logger.WithError(delErr).Warn("auth: failed to undo a refused invitation acceptance")
+		if created {
+			if delErr := s.userRepo.Delete(ctx, user.ID); delErr != nil {
+				logger.WithError(delErr).Warn("auth: failed to undo a refused invitation acceptance")
+			}
 		}
 		if errors.Is(err, repository.ErrInviterCannotGrant) {
 			return nil, nil, ErrInvitationRevoked
@@ -633,6 +619,59 @@ func (s *SelfHostedAuthService) AcceptInvitation(ctx context.Context, token, pas
 
 	logger.Infof("auth: user %s accepted invitation and joined", invitation.Email)
 	return userWithOrgs, session, nil
+}
+
+// invitationAccount returns the account an invitation for email is accepted
+// as. An existing account must present its current password
+// (ErrInvalidCredentials otherwise) and is returned unchanged. Otherwise a
+// new account is created with password; created reports which happened.
+func (s *SelfHostedAuthService) invitationAccount(ctx context.Context, email, password string, name *string) (*domain.User, bool, error) {
+	existing, err := s.userRepo.GetByEmail(ctx, email)
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to check existing user: %w", err)
+	}
+	if existing != nil {
+		creds, err := s.credentialsRepo.GetByUserID(ctx, existing.ID)
+		if err != nil {
+			return nil, false, fmt.Errorf("failed to get credentials: %w", err)
+		}
+		if creds == nil {
+			return nil, false, ErrUserAlreadyExists
+		}
+		valid, err := VerifyPassword(password, creds.PasswordHash)
+		if err != nil {
+			return nil, false, fmt.Errorf("failed to verify password: %w", err)
+		}
+		if !valid {
+			return nil, false, ErrInvalidCredentials
+		}
+		return existing, false, nil
+	}
+
+	if err := ValidatePasswordStrength(password); err != nil {
+		return nil, false, err
+	}
+	passwordHash, err := HashPassword(password)
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to hash password: %w", err)
+	}
+	user := &domain.User{
+		ID:        uuid.New(),
+		Email:     email,
+		Name:      name,
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+	}
+	if err := s.userRepo.Create(ctx, user); err != nil {
+		return nil, false, fmt.Errorf("failed to create user: %w", err)
+	}
+	if err := s.credentialsRepo.Create(ctx, user.ID, passwordHash); err != nil {
+		if delErr := s.userRepo.Delete(ctx, user.ID); delErr != nil {
+			logger.WithError(delErr).Warn("auth: failed to undo a partial invitation account")
+		}
+		return nil, false, fmt.Errorf("failed to store credentials: %w", err)
+	}
+	return user, true, nil
 }
 
 // inviteOrganization picks the organization an invitation is for from the

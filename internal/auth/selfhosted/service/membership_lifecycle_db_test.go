@@ -343,3 +343,51 @@ func TestInviterDemotionDuringAcceptanceIsSeen(t *testing.T) {
 		t.Fatalf("refused acceptance left %d account(s) behind", n)
 	}
 }
+
+// A refused sign-in tells a removed member to ask for an invitation, so an
+// invitation must be able to bring them back: the owner can invite their
+// address, and they accept with the password they already have (not a new
+// one), returning with the invited role and nothing more.
+func TestRemovedMemberCanBeInvitedBack(t *testing.T) {
+	ctx := context.Background()
+	e := newLifecycleEnv(t)
+	ownerID, orgID := e.registerOwner(t)
+	memberID := e.addPasswordUser(t, "member@example.test")
+	if err := e.orgs.orgRepo.AddMemberSimple(ctx, orgID, memberID, domain.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.auth.RemoveTeamMember(ctx, ownerID, memberID, []uuid.UUID{orgID}); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	owner, err := e.auth.userRepo.GetWithOrganizations(ctx, ownerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite, err := e.auth.InviteTeamMember(ctx, owner, "", "member@example.test", domain.RoleMember, 0)
+	if err != nil {
+		t.Fatalf("invite a removed member: %v", err)
+	}
+
+	// The wrong password neither joins nor signs in.
+	if _, _, err := e.auth.AcceptInvitation(ctx, invite.Invitation.Token, "Wrong-Password-123", nil, nil, nil); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("accept with the wrong password: err = %v, want ErrInvalidCredentials", err)
+	}
+	if n := e.memberships(t, memberID); n != 0 {
+		t.Fatalf("wrong password created %d membership(s)", n)
+	}
+
+	u, session, err := e.auth.AcceptInvitation(ctx, invite.Invitation.Token, lifecyclePassword, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("accept with the existing password: %v", err)
+	}
+	if u.User.ID != memberID || session == nil {
+		t.Fatalf("accept returned user %s session %v, want the existing account signed in", u.User.ID, session)
+	}
+	if len(u.Organizations) != 1 || u.Organizations[0].ID != orgID || u.Organizations[0].Role != domain.RoleMember {
+		t.Fatalf("organizations = %+v, want member of the inviting organization", u.Organizations)
+	}
+	if _, _, err := e.auth.Login(ctx, "member@example.test", lifecyclePassword, nil, nil); err != nil {
+		t.Fatalf("login after rejoining: %v", err)
+	}
+}

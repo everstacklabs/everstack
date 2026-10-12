@@ -635,6 +635,10 @@ func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *conne
 		if errors.Is(err, service.ErrInvitationRevoked) {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 		}
+		// An existing account invited back must use its current password.
+		if errors.Is(err, service.ErrInvalidCredentials) {
+			return nil, connect.NewError(connect.CodeUnauthenticated, err)
+		}
 		logger.WithError(err).Error("auth: accept invitation failed")
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
