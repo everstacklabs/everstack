@@ -41,6 +41,25 @@ func (m *SandboxManager) EffectiveDiskRateUSD(ctx context.Context, tenantID stri
 }
 
 func (m *SandboxManager) LiveAccruedCost(ctx context.Context, tenantID string) (costUSD float64, computeSeconds int64) {
+	cost, seconds := m.liveAccruedCostAt(ctx, tenantID, time.Now())
+	return cost.TotalUSD, seconds
+}
+
+// LiveAccruedCostParts is LiveAccruedCost with its CPU and memory parts,
+// from one read: the same breakdown every closed usage row stores in
+// pricing.cost_breakdown. Billing counts the parts against the plan's
+// vCPU-hour and GiB-hour allowances.
+func (m *SandboxManager) LiveAccruedCostParts(ctx context.Context, tenantID string) (totalUSD, cpuUSD, memoryUSD float64, computeSeconds int64) {
+	cost, seconds := m.liveAccruedCostAt(ctx, tenantID, time.Now())
+	return cost.TotalUSD, cost.CPUUSD, cost.MemoryUSD, seconds
+}
+
+func (c *sandboxUsageCostBreakdown) add(o sandboxUsageCostBreakdown) {
+	c.CPUUSD += o.CPUUSD
+	c.MemoryUSD += o.MemoryUSD
+	c.DiskUSD += o.DiskUSD
+	c.PlatformUSD += o.PlatformUSD
+	c.TotalUSD += o.TotalUSD
 }
 
 // hasAllocatedCompute is the process-local fallback for deciding whether an
