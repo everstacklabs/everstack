@@ -130,6 +130,11 @@ type attempt struct {
 	modality string
 	model    string
 	internal bool
+	// apiKeyID is the verified gateway API key the request authenticated
+	// with, read once at dispatch; empty when it used none.
+	apiKeyID      string
+	estCostMicros int64
+	unpriced      bool
 	// estimated marks a unit settled on the character estimate because
 	// the provider reported no usage.
 	estimated bool
@@ -276,7 +281,31 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 		if aborted && m.debit {
 			abortedStreamSettled.WithLabelValues(m.inner.Name(), a.modality, "reported").Inc()
 		}
-	case err == nil:
+	case err == nil || outChars > 0:
+		// Served (or aborted after producing content) without reported
+		// usage: tokens were spent, so settle the character estimate rather
+		// than count them free, and say so. On a platform key this is the
+		// charge; on BYOK it is the attempt's spend estimate.
+		in, out := estimatePromptTokens(req), estimateTokens(outChars)
+		a.estimated = true
+		if !m.debit {
+			break
+		}
+		usageEstimated.WithLabelValues(m.inner.Name(), a.modality).Inc()
+		reason := "no usage reported"
+		if aborted {
+			abortedStreamSettled.WithLabelValues(m.inner.Name(), a.modality, "estimated").Inc()
+			reason = "stream aborted before usage"
+		}
+		fields := []any{"provider", m.inner.Name(), "model", req.Model, "settle_unit", a.id,
+			"org", a.org, "estimated_input_tokens", in, "estimated_output_tokens", out, "reason", reason}
+		if err != nil {
+			fields = append(fields, "stream_error", err.Error())
+		}
+		if a.abortedInThinking {
+			fields = append(fields, "aborted_in_thinking", true)
+		}
+		logger.WithFields(fields...).Warn("billing: platform stream settled on a character estimate")
 	default:
 		m.failed(settleCtx, a, end)
 	}

@@ -18,6 +18,12 @@ var (
 		Name: "billing_unpriced_after_dispatch_total",
 		Help: "Served platform-key attempts that could not be priced after dispatch; spend unbilled.",
 	}, []string{"provider", "modality"})
+	// byokUnpriced counts BYOK attempts that generated tokens on a model
+	// the catalog cannot price: their spend estimate is 0 (not counted).
+	byokUnpriced = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "billing_byok_unpriced_attempts_total",
+		Help: "BYOK attempts that generated tokens on a model with no catalog price; their spend estimate is 0.",
+	}, []string{"provider", "modality"})
 	// usageEstimated counts served platform attempts that reported no
 	// usage and were settled on the gateway's character estimate instead.
 	usageEstimated = promauto.NewCounterVec(prometheus.CounterOpts{

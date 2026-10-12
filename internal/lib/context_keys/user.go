@@ -21,6 +21,10 @@ const (
 	// in the active tenant, resolved once at session-auth time. Consumed by the
 	// authorization layer to bridge session membership into per-resource checks.
 	UserRoleKey
+	// APIKeyIDKey stores the id (api_keys.id) of the verified gateway API key
+	// the request authenticated with. Set only by WithAuthenticatedAPIKeyID,
+	// after key verification. Not the upstream provider key.
+	APIKeyIDKey
 )
 
 // ExtractUserID extracts the user ID from the verified request context.
@@ -115,6 +119,28 @@ func WithAuthenticatedAPIKey(ctx context.Context, tenantID, hash string) context
 		ctx = WithAPIKeyHash(ctx, hash)
 	}
 	return WithTenantAuthenticated(ctx)
+}
+
+// WithAuthenticatedAPIKeyID is WithAuthenticatedAPIKey plus the verified key's
+// id, which attributes the request's inference spend to that key
+// (docs/design/spend-limits-v2.md). Call this only after key verification
+// succeeds; the id comes from the key record, never from the request.
+func WithAuthenticatedAPIKeyID(ctx context.Context, tenantID, hash, keyID string) context.Context {
+	ctx = WithAuthenticatedAPIKey(ctx, tenantID, hash)
+	if keyID != "" {
+		ctx = context.WithValue(ctx, APIKeyIDKey, keyID)
+	}
+	return ctx
+}
+
+// GetAPIKeyID returns the id of the verified gateway API key the request
+// authenticated with, or "" when it did not use one (session, agent trigger,
+// internal call).
+func GetAPIKeyID(ctx context.Context) string {
+	if id, ok := ctx.Value(APIKeyIDKey).(string); ok {
+		return id
+	}
+	return ""
 }
 
 // WithTenantID returns a new context with the tenant ID stored.
