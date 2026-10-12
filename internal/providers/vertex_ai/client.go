@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/providers/google/geminiusage"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -75,13 +76,7 @@ type vertexResponse struct {
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
-	UsageMetadata struct {
-		PromptTokenCount        int `json:"promptTokenCount"`
-		CandidatesTokenCount    int `json:"candidatesTokenCount"`
-		TotalTokenCount         int `json:"totalTokenCount"`
-		CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
-		ThoughtTokenCount       int `json:"thoughtTokenCount,omitempty"`
-	} `json:"usageMetadata"`
+	UsageMetadata geminiusage.Metadata `json:"usageMetadata"`
 }
 
 func NewProvider(cfg Config) (*Provider, error) {
@@ -389,13 +384,8 @@ func chunkFromVertex(resp vertexResponse, model string) gw.ChatResponseChunk {
 		chunk.Choices = []gw.ChoiceDelta{{Index: 0, Delta: msg}}
 	}
 	if resp.UsageMetadata.TotalTokenCount > 0 {
-		chunk.Usage = &gw.Usage{PromptTokens: resp.UsageMetadata.PromptTokenCount, CompletionTokens: resp.UsageMetadata.CandidatesTokenCount, TotalTokens: resp.UsageMetadata.TotalTokenCount}
-		if resp.UsageMetadata.CachedContentTokenCount > 0 {
-			chunk.Usage.PromptDetails = &gw.TokenDetails{CachedTokens: resp.UsageMetadata.CachedContentTokenCount, TextTokens: resp.UsageMetadata.PromptTokenCount - resp.UsageMetadata.CachedContentTokenCount}
-		}
-		if resp.UsageMetadata.ThoughtTokenCount > 0 {
-			chunk.Usage.CompletionDetails = &gw.TokenDetails{ReasoningTokens: resp.UsageMetadata.ThoughtTokenCount, TextTokens: resp.UsageMetadata.CandidatesTokenCount - resp.UsageMetadata.ThoughtTokenCount}
-		}
+		usage := resp.UsageMetadata.ToUsage()
+		chunk.Usage = &usage
 	}
 	return chunk
 }
