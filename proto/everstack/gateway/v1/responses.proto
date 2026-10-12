@@ -14,7 +14,8 @@ option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/gatew
 
 // Input type for responses - can be text, file, or existing input item
 message ResponseInput {
-  // Type of input: "message", "item_reference"
+  // Type of input: "message", "item_reference", "function_call",
+  // "function_call_output"
   string type = 1;
 
   // For message type: the role of the message
@@ -25,6 +26,19 @@ message ResponseInput {
 
   // For item_reference type: reference to a previous output item
   string item_id = 4;
+
+  // For function_call and function_call_output types: the tool call the
+  // item belongs to
+  string call_id = 5;
+
+  // For function_call_output type: the tool's result
+  string output = 6;
+
+  // For function_call type: the function the model called
+  string name = 7;
+
+  // For function_call type: the call's arguments, as a JSON string
+  string arguments = 8;
 }
 
 // Built-in tool configuration

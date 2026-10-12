@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/query"
+	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // These tests drive POST /v1/responses and /openai/v1/responses through the
@@ -395,5 +398,39 @@ func TestResponsesBufferedSkipsDeltaFrames(t *testing.T) {
 	out, ok := protoResponseStreamToOpenAI(body)
 	if !ok || !strings.Contains(string(out), `"status":"completed"`) || !strings.Contains(string(out), `"hello"`) {
 		t.Fatalf("buffered response = %s (ok=%v)", out, ok)
+	}
+}
+
+// An OpenAI SDK sends a tool's result back as a function_call_output input
+// item chained with previous_response_id. The compat layer must hand it to
+// the gateway intact, both unary and streaming, so the grpc-gateway (proto
+// names, unknown fields discarded) decodes call_id and output.
+func TestResponsesToolResultInputReachesGateway(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			var got []byte
+			gateway := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got, _ = io.ReadAll(r.Body)
+				fixedResponsesGateway().ServeHTTP(w, r)
+			})
+			v1, _ := responsesChain(newKeyStore(), gateway, true)
+			body := fmt.Sprintf(`{"model":"gpt-5.5","stream":%t,"previous_response_id":"resp_prev",`+
+				`"input":[{"type":"function_call_output","call_id":"call_1","output":"{\"temp_c\":21}"}]}`, stream)
+			rec := doResponses(t, v1, "/v1/responses", body, bearer(liveKey))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+			}
+			var req gatewaypb.CreateResponseRequest
+			if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(got, &req); err != nil {
+				t.Fatalf("gateway body does not decode: %v: %s", err, got)
+			}
+			if req.GetPreviousResponseId() != "resp_prev" || len(req.GetInput()) != 1 {
+				t.Fatalf("gateway request = %s", got)
+			}
+			in := req.GetInput()[0]
+			if in.GetType() != "function_call_output" || in.GetCallId() != "call_1" || in.GetOutput() != `{"temp_c":21}` {
+				t.Fatalf("input item = %v (body %s)", in, got)
+			}
+		})
 	}
 }

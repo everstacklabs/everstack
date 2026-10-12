@@ -33,12 +33,21 @@ import (
 type responseStore struct {
 	mu        sync.RWMutex
 	responses map[string]map[string]*gw.CreateResponseResponse // owner -> id -> response
+	// history holds, for a response made by the chat-based fallback, the
+	// conversation the model was given before that response's output (the
+	// earlier turns and the request's input, without instructions), so a
+	// request chained to it with previous_response_id replays the question
+	// along with the answer. Partitioned by owner exactly like responses.
+	history map[string]map[string][]gw.Message // owner -> id -> messages
 }
 
 var globalResponseStore = newResponseStore()
 
 func newResponseStore() *responseStore {
-	return &responseStore{responses: make(map[string]map[string]*gw.CreateResponseResponse)}
+	return &responseStore{
+		responses: make(map[string]map[string]*gw.CreateResponseResponse),
+		history:   make(map[string]map[string][]gw.Message),
+	}
 }
 
 func (rs *responseStore) Set(owner, id string, resp *gw.CreateResponseResponse) {
@@ -59,9 +68,34 @@ func (rs *responseStore) Get(owner, id string) (*gw.CreateResponseResponse, bool
 	return resp, ok
 }
 
+// SetHistory records the conversation that preceded response id's output.
+func (rs *responseStore) SetHistory(owner, id string, msgs []gw.Message) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	bucket, ok := rs.history[owner]
+	if !ok {
+		bucket = make(map[string][]gw.Message)
+		rs.history[owner] = bucket
+	}
+	bucket[id] = msgs
+}
+
+// History returns the conversation that preceded response id's output.
+func (rs *responseStore) History(owner, id string) []gw.Message {
+	rs.mu.RLock()
+	defer rs.mu.RUnlock()
+	return rs.history[owner][id]
+}
+
 func (rs *responseStore) Delete(owner, id string) bool {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	if hist := rs.history[owner]; hist != nil {
+		delete(hist, id)
+		if len(hist) == 0 {
+			delete(rs.history, owner)
+		}
+	}
 	bucket := rs.responses[owner]
 	if _, ok := bucket[id]; !ok {
 		return false
@@ -170,6 +204,30 @@ func (s *Server) lookupResponse(ctx context.Context, id string) (*gw.CreateRespo
 		return nil, false
 	}
 	return globalResponseStore.Get(owner, id)
+}
+
+// storeResponseHistory records, under the caller's tenant, the conversation
+// that preceded response id's output. Like storeResponse it is a no-op when
+// the caller has no tenant on the shared gateway.
+func (s *Server) storeResponseHistory(ctx context.Context, id string, msgs []gw.Message) {
+	if id == "" {
+		return
+	}
+	owner, ok := s.responseOwner(ctx)
+	if !ok {
+		return
+	}
+	globalResponseStore.SetHistory(owner, id, append([]gw.Message(nil), msgs...))
+}
+
+// lookupResponseHistory returns the caller's recorded conversation before
+// response id. Another tenant's id has none, as with lookupResponse.
+func (s *Server) lookupResponseHistory(ctx context.Context, id string) []gw.Message {
+	owner, ok := s.responseOwner(ctx)
+	if !ok {
+		return nil
+	}
+	return globalResponseStore.History(owner, id)
 }
 
 // errPreviousResponseNotFound is returned when previous_response_id does not
@@ -393,22 +451,25 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	responseID := generateResponseID()
 	createdAt := time.Now().Unix()
 
-	// Convert inputs to chat messages
-	messages := s.convertInputsToMessages(req)
-
-	// If previous_response_id is provided, hydrate prior assistant messages so
-	// the fallback loop can continue the same thread.
+	// If previous_response_id is provided, hydrate the previous response's
+	// conversation (what it was given, then its output, tool calls and tool
+	// outputs included) so the fallback loop continues the same thread; then
+	// convert this request's inputs to chat messages after it.
+	var messages []gw.Message
 	if req.PreviousResponseID != "" {
 		if prev, ok := s.lookupResponse(ctx, req.PreviousResponseID); ok && prev != nil {
-			previousMessages := responseOutputToMessages(prev.Output)
-			if len(previousMessages) > 0 {
-				messages = append(previousMessages, messages...)
-			}
+			messages = append(messages, s.lookupResponseHistory(ctx, req.PreviousResponseID)...)
+			messages = appendResponseOutputMessages(messages, prev.Output)
 		} else {
 			logger.WithFields("previous_response_id", req.PreviousResponseID).
 				Debug("gateway: previous response not found in in-memory store")
 		}
 	}
+	messages = appendResponseInputMessages(messages, req.Input)
+
+	// Record the conversation so far, so a request chained to this response
+	// replays it ahead of this response's output.
+	s.storeResponseHistory(ctx, responseID, messages)
 
 	// Add system instructions if provided
 	if req.Instructions != "" {
@@ -1032,37 +1093,81 @@ func truncateChatHistory(messages []gw.Message, maxMessages int) []gw.Message {
 	return messages[len(messages)-maxMessages:]
 }
 
-func responseOutputToMessages(items []gw.ResponseOutputItem) []gw.Message {
-	msgs := make([]gw.Message, 0, len(items))
+// appendResponseOutputMessages appends a response's output items to msgs as
+// chat messages: message items, function_call items as assistant tool
+// calls, and function_call_output items as tool messages, in order.
+func appendResponseOutputMessages(msgs []gw.Message, items []gw.ResponseOutputItem) []gw.Message {
 	for _, item := range items {
-		if item.Type != "message" || len(item.Content) == 0 {
-			continue
+		switch item.Type {
+		case "message":
+			if len(item.Content) == 0 {
+				continue
+			}
+			role := item.Role
+			if role == "" {
+				role = gw.RoleAssistant
+			}
+			msgs = append(msgs, gw.Message{
+				Role:    role,
+				Content: item.Content,
+			})
+		case "function_call":
+			msgs = appendFunctionCall(msgs, item.CallID, item.Name, item.Arguments)
+		case "function_call_output":
+			msgs = appendFunctionCallOutput(msgs, item.CallID, item.Output)
 		}
-		role := item.Role
-		if role == "" {
-			role = gw.RoleAssistant
-		}
-		msgs = append(msgs, gw.Message{
-			Role:    role,
-			Content: item.Content,
-		})
 	}
 	return msgs
 }
 
 // convertInputsToMessages converts ResponseInputs to chat Messages.
 func (s *Server) convertInputsToMessages(req gw.CreateResponseRequest) []gw.Message {
-	var messages []gw.Message
-	for _, input := range req.Input {
-		if input.Type == "message" {
-			msg := gw.Message{
+	return appendResponseInputMessages(nil, req.Input)
+}
+
+// appendResponseInputMessages appends Responses input items to msgs as chat
+// messages, with the same mapping as appendResponseOutputMessages.
+func appendResponseInputMessages(msgs []gw.Message, inputs []gw.ResponseInput) []gw.Message {
+	for _, input := range inputs {
+		switch input.Type {
+		case "message":
+			msgs = append(msgs, gw.Message{
 				Role:    input.Role,
 				Content: input.Content,
-			}
-			messages = append(messages, msg)
+			})
+		case "function_call":
+			msgs = appendFunctionCall(msgs, input.CallID, input.Name, input.Arguments)
+		case "function_call_output":
+			msgs = appendFunctionCallOutput(msgs, input.CallID, input.Output)
 		}
 	}
-	return messages
+	return msgs
+}
+
+// appendFunctionCall adds a function_call item to msgs as a tool call of an
+// assistant message. A call that directly follows an assistant message
+// (another call, or the turn's text) joins that message, so one model turn
+// stays one assistant message with all its tool calls, as in Chat
+// Completions.
+func appendFunctionCall(msgs []gw.Message, callID, name, arguments string) []gw.Message {
+	tc := gw.ToolCall{ID: callID, Type: "function", Function: gw.ToolCallFunction{Name: name, Arguments: arguments}}
+	if n := len(msgs); n > 0 && msgs[n-1].Role == gw.RoleAssistant {
+		last := msgs[n-1].ToolCalls
+		// Copy: the message may share its tool calls with a stored response.
+		msgs[n-1].ToolCalls = append(last[:len(last):len(last)], tc)
+		return msgs
+	}
+	return append(msgs, gw.Message{Role: gw.RoleAssistant, ToolCalls: []gw.ToolCall{tc}})
+}
+
+// appendFunctionCallOutput adds a function_call_output item to msgs as the
+// tool message answering call callID.
+func appendFunctionCallOutput(msgs []gw.Message, callID, output string) []gw.Message {
+	return append(msgs, gw.Message{
+		Role:       gw.RoleTool,
+		Content:    []gw.ContentPart{gw.Text(output)},
+		ToolCallID: callID,
+	})
 }
 
 // convertToToolDefinitions converts builtin and custom tools to ToolDefinitions.
@@ -1174,9 +1279,13 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	// Convert inputs
 	for _, input := range msg.Input {
 		gwInput := gw.ResponseInput{
-			Type:   input.Type,
-			Role:   convertProtoRole(input.Role),
-			ItemID: input.ItemId,
+			Type:      input.Type,
+			Role:      convertProtoRole(input.Role),
+			ItemID:    input.ItemId,
+			CallID:    input.CallId,
+			Output:    input.Output,
+			Name:      input.Name,
+			Arguments: input.Arguments,
 		}
 		for _, content := range input.Content {
 			gwInput.Content = append(gwInput.Content, convertProtoContentPart(content))

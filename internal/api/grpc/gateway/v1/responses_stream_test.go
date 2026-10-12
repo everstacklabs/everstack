@@ -83,6 +83,7 @@ func (p *scriptedStream) Chat(_ context.Context, r gw.ChatCompletionRequest) (gw
 	p.mu.Lock()
 	call := p.chatCalls
 	p.chatCalls++
+	p.requests = append(p.requests, r)
 	p.mu.Unlock()
 	if p.unaryErr != nil {
 		return gw.ChatCompletionResponse{}, p.unaryErr
@@ -243,7 +244,13 @@ func responsesBody(stream bool) string {
 // events, closed at end of stream.
 func (h *streamHarness) postStream(t *testing.T, ctx context.Context) <-chan sseEv {
 	t.Helper()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.url+"/v1/responses", strings.NewReader(responsesBody(true)))
+	return h.postStreamBody(t, ctx, responsesBody(true))
+}
+
+// postStreamBody is postStream with a caller-supplied request body.
+func (h *streamHarness) postStreamBody(t *testing.T, ctx context.Context, body string) <-chan sseEv {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.url+"/v1/responses", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-SSE-Format", httpmw.SSEFormatOpenAIResponses)
 	resp, err := http.DefaultClient.Do(req)
