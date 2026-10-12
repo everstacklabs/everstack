@@ -84,11 +84,46 @@ type openaiChatResp struct {
 			Content string `json:"content"`
 		} `json:"message"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage"`
+	Usage wireUsage `json:"usage"`
+}
+
+// wireUsage is the usage block of an OpenAI-compatible response.
+type wireUsage struct {
+	PromptTokens            int `json:"prompt_tokens"`
+	CompletionTokens        int `json:"completion_tokens"`
+	TotalTokens             int `json:"total_tokens"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details,omitempty"`
+}
+
+// toUsage maps wire usage onto the gateway's OpenAI semantics, where
+// reasoning tokens are part of CompletionTokens.
+//
+// Providers disagree on that. OpenAI counts reasoning inside
+// completion_tokens (total = prompt + completion). xAI counts it outside:
+// its documented responses report completion_tokens 9, reasoning_tokens 110
+// and total_tokens 151 for a 32-token prompt
+// (https://docs.x.ai/developers/rest-api-reference/inference/responses), and
+// bills reasoning at the completion rate
+// (https://docs.x.ai/developers/advanced-api-usage/prompt-caching/usage-and-pricing).
+// Reading completion_tokens alone would bill xAI reasoning at zero, so the
+// reasoning count is folded in when total_tokens shows it was excluded.
+func (w wireUsage) toUsage() gw.Usage {
+	u := gw.Usage{
+		PromptTokens:     w.PromptTokens,
+		CompletionTokens: w.CompletionTokens,
+		TotalTokens:      w.TotalTokens,
+	}
+	if w.CompletionTokensDetails == nil || w.CompletionTokensDetails.ReasoningTokens <= 0 {
+		return u
+	}
+	reasoning := w.CompletionTokensDetails.ReasoningTokens
+	if w.TotalTokens == w.PromptTokens+w.CompletionTokens+reasoning {
+		u.CompletionTokens += reasoning
+	}
+	u.CompletionDetails = &gw.TokenDetails{ReasoningTokens: reasoning}
+	return u
 }
 
 func optionalTopP(sampling gw.SamplingParams) *float64 {
@@ -195,11 +230,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		Message: gw.NewMessage(gw.RoleAssistant, gw.Text(content)),
 	}
 
-	usage := gw.Usage{
-		PromptTokens:     openaiResp.Usage.PromptTokens,
-		CompletionTokens: openaiResp.Usage.CompletionTokens,
-		TotalTokens:      openaiResp.Usage.TotalTokens,
-	}
+	usage := openaiResp.Usage.toUsage()
 
 	return gw.NewChatResponse(openaiResp.ID, openaiResp.Model, []gw.Choice{choice}, usage), nil
 }
@@ -215,11 +246,7 @@ type openaiStreamResp struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage,omitempty"`
+	Usage *wireUsage `json:"usage,omitempty"`
 }
 
 // ChatStream implements streaming for OpenAI-compatible providers (OpenRouter, HuggingFace, etc.).
@@ -322,11 +349,8 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 			chunk := gw.NewChatChunk(partial.ID, partial.Model, nil)
 			if partial.Usage != nil {
-				chunk.Usage = &gw.Usage{
-					PromptTokens:     partial.Usage.PromptTokens,
-					CompletionTokens: partial.Usage.CompletionTokens,
-					TotalTokens:      partial.Usage.TotalTokens,
-				}
+				usage := partial.Usage.toUsage()
+				chunk.Usage = &usage
 			}
 			for _, ch := range partial.Choices {
 				if ch.Delta.Content != "" {
