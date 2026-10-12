@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -612,6 +613,20 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		signature strings.Builder
 	}
 	activeThinkingBlocks := make(map[int]*streamingThinkingBlock)
+	// Thinking is billed as it is generated but emitted only when its block
+	// ends; keep the metering seam told how much is buffered, so a stream
+	// that breaks off mid-thinking is still estimated.
+	pending := billingmeter.PendingOutputFrom(ctx)
+	reportPendingThinking := func() {
+		if pending == nil {
+			return
+		}
+		n := 0
+		for _, b := range activeThinkingBlocks {
+			n += b.thinking.Len()
+		}
+		pending.SetReasoningChars(n)
+	}
 
 	// Track initial input tokens from message_start
 	for {
@@ -694,6 +709,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 							state.signature.WriteString(value)
 						}
 						activeThinkingBlocks[currentBlockIndex] = state
+						reportPendingThinking()
 					}
 				}
 
@@ -721,6 +737,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 							idx, _ := m["index"].(float64)
 							if state := activeThinkingBlocks[int(idx)]; state != nil {
 								state.thinking.WriteString(value)
+								reportPendingThinking()
 							}
 						}
 					case "signature_delta":
@@ -754,10 +771,13 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 						Index: 0,
 						Delta: gw.Message{Role: gw.RoleAssistant, Content: []gw.ContentPart{part}},
 					}
+					// The chunk carries the block now: it is no longer
+					// pending (the seam counts it from the chunk).
+					delete(activeThinkingBlocks, blockIndex)
+					reportPendingThinking()
 					if err := onChunk(gw.NewChatChunk(id, firstNonEmpty(model, req.Model), []gw.ChoiceDelta{delta})); err != nil {
 						return err
 					}
-					delete(activeThinkingBlocks, blockIndex)
 				}
 				// If a tool_use block just finished, emit it as a streaming delta
 				if currentBlockIsToolUse && currentBlockIndex < len(activeToolCalls) {

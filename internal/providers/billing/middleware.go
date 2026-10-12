@@ -138,6 +138,9 @@ type attempt struct {
 	estimateMicros int64
 	// inflightOrg is set while the attempt holds an in-flight slot.
 	inflightOrg string
+	// abortedInThinking marks an attempt whose stream broke off while the
+	// provider still held unemitted reasoning.
+	abortedInThinking bool
 	// deadAtDispatch is true when the request was already over when the
 	// attempt was dispatched (a handler retrying on a cancelled request):
 	// such an attempt reaches no provider and is not recorded.
@@ -239,10 +242,35 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 	var usage *gw.Usage
 	var model string
 	outChars := 0
+	// A provider that buffers output before emitting it (Anthropic
+	// thinking) reports the buffered size here.
+	pending := &billingmeter.PendingOutput{}
+	err = m.inner.ChatStream(billingmeter.WithPendingOutput(ctx, pending), req, func(chunk gw.ChatResponseChunk) error {
+		if chunk.Model != "" {
+			model = chunk.Model
+		}
+		if chunk.Usage != nil {
+			u := *chunk.Usage
+			usage = &u
+		}
+		for _, c := range chunk.Choices {
+			outChars += messageChars(c.Delta)
+		}
+		return onChunk(chunk)
+	})
 	settleCtx, cancel := detachedSettleCtx(ctx)
 	defer cancel()
 	aborted := err != nil || ctx.Err() != nil
 	end := endOf(ctx, err)
+	if aborted && usage == nil {
+		// Reasoning generated (and billed upstream) that no chunk carried:
+		// count it into the estimate and flag the attempt.
+		if n := pending.ReasoningChars(); n > 0 {
+			outChars += n
+			a.abortedInThinking = true
+			abortedInThinking.WithLabelValues(m.inner.Name(), a.modality).Inc()
+		}
+	}
 	switch {
 	case usage != nil:
 		if aborted && m.debit {

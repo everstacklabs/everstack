@@ -29,6 +29,10 @@ var (
 	// content was produced and were settled anyway. usage is "reported"
 	// when the provider's usage chunk had arrived, "estimated" when the
 	// character estimate was billed instead.
+	abortedInThinking = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "billing_aborted_in_thinking_total",
+		Help: "Streams that broke off while the provider held unemitted reasoning (counted into the estimate on platform keys).",
+	}, []string{"provider", "modality"})
 	abortedStreamSettled = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "billing_aborted_stream_settled_total",
 		Help: "Platform-key streams that ended abnormally after producing content and were settled, by usage source.",
