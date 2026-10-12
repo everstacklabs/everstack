@@ -207,6 +207,7 @@ func runBYOKResponse(t *testing.T, p *scriptedStream, stream bool, keyID string)
 		t.Fatal(err)
 	}
 	for rs.Receive() {
+		_ = rs.Msg()
 	}
 	_ = rs.Close()
 	sink.waitUnits(1)
