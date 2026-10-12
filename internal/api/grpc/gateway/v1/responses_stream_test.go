@@ -63,6 +63,9 @@ type scriptedStream struct {
 	holdFirst bool
 	// unaryErr fails every Chat call.
 	unaryErr error
+	// unary scripts the Chat calls in order; past its end Chat answers
+	// "Hello world".
+	unary []gw.ChatCompletionResponse
 
 	mu          sync.Mutex
 	streamCalls int
@@ -78,10 +81,14 @@ func (p *scriptedStream) Embed(context.Context, gw.EmbeddingsRequest) (gw.Embedd
 
 func (p *scriptedStream) Chat(_ context.Context, r gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	p.mu.Lock()
+	call := p.chatCalls
 	p.chatCalls++
 	p.mu.Unlock()
 	if p.unaryErr != nil {
 		return gw.ChatCompletionResponse{}, p.unaryErr
+	}
+	if call < len(p.unary) {
+		return p.unary[call], nil
 	}
 	return gw.ChatCompletionResponse{ID: "x", Model: r.Model, Choices: []gw.Choice{{Message: gw.NewMessage(gw.RoleAssistant, gw.Text("Hello world")), FinishReason: "stop"}},
 		Usage: gw.Usage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10}}, nil
@@ -544,12 +551,14 @@ func TestResponsesFallbackStreamsDeltasBeforeUpstreamCompletes(t *testing.T) {
 }
 
 // Tool calls stream as function_call items whose arguments grow by delta:
-// OpenAI sends the id and name first, then id-less argument fragments.
+// OpenAI sends the id and name first, then id-less argument fragments. With
+// the server-side tool loop off, the caller runs the tool: the response
+// completes with the function_call item, as OpenAI's does, and the model is
+// not called again.
 func TestResponsesFallbackStreamsFunctionCallArguments(t *testing.T) {
 	p := &scriptedStream{
 		turns: [][]gw.ChatResponseChunk{
 			{toolChunk("call_1", "get_weather", ""), toolChunk("", "", `{"city":`), toolChunk("", "", `"Paris"}`), finishChunk("tool_calls", 5, 2)},
-			{textChunk("Sunny"), finishChunk("stop", 9, 1)},
 		},
 	}
 	h := newStreamHarness(t, p)
@@ -561,7 +570,7 @@ func TestResponsesFallbackStreamsFunctionCallArguments(t *testing.T) {
 		acc.apply(ev)
 	}
 	if acc.terminal != "response.completed" {
-		t.Fatalf("terminal = %s, events %v", acc.terminal, names(all))
+		t.Fatalf("terminal = %s, events %v, final %v", acc.terminal, names(all), acc.final)
 	}
 	var argDeltas []string
 	for _, ev := range all {
@@ -574,31 +583,72 @@ func TestResponsesFallbackStreamsFunctionCallArguments(t *testing.T) {
 	if strings.Join(argDeltas, "|") != `{"city":|"Paris"}` {
 		t.Fatalf("argument deltas = %q", argDeltas)
 	}
-	var fc map[string]interface{}
-	for _, raw := range acc.final["output"].([]interface{}) {
-		if it := raw.(map[string]interface{}); it["type"] == "function_call" {
-			fc = it
-		}
+	fc := functionCallItem(acc.final)
+	if fc == nil || fc["arguments"] != `{"city":"Paris"}` || fc["name"] != "get_weather" || fc["call_id"] != "call_1" || fc["status"] != "completed" {
+		t.Fatalf("function_call item = %v", fc)
 	}
+	if sc, cc := p.counts(); sc != 1 || cc != 0 {
+		t.Fatalf("provider calls: stream=%d chat=%d, want one stream turn", sc, cc)
+	}
+	h.sink.waitUnits(1)
+	_ = onlyUnitOf(t, h.sink)
+	if recs := h.mon.records(); len(recs) != 1 || recs[0].InputTokens != 5 || recs[0].OutputTokens != 2 {
+		t.Fatalf("usage records = %+v, want exactly one of 5/2", recs)
+	}
+}
+
+// The unary path stops the same way: a turn that ends in tool calls is the
+// answer when the tool loop is off.
+func TestResponsesFallbackUnaryReturnsFunctionCalls(t *testing.T) {
+	p := &scriptedStream{unary: []gw.ChatCompletionResponse{{
+		ID: "x", Model: streamModelName,
+		Choices: []gw.Choice{{
+			Message: gw.Message{Role: gw.RoleAssistant, ToolCalls: []gw.ToolCall{{ID: "call_1", Type: "function",
+				Function: gw.ToolCallFunction{Name: "get_weather", Arguments: `{"city":"Paris"}`}}}},
+			FinishReason: "tool_calls",
+		}},
+		Usage: gw.Usage{PromptTokens: 5, CompletionTokens: 2, TotalTokens: 7},
+	}}}
+	h := newStreamHarness(t, p)
+	resp, err := http.Post(h.url+"/v1/responses", "application/json", strings.NewReader(responsesBody(false)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unary: %d %s", resp.StatusCode, body)
+	}
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	var last struct {
+		Result map[string]interface{} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil {
+		t.Fatalf("last frame: %v: %s", err, body)
+	}
+	if last.Result["status"] != "completed" {
+		t.Fatalf("final status = %v: %s", last.Result["status"], body)
+	}
+	fc := functionCallItem(last.Result)
 	if fc == nil || fc["arguments"] != `{"city":"Paris"}` || fc["name"] != "get_weather" || fc["call_id"] != "call_1" {
 		t.Fatalf("function_call item = %v", fc)
 	}
-	if got := outputText(acc.final); got != "Sunny" {
-		t.Fatalf("final text = %q", got)
+	if sc, cc := p.counts(); sc != 0 || cc != 1 {
+		t.Fatalf("provider calls: stream=%d chat=%d, want one unary turn", sc, cc)
 	}
-	// The first turn's assistant message (with its tool call) is replayed
-	// on the second turn, as the unary loop does.
-	if len(p.requests) != 2 {
-		t.Fatalf("turns = %d", len(p.requests))
+	if recs := h.mon.records(); len(recs) != 1 {
+		t.Fatalf("usage records = %d", len(recs))
 	}
-	last := p.requests[1].Messages[len(p.requests[1].Messages)-1]
-	if len(last.ToolCalls) != 1 || last.ToolCalls[0].Function.Arguments != `{"city":"Paris"}` {
-		t.Fatalf("replayed assistant message = %+v", last)
+}
+
+func functionCallItem(resp map[string]interface{}) map[string]interface{} {
+	out, _ := resp["output"].([]interface{})
+	for _, raw := range out {
+		if it, _ := raw.(map[string]interface{}); it["type"] == "function_call" {
+			return it
+		}
 	}
-	h.sink.waitUnits(2)
-	if recs := h.mon.records(); len(recs) != 2 {
-		t.Fatalf("usage records = %d, want one per turn", len(recs))
-	}
+	return nil
 }
 
 // A client that goes away mid-stream cancels the upstream generation.

@@ -542,8 +542,10 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 				}
 
 				// Execute tool calls using the tool loop manager
+				var toolMessages []gw.Message
 				if s.toolLoop != nil && s.toolLoop.IsEnabled() {
-					toolMessages, err := s.toolLoop.ExecuteToolLoop(ctx, &toolloop.ExecutionContext{
+					var err error
+					toolMessages, err = s.toolLoop.ExecuteToolLoop(ctx, &toolloop.ExecutionContext{
 						RequestID:     responseID,
 						TenantID:      s.GetOrganizationID(),
 						CorrelationID: responseID,
@@ -552,7 +554,8 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 					if err != nil {
 						logger.WithFields("error", err.Error()).Warn("gateway: tool execution failed")
 					}
-
+				}
+				if len(toolMessages) > 0 {
 					// ExecuteToolLoop returns messages in correct order:
 					// [0] = assistant message with tool_calls
 					// [1..n] = tool result messages
@@ -588,20 +591,17 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 					// Continue the loop to get the model's response to the tool results
 					continue
 				}
+				// The tool loop is off, or ran nothing: the caller runs the
+				// tools. The response ends here with its function_call items,
+				// as OpenAI's does; calling the model again without the tool
+				// results would only make it repeat the calls.
 			}
 
-			// No tool calls or tool execution disabled - we're done
-			if choice.FinishReason == "stop" || choice.FinishReason == "end_turn" || len(choice.Message.ToolCalls) == 0 {
-				response.Status = "completed"
-				response.Usage = responseUsageFromChat(&chatResp.Usage)
-				s.storeResponse(ctx, responseID, response)
-				return stream.Send(convertResponseToProto(response))
-			}
-		}
-
-		// Add the assistant response to messages for next iteration
-		if len(chatResp.Choices) > 0 {
-			chatReq.Messages = append(chatReq.Messages, chatResp.Choices[0].Message)
+			// No tool calls, or tool calls left to the caller: we're done.
+			response.Status = "completed"
+			response.Usage = responseUsageFromChat(&chatResp.Usage)
+			s.storeResponse(ctx, responseID, response)
+			return stream.Send(convertResponseToProto(response))
 		}
 	}
 
