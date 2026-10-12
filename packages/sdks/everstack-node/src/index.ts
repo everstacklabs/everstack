@@ -261,6 +261,7 @@ export type {
   ResponseOutputItem,
   ResponseUsage,
   ResponseStreamEvent,
+  ResponseDelta,
   DeleteResponseResult,
   ListResponsesParams,
   ListResponsesResult,
