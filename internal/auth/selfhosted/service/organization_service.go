@@ -250,6 +250,12 @@ func (s *OrganizationService) RemoveMember(ctx context.Context, currentUserID, o
 		return fmt.Errorf("target user is not a member")
 	}
 
+	// Only an owner can remove an owner; an owner may still leave on their
+	// own, subject to the last-owner rule below.
+	if targetMember.Role == domain.RoleOwner && currentUserID != targetUserID && member.Role != domain.RoleOwner {
+		return fmt.Errorf("only owners can remove owners")
+	}
+
 	logger.Infof("org: removed member %s from org %s by user %s", targetUserID, orgID, currentUserID)
 	return nil
 }
