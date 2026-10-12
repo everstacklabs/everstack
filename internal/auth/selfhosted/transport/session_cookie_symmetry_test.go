@@ -38,9 +38,14 @@ func TestConnectSessionCookieMatchesTheClearedCookie(t *testing.T) {
 			ctx, header := contextFor(t, tc.target, tc.proto)
 			set := parseSetCookie(t, h.buildSessionCookie(ctx, header, &domain.Session{Token: "tok", ExpiresAt: time.Now().Add(time.Hour)}))
 
+			// The SignOut RPC clears with ExpiredSessionCookie; the HTTP
+			// routes with ClearSessionCookieForRequest. Both must match.
+			cleared := parseSetCookie(t, svc.ExpiredSessionCookie(requesthost.Request(ctx, header)).String())
 			rec := httptest.NewRecorder()
 			svc.ClearSessionCookieForRequest(rec, requesthost.Request(ctx, header))
-			cleared := parseSetCookie(t, rec.Header().Get("Set-Cookie"))
+			if httpCleared := parseSetCookie(t, rec.Header().Get("Set-Cookie")); httpCleared.String() != cleared.String() {
+				t.Fatalf("HTTP clear %s differs from RPC clear %s", httpCleared, cleared)
+			}
 
 			if cleared.MaxAge >= 0 || cleared.Value != "" {
 				t.Fatalf("clear is not a delete: %+v", cleared)

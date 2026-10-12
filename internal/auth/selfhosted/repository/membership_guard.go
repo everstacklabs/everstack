@@ -20,6 +20,11 @@ import (
 // organization with no owner.
 var ErrLastOwner = errors.New("cannot remove the last owner")
 
+// ErrInviterCannotGrant refuses an invitation whose inviter, at the moment
+// it is accepted, is not a member of the organization or may not grant the
+// invited role there.
+var ErrInviterCannotGrant = errors.New("inviter can no longer grant this role")
+
 // bootstrapLockKey serializes first-run bootstrap across every gateway
 // process sharing the database.
 const bootstrapLockKey = "everstack.selfhosted.instance_bootstrap"
@@ -105,6 +110,34 @@ func (r *OrganizationRepository) UpdateMemberRoleKeepingOwner(ctx context.Contex
 		_, err = tx.ExecContext(ctx,
 			`UPDATE everstack.organization_members SET role = $1 WHERE organization_id = $2 AND user_id = $3`,
 			newRole, orgID, userID)
+		return err
+	})
+}
+
+// AddInvitedMember adds userID to orgID with role on inviterID's invitation,
+// provided inviterID can still grant that role there (ErrInviterCannotGrant
+// otherwise). The inviter's membership row is read under a share lock in the
+// same transaction as the insert, so a concurrent demotion or removal of the
+// inviter either commits first and is seen, or waits for the acceptance.
+func (r *OrganizationRepository) AddInvitedMember(ctx context.Context, orgID, userID uuid.UUID, role string, inviterID uuid.UUID) error {
+	return r.inTx(ctx, func(tx *sqlx.Tx) error {
+		var inviterRole string
+		if err := tx.GetContext(ctx, &inviterRole,
+			`SELECT role FROM everstack.organization_members
+			 WHERE organization_id = $1 AND user_id = $2
+			 FOR SHARE`, orgID, inviterID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrInviterCannotGrant
+			}
+			return fmt.Errorf("lock inviter: %w", err)
+		}
+		if !domain.CanGrantRole(inviterRole, role) {
+			return ErrInviterCannotGrant
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO everstack.organization_members (id, organization_id, user_id, role, invited_by, joined_at)
+			 VALUES ($1, $2, $3, $4, $5, $6)`,
+			uuid.New(), orgID, userID, role, inviterID, time.Now())
 		return err
 	})
 }

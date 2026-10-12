@@ -295,3 +295,51 @@ func TestConcurrentOwnerDemotionKeepsAnOwner(t *testing.T) {
 		}
 	}
 }
+
+// What an invitation grants is checked against the inviter's role when it is
+// accepted. A demotion of the inviter that is in flight at that moment must
+// either be seen or wait for the acceptance; the acceptance may not read the
+// old role and then insert after the demotion lands.
+func TestInviterDemotionDuringAcceptanceIsSeen(t *testing.T) {
+	ctx := context.Background()
+	e := newLifecycleEnv(t)
+	_, orgID := e.registerOwner(t)
+	inviter := e.addPasswordUser(t, "inviter@example.test")
+	if err := e.orgs.orgRepo.AddMemberSimple(ctx, orgID, inviter, domain.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := repository.NewInvitationRepository(e.DB).Create(ctx, "invitee@example.test", domain.RoleAdmin, &inviter, &orgID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Demote the inviter in a transaction that stays open while the
+	// invitation is accepted.
+	demotion, err := e.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := demotion.ExecContext(ctx,
+		`UPDATE everstack.organization_members SET role = 'member' WHERE organization_id = $1 AND user_id = $2`, orgID, inviter); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := e.auth.AcceptInvitation(ctx, inv.Token, lifecyclePassword, nil, nil, nil)
+		done <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := demotion.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-done; !errors.Is(err, ErrInvitationRevoked) {
+		t.Fatalf("accept during the inviter's demotion: err = %v, want ErrInvitationRevoked", err)
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM everstack.organization_members om JOIN everstack.users u ON u.id = om.user_id WHERE u.email = 'invitee@example.test'`); n != 0 {
+		t.Fatalf("invitee joined with %d membership(s) granted by a demoted inviter", n)
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM everstack.users WHERE email = 'invitee@example.test'`); n != 0 {
+		t.Fatalf("refused acceptance left %d account(s) behind", n)
+	}
+}

@@ -600,6 +600,20 @@ func (s *SelfHostedAuthService) AcceptInvitation(ctx context.Context, token, pas
 	if err := s.credentialsRepo.Create(ctx, user.ID, passwordHash); err != nil {
 	}
 
+	// Join exactly the invitation's organization with the invited role. The
+	// inviter's authority is checked again under a lock in the same step, so
+	// a demotion racing this acceptance is seen. A refused or failed join
+	// leaves no account behind.
+	if err := s.orgRepo.AddInvitedMember(ctx, orgID, user.ID, invitation.Role, *invitation.InvitedBy); err != nil {
+		if delErr := s.userRepo.Delete(ctx, user.ID); delErr != nil {
+			logger.WithError(delErr).Warn("auth: failed to undo a refused invitation acceptance")
+		}
+		if errors.Is(err, repository.ErrInviterCannotGrant) {
+			return nil, nil, ErrInvitationRevoked
+		}
+		return nil, nil, fmt.Errorf("failed to add user to organization: %w", err)
+	}
+
 	// Mark invitation as accepted
 	if err := s.invitationRepo.MarkAccepted(ctx, invitation.ID); err != nil {
 		logger.WithError(err).Warn("auth: failed to mark invitation as accepted")
