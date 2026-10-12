@@ -106,6 +106,37 @@ describe('sanitizeCaptureResult', () => {
     expect(JSON.stringify(replay)).not.toContain('inv_secret')
   })
 
+  it('sanitizes $identify events and their person properties', () => {
+    const out = sanitizeCaptureResult(
+      event({
+        event: '$identify',
+        properties: {
+          $current_url: 'https://i.everstack.ai/invite/inv_secret?code=DEV-1',
+          $session_entry_url: 'https://i.everstack.ai/invite/inv_secret?code=DEV-1',
+          $anon_distinct_id: 'anon-1',
+        },
+        $set: { $current_url: 'https://i.everstack.ai/a?q=1', email: 'a@example.com' },
+        $set_once: { $initial_current_url: 'https://i.everstack.ai/invite/inv_secret?code=DEV-1', $initial_pathname: '/invite/inv_secret' },
+      }),
+    )!
+    const json = JSON.stringify(out)
+    expect(json).not.toMatch(/inv_secret|DEV-1|\?q=/)
+    expect(out.properties.$anon_distinct_id).toBe('anon-1')
+    expect(out.$set?.email).toBe('a@example.com')
+  })
+
+  it('sanitizes person properties on replay batches too', () => {
+    const out = sanitizeCaptureResult(
+      event({
+        event: '$snapshot',
+        properties: { $snapshot_data: [] },
+        $set: { $current_url: 'https://i.everstack.ai/a?q=1' },
+        $set_once: { $initial_current_url: 'https://i.everstack.ai/invite/inv_secret?code=DEV-1' },
+      }),
+    )!
+    expect(JSON.stringify(out)).not.toMatch(/inv_secret|DEV-1|\?q=/)
+  })
+
   it('passes null through', () => {
     expect(sanitizeCaptureResult(null)).toBeNull()
   })

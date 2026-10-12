@@ -6,9 +6,9 @@
 // page (errors that can echo an email, the magic-link address) is masked,
 // and the invite and device pages, which carry tokens and codes, are masked
 // entirely.
-import { render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LoginForm } from '@/components/auth/login-form'
 import { RegisterForm } from '@/components/auth/register-form'
 import { AuthReplayBoundary } from '@/components/layout/auth-replay-boundary'
@@ -21,7 +21,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@/hooks/auth', () => ({
   useLogin: () => ({ error: new Error(`No account for ${SECRET}`), isPending: false, mutateAsync: vi.fn() }),
-  useRequestMagicLink: () => ({ error: null, isPending: false, mutateAsync: vi.fn() }),
+  useRequestMagicLink: () => ({ error: null, isPending: false, mutateAsync: vi.fn(() => Promise.resolve()) }),
 }))
 vi.mock('../hooks/auth/use-auth', () => ({
   useRegister: () => ({ error: new Error(`${SECRET} is already registered`), isPending: false, mutateAsync: vi.fn() }),
@@ -37,6 +37,8 @@ function textNodes(container: HTMLElement, needle: string): Node[] {
 const masked = (n: Node) => n.parentElement?.closest(REPLAY_MASK_TEXT_SELECTOR) != null
 
 describe('sign-in pages in replay', () => {
+  afterEach(cleanup)
+
   it('keeps login and register readable, masks invite and device pages', () => {
     expect(isReplayReadableRoute('/login')).toBe(true)
     expect(isReplayReadableRoute('/register')).toBe(true)
@@ -83,5 +85,27 @@ describe('sign-in pages in replay', () => {
     const secret = textNodes(container, SECRET)
     expect(secret.length).toBeGreaterThan(0)
     for (const n of secret) expect(masked(n)).toBe(true)
+  })
+
+  it('masks the address on the magic-link "Check your email" view', async () => {
+    const { container } = render(
+      <AuthReplayBoundary pathname="/login">
+        <LoginForm />
+      </AuthReplayBoundary>,
+    )
+    const tab = screen.getByRole('tab', { name: /magic link/i })
+    fireEvent.mouseDown(tab, { button: 0 })
+    fireEvent.click(tab)
+    const input = container.querySelector<HTMLInputElement>('#magic-email')!
+    fireEvent.change(input, { target: { value: 'magic.user@example.com' } })
+    await act(async () => {
+      fireEvent.submit(input.closest('form')!)
+    })
+    expect(await screen.findByText('Check your email')).toBeTruthy()
+    const address = textNodes(container, 'magic.user@example.com')
+    expect(address.length).toBeGreaterThan(0)
+    for (const n of address) expect(masked(n)).toBe(true)
+    const [copy] = textNodes(container, 'Check your email')
+    expect(masked(copy)).toBe(false)
   })
 })

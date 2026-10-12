@@ -9,6 +9,7 @@ vi.mock('posthog-js', () => ({
     group: vi.fn(),
     reset: vi.fn(),
     capture: vi.fn(),
+    get_property: vi.fn(),
   },
 }))
 
@@ -108,6 +109,10 @@ describe('initPostHog / identifyUser', () => {
       disable_session_recording: false,
       capture_exceptions: false,
       enable_recording_console_log: false,
+      persistence: 'localStorage',
+      cross_subdomain_cookie: false,
+      save_referrer: false,
+      save_campaign_params: false,
       before_send: sanitize.sanitizeCaptureResult,
       session_recording: {
         maskAllInputs: true,
@@ -137,5 +142,31 @@ describe('initPostHog / identifyUser', () => {
     expect(ph.identify).toHaveBeenCalledWith('u1', { email: 'a@example.com', name: 'A' })
     expect(ph.group).toHaveBeenCalledWith('organization', 'org-owner', { slug: 'owner', name: undefined })
     expect(ph.group).toHaveBeenCalledWith('instance', 'inst-1', { organization_id: 'org-owner' })
+  })
+})
+
+// Shared browsers: a session that expires or turns out invalid bounces to
+// sign-in without an explicit sign-out. The next visitor must not be
+// tagged as the previous user, but anonymous visitors keep their id so a
+// signed-out visit still links up on sign-in.
+describe('resetIfIdentified', () => {
+  afterEach(() => vi.clearAllMocks())
+
+  it('resets an identified browser that is no longer signed in', async () => {
+    setRuntimeEnv({ POSTHOG_KEY: 'phc_x', POSTHOG_HOST: 'https://ph.everstack.ai' })
+    const { initPostHog, resetIfIdentified, ph } = await load()
+    initPostHog()
+    ph.get_property.mockReturnValue('identified')
+    resetIfIdentified()
+    expect(ph.reset).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves an anonymous visitor alone', async () => {
+    setRuntimeEnv({ POSTHOG_KEY: 'phc_x', POSTHOG_HOST: 'https://ph.everstack.ai' })
+    const { initPostHog, resetIfIdentified, ph } = await load()
+    initPostHog()
+    ph.get_property.mockReturnValue('anonymous')
+    resetIfIdentified()
+    expect(ph.reset).not.toHaveBeenCalled()
   })
 })

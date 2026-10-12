@@ -101,7 +101,7 @@ export function sanitizeCaptureResult(cr: CaptureResult | null): CaptureResult |
   const props = (cr.properties ?? {}) as Record<string, unknown>
 
   if (cr.event === '$snapshot') {
-    return {
+    return withPersonProps(cr, {
       ...cr,
       properties: {
         ...props,
@@ -110,7 +110,7 @@ export function sanitizeCaptureResult(cr: CaptureResult | null): CaptureResult |
           ? { $current_url: stripUrl(props.$current_url) }
           : {}),
       },
-    }
+    })
   }
 
   const { $elements, $elements_chain, $heatmap_data, ...rest } = props
@@ -119,7 +119,40 @@ export function sanitizeCaptureResult(cr: CaptureResult | null): CaptureResult |
   if (typeof $elements_chain === 'string') properties.$elements_chain = $elements_chain.replace(CHAIN_HREF, '')
   if ($heatmap_data !== undefined) properties.$heatmap_data = sanitizeHeatmap($heatmap_data)
 
+  return withPersonProps(cr, { ...cr, properties })
+}
+
+/** Person properties (`$set`, `$set_once`) on any event, replay batches included. */
+function withPersonProps(cr: CaptureResult, result: CaptureResult): CaptureResult {
   if (cr.$set) result.$set = sanitizeObject(cr.$set)
   if (cr.$set_once) result.$set_once = sanitizeObject(cr.$set_once)
   return result
+}
+
+/**
+ * posthog-js persists the landing URL in the browser (`$client_session_props`
+ * holds `{ r: referrer, u: location.href }`, and `$initial_person_info` the
+ * same) and replays it into events as `$session_entry_*`. Returns a copy of
+ * the persisted props with every URL reduced to origin and redacted path,
+ * or null when nothing needed changing.
+ */
+export function scrubPersistedProps(props: Record<string, unknown>): Record<string, unknown> | null {
+  let changed = false
+  const scrub = (key: string, value: unknown, depth: number): unknown => {
+    if (typeof value === 'string') {
+      const isUrlKey = key === 'u' || key === 'r' || URL_KEY.test(key)
+      if (isUrlKey || ABSOLUTE_URL.test(value)) {
+        const next = stripUrl(value)
+        if (next !== value) changed = true
+        return next
+      }
+      return value
+    }
+    if (depth >= MAX_DEPTH || value === null || typeof value !== 'object' || Array.isArray(value)) return value
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = scrub(k, v, depth + 1)
+    return out
+  }
+  const next = scrub('', props, 0) as Record<string, unknown>
+  return changed ? next : null
 }
