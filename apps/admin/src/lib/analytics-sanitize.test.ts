@@ -14,6 +14,14 @@ describe('stripUrl', () => {
     expect(stripUrl('/settings')).toBe('/settings')
   })
 
+  // /invite/$token is the only admin route with a secret in the path.
+  it('redacts tokens carried in the path', () => {
+    expect(stripUrl('https://i.everstack.ai/invite/inv_9f8e7d6c5b?x=1')).toBe('https://i.everstack.ai/invite/:token')
+    expect(stripUrl('/invite/inv_9f8e7d6c5b/')).toBe('/invite/:token/')
+    expect(stripUrl('/invite')).toBe('/invite')
+    expect(stripUrl('/settings/invites')).toBe('/settings/invites')
+  })
+
   it('leaves non-URL text alone', () => {
     expect(stripUrl('hello?')).toBe('hello?')
     expect(stripUrl('')).toBe('')
@@ -82,6 +90,20 @@ describe('sanitizeCaptureResult', () => {
     )!
     expect(out.properties.$snapshot_data[0].data.href).toBe('https://i.everstack.ai/observability/logs')
     expect(out.properties.$snapshot_data[1]).toEqual({ type: 2, data: 'compressed' })
+  })
+
+  it('redacts invite tokens from pageview and replay URLs', () => {
+    const page = sanitizeCaptureResult(
+      event({ properties: { $current_url: 'https://i.everstack.ai/invite/inv_secret', $pathname: '/invite/inv_secret' } }),
+    )!
+    expect(JSON.stringify(page)).not.toContain('inv_secret')
+    const replay = sanitizeCaptureResult(
+      event({
+        event: '$snapshot',
+        properties: { $snapshot_data: [{ type: 4, data: { href: 'https://i.everstack.ai/invite/inv_secret' } }] },
+      }),
+    )!
+    expect(JSON.stringify(replay)).not.toContain('inv_secret')
   })
 
   it('passes null through', () => {

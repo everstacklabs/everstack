@@ -99,6 +99,10 @@ export const REPLAY_BLOCK_SELECTOR = [
  * and no customer content. Everything else is masked by default.
  */
 export const REPLAY_READABLE_ROUTES = [
+  // Sign-in pages, recorded for signed-out visitors of managed instances.
+  // Inputs, errors and the magic-link address stay masked.
+  '/login',
+  '/register',
   '/license',
   '/settings/billing',
   '/settings/catalog',

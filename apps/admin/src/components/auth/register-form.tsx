@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { replayMask } from '@/lib/replay-privacy'
 import { useRegister } from '../../hooks/auth/use-auth'
 import { ui } from '@everstack/ui'
 import { Link } from '@tanstack/react-router'

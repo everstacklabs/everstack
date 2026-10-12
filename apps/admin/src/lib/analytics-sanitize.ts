@@ -4,7 +4,7 @@ import type { CaptureResult } from 'posthog-js'
  * Last line of defence before an event leaves the browser (posthog-js
  * `before_send`, which also runs for replay `$snapshot` batches).
  *
- * - URLs keep only origin and path. The traces, logs, issues and outcomes
+ * - URLs keep only origin and path, with path tokens redacted. The traces, logs, issues and outcomes
  *   pages put free-text ESQL and search terms in `q` and `query`, and a hash
  *   can hold anything, so no query string or hash is ever sent.
  * - Autocapture never sends link hrefs (`attr__href` / `href`), which carry
@@ -15,16 +15,30 @@ const ABSOLUTE_URL = /^https?:\/\//i
 const URL_KEY = /url|href|referrer|pathname/i
 const MAX_DEPTH = 4
 
+/**
+ * Routes that carry a secret in the path itself. `/invite/$token` is the only
+ * one in the admin; device codes and handoff codes travel in the query
+ * string (stripped) or through server routes the SPA never renders.
+ */
+const SECRET_PATH_SEGMENTS: Array<[RegExp, string]> = [[/^\/invite\/[^/]+/, '/invite/:token']]
+
+function redactPath(path: string): string {
+  for (const [pattern, replacement] of SECRET_PATH_SEGMENTS) {
+    if (pattern.test(path)) return path.replace(pattern, replacement)
+  }
+  return path
+}
+
 export function stripUrl(value: string): string {
   if (ABSOLUTE_URL.test(value)) {
     try {
       const url = new URL(value)
-      return url.origin + url.pathname
+      return url.origin + redactPath(url.pathname)
     } catch {
       return value.split(/[?#]/, 1)[0]
     }
   }
-  if (value.startsWith('/')) return value.split(/[?#]/, 1)[0]
+  if (value.startsWith('/')) return redactPath(value.split(/[?#]/, 1)[0])
   return value
 }
 
