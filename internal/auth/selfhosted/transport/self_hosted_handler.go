@@ -565,7 +565,17 @@ func (h *SelfHostedAuthHandler) InviteTeamMember(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("email is required"))
 	}
 
+	// The active organization header only chooses among the caller's own
+	// memberships; the service refuses anything else.
+	activeOrgID := req.Header().Get("x-org-id")
+	result, err := h.selfHostedSvc.InviteTeamMember(ctx, sessionUser, activeOrgID, email, role, h.seatLimit)
 	if err != nil {
+		if errors.Is(err, service.ErrRoleNotGrantable) {
+			return nil, connect.NewError(connect.CodePermissionDenied, err)
+		}
+		if errors.Is(err, service.ErrOrganizationRequired) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
 		if errors.Is(err, service.ErrUserAlreadyExists) {
 			return nil, connect.NewError(connect.CodeAlreadyExists, err)
 		}
@@ -621,6 +631,9 @@ func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *conne
 		}
 		if errors.Is(err, service.ErrInvitationUsed) {
 			return nil, connect.NewError(connect.CodeAlreadyExists, err)
+		}
+		if errors.Is(err, service.ErrInvitationRevoked) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 		}
 		logger.WithError(err).Error("auth: accept invitation failed")
 		return nil, connect.NewError(connect.CodeInternal, err)

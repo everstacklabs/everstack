@@ -261,6 +261,12 @@ func (s *OrganizationService) RemoveMember(ctx context.Context, currentUserID, o
 		return fmt.Errorf("target user is not a member")
 	}
 
+	// Only an owner can remove an owner; an owner may still leave on their
+	// own, subject to the last-owner rule below.
+	if targetMember.Role == domain.RoleOwner && currentUserID != targetUserID && member.Role != domain.RoleOwner {
+		return fmt.Errorf("only owners can remove owners")
+	}
+
 	// The last-owner check and the delete are one locked step, so two owners
 	// leaving at once cannot leave no owner. Losing the last membership also
 	// ends the user's sessions; on a managed gateway the platform owns

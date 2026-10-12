@@ -48,6 +48,16 @@ var (
 	// but who belongs to no organization on this instance, for example a
 	// removed member. Only an invitation from an owner or admin lets them in.
 	ErrNoOrganization = errors.New("you're not a member of any organization on this instance; ask an admin to invite you")
+
+	// ErrRoleNotGrantable refuses an invitation for a role above the
+	// inviter's own, or from someone who cannot manage members at all.
+	ErrRoleNotGrantable = errors.New("insufficient permissions to invite with this role")
+	// ErrOrganizationRequired means the inviter belongs to several
+	// organizations and did not say which one the invitation is for.
+	ErrOrganizationRequired = errors.New("choose the organization to invite into")
+	// ErrInvitationRevoked means the invitation's inviter no longer holds
+	// the authority it needs, so it cannot be used.
+	ErrInvitationRevoked = errors.New("invitation is no longer valid")
 )
 
 // EmailSender is the narrow outbound-email surface self-hosted auth needs.
@@ -440,6 +450,96 @@ type InviteResult struct {
 	UpgradeMessage string
 }
 
+// InviteTeamMember creates an invitation into one of the inviter's
+// organizations: activeOrgID when given (it must be one of theirs), or their
+// only organization. The inviter must be able to manage members there and
+// may grant at most their own role, so only an owner can invite an owner.
+func (s *SelfHostedAuthService) InviteTeamMember(ctx context.Context, inviter *domain.UserWithOrganizations, activeOrgID, email, role string, seatLimit int) (*InviteResult, error) {
+	if inviter == nil {
+		return nil, ErrRoleNotGrantable
+	}
+	inviterID := inviter.User.ID
+	org, err := inviteOrganization(inviter.Organizations, activeOrgID)
+	if err != nil {
+		return nil, err
+	}
+	if !domain.CanGrantRole(org.Role, role) {
+		return nil, ErrRoleNotGrantable
+	}
+
+	if err := emailaddr.Validate(email); err != nil {
+		return nil, err
+	}
+
+	// Check if email is already a user
+	existing, err := s.userRepo.GetByEmail(ctx, email)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check existing user: %w", err)
+	}
+	if existing != nil {
+		return nil, ErrUserAlreadyExists
+	}
+
+	// Check for existing pending invitation
+	pending, err := s.invitationRepo.GetByEmail(ctx, email)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check pending invitations: %w", err)
+	}
+	if len(pending) > 0 {
+		return nil, ErrEmailAlreadyInvited
+	}
+
+	// Check seat limit
+	userCount, err := s.CountAllUsers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to count users: %w", err)
+	}
+	pendingCount, err := s.invitationRepo.CountPendingForOrg(ctx, uuid.Nil) // Count all pending
+	if err != nil {
+		return nil, fmt.Errorf("failed to count pending invitations: %w", err)
+	}
+
+	totalSeatsUsed := userCount + pendingCount
+	if seatLimit > 0 && totalSeatsUsed >= seatLimit {
+		return &InviteResult{
+			UpgradeMessage: fmt.Sprintf("You've reached your seat limit of %d. Upgrade to invite more team members.", seatLimit),
+		}, nil
+	}
+
+	// Create invitation
+	orgID := org.ID
+	invitation, err := s.invitationRepo.Create(ctx, email, role, &inviterID, &orgID, InvitationExpiry)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create invitation: %w", err)
+	}
+
+	if s.email == nil {
+	} else {
+		inviteLink := s.externalURL + "/auth/invite?token=" + invitation.Token
+		// Look up the inviter so the mail carries a real name and reply-to
+		// rather than arriving from nobody. A miss here is not worth failing
+		// the invite over, so the fields just stay empty.
+		inviterName, inviterEmail := "", ""
+		if inviter, lookupErr := s.userRepo.GetByID(ctx, inviterID); lookupErr == nil && inviter != nil {
+			inviterEmail = inviter.Email
+			if inviter.Name != nil {
+				inviterName = *inviter.Name
+			}
+		}
+		orgName := ""
+		if invitation.OrganizationID != nil {
+			if org, orgErr := s.orgRepo.GetByID(ctx, *invitation.OrganizationID); orgErr == nil && org != nil {
+				orgName = org.Name
+			}
+		}
+		if sendErr := s.email.SendInvitation(ctx, email, orgName, inviterName, inviterEmail, inviteLink, invitation.Role, invitation.ExpiresAt); sendErr != nil {
+			logger.WithError(sendErr).Errorf("auth: failed to send invitation email to %s", email)
+		}
+	}
+
+	return &InviteResult{Invitation: invitation}, nil
+}
+
 // AcceptInvitation accepts an invitation and creates the user account
 func (s *SelfHostedAuthService) AcceptInvitation(ctx context.Context, token, password string, name *string, ipAddress, userAgent *string) (*domain.UserWithOrganizations, *domain.Session, error) {
 	// Get invitation
@@ -459,6 +559,13 @@ func (s *SelfHostedAuthService) AcceptInvitation(ctx context.Context, token, pas
 	// Check if already used
 	if invitation.AcceptedAt != nil {
 		return nil, nil, ErrInvitationUsed
+	}
+
+	// Resolve the organization and re-check the grant before anything is
+	// written, so a refused invitation leaves no account behind.
+	orgID, err := s.authorizeInvitation(ctx, invitation)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// Validate password
@@ -512,6 +619,63 @@ func (s *SelfHostedAuthService) AcceptInvitation(ctx context.Context, token, pas
 
 	logger.Infof("auth: user %s accepted invitation and joined", invitation.Email)
 	return userWithOrgs, session, nil
+}
+
+// inviteOrganization picks the organization an invitation is for from the
+// inviter's own memberships. A requested organization must be one of them;
+// with none requested, the inviter must belong to exactly one.
+func inviteOrganization(memberships []domain.OrganizationMembership, activeOrgID string) (domain.OrganizationMembership, error) {
+	if activeOrgID != "" {
+		for _, m := range memberships {
+			if strings.EqualFold(m.ID.String(), strings.TrimSpace(activeOrgID)) {
+				return m, nil
+			}
+		}
+		return domain.OrganizationMembership{}, ErrRoleNotGrantable
+	}
+	switch len(memberships) {
+	case 0:
+		return domain.OrganizationMembership{}, ErrRoleNotGrantable
+	case 1:
+		return memberships[0], nil
+	default:
+		return domain.OrganizationMembership{}, ErrOrganizationRequired
+	}
+}
+
+// authorizeInvitation returns the organization an invitation joins and checks
+// that its inviter can still grant its role there. Invitations created
+// before they carried an organization belong to their inviter's organization
+// when the inviter has exactly one (the rule the team listing uses); any
+// other organization-less invitation is unusable. The inviter's current
+// membership is what counts, so demoting or removing an inviter withdraws
+// the authority behind their pending invitations.
+func (s *SelfHostedAuthService) authorizeInvitation(ctx context.Context, invitation *repository.Invitation) (uuid.UUID, error) {
+	if invitation.InvitedBy == nil {
+		return uuid.Nil, ErrInvitationRevoked
+	}
+	inviterID := *invitation.InvitedBy
+
+	if invitation.OrganizationID == nil {
+		orgs, err := s.orgRepo.ListByUserID(ctx, inviterID)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("failed to load inviter memberships: %w", err)
+		}
+		if len(orgs) != 1 || !domain.CanGrantRole(orgs[0].Role, invitation.Role) {
+			return uuid.Nil, ErrInvitationRevoked
+		}
+		return orgs[0].ID, nil
+	}
+
+	orgID := *invitation.OrganizationID
+	inviter, err := s.orgRepo.GetMember(ctx, orgID, inviterID)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("failed to load inviter membership: %w", err)
+	}
+	if inviter == nil || !domain.CanGrantRole(inviter.Role, invitation.Role) {
+		return uuid.Nil, ErrInvitationRevoked
+	}
+	return orgID, nil
 }
 
 // TeamMemberInfo contains team member info
