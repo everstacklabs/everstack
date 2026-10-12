@@ -223,17 +223,32 @@ func (s *AuthService) CookieSecurity(r *http.Request) (bool, http.SameSite) {
 	return secure, sameSite
 }
 
-func (s *AuthService) setSessionCookie(w http.ResponseWriter, r *http.Request, session *domain.Session) {
-	secure, sameSite := s.CookieSecurity(r)
+// SessionCookie returns the session cookie for session, set in response to
+// r. It and the expired form share one builder, so a cookie set by any login
+// path (HTTP or Connect) is always the one sign-out clears: same Name, Path,
+// Domain, HttpOnly, Secure and SameSite.
+func (s *AuthService) SessionCookie(r *http.Request, session *domain.Session) *http.Cookie {
+	return s.sessionCookie(r, session.Token, session.ExpiresAt, 0)
+}
 
-	cookie := &http.Cookie{
+// sessionCookie is the one place the session cookie's attributes are set.
+func (s *AuthService) sessionCookie(r *http.Request, value string, expires time.Time, maxAge int) *http.Cookie {
+	secure, sameSite := s.CookieSecurity(r)
+	return &http.Cookie{
 		Name:     s.config.Session.CookieName,
+		Value:    value,
 		Path:     "/",
 		Domain:   sanitizeSessionDomain(s.config.Session.Domain),
+		Expires:  expires,
+		MaxAge:   maxAge,
 		HttpOnly: s.config.Session.HTTPOnly,
 		Secure:   secure,
 		SameSite: sameSite,
 	}
+}
+
+func (s *AuthService) setSessionCookie(w http.ResponseWriter, r *http.Request, session *domain.Session) {
+	cookie := s.SessionCookie(r, session)
 	logger.Debugf("auth: Setting session cookie: Name=%s, Domain=%s, Secure=%v, HttpOnly=%v, SameSite=%d, Path=%s, Expires=%v",
 		cookie.Name, cookie.Domain, cookie.Secure, cookie.HttpOnly, cookie.SameSite, cookie.Path, cookie.Expires)
 	http.SetCookie(w, cookie)
@@ -305,26 +320,12 @@ func (s *AuthService) ClearSessionCookieForRequest(w http.ResponseWriter, r *htt
 }
 
 func (s *AuthService) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	secure := s.config.Session.Secure
-	sameSite := parseSameSite(s.config.Session.SameSite)
-	if shouldRelaxSecureCookie(r) {
-		secure = false
-		if sameSite == http.SameSiteNoneMode {
-			sameSite = http.SameSiteLaxMode
-		}
-	}
+	http.SetCookie(w, s.expiredSessionCookie(r))
+}
 
-	cookie := &http.Cookie{
-		Name:     s.config.Session.CookieName,
-		Value:    "",
-		Path:     "/",
-		Domain:   sanitizeSessionDomain(s.config.Session.Domain),
-		MaxAge:   -1,
-		HttpOnly: s.config.Session.HTTPOnly,
-		Secure:   secure,
-		SameSite: sameSite,
-	}
-	http.SetCookie(w, cookie)
+// expiredSessionCookie is the session cookie in delete form.
+func (s *AuthService) expiredSessionCookie(r *http.Request) *http.Cookie {
+	return s.sessionCookie(r, "", time.Unix(0, 0), -1)
 }
 
 // GetSessionFromRequest extracts session token from request cookie

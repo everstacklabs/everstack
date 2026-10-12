@@ -2,13 +2,15 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/repository"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/orgident"
-	"github.com/google/uuid"
 )
 
 // OrganizationService handles organization management
@@ -222,6 +224,15 @@ func (s *OrganizationService) UpdateMemberRole(ctx context.Context, currentUserI
 		return nil, fmt.Errorf("only owners can modify owner roles")
 	}
 
+	// The last-owner check and the update are one locked step, so two
+	// owners demoting each other at once cannot leave no owner.
+	if err := s.orgRepo.UpdateMemberRoleKeepingOwner(ctx, orgID, targetUserID, newRole); err != nil {
+		if errors.Is(err, repository.ErrLastOwner) {
+			return nil, fmt.Errorf("cannot remove the last owner")
+		}
+		return nil, fmt.Errorf("failed to update role: %w", err)
+	}
+
 	return s.orgRepo.GetMember(ctx, orgID, targetUserID)
 }
 
@@ -248,6 +259,17 @@ func (s *OrganizationService) RemoveMember(ctx context.Context, currentUserID, o
 	}
 	if targetMember == nil {
 		return fmt.Errorf("target user is not a member")
+	}
+
+	// The last-owner check and the delete are one locked step, so two owners
+	// leaving at once cannot leave no owner. Losing the last membership also
+	// ends the user's sessions; on a managed gateway the platform owns
+	// sessions and membership, so it is left to the platform.
+	if err := s.orgRepo.RemoveMemberKeepingOwner(ctx, orgID, targetUserID, !enterprise.ManagedGateway()); err != nil {
+		if errors.Is(err, repository.ErrLastOwner) {
+			return fmt.Errorf("cannot remove the last owner")
+		}
+		return fmt.Errorf("failed to remove member: %w", err)
 	}
 
 	logger.Infof("org: removed member %s from org %s by user %s", targetUserID, orgID, currentUserID)

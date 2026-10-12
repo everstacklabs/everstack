@@ -274,17 +274,18 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 	//     scoped to exactly the host org with the platform role.
 	user = scopeManagedSessionToHostOrganization(ctx, user)
 
-	// 4. Final safety net for users whose local row exists but predates the
-	//    org feature. In cloud-relay mode the tenant_org context already
-	//    seeded an org, so this only kicks in for purely-self-hosted sessions.
+	// 4. In cloud-relay mode the tenant_org context seeds the membership the
+	//    middleware verified. A purely self-hosted session whose user belongs
+	//    to no organization (a removed member) is not signed in to anything:
+	//    a session never grants a membership, so it resolves to no user.
 	if len(user.Organizations) == 0 {
-		if tenantOrgID != "" {
-			if orgUUID, err := uuid.Parse(tenantOrgID); err == nil {
-				user.Organizations = []domain.OrganizationMembership{
-					{ID: orgUUID, Role: "member"},
-				}
-			}
-		} else {
+		orgUUID, err := uuid.Parse(tenantOrgID)
+		if tenantOrgID == "" || err != nil {
+			logger.Infof("auth: session user %s has no organization", user.User.ID)
+			return nil
+		}
+		user.Organizations = []domain.OrganizationMembership{
+			{ID: orgUUID, Role: "member"},
 		}
 	}
 
@@ -450,6 +451,9 @@ func (h *SelfHostedAuthHandler) Login(ctx context.Context, req *connect.Request[
 		if errors.Is(err, service.ErrInvalidCredentials) {
 			return nil, connect.NewError(connect.CodeUnauthenticated, err)
 		}
+		if errors.Is(err, service.ErrNoOrganization) {
+			return nil, connect.NewError(connect.CodePermissionDenied, err)
+		}
 		logger.WithError(err).Error("auth: login failed")
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -502,6 +506,9 @@ func (h *SelfHostedAuthHandler) VerifyMagicLink(ctx context.Context, req *connec
 	if err != nil {
 		if errors.Is(err, service.ErrInvalidToken) {
 			return nil, connect.NewError(connect.CodeUnauthenticated, err)
+		}
+		if errors.Is(err, service.ErrNoOrganization) {
+			return nil, connect.NewError(connect.CodePermissionDenied, err)
 		}
 		logger.WithError(err).Error("auth: magic link verification failed")
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -863,6 +870,9 @@ func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 			if errors.Is(err, service.ErrInvalidCredentials) {
 				w.WriteHeader(http.StatusUnauthorized)
 				json.NewEncoder(w).Encode(map[string]string{"error": "invalid credentials"})
+			} else if errors.Is(err, service.ErrNoOrganization) {
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{"error": noOrganizationMessage})
 			} else {
 				w.WriteHeader(http.StatusInternalServerError)
 				json.NewEncoder(w).Encode(map[string]string{"error": "login failed"})
@@ -974,3 +984,7 @@ func managedOrganizationIDs(user *domain.UserWithOrganizations) []uuid.UUID {
 	}
 	return ids
 }
+
+// noOrganizationMessage is what the login form shows someone whose password
+// is right but who belongs to no organization on this instance.
+const noOrganizationMessage = "You're not a member of any organization on this instance. Ask an admin to invite you."

@@ -44,6 +44,10 @@ var (
 	ErrCannotRemoveOwner   = errors.New("cannot remove the instance owner")
 	ErrCannotRemoveSelf    = errors.New("cannot remove yourself")
 	ErrMemberNotFound      = errors.New("member not found")
+	// ErrNoOrganization refuses a sign-in by someone whose password is right
+	// but who belongs to no organization on this instance, for example a
+	// removed member. Only an invitation from an owner or admin lets them in.
+	ErrNoOrganization = errors.New("you're not a member of any organization on this instance; ask an admin to invite you")
 )
 
 // EmailSender is the narrow outbound-email surface self-hosted auth needs.
@@ -207,19 +211,12 @@ func (s *SelfHostedAuthService) Register(ctx context.Context, email, password st
 	if err := s.credentialsRepo.Create(ctx, user.ID, passwordHash); err != nil {
 	}
 
-	if err != nil {
-	} else {
-
-		// Create default workspace for the organization
-		ws := &domain.Workspace{
-			OrganizationID: org.ID,
-			Slug:           "default",
-			Name:           "Default",
-			Environment:    domain.EnvProduction,
+	if err != nil || !ok {
+		if delErr := s.userRepo.Delete(ctx, user.ID); delErr != nil {
 		}
-		if err := s.orgRepo.CreateWorkspace(ctx, ws); err != nil {
-			logger.WithError(err).Warn("auth: failed to create default workspace")
+		if err != nil {
 		}
+		return nil, nil, ErrInstanceHasOwner
 	}
 
 	// Create session
@@ -273,16 +270,15 @@ func (s *SelfHostedAuthService) Login(ctx context.Context, email, password strin
 		return nil, nil, ErrInvalidCredentials
 	}
 
+	userWithOrgs, err := s.signInMemberships(ctx, user.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// Create session
 	session, err := s.CreateSession(ctx, user.ID, ipAddress, userAgent)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create session: %w", err)
-	}
-
-	// Get user with organizations
-	userWithOrgs, err := s.userRepo.GetWithOrganizations(ctx, user.ID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get user organizations: %w", err)
 	}
 
 	logger.Infof("auth: user %s logged in", email)
@@ -322,6 +318,48 @@ func (s *SelfHostedAuthService) CloudOrganizationSlug(ctx context.Context) strin
 		return ""
 	}
 	return strings.TrimSpace(*cfg.CloudOrganizationSlug)
+}
+
+func (s *SelfHostedAuthService) signInMemberships(ctx context.Context, userID uuid.UUID) (*domain.UserWithOrganizations, error) {
+	userWithOrgs, err := s.userRepo.GetWithOrganizations(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get user organizations: %w", err)
+	}
+	if len(userWithOrgs.Organizations) > 0 {
+		return userWithOrgs, nil
+	}
+	membership, ok, err := s.bootstrapFirstOrganization(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to bootstrap organization: %w", err)
+	}
+	if !ok {
+		logger.Infof("auth: refused sign-in for %s: not a member of any organization", userID)
+		return nil, ErrNoOrganization
+	}
+	userWithOrgs.Organizations = append(userWithOrgs.Organizations, membership)
+	return userWithOrgs, nil
+}
+
+// bootstrapFirstOrganization makes userID the owner of a new first
+// organization, with its default workspace, when the instance has no
+// organization yet and userID is its earliest user. It never adds anyone to
+// an organization that already exists; ok is false when it did nothing.
+func (s *SelfHostedAuthService) bootstrapFirstOrganization(ctx context.Context, userID uuid.UUID) (domain.OrganizationMembership, bool, error) {
+	org, ok, err := s.orgRepo.BootstrapFirstOrganization(ctx, userID, "default", "Default Organization")
+	if err != nil || !ok {
+		return domain.OrganizationMembership{}, false, err
+	}
+	ws := &domain.Workspace{
+		OrganizationID: org.ID,
+		Slug:           "default",
+		Name:           "Default",
+		Environment:    domain.EnvProduction,
+	}
+	if err := s.orgRepo.CreateWorkspace(ctx, ws); err != nil {
+		logger.WithError(err).Warn("auth: failed to create default workspace")
+	}
+	logger.Infof("auth: user %s bootstrapped the first organization", userID)
+	return domain.OrganizationMembership{ID: org.ID, Slug: org.Slug, Name: org.Name, Role: domain.RoleOwner}, true, nil
 }
 
 // RequestMagicLink creates and "sends" a magic link for passwordless login
@@ -381,16 +419,15 @@ func (s *SelfHostedAuthService) VerifyMagicLink(ctx context.Context, token strin
 		return nil, nil, ErrUserNotFound
 	}
 
+	userWithOrgs, err := s.signInMemberships(ctx, user.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// Create session
 	session, err := s.CreateSession(ctx, user.ID, ipAddress, userAgent)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create session: %w", err)
-	}
-
-	// Get user with organizations
-	userWithOrgs, err := s.userRepo.GetWithOrganizations(ctx, user.ID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get user organizations: %w", err)
 	}
 
 	logger.Infof("auth: user %s logged in via magic link", magicLink.Email)
@@ -564,7 +601,16 @@ func (s *SelfHostedAuthService) RemoveTeamMember(ctx context.Context, requesterI
 	if len(targets) == 0 {
 		return ErrMemberNotFound
 	}
+	// Removing the user's last membership ends their sessions in the same
+	// transaction; a user who still belongs to another organization keeps
+	// that access.
 	for _, orgID := range targets {
+		if err := s.orgRepo.RemoveMemberKeepingOwner(ctx, orgID, userID, true); err != nil {
+			if errors.Is(err, repository.ErrLastOwner) {
+				return ErrCannotRemoveOwner
+			}
+			return fmt.Errorf("failed to remove from organization: %w", err)
+		}
 	}
 
 	logger.Infof("auth: user %s removed from %d organization(s)", userID, len(targets))
