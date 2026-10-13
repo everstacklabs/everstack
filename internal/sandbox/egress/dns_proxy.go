@@ -2,6 +2,7 @@ package egress
 
 import (
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -20,6 +21,7 @@ type DNSProxy struct {
 	audit            AuditSink
 	sandboxID        string
 	enforceAllowlist bool
+	allowInternal    bool
 	mu               sync.RWMutex
 }
 
@@ -39,6 +41,13 @@ type DNSProxyConfig struct {
 	// true: enforce — non-matching names return NXDOMAIN. Used by
 	// Whitelist mode in both backends.
 	EnforceAllowlist bool
+
+	// AllowInternalNames lets cluster-internal names (cluster.local,
+	// *.svc, reverse lookups of private ranges) through to upstream.
+	// Off by default: a sandbox must not be able to enumerate the
+	// cluster's services by name even though it can no longer connect
+	// to them. Operator-level only (FCAGENT_DNS_ALLOW_CLUSTER_NAMES).
+	AllowInternalNames bool
 }
 
 // NewDNSProxy creates a DNS proxy with the given allowlist.
@@ -57,6 +66,7 @@ func NewDNSProxy(cfg DNSProxyConfig) *DNSProxy {
 		audit:            cfg.Audit,
 		sandboxID:        cfg.SandboxID,
 		enforceAllowlist: cfg.EnforceAllowlist,
+		allowInternal:    cfg.AllowInternalNames,
 	}
 
 	for _, h := range cfg.AllowedHosts {
@@ -106,6 +116,16 @@ func (p *DNSProxy) handleDNS(w dns.ResponseWriter, req *dns.Msg) {
 	domain := strings.TrimSuffix(strings.ToLower(q.Name), ".")
 	qtype := dns.TypeToString[q.Qtype]
 
+	if p.refusesInternal(domain) {
+		p.emitAudit(domain, "blocked", qtype)
+		logger.WithFields("domain", domain, "sandbox_id", p.sandboxID).
+			Debug("egress_dns: refused cluster-internal name")
+		resp := new(dns.Msg)
+		resp.SetRcode(req, dns.RcodeNameError)
+		w.WriteMsg(resp)
+		return
+	}
+
 	if p.isAllowed(domain) {
 		p.emitAudit(domain, "allowed", qtype)
 		p.forwardUpstream(w, req)
@@ -147,6 +167,85 @@ func (p *DNSProxy) isAllowed(domain string) bool {
 		}
 	}
 
+	return false
+}
+
+// refusesInternal reports whether the proxy answers NXDOMAIN for domain
+// because it names something inside the cluster. Applies in every mode
+// and ahead of the tenant allowlist: an allowlist entry cannot reopen
+// cluster names.
+func (p *DNSProxy) refusesInternal(domain string) bool {
+	return !p.allowInternal && IsClusterInternalName(domain)
+}
+
+// clusterNameSuffixes are DNS suffixes that only exist inside a
+// Kubernetes cluster. "svc" alone covers "name.ns.svc" search-path
+// forms with any cluster domain.
+var clusterNameSuffixes = []string{"cluster.local", "svc", "localhost"}
+
+// privateReverseRanges are the IPv4 ranges whose reverse (in-addr.arpa)
+// names a guest has no business resolving; they mirror the ranges the
+// guest deny guard drops.
+var privateReverseRanges = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+		"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+	} {
+		_, n, _ := net.ParseCIDR(c)
+		out = append(out, n)
+	}
+	return out
+}()
+
+// IsClusterInternalName reports whether domain (lower case, no trailing
+// dot) is a cluster-internal or private-range name: anything under
+// cluster.local or svc, localhost, every ip6.arpa reverse name (guests
+// carry no IPv6), and in-addr.arpa reverse names that fall inside a
+// private, link-local, loopback, multicast or reserved IPv4 range.
+// Partial reverse names (a zone rather than a host) count when the
+// prefix they describe lies inside such a range.
+func IsClusterInternalName(domain string) bool {
+	domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	if domain == "" {
+		return false
+	}
+	for _, suffix := range clusterNameSuffixes {
+		if domain == suffix || strings.HasSuffix(domain, "."+suffix) {
+			return true
+		}
+	}
+	if domain == "ip6.arpa" || strings.HasSuffix(domain, ".ip6.arpa") {
+		return true
+	}
+	if domain == "in-addr.arpa" {
+		return false
+	}
+	if rest, ok := strings.CutSuffix(domain, ".in-addr.arpa"); ok {
+		labels := strings.Split(rest, ".")
+		if len(labels) > 4 {
+			return false
+		}
+		// Reverse names list octets least significant first.
+		ip := make(net.IP, 4)
+		for i, l := range labels {
+			n, err := strconv.Atoi(l)
+			if err != nil || n < 0 || n > 255 {
+				return false
+			}
+			ip[len(labels)-1-i] = byte(n)
+		}
+		// A partial name describes a prefix of 8*len(labels) bits; it is
+		// internal when the whole prefix lies inside one range.
+		prefix := net.IPNet{IP: ip, Mask: net.CIDRMask(8*len(labels), 32)}
+		for _, r := range privateReverseRanges {
+			rOnes, _ := r.Mask.Size()
+			pOnes, _ := prefix.Mask.Size()
+			if pOnes >= rOnes && r.Contains(prefix.IP) {
+				return true
+			}
+		}
+	}
 	return false
 }
 

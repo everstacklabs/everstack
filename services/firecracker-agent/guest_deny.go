@@ -15,7 +15,12 @@ import (
 const guestDenyRecheck = 30 * time.Second
 
 // maintainGuestDeny keeps the guest private-destination deny guard
-// installed until ctx is done. See internal/sandbox/firecracker/guest_deny.go.
-func maintainGuestDeny(ctx context.Context) {
-	firecracker.MaintainGuestDeny(ctx, guestDenyRecheck)
+// installed until ctx is done and feeds its state into the readiness
+// gate: the agent is NOT_SERVING until the guard is first verified, and
+// again after two consecutive failed asserts, refusing VM work. See
+// internal/sandbox/firecracker/guest_deny.go.
+func maintainGuestDeny(ctx context.Context, gate *readyGate) {
+	firecracker.MaintainGuestDeny(ctx, guestDenyRecheck, func(err error) {
+		gate.reportGuard(err == nil)
+	})
 }

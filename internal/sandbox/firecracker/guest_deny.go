@@ -844,15 +844,22 @@ func reassertGuestDenyJumps() error {
 
 // MaintainGuestDeny installs the guard now and re-asserts it every
 // interval until ctx is done, re-detecting the host each time so a new
-// address or route is picked up. Failures are logged on every tick; the
-// per-VM path (configureIptables) is what fails closed.
-func MaintainGuestDeny(ctx context.Context, interval time.Duration) {
+// address or route is picked up. report is called after every attempt
+// with nil or the error, so the agent can take itself out of readiness
+// while the guard is not known to be in place; the per-VM path
+// (configureIptables) fails closed independently.
+func MaintainGuestDeny(ctx context.Context, interval time.Duration, report func(error)) {
+	if report == nil {
+		report = func(error) {}
+	}
 	assert := func() {
 		spec := DetectGuestDenySpec()
 		for _, w := range spec.Warnings {
 			logger.WithFields("warning", w).Warn("firecracker_network: guest deny config")
 		}
 		changed, err := EnsureGuestDeny(spec)
+		recordGuestDenyAssert(err)
+		report(err)
 		if err != nil {
 			logger.WithFields("error", err.Error()).Warn("firecracker_network: guest deny guard NOT in place")
 			return
@@ -878,6 +885,17 @@ func MaintainGuestDeny(ctx context.Context, interval time.Duration) {
 			assert()
 		}
 	}
+}
+
+// recordGuestDenyAssert updates the guard metrics after an assert.
+func recordGuestDenyAssert(err error) {
+	if err != nil {
+		guestDenyGuardOK.Set(0)
+		guestDenyGuardAsserts.WithLabelValues("error").Inc()
+		return
+	}
+	guestDenyGuardOK.Set(1)
+	guestDenyGuardAsserts.WithLabelValues("ok").Inc()
 }
 
 func guestDenyEqualStrings(a, b []string) bool {
