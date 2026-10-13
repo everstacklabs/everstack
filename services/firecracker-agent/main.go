@@ -46,11 +46,13 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
@@ -145,6 +147,12 @@ func main() {
 	// /metrics. Separate port from gRPC because Prometheus scrapes
 	// HTTP-not-gRPC, and we don't want a misbehaving scraper to
 	// affect the gRPC listener's connection budget.
+	// VM store headroom next to the create guard's threshold, for the
+	// FirecrackerVMStoreHeadroom* alerts. Registered before preflight so
+	// the series exist even while the agent is NOT_SERVING.
+	if err := firecracker.RegisterVMStoreMetrics(prometheus.DefaultRegisterer, cfg.WorkDir, cfg.MinFreeDiskMB); err != nil {
+		log.Printf("firecracker-agent: vmstore metrics not registered: %v", err)
+	}
 	metricsAddr := envOr("FC_METRICS_ADDR", ":9091")
 	metricsSrv := startMetricsServer(metricsAddr, agentServer)
 
@@ -291,6 +299,18 @@ func runPreflight(
 		<-ctx.Done()
 		workdirReconciler.Stop()
 	}()
+
+	// Rootfs GC: removes stale images and backups from FC_ROOTFS_DIR,
+	// which nothing else ever cleans (the 2026-10-13 vmstore incident).
+	// Starts after Recover so tracked VMs' images are known, sweeps once
+	// now and then hourly. Dry run unless FC_ROOTFS_GC_ENFORCE=true.
+	rootfsGC := firecracker.NewRootfsGC(backend, agentServer.RootfsReferences(), rootfsGCConfigFromEnv())
+	rootfsGC.Start()
+	go func() {
+		<-ctx.Done()
+		rootfsGC.Stop()
+	}()
+
 	ready.Set(true)
 	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 	healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_SERVING)
@@ -342,6 +362,40 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+// envDuration parses a Go duration. Unparseable or non-positive values
+// fall back, so a typo can never shorten the rootfs GC grace period to 0.
+func envDuration(key string, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		log.Printf("firecracker-agent: ignoring %s=%q, using %s", key, v, fallback)
+		return fallback
+	}
+	return d
+}
+
+// rootfsGCConfigFromEnv reads the rootfs GC settings:
+//
+//	FC_ROOTFS_GC_ENFORCE   delete eligible files (default false: dry run, log only)
+//	FC_ROOTFS_GC_GRACE     minimum age before a file is eligible (default 24h)
+//	FC_ROOTFS_GC_INTERVAL  time between sweeps (default 1h; one sweep runs at start)
+//	FC_ROOTFS_GC_KEEP      comma-separated rootfs tags never deleted
+func rootfsGCConfigFromEnv() firecracker.RootfsGCConfig {
+	cfg := firecracker.DefaultRootfsGCConfig()
+	cfg.Enforce = envBool("FC_ROOTFS_GC_ENFORCE", cfg.Enforce)
+	cfg.GracePeriod = envDuration("FC_ROOTFS_GC_GRACE", cfg.GracePeriod)
+	cfg.Interval = envDuration("FC_ROOTFS_GC_INTERVAL", cfg.Interval)
+	for _, tag := range strings.Split(os.Getenv("FC_ROOTFS_GC_KEEP"), ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			cfg.Keep = append(cfg.Keep, tag)
+		}
+	}
+	return cfg
 }
 
 func envBool(key string, fallback bool) bool {
