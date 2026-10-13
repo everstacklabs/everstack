@@ -10,7 +10,7 @@ func TestHostPortGuardRules_BuildsDropsForGuestInterfacesAndSubnet(t *testing.T)
 	rules := HostPortGuardRules([]int{9091, 9090, 9090, 0, -1})
 	want := [][]string{
 		{"-I", "INPUT", "1", "-i", guestTapWildcard, "-p", "tcp", "-m", "multiport", "--dports", "9090,9091", "-j", "DROP"},
-		{"-I", "INPUT", "1", "-s", guestPoolCIDR, "-p", "tcp", "-m", "multiport", "--dports", "9090,9091", "-j", "DROP"},
+		{"-I", "INPUT", "1", "-s", GuestPoolCIDR(), "-p", "tcp", "-m", "multiport", "--dports", "9090,9091", "-j", "DROP"},
 	}
 	if !reflect.DeepEqual(rules, want) {
 		t.Fatalf("rules = %v\nwant   %v", rules, want)

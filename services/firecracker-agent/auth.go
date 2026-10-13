@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,12 +105,26 @@ type authenticator struct {
 	tokenDigest          []byte
 	allowUnauthenticated bool
 
-	warnMu   sync.Mutex
-	lastWarn time.Time
+	// Allow-mode reporting: unauthenticated calls are counted per peer
+	// host and per method, and one summary line is logged per
+	// warnInterval naming every caller seen in that window. The
+	// operator reads that list to find which callers still lack the
+	// token before flipping enforcement on.
+	warnInterval   time.Duration
+	warnMu         sync.Mutex
+	pendingPeers   map[string]int
+	pendingMethods map[string]int
+	pendingCalls   int
+	flushTimer     *time.Timer
 }
 
 func newAuthenticator(cfg authConfig) *authenticator {
-	a := &authenticator{allowUnauthenticated: cfg.allowUnauthenticated}
+	a := &authenticator{
+		allowUnauthenticated: cfg.allowUnauthenticated,
+		warnInterval:         unauthWarnInterval,
+		pendingPeers:         map[string]int{},
+		pendingMethods:       map[string]int{},
+	}
 	if cfg.token != "" {
 		sum := sha256.Sum256([]byte(cfg.token))
 		a.tokenDigest = sum[:]
@@ -141,14 +158,72 @@ func (a *authenticator) authorize(header, source, method string) error {
 	return status.Error(codes.Unauthenticated, "firecracker-agent: missing or invalid bearer token")
 }
 
+// warnUnauthenticated records one accepted-without-token call. The
+// first call in a quiet period arms a timer; when it fires, every call
+// recorded since is reported in a single line.
 func (a *authenticator) warnUnauthenticated(source, method string) {
 	a.warnMu.Lock()
 	defer a.warnMu.Unlock()
-	if time.Since(a.lastWarn) < unauthWarnInterval {
-		return
+	a.pendingPeers[peerHost(source)]++
+	a.pendingMethods[shortMethod(method)]++
+	a.pendingCalls++
+	if a.flushTimer == nil {
+		a.flushTimer = time.AfterFunc(a.warnInterval, func() {
+			if line, ok := a.flushUnauthenticated(); ok {
+				log.Print(line)
+			}
+		})
 	}
-	a.lastWarn = time.Now()
-	log.Printf("firecracker-agent: WARN unauthenticated call accepted (allow mode) method=%s peer=%s", method, source)
+}
+
+// flushUnauthenticated drains the pending window into one summary
+// line. ok is false when nothing was recorded.
+func (a *authenticator) flushUnauthenticated() (string, bool) {
+	a.warnMu.Lock()
+	defer a.warnMu.Unlock()
+	if a.flushTimer != nil {
+		a.flushTimer.Stop()
+		a.flushTimer = nil
+	}
+	if a.pendingCalls == 0 {
+		return "", false
+	}
+	peers := sortedKeys(a.pendingPeers)
+	methods := sortedKeys(a.pendingMethods)
+	line := fmt.Sprintf(
+		"firecracker-agent: WARN unauthenticated calls accepted (allow mode) calls=%d peers=%s methods=%s window=%s",
+		a.pendingCalls, strings.Join(peers, ","), strings.Join(methods, ","), a.warnInterval,
+	)
+	a.pendingPeers = map[string]int{}
+	a.pendingMethods = map[string]int{}
+	a.pendingCalls = 0
+	return line, true
+}
+
+func sortedKeys(m map[string]int) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// peerHost strips the ephemeral port so one caller is one entry.
+func peerHost(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	return addr
+}
+
+// shortMethod reduces "/pkg.Service/Method" to "Method"; HTTP paths are
+// kept as they are.
+func shortMethod(method string) string {
+	if i := strings.LastIndex(method, "/"); i >= 0 && strings.Contains(method[:i], ".") {
+		return method[i+1:]
+	}
+	return method
 }
 
 func headerFromMetadata(ctx context.Context) string {

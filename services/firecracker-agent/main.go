@@ -35,6 +35,9 @@
 //	FC_AUTH_ALLOW_UNAUTHENTICATED
 //	                     "true" accepts calls without a valid token;
 //	                     rollout aid only, default false
+//	FC_GUEST_CIDR        /16 the per-VM /30s are carved from
+//	                     (default: 10.0.0.0/16; must not overlap the
+//	                     host's own networks)
 //	FC_BINARY            Firecracker binary path (default: /usr/bin/firecracker)
 //	FC_KERNEL            Kernel image path (default: /var/lib/everstack/vmlinux.bin)
 //	FC_ROOTFS_DIR        Rootfs directory (default: /var/lib/everstack/rootfs)
@@ -102,6 +105,16 @@ func main() {
 	if metricsWildcard {
 		log.Printf("firecracker-agent: WARN metrics listening on a wildcard address %s (set FC_NODE_IP to pin it to the node IP)", metricsAddr)
 	}
+
+	// Guest address pool. Every per-VM /30, the inter-guest isolation
+	// drop and the host port guard derive from this one value, so it
+	// must be set before any of them run. Pick a /16 that does not
+	// overlap the host's own networks.
+	guestCIDR := envOr("FC_GUEST_CIDR", firecracker.DefaultGuestPoolCIDR)
+	if err := firecracker.ConfigureGuestPool(guestCIDR); err != nil {
+		log.Fatalf("firecracker-agent: FC_GUEST_CIDR: %v", err)
+	}
+	log.Printf("firecracker-agent: guest pool %s", firecracker.GuestPoolCIDR())
 
 	// Authenticate callers. Fails closed: no token and no explicit opt-in
 	// means the agent does not start.

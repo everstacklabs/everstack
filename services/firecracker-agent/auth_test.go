@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,6 +204,45 @@ func TestAuth_HTTP_LogsRequireBearer(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent || !called {
 		t.Fatalf("right token: status=%d called=%v, want 204 and called", rec.Code, called)
+	}
+}
+
+// In allow mode the WARN line is emitted once per window and names
+// every caller seen in that window, so a fleet of legacy callers shows
+// up as a list, not as whichever one happened to be first.
+func TestAuth_AllowMode_AggregatesCallersPerWindow(t *testing.T) {
+	auth := newAuthenticator(authConfig{token: testToken, allowUnauthenticated: true})
+	auth.warnInterval = time.Hour // never auto-flush during the test
+
+	if err := auth.authorize("", "10.42.0.90:51234", "/everstack.firecracker.v1.FirecrackerAgent/NodeInfo"); err != nil {
+		t.Fatalf("allow mode rejected: %v", err)
+	}
+	_ = auth.authorize("Bearer wrong", "10.42.0.90:51299", "/everstack.firecracker.v1.FirecrackerAgent/Exec")
+	_ = auth.authorize("", "10.42.0.100:40000", "/everstack.firecracker.v1.FirecrackerAgent/NodeInfo")
+
+	line, ok := auth.flushUnauthenticated()
+	if !ok {
+		t.Fatal("expected a pending summary")
+	}
+	for _, want := range []string{"calls=3", "peers=10.42.0.100,10.42.0.90", "Exec", "NodeInfo"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("summary %q lacks %q", line, want)
+		}
+	}
+	if strings.Contains(line, "51234") {
+		t.Errorf("summary should aggregate by host, not by ephemeral port: %q", line)
+	}
+	if _, ok := auth.flushUnauthenticated(); ok {
+		t.Fatal("second flush must find nothing pending")
+	}
+}
+
+func TestAuth_Enforced_RecordsNothing(t *testing.T) {
+	auth := newAuthenticator(authConfig{token: testToken})
+	auth.warnInterval = time.Hour
+	_ = auth.authorize("", "10.42.0.90:1", "/x/Y")
+	if _, ok := auth.flushUnauthenticated(); ok {
+		t.Fatal("enforced mode rejects; it must not accumulate allow-mode summaries")
 	}
 }
 

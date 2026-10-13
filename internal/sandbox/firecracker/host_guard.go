@@ -28,13 +28,11 @@ import (
 // rules. The per-VM DNS accepts network.go installs at position 1 match
 // port 53 only, so relative ordering between them is irrelevant.
 
-const (
-	// guestTapWildcard matches every per-VM TAP (see tapNameForVM).
-	guestTapWildcard = "tap-+"
-	// guestPoolCIDR is the /16 the per-VM /30s are carved from
-	// (see subnet_alloc.go).
-	guestPoolCIDR = "10.0.0.0/16"
-)
+// guestTapWildcard matches every per-VM TAP (see tapNameForVM). The
+// subnet rule uses the configured guest pool (guest_pool.go), so a host
+// whose own networks live in 10.0.0.0/16 can move the pool elsewhere
+// and keep kubelet and node traffic unaffected.
+const guestTapWildcard = "tap-+"
 
 // HostPortGuardRules returns the iptables argument lists that drop
 // guest-originated traffic to the given host TCP ports. Pure; safe to
@@ -63,7 +61,7 @@ func HostPortGuardRules(ports []int) [][]string {
 	dports := strings.Join(strs, ",")
 	return [][]string{
 		{"-I", "INPUT", "1", "-i", guestTapWildcard, "-p", "tcp", "-m", "multiport", "--dports", dports, "-j", "DROP"},
-		{"-I", "INPUT", "1", "-s", guestPoolCIDR, "-p", "tcp", "-m", "multiport", "--dports", dports, "-j", "DROP"},
+		{"-I", "INPUT", "1", "-s", GuestPoolCIDR(), "-p", "tcp", "-m", "multiport", "--dports", dports, "-j", "DROP"},
 	}
 }
 
