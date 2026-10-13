@@ -2147,6 +2147,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxMgr.SetManagedMachineProfilesRequired(managedGateway)
 		if agentsDB != nil {
 			sandboxMgr.SetDB(agentsDB)
+			// Tell firecracker agents which rootfs images are still
+			// referenced, so their rootfs GC keeps them. No-op for other
+			// backends. The pod name identifies this replica's report.
+			reporter, _ := os.Hostname()
+			sandboxMgr.StartRootfsReferenceReporter(ctx, reporter, []string{
+				strings.TrimSpace(os.Getenv("EVS_OPENAI_AGENTS_EXECUTOR_IMAGE")),
+			})
 		}
 		// Per-tenant sandbox resource caps from runtime_config.features.sandbox.
 		// Tenant values are clamped against the global cap (smaller wins),
