@@ -109,3 +109,57 @@ func recordWorkdirBytesFreed(bytes int64) {
 	}
 	workdirBytesFreed.Add(float64(bytes))
 }
+
+var (
+	// rootfsGCFiles counts rootfs GC decisions that removed (or, in dry
+	// run, would remove) a file, plus sweep and delete errors.
+	rootfsGCFiles = promauto.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "everstack",
+		Subsystem: "fcagent",
+		Name:      "rootfs_gc_files_total",
+		Help:      "Rootfs GC outcomes. Labels: outcome=deleted|would_delete|error.",
+	}, []string{"outcome"})
+
+	rootfsGCBytesFreed = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: "everstack",
+		Subsystem: "fcagent",
+		Name:      "rootfs_gc_bytes_freed_total",
+		Help:      "Allocated bytes of rootfs files deleted by the rootfs GC.",
+	})
+
+	// rootfsDirBytes is this environment's share of the VM store: the
+	// allocated size of the files in FC_ROOTFS_DIR after the last sweep.
+	// Reflinked extents shared with another env are counted in both.
+	rootfsDirBytes = promauto.NewGauge(prometheus.GaugeOpts{
+		Namespace: "everstack",
+		Subsystem: "fcagent",
+		Name:      "rootfs_dir_bytes",
+		Help:      "Allocated bytes of the files in FC_ROOTFS_DIR at the last rootfs GC sweep.",
+	})
+)
+
+// Pre-create every outcome series at 0 so increase() sees the first
+// error; a labelled counter that appears already at 1 is invisible to it.
+func init() {
+	for _, outcome := range []string{"deleted", "would_delete", "error"} {
+		rootfsGCFiles.WithLabelValues(outcome)
+	}
+}
+
+func recordRootfsGCOutcome(outcome string, n int) {
+	if n <= 0 {
+		return
+	}
+	rootfsGCFiles.WithLabelValues(outcome).Add(float64(n))
+}
+
+func recordRootfsGCBytesFreed(bytes int64) {
+	if bytes <= 0 {
+		return
+	}
+	rootfsGCBytesFreed.Add(float64(bytes))
+}
+
+func setRootfsDirBytes(bytes int64) {
+	rootfsDirBytes.Set(float64(bytes))
+}
