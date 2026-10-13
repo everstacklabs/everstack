@@ -506,12 +506,9 @@ func (vm *MicroVM) Destroy(ctx context.Context) error {
 // Tag identity stays on the row regardless of which file boots, so a
 // later `node.ext4` drop on the host is a zero-code change.
 func createRootfsOverlay(rootfsDir, vmWorkDir, imageName string, diskMB int64) (string, error) {
-	requestedTag := "base"
-	if imageName != "" {
-		if parts := strings.Split(imageName, ":"); len(parts) > 1 {
-			requestedTag = parts[len(parts)-1]
-		}
-	}
+	// RootfsTag is shared with the rootfs GC: the GC keeps exactly the
+	// files this resolves to, so the two must never diverge.
+	requestedTag := RootfsTag(imageName)
 
 	srcPath := filepath.Join(rootfsDir, requestedTag+".ext4")
 	if _, err := os.Stat(srcPath); err != nil {

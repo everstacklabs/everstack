@@ -13,6 +13,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // AgentServer implements the generated FirecrackerAgentServer gRPC interface.
@@ -22,6 +24,11 @@ type AgentServer struct {
 	backend  *firecracker.FirecrackerBackend
 	funcEnvs *FunctionEnvManager
 	nodeName string
+
+	// rootfsRefs collects the gateways' referenced-image reports for the
+	// rootfs GC. Created with the server so reports received before the
+	// GC starts are not lost.
+	rootfsRefs *firecracker.RootfsReferences
 }
 
 // NewAgentServer creates a new agent server wrapping the Firecracker backend.
@@ -34,9 +41,33 @@ type AgentServer struct {
 // never sees a nil backend.
 func NewAgentServer(backend *firecracker.FirecrackerBackend, nodeName string) *AgentServer {
 	return &AgentServer{
-		backend:  backend,
-		nodeName: nodeName,
+		backend:    backend,
+		nodeName:   nodeName,
+		rootfsRefs: firecracker.NewRootfsReferences(firecracker.DefaultRootfsReferenceMaxAge),
 	}
+}
+
+// RootfsReferences returns the store the rootfs GC reads gateway reports
+// from.
+func (s *AgentServer) RootfsReferences() *firecracker.RootfsReferences {
+	return s.rootfsRefs
+}
+
+// maxRootfsReferenceImages bounds one report. A gateway sends DISTINCT
+// image references, which number in the tens; the cap only stops a
+// misbehaving caller from growing agent memory without limit.
+const maxRootfsReferenceImages = 4096
+
+// ReportRootfsReferences records which rootfs images the calling
+// gateway still references. See RootfsReferences for how reports from
+// several gateways combine and expire.
+func (s *AgentServer) ReportRootfsReferences(_ context.Context, req *fcpb.ReportRootfsReferencesRequest) (*fcpb.Empty, error) {
+	if len(req.GetImages()) > maxRootfsReferenceImages {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"report names %d images, limit %d", len(req.GetImages()), maxRootfsReferenceImages)
+	}
+	s.rootfsRefs.Report(req.GetReporter(), req.GetImages())
+	return &fcpb.Empty{}, nil
 }
 
 // SetBackend installs the real backend after preflight succeeds.
