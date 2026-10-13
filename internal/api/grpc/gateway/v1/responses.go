@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -30,56 +31,182 @@ import (
 //
 // The store is per-process and not persisted, so there are no pre-existing
 // unowned rows to migrate: a deploy restarts the process with an empty map.
+// An entry expires responseStoreTTL after it was last written; expired
+// entries read as missing and are swept out on a later write.
 type responseStore struct {
 	mu        sync.RWMutex
-	responses map[string]map[string]*gw.CreateResponseResponse // owner -> id -> response
+	responses map[string]map[string]*storedResponse // owner -> id -> entry
+	// now is the store's clock (time.Now outside tests).
+	now       func() time.Time
+	lastSweep time.Time
 }
+
+// storedResponse is one stored response. history is, for a response made by
+// the chat-based fallback, the conversation the model was given before that
+// response's output (the earlier turns and the request's input, without
+// instructions), so a request chained to it with previous_response_id
+// replays the question along with the answer. refused, when set, marks a
+// response that was too large to keep: only the reason is held, and a chain
+// to it fails with that reason instead of silently losing the conversation.
+type storedResponse struct {
+	resp     *gw.CreateResponseResponse
+	history  []gw.Message
+	refused  error
+	storedAt time.Time
+}
+
+// responseStoreTTL is how long a stored response stays retrievable and
+// chainable after its last write. OpenAI keeps responses for 30 days; this
+// store is in process memory and lost on every deploy anyway, so it keeps
+// them for a day: long enough for any tool round trip or conversation in
+// progress, short enough that memory tracks recent traffic.
+const responseStoreTTL = 24 * time.Hour
+
+// responseSweepInterval bounds how often a write scans for expired entries.
+const responseSweepInterval = time.Minute
+
+// Per-response storage caps, checked when a conversation is written. A
+// response over a cap is not kept (see storeConversation). Variables so
+// tests can lower them.
+var (
+	// maxStoredToolOutputBytes caps one tool output in the stored
+	// conversation or output.
+	maxStoredToolOutputBytes = 1 << 20 // 1 MiB
+	// maxStoredConversationBytes caps the stored conversation and output of
+	// one response, as JSON.
+	maxStoredConversationBytes = 8 << 20 // 8 MiB
+)
 
 var globalResponseStore = newResponseStore()
 
 func newResponseStore() *responseStore {
-	return &responseStore{responses: make(map[string]map[string]*gw.CreateResponseResponse)}
+	return &responseStore{
+		responses: make(map[string]map[string]*storedResponse),
+		now:       time.Now,
+	}
 }
 
+// put writes entry under owner/id, stamping it and sweeping expired
+// entries when one is due. Caller holds rs.mu.
+func (rs *responseStore) put(owner, id string, entry *storedResponse) {
+	now := rs.now()
+	if now.Sub(rs.lastSweep) >= responseSweepInterval {
+		rs.sweep(now)
+	}
+	entry.storedAt = now
+	bucket, ok := rs.responses[owner]
+	if !ok {
+		bucket = make(map[string]*storedResponse)
+		rs.responses[owner] = bucket
+	}
+	bucket[id] = entry
+}
+
+// sweep deletes every expired entry. Caller holds rs.mu.
+func (rs *responseStore) sweep(now time.Time) {
+	rs.lastSweep = now
+	for owner, bucket := range rs.responses {
+		for id, entry := range bucket {
+			if rs.expired(entry, now) {
+				delete(bucket, id)
+			}
+		}
+		if len(bucket) == 0 {
+			delete(rs.responses, owner)
+		}
+	}
+}
+
+func (rs *responseStore) expired(entry *storedResponse, now time.Time) bool {
+	return now.Sub(entry.storedAt) >= responseStoreTTL
+}
+
+// lookup returns the live entry for owner/id, refused or not. Caller holds
+// rs.mu.
+func (rs *responseStore) lookup(owner, id string) (*storedResponse, bool) {
+	entry, ok := rs.responses[owner][id]
+	if !ok || rs.expired(entry, rs.now()) {
+		return nil, false
+	}
+	return entry, true
+}
+
+// Set stores resp, keeping the conversation already recorded for id.
 func (rs *responseStore) Set(owner, id string, resp *gw.CreateResponseResponse) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	bucket, ok := rs.responses[owner]
-	if !ok {
-		bucket = make(map[string]*gw.CreateResponseResponse)
-		rs.responses[owner] = bucket
+	entry := &storedResponse{resp: resp}
+	if prev, ok := rs.lookup(owner, id); ok && prev.refused == nil {
+		entry.history = prev.history
 	}
-	bucket[id] = resp
+	rs.put(owner, id, entry)
 }
 
+// SetConversation stores resp with the conversation that preceded its
+// output.
+func (rs *responseStore) SetConversation(owner, id string, resp *gw.CreateResponseResponse, history []gw.Message) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.put(owner, id, &storedResponse{resp: resp, history: history})
+}
+
+// Refuse records that response id was not kept, and why. Anything stored
+// for it before is dropped.
+func (rs *responseStore) Refuse(owner, id string, reason error) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.put(owner, id, &storedResponse{refused: reason})
+}
+
+// Get returns a stored response. A refused response reads as missing.
 func (rs *responseStore) Get(owner, id string) (*gw.CreateResponseResponse, bool) {
 	rs.mu.RLock()
 	defer rs.mu.RUnlock()
-	resp, ok := rs.responses[owner][id]
-	return resp, ok
+	entry, ok := rs.lookup(owner, id)
+	if !ok || entry.refused != nil {
+		return nil, false
+	}
+	return entry.resp, true
+}
+
+// Previous returns what a request chained to id needs: the response, the
+// conversation before its output, and, for a refused response, the reason.
+func (rs *responseStore) Previous(owner, id string) (resp *gw.CreateResponseResponse, history []gw.Message, refused error, ok bool) {
+	rs.mu.RLock()
+	defer rs.mu.RUnlock()
+	entry, ok := rs.lookup(owner, id)
+	if !ok {
+		return nil, nil, nil, false
+	}
+	return entry.resp, entry.history, entry.refused, true
 }
 
 func (rs *responseStore) Delete(owner, id string) bool {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	bucket := rs.responses[owner]
-	if _, ok := bucket[id]; !ok {
+	entry, ok := rs.lookup(owner, id)
+	if !ok {
 		return false
 	}
+	bucket := rs.responses[owner]
 	delete(bucket, id)
 	if len(bucket) == 0 {
 		delete(rs.responses, owner)
 	}
-	return true
+	return entry.refused == nil
 }
 
 func (rs *responseStore) List(owner string, limit int, after, before string) []*gw.CreateResponseResponse {
 	rs.mu.RLock()
 	defer rs.mu.RUnlock()
 
+	now := rs.now()
 	var results []*gw.CreateResponseResponse
-	for _, resp := range rs.responses[owner] {
-		results = append(results, resp)
+	for _, entry := range rs.responses[owner] {
+		if entry.refused != nil || rs.expired(entry, now) {
+			continue
+		}
+		results = append(results, entry.resp)
 		if limit > 0 && len(results) >= limit {
 			break
 		}
@@ -172,6 +299,88 @@ func (s *Server) lookupResponse(ctx context.Context, id string) (*gw.CreateRespo
 	return globalResponseStore.Get(owner, id)
 }
 
+// storeConversation records resp, with the conversation that preceded its
+// output, under the caller's tenant (a no-op without one on the shared
+// gateway, like storeResponse). A response whose tool outputs or whole
+// conversation exceed the storage caps is not kept: the request that made
+// it has already been answered, so it is not failed; instead a marker under
+// the same owner makes a later chain to it fail with the reason, rather
+// than continue with the conversation silently missing.
+func (s *Server) storeConversation(ctx context.Context, id string, resp *gw.CreateResponseResponse, history []gw.Message) {
+	if id == "" || resp == nil {
+		return
+	}
+	owner, ok := s.responseOwner(ctx)
+	if !ok {
+		return
+	}
+	if reason := conversationOverCap(history, resp.Output); reason != "" {
+		logger.WithFields("response_id", id, "reason", reason).Warn("gateway: response not stored: over the storage cap")
+		globalResponseStore.Refuse(owner, id, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"previous response %s was not stored: %s; send the conversation as input items instead of previous_response_id", id, reason)))
+		return
+	}
+	globalResponseStore.SetConversation(owner, id, resp, append([]gw.Message(nil), history...))
+}
+
+// conversationOverCap reports why a conversation and output are too large
+// to store, or "" when they fit.
+func conversationOverCap(history []gw.Message, output []gw.ResponseOutputItem) string {
+	toolOutputOver := func(n int) string {
+		return fmt.Sprintf("a tool output is %d bytes, over the %d-byte limit", n, maxStoredToolOutputBytes)
+	}
+	for _, m := range history {
+		if m.Role != gw.RoleTool {
+			continue
+		}
+		n := 0
+		for _, c := range m.Content {
+			if c.Text != nil {
+				n += len(*c.Text)
+			}
+		}
+		if n > maxStoredToolOutputBytes {
+			return toolOutputOver(n)
+		}
+	}
+	for _, item := range output {
+		if item.Type == "function_call_output" && len(item.Output) > maxStoredToolOutputBytes {
+			return toolOutputOver(len(item.Output))
+		}
+	}
+	h, _ := json.Marshal(history)
+	o, _ := json.Marshal(output)
+	if n := len(h) + len(o); n > maxStoredConversationBytes {
+		return fmt.Sprintf("its conversation is %d bytes, over the %d-byte limit", n, maxStoredConversationBytes)
+	}
+	return ""
+}
+
+// previousResponse returns the caller's response id and the conversation
+// before its output, for a request chained to it. A missing, expired or
+// foreign id is errPreviousResponseNotFound; a response that was too large
+// to store fails with the reason it was not kept.
+func (s *Server) previousResponse(ctx context.Context, id string) (*gw.CreateResponseResponse, []gw.Message, error) {
+	owner, ok := s.responseOwner(ctx)
+	if !ok {
+		return nil, nil, errPreviousResponseNotFound()
+	}
+	resp, history, refused, ok := globalResponseStore.Previous(owner, id)
+	if !ok {
+		return nil, nil, errPreviousResponseNotFound()
+	}
+	if refused != nil {
+		return nil, nil, refused
+	}
+	return resp, history, nil
+}
+
+// shouldStoreResponse reports whether a response is kept for retrieval and
+// chaining: unless the caller sent store:false, as in OpenAI's API.
+func shouldStoreResponse(req gw.CreateResponseRequest) bool {
+	return !req.StoreConfigured || req.Store
+}
+
 // errPreviousResponseNotFound is returned when previous_response_id does not
 // name a response the caller owns. A foreign id and a nonexistent id both
 // take this path, so the two are indistinguishable to the caller.
@@ -190,10 +399,8 @@ func (s *Server) authorizePreviousResponse(ctx context.Context, previousResponse
 	if previousResponseID == "" || !s.isSharedMode() {
 		return nil
 	}
-	if _, ok := s.lookupResponse(ctx, previousResponseID); !ok {
-		return errPreviousResponseNotFound()
-	}
-	return nil
+	_, _, err := s.previousResponse(ctx, previousResponseID)
+	return err
 }
 
 // CreateResponse implements the Responses API create endpoint.
@@ -304,7 +511,7 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 	// Record ownership of the streamed response so the tenant can retrieve
 	// it and chain from it (previous_response_id is gated on ownership on the
 	// shared gateway).
-	if streamID != "" {
+	if streamID != "" && shouldStoreResponse(req) {
 		lastSnapshot.ID = streamID
 		s.storeResponse(ctx, streamID, &lastSnapshot)
 	}
@@ -379,8 +586,10 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 		)
 	}
 
-	// Store the response
-	s.storeResponse(ctx, resp.ID, &resp)
+	// Store the response, unless the caller asked not to.
+	if shouldStoreResponse(req) {
+		s.storeResponse(ctx, resp.ID, &resp)
+	}
 
 	// Send the response
 	protoResp := convertResponseToProto(&resp)
@@ -393,22 +602,29 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	responseID := generateResponseID()
 	createdAt := time.Now().Unix()
 
-	// Convert inputs to chat messages
-	messages := s.convertInputsToMessages(req)
-
-	// If previous_response_id is provided, hydrate prior assistant messages so
-	// the fallback loop can continue the same thread.
+	// If previous_response_id is provided, hydrate the previous response's
+	// conversation (what it was given, then its output, tool calls and tool
+	// outputs included) so the fallback loop continues the same thread; then
+	// convert this request's inputs to chat messages after it.
+	// A previous response that is not stored (unknown, expired, another
+	// tenant's, or made with store:false) cannot be continued: the thread
+	// it names is not here to hydrate.
+	var messages []gw.Message
 	if req.PreviousResponseID != "" {
-		if prev, ok := s.lookupResponse(ctx, req.PreviousResponseID); ok && prev != nil {
-			previousMessages := responseOutputToMessages(prev.Output)
-			if len(previousMessages) > 0 {
-				messages = append(previousMessages, messages...)
-			}
-		} else {
-			logger.WithFields("previous_response_id", req.PreviousResponseID).
-				Debug("gateway: previous response not found in in-memory store")
+		prev, history, err := s.previousResponse(ctx, req.PreviousResponseID)
+		if err != nil {
+			return err
 		}
+		messages = append(messages, history...)
+		messages = appendResponseOutputMessages(messages, prev.Output)
 	}
+	messages = appendResponseInputMessages(messages, req.Input)
+
+	// save records the response with the conversation so far, so a request
+	// chained to it replays that ahead of its output. With store:false
+	// nothing is kept.
+	history := messages
+	persist := shouldStoreResponse(req)
 
 	// Add system instructions if provided
 	if req.Instructions != "" {
@@ -462,6 +678,12 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		Reasoning:          req.Reasoning,
 	}
 
+	save := func() {
+		if persist {
+			s.storeConversation(ctx, responseID, response, history)
+		}
+	}
+
 	// Send initial in_progress event
 	if err := stream.Send(convertResponseToProto(response)); err != nil {
 		return err
@@ -504,7 +726,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 				Code:    "chat_error",
 				Message: err.Error(),
 			}
-			s.storeResponse(ctx, responseID, response)
+			save()
 			return stream.Send(convertResponseToProto(response))
 		}
 
@@ -602,7 +824,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 			// No tool calls, or tool calls left to the caller: we're done.
 			response.Status = "completed"
 			response.Usage = responseUsageFromChat(&chatResp.Usage)
-			s.storeResponse(ctx, responseID, response)
+			save()
 			return stream.Send(convertResponseToProto(response))
 		}
 	}
@@ -612,7 +834,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	response.IncompleteDetails = &gw.IncompleteDetails{
 		Reason: "max_iterations_reached",
 	}
-	s.storeResponse(ctx, responseID, response)
+	save()
 	return stream.Send(convertResponseToProto(response))
 }
 
@@ -1017,52 +1239,121 @@ func resolveResponseHistoryLimit(truncation *gw.TruncationStrategy) int {
 	return limit
 }
 
+// truncateChatHistory keeps the last maxMessages messages (the system
+// message, if first, counts as one and is always kept). The cut never splits
+// a tool call from its results: when it would land on tool results, the
+// rest of that call/result group is dropped too, so the kept history does
+// not start with results whose call is gone. Dropping from the front never
+// separates a kept call from its later results. If dropping the group would
+// leave nothing after the system message, the whole group is kept instead,
+// over the cap.
 func truncateChatHistory(messages []gw.Message, maxMessages int) []gw.Message {
 	if maxMessages <= 0 || len(messages) <= maxMessages {
 		return messages
 	}
 
-	tail := messages[len(messages)-maxMessages+1:]
-	if len(messages) > 0 && messages[0].Role == gw.RoleSystem {
-		truncated := make([]gw.Message, 0, maxMessages)
+	floor := 0 // first droppable index
+	start := len(messages) - maxMessages
+	if messages[0].Role == gw.RoleSystem {
+		floor = 1
+		start++
+	}
+	cut := start
+	for cut < len(messages) && messages[cut].Role == gw.RoleTool {
+		cut++
+	}
+	if cut == len(messages) && start < len(messages) {
+		// Nothing but tool results would remain: back up to their call.
+		cut = start
+		for cut > floor && messages[cut].Role == gw.RoleTool {
+			cut--
+		}
+	}
+
+	if floor == 1 {
+		truncated := make([]gw.Message, 0, 1+len(messages)-cut)
 		truncated = append(truncated, messages[0])
-		truncated = append(truncated, tail...)
+		truncated = append(truncated, messages[cut:]...)
 		return truncated
 	}
-	return messages[len(messages)-maxMessages:]
+	return messages[cut:]
 }
 
-func responseOutputToMessages(items []gw.ResponseOutputItem) []gw.Message {
-	msgs := make([]gw.Message, 0, len(items))
+// appendResponseOutputMessages appends a response's output items to msgs as
+// chat messages: message items, function_call items as assistant tool
+// calls, and function_call_output items as tool messages, in order.
+func appendResponseOutputMessages(msgs []gw.Message, items []gw.ResponseOutputItem) []gw.Message {
 	for _, item := range items {
-		if item.Type != "message" || len(item.Content) == 0 {
-			continue
+		switch item.Type {
+		case "message":
+			if len(item.Content) == 0 {
+				continue
+			}
+			role := item.Role
+			if role == "" {
+				role = gw.RoleAssistant
+			}
+			msgs = append(msgs, gw.Message{
+				Role:    role,
+				Content: item.Content,
+			})
+		case "function_call":
+			msgs = appendFunctionCall(msgs, item.CallID, item.Name, item.Arguments)
+		case "function_call_output":
+			msgs = appendFunctionCallOutput(msgs, item.CallID, item.Output)
 		}
-		role := item.Role
-		if role == "" {
-			role = gw.RoleAssistant
-		}
-		msgs = append(msgs, gw.Message{
-			Role:    role,
-			Content: item.Content,
-		})
 	}
 	return msgs
 }
 
 // convertInputsToMessages converts ResponseInputs to chat Messages.
 func (s *Server) convertInputsToMessages(req gw.CreateResponseRequest) []gw.Message {
-	var messages []gw.Message
-	for _, input := range req.Input {
-		if input.Type == "message" {
-			msg := gw.Message{
+	return appendResponseInputMessages(nil, req.Input)
+}
+
+// appendResponseInputMessages appends Responses input items to msgs as chat
+// messages, with the same mapping as appendResponseOutputMessages.
+func appendResponseInputMessages(msgs []gw.Message, inputs []gw.ResponseInput) []gw.Message {
+	for _, input := range inputs {
+		switch input.Type {
+		case "message":
+			msgs = append(msgs, gw.Message{
 				Role:    input.Role,
 				Content: input.Content,
-			}
-			messages = append(messages, msg)
+			})
+		case "function_call":
+			msgs = appendFunctionCall(msgs, input.CallID, input.Name, input.Arguments)
+		case "function_call_output":
+			msgs = appendFunctionCallOutput(msgs, input.CallID, input.Output)
 		}
 	}
-	return messages
+	return msgs
+}
+
+// appendFunctionCall adds a function_call item to msgs as a tool call of an
+// assistant message. A call that directly follows an assistant message
+// (another call, or the turn's text) joins that message, so one model turn
+// stays one assistant message with all its tool calls, as in Chat
+// Completions.
+func appendFunctionCall(msgs []gw.Message, callID, name, arguments string) []gw.Message {
+	tc := gw.ToolCall{ID: callID, Type: "function", Function: gw.ToolCallFunction{Name: name, Arguments: arguments}}
+	if n := len(msgs); n > 0 && msgs[n-1].Role == gw.RoleAssistant {
+		last := msgs[n-1].ToolCalls
+		// Copy: the message may share its tool calls with a stored response.
+		msgs[n-1].ToolCalls = append(last[:len(last):len(last)], tc)
+		return msgs
+	}
+	return append(msgs, gw.Message{Role: gw.RoleAssistant, ToolCalls: []gw.ToolCall{tc}})
+}
+
+// appendFunctionCallOutput adds a function_call_output item to msgs as the
+// tool message answering call callID.
+func appendFunctionCallOutput(msgs []gw.Message, callID, output string) []gw.Message {
+	return append(msgs, gw.Message{
+		Role:       gw.RoleTool,
+		Content:    []gw.ContentPart{gw.Text(output)},
+		ToolCallID: callID,
+	})
 }
 
 // convertToToolDefinitions converts builtin and custom tools to ToolDefinitions.
@@ -1165,7 +1456,8 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 		TemperatureConfigured: msg.Temperature != nil,
 		TopP:                  float64(msg.GetTopP()),
 		TopPConfigured:        msg.TopP != nil,
-		Store:                 msg.Store,
+		Store:                 msg.GetStore(),
+		StoreConfigured:       msg.Store != nil,
 		PreviousResponseID:    msg.PreviousResponseId,
 		Stream:                msg.Stream,
 		Metadata:              msg.Metadata,
@@ -1174,9 +1466,13 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	// Convert inputs
 	for _, input := range msg.Input {
 		gwInput := gw.ResponseInput{
-			Type:   input.Type,
-			Role:   convertProtoRole(input.Role),
-			ItemID: input.ItemId,
+			Type:      input.Type,
+			Role:      convertProtoRole(input.Role),
+			ItemID:    input.ItemId,
+			CallID:    input.CallId,
+			Output:    input.Output,
+			Name:      input.Name,
+			Arguments: input.Arguments,
 		}
 		for _, content := range input.Content {
 			gwInput.Content = append(gwInput.Content, convertProtoContentPart(content))

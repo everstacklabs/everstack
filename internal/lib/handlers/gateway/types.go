@@ -541,10 +541,18 @@ type RerankResponse struct {
 
 // ResponseInput represents input for the Responses API.
 type ResponseInput struct {
-	Type    string        `json:"type"` // "message", "item_reference"
+	Type    string        `json:"type"` // "message", "item_reference", "function_call", "function_call_output"
 	Role    MessageRole   `json:"role,omitempty"`
 	Content []ContentPart `json:"content,omitempty"`
 	ItemID  string        `json:"item_id,omitempty"`
+	// CallID is the tool call a function_call or function_call_output item
+	// belongs to.
+	CallID string `json:"call_id,omitempty"`
+	// Output is a function_call_output item's result.
+	Output string `json:"output,omitempty"`
+	// Name and Arguments are a function_call item's function.
+	Name      string `json:"name,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
 }
 
 // BuiltInToolConfig represents configuration for built-in tools.
@@ -665,6 +673,7 @@ type CreateResponseRequest struct {
 	TopPConfigured        bool                `json:"-"`
 	Truncation            *TruncationStrategy `json:"truncation,omitempty"`
 	Store                 bool                `json:"store,omitempty"`
+	StoreConfigured       bool                `json:"-"`
 	PreviousResponseID    string              `json:"previous_response_id,omitempty"`
 	Stream                bool                `json:"stream,omitempty"`
 	Metadata              map[string]string   `json:"metadata,omitempty"`
