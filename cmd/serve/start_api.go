@@ -4696,6 +4696,9 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 				ServerCA:   cfg.FirecrackerAgent.TLSServerCA,
 				ServerName: cfg.FirecrackerAgent.TLSServerName,
 			}
+			// Env fallback (EVS_SANDBOX_FIRECRACKER_AGENT_AUTH_TOKEN) is
+			// applied inside sandboxfcagent.New so every caller gets it.
+			fcaCfg.AuthToken = cfg.FirecrackerAgent.AuthToken
 		}
 		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_SERVICE")); v != "" {
 			fcaCfg.Service = v
