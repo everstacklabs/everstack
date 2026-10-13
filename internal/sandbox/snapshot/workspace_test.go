@@ -1,0 +1,268 @@
+package snapshot
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/everstacklabs/everstack/internal/storage"
+)
+
+func writeTar(t *testing.T, size int) (string, []byte) {
+	t.Helper()
+	data := make([]byte, size)
+	if _, err := rand.Read(data); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "trooper.tar.gz")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p, data
+}
+
+func newTestWorkspaceStore(blob *memBlob) *ObjectStoreBacked {
+	s := NewFromObjectStore(blob, "bkt")
+	s.workspacePartSize = 1 << 10 // force multi-part uploads in tests
+	return s
+}
+
+func TestPutWorkspaceUploadsVerifiedObjectUnderTenantPrefix(t *testing.T) {
+	blob := newMemBlob()
+	s := newTestWorkspaceStore(blob)
+	path, data := writeTar(t, 5000)
+
+	ref, err := s.PutWorkspace(context.Background(), "tenant-a", "sbx-1", path)
+	if err != nil {
+		t.Fatalf("PutWorkspace: %v", err)
+	}
+	if !strings.HasPrefix(ref.Key, "tenants/tenant-a/sandboxes/sbx-1/workspace/") {
+		t.Fatalf("key %q is not under the tenant/sandbox workspace prefix", ref.Key)
+	}
+	if ref.SizeBytes != int64(len(data)) || len(ref.SHA256) != 64 {
+		t.Fatalf("ref = %+v, want size %d and a sha256", ref, len(data))
+	}
+	if !blob.has("bkt", ref.Key) {
+		t.Fatalf("object %q not stored", ref.Key)
+	}
+
+	parsed, ok, err := ParseWorkspaceRef(ref.String())
+	if err != nil || !ok || parsed != ref {
+		t.Fatalf("round trip: got %+v ok=%v err=%v, want %+v", parsed, ok, err, ref)
+	}
+
+	var out bytes.Buffer
+	if err := s.GetWorkspace(context.Background(), "tenant-a", "sbx-1", ref, &out); err != nil {
+		t.Fatalf("GetWorkspace: %v", err)
+	}
+	if !bytes.Equal(out.Bytes(), data) {
+		t.Fatal("downloaded workspace differs from the uploaded tarball")
+	}
+}
+
+func TestPutWorkspaceFailsWhenStoredBytesDoNotVerify(t *testing.T) {
+	blob := newMemBlob()
+	blob.corruptOnComplete = true
+	s := newTestWorkspaceStore(blob)
+	path, _ := writeTar(t, 3000)
+
+	_, err := s.PutWorkspace(context.Background(), "tenant-a", "sbx-1", path)
+	if err == nil {
+		t.Fatal("PutWorkspace succeeded although the stored object failed checksum verification")
+	}
+	if got := blob.keys("bkt"); len(got) != 0 {
+		t.Fatalf("unverified object left behind: %v", got)
+	}
+}
+
+func TestPutWorkspaceReportsUploadFailure(t *testing.T) {
+	blob := newMemBlob()
+	blob.failUploadPart = storage.NewOperationError("upload multipart part", storage.ErrorUnavailable, true, "", 503)
+	s := newTestWorkspaceStore(blob)
+	path, _ := writeTar(t, 3000)
+
+	if _, err := s.PutWorkspace(context.Background(), "tenant-a", "sbx-1", path); err == nil {
+		t.Fatal("PutWorkspace succeeded although the upload failed")
+	}
+}
+
+func TestGetWorkspaceChecksumMismatch(t *testing.T) {
+	blob := newMemBlob()
+	s := newTestWorkspaceStore(blob)
+	path, _ := writeTar(t, 4000)
+	ref, err := s.PutWorkspace(context.Background(), "tenant-a", "sbx-1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("bytes corrupted in storage", func(t *testing.T) {
+		blob.corruptOnGet[ref.Key] = true
+		defer delete(blob.corruptOnGet, ref.Key)
+		err := s.GetWorkspace(context.Background(), "tenant-a", "sbx-1", ref, &bytes.Buffer{})
+		if !errors.Is(err, ErrWorkspaceCorrupt) {
+			t.Fatalf("err = %v, want ErrWorkspaceCorrupt", err)
+		}
+	})
+	t.Run("ref digest does not match object", func(t *testing.T) {
+		bad := ref
+		bad.SHA256 = strings.Repeat("0", 64)
+		err := s.GetWorkspace(context.Background(), "tenant-a", "sbx-1", bad, &bytes.Buffer{})
+		if !errors.Is(err, ErrWorkspaceCorrupt) {
+			t.Fatalf("err = %v, want ErrWorkspaceCorrupt", err)
+		}
+	})
+	t.Run("ref size does not match object", func(t *testing.T) {
+		bad := ref
+		bad.SizeBytes++
+		err := s.GetWorkspace(context.Background(), "tenant-a", "sbx-1", bad, &bytes.Buffer{})
+		if !errors.Is(err, ErrWorkspaceCorrupt) {
+			t.Fatalf("err = %v, want ErrWorkspaceCorrupt", err)
+		}
+	})
+}
+
+func TestGetWorkspaceMissingObject(t *testing.T) {
+	s := newTestWorkspaceStore(newMemBlob())
+	ref := WorkspaceRef{
+		Key:       WorkspacePrefix("tenant-a", "sbx-1") + "gone.tar.gz",
+		SHA256:    strings.Repeat("a", 64),
+		SizeBytes: 10,
+	}
+	err := s.GetWorkspace(context.Background(), "tenant-a", "sbx-1", ref, &bytes.Buffer{})
+	if !errors.Is(err, ErrSnapshotMissing) {
+		t.Fatalf("err = %v, want ErrSnapshotMissing", err)
+	}
+}
+
+func TestWorkspaceTenantKeyIsolation(t *testing.T) {
+	blob := newMemBlob()
+	s := newTestWorkspaceStore(blob)
+	path, _ := writeTar(t, 2000)
+	refA, err := s.PutWorkspace(context.Background(), "tenant-a", "sbx-1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A ref recorded for tenant A must never be readable on behalf of
+	// another tenant or another sandbox, even if the ref string is copied.
+	for _, tc := range []struct{ tenant, sandbox string }{
+		{"tenant-b", "sbx-1"},
+		{"tenant-a", "sbx-2"},
+		{"tenant", "a/sandboxes/sbx-1"},
+	} {
+		err := s.GetWorkspace(context.Background(), tc.tenant, tc.sandbox, refA, &bytes.Buffer{})
+		if !errors.Is(err, ErrWorkspaceRefForeign) && !errors.Is(err, ErrInvalidWorkspaceOwner) {
+			t.Fatalf("GetWorkspace(%q,%q) err = %v, want a foreign-ref rejection", tc.tenant, tc.sandbox, err)
+		}
+	}
+
+	// Traversal in the ref key is rejected even under the right prefix.
+	trav := refA
+	trav.Key = WorkspacePrefix("tenant-a", "sbx-1") + "../../../../tenant-b/sandboxes/sbx-9/workspace/x.tar.gz"
+	if err := s.GetWorkspace(context.Background(), "tenant-a", "sbx-1", trav, &bytes.Buffer{}); !errors.Is(err, ErrWorkspaceRefForeign) {
+		t.Fatalf("traversal err = %v, want ErrWorkspaceRefForeign", err)
+	}
+
+	// Unsafe owner segments are refused on upload.
+	for _, tc := range []struct{ tenant, sandbox string }{
+		{"", "sbx"}, {"t", ""}, {"a/b", "sbx"}, {"t", ".."}, {"..", "s"}, {"t", "s b"},
+	} {
+		if _, err := s.PutWorkspace(context.Background(), tc.tenant, tc.sandbox, path); !errors.Is(err, ErrInvalidWorkspaceOwner) {
+			t.Fatalf("PutWorkspace(%q,%q) err = %v, want ErrInvalidWorkspaceOwner", tc.tenant, tc.sandbox, err)
+		}
+	}
+}
+
+func TestPruneWorkspacesKeepsOnlyLatest(t *testing.T) {
+	blob := newMemBlob()
+	s := newTestWorkspaceStore(blob)
+	ctx := context.Background()
+	path, _ := writeTar(t, 1500)
+
+	old, err := s.PutWorkspace(ctx, "tenant-a", "sbx-1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Legacy archive key from the pre-fix archive path.
+	blob.put("bkt", key("tenant-a", "sbx-1", KindWorkspace), []byte("legacy"), "")
+	// Another sandbox of the same tenant must be untouched.
+	other, err := s.PutWorkspace(ctx, "tenant-a", "sbx-2", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := s.PutWorkspace(ctx, "tenant-a", "sbx-1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.PruneWorkspaces(ctx, "tenant-a", "sbx-1", latest); err != nil {
+		t.Fatalf("PruneWorkspaces: %v", err)
+	}
+	if blob.has("bkt", old.Key) || blob.has("bkt", key("tenant-a", "sbx-1", KindWorkspace)) {
+		t.Fatalf("older tarballs survived prune: %v", blob.keys("bkt"))
+	}
+	if !blob.has("bkt", latest.Key) || !blob.has("bkt", other.Key) {
+		t.Fatalf("prune removed the latest or another sandbox's tarball: %v", blob.keys("bkt"))
+	}
+}
+
+func TestDeleteRemovesWorkspaceTarballs(t *testing.T) {
+	blob := newMemBlob()
+	s := newTestWorkspaceStore(blob)
+	ctx := context.Background()
+	path, _ := writeTar(t, 1500)
+
+	ref, err := s.PutWorkspace(ctx, "tenant-a", "sbx-1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob.put("bkt", key("tenant-a", "sbx-1", KindWorkspace), []byte("legacy"), "")
+	blob.put("bkt", manifestKey("tenant-a", "sbx-1"), []byte("{}"), "")
+	keep, err := s.PutWorkspace(ctx, "tenant-b", "sbx-1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Delete(ctx, "tenant-a", "sbx-1"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	for _, k := range blob.keys("bkt") {
+		if strings.HasPrefix(k, "tenants/tenant-a/sandboxes/sbx-1/") {
+			t.Fatalf("Delete left %q behind (ref was %q)", k, ref.Key)
+		}
+	}
+	if !blob.has("bkt", keep.Key) {
+		t.Fatal("Delete removed another tenant's workspace")
+	}
+}
+
+func TestParseWorkspaceRef(t *testing.T) {
+	if _, ok, err := ParseWorkspaceRef("/tmp/everstack/sandboxes/x/trooper.tar.gz"); ok || err != nil {
+		t.Fatalf("local path: ok=%v err=%v, want not an object ref", ok, err)
+	}
+	if _, ok, err := ParseWorkspaceRef(string(KindWorkspace)); ok || err != nil {
+		t.Fatalf("legacy marker: ok=%v err=%v, want not an object ref", ok, err)
+	}
+	for _, bad := range []string{
+		workspaceRefScheme + "k",
+		workspaceRefScheme + "k#sha256=zz&size=1",
+		workspaceRefScheme + "k#sha256=" + strings.Repeat("a", 64) + "&size=-1",
+		workspaceRefScheme + "#sha256=" + strings.Repeat("a", 64) + "&size=1",
+	} {
+		if _, ok, err := ParseWorkspaceRef(bad); !ok || err == nil {
+			t.Fatalf("ParseWorkspaceRef(%q) ok=%v err=%v, want a parse error", bad, ok, err)
+		}
+	}
+}
+
+func TestDisabledStoreIsNotAWorkspaceStore(t *testing.T) {
+	var s Store = NewDisabled()
+	if _, ok := s.(WorkspaceStore); ok {
+		t.Fatal("Disabled must not satisfy WorkspaceStore: callers rely on that to detect unconfigured persistence")
+	}
+}

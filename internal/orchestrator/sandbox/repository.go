@@ -72,7 +72,11 @@ type Row struct {
 	WorkspaceArchiveRef  sql.NullString `db:"workspace_archive_ref"`  // object-storage marker written at archive
 	// Recoverable error state plumbing.
 	ErrorReason sql.NullString `db:"error_reason"`
-	ErrorAt     sql.NullTime   `db:"error_at"`
+	// Notice is a customer-facing reason Step attaches to a transition.
+	// Not a column: ApplyTransition writes it to error_reason (and stamps
+	// error_at) for this transition only; empty clears both as before.
+	Notice  string       `db:"-"`
+	ErrorAt sql.NullTime `db:"error_at"`
 	// RecoveryAttempts counts consecutive auto-recovery attempts
 	// (RecoveryChecker) that have not yet produced a successful
 	// convergence. Distinct from ReconcileAttempts (the per-convergence
