@@ -75,8 +75,9 @@ func TestRecoveryCheckerSkipsRestoreFailedRows(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectQuery(`pg_try_advisory_xact_lock`).
 		WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
-	mock.ExpectQuery(`(?s)FROM sandbox_instances.*lifecycle_state = 'error'.*COALESCE\(error, ''\) NOT LIKE \$5`).
-		WithArgs(rc.MaxAttempts, rc.MaxBackoff.Seconds(), rc.BaseBackoff.Seconds(), rc.BatchLimit, "workspace_restore_failed%").
+	mock.ExpectQuery(`(?s)FROM sandbox_instances.*lifecycle_state = 'error'.*COALESCE\(error, ''\) NOT LIKE \$5.*COALESCE\(error, ''\) NOT LIKE \$6`).
+		WithArgs(rc.MaxAttempts, rc.MaxBackoff.Seconds(), rc.BaseBackoff.Seconds(), rc.BatchLimit,
+			"workspace_restore_failed%", "workspace_needs_attention%").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "desired_state", "recovery_attempts"}))
 	mock.ExpectRollback()
 

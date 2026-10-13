@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,10 @@ const (
 	// WorkspaceErrorCodeTooLarge prefixes sandbox_instances.error for a
 	// sleep refused because the workspace is over the cap.
 	WorkspaceErrorCodeTooLarge = "workspace_too_large"
+	// WorkspaceErrorCodeNeedsAttention prefixes sandbox_instances.error for
+	// a sandbox automatic cleanup refused to touch because object storage
+	// holds its only workspace copy. Also skipped by the recovery checker.
+	WorkspaceErrorCodeNeedsAttention = "workspace_needs_attention"
 
 	// RestoreFailedCustomerMessage is shown to the customer (error_reason)
 	// when a wake cannot restore the saved workspace.
@@ -267,7 +272,7 @@ func (m *SandboxManager) materializeWorkspace(ctx context.Context, tenantID, san
 		}
 	}
 	if len(refs) == 0 {
-		return "", false, nil
+		return m.adoptLatestWorkspaceForRestore(ctx, tenantID, sandboxID)
 	}
 
 	var transient error
@@ -290,6 +295,99 @@ func (m *SandboxManager) materializeWorkspace(ctx context.Context, tenantID, san
 	logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID, "detail", detail).
 		Error("sandbox_executor: saved workspace could not be restored; refusing to wake with an empty workspace")
 	return "", false, NewWorkspaceRestoreFailed(detail)
+}
+
+// adoptLatestWorkspaceForRestore covers a row that carries no workspace
+// ref although a verified generation exists in object storage: the stop
+// uploaded it and destroyed the VM, but the row write-back was lost.
+// Consumed generations are deleted once a wake commits (see
+// ReleaseConsumedWorkspace), so any generation found here was written
+// after the sandbox last woke and is its newest durable workspace.
+func (m *SandboxManager) adoptLatestWorkspaceForRestore(ctx context.Context, tenantID, sandboxID string) (string, bool, error) {
+	ws, ok := m.workspaceStore()
+	if !ok {
+		return "", false, nil
+	}
+	found := false
+	var adopted snapshot.WorkspaceRef
+	path, downloaded, err := m.downloadWorkspace(ctx, sandboxID, func(ctx context.Context, f *os.File) error {
+		ref, fnd, err := ws.LatestWorkspace(ctx, tenantID, sandboxID, f)
+		found, adopted = fnd, ref
+		return err
+	})
+	if err != nil {
+		if isPermanentWorkspaceFetchError(err) {
+			logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID, "error", err.Error()).
+				Error("sandbox_executor: an unreferenced workspace exists but cannot be verified; refusing to wake with an empty workspace")
+			return "", false, NewWorkspaceRestoreFailed("unreferenced workspace generation failed verification: " + err.Error())
+		}
+		return "", false, fmt.Errorf("look up stored workspace: %w", err)
+	}
+	if !found {
+		_ = os.Remove(path)
+		return "", false, nil
+	}
+	logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID, "size_bytes", adopted.SizeBytes).
+		Warn("sandbox_executor: row had no workspace ref; adopted the newest verified generation from object storage")
+	return path, downloaded, nil
+}
+
+// adoptLatestWorkspaceRef returns the ref of the newest verified
+// generation without keeping its bytes ("" when none). Used by a stop
+// retry whose guest is already gone: the previous attempt may have
+// uploaded the workspace before its row write was lost.
+func (m *SandboxManager) adoptLatestWorkspaceRef(ctx context.Context, tenantID, sandboxID string) (string, error) {
+	ws, ok := m.workspaceStore()
+	if !ok {
+		return "", nil
+	}
+	ref, found, err := ws.LatestWorkspace(ctx, tenantID, sandboxID, io.Discard)
+	if err != nil {
+		if isPermanentWorkspaceFetchError(err) {
+			// The wake path repeats the lookup and fails loudly.
+			logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID, "error", err.Error()).
+				Error("sandbox_executor: stored workspace generation failed verification during stop")
+			return "", nil
+		}
+		return "", fmt.Errorf("look up stored workspace: %w", err)
+	}
+	if !found {
+		return "", nil
+	}
+	logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID).
+		Warn("sandbox_executor: guest gone on stop retry; adopted the workspace a previous attempt already persisted")
+	return ref.String(), nil
+}
+
+// ReleaseConsumedWorkspace deletes the sandbox's workspace generations once
+// a wake has committed (the reconciler calls it after the reviving to
+// running write). This keeps "a generation exists" meaning "written since
+// the last wake", which the adoption and reaper guards rely on.
+func (m *SandboxManager) ReleaseConsumedWorkspace(ctx context.Context, sandboxID, tenantID string) error {
+	ws, ok := m.workspaceStore()
+	if !ok {
+		return nil
+	}
+	owner := m.resolveTenantID(ctx, sandboxID, tenantID)
+	if owner == "" {
+		return fmt.Errorf("release workspace: no tenant for sandbox %s", sandboxID)
+	}
+	return ws.PruneWorkspaces(ctx, owner, sandboxID, snapshot.WorkspaceRef{})
+}
+
+// HasDurableWorkspace reports whether object storage holds a workspace
+// generation written since the sandbox last woke. Automatic cleanup must
+// not terminate such a sandbox: terminate deletes the only copy.
+func (m *SandboxManager) HasDurableWorkspace(ctx context.Context, sandboxID string) (bool, error) {
+	ws, ok := m.workspaceStore()
+	if !ok {
+		return false, nil
+	}
+	owner := m.resolveTenantID(ctx, sandboxID, "")
+	if owner == "" {
+		return false, fmt.Errorf("no tenant for sandbox %s", sandboxID)
+	}
+	return ws.HasWorkspace(ctx, owner, sandboxID)
 }
 
 func (m *SandboxManager) fetchWorkspaceRef(ctx context.Context, tenantID, sandboxID, ref string) (string, bool, error) {

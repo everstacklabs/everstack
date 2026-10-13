@@ -72,6 +72,12 @@ type Row struct {
 	WorkspaceArchiveRef  sql.NullString `db:"workspace_archive_ref"`  // object-storage marker written at archive
 	// Recoverable error state plumbing.
 	ErrorReason sql.NullString `db:"error_reason"`
+	// OverrideDesired is set by Step when it deliberately changes
+	// desired_state (a refused sleep). Otherwise ApplyTransition keeps the
+	// column's current value, so a user request that arrived while the
+	// step ran (a wake during a stop) is not overwritten by the claimed
+	// copy. Not a column.
+	OverrideDesired bool `db:"-"`
 	// Notice is a customer-facing reason Step attaches to a transition.
 	// Not a column: ApplyTransition writes it to error_reason (and stamps
 	// error_at) for this transition only; empty clears both as before.
@@ -510,11 +516,80 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// desired_state is re-read under the row lock: a user request that
+	// landed while Step ran (Stop/Revive/Terminate via SetDesiredState) is
+	// kept unless Step deliberately overrode it ($14). If the committed
+	// quiescent state then disagrees with that desire, the row advances
+	// straight to the matching convergence state (same mapping as
+	// SetDesiredState) so the request is acted on, not dropped. Example:
+	// a wake requested during a stop commits sleeping then reviving,
+	// waking from the workspace the stop just uploaded.
+	const q = `
+		WITH cur AS (
+		    SELECT id,
+		           CASE WHEN $14::boolean THEN $4::text ELSE desired_state END AS eff
+		    FROM sandbox_instances
+		    WHERE id = $1
+		    FOR UPDATE
+		), nxt AS (
+		    SELECT id, eff,
+		           CASE
+		               WHEN $2::text = 'sleeping' AND eff = 'running'     THEN 'reviving'
+		               WHEN $2::text = 'sleeping' AND eff = 'archived'    THEN 'archiving'
+		               WHEN $2::text = 'archived' AND eff = 'running'     THEN 'reviving'
+		               WHEN $2::text = 'running'  AND eff = 'sleeping'    THEN 'stopping'
+		               WHEN $2::text IN ('running', 'sleeping', 'archived') AND eff = 'terminated' THEN 'terminating'
+		               ELSE $2::text
+		           END AS state
+		    FROM cur
+		)
+		UPDATE sandbox_instances si
+		SET lifecycle_state     = nxt.state,
+		    status              = CASE WHEN nxt.state <> $2::text THEN nxt.state ELSE $3 END,
+		    desired_state       = nxt.eff,
+		    container_id        = $5,
+		    agent_target        = $6,
+		    error               = $7,
+		    reconcile_after     = CASE WHEN nxt.state <> $2::text THEN NOW() ELSE $8 END,
+		    workspace_snapshot_ref = $9,
+		    workspace_archive_ref  = $10,
+		    reconcile_attempts  = 0,
+		    -- Forward progress clears the auto-recovery counter: any
+		    -- successful transition (incl. error→reviving→running) means
+		    -- the row is healthy again, so a future death starts clean.
+		    recovery_attempts   = 0,
+		    reconcile_locked_by = NULL,
+		    reconcile_locked_at = NULL,
+		    error_reason        = NULLIF($13::text, ''),
+		    error_at            = CASE WHEN $13::text <> '' THEN NOW() ELSE NULL END,
+		    stopped_at          = CASE
+		        WHEN $2::text = 'sleeping' THEN NOW()
+		        WHEN $2::text = 'running'  THEN NULL
+		        ELSE si.stopped_at END,
+		    archived_at         = CASE
+		        WHEN $2::text = 'archived' THEN NOW()
+		        WHEN $2::text = 'running'  THEN NULL
+		        ELSE si.archived_at END,
+		    billing_started_at = CASE
+		        WHEN $2::text = 'running' AND si.lifecycle_state IS DISTINCT FROM 'running'
+		            THEN COALESCE($12, NOW())
+		        WHEN $2::text IN ('sleeping', 'archived', 'terminated') THEN NULL
+		        ELSE si.billing_started_at END,
+		    billing_ended_at = CASE
+		        WHEN $2::text = 'running' AND si.lifecycle_state IS DISTINCT FROM 'running' THEN NULL
+		        WHEN $2::text IN ('sleeping', 'archived', 'terminated') THEN NULL
+		        ELSE si.billing_ended_at END,
+		    last_used_at        = CASE WHEN $2::text = 'running' THEN NOW() ELSE si.last_used_at END,
+		    updated_at          = NOW()
+		FROM nxt
+		WHERE si.id = nxt.id AND ($11 = '' OR si.reconcile_locked_by = $11)
+		RETURNING si.lifecycle_state`
+	var committedState string
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrLeaseLost
+	}
 	if err != nil {
 		return fmt.Errorf("ApplyTransition: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrLeaseLost
 	}
 
 	// Issue-9: derive agent lifecycle from sandbox lifecycle. Best-
@@ -523,7 +598,7 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 	// rather have a slightly stale agent_definitions row than a wedged
 	// reconciler). Logged but not surfaced.
 	if next.AgentID.Valid && next.AgentID.String != "" {
-		if err := r.applyAgentLifecycleInTx(ctx, tx, next.AgentID.String, next.LifecycleState); err != nil {
+		if err := r.applyAgentLifecycleInTx(ctx, tx, next.AgentID.String, committedState); err != nil {
 			// We could log here; keep the repo dependency-free and let
 			// callers wrap with their own logger if needed.
 			_ = err

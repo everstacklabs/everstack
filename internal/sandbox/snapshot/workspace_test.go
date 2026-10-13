@@ -266,3 +266,57 @@ func TestDisabledStoreIsNotAWorkspaceStore(t *testing.T) {
 		t.Fatal("Disabled must not satisfy WorkspaceStore: callers rely on that to detect unconfigured persistence")
 	}
 }
+
+// A lost write-back leaves a verified generation in storage that no row
+// references. LatestWorkspace must find the newest one and verify it.
+func TestLatestWorkspaceAdoptsNewestVerifiedGeneration(t *testing.T) {
+	blob := newMemBlob()
+	s := newTestWorkspaceStore(blob)
+	ctx := context.Background()
+
+	if _, found, err := s.LatestWorkspace(ctx, "tenant-a", "sbx-1", &bytes.Buffer{}); found || err != nil {
+		t.Fatalf("empty prefix: found=%v err=%v, want not found", found, err)
+	}
+	if has, err := s.HasWorkspace(ctx, "tenant-a", "sbx-1"); has || err != nil {
+		t.Fatalf("HasWorkspace on empty prefix = %v, %v", has, err)
+	}
+
+	oldPath, _ := writeTar(t, 1000)
+	if _, err := s.PutWorkspace(ctx, "tenant-a", "sbx-1", oldPath); err != nil {
+		t.Fatal(err)
+	}
+	newPath, newData := writeTar(t, 1200)
+	newest, err := s.PutWorkspace(ctx, "tenant-a", "sbx-1", newPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another tenant's newer object under a similar id must not be seen.
+	if _, err := s.PutWorkspace(ctx, "tenant-b", "sbx-1", newPath); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	ref, found, err := s.LatestWorkspace(ctx, "tenant-a", "sbx-1", &out)
+	if err != nil || !found {
+		t.Fatalf("LatestWorkspace: found=%v err=%v", found, err)
+	}
+	if ref != newest || !bytes.Equal(out.Bytes(), newData) {
+		t.Fatalf("adopted %+v, want the newest generation %+v", ref, newest)
+	}
+	if has, err := s.HasWorkspace(ctx, "tenant-a", "sbx-1"); !has || err != nil {
+		t.Fatalf("HasWorkspace = %v, %v, want true", has, err)
+	}
+
+	blob.corruptOnGet[newest.Key] = true
+	if _, _, err := s.LatestWorkspace(ctx, "tenant-a", "sbx-1", &bytes.Buffer{}); !errors.Is(err, ErrWorkspaceCorrupt) {
+		t.Fatalf("corrupt newest generation err = %v, want ErrWorkspaceCorrupt", err)
+	}
+	delete(blob.corruptOnGet, newest.Key)
+
+	if err := s.PruneWorkspaces(ctx, "tenant-a", "sbx-1", WorkspaceRef{}); err != nil {
+		t.Fatal(err)
+	}
+	if has, _ := s.HasWorkspace(ctx, "tenant-a", "sbx-1"); has {
+		t.Fatal("prune with a zero keep must delete every generation")
+	}
+}

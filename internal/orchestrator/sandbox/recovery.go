@@ -124,6 +124,7 @@ func (rc *RecoveryChecker) tick(ctx context.Context) {
 		  -- A lost or corrupt saved workspace is permanent: re-running the
 		  -- revive cannot bring the data back. Leave it for a human.
 		  AND COALESCE(error, '') NOT LIKE $5
+		  AND COALESCE(error, '') NOT LIKE $6
 		  AND COALESCE(recovery_attempts, 0) < $1
 		  AND (error_at IS NULL
 		       OR error_at < NOW() - make_interval(
@@ -140,7 +141,7 @@ func (rc *RecoveryChecker) tick(ctx context.Context) {
 	var rows []errRow
 	if err := tx.SelectContext(ctx, &rows, q,
 		rc.MaxAttempts, rc.MaxBackoff.Seconds(), rc.BaseBackoff.Seconds(), rc.BatchLimit,
-		sandbox.WorkspaceErrorCodeRestoreFailed+"%"); err != nil {
+		sandbox.WorkspaceErrorCodeRestoreFailed+"%", sandbox.WorkspaceErrorCodeNeedsAttention+"%"); err != nil {
 		logger.WithFields("error", err.Error()).
 			Warn("sandbox_recovery_checker: query failed")
 		return

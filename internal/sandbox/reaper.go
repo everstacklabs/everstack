@@ -174,6 +174,9 @@ func (r *Reaper) sweep() {
 		if err == nil && len(failedIDs) > 0 {
 			logger.WithFields("count", len(failedIDs)).Info("sandbox_reaper: terminating failed sandboxes")
 			for _, sbxID := range failedIDs {
+				if r.manager.holdForAttentionIfWorkspaceStored(ctx, sbxID) {
+					continue
+				}
 				if err := r.manager.TerminateSandbox(ctx, sbxID); err != nil {
 					// Backend call probably fails because the actual
 					// VM/pod is long gone. Force the DB row to
@@ -192,16 +195,22 @@ func (r *Reaper) sweep() {
 			}
 		}
 
-		// Pass 4: Stuck intermediate states → force to failed (for >10min stuck)
+		// Pass 4: Stuck intermediate states → force to failed. The
+		// threshold must exceed the longest legitimate stop or wake
+		// (lease plus step budget, which now includes moving the
+		// workspace to or from object storage); see stuckTransitionAfter.
 		var stuckIDs []string
 		err = r.manager.db.SelectContext(ctx, &stuckIDs, `
 			SELECT id FROM sandbox_instances
 			WHERE lifecycle_state IN ('stopping', 'reviving')
-			  AND updated_at < NOW() - INTERVAL '10 minutes'
-			LIMIT 50`)
+			  AND updated_at < NOW() - make_interval(secs => $1)
+			LIMIT 50`, stuckTransitionAfter.Seconds())
 		if err == nil && len(stuckIDs) > 0 {
 			logger.WithFields("count", len(stuckIDs)).Info("sandbox_reaper: force-failing stuck intermediate sandboxes")
 			for _, sbxID := range stuckIDs {
+				if r.manager.holdForAttentionIfWorkspaceStored(ctx, sbxID) {
+					continue
+				}
 				r.manager.compensateLifecycle(ctx, sbxID, LifecycleFailed, LifecycleStopping, LifecycleReviving)
 			}
 		}
@@ -219,6 +228,54 @@ func (r *Reaper) sweep() {
 			}
 		}
 	}
+}
+
+// stuckTransitionAfter is how long a row may sit in stopping or reviving
+// before the reaper treats it as stuck. It must exceed the reconciler's
+// lease (6 min) plus its transfer step budget (5 min), or a slow but
+// healthy workspace upload or download would be failed mid-flight.
+const stuckTransitionAfter = 20 * time.Minute
+
+// NeedsAttentionWorkspaceMessage is the customer-facing reason for a
+// sandbox held back from automatic cleanup because its saved workspace
+// is the only copy.
+const NeedsAttentionWorkspaceMessage = "This sandbox needs attention: a lifecycle operation did not finish, and its saved /workspace is still stored. " +
+	"We kept it instead of cleaning it up. Contact support to recover it, or delete the sandbox if you no longer need it."
+
+// holdForAttentionIfWorkspaceStored parks the sandbox in error instead of
+// letting automatic cleanup fail or terminate it while object storage
+// holds a workspace written since its last wake: terminate would delete
+// that only copy. Returns true when the sandbox was held (or the check
+// failed, which is treated as "hold" so cleanup never deletes on doubt).
+func (m *SandboxManager) holdForAttentionIfWorkspaceStored(ctx context.Context, sandboxID string) bool {
+	has, err := m.HasDurableWorkspace(ctx, sandboxID)
+	if err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_reaper: could not check for a stored workspace; skipping cleanup of this sandbox")
+		return true
+	}
+	if !has {
+		return false
+	}
+	if m.db != nil {
+		if _, err := m.db.ExecContext(ctx, `
+			UPDATE sandbox_instances
+			SET lifecycle_state = 'error',
+			    status          = 'error',
+			    error           = $2,
+			    error_reason    = $3,
+			    error_at        = NOW(),
+			    updated_at      = NOW()
+			WHERE id = $1`, sandboxID,
+			WorkspaceErrorCodeNeedsAttention+": automatic cleanup skipped; stored workspace is the only copy",
+			NeedsAttentionWorkspaceMessage); err != nil {
+			logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+				Warn("sandbox_reaper: failed to mark sandbox for attention")
+		}
+	}
+	logger.WithFields("sandbox_id", sandboxID).
+		Error("sandbox_reaper: sandbox has a stored workspace; marked for attention instead of failing or terminating it")
+	return true
 }
 
 // Stop shuts down the reaper goroutine and waits for it to finish.

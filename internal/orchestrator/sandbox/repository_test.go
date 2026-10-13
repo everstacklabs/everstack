@@ -66,7 +66,7 @@ func TestApplyTransitionMaintainsLifecycleTimestamps(t *testing.T) {
 	// SQL must stamp stopped_at on sleeping, clear stopped_at and
 	// archived_at on running, and clear the error breadcrumbs.
 	mock.ExpectBegin()
-	mock.ExpectExec(`(?s)UPDATE sandbox_instances.*error_reason\s*=\s*NULLIF\(\$13::text, ''\).*error_at\s*=\s*CASE WHEN \$13::text <> '' THEN NOW\(\) ELSE NULL END.*stopped_at\s*=\s*CASE.*WHEN \$2::text = 'sleeping' THEN NOW\(\).*WHEN \$2::text = 'running'\s+THEN NULL.*archived_at\s*=\s*CASE.*WHEN \$2::text = 'archived' THEN NOW\(\).*WHEN \$2::text = 'running'\s+THEN NULL.*reconcile_locked_by = \$11`).
+	mock.ExpectQuery(`(?s)UPDATE sandbox_instances.*error_reason\s*=\s*NULLIF\(\$13::text, ''\).*error_at\s*=\s*CASE WHEN \$13::text <> '' THEN NOW\(\) ELSE NULL END.*stopped_at\s*=\s*CASE.*WHEN \$2::text = 'sleeping' THEN NOW\(\).*WHEN \$2::text = 'running'\s+THEN NULL.*archived_at\s*=\s*CASE.*WHEN \$2::text = 'archived' THEN NOW\(\).*WHEN \$2::text = 'running'\s+THEN NULL.*reconcile_locked_by = \$11`).
 		WithArgs(
 			next.ID,
 			next.LifecycleState,
@@ -81,8 +81,9 @@ func TestApplyTransitionMaintainsLifecycleTimestamps(t *testing.T) {
 			"leader-1",
 			sql.NullTime{},
 			"",
+			false,
 		).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}).AddRow(next.LifecycleState))
 	mock.ExpectCommit()
 
 	if err := repo.ApplyTransition(ctx, "leader-1", next); err != nil {
@@ -108,14 +109,14 @@ func TestApplyTransitionWritesNoticeToErrorReason(t *testing.T) {
 	next.Notice = "saved workspace is missing"
 
 	mock.ExpectBegin()
-	mock.ExpectExec(`(?s)UPDATE sandbox_instances.*error_reason\s*=\s*NULLIF\(\$13::text, ''\)`).
+	mock.ExpectQuery(`(?s)UPDATE sandbox_instances.*error_reason\s*=\s*NULLIF\(\$13::text, ''\)`).
 		WithArgs(
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			"saved workspace is missing",
+			"saved workspace is missing", false,
 		).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}).AddRow("error"))
 	mock.ExpectCommit()
 
 	if err := repo.ApplyTransition(context.Background(), "leader-1", next); err != nil {
@@ -168,8 +169,8 @@ func TestApplyTransitionLostLease(t *testing.T) {
 	// Zero rows affected means another claimer owns the lease now; the
 	// result must be discarded with ErrLeaseLost, not committed.
 	mock.ExpectBegin()
-	mock.ExpectExec(`(?s)UPDATE sandbox_instances`).
-		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(`(?s)UPDATE sandbox_instances`).
+		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}))
 	mock.ExpectRollback()
 
 	err = repo.ApplyTransition(context.Background(), "leader-1", next)

@@ -34,6 +34,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -132,8 +133,17 @@ type WorkspaceStore interface {
 	// data on error; callers must discard it.
 	GetWorkspace(ctx context.Context, tenantID, sandboxID string, ref WorkspaceRef, dst io.Writer) error
 	// PruneWorkspaces deletes every workspace tarball for the sandbox other
-	// than keep, including the legacy archive key.
+	// than keep, including the legacy archive key. A zero keep deletes all.
 	PruneWorkspaces(ctx context.Context, tenantID, sandboxID string, keep WorkspaceRef) error
+	// LatestWorkspace finds the newest workspace generation for the
+	// sandbox, streams it into dst while verifying it against the SHA-256
+	// and size recorded in its object metadata, and returns its ref.
+	// found is false when the sandbox has no generation. An object that
+	// cannot be verified returns ErrWorkspaceCorrupt.
+	LatestWorkspace(ctx context.Context, tenantID, sandboxID string, dst io.Writer) (ref WorkspaceRef, found bool, err error)
+	// HasWorkspace reports whether any workspace generation exists for
+	// the sandbox (a list call, no download).
+	HasWorkspace(ctx context.Context, tenantID, sandboxID string) (bool, error)
 }
 
 func validateOwnerSegment(s string) error {
@@ -342,6 +352,79 @@ func (s *ObjectStoreBacked) PruneWorkspaces(ctx context.Context, tenantID, sandb
 		firstErr = err
 	}
 	return firstErr
+}
+
+// listGenerations returns the sandbox's workspace generation keys, newest
+// first. Generation names start with a fixed-width UTC timestamp, so
+// lexical order is chronological.
+func (s *ObjectStoreBacked) listGenerations(ctx context.Context, tenantID, sandboxID string) ([]string, error) {
+	if err := validateOwner(tenantID, sandboxID); err != nil {
+		return nil, err
+	}
+	objects, err := s.store.List(ctx, s.bucket, WorkspacePrefix(tenantID, sandboxID))
+	if err != nil {
+		return nil, fmt.Errorf("snapshot: list workspaces: %w", err)
+	}
+	keys := make([]string, 0, len(objects))
+	for _, obj := range objects {
+		ref := WorkspaceRef{Key: obj.Key}
+		if strings.HasSuffix(obj.Key, ".tar.gz") && refOwnedBy(ref, tenantID, sandboxID) {
+			keys = append(keys, obj.Key)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(keys)))
+	return keys, nil
+}
+
+// HasWorkspace implements WorkspaceStore.
+func (s *ObjectStoreBacked) HasWorkspace(ctx context.Context, tenantID, sandboxID string) (bool, error) {
+	keys, err := s.listGenerations(ctx, tenantID, sandboxID)
+	if err != nil {
+		return false, err
+	}
+	return len(keys) > 0, nil
+}
+
+// LatestWorkspace implements WorkspaceStore.
+func (s *ObjectStoreBacked) LatestWorkspace(ctx context.Context, tenantID, sandboxID string, dst io.Writer) (WorkspaceRef, bool, error) {
+	keys, err := s.listGenerations(ctx, tenantID, sandboxID)
+	if err != nil {
+		return WorkspaceRef{}, false, err
+	}
+	if len(keys) == 0 {
+		return WorkspaceRef{}, false, nil
+	}
+	blob, err := s.blobPlane()
+	if err != nil {
+		return WorkspaceRef{}, false, err
+	}
+	obj, err := blob.Get(ctx, s.bucket, keys[0])
+	if err != nil {
+		if storage.IsCode(err, storage.ErrorNotFound) {
+			return WorkspaceRef{}, false, ErrSnapshotMissing
+		}
+		if storage.IsCode(err, storage.ErrorChecksumMismatch) {
+			return WorkspaceRef{}, false, fmt.Errorf("%w: %v", ErrWorkspaceCorrupt, err)
+		}
+		return WorkspaceRef{}, false, fmt.Errorf("snapshot: get workspace: %w", err)
+	}
+	defer obj.Body.Close()
+	if obj.Checksum.IsZero() || obj.Checksum.Validate() != nil {
+		return WorkspaceRef{}, false, fmt.Errorf("%w: newest generation has no recorded digest", ErrWorkspaceCorrupt)
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(dst, h), obj.Body)
+	if err != nil {
+		if storage.IsCode(err, storage.ErrorChecksumMismatch) {
+			return WorkspaceRef{}, false, fmt.Errorf("%w: %v", ErrWorkspaceCorrupt, err)
+		}
+		return WorkspaceRef{}, false, fmt.Errorf("snapshot: read workspace: %w", err)
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	if sum != obj.Checksum.Value || (obj.SizeBytes > 0 && n != obj.SizeBytes) || n <= 0 {
+		return WorkspaceRef{}, false, fmt.Errorf("%w: newest generation does not match its recorded digest", ErrWorkspaceCorrupt)
+	}
+	return WorkspaceRef{Key: keys[0], SHA256: sum, SizeBytes: n}, true, nil
 }
 
 var _ WorkspaceStore = (*ObjectStoreBacked)(nil)

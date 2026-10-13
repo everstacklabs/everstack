@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
@@ -26,6 +28,7 @@ type workspaceFakeBackend struct {
 
 	tarball     []byte
 	snapshotErr error
+	guestGone   bool
 	restored    []byte
 	created     int
 	destroyed   int
@@ -86,6 +89,9 @@ func (b *workspaceFakeBackend) Destroy(context.Context, string) error {
 }
 
 func (b *workspaceFakeBackend) Status(_ context.Context, id string) (*Instance, error) {
+	if b.guestGone {
+		return nil, errors.New("sandbox not found")
+	}
 	return &Instance{ID: id}, nil
 }
 
@@ -95,11 +101,13 @@ type fakeWorkspaceStore struct {
 	snapshot.Disabled
 	log *callLog
 
-	mu        sync.Mutex
-	objects   map[string][]byte // ref key -> bytes
-	putErr    error
-	getErr    error
-	deletedBy []string // "tenant/sandbox"
+	mu         sync.Mutex
+	objects    map[string][]byte // ref key -> bytes
+	generation int
+	putErr     error
+	getErr     error
+	latestErr  error
+	deletedBy  []string // "tenant/sandbox"
 }
 
 func newFakeWorkspaceStore(log *callLog) *fakeWorkspaceStore {
@@ -116,8 +124,12 @@ func (s *fakeWorkspaceStore) PutWorkspace(_ context.Context, tenantID, sandboxID
 		return snapshot.WorkspaceRef{}, err
 	}
 	sum := storage.NewSHA256Checksum(data).Value
-	ref := snapshot.WorkspaceRef{Key: snapshot.WorkspacePrefix(tenantID, sandboxID) + "g1.tar.gz", SHA256: sum, SizeBytes: int64(len(data))}
 	s.mu.Lock()
+	s.generation++
+	ref := snapshot.WorkspaceRef{
+		Key:    fmt.Sprintf("%sg%03d.tar.gz", snapshot.WorkspacePrefix(tenantID, sandboxID), s.generation),
+		SHA256: sum, SizeBytes: int64(len(data)),
+	}
 	s.objects[ref.Key] = data
 	s.mu.Unlock()
 	return ref, nil
@@ -144,8 +156,49 @@ func (s *fakeWorkspaceStore) GetWorkspace(_ context.Context, tenantID, sandboxID
 	return err
 }
 
-func (s *fakeWorkspaceStore) PruneWorkspaces(context.Context, string, string, snapshot.WorkspaceRef) error {
+func (s *fakeWorkspaceStore) PruneWorkspaces(_ context.Context, tenantID, sandboxID string, keep snapshot.WorkspaceRef) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.objects {
+		if strings.HasPrefix(k, snapshot.WorkspacePrefix(tenantID, sandboxID)) && k != keep.Key {
+			delete(s.objects, k)
+		}
+	}
 	return nil
+}
+
+func (s *fakeWorkspaceStore) newestKey(tenantID, sandboxID string) string {
+	newest := ""
+	for k := range s.objects {
+		if strings.HasPrefix(k, snapshot.WorkspacePrefix(tenantID, sandboxID)) && k > newest {
+			newest = k
+		}
+	}
+	return newest
+}
+
+func (s *fakeWorkspaceStore) LatestWorkspace(_ context.Context, tenantID, sandboxID string, dst io.Writer) (snapshot.WorkspaceRef, bool, error) {
+	s.log.add("latest")
+	if s.latestErr != nil {
+		return snapshot.WorkspaceRef{}, false, s.latestErr
+	}
+	s.mu.Lock()
+	k := s.newestKey(tenantID, sandboxID)
+	data := s.objects[k]
+	s.mu.Unlock()
+	if k == "" {
+		return snapshot.WorkspaceRef{}, false, nil
+	}
+	if _, err := dst.Write(data); err != nil {
+		return snapshot.WorkspaceRef{}, false, err
+	}
+	return snapshot.WorkspaceRef{Key: k, SHA256: storage.NewSHA256Checksum(data).Value, SizeBytes: int64(len(data))}, true, nil
+}
+
+func (s *fakeWorkspaceStore) HasWorkspace(_ context.Context, tenantID, sandboxID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.newestKey(tenantID, sandboxID) != "", nil
 }
 
 func (s *fakeWorkspaceStore) Delete(_ context.Context, tenantID, sandboxID string) error {
@@ -363,7 +416,7 @@ func TestExecuteReviveRestoresVerifiedWorkspace(t *testing.T) {
 
 func TestExecuteReviveFailsLoudlyWhenWorkspaceLost(t *testing.T) {
 	validRef := snapshot.WorkspaceRef{
-		Key:       snapshot.WorkspacePrefix("tenant-a", "sbx-1") + "g1.tar.gz",
+		Key:       snapshot.WorkspacePrefix("tenant-a", "sbx-1") + "g001.tar.gz",
 		SHA256:    strings.Repeat("a", 64),
 		SizeBytes: 10,
 	}
@@ -379,7 +432,7 @@ func TestExecuteReviveFailsLoudlyWhenWorkspaceLost(t *testing.T) {
 			s.objects[validRef.Key] = []byte("not what was uploaded")
 		}},
 		{name: "ref belongs to another tenant", archiveRef: snapshot.WorkspaceRef{
-			Key: snapshot.WorkspacePrefix("tenant-b", "sbx-1") + "g1.tar.gz", SHA256: validRef.SHA256, SizeBytes: 10,
+			Key: snapshot.WorkspacePrefix("tenant-b", "sbx-1") + "g001.tar.gz", SHA256: validRef.SHA256, SizeBytes: 10,
 		}.String()},
 		{name: "legacy local tarball gone after a gateway restart", snapshotRef: "/tmp/everstack/sandboxes/sbx-1/trooper.tar.gz"},
 		{name: "object ref but storage unconfigured", archiveRef: validRef.String(), noStore: true},
@@ -419,7 +472,7 @@ func TestExecuteReviveTransientDownloadErrorIsRetryable(t *testing.T) {
 	store := newFakeWorkspaceStore(log)
 	store.getErr = errors.New("connection reset by peer")
 	setTestWorkspaceStore(m, store)
-	ref := snapshot.WorkspaceRef{Key: snapshot.WorkspacePrefix("tenant-a", "sbx-1") + "g1.tar.gz", SHA256: strings.Repeat("a", 64), SizeBytes: 1}
+	ref := snapshot.WorkspaceRef{Key: snapshot.WorkspacePrefix("tenant-a", "sbx-1") + "g001.tar.gz", SHA256: strings.Repeat("a", 64), SizeBytes: 1}
 
 	_, err := m.ExecuteRevive(context.Background(), "sbx-1", "", ref.String())
 	if err == nil || errors.Is(err, ErrWorkspaceRestoreFailed) {
@@ -490,5 +543,131 @@ func TestLostWorkspaceScriptMatchesRestoreFailedOutcome(t *testing.T) {
 	}
 	if !strings.Contains(script, "'"+WorkspaceErrorCodeRestoreFailed+": ") {
 		t.Fatal("script error does not carry the restore-failed code the recovery checker skips")
+	}
+}
+
+// Lost write-back: a previous stop attempt uploaded and verified the
+// workspace and destroyed the VM, but the row write failed. The retry finds
+// the guest gone and must adopt that upload, not report "nothing saved".
+func TestExecuteStopRetryAdoptsWorkspaceAfterLostWriteBack(t *testing.T) {
+	log := &callLog{}
+	backend := &workspaceFakeBackend{log: log, snapshotErr: errors.New("dial unix vsock.sock: connect: no such file"), guestGone: true}
+	m := newWorkspaceTestManager(t, backend)
+	store := newFakeWorkspaceStore(log)
+	setTestWorkspaceStore(m, store)
+	runningInstance(m)
+
+	src := filepath.Join(t.TempDir(), "w.tar.gz")
+	_ = os.WriteFile(src, []byte("uploaded-by-first-attempt"), 0o600)
+	uploaded, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ref, err := m.ExecuteStop(context.Background(), "sbx-1")
+	if err != nil {
+		t.Fatalf("ExecuteStop: %v", err)
+	}
+	if ref != uploaded.String() {
+		t.Fatalf("ref = %q, want the already-uploaded generation %q", ref, uploaded.String())
+	}
+}
+
+// The wake-side safety net: a sleeping row with no ref but a verified
+// generation in storage restores that generation instead of booting empty.
+func TestExecuteReviveAdoptsUnreferencedGeneration(t *testing.T) {
+	log := &callLog{}
+	backend := &workspaceFakeBackend{log: log}
+	m, _ := newReviveManager(t, backend)
+	store := newFakeWorkspaceStore(log)
+	setTestWorkspaceStore(m, store)
+
+	src := filepath.Join(t.TempDir(), "w.tar.gz")
+	_ = os.WriteFile(src, []byte("orphaned-but-verified"), 0o600)
+	if _, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.ExecuteRevive(context.Background(), "sbx-1", "", ""); err != nil {
+		t.Fatalf("ExecuteRevive: %v", err)
+	}
+	if string(backend.restored) != "orphaned-but-verified" {
+		t.Fatalf("restored %q, want the adopted generation", backend.restored)
+	}
+}
+
+func TestExecuteReviveUnverifiableUnreferencedGenerationFailsLoudly(t *testing.T) {
+	log := &callLog{}
+	backend := &workspaceFakeBackend{log: log}
+	m, _ := newReviveManager(t, backend)
+	store := newFakeWorkspaceStore(log)
+	store.latestErr = snapshot.ErrWorkspaceCorrupt
+	setTestWorkspaceStore(m, store)
+
+	_, err := m.ExecuteRevive(context.Background(), "sbx-1", "", "")
+	if !errors.Is(err, ErrWorkspaceRestoreFailed) {
+		t.Fatalf("err = %v, want ErrWorkspaceRestoreFailed", err)
+	}
+	if backend.created != 0 {
+		t.Fatal("VM created although the stored workspace could not be verified")
+	}
+}
+
+func TestReleaseConsumedWorkspaceDeletesGenerations(t *testing.T) {
+	log := &callLog{}
+	m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log})
+	store := newFakeWorkspaceStore(log)
+	setTestWorkspaceStore(m, store)
+	src := filepath.Join(t.TempDir(), "w.tar.gz")
+	_ = os.WriteFile(src, []byte("consumed"), 0o600)
+	if _, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ReleaseConsumedWorkspace(context.Background(), "sbx-1", "tenant-a"); err != nil {
+		t.Fatal(err)
+	}
+	if has, _ := store.HasWorkspace(context.Background(), "tenant-a", "sbx-1"); has {
+		t.Fatal("consumed generation still stored after release")
+	}
+}
+
+// The legacy reaper must never fail or terminate a sandbox while storage
+// holds its only workspace copy; it marks the sandbox for attention.
+func TestReaperHoldsSandboxWithStoredWorkspace(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawDB.Close()
+	log := &callLog{}
+	m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log})
+	m.db = sqlx.NewDb(rawDB, "sqlmock")
+	store := newFakeWorkspaceStore(log)
+	setTestWorkspaceStore(m, store)
+
+	mock.ExpectQuery(`SELECT tenant_id FROM sandbox_instances`).WithArgs("sbx-empty").
+		WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("tenant-a"))
+	if m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-empty") {
+		t.Fatal("held a sandbox with nothing stored")
+	}
+
+	src := filepath.Join(t.TempDir(), "w.tar.gz")
+	_ = os.WriteFile(src, []byte("only-copy"), 0o600)
+	if _, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src); err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectQuery(`SELECT tenant_id FROM sandbox_instances`).WithArgs("sbx-1").
+		WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("tenant-a"))
+	mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state = 'error'`).
+		WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1") {
+		t.Fatal("sandbox with a stored workspace was not held")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	if stuckTransitionAfter <= 11*time.Minute {
+		t.Fatalf("stuck threshold %s must exceed the 6 min lease plus 5 min transfer budget", stuckTransitionAfter)
 	}
 }

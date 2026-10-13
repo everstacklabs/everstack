@@ -156,6 +156,17 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	// this block may run unless the tarball is safely stored (or object
 	// storage is unconfigured and the legacy local copy is all we have).
 	workspaceRef := ""
+	if snapshotPath == "" {
+		// Guest already gone. A previous attempt of this stop may have
+		// uploaded and verified the workspace and destroyed the VM before
+		// its row write was lost; adopt that copy instead of reporting
+		// "nothing saved".
+		ref, err := m.adoptLatestWorkspaceRef(ctx, m.resolveTenantID(ctx, sandboxID, tenantID), sandboxID)
+		if err != nil {
+			return "", err
+		}
+		workspaceRef = ref
+	}
 	if snapshotPath != "" {
 		if err := m.checkWorkspaceSize(snapshotPath); err != nil {
 			_ = os.Remove(snapshotPath)

@@ -275,6 +275,7 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 				next.LifecycleState = StateRunning
 				next.Status = StateRunning
 				next.DesiredState = DesireRunning
+				next.OverrideDesired = true
 				next.Error = nullable(we.Error())
 				next.Notice = we.CustomerMessage
 				next.ReconcileAfter = parkUntil(24 * time.Hour)
@@ -286,13 +287,17 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		next.LifecycleState = StateSleeping
 		next.Status = "stopped"
 		next.ContainerID = sqlNullStringEmpty()
-		if snapshot.IsWorkspaceObjectRef(workspaceRef) {
+		switch {
+		case snapshot.IsWorkspaceObjectRef(workspaceRef):
 			// Durable copy in object storage; nothing on local disk.
 			next.WorkspaceSnapshotRef = sqlNullStringEmpty()
 			next.WorkspaceArchiveRef = nullable(workspaceRef)
-		} else {
+		case workspaceRef != "":
+			// Legacy local tarball (object storage not configured).
 			next.WorkspaceSnapshotRef = nullable(workspaceRef)
-			next.WorkspaceArchiveRef = sqlNullStringEmpty()
+		default:
+			// Nothing new was saved. Never overwrite an existing ref
+			// with "": it may point at the only copy.
 		}
 		next.ReconcileAfter = parkUntil(24 * time.Hour)
 		return next, nil

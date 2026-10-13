@@ -165,6 +165,29 @@ func (r *Reconciler) tick(ctx context.Context) {
 	}
 }
 
+// WorkspaceReleaser is implemented by executors that persist workspaces to
+// object storage. After a wake commits, the generations it consumed are
+// deleted, so a generation found later is always newer than the last wake
+// (what the lost-write-back adoption and the cleanup guards rely on).
+type WorkspaceReleaser interface {
+	ReleaseConsumedWorkspace(ctx context.Context, id, tenantID string) error
+}
+
+func (r *Reconciler) releaseConsumedWorkspace(ctx context.Context, row Row) {
+	rel, ok := r.executor.(WorkspaceReleaser)
+	if !ok {
+		return
+	}
+	relCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	if err := rel.ReleaseConsumedWorkspace(relCtx, row.ID, row.TenantID); err != nil {
+		// A leftover generation is stale once the VM is running. It is
+		// replaced by the next sleep's prune or deleted on terminate.
+		logger.WithFields("sandbox_id", row.ID, "error", err.Error()).
+			Error("sandbox_reconciler: deleting the consumed workspace after wake failed")
+	}
+}
+
 // rowTimeout returns the Step budget for a row in state.
 func (r *Reconciler) rowTimeout(state string) time.Duration {
 	switch state {
@@ -244,6 +267,10 @@ func (r *Reconciler) processRow(ctx context.Context, row Row) {
 		"from_state", row.LifecycleState,
 		"to_state", next.LifecycleState,
 	).Info("sandbox_reconciler: transition committed")
+
+	if row.LifecycleState == StateReviving && next.LifecycleState == StateRunning {
+		r.releaseConsumedWorkspace(ctx, next)
+	}
 
 	if r.OnTransition != nil {
 		r.OnTransition(next)

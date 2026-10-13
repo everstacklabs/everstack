@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jmoiron/sqlx"
+
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
@@ -599,5 +602,74 @@ func TestReconcilerTransferStatesGetLongerBudget(t *testing.T) {
 	}
 	if got := r.rowTimeout(StateCreating); got != r.PerRowTimeout {
 		t.Fatalf("rowTimeout(creating) = %s, want %s", got, r.PerRowTimeout)
+	}
+}
+
+// A stop that saved nothing new (guest already gone, nothing adoptable)
+// must not erase a ref the row already carries: it may be the only copy.
+func TestStep_Stopping_EmptyRefNeverOverwritesExistingRef(t *testing.T) {
+	fb := &fakeBackend{stopFn: func(context.Context, string) (string, error) { return "", nil }}
+	row := newRow(StateStopping, DesireSleeping)
+	row.WorkspaceArchiveRef = nullable("objstore:v1:k#sha256=x&size=1")
+	row.WorkspaceSnapshotRef = nullable("/data/local.tar.gz")
+	next, err := Step(context.Background(), fb, row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.WorkspaceArchiveRef != row.WorkspaceArchiveRef || next.WorkspaceSnapshotRef != row.WorkspaceSnapshotRef {
+		t.Fatalf("refs = (%v, %v), want the existing refs kept", next.WorkspaceSnapshotRef, next.WorkspaceArchiveRef)
+	}
+}
+
+type releasingBackend struct {
+	fakeBackend
+	released []string
+}
+
+func (b *releasingBackend) ReleaseConsumedWorkspace(_ context.Context, id, tenantID string) error {
+	b.released = append(b.released, tenantID+"/"+id)
+	return nil
+}
+
+// Once a wake commits, the generations it consumed are released so that a
+// later unreferenced generation always means "written since the last wake".
+func TestReconcilerReleasesWorkspaceOnlyAfterWakeCommits(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		committed   bool
+		wantRelease bool
+	}{
+		{name: "commit succeeds", committed: true, wantRelease: true},
+		{name: "lease lost", committed: false, wantRelease: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			backend := &releasingBackend{}
+			r := NewReconciler(NewRepository(sqlx.NewDb(db, "sqlmock")), backend, nil)
+			r.LeaderID = "leader-1"
+
+			mock.ExpectBegin()
+			rows := sqlmock.NewRows([]string{"lifecycle_state"})
+			if tc.committed {
+				rows.AddRow("running")
+				mock.ExpectQuery(`UPDATE sandbox_instances`).WillReturnRows(rows)
+				mock.ExpectCommit()
+			} else {
+				mock.ExpectQuery(`UPDATE sandbox_instances`).WillReturnRows(rows)
+				mock.ExpectRollback()
+			}
+
+			r.processRow(context.Background(), newRow(StateReviving, DesireRunning))
+			if got := len(backend.released) == 1; got != tc.wantRelease {
+				t.Fatalf("released = %v, want release=%v", backend.released, tc.wantRelease)
+			}
+			if tc.wantRelease && backend.released[0] != "tenant-1/sbx_test" {
+				t.Fatalf("released %v, want tenant-1/sbx_test", backend.released)
+			}
+		})
 	}
 }
