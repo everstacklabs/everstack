@@ -9,3 +9,12 @@ import "errors"
 func statFile(string) (fileMeta, error) {
 	return fileMeta{}, errors.New("firecracker: stat unsupported on this platform")
 }
+
+type lstatMeta struct {
+	id      fileID
+	regular bool
+}
+
+func lstatFile(string) (lstatMeta, error) {
+	return lstatMeta{}, errors.New("firecracker: lstat unsupported on this platform")
+}

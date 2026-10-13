@@ -2149,11 +2149,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			sandboxMgr.SetDB(agentsDB)
 			// Tell firecracker agents which rootfs images are still
 			// referenced, so their rootfs GC keeps them. No-op for other
-			// backends. The pod name identifies this replica's report.
-			reporter, _ := os.Hostname()
-			sandboxMgr.StartRootfsReferenceReporter(ctx, reporter, []string{
-				strings.TrimSpace(os.Getenv("EVS_OPENAI_AGENTS_EXECUTOR_IMAGE")),
-			})
+			// backends. Reporter is "everstack-gateway/<pod>": the name is
+			// allowlisted on the agent, the pod keeps replicas apart.
+			instance, _ := os.Hostname()
+			sandboxMgr.StartRootfsReferenceReporter(ctx, sandbox.RootfsReporterID(instance),
+				os.Getenv("EVS_OPENAI_AGENTS_EXECUTOR_IMAGE"))
 		}
 		// Per-tenant sandbox resource caps from runtime_config.features.sandbox.
 		// Tenant values are clamped against the global cap (smaller wins),

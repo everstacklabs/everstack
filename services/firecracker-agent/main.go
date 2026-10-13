@@ -127,6 +127,7 @@ func main() {
 	// interceptor blocks every method until SetBackend runs and
 	// ready flips true. Reflection + health bypass the gate.
 	agentServer := NewAgentServer(nil, nodeName)
+	agentServer.SetRootfsReporters(rootfsGCReportersFromEnv())
 	fcpb.RegisterFirecrackerAgentServer(srv, agentServer)
 
 	healthSrv := health.NewServer()
@@ -379,8 +380,11 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 //	FC_ROOTFS_GC_GRACE     minimum age before a file is eligible (default 24h)
 //	FC_ROOTFS_GC_INTERVAL  time between sweeps (default 1h; one sweep runs at start)
 //	FC_ROOTFS_GC_KEEP      comma-separated rootfs tags never deleted
+//	FC_ROOTFS_GC_DIR       writable mount of FC_ROOTFS_DIR used for deletes
+//	                       (FC_ROOTFS_DIR itself is mounted read-only)
 func rootfsGCConfigFromEnv() firecracker.RootfsGCConfig {
 	cfg := firecracker.DefaultRootfsGCConfig()
+	cfg.Dir = strings.TrimSpace(os.Getenv("FC_ROOTFS_GC_DIR"))
 	cfg.Enforce = envBool("FC_ROOTFS_GC_ENFORCE", cfg.Enforce)
 	cfg.GracePeriod = envDuration("FC_ROOTFS_GC_GRACE", cfg.GracePeriod)
 	cfg.Interval = envDuration("FC_ROOTFS_GC_INTERVAL", cfg.Interval)
@@ -390,6 +394,19 @@ func rootfsGCConfigFromEnv() firecracker.RootfsGCConfig {
 		}
 	}
 	return cfg
+}
+
+// rootfsGCReportersFromEnv reads FC_ROOTFS_GC_REPORTERS, the reporter
+// names whose ReportRootfsReferences calls the GC trusts. Empty trusts
+// none, so every tag image is kept.
+func rootfsGCReportersFromEnv() []string {
+	var names []string
+	for _, name := range strings.Split(os.Getenv("FC_ROOTFS_GC_REPORTERS"), ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func envBool(key string, fallback bool) bool {

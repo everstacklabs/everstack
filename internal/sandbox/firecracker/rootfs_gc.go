@@ -18,7 +18,10 @@ package firecracker
 //     executor image, or any sandbox row that can still boot or wake);
 //   - it belongs to any tag and no fresh gateway report exists (fail
 //     closed: the agent cannot see the DB, so without a report it cannot
-//     know what a sleeping sandbox will wake into);
+//     know what a sleeping sandbox will wake into). Reports from
+//     reporters outside FC_ROOTFS_GC_REPORTERS are ignored, and any
+//     unexpired empty or unknown report makes the set not fresh;
+//   - it is the target of a symlink in the directory;
 //   - it changed within GracePeriod (newest of mtime and ctime);
 //   - some process on the host holds it open.
 //
@@ -28,8 +31,10 @@ package firecracker
 // the create path can never resolve to it, so it is eligible once it is
 // older than the grace period and not open, report or no report.
 //
-// Directories and symlinks are never touched. Only the top level of the
-// rootfs dir is scanned.
+// Directories and symlinks are never touched, and a file is re-checked
+// with lstat right before its delete. Only the top level of the rootfs
+// dir is scanned. Listing and deleting go through Config.Dir, a writable
+// mount of the read-only rootfs dir.
 
 import (
 	"context"
@@ -56,6 +61,7 @@ const (
 	keepRecent            = "recent"
 	keepInUse             = "in_use"
 	keepUnverified        = "unverified"
+	keepSymlinkTarget     = "symlink_target"
 )
 
 // rootfsSidecars are the marker files written next to an image. They
@@ -100,6 +106,12 @@ type RootfsGCConfig struct {
 	// Keep lists tags that are never deleted, for images the gateway
 	// cannot report (for example per-template images dropped by hand).
 	Keep []string
+	// Dir is a writable mount of the rootfs dir used for listing and
+	// deleting. The agent mounts RootfsDir read-only for VM boots, so
+	// deletes through it would fail; the chart mounts the same host path a
+	// second time, writable, for the GC only. Empty means RootfsDir. A Dir
+	// that is not the same directory as RootfsDir fails every sweep.
+	Dir string
 }
 
 // DefaultRootfsGCConfig returns the production defaults: hourly, 24h
@@ -173,7 +185,7 @@ func NewRootfsGC(owner RootfsGCOwner, refs *RootfsReferences, cfg RootfsGCConfig
 		cfg.GracePeriod = def.GracePeriod
 	}
 	if refs == nil {
-		refs = NewRootfsReferences(0)
+		refs = NewRootfsReferences(0, nil)
 	}
 	return &RootfsGC{
 		owner:     owner,
@@ -275,9 +287,24 @@ type gcCandidate struct {
 // run.
 func (g *RootfsGC) Sweep() (*RootfsGCResult, error) {
 	res := &RootfsGCResult{Kept: map[string]string{}}
-	dir := g.owner.RootfsDir()
-	if dir == "" {
+	rootfsDir := g.owner.RootfsDir()
+	if rootfsDir == "" {
 		return res, nil
+	}
+	dir := rootfsDir
+	if g.cfg.Dir != "" && g.cfg.Dir != rootfsDir {
+		// Two mounts of one host directory share its inode. Anything else
+		// means the GC would judge one directory and delete in another.
+		want, errWant := statFile(rootfsDir)
+		got, errGot := statFile(g.cfg.Dir)
+		if errWant != nil || errGot != nil || want.id != got.id {
+			if errors.Is(errWant, fs.ErrNotExist) {
+				return res, nil
+			}
+			return nil, fmt.Errorf("rootfs GC dir %s is not the rootfs dir %s (stat errors: %v, %v)",
+				g.cfg.Dir, rootfsDir, errGot, errWant)
+		}
+		dir = g.cfg.Dir
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -302,6 +329,19 @@ func (g *RootfsGC) Sweep() (*RootfsGCResult, error) {
 	}
 	reported, fresh := g.refs.Tags()
 
+	// Every file a symlink in the directory resolves to (following the
+	// whole chain) is protected: something boots or reads it by another
+	// name. Broken links protect nothing.
+	linkTargets := map[fileID]struct{}{}
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink == 0 {
+			continue
+		}
+		if meta, err := statFile(filepath.Join(dir, e.Name())); err == nil {
+			linkTargets[meta.id] = struct{}{}
+		}
+	}
+
 	now := g.now()
 	var candidates []gcCandidate
 	for _, e := range entries {
@@ -324,6 +364,10 @@ func (g *RootfsGC) Sweep() (*RootfsGCResult, error) {
 		res.RootfsBytes += meta.allocated
 
 		name := e.Name()
+		if _, linked := linkTargets[meta.id]; linked && statErr == nil {
+			res.Kept[name] = keepSymlinkTarget
+			continue
+		}
 		if tag, owned := rootfsOwnerTag(name); owned {
 			if reason := keep[tag]; reason != "" {
 				res.Kept[name] = reason
@@ -378,6 +422,15 @@ func (g *RootfsGC) Sweep() (*RootfsGCResult, error) {
 			logger.WithFields(fields...).Info("rootfs_gc: would delete (dry run)")
 			continue
 		}
+		// Re-check without following links: the name must still be the
+		// regular file that was classified. os.Remove unlinks the name
+		// and never follows a symlink, but a swapped-in file or link is
+		// not what was judged eligible, so leave it for the next sweep.
+		if cur, err := lstatFile(c.path); err != nil || !cur.regular || cur.id != c.meta.id {
+			res.Errors++
+			logger.WithFields(fields...).Warn("rootfs_gc: file changed since classification, not deleted")
+			continue
+		}
 		if err := os.Remove(c.path); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -400,37 +453,69 @@ func (g *RootfsGC) Sweep() (*RootfsGCResult, error) {
 // matters because several gateway replicas (or deployments) can share
 // one agent: the latest report alone would let one reporter's view
 // delete an image another one still references.
+//
+// A reporter is "<name>/<instance>" (or just "<name>"). Only reports
+// whose name is in the allowlist are recorded; an empty allowlist records
+// nothing, so the GC keeps every tag image. Caller authentication is the
+// transport's job; the allowlist only keeps an unexpected caller's view
+// out of the GC.
+//
+// While any unexpired report is empty or marked unknown, the set is not
+// fresh: an empty set says nothing about what is referenced, and an
+// unknown reporter's part of the union is missing.
 type RootfsReferences struct {
-	maxAge time.Duration
-	now    func() time.Time
+	maxAge  time.Duration
+	allowed map[string]struct{}
+	now     func() time.Time
 
 	mu      sync.Mutex
 	reports map[string]rootfsReport
 }
 
 type rootfsReport struct {
-	tags map[string]struct{}
-	at   time.Time
+	tags    map[string]struct{}
+	unknown bool
+	at      time.Time
 }
 
 // DefaultRootfsReferenceMaxAge bounds how old a gateway report may be
 // before the GC stops trusting it. Gateways report every few minutes.
 const DefaultRootfsReferenceMaxAge = 30 * time.Minute
 
-// NewRootfsReferences builds an empty store. maxAge <= 0 uses
-// DefaultRootfsReferenceMaxAge.
-func NewRootfsReferences(maxAge time.Duration) *RootfsReferences {
+// NewRootfsReferences builds an empty store accepting reports from the
+// allowed reporter names. maxAge <= 0 uses DefaultRootfsReferenceMaxAge.
+func NewRootfsReferences(maxAge time.Duration, allowedReporters []string) *RootfsReferences {
 	if maxAge <= 0 {
 		maxAge = DefaultRootfsReferenceMaxAge
 	}
-	return &RootfsReferences{maxAge: maxAge, now: time.Now, reports: map[string]rootfsReport{}}
+	allowed := map[string]struct{}{}
+	for _, name := range allowedReporters {
+		if name = strings.TrimSpace(name); name != "" {
+			allowed[name] = struct{}{}
+		}
+	}
+	return &RootfsReferences{maxAge: maxAge, allowed: allowed, now: time.Now, reports: map[string]rootfsReport{}}
+}
+
+// RootfsReporterName returns the allowlisted part of a reporter id.
+func RootfsReporterName(reporter string) string {
+	name, _, _ := strings.Cut(reporter, "/")
+	return name
+}
+
+// Allowed reports whether reports from reporter are recorded.
+func (r *RootfsReferences) Allowed(reporter string) bool {
+	_, ok := r.allowed[RootfsReporterName(reporter)]
+	return ok && reporter != ""
 }
 
 // Report replaces reporter's referenced set with images (image
-// references, not tags; the store resolves them with RootfsTag).
-func (r *RootfsReferences) Report(reporter string, images []string) {
-	if reporter == "" {
-		reporter = "unknown"
+// references, not tags; the store resolves them with RootfsTag). unknown
+// marks a reporter that cannot vouch for its full set. It returns false,
+// recording nothing, for a reporter outside the allowlist.
+func (r *RootfsReferences) Report(reporter string, images []string, unknown bool) bool {
+	if !r.Allowed(reporter) {
+		return false
 	}
 	tags := make(map[string]struct{}, len(images))
 	for _, img := range images {
@@ -441,17 +526,18 @@ func (r *RootfsReferences) Report(reporter string, images []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	r.reports[reporter] = rootfsReport{tags: tags, at: now}
+	r.reports[reporter] = rootfsReport{tags: tags, unknown: unknown, at: now}
 	for name, rep := range r.reports {
 		if now.Sub(rep.at) > r.maxAge {
 			delete(r.reports, name)
 		}
 	}
+	return true
 }
 
 // Tags returns the union of unexpired reports. fresh is false when no
-// unexpired report exists, in which case callers must treat every tag
-// as referenced.
+// unexpired report exists, or when any unexpired report is empty or
+// unknown; callers must then treat every tag as referenced.
 func (r *RootfsReferences) Tags() (map[string]struct{}, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -461,6 +547,9 @@ func (r *RootfsReferences) Tags() (map[string]struct{}, bool) {
 	for _, rep := range r.reports {
 		if now.Sub(rep.at) > r.maxAge {
 			continue
+		}
+		if rep.unknown || len(rep.tags) == 0 {
+			return map[string]struct{}{}, false
 		}
 		fresh = true
 		for tag := range rep.tags {

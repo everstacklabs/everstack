@@ -21,3 +21,20 @@ func statFile(path string) (fileMeta, error) {
 		allocated: st.Blocks * 512,
 	}, nil
 }
+
+type lstatMeta struct {
+	id      fileID
+	regular bool
+}
+
+// lstatFile does not follow symlinks: it describes the name itself.
+func lstatFile(path string) (lstatMeta, error) {
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		return lstatMeta{}, err
+	}
+	return lstatMeta{
+		id:      fileID{dev: uint64(st.Dev), ino: st.Ino}, //nolint:gosec // dev is a device number, never negative
+		regular: st.Mode&unix.S_IFMT == unix.S_IFREG,
+	}, nil
+}
