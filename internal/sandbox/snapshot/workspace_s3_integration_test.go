@@ -47,23 +47,23 @@ func TestWorkspaceStoreAgainstS3(t *testing.T) {
 	tenant, sandbox := "tenant-it", "sbx-it"
 	t.Cleanup(func() { _ = s.Delete(context.Background(), tenant, sandbox) })
 
-	first, err := s.PutWorkspace(ctx, tenant, sandbox, path)
+	first, err := s.PutWorkspace(ctx, own(tenant, sandbox), path)
 	if err != nil {
 		t.Fatalf("PutWorkspace: %v", err)
 	}
-	latest, err := s.PutWorkspace(ctx, tenant, sandbox, path)
+	latest, err := s.PutWorkspace(ctx, own(tenant, sandbox), path)
 	if err != nil {
 		t.Fatalf("PutWorkspace (second generation): %v", err)
 	}
 	if err := s.PruneWorkspaces(ctx, tenant, sandbox, latest); err != nil {
 		t.Fatalf("PruneWorkspaces: %v", err)
 	}
-	if err := s.GetWorkspace(ctx, tenant, sandbox, first, &bytes.Buffer{}); !errors.Is(err, ErrSnapshotMissing) {
+	if err := s.GetWorkspace(ctx, own(tenant, sandbox), first, &bytes.Buffer{}); !errors.Is(err, ErrSnapshotMissing) {
 		t.Fatalf("pruned generation err = %v, want ErrSnapshotMissing", err)
 	}
 
 	var out bytes.Buffer
-	if err := s.GetWorkspace(ctx, tenant, sandbox, latest, &out); err != nil {
+	if err := s.GetWorkspace(ctx, own(tenant, sandbox), latest, &out); err != nil {
 		t.Fatalf("GetWorkspace: %v", err)
 	}
 	if !bytes.Equal(out.Bytes(), data) {
@@ -71,7 +71,7 @@ func TestWorkspaceStoreAgainstS3(t *testing.T) {
 	}
 	bad := latest
 	bad.SHA256 = strings.Repeat("0", 64)
-	if err := s.GetWorkspace(ctx, tenant, sandbox, bad, &bytes.Buffer{}); !errors.Is(err, ErrWorkspaceCorrupt) {
+	if err := s.GetWorkspace(ctx, own(tenant, sandbox), bad, &bytes.Buffer{}); !errors.Is(err, ErrWorkspaceCorrupt) {
 		t.Fatalf("digest mismatch err = %v, want ErrWorkspaceCorrupt", err)
 	}
 

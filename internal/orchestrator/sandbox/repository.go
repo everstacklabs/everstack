@@ -580,6 +580,13 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		        WHEN $2::text IN ('sleeping', 'archived', 'terminated') THEN NULL
 		        ELSE si.billing_ended_at END,
 		    last_used_at        = CASE WHEN $2::text = 'running' THEN NOW() ELSE si.last_used_at END,
+		    -- Every start of a VM run (create or wake) gets a new run id, so
+		    -- tarballs uploaded by this run's stop are told apart from the
+		    -- one the wake consumed and from any earlier run.
+		    workspace_run_id    = CASE
+		        WHEN nxt.state = 'running' AND si.lifecycle_state IS DISTINCT FROM 'running'
+		            THEN gen_random_uuid()::text
+		        ELSE si.workspace_run_id END,
 		    updated_at          = NOW()
 		FROM nxt
 		WHERE si.id = nxt.id AND ($11 = '' OR si.reconcile_locked_by = $11)
@@ -605,11 +612,26 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		}
 	}
 
+	// Terminate deletes the workspace objects best-effort; the outbox row
+	// written in the same transaction makes the deletion durable. It is
+	// keyed by incarnation, so a later reuse of this sandbox id is never
+	// touched by the purge.
+	if committedState == StateTerminated {
+		if _, err := tx.ExecContext(ctx, enqueueWorkspacePurgeQuery, next.ID); err != nil {
+			return fmt.Errorf("ApplyTransition: enqueue workspace purge: %w", err)
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("ApplyTransition: commit: %w", err)
 	}
 	return nil
 }
+
+const enqueueWorkspacePurgeQuery = `
+		INSERT INTO sandbox_workspace_purges (sandbox_id, incarnation, tenant_id)
+		SELECT id, workspace_incarnation, tenant_id FROM sandbox_instances WHERE id = $1
+		ON CONFLICT (sandbox_id, incarnation) DO NOTHING`
 
 // applyAgentLifecycleInTx writes the derived agent lifecycle_status
 // inside the caller's tx. The mapping (sandbox state → agent state)

@@ -174,7 +174,7 @@ func (r *Reaper) sweep() {
 		if err == nil && len(failedIDs) > 0 {
 			logger.WithFields("count", len(failedIDs)).Info("sandbox_reaper: terminating failed sandboxes")
 			for _, sbxID := range failedIDs {
-				if r.manager.holdForAttentionIfWorkspaceStored(ctx, sbxID) {
+				if r.manager.holdForAttentionIfWorkspaceStored(ctx, sbxID, LifecycleFailed) {
 					continue
 				}
 				if err := r.manager.TerminateSandbox(ctx, sbxID); err != nil {
@@ -199,19 +199,23 @@ func (r *Reaper) sweep() {
 		// threshold must exceed the longest legitimate stop or wake
 		// (lease plus step budget, which now includes moving the
 		// workspace to or from object storage); see stuckTransitionAfter.
-		var stuckIDs []string
-		err = r.manager.db.SelectContext(ctx, &stuckIDs, `
-			SELECT id FROM sandbox_instances
+		type stuckRow struct {
+			ID    string `db:"id"`
+			State string `db:"lifecycle_state"`
+		}
+		var stuck []stuckRow
+		err = r.manager.db.SelectContext(ctx, &stuck, `
+			SELECT id, lifecycle_state FROM sandbox_instances
 			WHERE lifecycle_state IN ('stopping', 'reviving')
 			  AND updated_at < NOW() - make_interval(secs => $1)
 			LIMIT 50`, stuckTransitionAfter.Seconds())
-		if err == nil && len(stuckIDs) > 0 {
-			logger.WithFields("count", len(stuckIDs)).Info("sandbox_reaper: force-failing stuck intermediate sandboxes")
-			for _, sbxID := range stuckIDs {
-				if r.manager.holdForAttentionIfWorkspaceStored(ctx, sbxID) {
+		if err == nil && len(stuck) > 0 {
+			logger.WithFields("count", len(stuck)).Info("sandbox_reaper: force-failing stuck intermediate sandboxes")
+			for _, row := range stuck {
+				if r.manager.holdForAttentionIfWorkspaceStored(ctx, row.ID, row.State) {
 					continue
 				}
-				r.manager.compensateLifecycle(ctx, sbxID, LifecycleFailed, LifecycleStopping, LifecycleReviving)
+				r.manager.compensateLifecycle(ctx, row.ID, LifecycleFailed, LifecycleStopping, LifecycleReviving)
 			}
 		}
 
@@ -242,40 +246,66 @@ const stuckTransitionAfter = 20 * time.Minute
 const NeedsAttentionWorkspaceMessage = "This sandbox needs attention: a lifecycle operation did not finish, and its saved /workspace is still stored. " +
 	"We kept it instead of cleaning it up. Contact support to recover it, or delete the sandbox if you no longer need it."
 
-// holdForAttentionIfWorkspaceStored parks the sandbox in error instead of
-// letting automatic cleanup fail or terminate it while object storage
-// holds a workspace written since its last wake: terminate would delete
-// that only copy. Returns true when the sandbox was held (or the check
-// failed, which is treated as "hold" so cleanup never deletes on doubt).
-func (m *SandboxManager) holdForAttentionIfWorkspaceStored(ctx context.Context, sandboxID string) bool {
+// holdForAttentionIfWorkspaceStored decides whether automatic cleanup may
+// fail or terminate a sandbox. It returns true (skip cleanup) when object
+// storage may hold the only copy of the workspace, and also when that
+// cannot be checked: on doubt nothing is deleted. A held sandbox is
+// parked for a human with a reason, the VM handled so it neither leaks
+// nor runs unbilled (see parkForAttention).
+func (m *SandboxManager) holdForAttentionIfWorkspaceStored(ctx context.Context, sandboxID, state string) bool {
 	has, err := m.HasDurableWorkspace(ctx, sandboxID)
 	if err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
-			Warn("sandbox_reaper: could not check for a stored workspace; skipping cleanup of this sandbox")
+			Error("sandbox_reaper: could not check for a stored workspace; holding the sandbox for attention")
+		m.parkForAttention(ctx, sandboxID, state, "could not check object storage for a saved workspace: "+err.Error())
 		return true
 	}
 	if !has {
 		return false
 	}
-	if m.db != nil {
-		if _, err := m.db.ExecContext(ctx, `
-			UPDATE sandbox_instances
-			SET lifecycle_state = 'error',
-			    status          = 'error',
-			    error           = $2,
-			    error_reason    = $3,
-			    error_at        = NOW(),
-			    updated_at      = NOW()
-			WHERE id = $1`, sandboxID,
-			WorkspaceErrorCodeNeedsAttention+": automatic cleanup skipped; stored workspace is the only copy",
-			NeedsAttentionWorkspaceMessage); err != nil {
+	logger.WithFields("sandbox_id", sandboxID, "state", state).
+		Error("sandbox_reaper: sandbox has a stored workspace; holding it for attention instead of failing or terminating it")
+	m.parkForAttention(ctx, sandboxID, state, "automatic cleanup skipped; the stored workspace may be the only copy")
+	return true
+}
+
+// parkForAttention records a held sandbox. What happens to its VM depends
+// on where the transition stalled:
+//   - stopping: if the VM is still alive the sandbox goes back to running,
+//     so it keeps billing as running and stays usable; the reason is shown.
+//   - reviving: the wake never completed, so a VM on the host is a leak.
+//     It is destroyed (the saved workspace is untouched) and the row parked.
+//   - otherwise the row is parked in error.
+func (m *SandboxManager) parkForAttention(ctx context.Context, sandboxID, state, detail string) {
+	vmAlive := false
+	if state == LifecycleStopping || state == LifecycleReviving {
+		_, statusErr := m.backend.Status(ctx, sandboxID)
+		vmAlive = statusErr == nil
+	}
+
+	if state == LifecycleStopping && vmAlive && m.db != nil {
+		m.mu.Lock()
+		if inst, ok := m.instancesBySandbox[sandboxID]; ok {
+			inst.LifecycleState = LifecycleRunning
+			inst.Status = StatusRunning
+		}
+		m.mu.Unlock()
+		return
+	}
+
+	if state == LifecycleReviving && vmAlive {
+		if err := m.backend.Destroy(ctx, sandboxID); err != nil {
+			detail += "; destroying the half-revived VM failed: " + err.Error()
 			logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
-				Warn("sandbox_reaper: failed to mark sandbox for attention")
+				Error("sandbox_reaper: could not destroy the VM of a stalled wake")
+		} else {
+			detail += "; destroyed the half-revived VM"
 		}
 	}
-	logger.WithFields("sandbox_id", sandboxID).
-		Error("sandbox_reaper: sandbox has a stored workspace; marked for attention instead of failing or terminating it")
-	return true
+	if err := m.markWorkspaceAttention(ctx, sandboxID, detail); err != nil {
+		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
+			Warn("sandbox_reaper: failed to mark sandbox for attention")
+	}
 }
 
 // Stop shuts down the reaper goroutine and waits for it to finish.

@@ -15,6 +15,8 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	"github.com/everstacklabs/everstack/internal/storage"
@@ -95,18 +97,19 @@ func (b *workspaceFakeBackend) Status(_ context.Context, id string) (*Instance, 
 	return &Instance{ID: id}, nil
 }
 
-// fakeWorkspaceStore is a snapshot.Store + snapshot.WorkspaceStore whose
-// objects live in memory keyed by tenant/sandbox.
+// fakeWorkspaceStore is a snapshot.Store + snapshot.WorkspaceStore keeping
+// objects in memory under the real key layout.
 type fakeWorkspaceStore struct {
 	snapshot.Disabled
 	log *callLog
 
 	mu         sync.Mutex
-	objects    map[string][]byte // ref key -> bytes
+	objects    map[string][]byte
 	generation int
 	putErr     error
 	getErr     error
 	latestErr  error
+	deleteErr  error
 	deletedBy  []string // "tenant/sandbox"
 }
 
@@ -114,7 +117,19 @@ func newFakeWorkspaceStore(log *callLog) *fakeWorkspaceStore {
 	return &fakeWorkspaceStore{log: log, objects: map[string][]byte{}}
 }
 
-func (s *fakeWorkspaceStore) PutWorkspace(_ context.Context, tenantID, sandboxID, localPath string) (snapshot.WorkspaceRef, error) {
+func (s *fakeWorkspaceStore) put(owner snapshot.WorkspaceOwner, data []byte) snapshot.WorkspaceRef {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.generation++
+	ref := snapshot.WorkspaceRef{
+		Key:    fmt.Sprintf("%sg%03d.tar.gz", snapshot.RunPrefix(owner), s.generation),
+		SHA256: storage.NewSHA256Checksum(data).Value, SizeBytes: int64(len(data)),
+	}
+	s.objects[ref.Key] = data
+	return ref
+}
+
+func (s *fakeWorkspaceStore) PutWorkspace(_ context.Context, owner snapshot.WorkspaceOwner, localPath string) (snapshot.WorkspaceRef, error) {
 	s.log.add("upload")
 	if s.putErr != nil {
 		return snapshot.WorkspaceRef{}, s.putErr
@@ -123,24 +138,15 @@ func (s *fakeWorkspaceStore) PutWorkspace(_ context.Context, tenantID, sandboxID
 	if err != nil {
 		return snapshot.WorkspaceRef{}, err
 	}
-	sum := storage.NewSHA256Checksum(data).Value
-	s.mu.Lock()
-	s.generation++
-	ref := snapshot.WorkspaceRef{
-		Key:    fmt.Sprintf("%sg%03d.tar.gz", snapshot.WorkspacePrefix(tenantID, sandboxID), s.generation),
-		SHA256: sum, SizeBytes: int64(len(data)),
-	}
-	s.objects[ref.Key] = data
-	s.mu.Unlock()
-	return ref, nil
+	return s.put(owner, data), nil
 }
 
-func (s *fakeWorkspaceStore) GetWorkspace(_ context.Context, tenantID, sandboxID string, ref snapshot.WorkspaceRef, dst io.Writer) error {
+func (s *fakeWorkspaceStore) GetWorkspace(_ context.Context, owner snapshot.WorkspaceOwner, ref snapshot.WorkspaceRef, dst io.Writer) error {
 	s.log.add("download")
 	if s.getErr != nil {
 		return s.getErr
 	}
-	if !strings.HasPrefix(ref.Key, snapshot.WorkspacePrefix(tenantID, sandboxID)) {
+	if !strings.HasPrefix(ref.Key, snapshot.IncarnationPrefix(owner)) {
 		return snapshot.ErrWorkspaceRefForeign
 	}
 	s.mu.Lock()
@@ -167,23 +173,23 @@ func (s *fakeWorkspaceStore) PruneWorkspaces(_ context.Context, tenantID, sandbo
 	return nil
 }
 
-func (s *fakeWorkspaceStore) newestKey(tenantID, sandboxID string) string {
+func (s *fakeWorkspaceStore) newestUnder(prefix string) string {
 	newest := ""
 	for k := range s.objects {
-		if strings.HasPrefix(k, snapshot.WorkspacePrefix(tenantID, sandboxID)) && k > newest {
+		if strings.HasPrefix(k, prefix) && k > newest {
 			newest = k
 		}
 	}
 	return newest
 }
 
-func (s *fakeWorkspaceStore) LatestWorkspace(_ context.Context, tenantID, sandboxID string, dst io.Writer) (snapshot.WorkspaceRef, bool, error) {
+func (s *fakeWorkspaceStore) LatestWorkspace(_ context.Context, owner snapshot.WorkspaceOwner, dst io.Writer) (snapshot.WorkspaceRef, bool, error) {
 	s.log.add("latest")
 	if s.latestErr != nil {
 		return snapshot.WorkspaceRef{}, false, s.latestErr
 	}
 	s.mu.Lock()
-	k := s.newestKey(tenantID, sandboxID)
+	k := s.newestUnder(snapshot.RunPrefix(owner))
 	data := s.objects[k]
 	s.mu.Unlock()
 	if k == "" {
@@ -195,10 +201,27 @@ func (s *fakeWorkspaceStore) LatestWorkspace(_ context.Context, tenantID, sandbo
 	return snapshot.WorkspaceRef{Key: k, SHA256: storage.NewSHA256Checksum(data).Value, SizeBytes: int64(len(data))}, true, nil
 }
 
-func (s *fakeWorkspaceStore) HasWorkspace(_ context.Context, tenantID, sandboxID string) (bool, error) {
+func (s *fakeWorkspaceStore) HasWorkspace(_ context.Context, owner snapshot.WorkspaceOwner) (bool, error) {
+	if s.latestErr != nil {
+		return false, s.latestErr
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.newestKey(tenantID, sandboxID) != "", nil
+	return s.newestUnder(snapshot.RunPrefix(owner)) != "", nil
+}
+
+func (s *fakeWorkspaceStore) DeleteIncarnation(_ context.Context, owner snapshot.WorkspaceOwner) error {
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.objects {
+		if strings.HasPrefix(k, snapshot.IncarnationPrefix(owner)) {
+			delete(s.objects, k)
+		}
+	}
+	return nil
 }
 
 func (s *fakeWorkspaceStore) Delete(_ context.Context, tenantID, sandboxID string) error {
@@ -213,7 +236,18 @@ func (s *fakeWorkspaceStore) Delete(_ context.Context, tenantID, sandboxID strin
 	return nil
 }
 
+func (s *fakeWorkspaceStore) has(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.objects[key]
+	return ok
+}
+
 var _ snapshot.WorkspaceStore = (*fakeWorkspaceStore)(nil)
+
+// curOwner is the owner identity the sqlmock rows report: the sandbox's
+// current incarnation and run.
+var curOwner = snapshot.WorkspaceOwner{TenantID: "tenant-a", SandboxID: "sbx-1", Incarnation: "inc-cur", RunID: "run-cur"}
 
 func newWorkspaceTestManager(t *testing.T, backend Backend) *SandboxManager {
 	t.Helper()
@@ -227,6 +261,35 @@ func newWorkspaceTestManager(t *testing.T, backend Backend) *SandboxManager {
 	return m
 }
 
+// withSQL attaches a sqlmock DB that answers the workspace owner lookup
+// (current incarnation and run, plus the given refs) any number of times.
+// Other statements are unexpected and fail, which the code under test
+// treats as best-effort.
+func withSQL(t *testing.T, m *SandboxManager, snapshotRef, archiveRef string) sqlmock.Sqlmock {
+	t.Helper()
+	return withSQLN(t, m, snapshotRef, archiveRef, 4)
+}
+
+// withSQLN is withSQL with exactly n owner lookups expected, so
+// ExpectationsWereMet can assert the other statements ran.
+func withSQLN(t *testing.T, m *SandboxManager, snapshotRef, archiveRef string, n int) sqlmock.Sqlmock {
+	t.Helper()
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rawDB.Close() })
+	mock.MatchExpectationsInOrder(false)
+	for i := 0; i < n; i++ {
+		mock.ExpectQuery(`SELECT tenant_id, workspace_incarnation, workspace_run_id`).
+			WithArgs("sbx-1").
+			WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "workspace_incarnation", "workspace_run_id", "snapshot_ref", "archive_ref"}).
+				AddRow(curOwner.TenantID, curOwner.Incarnation, curOwner.RunID, snapshotRef, archiveRef))
+	}
+	m.db = sqlx.NewDb(rawDB, "sqlmock")
+	return mock
+}
+
 func runningInstance(m *SandboxManager) {
 	inst := &Instance{
 		ID:     "sbx-1",
@@ -237,10 +300,19 @@ func runningInstance(m *SandboxManager) {
 	m.instancesBySandbox["sbx-1"] = inst
 }
 
+// setTestWorkspaceStore wires a store without starting the periodic VM
+// snapshot scheduler that SetSnapshotStore launches.
+func setTestWorkspaceStore(m *SandboxManager, store snapshot.Store) {
+	m.r2SnapshotMu.Lock()
+	m.r2Snapshots = store
+	m.r2SnapshotMu.Unlock()
+}
+
 func TestExecuteStopUploadsBeforeDestroy(t *testing.T) {
 	log := &callLog{}
 	backend := &workspaceFakeBackend{log: log, tarball: []byte("workspace-bytes")}
 	m := newWorkspaceTestManager(t, backend)
+	withSQL(t, m, "", "")
 	store := newFakeWorkspaceStore(log)
 	setTestWorkspaceStore(m, store)
 	runningInstance(m)
@@ -253,8 +325,8 @@ func TestExecuteStopUploadsBeforeDestroy(t *testing.T) {
 	if !ok || perr != nil {
 		t.Fatalf("ExecuteStop returned %q, want an object-storage ref (err %v)", ref, perr)
 	}
-	if !strings.HasPrefix(parsed.Key, "tenants/tenant-a/sandboxes/sbx-1/workspace/") {
-		t.Fatalf("ref key %q is not under the tenant's prefix", parsed.Key)
+	if !strings.HasPrefix(parsed.Key, snapshot.RunPrefix(curOwner)) {
+		t.Fatalf("ref key %q is not under the current incarnation and run %q", parsed.Key, snapshot.RunPrefix(curOwner))
 	}
 	up, destroy := log.index("upload"), log.index("destroy")
 	if up < 0 || destroy < 0 || up > destroy {
@@ -265,10 +337,54 @@ func TestExecuteStopUploadsBeforeDestroy(t *testing.T) {
 	}
 }
 
+// The generation the last wake consumed is kept until the next sleep's
+// upload is verified, then pruned. A failed upload keeps it.
+func TestConsumedGenerationKeptUntilNextVerifiedSleep(t *testing.T) {
+	prevRun := curOwner
+	prevRun.RunID = "run-prev"
+
+	t.Run("upload fails: consumed copy kept", func(t *testing.T) {
+		log := &callLog{}
+		m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log, tarball: []byte("new")})
+		withSQL(t, m, "", "")
+		store := newFakeWorkspaceStore(log)
+		consumed := store.put(prevRun, []byte("consumed-by-last-wake"))
+		store.putErr = errors.New("r2 unavailable")
+		setTestWorkspaceStore(m, store)
+		runningInstance(m)
+
+		if _, err := m.ExecuteStop(context.Background(), "sbx-1"); err == nil {
+			t.Fatal("stop succeeded although the upload failed")
+		}
+		if !store.has(consumed.Key) {
+			t.Fatal("consumed generation deleted although no newer copy was verified")
+		}
+	})
+	t.Run("upload verified: consumed copy pruned", func(t *testing.T) {
+		log := &callLog{}
+		m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log, tarball: []byte("new")})
+		withSQL(t, m, "", "")
+		store := newFakeWorkspaceStore(log)
+		consumed := store.put(prevRun, []byte("consumed-by-last-wake"))
+		setTestWorkspaceStore(m, store)
+		runningInstance(m)
+
+		ref, err := m.ExecuteStop(context.Background(), "sbx-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, _, _ := snapshot.ParseWorkspaceRef(ref)
+		if store.has(consumed.Key) || !store.has(parsed.Key) {
+			t.Fatalf("after a verified sleep want only the new generation, have %v", store.objects)
+		}
+	})
+}
+
 func TestExecuteStopUploadFailureKeepsVMRunning(t *testing.T) {
 	log := &callLog{}
 	backend := &workspaceFakeBackend{log: log, tarball: []byte("workspace-bytes")}
 	m := newWorkspaceTestManager(t, backend)
+	withSQL(t, m, "", "")
 	store := newFakeWorkspaceStore(log)
 	store.putErr = errors.New("r2 unavailable")
 	setTestWorkspaceStore(m, store)
@@ -369,36 +485,36 @@ func TestExecuteStopUnconfiguredFallsBackToLocalTarball(t *testing.T) {
 	}
 }
 
-func newReviveManager(t *testing.T, backend Backend) (*SandboxManager, sqlmock.Sqlmock) {
+// newReviveManager wires a manager whose saved config and workspace owner
+// resolve via sqlmock. Tier "enterprise" skips the concurrency-slot query.
+func newReviveManager(t *testing.T, backend Backend) *SandboxManager {
 	t.Helper()
-	rawDB, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rawDB.Close() })
+	m := newWorkspaceTestManager(t, backend)
+	mock := withSQL(t, m, "", "")
 	cfg, _ := json.Marshal(InstanceConfig{TenantID: "tenant-a", SessionID: "sess-1"})
 	mock.ExpectQuery(`SELECT config, image FROM sandbox_instances`).
 		WithArgs("sbx-1").
 		WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow(cfg, "img"))
-	m := newWorkspaceTestManager(t, backend)
-	m.db = sqlx.NewDb(rawDB, "sqlmock")
 	m.SetTenantTierResolver(func(string) string { return "enterprise" })
-	return m, mock
+	return m
+}
+
+func writeSrc(t *testing.T, data string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "w.tar.gz")
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestExecuteReviveRestoresVerifiedWorkspace(t *testing.T) {
 	log := &callLog{}
 	backend := &workspaceFakeBackend{log: log}
-	m, _ := newReviveManager(t, backend)
+	m := newReviveManager(t, backend)
 	store := newFakeWorkspaceStore(log)
 	setTestWorkspaceStore(m, store)
-
-	src := filepath.Join(t.TempDir(), "w.tar.gz")
-	_ = os.WriteFile(src, []byte("saved-workspace"), 0o600)
-	ref, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ref := store.put(curOwner, []byte("saved-workspace"))
 
 	if _, err := m.ExecuteRevive(context.Background(), "sbx-1", "", ref.String()); err != nil {
 		t.Fatalf("ExecuteRevive: %v", err)
@@ -412,45 +528,57 @@ func TestExecuteReviveRestoresVerifiedWorkspace(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m.dataDir(), "sbx-1", "workspace-restore.tar.gz")); !os.IsNotExist(err) {
 		t.Fatal("downloaded restore tarball should be removed after the restore")
 	}
+	if !store.has(ref.Key) {
+		t.Fatal("the consumed generation must be kept after a wake")
+	}
 }
 
 func TestExecuteReviveFailsLoudlyWhenWorkspaceLost(t *testing.T) {
-	validRef := snapshot.WorkspaceRef{
-		Key:       snapshot.WorkspacePrefix("tenant-a", "sbx-1") + "g001.tar.gz",
+	missing := snapshot.WorkspaceRef{
+		Key:       snapshot.RunPrefix(curOwner) + "g999.tar.gz",
 		SHA256:    strings.Repeat("a", 64),
 		SizeBytes: 10,
 	}
+	oldIncarnation := curOwner
+	oldIncarnation.Incarnation = "inc-old"
 	for _, tc := range []struct {
 		name        string
 		snapshotRef string
-		archiveRef  string
-		setup       func(*fakeWorkspaceStore)
+		archiveRef  func(*fakeWorkspaceStore) string
 		noStore     bool
 	}{
-		{name: "missing object", archiveRef: validRef.String()},
-		{name: "checksum mismatch", archiveRef: validRef.String(), setup: func(s *fakeWorkspaceStore) {
-			s.objects[validRef.Key] = []byte("not what was uploaded")
+		{name: "missing object", archiveRef: func(*fakeWorkspaceStore) string { return missing.String() }},
+		{name: "checksum mismatch", archiveRef: func(s *fakeWorkspaceStore) string {
+			ref := s.put(curOwner, []byte("uploaded"))
+			s.objects[ref.Key] = []byte("not what was uploaded")
+			return ref.String()
 		}},
-		{name: "ref belongs to another tenant", archiveRef: snapshot.WorkspaceRef{
-			Key: snapshot.WorkspacePrefix("tenant-b", "sbx-1") + "g001.tar.gz", SHA256: validRef.SHA256, SizeBytes: 10,
-		}.String()},
+		{name: "ref from a previous incarnation of this id", archiveRef: func(s *fakeWorkspaceStore) string {
+			return s.put(oldIncarnation, []byte("previous sandbox")).String()
+		}},
+		{name: "ref belongs to another tenant", archiveRef: func(s *fakeWorkspaceStore) string {
+			other := curOwner
+			other.TenantID = "tenant-b"
+			return s.put(other, []byte("other tenant")).String()
+		}},
 		{name: "legacy local tarball gone after a gateway restart", snapshotRef: "/tmp/everstack/sandboxes/sbx-1/trooper.tar.gz"},
-		{name: "object ref but storage unconfigured", archiveRef: validRef.String(), noStore: true},
-		{name: "malformed ref", archiveRef: "objstore:v1:broken"},
+		{name: "object ref but storage unconfigured", archiveRef: func(*fakeWorkspaceStore) string { return missing.String() }, noStore: true},
+		{name: "malformed ref", archiveRef: func(*fakeWorkspaceStore) string { return "objstore:v1:broken" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			log := &callLog{}
 			backend := &workspaceFakeBackend{log: log}
-			m, _ := newReviveManager(t, backend)
+			m := newReviveManager(t, backend)
+			store := newFakeWorkspaceStore(log)
+			archiveRef := ""
+			if tc.archiveRef != nil {
+				archiveRef = tc.archiveRef(store)
+			}
 			if !tc.noStore {
-				store := newFakeWorkspaceStore(log)
-				if tc.setup != nil {
-					tc.setup(store)
-				}
 				setTestWorkspaceStore(m, store)
 			}
 
-			_, err := m.ExecuteRevive(context.Background(), "sbx-1", tc.snapshotRef, tc.archiveRef)
+			_, err := m.ExecuteRevive(context.Background(), "sbx-1", tc.snapshotRef, archiveRef)
 			if !errors.Is(err, ErrWorkspaceRestoreFailed) {
 				t.Fatalf("err = %v, want ErrWorkspaceRestoreFailed", err)
 			}
@@ -468,11 +596,11 @@ func TestExecuteReviveFailsLoudlyWhenWorkspaceLost(t *testing.T) {
 func TestExecuteReviveTransientDownloadErrorIsRetryable(t *testing.T) {
 	log := &callLog{}
 	backend := &workspaceFakeBackend{log: log}
-	m, _ := newReviveManager(t, backend)
+	m := newReviveManager(t, backend)
 	store := newFakeWorkspaceStore(log)
+	ref := store.put(curOwner, []byte("x"))
 	store.getErr = errors.New("connection reset by peer")
 	setTestWorkspaceStore(m, store)
-	ref := snapshot.WorkspaceRef{Key: snapshot.WorkspacePrefix("tenant-a", "sbx-1") + "g001.tar.gz", SHA256: strings.Repeat("a", 64), SizeBytes: 1}
 
 	_, err := m.ExecuteRevive(context.Background(), "sbx-1", "", ref.String())
 	if err == nil || errors.Is(err, ErrWorkspaceRestoreFailed) {
@@ -486,7 +614,7 @@ func TestExecuteReviveTransientDownloadErrorIsRetryable(t *testing.T) {
 func TestExecuteReviveWithNoSavedWorkspaceBootsFresh(t *testing.T) {
 	log := &callLog{}
 	backend := &workspaceFakeBackend{log: log}
-	m, _ := newReviveManager(t, backend)
+	m := newReviveManager(t, backend)
 	setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
 
 	if _, err := m.ExecuteRevive(context.Background(), "sbx-1", "", ""); err != nil {
@@ -499,17 +627,11 @@ func TestExecuteReviveWithNoSavedWorkspaceBootsFresh(t *testing.T) {
 
 func TestExecuteTerminateDeletesStoredWorkspace(t *testing.T) {
 	log := &callLog{}
-	backend := &workspaceFakeBackend{log: log}
-	m := newWorkspaceTestManager(t, backend)
+	m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log})
 	store := newFakeWorkspaceStore(log)
 	setTestWorkspaceStore(m, store)
 	runningInstance(m)
-
-	src := filepath.Join(t.TempDir(), "w.tar.gz")
-	_ = os.WriteFile(src, []byte("saved"), 0o600)
-	if _, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src); err != nil {
-		t.Fatal(err)
-	}
+	store.put(curOwner, []byte("saved"))
 
 	if err := m.ExecuteTerminate(context.Background(), "sbx-1"); err != nil {
 		t.Fatalf("ExecuteTerminate: %v", err)
@@ -520,14 +642,6 @@ func TestExecuteTerminateDeletesStoredWorkspace(t *testing.T) {
 	if len(store.objects) != 0 {
 		t.Fatalf("objects left after terminate: %v", store.objects)
 	}
-}
-
-// setTestWorkspaceStore wires a store without starting the periodic VM
-// snapshot scheduler that SetSnapshotStore launches.
-func setTestWorkspaceStore(m *SandboxManager, store snapshot.Store) {
-	m.r2SnapshotMu.Lock()
-	m.r2Snapshots = store
-	m.r2SnapshotMu.Unlock()
 }
 
 // The one-off reconcile script writes the same customer message and error
@@ -549,57 +663,90 @@ func TestLostWorkspaceScriptMatchesRestoreFailedOutcome(t *testing.T) {
 // Lost write-back: a previous stop attempt uploaded and verified the
 // workspace and destroyed the VM, but the row write failed. The retry finds
 // the guest gone and must adopt that upload, not report "nothing saved".
-func TestExecuteStopRetryAdoptsWorkspaceAfterLostWriteBack(t *testing.T) {
-	log := &callLog{}
-	backend := &workspaceFakeBackend{log: log, snapshotErr: errors.New("dial unix vsock.sock: connect: no such file"), guestGone: true}
-	m := newWorkspaceTestManager(t, backend)
-	store := newFakeWorkspaceStore(log)
-	setTestWorkspaceStore(m, store)
-	runningInstance(m)
+// A previous incarnation's or previous run's tarball is never adopted.
+func TestExecuteStopRetryAdoptsOnlyTheCurrentRunsUpload(t *testing.T) {
+	prevRun := curOwner
+	prevRun.RunID = "run-prev"
+	prevInc := curOwner
+	prevInc.Incarnation = "inc-old"
 
-	src := filepath.Join(t.TempDir(), "w.tar.gz")
-	_ = os.WriteFile(src, []byte("uploaded-by-first-attempt"), 0o600)
-	uploaded, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	for _, tc := range []struct {
+		name    string
+		seed    func(*fakeWorkspaceStore) string // returns the expected ref ("" = none)
+		wantRef bool
+	}{
+		{name: "current run's upload is adopted", seed: func(s *fakeWorkspaceStore) string {
+			return s.put(curOwner, []byte("uploaded-by-first-attempt")).String()
+		}, wantRef: true},
+		{name: "previous run's consumed generation is not adopted", seed: func(s *fakeWorkspaceStore) string {
+			s.put(prevRun, []byte("consumed"))
+			return ""
+		}},
+		{name: "previous incarnation of the id is not adopted", seed: func(s *fakeWorkspaceStore) string {
+			s.put(prevInc, []byte("previous sandbox"))
+			return ""
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &callLog{}
+			backend := &workspaceFakeBackend{log: log, snapshotErr: errors.New("dial unix vsock.sock: connect: no such file"), guestGone: true}
+			m := newWorkspaceTestManager(t, backend)
+			withSQL(t, m, "", "")
+			store := newFakeWorkspaceStore(log)
+			want := tc.seed(store)
+			setTestWorkspaceStore(m, store)
+			runningInstance(m)
 
-	ref, err := m.ExecuteStop(context.Background(), "sbx-1")
-	if err != nil {
-		t.Fatalf("ExecuteStop: %v", err)
-	}
-	if ref != uploaded.String() {
-		t.Fatalf("ref = %q, want the already-uploaded generation %q", ref, uploaded.String())
+			ref, err := m.ExecuteStop(context.Background(), "sbx-1")
+			if err != nil {
+				t.Fatalf("ExecuteStop: %v", err)
+			}
+			if ref != want {
+				t.Fatalf("ref = %q, want %q", ref, want)
+			}
+		})
 	}
 }
 
-// The wake-side safety net: a sleeping row with no ref but a verified
-// generation in storage restores that generation instead of booting empty.
-func TestExecuteReviveAdoptsUnreferencedGeneration(t *testing.T) {
-	log := &callLog{}
-	backend := &workspaceFakeBackend{log: log}
-	m, _ := newReviveManager(t, backend)
-	store := newFakeWorkspaceStore(log)
-	setTestWorkspaceStore(m, store)
+// The wake-side safety net: a row with no ref adopts its current run's
+// verified generation, and never a previous incarnation's or run's.
+func TestExecuteReviveAdoptionIsBoundToTheCurrentRun(t *testing.T) {
+	prevInc := curOwner
+	prevInc.Incarnation = "inc-old"
+	prevRun := curOwner
+	prevRun.RunID = "run-prev"
 
-	src := filepath.Join(t.TempDir(), "w.tar.gz")
-	_ = os.WriteFile(src, []byte("orphaned-but-verified"), 0o600)
-	if _, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src); err != nil {
-		t.Fatal(err)
-	}
+	for _, tc := range []struct {
+		name         string
+		seedOwner    snapshot.WorkspaceOwner
+		wantRestored string
+	}{
+		{name: "current run", seedOwner: curOwner, wantRestored: "orphaned-but-verified"},
+		{name: "previous incarnation boots fresh", seedOwner: prevInc, wantRestored: ""},
+		{name: "previous run boots fresh", seedOwner: prevRun, wantRestored: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &callLog{}
+			backend := &workspaceFakeBackend{log: log}
+			m := newReviveManager(t, backend)
+			store := newFakeWorkspaceStore(log)
+			store.put(tc.seedOwner, []byte("orphaned-but-verified"))
+			setTestWorkspaceStore(m, store)
 
-	if _, err := m.ExecuteRevive(context.Background(), "sbx-1", "", ""); err != nil {
-		t.Fatalf("ExecuteRevive: %v", err)
-	}
-	if string(backend.restored) != "orphaned-but-verified" {
-		t.Fatalf("restored %q, want the adopted generation", backend.restored)
+			if _, err := m.ExecuteRevive(context.Background(), "sbx-1", "", ""); err != nil {
+				t.Fatalf("ExecuteRevive: %v", err)
+			}
+			if string(backend.restored) != tc.wantRestored {
+				t.Fatalf("restored %q, want %q", backend.restored, tc.wantRestored)
+			}
+		})
 	}
 }
 
 func TestExecuteReviveUnverifiableUnreferencedGenerationFailsLoudly(t *testing.T) {
 	log := &callLog{}
 	backend := &workspaceFakeBackend{log: log}
-	m, _ := newReviveManager(t, backend)
+	m := newReviveManager(t, backend)
 	store := newFakeWorkspaceStore(log)
 	store.latestErr = snapshot.ErrWorkspaceCorrupt
 	setTestWorkspaceStore(m, store)
@@ -613,61 +760,186 @@ func TestExecuteReviveUnverifiableUnreferencedGenerationFailsLoudly(t *testing.T
 	}
 }
 
-func TestReleaseConsumedWorkspaceDeletesGenerations(t *testing.T) {
-	log := &callLog{}
-	m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log})
-	store := newFakeWorkspaceStore(log)
-	setTestWorkspaceStore(m, store)
-	src := filepath.Join(t.TempDir(), "w.tar.gz")
-	_ = os.WriteFile(src, []byte("consumed"), 0o600)
-	if _, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src); err != nil {
-		t.Fatal(err)
+// The legacy reaper must never fail or terminate a sandbox while storage
+// may hold its only workspace copy. It parks it for attention, and the VM
+// is handled so it neither leaks nor runs unbilled.
+func TestReaperHoldsSandboxWithStoredWorkspace(t *testing.T) {
+	if stuckTransitionAfter <= 11*time.Minute {
+		t.Fatalf("stuck threshold %s must exceed the 6 min lease plus 5 min transfer budget", stuckTransitionAfter)
 	}
-	if err := m.ReleaseConsumedWorkspace(context.Background(), "sbx-1", "tenant-a"); err != nil {
-		t.Fatal(err)
-	}
-	if has, _ := store.HasWorkspace(context.Background(), "tenant-a", "sbx-1"); has {
-		t.Fatal("consumed generation still stored after release")
+
+	t.Run("nothing stored: cleanup may proceed", func(t *testing.T) {
+		log := &callLog{}
+		m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log})
+		withSQL(t, m, "", "")
+		setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
+		if m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleFailed) {
+			t.Fatal("held a sandbox with nothing stored")
+		}
+	})
+
+	t.Run("row references a stored tarball", func(t *testing.T) {
+		log := &callLog{}
+		m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log, guestGone: true})
+		mock := withSQLN(t, m, "", "objstore:v1:k#sha256=a&size=1", 1)
+		setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
+		mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state = 'error'`).
+			WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleFailed) {
+			t.Fatal("not held")
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("stalled wake destroys the half-revived VM", func(t *testing.T) {
+		log := &callLog{}
+		backend := &workspaceFakeBackend{log: log}
+		m := newWorkspaceTestManager(t, backend)
+		mock := withSQLN(t, m, "", "objstore:v1:k#sha256=a&size=1", 1)
+		setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
+		mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state = 'error'`).
+			WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleReviving) {
+			t.Fatal("not held")
+		}
+		if backend.destroyed != 1 {
+			t.Fatalf("destroyed = %d, want the leaked VM destroyed", backend.destroyed)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("stalled stop with a live VM goes back to running and keeps billing", func(t *testing.T) {
+		log := &callLog{}
+		backend := &workspaceFakeBackend{log: log}
+		m := newWorkspaceTestManager(t, backend)
+		mock := withSQLN(t, m, "", "", 1)
+		store := newFakeWorkspaceStore(log)
+		store.put(curOwner, []byte("uploaded, row write lost"))
+		setTestWorkspaceStore(m, store)
+		runningInstance(m)
+		mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state\s*= 'running'[\s\S]*billing_started_at = COALESCE\(billing_started_at, NOW\(\)\)`).
+			WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleStopping) {
+			t.Fatal("not held")
+		}
+		if backend.destroyed != 0 {
+			t.Fatal("live VM of a stalled stop was destroyed")
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.instancesBySandbox["sbx-1"].LifecycleState; got != LifecycleRunning {
+			t.Fatalf("in-memory lifecycle = %q, want running", got)
+		}
+	})
+
+	t.Run("storage check fails: held with the error, not skipped silently", func(t *testing.T) {
+		log := &callLog{}
+		m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log, guestGone: true})
+		mock := withSQLN(t, m, "", "", 1)
+		store := newFakeWorkspaceStore(log)
+		store.latestErr = errors.New("r2 unreachable")
+		setTestWorkspaceStore(m, store)
+		mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state = 'error'`).
+			WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleFailed) {
+			t.Fatal("a failed storage check must hold the sandbox")
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestWorkspacePurgeOutboxDrains(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		deleteErr error
+	}{
+		{name: "delete succeeds"},
+		{name: "delete fails and is rescheduled", deleteErr: errors.New("r2 unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rawDB, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rawDB.Close()
+			log := &callLog{}
+			m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log})
+			m.db = sqlx.NewDb(rawDB, "sqlmock")
+			store := newFakeWorkspaceStore(log)
+			store.deleteErr = tc.deleteErr
+			old := curOwner
+			old.Incarnation = "inc-old"
+			oldRef := store.put(old, []byte("terminated sandbox"))
+			curRef := store.put(curOwner, []byte("reused id, new sandbox"))
+			setTestWorkspaceStore(m, store)
+
+			mock.ExpectQuery(`UPDATE sandbox_workspace_purges p[\s\S]*FOR UPDATE SKIP LOCKED[\s\S]*RETURNING`).
+				WillReturnRows(sqlmock.NewRows([]string{"sandbox_id", "incarnation", "tenant_id", "attempts"}).
+					AddRow("sbx-1", "inc-old", "tenant-a", 1))
+			if tc.deleteErr == nil {
+				mock.ExpectExec(`DELETE FROM sandbox_workspace_purges`).WithArgs("sbx-1", "inc-old").
+					WillReturnResult(sqlmock.NewResult(0, 1))
+			} else {
+				mock.ExpectExec(`UPDATE sandbox_workspace_purges[\s\S]*last_error = \$3`).
+					WithArgs("sbx-1", "inc-old", "r2 unavailable", sqlmock.AnyArg()).
+					WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+
+			m.drainWorkspacePurges(context.Background())
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.deleteErr == nil && store.has(oldRef.Key) {
+				t.Fatal("terminated incarnation's tarball survived the purge")
+			}
+			if !store.has(curRef.Key) {
+				t.Fatal("the purge deleted the current incarnation's tarball")
+			}
+		})
 	}
 }
 
-// The legacy reaper must never fail or terminate a sandbox while storage
-// holds its only workspace copy; it marks the sandbox for attention.
-func TestReaperHoldsSandboxWithStoredWorkspace(t *testing.T) {
+func TestWorkspaceAttentionGauges(t *testing.T) {
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rawDB.Close()
-	log := &callLog{}
-	m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log})
-	m.db = sqlx.NewDb(rawDB, "sqlmock")
-	store := newFakeWorkspaceStore(log)
-	setTestWorkspaceStore(m, store)
+	m := &SandboxManager{db: sqlx.NewDb(rawDB, "sqlmock")}
+	mock.ExpectQuery(`SELECT split_part\(error, ':', 1\)`).
+		WillReturnRows(sqlmock.NewRows([]string{"code", "n"}).AddRow(WorkspaceErrorCodeRestoreFailed, 2))
+	mock.ExpectQuery(`FROM sandbox_workspace_purges`).
+		WillReturnRows(sqlmock.NewRows([]string{"count", "failing"}).AddRow(5, 1))
 
-	mock.ExpectQuery(`SELECT tenant_id FROM sandbox_instances`).WithArgs("sbx-empty").
-		WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("tenant-a"))
-	if m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-empty") {
-		t.Fatal("held a sandbox with nothing stored")
+	m.reportWorkspaceAttention(context.Background())
+	if got := gaugeValue(workspaceAttentionGauge.WithLabelValues(WorkspaceErrorCodeRestoreFailed)); got != 2 {
+		t.Fatalf("restore_failed gauge = %v, want 2", got)
 	}
+	if got := gaugeValue(workspaceAttentionGauge.WithLabelValues(WorkspaceErrorCodeNeedsAttention)); got != 0 {
+		t.Fatalf("needs_attention gauge = %v, want 0", got)
+	}
+	if gaugeValue(workspacePurgeBacklogGauge) != 5 || gaugeValue(workspacePurgeFailingGauge) != 1 {
+		t.Fatal("purge gauges not set")
+	}
+}
 
-	src := filepath.Join(t.TempDir(), "w.tar.gz")
-	_ = os.WriteFile(src, []byte("only-copy"), 0o600)
-	if _, err := store.PutWorkspace(context.Background(), "tenant-a", "sbx-1", src); err != nil {
-		t.Fatal(err)
+func gaugeValue(c prometheus.Collector) float64 {
+	ch := make(chan prometheus.Metric, 1)
+	c.Collect(ch)
+	var m dto.Metric
+	if err := (<-ch).Write(&m); err != nil {
+		return -1
 	}
-	mock.ExpectQuery(`SELECT tenant_id FROM sandbox_instances`).WithArgs("sbx-1").
-		WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("tenant-a"))
-	mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state = 'error'`).
-		WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1") {
-		t.Fatal("sandbox with a stored workspace was not held")
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
-	if stuckTransitionAfter <= 11*time.Minute {
-		t.Fatalf("stuck threshold %s must exceed the 6 min lease plus 5 min transfer budget", stuckTransitionAfter)
-	}
+	return m.GetGauge().GetValue()
 }

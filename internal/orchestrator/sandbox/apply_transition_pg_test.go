@@ -159,3 +159,85 @@ func TestPGApplyTransitionLostLease(t *testing.T) {
 		t.Fatalf("err = %v, want ErrLeaseLost", err)
 	}
 }
+
+func runIDOf(t *testing.T, repo *Repository, id string) (incarnation, run string) {
+	t.Helper()
+	if err := repo.db.QueryRow(`SELECT workspace_incarnation, workspace_run_id FROM sandbox_instances WHERE id = $1`, id).
+		Scan(&incarnation, &run); err != nil {
+		t.Fatal(err)
+	}
+	return incarnation, run
+}
+
+// Every start of a VM run gets a new run id, so a tarball written by this
+// run's stop is never confused with the one the wake consumed. Parking or
+// sleeping keeps the run id the stop wrote under.
+func TestPGRunIDChangesOnlyWhenARunStarts(t *testing.T) {
+	db := pgscratch.New(t, "sandbox_run_id")
+	pgscratch.MustExec(t, db, sandboxInstancesDDL)
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	seedSandbox(t, repo, "sbx_r", sbxOrgA, StateReviving)
+	inc0, run0 := runIDOf(t, repo, "sbx_r")
+
+	next := newRow(StateRunning, DesireRunning)
+	next.ID = "sbx_r"
+	next.ReconcileAfter = time.Now().Add(time.Hour)
+	if err := repo.ApplyTransition(ctx, "", next); err != nil {
+		t.Fatal(err)
+	}
+	inc1, run1 := runIDOf(t, repo, "sbx_r")
+	if run1 == run0 || inc1 != inc0 {
+		t.Fatalf("wake: run %s -> %s, incarnation %s -> %s; want a new run in the same incarnation", run0, run1, inc0, inc1)
+	}
+
+	// Parked running row: same run.
+	if err := repo.ApplyTransition(ctx, "", next); err != nil {
+		t.Fatal(err)
+	}
+	if _, run := runIDOf(t, repo, "sbx_r"); run != run1 {
+		t.Fatal("re-applying running started a new run")
+	}
+
+	// Sleep keeps the run the stop uploaded under.
+	if _, err := db.Exec(`UPDATE sandbox_instances SET lifecycle_state = 'stopping', desired_state = 'sleeping' WHERE id = 'sbx_r'`); err != nil {
+		t.Fatal(err)
+	}
+	sleep := newRow(StateSleeping, DesireSleeping)
+	sleep.ID = "sbx_r"
+	if err := repo.ApplyTransition(ctx, "", sleep); err != nil {
+		t.Fatal(err)
+	}
+	if _, run := runIDOf(t, repo, "sbx_r"); run != run1 {
+		t.Fatal("sleeping changed the run id")
+	}
+}
+
+// Terminating enqueues the incarnation's tarballs for durable deletion in
+// the same transaction.
+func TestPGTerminateEnqueuesWorkspacePurge(t *testing.T) {
+	db := pgscratch.New(t, "sandbox_purge_enqueue")
+	pgscratch.MustExec(t, db, sandboxInstancesDDL)
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	seedSandbox(t, repo, "wks_agent", sbxOrgA, StateTerminating)
+	inc, _ := runIDOf(t, repo, "wks_agent")
+	next := newRow(StateTerminated, DesireTerminated)
+	next.ID = "wks_agent"
+	for i := 0; i < 2; i++ { // idempotent
+		if err := repo.ApplyTransition(ctx, "", next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	var gotInc, gotTenant string
+	if err := db.QueryRow(`SELECT COUNT(*), MAX(incarnation), MAX(tenant_id) FROM sandbox_workspace_purges WHERE sandbox_id = 'wks_agent'`).
+		Scan(&n, &gotInc, &gotTenant); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || gotInc != inc || gotTenant != sbxOrgA {
+		t.Fatalf("purges = %d (%s, %s), want one for incarnation %s", n, gotInc, gotTenant, inc)
+	}
+}

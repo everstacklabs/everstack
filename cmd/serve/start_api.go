@@ -2302,6 +2302,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			}
 		}
+		// Drains the terminated-workspace purge outbox and publishes the
+		// everstack_sandbox_workspace_* gauges.
+		sandboxMgr.StartWorkspaceMaintenance(ctx)
 		if !sandboxMgr.WorkspacePersistenceConfigured() {
 			logger.Warn("sandbox: workspace persistence is NOT configured (EVS_SANDBOX_R2_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY); " +
 				"a sleeping sandbox's /workspace is kept only on this gateway's local disk and is lost if that disk is not persistent. " +

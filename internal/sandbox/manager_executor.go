@@ -161,7 +161,7 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 		// uploaded and verified the workspace and destroyed the VM before
 		// its row write was lost; adopt that copy instead of reporting
 		// "nothing saved".
-		ref, err := m.adoptLatestWorkspaceRef(ctx, m.resolveTenantID(ctx, sandboxID, tenantID), sandboxID)
+		ref, err := m.adoptLatestWorkspaceRef(ctx, sandboxID)
 		if err != nil {
 			return "", err
 		}
@@ -175,11 +175,10 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 			}
 			return "", err
 		}
-		owner := m.resolveTenantID(ctx, sandboxID, tenantID)
-		ref, err := m.persistWorkspace(ctx, owner, sandboxID, snapshotPath)
+		ref, err := m.persistWorkspace(ctx, sandboxID, snapshotPath)
 		if err != nil {
 			_ = os.Remove(snapshotPath)
-			logger.WithFields("sandbox_id", sandboxID, "tenant_id", owner, "error", err.Error()).
+			logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID, "error", err.Error()).
 				Error("sandbox_executor: workspace upload failed; keeping the VM running and retrying")
 			return "", err
 		}
@@ -400,8 +399,7 @@ func (m *SandboxManager) ExecuteArchive(ctx context.Context, sandboxID, snapshot
 	if err != nil {
 		return "", err
 	}
-	owner := m.resolveTenantID(ctx, sandboxID, inst.Config.TenantID)
-	ref, err := m.persistWorkspace(ctx, owner, sandboxID, snapshotPath)
+	ref, err := m.persistWorkspace(ctx, sandboxID, snapshotPath)
 	if err != nil {
 		return "", fmt.Errorf("archive workspace: %w", err)
 	}

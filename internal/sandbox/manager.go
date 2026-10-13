@@ -3617,6 +3617,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		lifecycleState,
 		nullableString(strings.TrimSpace(inst.AgentTarget)),
 		billingStartedAt,
+		inst.Status == StatusRunning,
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")

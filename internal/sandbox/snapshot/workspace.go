@@ -6,11 +6,18 @@ package snapshot
 // workspace survives the gateway pod (whose local disk has no persistent
 // volume). Layout, under the same per-tenant prefix as the VM snapshots:
 //
-//	tenants/{tenant_id}/sandboxes/{sandbox_id}/workspace/{generation}.tar.gz
+//	tenants/{tenant_id}/sandboxes/{sandbox_id}/workspace/{incarnation}/{run_id}/{generation}.tar.gz
+//
+// Sandbox ids are reused (persistent agents use wks_<agent_id>), so keys
+// carry the row's workspace_incarnation (new when a dead row is reused for a
+// new sandbox) and workspace_run_id (new each time the sandbox starts
+// running). A tarball is therefore bound to the exact run whose stop wrote
+// it, and lookups without a ref only consider the current run.
 //
 // Every sleep writes a new generation key, verifies it, and only then is the
-// row allowed to say "sleeping". Older generations are pruned after the new
-// one is committed, so at most one tarball per sandbox survives a sleep.
+// row allowed to say "sleeping". Once that new generation is verified, every
+// other generation for the sandbox is pruned, so one tarball survives, and
+// the one consumed by the last wake is kept until the next verified sleep.
 //
 // Integrity: the uploader hashes the local tarball (SHA-256) before upload,
 // declares that digest and size to the Blob Plane multipart upload, and the
@@ -119,31 +126,67 @@ func WorkspacePrefix(tenantID, sandboxID string) string {
 	return sandboxPrefix(tenantID, sandboxID) + "/workspace/"
 }
 
+// WorkspaceOwner identifies whose workspace a tarball is: the tenant, the
+// sandbox id, the incarnation of that id, and the run (VM lifetime from
+// create or wake to the next stop).
+type WorkspaceOwner struct {
+	TenantID    string
+	SandboxID   string
+	Incarnation string
+	RunID       string
+}
+
+// IncarnationPrefix is the key prefix for one incarnation's tarballs.
+func IncarnationPrefix(o WorkspaceOwner) string {
+	return WorkspacePrefix(o.TenantID, o.SandboxID) + o.Incarnation + "/"
+}
+
+// RunPrefix is the key prefix for one run's tarballs.
+func RunPrefix(o WorkspaceOwner) string {
+	return IncarnationPrefix(o) + o.RunID + "/"
+}
+
+func (o WorkspaceOwner) validate(needRun bool) error {
+	if err := validateOwner(o.TenantID, o.SandboxID); err != nil {
+		return err
+	}
+	if err := validateOwnerSegment(o.Incarnation); err != nil {
+		return err
+	}
+	if needRun {
+		return validateOwnerSegment(o.RunID)
+	}
+	return nil
+}
+
 // WorkspaceStore is implemented by stores that can persist workspace
 // tarballs with verification. The Disabled store deliberately does not
 // implement it: callers use that to detect "persistence not configured".
 type WorkspaceStore interface {
-	// PutWorkspace uploads the local tarball under a new generation key
-	// and returns its ref only after the stored bytes have been verified
-	// against the local SHA-256 and size.
-	PutWorkspace(ctx context.Context, tenantID, sandboxID, localPath string) (WorkspaceRef, error)
-	// GetWorkspace streams the tarball into dst, verifying ownership, size
-	// and SHA-256. Returns ErrSnapshotMissing when the object is gone and
+	// PutWorkspace uploads the local tarball under a new generation key in
+	// the owner's run and returns its ref only after the stored bytes have
+	// been verified against the local SHA-256 and size.
+	PutWorkspace(ctx context.Context, owner WorkspaceOwner, localPath string) (WorkspaceRef, error)
+	// GetWorkspace streams the tarball into dst, verifying that the ref
+	// belongs to the owner's current incarnation, its size and SHA-256.
+	// Returns ErrSnapshotMissing when the object is gone and
 	// ErrWorkspaceCorrupt on any integrity mismatch. dst may hold partial
 	// data on error; callers must discard it.
-	GetWorkspace(ctx context.Context, tenantID, sandboxID string, ref WorkspaceRef, dst io.Writer) error
+	GetWorkspace(ctx context.Context, owner WorkspaceOwner, ref WorkspaceRef, dst io.Writer) error
 	// PruneWorkspaces deletes every workspace tarball for the sandbox other
 	// than keep, including the legacy archive key. A zero keep deletes all.
 	PruneWorkspaces(ctx context.Context, tenantID, sandboxID string, keep WorkspaceRef) error
-	// LatestWorkspace finds the newest workspace generation for the
-	// sandbox, streams it into dst while verifying it against the SHA-256
-	// and size recorded in its object metadata, and returns its ref.
-	// found is false when the sandbox has no generation. An object that
+	// LatestWorkspace finds the newest generation written in the owner's
+	// current run, streams it into dst while verifying it against the
+	// SHA-256 and size recorded in its object metadata, and returns its
+	// ref. found is false when the run has no generation. An object that
 	// cannot be verified returns ErrWorkspaceCorrupt.
-	LatestWorkspace(ctx context.Context, tenantID, sandboxID string, dst io.Writer) (ref WorkspaceRef, found bool, err error)
-	// HasWorkspace reports whether any workspace generation exists for
-	// the sandbox (a list call, no download).
-	HasWorkspace(ctx context.Context, tenantID, sandboxID string) (bool, error)
+	LatestWorkspace(ctx context.Context, owner WorkspaceOwner, dst io.Writer) (ref WorkspaceRef, found bool, err error)
+	// HasWorkspace reports whether the owner's current run has a
+	// generation (a list call, no download).
+	HasWorkspace(ctx context.Context, owner WorkspaceOwner) (bool, error)
+	// DeleteIncarnation deletes every tarball of one incarnation.
+	DeleteIncarnation(ctx context.Context, owner WorkspaceOwner) error
 }
 
 func validateOwnerSegment(s string) error {
@@ -173,13 +216,13 @@ func (s *ObjectStoreBacked) blobPlane() (storage.BlobPlane, error) {
 	return blob, nil
 }
 
-func newGenerationKey(tenantID, sandboxID string) (string, error) {
+func newGenerationKey(owner WorkspaceOwner) (string, error) {
 	var nonce [6]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", fmt.Errorf("snapshot: generation nonce: %w", err)
 	}
 	gen := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + hex.EncodeToString(nonce[:])
-	return WorkspacePrefix(tenantID, sandboxID) + gen + ".tar.gz", nil
+	return RunPrefix(owner) + gen + ".tar.gz", nil
 }
 
 func hashFile(f *os.File) (string, int64, error) {
@@ -195,8 +238,8 @@ func hashFile(f *os.File) (string, int64, error) {
 }
 
 // PutWorkspace implements WorkspaceStore.
-func (s *ObjectStoreBacked) PutWorkspace(ctx context.Context, tenantID, sandboxID, localPath string) (WorkspaceRef, error) {
-	if err := validateOwner(tenantID, sandboxID); err != nil {
+func (s *ObjectStoreBacked) PutWorkspace(ctx context.Context, owner WorkspaceOwner, localPath string) (WorkspaceRef, error) {
+	if err := owner.validate(true); err != nil {
 		return WorkspaceRef{}, err
 	}
 	blob, err := s.blobPlane()
@@ -215,7 +258,7 @@ func (s *ObjectStoreBacked) PutWorkspace(ctx context.Context, tenantID, sandboxI
 	if size <= 0 {
 		return WorkspaceRef{}, fmt.Errorf("snapshot: workspace tarball is empty")
 	}
-	objectKey, err := newGenerationKey(tenantID, sandboxID)
+	objectKey, err := newGenerationKey(owner)
 	if err != nil {
 		return WorkspaceRef{}, err
 	}
@@ -273,26 +316,36 @@ func (s *ObjectStoreBacked) PutWorkspace(ctx context.Context, tenantID, sandboxI
 	return WorkspaceRef{Key: objectKey, SHA256: sum, SizeBytes: size}, nil
 }
 
-// refOwnedBy reports whether ref's key sits directly under the sandbox's
-// own workspace prefix, with no traversal.
-func refOwnedBy(ref WorkspaceRef, tenantID, sandboxID string) bool {
-	prefix := WorkspacePrefix(tenantID, sandboxID)
-	if !strings.HasPrefix(ref.Key, prefix) {
+// keyUnder reports whether key is exactly depth segments below prefix,
+// with no empty, dot or traversal segments.
+func keyUnder(key, prefix string, depth int) bool {
+	if !strings.HasPrefix(key, prefix) || path.Clean(key) != key {
 		return false
 	}
-	name := strings.TrimPrefix(ref.Key, prefix)
-	if name == "" || strings.ContainsAny(name, "/\\") || name == "." || name == ".." {
+	parts := strings.Split(strings.TrimPrefix(key, prefix), "/")
+	if len(parts) != depth {
 		return false
 	}
-	return path.Clean(ref.Key) == ref.Key
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." || strings.Contains(p, "\\") {
+			return false
+		}
+	}
+	return true
+}
+
+// refOwnedBy reports whether ref belongs to the owner's current
+// incarnation (any run of it): <incarnation prefix>/<run>/<name>.
+func refOwnedBy(ref WorkspaceRef, owner WorkspaceOwner) bool {
+	return keyUnder(ref.Key, IncarnationPrefix(owner), 2)
 }
 
 // GetWorkspace implements WorkspaceStore.
-func (s *ObjectStoreBacked) GetWorkspace(ctx context.Context, tenantID, sandboxID string, ref WorkspaceRef, dst io.Writer) error {
-	if err := validateOwner(tenantID, sandboxID); err != nil {
+func (s *ObjectStoreBacked) GetWorkspace(ctx context.Context, owner WorkspaceOwner, ref WorkspaceRef, dst io.Writer) error {
+	if err := owner.validate(false); err != nil {
 		return err
 	}
-	if !refOwnedBy(ref, tenantID, sandboxID) {
+	if !refOwnedBy(ref, owner) {
 		return ErrWorkspaceRefForeign
 	}
 	blob, err := s.blobPlane()
@@ -354,21 +407,21 @@ func (s *ObjectStoreBacked) PruneWorkspaces(ctx context.Context, tenantID, sandb
 	return firstErr
 }
 
-// listGenerations returns the sandbox's workspace generation keys, newest
-// first. Generation names start with a fixed-width UTC timestamp, so
-// lexical order is chronological.
-func (s *ObjectStoreBacked) listGenerations(ctx context.Context, tenantID, sandboxID string) ([]string, error) {
-	if err := validateOwner(tenantID, sandboxID); err != nil {
+// listRunGenerations returns the generation keys of the owner's current
+// run, newest first. Generation names start with a fixed-width UTC
+// timestamp, so lexical order is chronological.
+func (s *ObjectStoreBacked) listRunGenerations(ctx context.Context, owner WorkspaceOwner) ([]string, error) {
+	if err := owner.validate(true); err != nil {
 		return nil, err
 	}
-	objects, err := s.store.List(ctx, s.bucket, WorkspacePrefix(tenantID, sandboxID))
+	prefix := RunPrefix(owner)
+	objects, err := s.store.List(ctx, s.bucket, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot: list workspaces: %w", err)
 	}
 	keys := make([]string, 0, len(objects))
 	for _, obj := range objects {
-		ref := WorkspaceRef{Key: obj.Key}
-		if strings.HasSuffix(obj.Key, ".tar.gz") && refOwnedBy(ref, tenantID, sandboxID) {
+		if strings.HasSuffix(obj.Key, ".tar.gz") && keyUnder(obj.Key, prefix, 1) {
 			keys = append(keys, obj.Key)
 		}
 	}
@@ -377,17 +430,35 @@ func (s *ObjectStoreBacked) listGenerations(ctx context.Context, tenantID, sandb
 }
 
 // HasWorkspace implements WorkspaceStore.
-func (s *ObjectStoreBacked) HasWorkspace(ctx context.Context, tenantID, sandboxID string) (bool, error) {
-	keys, err := s.listGenerations(ctx, tenantID, sandboxID)
+func (s *ObjectStoreBacked) HasWorkspace(ctx context.Context, owner WorkspaceOwner) (bool, error) {
+	keys, err := s.listRunGenerations(ctx, owner)
 	if err != nil {
 		return false, err
 	}
 	return len(keys) > 0, nil
 }
 
+// DeleteIncarnation implements WorkspaceStore.
+func (s *ObjectStoreBacked) DeleteIncarnation(ctx context.Context, owner WorkspaceOwner) error {
+	if err := owner.validate(false); err != nil {
+		return err
+	}
+	objects, err := s.store.List(ctx, s.bucket, IncarnationPrefix(owner))
+	if err != nil {
+		return fmt.Errorf("snapshot: list incarnation: %w", err)
+	}
+	var firstErr error
+	for _, obj := range objects {
+		if err := s.store.Delete(ctx, s.bucket, obj.Key); err != nil && !storage.IsCode(err, storage.ErrorNotFound) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
 // LatestWorkspace implements WorkspaceStore.
-func (s *ObjectStoreBacked) LatestWorkspace(ctx context.Context, tenantID, sandboxID string, dst io.Writer) (WorkspaceRef, bool, error) {
-	keys, err := s.listGenerations(ctx, tenantID, sandboxID)
+func (s *ObjectStoreBacked) LatestWorkspace(ctx context.Context, owner WorkspaceOwner, dst io.Writer) (WorkspaceRef, bool, error) {
+	keys, err := s.listRunGenerations(ctx, owner)
 	if err != nil {
 		return WorkspaceRef{}, false, err
 	}

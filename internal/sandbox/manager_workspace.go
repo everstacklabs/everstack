@@ -202,6 +202,51 @@ func (m *SandboxManager) resolveTenantID(ctx context.Context, sandboxID, fromCon
 	return strings.TrimSpace(tenantID)
 }
 
+// workspaceRow is the slice of sandbox_instances the workspace path needs.
+type workspaceRow struct {
+	TenantID    string `db:"tenant_id"`
+	Incarnation string `db:"workspace_incarnation"`
+	RunID       string `db:"workspace_run_id"`
+	SnapshotRef string `db:"snapshot_ref"`
+	ArchiveRef  string `db:"archive_ref"`
+}
+
+// loadWorkspaceRow reads the owner identity (tenant, incarnation, current
+// run) and the row's refs. The incarnation and run are what bind a tarball
+// to this sandbox's life; they only live in the database.
+func (m *SandboxManager) loadWorkspaceRow(ctx context.Context, sandboxID string) (workspaceRow, error) {
+	if m.db == nil {
+		return workspaceRow{}, fmt.Errorf("workspace owner for %s: no database", sandboxID)
+	}
+	var r workspaceRow
+	if err := m.db.GetContext(ctx, &r, `
+		SELECT tenant_id, workspace_incarnation, workspace_run_id,
+		       COALESCE(workspace_snapshot_ref, '') AS snapshot_ref,
+		       COALESCE(workspace_archive_ref, '')  AS archive_ref
+		FROM sandbox_instances WHERE id = $1`, sandboxID); err != nil {
+		return workspaceRow{}, fmt.Errorf("workspace owner for %s: %w", sandboxID, err)
+	}
+	return r, nil
+}
+
+func (r workspaceRow) owner(sandboxID string) snapshot.WorkspaceOwner {
+	return snapshot.WorkspaceOwner{
+		TenantID:    strings.TrimSpace(r.TenantID),
+		SandboxID:   sandboxID,
+		Incarnation: strings.TrimSpace(r.Incarnation),
+		RunID:       strings.TrimSpace(r.RunID),
+	}
+}
+
+// workspaceOwner returns the current owner identity for sandboxID.
+func (m *SandboxManager) workspaceOwner(ctx context.Context, sandboxID string) (snapshot.WorkspaceOwner, error) {
+	r, err := m.loadWorkspaceRow(ctx, sandboxID)
+	if err != nil {
+		return snapshot.WorkspaceOwner{}, err
+	}
+	return r.owner(sandboxID), nil
+}
+
 // checkWorkspaceSize enforces the sleep size cap on a local tarball.
 func (m *SandboxManager) checkWorkspaceSize(localPath string) error {
 	info, err := os.Stat(localPath)
@@ -214,35 +259,42 @@ func (m *SandboxManager) checkWorkspaceSize(localPath string) error {
 	return nil
 }
 
-// persistWorkspace uploads the local tarball and returns the ref to store
-// on the row. With object storage unconfigured it returns the local path
-// (legacy behaviour) and logs a warning. An error means nothing durable was
-// written and the caller must not destroy the VM.
-func (m *SandboxManager) persistWorkspace(ctx context.Context, tenantID, sandboxID, localPath string) (string, error) {
+// persistWorkspace uploads the local tarball into the sandbox's current
+// run and returns the ref to store on the row. With object storage
+// unconfigured it returns the local path (legacy behaviour) and logs a
+// warning. An error means nothing durable was written and the caller must
+// not destroy the VM.
+//
+// After the new generation is verified every other generation is pruned,
+// including the one the last wake consumed: that copy is kept until here,
+// the next verified sleep, so a host death right after a wake still has it.
+func (m *SandboxManager) persistWorkspace(ctx context.Context, sandboxID, localPath string) (string, error) {
 	ws, ok := m.workspaceStore()
 	if !ok {
 		logger.WithFields("sandbox_id", sandboxID).
 			Warn("sandbox_executor: workspace persistence is NOT configured (EVS_SANDBOX_R2_*); the sleeping workspace stays on this gateway's local disk and is lost when the gateway pod restarts")
 		return localPath, nil
 	}
+	owner, err := m.workspaceOwner(ctx, sandboxID)
+	if err != nil {
+		return "", err
+	}
 	upCtx, cancel := context.WithTimeout(ctx, workspaceUploadTimeout)
 	defer cancel()
-	ref, err := ws.PutWorkspace(upCtx, tenantID, sandboxID, localPath)
+	ref, err := ws.PutWorkspace(upCtx, owner, localPath)
 	if err != nil {
 		return "", fmt.Errorf("persist workspace to object storage: %w", err)
 	}
 
-	// The new generation is verified; older ones are now redundant.
-	// Best-effort: a leftover is pruned next sleep or deleted on terminate.
 	pruneCtx, pruneCancel := context.WithTimeout(ctx, 30*time.Second)
-	if err := ws.PruneWorkspaces(pruneCtx, tenantID, sandboxID, ref); err != nil {
+	if err := ws.PruneWorkspaces(pruneCtx, owner.TenantID, sandboxID, ref); err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
 			Warn("sandbox_executor: pruning older workspace tarballs failed")
 	}
 	pruneCancel()
 	_ = os.Remove(localPath)
 
-	logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID, "size_bytes", ref.SizeBytes).
+	logger.WithFields("sandbox_id", sandboxID, "tenant_id", owner.TenantID, "size_bytes", ref.SizeBytes).
 		Info("sandbox_executor: workspace persisted to object storage and verified")
 	return ref.String(), nil
 }
@@ -259,8 +311,8 @@ func isPermanentWorkspaceFetchError(err error) bool {
 
 // materializeWorkspace resolves the row's workspace refs to a verified
 // local tarball ready to restore. It returns "" with no error only when no
-// workspace was ever saved. downloaded reports whether the file is a
-// temporary download the caller should delete after restoring.
+// workspace was saved for the current run. downloaded reports whether the
+// file is a temporary download the caller should delete after restoring.
 //
 // Errors are either a *WorkspaceError (permanent: the saved workspace is
 // gone or corrupt) or a plain error (transient: retry).
@@ -272,7 +324,7 @@ func (m *SandboxManager) materializeWorkspace(ctx context.Context, tenantID, san
 		}
 	}
 	if len(refs) == 0 {
-		return m.adoptLatestWorkspaceForRestore(ctx, tenantID, sandboxID)
+		return m.adoptLatestWorkspaceForRestore(ctx, sandboxID)
 	}
 
 	var transient error
@@ -298,26 +350,30 @@ func (m *SandboxManager) materializeWorkspace(ctx context.Context, tenantID, san
 }
 
 // adoptLatestWorkspaceForRestore covers a row that carries no workspace
-// ref although a verified generation exists in object storage: the stop
-// uploaded it and destroyed the VM, but the row write-back was lost.
-// Consumed generations are deleted once a wake commits (see
-// ReleaseConsumedWorkspace), so any generation found here was written
-// after the sandbox last woke and is its newest durable workspace.
-func (m *SandboxManager) adoptLatestWorkspaceForRestore(ctx context.Context, tenantID, sandboxID string) (string, bool, error) {
+// ref although its current run stored a verified generation: the stop
+// uploaded it and destroyed the VM, but the row write-back was lost. Only
+// the current incarnation and run are considered, so a previous sandbox
+// that reused this id, or the generation the last wake consumed, is never
+// adopted.
+func (m *SandboxManager) adoptLatestWorkspaceForRestore(ctx context.Context, sandboxID string) (string, bool, error) {
 	ws, ok := m.workspaceStore()
 	if !ok {
 		return "", false, nil
 	}
+	owner, err := m.workspaceOwner(ctx, sandboxID)
+	if err != nil {
+		return "", false, err
+	}
 	found := false
 	var adopted snapshot.WorkspaceRef
 	path, downloaded, err := m.downloadWorkspace(ctx, sandboxID, func(ctx context.Context, f *os.File) error {
-		ref, fnd, err := ws.LatestWorkspace(ctx, tenantID, sandboxID, f)
+		ref, fnd, err := ws.LatestWorkspace(ctx, owner, f)
 		found, adopted = fnd, ref
 		return err
 	})
 	if err != nil {
 		if isPermanentWorkspaceFetchError(err) {
-			logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID, "error", err.Error()).
+			logger.WithFields("sandbox_id", sandboxID, "tenant_id", owner.TenantID, "error", err.Error()).
 				Error("sandbox_executor: an unreferenced workspace exists but cannot be verified; refusing to wake with an empty workspace")
 			return "", false, NewWorkspaceRestoreFailed("unreferenced workspace generation failed verification: " + err.Error())
 		}
@@ -327,25 +383,29 @@ func (m *SandboxManager) adoptLatestWorkspaceForRestore(ctx context.Context, ten
 		_ = os.Remove(path)
 		return "", false, nil
 	}
-	logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID, "size_bytes", adopted.SizeBytes).
-		Warn("sandbox_executor: row had no workspace ref; adopted the newest verified generation from object storage")
+	logger.WithFields("sandbox_id", sandboxID, "tenant_id", owner.TenantID, "size_bytes", adopted.SizeBytes).
+		Warn("sandbox_executor: row had no workspace ref; adopted the current run's verified generation from object storage")
 	return path, downloaded, nil
 }
 
-// adoptLatestWorkspaceRef returns the ref of the newest verified
-// generation without keeping its bytes ("" when none). Used by a stop
-// retry whose guest is already gone: the previous attempt may have
+// adoptLatestWorkspaceRef returns the ref of the current run's newest
+// verified generation without keeping its bytes ("" when none). Used by a
+// stop retry whose guest is already gone: the previous attempt may have
 // uploaded the workspace before its row write was lost.
-func (m *SandboxManager) adoptLatestWorkspaceRef(ctx context.Context, tenantID, sandboxID string) (string, error) {
+func (m *SandboxManager) adoptLatestWorkspaceRef(ctx context.Context, sandboxID string) (string, error) {
 	ws, ok := m.workspaceStore()
 	if !ok {
 		return "", nil
 	}
-	ref, found, err := ws.LatestWorkspace(ctx, tenantID, sandboxID, io.Discard)
+	owner, err := m.workspaceOwner(ctx, sandboxID)
+	if err != nil {
+		return "", err
+	}
+	ref, found, err := ws.LatestWorkspace(ctx, owner, io.Discard)
 	if err != nil {
 		if isPermanentWorkspaceFetchError(err) {
 			// The wake path repeats the lookup and fails loudly.
-			logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID, "error", err.Error()).
+			logger.WithFields("sandbox_id", sandboxID, "tenant_id", owner.TenantID, "error", err.Error()).
 				Error("sandbox_executor: stored workspace generation failed verification during stop")
 			return "", nil
 		}
@@ -354,40 +414,29 @@ func (m *SandboxManager) adoptLatestWorkspaceRef(ctx context.Context, tenantID, 
 	if !found {
 		return "", nil
 	}
-	logger.WithFields("sandbox_id", sandboxID, "tenant_id", tenantID).
+	logger.WithFields("sandbox_id", sandboxID, "tenant_id", owner.TenantID).
 		Warn("sandbox_executor: guest gone on stop retry; adopted the workspace a previous attempt already persisted")
 	return ref.String(), nil
 }
 
-// ReleaseConsumedWorkspace deletes the sandbox's workspace generations once
-// a wake has committed (the reconciler calls it after the reviving to
-// running write). This keeps "a generation exists" meaning "written since
-// the last wake", which the adoption and reaper guards rely on.
-func (m *SandboxManager) ReleaseConsumedWorkspace(ctx context.Context, sandboxID, tenantID string) error {
-	ws, ok := m.workspaceStore()
-	if !ok {
-		return nil
-	}
-	owner := m.resolveTenantID(ctx, sandboxID, tenantID)
-	if owner == "" {
-		return fmt.Errorf("release workspace: no tenant for sandbox %s", sandboxID)
-	}
-	return ws.PruneWorkspaces(ctx, owner, sandboxID, snapshot.WorkspaceRef{})
-}
-
-// HasDurableWorkspace reports whether object storage holds a workspace
-// generation written since the sandbox last woke. Automatic cleanup must
-// not terminate such a sandbox: terminate deletes the only copy.
+// HasDurableWorkspace reports whether object storage may hold the only
+// copy of this sandbox's workspace: the row references a stored tarball,
+// or its current run wrote one the row does not reference yet. Automatic
+// cleanup must not terminate such a sandbox, since terminate deletes it.
 func (m *SandboxManager) HasDurableWorkspace(ctx context.Context, sandboxID string) (bool, error) {
 	ws, ok := m.workspaceStore()
 	if !ok {
 		return false, nil
 	}
-	owner := m.resolveTenantID(ctx, sandboxID, "")
-	if owner == "" {
-		return false, fmt.Errorf("no tenant for sandbox %s", sandboxID)
+	r, err := m.loadWorkspaceRow(ctx, sandboxID)
+	if err != nil {
+		return false, err
 	}
-	return ws.HasWorkspace(ctx, owner, sandboxID)
+	if snapshot.IsWorkspaceObjectRef(r.ArchiveRef) || snapshot.IsWorkspaceObjectRef(r.SnapshotRef) ||
+		r.ArchiveRef == string(snapshot.KindWorkspace) {
+		return true, nil
+	}
+	return ws.HasWorkspace(ctx, r.owner(sandboxID))
 }
 
 func (m *SandboxManager) fetchWorkspaceRef(ctx context.Context, tenantID, sandboxID, ref string) (string, bool, error) {
@@ -399,8 +448,12 @@ func (m *SandboxManager) fetchWorkspaceRef(ctx context.Context, tenantID, sandbo
 		if !configured {
 			return "", false, NewWorkspaceRestoreFailed("workspace is in object storage but object storage is not configured on this gateway")
 		}
+		owner, err := m.workspaceOwner(ctx, sandboxID)
+		if err != nil {
+			return "", false, err
+		}
 		return m.downloadWorkspace(ctx, sandboxID, func(ctx context.Context, f *os.File) error {
-			return ws.GetWorkspace(ctx, tenantID, sandboxID, objRef, f)
+			return ws.GetWorkspace(ctx, owner, objRef, f)
 		})
 	}
 
