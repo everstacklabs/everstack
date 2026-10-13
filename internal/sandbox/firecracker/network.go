@@ -433,6 +433,15 @@ func configureIptables(cfg *NetworkConfig) error {
 
 	chain := vmChainName(cfg.TapDevice)
 
+	// Shared guest deny guard first, and fail closed. The per-VM chain
+	// below ends in an unconditional ACCEPT; the only thing that keeps
+	// that ACCEPT from forwarding this guest into the pod network, the
+	// service CIDR, the overlay or the node itself is the deny guard
+	// (guest_deny.go). No guard, no VM.
+	if _, err := EnsureGuestDeny(DetectGuestDenySpec()); err != nil {
+		return err
+	}
+
 	// Build the per-VM chain up front, then jump into it from FORWARD at
 	// position 1. Doing the inner rules inside our own chain means we don't
 	// have to fight for position against CNI rules that live in FORWARD —
@@ -510,9 +519,10 @@ func configureIptables(cfg *NetworkConfig) error {
 	// no DNS lookup to intercept. No legitimate sandbox workload needs link-local
 	// egress (the guest has a static 10.0.x.2 address, never APIPA), so drop the
 	// whole 169.254.0.0/16 range outright. Applied in both allow and whitelist
-	// modes (deny has no egress). NOTE: blocking internal RFC1918 ranges is a
-	// larger follow-up — it must allow-list the legitimate internal endpoints
-	// (the model proxy, cluster DNS path) first, or it breaks them.
+	// modes (deny has no egress). The shared guest deny guard (guest_deny.go)
+	// covers this, every other private range, the pool below and the host's
+	// own addresses ahead of this chain; the per-VM copies stay as defence
+	// in depth.
 	if err := runIptables("-A", chain, "-i", cfg.TapDevice, "-d", "169.254.0.0/16", "-j", "DROP"); err != nil {
 		return fmt.Errorf("metadata/link-local block: %w", err)
 	}
@@ -585,6 +595,13 @@ func configureIptables(cfg *NetworkConfig) error {
 	}
 	if err := runIptables("-I", "FORWARD", "1", "-o", cfg.TapDevice, "-j", chain); err != nil {
 		return fmt.Errorf("forward jump out: %w", err)
+	}
+
+	// The jumps above (and the INPUT accepts) went in at position 1, so
+	// they now sit ahead of the shared deny guard. Put the guard back in
+	// front; verifyIptables refuses the VM if it is not.
+	if err := reassertGuestDenyJumps(); err != nil {
+		return fmt.Errorf("re-assert guest deny jumps: %w", err)
 	}
 
 	// Source-NAT for outbound traffic. Same logic — insert at the top of
@@ -710,6 +727,38 @@ func verifyIptables(cfg *NetworkConfig) error {
 			return fmt.Errorf("missing %s rule in %s/%s (expected fragments: %s); chain dump:\n%s",
 				c.name, c.table, c.chain, strings.Join(c.fragments, " "), strings.TrimSpace(dump))
 		}
+	}
+
+	// Ordering: the shared guest deny guard must be consulted before any
+	// rule of this VM's, in every hook that carries guest traffic. The
+	// per-VM rules are inserted at position 1 and the guard is re-asserted
+	// afterwards; if something displaced it in between, this VM must not
+	// come up on the strength of its own ACCEPT.
+	ordering := []struct {
+		table, hook, chain string
+		vmFragments        []string
+	}{
+		{"filter", "FORWARD", guestDenyFilterChain, []string{"-i " + tap, "-j " + chain}},
+		{"filter", "FORWARD", guestDenyFilterChain, []string{"-o " + tap, "-j " + chain}},
+		{"filter", "INPUT", guestDenyFilterChain, []string{"-i " + tap, "-d " + host, "--dport 53", "-j ACCEPT"}},
+	}
+	for _, o := range ordering {
+		dump, err := dumpChain("", o.hook)
+		if err != nil {
+			return fmt.Errorf("dump %s for guest deny ordering: %w", o.hook, err)
+		}
+		if !guestDenyPrecedes(dump, o.hook, o.chain, o.vmFragments) {
+			return fmt.Errorf("guest deny guard does not precede this VM's rules in %s (%s); hook dump:\n%s",
+				o.hook, strings.Join(o.vmFragments, " "), strings.TrimSpace(dump))
+		}
+	}
+	mangle, err := dumpChain("mangle", "PREROUTING")
+	if err != nil {
+		return fmt.Errorf("dump mangle PREROUTING for guest deny: %w", err)
+	}
+	if !guestDenyJumpFirst(mangle, "PREROUTING", guestDenyMangleChain) {
+		return fmt.Errorf("guest deny guard is not the first rule of mangle PREROUTING; dump:\n%s",
+			strings.TrimSpace(mangle))
 	}
 
 	return nil
