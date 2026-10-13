@@ -12,7 +12,6 @@ package sandbox
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -192,24 +191,4 @@ func (m *SandboxManager) reportWorkspaceAttention(ctx context.Context) {
 	}
 	workspacePurgeBacklogGauge.Set(float64(pending))
 	workspacePurgeFailingGauge.Set(float64(failing))
-}
-
-// markWorkspaceAttention parks a sandbox in error with the needs-attention
-// code and the customer-facing message. detail is internal (no secrets).
-func (m *SandboxManager) markWorkspaceAttention(ctx context.Context, sandboxID, detail string) error {
-	if m.db == nil {
-		return fmt.Errorf("mark %s for attention: no database", sandboxID)
-	}
-	_, err := m.db.ExecContext(ctx, `
-		UPDATE sandbox_instances
-		SET lifecycle_state = 'error',
-		    status          = 'error',
-		    error           = $2,
-		    error_reason    = $3,
-		    error_at        = NOW(),
-		    updated_at      = NOW()
-		WHERE id = $1`, sandboxID,
-		WorkspaceErrorCodeNeedsAttention+": "+truncateError(detail),
-		NeedsAttentionWorkspaceMessage)
-	return err
 }

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
@@ -138,5 +139,126 @@ func TestPGReusedSandboxIDStartsANewIncarnation(t *testing.T) {
 	}
 	if queued != first.Incarnation {
 		t.Fatalf("queued incarnation %q, want the old %q", queued, first.Incarnation)
+	}
+}
+
+func seedStuck(t *testing.T, m *SandboxManager, id, state string, idleFor time.Duration, lockedFor *time.Duration) {
+	t.Helper()
+	var locked any
+	if lockedFor != nil {
+		locked = time.Now().Add(-*lockedFor)
+	}
+	if _, err := m.db.Exec(`INSERT INTO sandbox_instances (id, session_id, tenant_id, backend, image, lifecycle_state, status,
+		updated_at, reconcile_locked_by, reconcile_locked_at, workspace_archive_ref)
+		VALUES ($1, $1, 'tenant-a', 'firecracker', 'img', $2, $2, $3, CASE WHEN $4::timestamptz IS NULL THEN NULL ELSE 'leader-1' END, $4,
+		        'objstore:v1:k#sha256=a&size=1')`,
+		id, state, time.Now().Add(-idleFor), locked); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func stateOf(t *testing.T, m *SandboxManager, id string) string {
+	t.Helper()
+	var s string
+	if err := m.db.Get(&s, `SELECT lifecycle_state FROM sandbox_instances WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A row the reconciler has (re)claimed is being worked on, even when its
+// updated_at is old (claiming only stamps the lease). The reaper must not
+// treat it as stuck.
+func TestPGReclaimedRowIsNotReaped(t *testing.T) {
+	db := pgscratch.New(t, "reaper_lease")
+	pgscratch.MustExec(t, db, workspacePGDDL)
+	m := &SandboxManager{db: db}
+
+	fresh := time.Minute
+	stale := time.Hour
+	seedStuck(t, m, "sbx_reclaimed", LifecycleReviving, time.Hour, &fresh)
+	seedStuck(t, m, "sbx_stuck", LifecycleReviving, time.Hour, &stale)
+	seedStuck(t, m, "sbx_never_leased", LifecycleStopping, time.Hour, nil)
+	seedStuck(t, m, "sbx_recent", LifecycleStopping, time.Minute, nil)
+
+	got, err := m.listStuckTransitions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, c := range got {
+		ids[c.ID] = true
+	}
+	if ids["sbx_reclaimed"] || ids["sbx_recent"] || !ids["sbx_stuck"] || !ids["sbx_never_leased"] || len(ids) != 2 {
+		t.Fatalf("stuck = %v, want only sbx_stuck and sbx_never_leased", ids)
+	}
+}
+
+// The wake completes (or the row is reclaimed) between the reaper's scan
+// and its update. The guarded update must miss, and the VM must survive.
+func TestPGWakeCompletingAfterScanKeepsItsVM(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		race  string
+		state string
+	}{
+		{name: "wake completed", race: `UPDATE sandbox_instances SET lifecycle_state = 'running', status = 'running', updated_at = NOW() WHERE id = 'sbx_w'`, state: LifecycleRunning},
+		{name: "row reclaimed by the reconciler", race: `UPDATE sandbox_instances SET reconcile_locked_by = 'leader-2', reconcile_locked_at = NOW() WHERE id = 'sbx_w'`, state: LifecycleReviving},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := pgscratch.New(t, "reaper_race")
+			pgscratch.MustExec(t, db, workspacePGDDL)
+			log := &callLog{}
+			backend := &workspaceFakeBackend{log: log}
+			m := newWorkspaceTestManager(t, backend)
+			m.db = db
+			setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
+
+			seedStuck(t, m, "sbx_w", LifecycleReviving, time.Hour, nil)
+			cands, err := m.listStuckTransitions(context.Background())
+			if err != nil || len(cands) != 1 {
+				t.Fatalf("scan: %v %v", cands, err)
+			}
+			if _, err := db.Exec(tc.race); err != nil {
+				t.Fatal(err)
+			}
+
+			if !m.holdForAttentionIfWorkspaceStored(context.Background(), cands[0]) {
+				t.Fatal("candidate with a stored workspace was not held")
+			}
+			if backend.destroyed != 0 {
+				t.Fatal("reaper destroyed the VM of a wake that was no longer stuck")
+			}
+			if got := stateOf(t, m, "sbx_w"); got != tc.state {
+				t.Fatalf("state = %q, want %q (row untouched)", got, tc.state)
+			}
+		})
+	}
+}
+
+// Without a race the stalled wake is parked first, and only then is its
+// half-created VM destroyed.
+func TestPGStalledWakeParksThenDestroys(t *testing.T) {
+	db := pgscratch.New(t, "reaper_stalled_wake")
+	pgscratch.MustExec(t, db, workspacePGDDL)
+	log := &callLog{}
+	backend := &workspaceFakeBackend{log: log}
+	m := newWorkspaceTestManager(t, backend)
+	m.db = db
+	setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
+
+	seedStuck(t, m, "sbx_w", LifecycleReviving, time.Hour, nil)
+	cands, err := m.listStuckTransitions(context.Background())
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("scan: %v %v", cands, err)
+	}
+	if !m.holdForAttentionIfWorkspaceStored(context.Background(), cands[0]) {
+		t.Fatal("not held")
+	}
+	if backend.destroyed != 1 {
+		t.Fatalf("destroyed = %d, want the leaked VM destroyed", backend.destroyed)
+	}
+	if got := stateOf(t, m, "sbx_w"); got != "error" {
+		t.Fatalf("state = %q, want error", got)
 	}
 }

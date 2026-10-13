@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -773,7 +774,7 @@ func TestReaperHoldsSandboxWithStoredWorkspace(t *testing.T) {
 		m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log})
 		withSQL(t, m, "", "")
 		setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
-		if m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleFailed) {
+		if m.holdForAttentionIfWorkspaceStored(context.Background(), cand(LifecycleFailed)) {
 			t.Fatal("held a sandbox with nothing stored")
 		}
 	})
@@ -784,9 +785,9 @@ func TestReaperHoldsSandboxWithStoredWorkspace(t *testing.T) {
 		mock := withSQLN(t, m, "", "objstore:v1:k#sha256=a&size=1", 1)
 		setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
 		mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state = 'error'`).
-			WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
+			WithArgs(guardArgs(sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage)...).
 			WillReturnResult(sqlmock.NewResult(0, 1))
-		if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleFailed) {
+		if !m.holdForAttentionIfWorkspaceStored(context.Background(), cand(LifecycleFailed)) {
 			t.Fatal("not held")
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {
@@ -801,9 +802,9 @@ func TestReaperHoldsSandboxWithStoredWorkspace(t *testing.T) {
 		mock := withSQLN(t, m, "", "objstore:v1:k#sha256=a&size=1", 1)
 		setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
 		mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state = 'error'`).
-			WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
+			WithArgs(guardArgs(sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage)...).
 			WillReturnResult(sqlmock.NewResult(0, 1))
-		if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleReviving) {
+		if !m.holdForAttentionIfWorkspaceStored(context.Background(), cand(LifecycleReviving)) {
 			t.Fatal("not held")
 		}
 		if backend.destroyed != 1 {
@@ -824,9 +825,9 @@ func TestReaperHoldsSandboxWithStoredWorkspace(t *testing.T) {
 		setTestWorkspaceStore(m, store)
 		runningInstance(m)
 		mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state\s*= 'running'[\s\S]*billing_started_at = COALESCE\(billing_started_at, NOW\(\)\)`).
-			WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
+			WithArgs(guardArgs(sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage)...).
 			WillReturnResult(sqlmock.NewResult(0, 1))
-		if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleStopping) {
+		if !m.holdForAttentionIfWorkspaceStored(context.Background(), cand(LifecycleStopping)) {
 			t.Fatal("not held")
 		}
 		if backend.destroyed != 0 {
@@ -840,6 +841,26 @@ func TestReaperHoldsSandboxWithStoredWorkspace(t *testing.T) {
 		}
 	})
 
+	t.Run("guarded update loses the race: no destroy", func(t *testing.T) {
+		log := &callLog{}
+		backend := &workspaceFakeBackend{log: log}
+		m := newWorkspaceTestManager(t, backend)
+		mock := withSQLN(t, m, "", "objstore:v1:k#sha256=a&size=1", 1)
+		setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
+		mock.ExpectExec(`UPDATE sandbox_instances SET lifecycle_state = 'error'[\s\S]*WHERE id = \$1 AND lifecycle_state = \$2 AND updated_at = \$3[\s\S]*reconcile_locked_at IS NOT DISTINCT FROM \$4`).
+			WithArgs(guardArgs(sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage)...).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		if !m.holdForAttentionIfWorkspaceStored(context.Background(), cand(LifecycleReviving)) {
+			t.Fatal("not held")
+		}
+		if backend.destroyed != 0 {
+			t.Fatal("VM destroyed although the guarded update affected no row")
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("storage check fails: held with the error, not skipped silently", func(t *testing.T) {
 		log := &callLog{}
 		m := newWorkspaceTestManager(t, &workspaceFakeBackend{log: log, guestGone: true})
@@ -848,9 +869,9 @@ func TestReaperHoldsSandboxWithStoredWorkspace(t *testing.T) {
 		store.latestErr = errors.New("r2 unreachable")
 		setTestWorkspaceStore(m, store)
 		mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*lifecycle_state = 'error'`).
-			WithArgs("sbx-1", sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage).
+			WithArgs(guardArgs(sqlmock.AnyArg(), NeedsAttentionWorkspaceMessage)...).
 			WillReturnResult(sqlmock.NewResult(0, 1))
-		if !m.holdForAttentionIfWorkspaceStored(context.Background(), "sbx-1", LifecycleFailed) {
+		if !m.holdForAttentionIfWorkspaceStored(context.Background(), cand(LifecycleFailed)) {
 			t.Fatal("a failed storage check must hold the sandbox")
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {
@@ -942,4 +963,16 @@ func gaugeValue(c prometheus.Collector) float64 {
 		return -1
 	}
 	return m.GetGauge().GetValue()
+}
+
+var candUpdatedAt = time.Date(2026, 10, 13, 10, 0, 0, 0, time.UTC)
+
+// cand is a reaper candidate for sbx-1 observed in state.
+func cand(state string) cleanupCandidate {
+	return cleanupCandidate{ID: "sbx-1", State: state, UpdatedAt: candUpdatedAt}
+}
+
+// guardArgs prefixes the guarded-update condition arguments.
+func guardArgs(rest ...driver.Value) []driver.Value {
+	return append([]driver.Value{"sbx-1", sqlmock.AnyArg(), candUpdatedAt, sqlmock.AnyArg()}, rest...)
 }
