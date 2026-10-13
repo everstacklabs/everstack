@@ -86,9 +86,22 @@ func TestResolveAPIKeyContext_JWTMustAgreeWithSessionOrg(t *testing.T) {
 
 		mock.ExpectQuery(`FROM everstack\.organization_members om[\s\S]*om\.user_id::text = \$1`).
 			WithArgs("user-1", orgB).WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("member", "user-1"))
+		mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
+			WithArgs("user-1").WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(nil))
 		ak, err := s.resolveAPIKeyContext(sessionCtx, hdr)
 		if err != nil || ak.OrgID != orgB {
 			t.Fatalf("current member must resolve to org B, got %+v err %v", ak, err)
+		}
+
+		// Once the account's credentials are revoked (an undone email
+		// change), a token issued before that is refused although the
+		// membership stands.
+		mock.ExpectQuery(`FROM everstack\.organization_members om[\s\S]*om\.user_id::text = \$1`).
+			WithArgs("user-1", orgB).WillReturnRows(sqlmock.NewRows([]string{"role", "user_id"}).AddRow("member", "user-1"))
+		mock.ExpectQuery(`SELECT revoked_at FROM everstack\.user_credential_revocations`).
+			WithArgs("user-1").WillReturnRows(sqlmock.NewRows([]string{"revoked_at"}).AddRow(time.Now().Add(time.Minute)))
+		if _, err := s.resolveAPIKeyContext(sessionCtx, hdr); connect.CodeOf(err) != connect.CodeUnauthenticated {
+			t.Fatalf("a token issued before the revocation must be rejected, got %v", err)
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Fatal(err)

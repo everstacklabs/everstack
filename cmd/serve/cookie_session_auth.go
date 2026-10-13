@@ -129,7 +129,7 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 				if len(readSessionTokens(r)) > 0 {
 					r = r.WithContext(contextkeys.WithTenantAuthRejected(r.Context()))
 				}
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, withShellInstanceScope(r, dbFn))
 				return
 			}
 			tokens := readSessionTokens(r)
@@ -183,7 +183,7 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 				if storeUnavailable {
 					ctx = contextkeys.WithSessionUnavailable(ctx)
 				}
-				next.ServeHTTP(w, r.WithContext(ctx))
+				next.ServeHTTP(w, withShellInstanceScope(r.WithContext(ctx), func() *sqlx.DB { return db }))
 				return
 			}
 
@@ -198,10 +198,12 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 			var requestInstance contextkeys.RequestInstanceScope
 
 			hostResolved := false
+			var hostInstance contextkeys.RequestInstanceScope
 			if host := r.Host; host != "" {
 				resolvedInstance, err := resolveInstanceFromHost(lookupCtx, db, host)
 				if err == nil && resolvedInstance.InstanceID != "" {
 					hostResolved = true
+					hostInstance = resolvedInstance
 					// Verify the authenticated user belongs to this
 					// instance's org before trusting the hostname.
 					var role string
@@ -239,7 +241,13 @@ func cookieSessionAuthMiddleware(dbFn func() *sqlx.DB) func(http.Handler) http.H
 					"host", r.Host,
 					"reason", "not a member of the host instance's organization",
 				).Info("cookie_session_auth: host membership rejected")
-				next.ServeHTTP(w, r.WithContext(contextkeys.WithTenantAuthRejected(r.Context())))
+				ctx := contextkeys.WithTenantAuthRejected(r.Context())
+				// The shell still learns the host is a managed instance (from
+				// the row resolved above), so the visit is recorded anonymously.
+				if isAnonymousShellLoad(r) && hostInstance.OrganizationID != "" {
+					ctx = contextkeys.WithRequestInstanceScope(ctx, hostInstance)
+				}
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
 
@@ -343,10 +351,16 @@ func requestNeedsInstanceScope(r *http.Request) bool {
 		return true
 	}
 
-	// The SPA handler injects instance-specific runtime configuration into HTML.
-	// Resolve extensionless browser routes, including the root shell, while
-	// keeping static assets and health probes on the no-DB fast path.
-	if r.Method != http.MethodGet {
+	return isSPAShellRequest(r)
+}
+
+// isSPAShellRequest identifies browser loads of the SPA shell. The SPA
+// handler injects instance-specific runtime configuration into that HTML, so
+// it needs the host-selected instance. Resolve extensionless browser routes,
+// including the root shell, while keeping static assets and health probes on
+// the no-DB fast path.
+func isSPAShellRequest(r *http.Request) bool {
+	if r == nil || r.Method != http.MethodGet {
 		return false
 	}
 	path := strings.TrimSpace(r.URL.Path)
@@ -362,6 +376,28 @@ func requestNeedsInstanceScope(r *http.Request) bool {
 		return false
 	}
 	return filepath.Ext(path) == ""
+}
+
+// withShellInstanceScope resolves the host-selected instance onto a request
+// that is being served without identity (no session, a rejected or foreign
+// session, or a browser signed out of this instance), but only for a load
+// of the SPA shell. The scope is the resolved tenant_config row, never the
+// Host string, and resolution alone grants nothing: the shell uses it only
+// to decide that this is a managed instance (the runtime env then serves
+// the analytics key, with no tenant ids, so signed-out visits are recorded
+// anonymously). API, RPC and asset requests are unchanged.
+func withShellInstanceScope(r *http.Request, dbFn func() *sqlx.DB) *http.Request {
+	if !isAnonymousShellLoad(r) {
+		return r
+	}
+	if _, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
+		return r
+	}
+	return withResolvedRequestInstance(r, dbFn())
+}
+
+func isAnonymousShellLoad(r *http.Request) bool {
+	return isSPAShellRequest(r) && strings.TrimSpace(r.Header.Get("Authorization")) == ""
 }
 
 func withResolvedRequestInstance(r *http.Request, db *sqlx.DB) *http.Request {

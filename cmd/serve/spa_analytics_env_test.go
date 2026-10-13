@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/jmoiron/sqlx"
 )
@@ -35,7 +37,7 @@ func TestSPAShell_AnalyticsEnvFollowsVerifiedSession(t *testing.T) {
 
 	const userID = "00000000-0000-0000-0000-000000000009"
 
-	serve := func(t *testing.T, cookie *http.Cookie, expect func(sqlmock.Sqlmock)) string {
+	serveHost := func(t *testing.T, reqHost string, cookies []*http.Cookie, expect func(sqlmock.Sqlmock)) string {
 		t.Helper()
 		db, mock, err := sqlmock.New()
 		if err != nil {
@@ -44,9 +46,9 @@ func TestSPAShell_AnalyticsEnvFollowsVerifiedSession(t *testing.T) {
 		defer db.Close()
 		expect(mock)
 		h := cookieSessionAuthMiddleware(func() *sqlx.DB { return sqlx.NewDb(db, "sqlmock") })(ui.NewSPAHandler())
-		req := httptest.NewRequest(http.MethodGet, "https://"+host+"/observability/traces", nil)
-		if cookie != nil {
-			req.AddCookie(cookie)
+		req := httptest.NewRequest(http.MethodGet, "https://"+reqHost+"/login", nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -58,6 +60,14 @@ func TestSPAShell_AnalyticsEnvFollowsVerifiedSession(t *testing.T) {
 		}
 		body, _ := io.ReadAll(rec.Body)
 		return string(body)
+	}
+	serve := func(t *testing.T, cookie *http.Cookie, expect func(sqlmock.Sqlmock)) string {
+		t.Helper()
+		var cookies []*http.Cookie
+		if cookie != nil {
+			cookies = append(cookies, cookie)
+		}
+		return serveHost(t, host, cookies, expect)
 	}
 	hostRow := func(mock sqlmock.Sqlmock) {
 		mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
@@ -83,23 +93,94 @@ func TestSPAShell_AnalyticsEnvFollowsVerifiedSession(t *testing.T) {
 		}
 	})
 
-	t.Run("anonymous visitor", func(t *testing.T) {
-		got := serve(t, nil, hostRow)
-		for _, leaked := range []string{"POSTHOG_KEY", "ORGANIZATION_ID", "INSTANCE_ID", "org-1"} {
+	// Signed-out visitors of a managed instance are recorded anonymously:
+	// the key, but never the tenant ids. This covers the bounce cases the
+	// owner wants to see: no session, an expired or foreign session, and a
+	// browser that signed out of this instance.
+	expectAnonymous := func(t *testing.T, got string) {
+		t.Helper()
+		if !strings.Contains(got, `"POSTHOG_KEY":"phc_cloud_project"`) {
+			t.Errorf("signed-out visitor of a managed instance should get the key: %s", got)
+		}
+		for _, leaked := range []string{"ORGANIZATION_ID", "INSTANCE_ID", "ORGANIZATION_SLUG", "org-1", "instance-1"} {
 			if strings.Contains(got, leaked) {
-				t.Errorf("anonymous shell leaked %s: %s", leaked, got)
+				t.Errorf("signed-out shell leaked %s: %s", leaked, got)
 			}
+		}
+	}
+
+	t.Run("anonymous visitor", func(t *testing.T) {
+		expectAnonymous(t, serve(t, nil, hostRow))
+	})
+
+	t.Run("expired or forged session cookie", func(t *testing.T) {
+		got := serve(t, &http.Cookie{Name: "es_everstack_session", Value: "stale"}, func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("stale").WillReturnError(sql.ErrNoRows)
+			hostRow(mock)
+		})
+		expectAnonymous(t, got)
+	})
+
+	t.Run("signed out of this instance", func(t *testing.T) {
+		got := serveHost(t, host, []*http.Cookie{
+			{Name: authdomain.InstanceSignedOutCookie, Value: "1"},
+			{Name: "es_everstack_session", Value: "cloud-token"},
+		}, hostRow)
+		expectAnonymous(t, got)
+	})
+
+	t.Run("member of another organization", func(t *testing.T) {
+		got := serve(t, &http.Cookie{Name: "es_everstack_session", Value: "cookie-token"}, func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(sessionlivetest.QueryPattern).
+				WithArgs("cookie-token").
+				WillReturnRows(sessionlivetest.LegacyRows(userID, time.Now().Add(time.Hour)))
+			hostRow(mock)
+			mock.ExpectQuery(`SELECT COALESCE\(role, ''\) FROM everstack\.organization_members`).
+				WithArgs(userID, "org-1").
+				WillReturnError(sql.ErrNoRows)
+		})
+		expectAnonymous(t, got)
+	})
+
+	// A Host that resolves to no instance gets nothing, signed in or not.
+	t.Run("unknown host", func(t *testing.T) {
+		got := serveHost(t, "nope-000000.eu-gra-1.everstack.ai", nil, func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
+				WithArgs("nope-000000").
+				WillReturnError(sql.ErrNoRows)
+		})
+		if strings.Contains(got, "POSTHOG_KEY") {
+			t.Errorf("unknown host must not get the key: %s", got)
 		}
 	})
 
-	t.Run("spoofed legacy cookie", func(t *testing.T) {
-		// The gateway still reads the legacy name as a session alias, so an
-		// unverifiable value is looked up, rejected, and earns nothing.
-		got := serve(t, &http.Cookie{Name: "es_tenant_session", Value: "x"}, func(mock sqlmock.Sqlmock) {
-			mock.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("x").WillReturnError(sql.ErrNoRows)
+	// The production gateway runs managed: a valid session on a host that
+	// resolves to nothing fails closed before any scope is attached.
+	t.Run("managed gateway, valid session on an unknown host", func(t *testing.T) {
+		enterprise.SetManagedGateway(true)
+		t.Cleanup(func() { enterprise.SetManagedGateway(false) })
+		got := serveHost(t, "nope-000000.eu-gra-1.everstack.ai", []*http.Cookie{{Name: "es_everstack_session", Value: "cookie-token"}}, func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(sessionlivetest.QueryPattern).
+				WithArgs("cookie-token").
+				WillReturnRows(sessionlivetest.LegacyRows(userID, time.Now().Add(time.Hour)))
+			mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
+				WithArgs("nope-000000").
+				WillReturnError(sql.ErrNoRows)
 		})
 		if strings.Contains(got, "POSTHOG_KEY") {
-			t.Errorf("legacy cookie must not unlock the key: %s", got)
+			t.Errorf("unknown host must not get the key: %s", got)
+		}
+	})
+
+	t.Run("unknown host with a session cookie", func(t *testing.T) {
+		got := serveHost(t, "nope-000000.eu-gra-1.everstack.ai", []*http.Cookie{{Name: "es_everstack_session", Value: "stale"}}, func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("stale").WillReturnError(sql.ErrNoRows)
+			mock.ExpectQuery(`FROM everstack\.tenant_config AS tc`).
+				WithArgs("nope-000000").
+				WillReturnError(sql.ErrNoRows)
+		})
+		if strings.Contains(got, "POSTHOG_KEY") {
+			t.Errorf("unknown host must not get the key: %s", got)
 		}
 	})
 }

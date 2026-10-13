@@ -30,6 +30,8 @@ type Identity struct {
 	OrganizationSlug string
 	InstanceID       string
 	ClientID         string
+	// IssuedAt is the token's iat, set by Verify. Issue ignores it.
+	IssuedAt time.Time
 }
 
 type tokenClaims struct {
@@ -127,14 +129,18 @@ func (m *TokenManager) Verify(tokenString string) (*Identity, error) {
 	if !token.Valid || claims.Subject == "" || claims.OrganizationID == "" {
 		return nil, errors.New("verify device token: required claims are missing")
 	}
-	return &Identity{
+	identity := &Identity{
 		UserID:           claims.Subject,
 		Email:            claims.Email,
 		OrganizationID:   claims.OrganizationID,
 		OrganizationSlug: claims.OrganizationSlug,
 		InstanceID:       claims.InstanceID,
 		ClientID:         claims.ClientID,
-	}, nil
+	}
+	if claims.IssuedAt != nil {
+		identity.IssuedAt = claims.IssuedAt.Time
+	}
+	return identity, nil
 }
 
 func deriveTokenKey(masterKey []byte) []byte {

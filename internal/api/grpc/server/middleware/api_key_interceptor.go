@@ -515,6 +515,17 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	if strings.TrimSpace(membership.UserID) == "" {
 		return reject()
 	}
+	// A token issued before the account was secured (an undone email
+	// change) is refused although it is otherwise valid.
+	revoked, err := deviceauth.CredentialsRevoked(queryCtx, authDB, membership.UserID, identity.IssuedAt)
+	if err != nil {
+		logger.WithFields("error", err.Error(), "user_id", membership.UserID).
+			Warn("apikey: CLI bearer revocation check failed")
+		return reject()
+	}
+	if revoked {
+		return reject()
+	}
 
 	ctx = contextkeys.WithUserID(ctx, membership.UserID)
 	ctx = contextkeys.WithTenantID(ctx, tenantID)

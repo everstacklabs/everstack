@@ -70,7 +70,8 @@ func mapOrgError(err error) error {
 		return connect.NewError(connect.CodeAlreadyExists, err)
 	case strings.Contains(msg, "expired"),
 		strings.Contains(msg, "cannot remove yourself"),
-		strings.Contains(msg, "last owner"):
+		strings.Contains(msg, "last owner"),
+		strings.Contains(msg, "last organization"):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case strings.Contains(msg, "seat limit"):
 		return connect.NewError(connect.CodeResourceExhausted, err)

@@ -1341,6 +1341,7 @@ export function AgentFormDialog({
       !sandboxBillingEnabled
     ) {
       toast.error(
+        "You have used this month's included sandbox hours. Add credit to keep running.",
       )
       return
     }

@@ -645,6 +645,8 @@ func withOpenAICompatTransform(next http.Handler) http.Handler {
 				r = transformChatCompletionRequest(r)
 			case "/v1/embeddings":
 				r = transformEmbeddingsRequest(r)
+			case "/v1/responses":
+				r = transformResponsesRequest(r)
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -666,6 +668,12 @@ func (w *bufferingResponseWriter) Header() http.Header {
 	return w.header
 }
 func (w *bufferingResponseWriter) WriteHeader(s int) { w.status = s }
+
+// Flush is a no-op: everything is sent at once after conversion. The
+// grpc-gateway refuses to forward a server stream (CreateResponse) to a
+// writer that cannot flush ("unexpected type of web server", 500), so a
+// unary OpenAI Responses call needs one.
+func (w *bufferingResponseWriter) Flush() {}
 func (w *bufferingResponseWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
@@ -1314,6 +1322,111 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 }
 
 // mapRoleToProtoEnum converts OpenAI role strings to proto enum format
+// transformResponsesRequest accepts the OpenAI Responses request shapes that
+// proto-JSON cannot express, so an unmodified OpenAI SDK can call
+// POST /v1/responses:
+//
+//   - input as a string: one user message;
+//   - an input message without a type (the SDKs' "easy" message
+//     {"role": "user", "content": "..."}): type "message";
+//   - an OpenAI role name (user, assistant, system, developer; developer is a
+//     system message): its proto enum name;
+//   - content as a string: one text part;
+//   - input_text and output_text parts: text parts.
+//
+// Anything already in proto shape, and every other input item, is left as
+// it is. instructions is a plain string field and needs nothing.
+func transformResponsesRequest(r *http.Request) *http.Request {
+	if r.Body == nil {
+		return r
+	}
+	bodyBytes, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	restore := func(b []byte) *http.Request {
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		r.ContentLength = int64(len(b))
+		return r
+	}
+	if err != nil {
+		return restore(bodyBytes)
+	}
+	var reqData map[string]interface{}
+	if err := json.Unmarshal(bodyBytes, &reqData); err != nil {
+		return restore(bodyBytes)
+	}
+	modified := false
+	switch input := reqData["input"].(type) {
+	case string:
+		reqData["input"] = []interface{}{map[string]interface{}{
+			"type":    "message",
+			"role":    "ROLE_USER",
+			"content": []interface{}{map[string]interface{}{"type": "text", "text": input}},
+		}}
+		modified = true
+	case []interface{}:
+		for _, raw := range input {
+			if item, ok := raw.(map[string]interface{}); ok && normalizeResponsesInputItem(item) {
+				modified = true
+			}
+		}
+	}
+	if !modified {
+		return restore(bodyBytes)
+	}
+	out, err := json.Marshal(reqData)
+	if err != nil {
+		return restore(bodyBytes)
+	}
+	return restore(out)
+}
+
+// normalizeResponsesInputItem rewrites one OpenAI input message in place
+// into the proto shape and reports whether it changed anything.
+func normalizeResponsesInputItem(item map[string]interface{}) bool {
+	typ, hasType := item["type"].(string)
+	role, hasRole := item["role"].(string)
+	if !hasType && !hasRole {
+		return false
+	}
+	if hasType && typ != "message" {
+		return false
+	}
+	changed := false
+	if !hasType {
+		item["type"] = "message"
+		changed = true
+	}
+	if hasRole {
+		mapped := mapRoleToProtoEnum(role)
+		if strings.EqualFold(role, "developer") {
+			mapped = "ROLE_SYSTEM"
+		}
+		if mapped != role {
+			item["role"] = mapped
+			changed = true
+		}
+	}
+	switch content := item["content"].(type) {
+	case string:
+		item["content"] = []interface{}{map[string]interface{}{"type": "text", "text": content}}
+		changed = true
+	case []interface{}:
+		for i, raw := range content {
+			part, ok := raw.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			switch part["type"] {
+			case "input_text", "output_text":
+				text, _ := part["text"].(string)
+				content[i] = map[string]interface{}{"type": "text", "text": text}
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
 func mapRoleToProtoEnum(role string) string {
 	switch strings.ToLower(role) {
 	case "system":

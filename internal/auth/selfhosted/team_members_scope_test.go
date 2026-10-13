@@ -168,12 +168,20 @@ func TestRemoveTeamMemberWithinOwnOrganization(t *testing.T) {
 		WithArgs(orgA, member).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "organization_id", "user_id", "role", "joined_at", "email"}).
 			AddRow(uuid.New(), orgA, member, "member", now, "m@a.example"))
+	// One transaction: lock the owners and the member, delete, and end the
+	// member's sessions because no membership remains.
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta("AND role = 'owner'")).WithArgs(orgA).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(callerID))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT role FROM everstack.organization_members")).WithArgs(orgA, member).
+		WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("member"))
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM everstack.organization_members WHERE organization_id = $1 AND user_id = $2")).
 		WithArgs(orgA, member).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(regexp.QuoteMeta("everstack.organization_members")).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS (SELECT 1 FROM everstack.organization_members WHERE user_id = $1)")).
+		WithArgs(member).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM everstack.sessions WHERE user_id = $1")).
 		WithArgs(member).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
 
 	req := connect.NewRequest(&authv1.RemoveTeamMemberRequest{UserId: member.String()})
 	req.Header().Set("Cookie", "everstack_session=tok")

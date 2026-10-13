@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { AuthReplayBoundary } from '@/components/layout/auth-replay-boundary'
 import { Outlet, createRootRouteWithContext, useLocation } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanstackDevtools } from '@tanstack/react-devtools'
@@ -55,7 +56,9 @@ function RootComponent() {
     return (
       <>
         <ApiProvider baseUrl={apiBaseUrl}>
-          <Outlet />
+          <AuthReplayBoundary pathname={location.pathname}>
+            <Outlet />
+          </AuthReplayBoundary>
           <Toaster richColors />
         </ApiProvider>
 
