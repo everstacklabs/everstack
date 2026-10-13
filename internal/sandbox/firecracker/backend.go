@@ -208,6 +208,25 @@ func (b *FirecrackerBackend) TrackedIDs() map[string]struct{} {
 // know where on disk to look.
 func (b *FirecrackerBackend) WorkDir() string { return b.config.WorkDir }
 
+// RootfsDir returns the directory holding the base and per-tag rootfs
+// images. Used by the rootfs GC.
+func (b *FirecrackerBackend) RootfsDir() string { return b.config.RootfsDir }
+
+// TrackedImages returns the image reference of every VM this backend
+// tracks, so the rootfs GC never removes the image a live VM was created
+// from. Warm-pool VMs always boot base.ext4, which the GC keeps anyway.
+func (b *FirecrackerBackend) TrackedImages() []string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	images := make([]string, 0, len(b.vms))
+	for _, vm := range b.vms {
+		if vm != nil && vm.Config.Image != "" {
+			images = append(images, vm.Config.Image)
+		}
+	}
+	return images
+}
+
 // PoolMaxTotal returns the configured hard cap on this node's total VM
 // count (warm + active). Used by the pressure collector to compute
 // remaining capacity for the placement signal. Zero when the pool is
