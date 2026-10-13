@@ -690,7 +690,7 @@ func (f iptFamily) ensureChain(table, chain string, rules []string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	if exists && equalStrings(chainRuleBodies(dump, chain), rules) {
+	if exists && guestDenyEqualStrings(chainRuleBodies(dump, chain), rules) {
 		return false, nil
 	}
 	if err := f.restoreChain(table, chain, rules); err != nil {
@@ -703,7 +703,7 @@ func (f iptFamily) ensureChain(table, chain string, rules []string) (bool, error
 	if !exists {
 		return true, fmt.Errorf("%s: chain %s/%s missing after restore", f.bin, table, chain)
 	}
-	if got := chainRuleBodies(dump, chain); !equalStrings(got, rules) {
+	if got := chainRuleBodies(dump, chain); !guestDenyEqualStrings(got, rules) {
 		return true, fmt.Errorf("%s: chain %s/%s did not persist as written\nwant:\n  %s\ngot:\n  %s",
 			f.bin, table, chain, strings.Join(rules, "\n  "), strings.Join(got, "\n  "))
 	}
@@ -880,7 +880,7 @@ func MaintainGuestDeny(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func equalStrings(a, b []string) bool {
+func guestDenyEqualStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
 	}
