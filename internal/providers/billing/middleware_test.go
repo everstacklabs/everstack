@@ -255,6 +255,10 @@ func (p *noUsageStream) ChatStream(ctx context.Context, req gw.ChatCompletionReq
 	return onChunk(gw.ChatResponseChunk{Model: req.Model})
 }
 
+// A served BYOK stream whose provider never reports usage is still one
+// request on the display counters, with no tokens: the character estimate
+// is its spend estimate on the attempt record only, never display or limit
+// volume. It is never debited.
 func TestStreamWithoutUsageCountsRequest(t *testing.T) {
 	sink := newSink()
 	for i := 0; i < 2; i++ {
@@ -263,6 +267,9 @@ func TestStreamWithoutUsageCountsRequest(t *testing.T) {
 		if err := p.ChatStream(tenantCtx("tenant-a"), gw.ChatCompletionRequest{Model: "priced-1"}, func(gw.ChatResponseChunk) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if got := sink.counted("org-a"); got.Requests != 2 || got.InputTokens != 0 || got.OutputTokens != 0 {
+		t.Fatalf("counts = %+v", got)
 	}
 	if len(chargedUnits(sink.settled())) != 0 {
 		t.Fatal("no tokens, no debit")

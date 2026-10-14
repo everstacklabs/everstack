@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"net/http"
 	"strings"
 
@@ -40,9 +41,12 @@ const (
 	codeInternalError  = -32603
 )
 
-// Authenticator resolves a request to a tenant id. It MUST fail closed.
+// Authenticator resolves a request to a tenant id and the verified API key's
+// id (api_keys.id; empty when unknown). It MUST fail closed. The key id rides
+// the agent run's context so its inference is attributed to that key
+// (docs/design/spend-limits-v2.md).
 type Authenticator interface {
-	Authenticate(r *http.Request) (tenantID string, ok bool)
+	AuthenticateKey(r *http.Request) (tenantID, apiKeyID string, ok bool)
 }
 
 // Router is the subset of the API needed to mount routes (satisfied by *api.API).
@@ -137,7 +141,7 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	tenantID, ok := s.d.Auth.Authenticate(r)
+	tenantID, _, ok := s.d.Auth.AuthenticateKey(r)
 	if !ok || tenantID == "" {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="everstack-a2a"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -243,7 +247,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	tenantID, ok := s.d.Auth.Authenticate(r)
+	tenantID, apiKeyID, ok := s.d.Auth.AuthenticateKey(r)
 	if !ok || tenantID == "" {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="everstack-a2a"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -267,7 +271,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 
 	switch req.Method {
 	case "message/send":
-		s.handleMessageSend(w, r.Context(), tenantID, agentID, &req)
+		s.handleMessageSend(w, contextkeys.WithAPIKeyID(r.Context(), apiKeyID), tenantID, agentID, &req)
 	case "message/stream":
 		writeRPC(w, &rpcResponse{JSONRPC: jsonRPCVersion, ID: idValue(req.ID), Error: &rpcError{Code: codeInvalidRequest, Message: "streaming (message/stream) is not supported; use message/send"}})
 	default:

@@ -139,3 +139,15 @@ func TestKeyOnAnotherTenantsHostFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+// The key's id comes back with its tenant, for spend attribution.
+func TestAuthenticateKeyReturnsKeyID(t *testing.T) {
+	a := newWithLookup(fakeLookup{result: apikey.APIKeyReadModel{ID: "key-123", OrgID: strptr("org-A")}}, nil)
+	tid, keyID, ok := a.AuthenticateKey(req(t, "Authorization", "Bearer sk-test"))
+	if !ok || tid != "org-A" || keyID != "key-123" {
+		t.Fatalf("got (%q,%q,%v), want (org-A,key-123,true)", tid, keyID, ok)
+	}
+	if tid, keyID, ok := a.AuthenticateKey(req(t, "", "")); ok || tid != "" || keyID != "" {
+		t.Fatalf("no key must fail closed with no id: (%q,%q,%v)", tid, keyID, ok)
+	}
+}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
+	a2aserver "github.com/everstacklabs/everstack/internal/a2a/server"
 	"github.com/everstacklabs/everstack/internal/api/common"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -41,6 +42,7 @@ type APIKeyAuthenticator struct {
 }
 
 var _ server.Authenticator = (*APIKeyAuthenticator)(nil)
+var _ a2aserver.Authenticator = (*APIKeyAuthenticator)(nil)
 
 // NewAPIKeyAuthenticator builds an authenticator backed by the given database
 // (the one that holds the api_keys table — the primary RW pool).
@@ -58,9 +60,18 @@ func newWithLookup(lookup apiKeyLookup, logger *slog.Logger) *APIKeyAuthenticato
 // Authenticate resolves the request to a tenant ID, or returns ("", false).
 // It fails closed on every uncertain path.
 func (a *APIKeyAuthenticator) Authenticate(r *http.Request) (string, bool) {
+	tenantID, _, ok := a.AuthenticateKey(r)
+	return tenantID, ok
+}
+
+// AuthenticateKey is Authenticate plus the verified key's id (api_keys.id),
+// which attributes inference the request triggers to that key
+// (docs/design/spend-limits-v2.md). It fails closed exactly like
+// Authenticate and returns no id on failure.
+func (a *APIKeyAuthenticator) AuthenticateKey(r *http.Request) (tenantID, apiKeyID string, ok bool) {
 	key := extractKey(r)
 	if key == "" {
-		return "", false
+		return "", "", false
 	}
 
 	// Hash with the configured HMAC secret (per-tenant if present in context,
@@ -69,41 +80,40 @@ func (a *APIKeyAuthenticator) Authenticate(r *http.Request) (string, bool) {
 	hash, ok := apikeylib.HashFromContext(r.Context(), key)
 	if !ok {
 		a.logger.Warn("MCP auth: no API key HMAC secret configured (set server.security.api_key_hash_secret or EVS_API_KEY_HASH_SECRET); rejecting")
-		return "", false
+		return "", "", false
 	}
 
 	res, err := a.lookup.Handle(r.Context(), apikey.NewGetApiKeyByHashQuery(hash, "", ""))
 	if err != nil {
 		a.logger.Warn("MCP auth: api key lookup failed", "error", err)
-		return "", false
+		return "", "", false
 	}
 	if res == nil {
-		return "", false // unknown or revoked key
+		return "", "", false // unknown or revoked key
 	}
 	rm, ok := res.(apikey.APIKeyReadModel)
 	if !ok {
 		a.logger.Warn("MCP auth: unexpected api key lookup result type")
-		return "", false
+		return "", "", false
 	}
 
 	// Prefer instance_id (cloud multi-instance), then org_id. No fallback to a
 	// sole tenant — see the package doc.
-	tenantID := ""
 	if rm.InstanceID != nil && strings.TrimSpace(*rm.InstanceID) != "" {
 		tenantID = strings.TrimSpace(*rm.InstanceID)
 	} else if rm.OrgID != nil {
 		tenantID = strings.TrimSpace(*rm.OrgID)
 	}
 	if tenantID == "" || tenantlive.Deleted(tenantID) {
-		return "", false // no tenant, or a deleted managed instance
+		return "", "", false // no tenant, or a deleted managed instance
 	}
 	// A key presented on another tenant's hostname fails like an unknown
 	// key (see contextkeys.HostScopeAdmitsTenant).
 	if !contextkeys.HostScopeAdmitsTenant(r.Context(), tenantID) {
 		a.logger.Warn("MCP auth: key presented on another tenant's host; refused", "key_tenant_id", tenantID, "host", r.Host)
-		return "", false
+		return "", "", false
 	}
-	return tenantID, true
+	return tenantID, rm.ID, true
 }
 
 // PresentsCredential reports whether the caller supplied an API key at all, in

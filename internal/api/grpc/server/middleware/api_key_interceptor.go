@@ -50,8 +50,10 @@ const (
 // every tenant-scoped query then either ran without a filter or used a
 // fallback that produced cross-tenant reads.
 type cacheEntry struct {
-	valid     bool
-	orgID     string
+	valid bool
+	orgID string
+	// keyID is the api_keys.id of a valid key, for spend attribution.
+	keyID     string
 	expiresAt time.Time
 }
 
@@ -152,19 +154,20 @@ func (i *APIKeyConnectInterceptor) cleanupCache() {
 // The fastpath bloom filter is consulted only for fast rejection; a "valid"
 // hit there still falls through to the cache/DB so we can always recover the
 // org id (the bloom filter has no payload). The cache layer stores the org id
-// alongside the validity bit, so warm-cache requests stay one map lookup.
-func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) (string, bool) {
+// alongside the validity bit, so warm-cache requests stay one map lookup. The
+// key's id rides the same entry, for spend attribution.
+func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) (orgID, keyID string, valid bool) {
 	if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
 		_, definitelyInvalid := engine.ValidateAPIKey(apiKey)
 		if definitelyInvalid {
-			return "", false
+			return "", "", false
 		}
 	}
 
 	if cached, ok := i.cache.Load(hash); ok {
 		if entry, ok := cached.(cacheEntry); ok {
 			if time.Now().Before(entry.expiresAt) {
-				return entry.orgID, entry.valid
+				return entry.orgID, entry.keyID, entry.valid
 			}
 			i.cache.Delete(hash)
 		}
@@ -172,7 +175,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil || sys == nil {
-		return "", false
+		return "", "", false
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -182,11 +185,11 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
 	resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 
-	valid := qerr == nil && resp != nil
-	orgID := ""
+	valid = qerr == nil && resp != nil
 	if valid {
 		if qr, ok := resp.(*query.Response); ok && qr.Data != nil {
 			if rm, ok := qr.Data.(apikeyq.APIKeyReadModel); ok {
+				keyID = rm.ID
 				if rm.InstanceID != nil && *rm.InstanceID != "" {
 					orgID = *rm.InstanceID
 				} else if rm.OrgID != nil {
@@ -194,6 +197,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 				}
 			}
 		} else if rm, ok := resp.(apikeyq.APIKeyReadModel); ok {
+			keyID = rm.ID
 			if rm.InstanceID != nil && *rm.InstanceID != "" {
 				orgID = *rm.InstanceID
 			} else if rm.OrgID != nil {
@@ -223,6 +227,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	i.cache.Store(hash, cacheEntry{
 		valid:     valid,
 		orgID:     orgID,
+		keyID:     keyID,
 		expiresAt: time.Now().Add(cacheExpiration),
 	})
 
@@ -232,7 +237,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		}
 	}
 
-	return orgID, valid
+	return orgID, keyID, valid
 }
 
 // validateAPIKey performs the complete API key validation flow. It returns a
@@ -340,7 +345,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	}
 
 	// Validate against DB with caching (pass both apiKey and hash for fast-path)
-	orgID, valid := i.validateCached(ctx, key, hash)
+	orgID, keyID, valid := i.validateCached(ctx, key, hash)
 	// A key of a deleted managed instance stops working, even while its
 	// positive answer is still cached (tenantlive, managed gateways only).
 	if valid && tenantlive.Deleted(orgID) {
@@ -388,7 +393,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		ctx = contextkeys.WithTenantID(ctx, orgID)
 		ctx = database.WithTenantSchema(ctx, orgID)
 	}
-	return contextkeys.WithAuthenticatedAPIKey(ctx, orgID, hash), nil
+	return contextkeys.WithAuthenticatedAPIKeyID(ctx, orgID, hash, keyID), nil
 }
 
 func isCLIBearerProcedure(procedure string) bool {

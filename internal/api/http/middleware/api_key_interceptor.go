@@ -57,8 +57,10 @@ func NewAPIKeyInterceptor(allowMissing bool) *APIKeyInterceptor {
 }
 
 type apiKeyCacheEntry struct {
-	valid     bool
-	orgID     string
+	valid bool
+	orgID string
+	// keyID is the api_keys.id of a valid key, for spend attribution.
+	keyID     string
 	expiresAt time.Time
 }
 
@@ -292,7 +294,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Cache fast-path
 		cacheStart := time.Now()
-		if orgID, valid, hit := i.lookupCache(hash); hit {
+		if orgID, keyID, valid, hit := i.lookupCache(hash); hit {
 			// A key of a deleted managed instance stops working even while
 			// its positive answer is cached (managed gateways only).
 			if valid && tenantlive.Deleted(orgID) {
@@ -317,7 +319,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"total_duration_us":    totalDuration.Microseconds(),
 					"cache_hit":            true,
 				}).Debug("API key validation profiling (cache hit)")
-				authCtx := contextkeys.WithAuthenticatedAPIKey(r.Context(), orgID, hash)
+				authCtx := contextkeys.WithAuthenticatedAPIKeyID(r.Context(), orgID, hash, keyID)
 				if orgID != "" {
 					authCtx = database.WithTenantSchema(authCtx, orgID)
 				}
@@ -337,18 +339,19 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 		cancel()
 		if qerr != nil || resp == nil {
-			i.rememberCache(hash, false, "")
+			i.rememberCache(hash, false, "", "")
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
-		var resolvedOrgID string
+		var resolvedOrgID, resolvedKeyID string
 		if qr, ok := resp.(*query.Response); ok {
 			if qr.Data == nil {
-				i.rememberCache(hash, false, "")
+				i.rememberCache(hash, false, "", "")
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
 			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
+				resolvedKeyID = rm.ID
 				if rm.InstanceID != nil && *rm.InstanceID != "" {
 					resolvedOrgID = *rm.InstanceID
 				} else if rm.OrgID != nil {
@@ -356,11 +359,11 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				}
 			}
 			if tenantlive.Deleted(resolvedOrgID) {
-				i.rememberCache(hash, false, "")
+				i.rememberCache(hash, false, "", "")
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			i.rememberCache(hash, true, resolvedOrgID)
+			i.rememberCache(hash, true, resolvedOrgID, resolvedKeyID)
 
 			// Mark as valid in fast-path cache
 			if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
@@ -371,12 +374,12 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				return
 			}
 		} else {
-			i.rememberCache(hash, false, "")
+			i.rememberCache(hash, false, "", "")
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
 		dbDuration := time.Since(dbStart)
-		authCtx := contextkeys.WithAuthenticatedAPIKey(r.Context(), resolvedOrgID, hash)
+		authCtx := contextkeys.WithAuthenticatedAPIKeyID(r.Context(), resolvedOrgID, hash, resolvedKeyID)
 		if resolvedOrgID != "" {
 			authCtx = database.WithTenantSchema(authCtx, resolvedOrgID)
 		}
@@ -459,26 +462,26 @@ func isViteDevServerPath(path string) bool {
 	return false
 }
 
-// lookupCache returns (orgID, valid, hit). Carrying orgID in the cache lets
+// lookupCache returns (orgID, keyID, valid, hit). Carrying orgID in the cache lets
 // the wrapper install it on the request context after a warm-cache validation,
 // without re-querying the DB. Without that, every API-key authenticated
 // request would still need a follow-up lookup to know which tenant it
 // belongs to — or, worse, fall through with no tenant context at all.
-func (i *APIKeyInterceptor) lookupCache(hash string) (string, bool, bool) {
+func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, bool, bool) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	if e, ok := i.cache[hash]; ok {
 		if time.Now().Before(e.expiresAt) {
-			return e.orgID, e.valid, true
+			return e.orgID, e.keyID, e.valid, true
 		}
 	}
-	return "", false, false
+	return "", "", false, false
 }
 
-func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID string) {
+func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, expiresAt: time.Now().Add(i.cacheTTL)}
+	i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, expiresAt: time.Now().Add(i.cacheTTL)}
 }
 
 func extractAPIKeyFromHeaders(h http.Header) string {
