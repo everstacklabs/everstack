@@ -2245,6 +2245,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Env-driven config keeps the schema change small for the first
 		// ship — YAML/validator wiring lands when we promote this out
 		// of "experimental" status.
+		// Sleep size cap for /workspace tarballs (bytes). Unset keeps
+		// the 1 GiB default; larger values clamp to the transport ceiling.
+		if raw := strings.TrimSpace(os.Getenv("EVS_SANDBOX_WORKSPACE_MAX_BYTES")); raw != "" {
+			if n, err := strconv.ParseInt(raw, 10, 64); err != nil || n <= 0 {
+				logger.WithFields("value", raw).Warn("sandbox: EVS_SANDBOX_WORKSPACE_MAX_BYTES is not a positive integer; using the default")
+			} else {
+				sandboxMgr.SetWorkspaceMaxBytes(n)
+			}
+		}
 		if endpoint := os.Getenv("EVS_SANDBOX_R2_ENDPOINT"); endpoint != "" {
 			bucket := os.Getenv("EVS_SANDBOX_R2_BUCKET")
 			accessKey := os.Getenv("EVS_SANDBOX_R2_ACCESS_KEY")
@@ -2258,13 +2267,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Bucket:          bucket,
 					AccessKeyID:     accessKey,
 					SecretAccessKey: secretKey,
+					// R2's S3 API verifies Content-MD5 on PutObject and
+					// UploadPart; the SHA-256 of the whole workspace
+					// tarball is kept in object metadata and re-checked
+					// after upload. Same choice as managed storage.
+					WireChecksum: s3pkg.WireChecksumContentMD5,
 				})
 				if err != nil {
 					logger.WithError(err).Warn("sandbox: failed to construct R2 client; snapshots disabled")
 				} else {
 					sandboxMgr.SetSnapshotStore(snapshot.NewFromObjectStore(objectStore, bucket))
 					sandboxMgr.StartSnapshotGC()
-					logger.WithFields("bucket", bucket).Info("sandbox: R2 snapshot store enabled")
+					logger.WithFields("bucket", bucket, "workspace_max_bytes", sandboxMgr.WorkspaceMaxBytes()).
+						Info("sandbox: R2 snapshot store enabled; sleeping workspaces are persisted to object storage")
 
 					// Persistent volumes share the sandbox R2 store. Wire it
 					// for create/delete purge + start the hourly usage-metering
@@ -2293,6 +2308,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					}
 				}
 			}
+		}
+		// Drains the terminated-workspace purge outbox and publishes the
+		// everstack_sandbox_workspace_* gauges.
+		sandboxMgr.StartWorkspaceMaintenance(ctx)
+		if !sandboxMgr.WorkspacePersistenceConfigured() {
+			logger.Warn("sandbox: workspace persistence is NOT configured (EVS_SANDBOX_R2_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY); " +
+				"a sleeping sandbox's /workspace is kept only on this gateway's local disk and is lost if that disk is not persistent. " +
+				"See docs/deployment/sandbox-r2-snapshots.md")
 		}
 
 		// Sandbox lifecycle reconciler — phase 1 + phase 2.

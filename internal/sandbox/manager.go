@@ -153,6 +153,10 @@ type SandboxManager struct {
 	// Backend discovery runs before SetDB. Legacy collision cleanup is deferred
 	// until the DB is attached so an open billing window can be closed first.
 	pendingLegacyCleanup []string
+
+	// workspaceMaxBytes caps the /workspace tarball a sandbox may sleep
+	// with (see manager_workspace.go). Zero means the default.
+	workspaceMaxBytes atomic.Int64
 }
 
 // NewManager creates a new SandboxManager with the given backend and global config.
@@ -3613,6 +3617,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		lifecycleState,
 		nullableString(strings.TrimSpace(inst.AgentTarget)),
 		billingStartedAt,
+		inst.Status == StatusRunning,
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")
