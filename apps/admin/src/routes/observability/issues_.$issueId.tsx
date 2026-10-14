@@ -389,6 +389,7 @@ function IssueDetailPage() {
         {
           name: 'Events',
           type: 'bar',
+          barMaxWidth: 8,
           data: chartData.map((d) => d.count),
           itemStyle: { ...areaGradient(BRAND_PALETTE[0], 0.55, 0.15), borderRadius: [2, 2, 0, 0] },
         },
