@@ -175,6 +175,12 @@ func main() {
 
 	go runPreflight(ctx, cfg, agentServer, ready, healthSrv)
 
+	// Guest private-destination deny: the shared iptables chains that keep
+	// every guest out of the pod network, the service CIDR, the overlay
+	// and the node itself. Installed now and re-asserted periodically;
+	// every VM create asserts it again and fails closed without it.
+	go maintainGuestDeny(ctx)
+
 	if err := srv.Serve(lis); err != nil {
 		log.Fatalf("gRPC server failed: %v", err)
 	}
