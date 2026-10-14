@@ -16,12 +16,14 @@ type recordingRootfsBackend struct {
 	calls    int
 	reporter string
 	images   []string
+	unknown  bool
 }
 
-func (b *recordingRootfsBackend) ReportRootfsReferences(_ context.Context, reporter string, images []string) error {
+func (b *recordingRootfsBackend) ReportRootfsReferences(_ context.Context, reporter string, images []string, unknown bool) error {
 	b.calls++
 	b.reporter = reporter
 	b.images = images
+	b.unknown = unknown
 	return nil
 }
 
@@ -45,16 +47,16 @@ func TestReportRootfsReferencesSendsLiveImagesAndConfiguredExecutor(t *testing.T
 		AddRow("ghcr.io/everstacklabs/sandbox:node").
 		AddRow("everstack/openai-codex-firecracker-rootfs:openai-codex-0.154.0-r3"))
 
-	err := m.reportRootfsReferences(context.Background(), "gw-pod-1", []string{
-		"everstack/openai-codex-firecracker-rootfs:openai-codex-0.154.0-r3", // also on a row
-		"everstack/openai-codex-firecracker-rootfs:openai-codex-0.155.0",    // configured, unused yet
-		"  ",
-	})
+	err := m.reportRootfsReferences(context.Background(), "everstack-gateway/gw-pod-1",
+		"everstack/openai-codex-firecracker-rootfs:openai-codex-0.155.0") // configured, unused yet
 	if err != nil {
 		t.Fatalf("reportRootfsReferences: %v", err)
 	}
-	if backend.calls != 1 || backend.reporter != "gw-pod-1" {
+	if backend.calls != 1 || backend.reporter != "everstack-gateway/gw-pod-1" {
 		t.Fatalf("calls=%d reporter=%q", backend.calls, backend.reporter)
+	}
+	if backend.unknown {
+		t.Fatal("report with a configured executor image marked unknown")
 	}
 	want := []string{
 		"everstack/openai-codex-firecracker-rootfs:openai-codex-0.154.0-r3",
@@ -93,7 +95,7 @@ func TestReportRootfsReferencesSkipsReportWhenQueryFails(t *testing.T) {
 	m, mock := newRootfsRefsManager(t, backend)
 	mock.ExpectQuery(rootfsRefsQuery).WillReturnError(errors.New("db down"))
 
-	if err := m.reportRootfsReferences(context.Background(), "gw", nil); err == nil {
+	if err := m.reportRootfsReferences(context.Background(), "gw", "x:y"); err == nil {
 		t.Fatal("expected error")
 	}
 	if backend.calls != 0 {
@@ -103,7 +105,33 @@ func TestReportRootfsReferencesSkipsReportWhenQueryFails(t *testing.T) {
 
 func TestReportRootfsReferencesNoopForOtherBackends(t *testing.T) {
 	m, _ := newRootfsRefsManager(t, nil)
-	if err := m.reportRootfsReferences(context.Background(), "gw", nil); err != nil {
+	if err := m.reportRootfsReferences(context.Background(), "gw", "x:y"); err != nil {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestReportRootfsReferencesUnsetExecutorReportsUnknown(t *testing.T) {
+	// Without the executor image the gateway cannot name everything the
+	// env needs, so it says so instead of sending a set that looks complete.
+	backend := &recordingRootfsBackend{}
+	m, mock := newRootfsRefsManager(t, backend)
+	mock.ExpectQuery(rootfsRefsQuery).WillReturnRows(sqlmock.NewRows([]string{"image"}))
+
+	if err := m.reportRootfsReferences(context.Background(), "everstack-gateway/gw", "  "); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if backend.calls != 1 || !backend.unknown {
+		t.Fatalf("calls=%d unknown=%v, want one unknown report", backend.calls, backend.unknown)
+	}
+}
+
+func TestRootfsReporterID(t *testing.T) {
+	t.Setenv("EVS_SANDBOX_ROOTFS_REPORTER", "")
+	if got := RootfsReporterID("everstack-gateway-7d9f-abcde"); got != "everstack-gateway/everstack-gateway-7d9f-abcde" {
+		t.Fatalf("default id = %q", got)
+	}
+	t.Setenv("EVS_SANDBOX_ROOTFS_REPORTER", "gateway-ssh")
+	if got := RootfsReporterID("pod"); got != "gateway-ssh/pod" {
+		t.Fatalf("override id = %q", got)
 	}
 }

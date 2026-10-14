@@ -113,7 +113,7 @@ func newGCFixture(t *testing.T, files []string, cfg RootfsGCConfig) *gcFixture {
 	for _, name := range files {
 		writeAged(t, filepath.Join(dir, name), old)
 	}
-	refs := NewRootfsReferences(30 * time.Minute)
+	refs := NewRootfsReferences(30*time.Minute, []string{"everstack-gateway"})
 	refs.now = func() time.Time { return now }
 	gc := NewRootfsGC(&fakeRootfsOwner{dir: dir}, refs, cfg)
 	gc.now = func() time.Time { return now }
@@ -187,7 +187,7 @@ func enforced() RootfsGCConfig {
 
 func TestRootfsGC_EnforceRemovesIncidentGarbage(t *testing.T) {
 	f := newGCFixture(t, incidentLayout, enforced())
-	f.refs.Report("gw-1", []string{r3Ref})
+	f.refs.Report("everstack-gateway/gw-1", []string{r3Ref}, false)
 
 	res, err := f.gc.Sweep()
 	if err != nil {
@@ -206,7 +206,7 @@ func TestRootfsGC_EnforceRemovesIncidentGarbage(t *testing.T) {
 
 func TestRootfsGC_DryRunDeletesNothingButReportsTheSameSet(t *testing.T) {
 	f := newGCFixture(t, incidentLayout, DefaultRootfsGCConfig())
-	f.refs.Report("gw-1", []string{r3Ref})
+	f.refs.Report("everstack-gateway/gw-1", []string{r3Ref}, false)
 
 	res, err := f.gc.Sweep()
 	if err != nil {
@@ -256,7 +256,7 @@ func TestRootfsGC_WithoutReferenceReportKeepsEveryImage(t *testing.T) {
 func TestRootfsGC_StaleReferenceReportKeepsEveryImage(t *testing.T) {
 	f := newGCFixture(t, incidentLayout, enforced())
 	f.refs.now = func() time.Time { return f.now.Add(-time.Hour) }
-	f.refs.Report("gw-1", []string{r3Ref})
+	f.refs.Report("everstack-gateway/gw-1", []string{r3Ref}, false)
 	f.refs.now = func() time.Time { return f.now }
 
 	res, err := f.gc.Sweep()
@@ -270,7 +270,7 @@ func TestRootfsGC_StaleReferenceReportKeepsEveryImage(t *testing.T) {
 
 func TestRootfsGC_GracePeriodProtectsRecentFiles(t *testing.T) {
 	f := newGCFixture(t, incidentLayout, enforced())
-	f.refs.Report("gw-1", []string{r3Ref})
+	f.refs.Report("everstack-gateway/gw-1", []string{r3Ref}, false)
 	recent := f.now.Add(-time.Hour)
 	writeAged(t, filepath.Join(f.dir, "openai-codex-0.155.0.ext4"), recent)
 	writeAged(t, filepath.Join(f.dir, "openai-codex-0.154.0-r3.ext4.previous"), recent)
@@ -300,7 +300,7 @@ func TestRootfsGC_PreviousCopyAgesOut(t *testing.T) {
 
 func TestRootfsGC_OpenFileIsNeverDeleted(t *testing.T) {
 	f := newGCFixture(t, incidentLayout, enforced())
-	f.refs.Report("gw-1", []string{r3Ref})
+	f.refs.Report("everstack-gateway/gw-1", []string{r3Ref}, false)
 	busy := filepath.Join(f.dir, "openai-codex-0.154.0-r2.ext4")
 	meta, err := statFile(busy)
 	if err != nil {
@@ -324,7 +324,7 @@ func TestRootfsGC_OpenFileIsNeverDeleted(t *testing.T) {
 
 func TestRootfsGC_OpenFileScanFailureDeletesNothing(t *testing.T) {
 	f := newGCFixture(t, incidentLayout, enforced())
-	f.refs.Report("gw-1", []string{r3Ref})
+	f.refs.Report("everstack-gateway/gw-1", []string{r3Ref}, false)
 	f.gc.openFiles = func() (map[fileID]struct{}, error) { return nil, errors.New("no /proc") }
 
 	if _, err := f.gc.Sweep(); err == nil {
@@ -340,7 +340,7 @@ func TestRootfsGC_KeepListAndTrackedVMsProtectImages(t *testing.T) {
 	cfg.Keep = []string{"node"}
 	f := newGCFixture(t, []string{"base.ext4", "node.ext4", "python.ext4", "fullstack.ext4"}, cfg)
 	f.gc.owner = &fakeRootfsOwner{dir: f.dir, images: []string{"ghcr.io/everstacklabs/sandbox:python"}}
-	f.refs.Report("gw-1", nil)
+	f.refs.Report("everstack-gateway/gw-1", []string{"x:unrelated"}, false)
 
 	res, err := f.gc.Sweep()
 	if err != nil {
@@ -356,7 +356,7 @@ func TestRootfsGC_KeepListAndTrackedVMsProtectImages(t *testing.T) {
 
 func TestRootfsGC_SkipsDirectoriesAndSymlinks(t *testing.T) {
 	f := newGCFixture(t, []string{"base.ext4"}, enforced())
-	f.refs.Report("gw-1", nil)
+	f.refs.Report("everstack-gateway/gw-1", []string{"x:unrelated"}, false)
 	if err := os.Mkdir(filepath.Join(f.dir, "subdir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestRootfsGC_SkipsDirectoriesAndSymlinks(t *testing.T) {
 }
 
 func TestRootfsGC_MissingDirIsANoop(t *testing.T) {
-	gc := NewRootfsGC(&fakeRootfsOwner{dir: filepath.Join(t.TempDir(), "absent")}, NewRootfsReferences(time.Minute), enforced())
+	gc := NewRootfsGC(&fakeRootfsOwner{dir: filepath.Join(t.TempDir(), "absent")}, NewRootfsReferences(time.Minute, nil), enforced())
 	res, err := gc.Sweep()
 	if err != nil || res.Scanned != 0 {
 		t.Fatalf("Sweep = %+v, %v", res, err)
@@ -386,17 +386,17 @@ func TestRootfsGC_MissingDirIsANoop(t *testing.T) {
 
 func TestRootfsReferences_UnionsFreshReportsByReporter(t *testing.T) {
 	now := time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
-	refs := NewRootfsReferences(30 * time.Minute)
+	refs := NewRootfsReferences(30*time.Minute, []string{"everstack-gateway"})
 	refs.now = func() time.Time { return now }
 
 	if _, fresh := refs.Tags(); fresh {
 		t.Fatal("no report yet must not count as fresh")
 	}
 
-	refs.Report("gw-a", []string{"x/y:alpha", "x/y:beta"})
-	refs.Report("gw-b", []string{"x/y:gamma"})
+	refs.Report("everstack-gateway/gw-a", []string{"x/y:alpha", "x/y:beta"}, false)
+	refs.Report("everstack-gateway/gw-b", []string{"x/y:gamma"}, false)
 	// A reporter's newer report replaces its own older one only.
-	refs.Report("gw-a", []string{"x/y:alpha"})
+	refs.Report("everstack-gateway/gw-a", []string{"x/y:alpha"}, false)
 
 	tags, fresh := refs.Tags()
 	if !fresh {
@@ -414,7 +414,7 @@ func TestRootfsReferences_UnionsFreshReportsByReporter(t *testing.T) {
 	// gw-b goes quiet; once its report expires its tags drop out but
 	// gw-a's fresh report keeps the set usable.
 	now = now.Add(20 * time.Minute)
-	refs.Report("gw-a", []string{"x/y:alpha"})
+	refs.Report("everstack-gateway/gw-a", []string{"x/y:alpha"}, false)
 	now = now.Add(15 * time.Minute)
 	tags, fresh = refs.Tags()
 	if !fresh {

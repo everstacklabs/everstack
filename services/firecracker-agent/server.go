@@ -41,10 +41,19 @@ type AgentServer struct {
 // never sees a nil backend.
 func NewAgentServer(backend *firecracker.FirecrackerBackend, nodeName string) *AgentServer {
 	return &AgentServer{
-		backend:    backend,
-		nodeName:   nodeName,
-		rootfsRefs: firecracker.NewRootfsReferences(firecracker.DefaultRootfsReferenceMaxAge),
+		backend:  backend,
+		nodeName: nodeName,
+		// No reporter is trusted until SetRootfsReporters runs, so the GC
+		// keeps every tag image by default.
+		rootfsRefs: firecracker.NewRootfsReferences(firecracker.DefaultRootfsReferenceMaxAge, nil),
 	}
+}
+
+// SetRootfsReporters replaces the reference store with one that records
+// reports only from the given reporter names (FC_ROOTFS_GC_REPORTERS).
+// Call before the server starts serving.
+func (s *AgentServer) SetRootfsReporters(names []string) {
+	s.rootfsRefs = firecracker.NewRootfsReferences(firecracker.DefaultRootfsReferenceMaxAge, names)
 }
 
 // RootfsReferences returns the store the rootfs GC reads gateway reports
@@ -66,7 +75,12 @@ func (s *AgentServer) ReportRootfsReferences(_ context.Context, req *fcpb.Report
 		return nil, status.Errorf(codes.InvalidArgument,
 			"report names %d images, limit %d", len(req.GetImages()), maxRootfsReferenceImages)
 	}
-	s.rootfsRefs.Report(req.GetReporter(), req.GetImages())
+	// Caller authentication belongs to the transport; this only keeps an
+	// unexpected reporter's view out of the GC, and tells it so.
+	if !s.rootfsRefs.Report(req.GetReporter(), req.GetImages(), req.GetUnknown()) {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"reporter %q is not in FC_ROOTFS_GC_REPORTERS", firecracker.RootfsReporterName(req.GetReporter()))
+	}
 	return &fcpb.Empty{}, nil
 }
 
