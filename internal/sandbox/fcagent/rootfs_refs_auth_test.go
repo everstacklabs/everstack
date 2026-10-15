@@ -58,7 +58,7 @@ func TestReportRootfsReferences_SendsBearerTokenToEveryAgent(t *testing.T) {
 	t.Cleanup(disc.Stop)
 
 	b := &FCAgentBackend{discovery: disc}
-	if err := b.ReportRootfsReferences(context.Background(), "gateway-test", []string{"base:v1"}); err != nil {
+	if err := b.ReportRootfsReferences(context.Background(), "gateway-test", []string{"base:v1"}, false); err != nil {
 		t.Fatalf("ReportRootfsReferences: %v", err)
 	}
 
