@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/egress"
+	"github.com/miekg/dns"
 )
 
 // vmMTUSafetyBuffer is subtracted from the pod's outbound interface MTU when
@@ -288,11 +289,11 @@ func logNetworkDiagnostics(cfg *NetworkConfig) {
 		"ip_forward_sysctl", dump("sysctl", "-n", "net.ipv4.ip_forward"),
 	).Info("firecracker_network: applied per-VM iptables state")
 
-	// DNS reachability probe — does the fcagent's own netns reach the
-	// configured upstream resolver? If this fails the guest never had a
-	// chance, and the user gets a clean "egress blocked at the pod /
-	// node, not at the VM" signal instead of a 20-second timeout inside
-	// the VM. Uses the first dns server; falls back to 8.8.8.8.
+	// DNS reachability probe: does the fcagent's own netns get an answer
+	// from the configured upstream? It sends a real query (root NS)
+	// through the same exchange the proxy uses. Dialing UDP is not a
+	// probe: it always succeeds, and on 2026-10-16 this logged "can
+	// reach upstream" while every guest lookup was SERVFAIL.
 	upstream := "8.8.8.8:53"
 	if len(cfg.DNSServers) > 0 {
 		s := strings.TrimSpace(cfg.DNSServers[0])
@@ -303,21 +304,24 @@ func logNetworkDiagnostics(cfg *NetworkConfig) {
 			upstream = s
 		}
 	}
-	probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer probeCancel()
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(probeCtx, "udp", upstream)
+	q := new(dns.Msg)
+	q.SetQuestion(".", dns.TypeNS)
+	resp, transport, err := egress.ExchangeUpstream(q, upstream)
 	if err != nil {
 		logger.WithFields(
 			"tap", cfg.TapDevice,
 			"upstream", upstream,
 			"error", err.Error(),
-		).Warn("firecracker_network: pod-netns cannot reach upstream DNS — egress is blocked above us (NetworkPolicy, node firewall, or missing kernel modules); guest will time out resolving names")
+		).Error("firecracker_network: upstream DNS does not answer from the agent's netns over UDP or TCP; every guest lookup will SERVFAIL. Set FCAGENT_DNS_UPSTREAMS to a resolver this node can reach")
 		return
 	}
-	_ = conn.Close()
-	logger.WithFields("tap", cfg.TapDevice, "upstream", upstream).
-		Info("firecracker_network: pod-netns can reach upstream DNS")
+	if transport != "udp" {
+		logger.WithFields("tap", cfg.TapDevice, "upstream", upstream).
+			Warn("firecracker_network: upstream DNS answers only over TCP from this node; guest lookups work but each pays a UDP timeout first. Set FCAGENT_DNS_UPSTREAMS to a resolver reachable over UDP")
+		return
+	}
+	logger.WithFields("tap", cfg.TapDevice, "upstream", upstream, "rcode", dns.RcodeToString[resp.Rcode]).
+		Info("firecracker_network: upstream DNS answers")
 }
 
 // startVMDNSProxy spins up an egress DNSProxy bound to the host TAP IP on

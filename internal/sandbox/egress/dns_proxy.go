@@ -1,10 +1,12 @@
 package egress
 
 import (
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/miekg/dns"
@@ -249,13 +251,39 @@ func IsClusterInternalName(domain string) bool {
 	return false
 }
 
+// upstreamTimeout bounds one exchange with one upstream over one
+// transport. The guest's resolver gives up after about 5s, so a UDP try
+// plus a TCP try against the first upstream must fit inside that.
+const upstreamTimeout = 2 * time.Second
+
+// ExchangeUpstream sends req to upstream over UDP and falls back to TCP
+// when UDP fails or the answer is truncated. Some hosts cannot reach
+// public resolvers over UDP 53 while TCP 53 works (the prod OVH node on
+// 2026-10-16), and a truncated UDP answer must be retried over TCP
+// anyway. Returns the transport that produced the answer.
+func ExchangeUpstream(req *dns.Msg, upstream string) (*dns.Msg, string, error) {
+	udp := &dns.Client{Net: "udp", Timeout: upstreamTimeout}
+	resp, _, udpErr := udp.Exchange(req, upstream)
+	if udpErr == nil && !resp.Truncated {
+		return resp, "udp", nil
+	}
+	tcp := &dns.Client{Net: "tcp", Timeout: upstreamTimeout}
+	tresp, _, tcpErr := tcp.Exchange(req, upstream)
+	if tcpErr == nil {
+		return tresp, "tcp", nil
+	}
+	if udpErr == nil {
+		// Truncated over UDP and TCP failed: the partial answer is
+		// still better than SERVFAIL; the TC bit tells the guest.
+		return resp, "udp", nil
+	}
+	return nil, "", fmt.Errorf("udp: %v; tcp: %v", udpErr, tcpErr)
+}
+
 // forwardUpstream resolves the query via an upstream DNS server.
 func (p *DNSProxy) forwardUpstream(w dns.ResponseWriter, req *dns.Msg) {
-	c := new(dns.Client)
-	c.Net = "udp"
-
 	for _, upstream := range p.upstream {
-		resp, _, err := c.Exchange(req, upstream)
+		resp, _, err := ExchangeUpstream(req, upstream)
 		if err != nil {
 			continue
 		}

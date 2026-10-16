@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"strings"
 	"sync"
 
 	"google.golang.org/grpc/health"
@@ -82,8 +83,21 @@ func (g *readyGate) isReady() bool {
 	return g.preflight && g.guard
 }
 
+// notReadyReasonLocked names the gates that are still red.
+func (g *readyGate) notReadyReasonLocked() string {
+	var parts []string
+	if !g.preflight {
+		parts = append(parts, "preflight not yet passed")
+	}
+	if !g.guard {
+		parts = append(parts, "guest deny guard not in place")
+	}
+	return strings.Join(parts, "; ")
+}
+
 func (g *readyGate) publishLocked(what string) {
 	now := g.preflight && g.guard
+	g.ready.SetReason(g.notReadyReasonLocked())
 	if now == g.published {
 		if !now {
 			log.Printf("firecracker-agent: %s changed, still NOT_SERVING (preflight=%v guard=%v)", what, g.preflight, g.guard)
