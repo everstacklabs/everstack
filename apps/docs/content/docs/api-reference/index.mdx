@@ -14,7 +14,7 @@ The base URL for OpenAI-compatible clients is `https://{instance}.{region}.evers
 curl https://{instance}.{region}.everstack.ai/v1/chat/completions \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Hello"}]}'
+  -d '{"model": "gpt-5.4-mini", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
 Clients configured with the older `/openai/v1` base URL keep working; it is still served as an alias.

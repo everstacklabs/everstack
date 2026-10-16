@@ -96,14 +96,14 @@ gateway:
   models:
     - provider: openai
       model:
-        - gpt-4o
-        - gpt-4o-mini
+        - gpt-5.4
+        - gpt-5.4-mini
       api_key: sk-your-openai-key
       default: true
 
     - provider: anthropic
       model:
-        - claude-sonnet-4-6
+        - claude-sonnet-5-5
         - claude-haiku-4-5-20251001
       api_key: sk-ant-your-anthropic-key
 
@@ -131,7 +131,7 @@ Some providers require additional configuration beyond an API key:
       api_key: your-azure-key
       base_url: "https://{resource}.openai.azure.com/openai/deployments/{deployment}"
       model:
-        - gpt-4o
+        - gpt-5.2
     ```
 
   </Tab>
@@ -142,7 +142,7 @@ Some providers require additional configuration beyond an API key:
     - provider: aws-bedrock
       base_url: "https://bedrock-runtime.{region}.amazonaws.com"
       model:
-        - anthropic.claude-3-sonnet-20240229-v1:0
+        - anthropic.claude-sonnet-5
     ```
 
     Set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_REGION` environment variables.
@@ -209,8 +209,8 @@ capabilities:
   streaming: true
 
 model_families:
-  gpt-4:
-    description: "GPT-4 family models"
+  gpt-5:
+    description: "GPT-5 family models"
     capabilities: ["chat", "function_calling", "vision"]
     max_tokens: 128000
 ```
