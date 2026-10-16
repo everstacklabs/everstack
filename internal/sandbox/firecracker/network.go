@@ -130,12 +130,11 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 	mode = normalizedMode
 
 	if len(dnsServers) == 0 {
-		// Read the node's resolv.conf (mounted at /host/etc/resolv.conf
-		// by the fcagent DaemonSet), filtering out ClusterIPs and stub
-		// resolvers that the per-VM DNS proxy cannot reliably reach.
-		// The proxy itself runs inside the pod netns and talks to these
-		// upstreams; the guest only ever talks to the proxy on the host
-		// TAP IP. See readNodeNameservers for the filter rationale.
+		// Public resolvers unless the operator set FCAGENT_DNS_UPSTREAMS.
+		// The proxy runs in the agent's netns and talks to these; the
+		// guest only ever talks to the proxy on the host TAP IP. See
+		// readNodeNameservers for why the node's and the pod's
+		// resolv.conf are no longer consulted.
 		dnsServers = readNodeNameservers()
 	}
 	hostIface := defaultOutboundInterface()
@@ -348,6 +347,9 @@ func startVMDNSProxy(vmID, hostIP string, mode sandbox.NetworkMode, allowedHosts
 		ListenAddr:       hostIP + ":53",
 		SandboxID:        vmID,
 		EnforceAllowlist: mode == sandbox.NetworkWhitelist,
+		// Operator-level only. Cluster-internal names are refused in
+		// every mode unless this is set; tenant allowlists cannot.
+		AllowInternalNames: strings.EqualFold(strings.TrimSpace(os.Getenv("FCAGENT_DNS_ALLOW_CLUSTER_NAMES")), "true"),
 	})
 
 	errCh := make(chan error, 1)
@@ -427,8 +429,25 @@ func vmChainName(tapDevice string) string {
 }
 
 func configureIptables(cfg *NetworkConfig) error {
+	// Source pinning first, in every mode, before the guest boots. The
+	// guest deny guard and the per-VM chain both exempt RELATED,
+	// ESTABLISHED before testing the destination, and the node runs
+	// loose reverse-path filtering (rp_filter=2), so a guest forging its
+	// source address could hand the host a datagram that matches the
+	// reply tuple of some pod's SNATed flow (a CoreDNS upstream query)
+	// and have it delivered into the pod network. Pin the source to the
+	// guest's own address at the earliest hook, before conntrack sees
+	// the packet.
+	if err := runIptables(antiSpoofRule(cfg, "-I")...); err != nil {
+		return fmt.Errorf("anti-spoof: %w", err)
+	}
+
 	if cfg.Mode == sandbox.NetworkDeny {
-		return nil // no rules needed
+		// No egress rules, but the pin above must have landed.
+		if err := verifyAntiSpoof(cfg); err != nil {
+			return err
+		}
+		return nil
 	}
 
 	chain := vmChainName(cfg.TapDevice)
@@ -439,8 +458,10 @@ func configureIptables(cfg *NetworkConfig) error {
 	// service CIDR, the overlay or the node itself is the deny guard
 	// (guest_deny.go). No guard, no VM.
 	if _, err := EnsureGuestDeny(DetectGuestDenySpec()); err != nil {
+		recordGuestDenyAssert(err)
 		return err
 	}
+	recordGuestDenyAssert(nil)
 
 	// Build the per-VM chain up front, then jump into it from FORWARD at
 	// position 1. Doing the inner rules inside our own chain means we don't
@@ -625,6 +646,34 @@ func configureIptables(cfg *NetworkConfig) error {
 	return nil
 }
 
+// antiSpoofRule returns the raw-table rule that drops anything arriving
+// on this VM's TAP whose source is not the guest's own address. op is
+// "-I" (install at position 1) or "-D" (remove).
+func antiSpoofRule(cfg *NetworkConfig, op string) []string {
+	args := []string{"-t", "raw", op, "PREROUTING"}
+	if op == "-I" {
+		args = append(args, "1")
+	}
+	return append(args, "-i", cfg.TapDevice, "!", "-s", cfg.GuestIP+"/32", "-j", "DROP")
+}
+
+// verifyAntiSpoof asserts the raw-table source pin is installed.
+func verifyAntiSpoof(cfg *NetworkConfig) error {
+	out, err := exec.Command("iptables", "-w", strconv.Itoa(iptablesWaitSeconds), "-t", "raw", "-S", "PREROUTING").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("iptables -t raw -S PREROUTING: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	if firstRulePosition(string(out), "PREROUTING", antiSpoofFragments(cfg)) == 0 {
+		return fmt.Errorf("missing anti-spoof rule in raw/PREROUTING (expected fragments: %s); dump:\n%s",
+			strings.Join(antiSpoofFragments(cfg), " "), strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func antiSpoofFragments(cfg *NetworkConfig) []string {
+	return []string{"-i " + cfg.TapDevice, "! -s " + cfg.GuestIP + "/32", "-j DROP"}
+}
+
 // verifyIptables re-reads the chains we just wrote to and asserts the
 // per-VM rules are present.
 //
@@ -657,6 +706,7 @@ func verifyIptables(cfg *NetworkConfig) error {
 		fragments []string
 	}
 	checks := []chainCheck{
+		{name: "anti-spoof source pin", table: "raw", chain: "PREROUTING", fragments: antiSpoofFragments(cfg)},
 		{name: "conntrack accept", chain: chain, fragments: []string{"-m conntrack", "RELATED,ESTABLISHED", "-j ACCEPT"}},
 		{name: "dns gate udp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "udp", "--dport 53", "-j DROP"}},
 		{name: "dns gate tcp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "tcp", "--dport 53", "-j DROP"}},
@@ -765,6 +815,8 @@ func verifyIptables(cfg *NetworkConfig) error {
 }
 
 func cleanupIptables(cfg *NetworkConfig) {
+	_ = runIptables(antiSpoofRule(cfg, "-D")...)
+
 	if cfg.Mode == sandbox.NetworkDeny {
 		return
 	}
@@ -825,32 +877,24 @@ func runCmd(name string, args ...string) error {
 }
 
 // readNodeNameservers returns the upstream resolvers the per-VM DNS proxy
-// should forward to. Order of preference:
+// forwards guest queries to:
 //
-//  1. /host/etc/resolv.conf — mounted hostPath of the node's resolv.conf.
-//     This is the *node's* view of DNS, populated by cloud-init / netplan /
-//     systemd-resolved. Contains real upstreams (1.1.1.1, the cloud
-//     provider's resolver, etc.) — not a ClusterIP.
-//  2. /etc/resolv.conf — the fcagent pod's own resolv.conf. Kept as a
-//     fallback for dev environments where the hostPath isn't mounted, but
-//     normally yields a cluster CoreDNS ClusterIP which we then filter out.
-//  3. publicResolverFallbacks — last resort.
+//  1. FCAGENT_DNS_UPSTREAMS, comma separated, when the operator set it
+//     (clusters that block public :53, CI runners, a corporate resolver).
+//  2. publicResolverFallbacks otherwise.
 //
-// Filtering: we drop entries that the proxy cannot reliably reach from
-// inside the pod netns: loopback / stub resolvers (127.0.0.0/8 — typically
-// systemd-resolved on the host, only reachable from the host itself), and
-// k8s service ClusterIPs (kube-proxy DNAT applies in the host root netns
-// only, and behaves erratically for MASQUERADE'd traffic transiting a TAP).
-//
-// The earlier "use cluster CoreDNS" workaround for managed-cluster egress
-// firewalls is reversed here: clusters that block public :53 should
-// configure FCAGENT_DNS_UPSTREAMS explicitly. The default has to favor
-// reliability of "any sandbox can resolve names" over corner-case
-// hardening that none of our current deployments need.
+// The node's resolv.conf (hostPath at nodeResolvConfPath) and the pod's
+// own resolv.conf are deliberately not consulted any more. On a node
+// running systemd-resolved the former is 127.0.0.53, which the proxy
+// cannot reach, and the fallback was then the pod's resolv.conf, i.e.
+// the cluster CoreDNS ClusterIP. That let every guest resolve
+// *.svc.cluster.local and reverse-map pod and service addresses: a
+// map of the cluster handed to tenant code, even though the guest deny
+// guard stops it from connecting. Guests are given public resolution
+// only; anything cluster-shaped is also refused by name at the proxy
+// (egress.IsClusterInternalName) in case the operator's upstream is an
+// internal resolver.
 func readNodeNameservers() []string {
-	// Environment override wins: operators can set a comma-separated
-	// list of upstreams when the node's resolv.conf isn't appropriate
-	// (CI runners, hardened clusters with internal-only resolvers).
 	if env := strings.TrimSpace(os.Getenv("FCAGENT_DNS_UPSTREAMS")); env != "" {
 		out := []string{}
 		for _, s := range strings.Split(env, ",") {
@@ -863,20 +907,18 @@ func readNodeNameservers() []string {
 			return out
 		}
 	}
-
-	for _, path := range []string{nodeResolvConfPath, "/etc/resolv.conf"} {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		parsed := parseResolverContent(string(data))
-		filtered := filterUnreachableResolvers(parsed)
-		if len(filtered) > 0 {
-			return filtered
-		}
-	}
-
 	return append([]string(nil), publicResolverFallbacks...)
+}
+
+// readResolvConfNameservers reads and filters a resolv.conf file. No
+// longer on the proxy's upstream path (see readNodeNameservers); kept
+// for diagnostics and for the parser's tests.
+func readResolvConfNameservers(path string) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	return filterUnreachableResolvers(parseResolverContent(string(data)))
 }
 
 // filterUnreachableResolvers drops 127/8 (loopback / stub) entries. We do

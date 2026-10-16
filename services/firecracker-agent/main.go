@@ -174,13 +174,17 @@ func main() {
 		cancel()
 	}()
 
-	go runPreflight(ctx, cfg, agentServer, ready, healthSrv)
+	// Readiness is the conjunction of preflight and the guest deny guard;
+	// either one failing takes the agent out of rotation.
+	gate := newReadyGate(ready, healthSrv)
+	go runPreflight(ctx, cfg, agentServer, gate)
 
 	// Guest private-destination deny: the shared iptables chains that keep
 	// every guest out of the pod network, the service CIDR, the overlay
 	// and the node itself. Installed now and re-asserted periodically;
-	// every VM create asserts it again and fails closed without it.
-	go maintainGuestDeny(ctx)
+	// every VM create asserts it again and fails closed without it, and
+	// the agent is NOT_SERVING while it is missing.
+	go maintainGuestDeny(ctx, gate)
 
 	if err := srv.Serve(lis); err != nil {
 		log.Fatalf("gRPC server failed: %v", err)
@@ -197,8 +201,7 @@ func runPreflight(
 	ctx context.Context,
 	cfg firecracker.FirecrackerConfig,
 	agentServer *AgentServer,
-	ready *readiness,
-	healthSrv *health.Server,
+	gate *readyGate,
 ) {
 	backoff := preflightInitialBackoff
 	for {
@@ -312,36 +315,29 @@ func runPreflight(
 		rootfsGC.Stop()
 	}()
 
-	ready.Set(true)
-	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-	healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_SERVING)
-	log.Println("firecracker-agent: preflight passed — SERVING")
+	log.Println("firecracker-agent: preflight passed")
+	gate.setPreflight(true)
 
 	ticker := time.NewTicker(preflightRecheckPeriod)
 	defer ticker.Stop()
+	preflightOK := true
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			results, err := firecracker.Preflight(cfg)
-			currentlyReady := ready.IsReady()
-			if err != nil && currentlyReady {
+			if err != nil && preflightOK {
 				for _, r := range results {
 					if !r.OK {
 						log.Printf("firecracker-agent: preflight regressed %s: %v", r.Name, r.Err)
 					}
 				}
-				ready.Set(false)
-				healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-				healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
-				log.Println("firecracker-agent: demoted to NOT_SERVING")
-			} else if err == nil && !currentlyReady {
-				ready.Set(true)
-				healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-				healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_SERVING)
-				log.Println("firecracker-agent: preflight recovered — SERVING")
+			} else if err == nil && !preflightOK {
+				log.Println("firecracker-agent: preflight recovered")
 			}
+			preflightOK = err == nil
+			gate.setPreflight(preflightOK)
 		}
 	}
 }

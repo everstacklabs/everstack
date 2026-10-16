@@ -21,6 +21,7 @@ package firecracker
 //	hostport 10.42.0.1:31000 -> DNAT -> guest1:8080          (applyPortMapping)
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -28,6 +29,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -178,6 +180,137 @@ func udpPingFrom(ns, addr string) error {
 	})
 }
 
+// udpRecorder listens on addr inside ns and records every payload.
+type udpRecorder struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (r *udpRecorder) has(payload string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.seen {
+		if s == payload {
+			return true
+		}
+	}
+	return false
+}
+
+func listenUDPRecord(t *testing.T, ns, addr string) *udpRecorder {
+	t.Helper()
+	r := &udpRecorder{}
+	start := func() error {
+		pc, err := net.ListenPacket("udp", addr)
+		if err != nil {
+			return err
+		}
+		t.Cleanup(func() { _ = pc.Close() })
+		go func() {
+			buf := make([]byte, 512)
+			for {
+				n, _, err := pc.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				r.mu.Lock()
+				r.seen = append(r.seen, string(buf[:n]))
+				r.mu.Unlock()
+			}
+		}()
+		return nil
+	}
+	var err error
+	if ns == "" {
+		err = start()
+	} else {
+		err = inNetns(ns, start)
+	}
+	if err != nil {
+		t.Fatalf("listen udp %s in %q: %v", addr, ns, err)
+	}
+	return r
+}
+
+// podUDPFlow opens a UDP socket in the pod namespace, sends one datagram
+// to remote (creating a conntrack entry through the host's MASQUERADE)
+// and returns the socket's local port plus a recorder of what comes back
+// to it. This is the shape of a CoreDNS upstream query.
+func podUDPFlow(t *testing.T, ns, local, remote string) (int, *udpRecorder) {
+	t.Helper()
+	r := &udpRecorder{}
+	port := 0
+	err := inNetns(ns, func() error {
+		pc, err := net.ListenPacket("udp", local+":0")
+		if err != nil {
+			return err
+		}
+		t.Cleanup(func() { _ = pc.Close() })
+		port = pc.LocalAddr().(*net.UDPAddr).Port
+		raddr, err := net.ResolveUDPAddr("udp", remote)
+		if err != nil {
+			return err
+		}
+		if _, err := pc.WriteTo([]byte("query"), raddr); err != nil {
+			return err
+		}
+		go func() {
+			buf := make([]byte, 512)
+			for {
+				n, _, err := pc.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				r.mu.Lock()
+				r.seen = append(r.seen, string(buf[:n]))
+				r.mu.Unlock()
+			}
+		}()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("pod udp flow: %v", err)
+	}
+	return port, r
+}
+
+// sendForgedUDP sends, from inside ns, a UDP datagram whose IP source is
+// src (not the namespace's own address) through a raw socket with
+// IP_HDRINCL. The kernel fills in the IP checksum; the UDP checksum is
+// left zero, which IPv4 permits.
+func sendForgedUDP(ns string, src string, sport int, dst string, dport int, payload string) error {
+	return inNetns(ns, func() error {
+		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_RAW)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		if err := unix.SetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_HDRINCL, 1); err != nil {
+			return err
+		}
+		srcIP := net.ParseIP(src).To4()
+		dstIP := net.ParseIP(dst).To4()
+		if srcIP == nil || dstIP == nil {
+			return fmt.Errorf("bad address %q/%q", src, dst)
+		}
+		udpLen := 8 + len(payload)
+		pkt := make([]byte, 20+udpLen)
+		pkt[0] = 0x45
+		binary.BigEndian.PutUint16(pkt[2:], uint16(len(pkt)))
+		pkt[8] = 64
+		pkt[9] = unix.IPPROTO_UDP
+		copy(pkt[12:16], srcIP)
+		copy(pkt[16:20], dstIP)
+		binary.BigEndian.PutUint16(pkt[20:], uint16(sport))
+		binary.BigEndian.PutUint16(pkt[22:], uint16(dport))
+		binary.BigEndian.PutUint16(pkt[24:], uint16(udpLen))
+		copy(pkt[28:], payload)
+		var sa unix.SockaddrInet4
+		copy(sa.Addr[:], dstIP)
+		return unix.Sendto(fd, pkt, 0, &sa)
+	})
+}
+
 func mustReach(t *testing.T, what, ns, addr string) {
 	t.Helper()
 	if err := dialFrom(ns, addr); err != nil {
@@ -228,6 +361,11 @@ func TestGuestDenyIntegration(t *testing.T) {
 	t.Cleanup(itTeardown)
 
 	itRun(t, "sysctl", "-w", "net.ipv4.ip_forward=1")
+	// Loose reverse-path filtering, as on the prod node. all=2 wins over
+	// any per-interface value, which is why the source pin is an iptables
+	// rule and not a sysctl.
+	itRun(t, "sysctl", "-w", "net.ipv4.conf.all.rp_filter=2")
+	itRun(t, "sysctl", "-w", "net.ipv4.conf.default.rp_filter=2")
 	// Containers often boot with IPv6 off; the v6 control below needs
 	// link-local addresses on both ends of the guest veth.
 	itTry("sysctl", "-w", "net.ipv6.conf.all.disable_ipv6=0")
@@ -250,10 +388,14 @@ func TestGuestDenyIntegration(t *testing.T) {
 	for _, d := range dnats {
 		itRun(t, "iptables", append([]string{"-t", "nat", "-A", "PREROUTING"}, d...)...)
 	}
+	// Pods egress through the node like on a CNI host (MASQUERADE).
+	podMasq := []string{"-t", "nat", "-A", "POSTROUTING", "-s", "10.42.0.0/24", "-o", itWAN, "-j", "MASQUERADE"}
+	itRun(t, "iptables", podMasq...)
 	t.Cleanup(func() {
 		for _, d := range dnats {
 			itTry("iptables", append([]string{"-t", "nat", "-D", "PREROUTING"}, d...)...)
 		}
+		itTry("iptables", append([]string{"-t", "nat", "-D", "POSTROUTING"}, podMasq[4:]...)...)
 		itTry("iptables", "-P", "FORWARD", "ACCEPT")
 	})
 
@@ -298,6 +440,27 @@ func TestGuestDenyIntegration(t *testing.T) {
 		t.Fatalf("host public address not detected: %+v", spec)
 	}
 
+	// Forged-source injection, the case the per-VM source pin exists for.
+	// A pod has a UDP flow to a public resolver, SNATed on the way out.
+	// Guest1 forges a datagram carrying that flow's reply tuple (source =
+	// resolver, destination = node public address and SNAT port). With the
+	// deny guard alone it is ESTABLISHED, exempted, de-NATed and delivered
+	// into the pod. Positive control first, guard installed, no per-VM
+	// rules yet.
+	worldDNS := listenUDPRecord(t, itNSWorld, "198.51.100.2:53")
+	// Port 53 to anything but the proxy is dropped by the per-VM DNS gate,
+	// so guest-originated probes use a plain UDP port.
+	worldUDP := listenUDPRecord(t, itNSWorld, "198.51.100.2:5353")
+	podPort, podReplies := podUDPFlow(t, itNSPod, "10.42.0.5", "198.51.100.2:53")
+	waitFor(t, "pod query reaches the resolver", func() bool { return worldDNS.has("query") })
+	if _, err := EnsureGuestDeny(spec); err != nil {
+		t.Fatalf("EnsureGuestDeny: %v", err)
+	}
+	if err := sendForgedUDP(itNSGuest1, "198.51.100.2", 53, "198.51.100.1", podPort, "FORGED-1"); err != nil {
+		t.Fatalf("send forged datagram: %v", err)
+	}
+	waitFor(t, "control: forged reply is injected into the pod with the guard alone", func() bool { return podReplies.has("FORGED-1") })
+
 	cfg1 := &NetworkConfig{TapDevice: itTap1, HostIP: "10.0.250.1", GuestIP: "10.0.250.2", HostIface: itWAN, Mode: "allow", MTU: 1400}
 	cfg2 := &NetworkConfig{TapDevice: itTap2, HostIP: "10.0.251.1", GuestIP: "10.0.251.2", HostIface: itWAN, Mode: "allow", MTU: 1400}
 	t.Cleanup(func() {
@@ -319,6 +482,35 @@ func TestGuestDenyIntegration(t *testing.T) {
 		t.Fatalf("applyPortMapping: %v", err)
 	}
 	t.Cleanup(func() { _ = removePortMapping(pm) })
+
+	// Source pin: the same forged reply is now dropped before conntrack,
+	// and a guest cannot impersonate a peer guest's address either.
+	if err := sendForgedUDP(itNSGuest1, "198.51.100.2", 53, "198.51.100.1", podPort, "FORGED-2"); err != nil {
+		t.Fatalf("send forged datagram: %v", err)
+	}
+	if err := sendForgedUDP(itNSGuest1, "10.0.251.2", 4000, "198.51.100.2", 5353, "IMPERSONATE"); err != nil {
+		t.Fatalf("send impersonating datagram: %v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if podReplies.has("FORGED-2") {
+		t.Fatalf("forged reply reached the pod despite the source pin")
+	}
+	if worldUDP.has("IMPERSONATE") {
+		t.Fatalf("datagram with a peer guest's source left the host despite the source pin")
+	}
+	// The pin leaves the guest's own traffic alone.
+	if err := inNetns(itNSGuest1, func() error {
+		c, err := net.DialTimeout("udp", "198.51.100.2:5353", itProbe)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		_, err = c.Write([]byte("GENUINE"))
+		return err
+	}); err != nil {
+		t.Fatalf("guest udp send: %v", err)
+	}
+	waitFor(t, "genuine guest datagram still leaves the host", func() bool { return worldUDP.has("GENUINE") })
 
 	// Denied.
 	mustRefuse(t, "pod network", itNSGuest1, "10.42.0.5:8080")
@@ -438,13 +630,31 @@ func TestGuestDenyIntegration(t *testing.T) {
 		}
 	}
 
-	// Per-VM teardown leaves the shared guard in place.
+	// Per-VM teardown removes the source pin and leaves the shared guard.
 	cleanupIptables(cfg2)
+	if err := verifyAntiSpoof(cfg2); err == nil {
+		t.Fatalf("anti-spoof rule for guest2 survived cleanup")
+	}
+	if err := verifyAntiSpoof(cfg1); err != nil {
+		t.Fatalf("anti-spoof rule for guest1 removed by guest2's cleanup: %v", err)
+	}
 	for _, hc := range []struct{ table, chain string }{{"mangle", guestDenyMangleChain}, {"filter", guestDenyFilterChain}} {
 		if _, exists, err := ipt4.dump(hc.table, hc.chain); err != nil || !exists {
 			t.Fatalf("%s/%s gone after per-VM cleanup (err=%v)", hc.table, hc.chain, err)
 		}
 	}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(itProbe)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("%s: condition not met within %s", what, itProbe)
 }
 
 func linkLocalOf(t *testing.T, iface string) string {

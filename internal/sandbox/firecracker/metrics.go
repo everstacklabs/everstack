@@ -33,6 +33,26 @@ var (
 	// machine refused. Nonzero values indicate a code path calling
 	// Transition() with the wrong intent — programmer bug, not a
 	// race or expected condition.
+	// guestDenyGuardOK is 1 while the last guest deny guard assert
+	// succeeded and 0 while it did not. The agent demotes its readiness
+	// after two consecutive failures (ready_gate in the agent); this
+	// gauge is what the alert watches so a node provisioning without
+	// the guard is visible before, and independently of, that demotion.
+	guestDenyGuardOK = promauto.NewGauge(prometheus.GaugeOpts{
+		Namespace: "everstack",
+		Subsystem: "fcagent",
+		Name:      "guest_deny_guard_ok",
+		Help:      "1 when the guest private-destination deny guard was verified in place by the last assert, 0 otherwise.",
+	})
+
+	// guestDenyGuardAsserts counts every assert of the guard by outcome.
+	guestDenyGuardAsserts = promauto.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "everstack",
+		Subsystem: "fcagent",
+		Name:      "guest_deny_guard_asserts_total",
+		Help:      "Guest deny guard asserts (periodic and on VM create). Labels: outcome (ok, error).",
+	}, []string{"outcome"})
+
 	vmTransitionsRejected = promauto.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "everstack",
 		Subsystem: "fcagent",
