@@ -794,6 +794,56 @@ message ListInferenceAttemptsResponse {
   string next_page_token = 2;
 }
 
+// ---- Spend status (docs/design/spend-limits-v2.md S2) ----
+
+// SpendTotals is estimated inference spend over one window.
+message SpendTotals {
+  // Inclusive window start (00:00 UTC of the day, or of the 1st of the month).
+  google.protobuf.Timestamp start = 1;
+  // Exclusive window end: when the window resets (00:00 UTC).
+  google.protobuf.Timestamp resets_at = 2;
+  // platform_micros + byok_estimated_micros, in USD micros.
+  int64 spent_micros = 3;
+  // Everstack credit charged, as billed (with markup).
+  int64 platform_micros = 4;
+  // Traffic on the organization's own provider keys at catalog list price,
+  // no markup. An estimate: the provider's invoice is authoritative.
+  int64 byok_estimated_micros = 5;
+  // Provider attempts in the window, priced or not.
+  int64 attempts = 6;
+  // Attempts on the organization's own keys for models without a list
+  // price. They count $0 and are not in spent_micros.
+  int64 unpriced_attempts = 7;
+  // True when spent_micros includes an estimate (byok_estimated_micros > 0).
+  bool estimated = 8;
+}
+
+// ApiKeySpend is one gateway API key's spend this month.
+message ApiKeySpend {
+  // The gateway API key id. Empty for traffic that used no API key
+  // (dashboard sessions, agent triggers, workflows, internal calls).
+  string api_key_id = 1;
+  SpendTotals today = 2;
+  SpendTotals month = 3;
+}
+
+message GetSpendStatusRequest {
+  string organization_id = 1;
+}
+
+message GetSpendStatusResponse {
+  string organization_id = 1;
+  // The current UTC day and UTC month, for the whole organization.
+  SpendTotals today = 2;
+  SpendTotals month = 3;
+  // Every API key with recorded attempts this month, highest month spend
+  // first. Sums to the organization totals.
+  repeated ApiKeySpend api_keys = 4;
+  // Attempts recorded up to this time are included. Unset until the rollup
+  // job has completed its first pass.
+  google.protobuf.Timestamp as_of = 5;
+}
+
 // ---- Prepaid credit purchase (docs/design/prepaid-credits-v2.md S3) ----
 
 // CreditPurchaseState mirrors billing.credit_purchases.state.

@@ -106,6 +106,15 @@ service BillingService {
   // key and ledger ids) are never returned.
   rpc ListInferenceAttempts(ListInferenceAttemptsRequest) returns (ListInferenceAttemptsResponse);
 
+  // GetSpendStatus returns the organization's estimated inference spend for
+  // the current UTC day and UTC month: Everstack credit charged plus
+  // traffic on the organization's own provider keys at list price, in total
+  // and per gateway API key, with the count of attempts on models that have
+  // no list price (not priced, not counted). Read-only, from hourly rollups
+  // that trail live traffic by about a minute (see as_of). Read by any
+  // organization member.
+  rpc GetSpendStatus(GetSpendStatusRequest) returns (GetSpendStatusResponse);
+
   // PurchaseCredits starts a prepaid credit top-up: it records a pending
   // purchase and returns a Stripe Checkout URL. Owner or admin only.
   // FailedPrecondition while purchases are switched off.
