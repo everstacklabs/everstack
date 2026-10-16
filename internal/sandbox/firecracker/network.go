@@ -159,8 +159,8 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 			ReleaseSubnet(subnet)
 		}
 	}()
-	hostIP := fmt.Sprintf("10.0.%d.1", subnet)
-	guestIP := fmt.Sprintf("10.0.%d.2", subnet)
+	hostIP := guestHostIP(subnet)
+	guestIP := guestGuestIP(subnet)
 	guestMAC := generateMAC()
 
 	mtu := computeVMMTU(hostIface)
@@ -568,7 +568,7 @@ func configureIptables(cfg *NetworkConfig) error {
 	// per-VM chain so it rides the same position-1 FORWARD jump and wins over
 	// the node's baseline FORWARD policy. host->guest (fcagent :8080, source is
 	// not a TAP) and guest->its-own-host-.1 DNS (INPUT) are unaffected.
-	if err := runIptables("-A", chain, "-i", cfg.TapDevice, "-d", "10.0.0.0/16", "-j", "DROP"); err != nil {
+	if err := runIptables("-A", chain, "-i", cfg.TapDevice, "-d", GuestPoolCIDR(), "-j", "DROP"); err != nil {
 		return fmt.Errorf("inter-guest isolation block: %w", err)
 	}
 
@@ -711,7 +711,7 @@ func verifyIptables(cfg *NetworkConfig) error {
 		{name: "dns gate udp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "udp", "--dport 53", "-j DROP"}},
 		{name: "dns gate tcp drop", chain: chain, fragments: []string{"-i " + tap, "! -d " + host, "tcp", "--dport 53", "-j DROP"}},
 		{name: "metadata block", chain: chain, fragments: []string{"-i " + tap, "-d 169.254.0.0/16", "-j DROP"}},
-		{name: "inter-guest isolation block", chain: chain, fragments: []string{"-i " + tap, "-d 10.0.0.0/16", "-j DROP"}},
+		{name: "inter-guest isolation block", chain: chain, fragments: []string{"-i " + tap, "-d " + GuestPoolCIDR(), "-j DROP"}},
 		{name: "general accept", chain: chain, fragments: []string{"-i " + tap, "-j ACCEPT"}},
 		{name: "input accept udp", chain: "INPUT", fragments: []string{"-i " + tap, "-d " + host, "udp", "--dport 53", "-j ACCEPT"}},
 		{name: "input accept tcp", chain: "INPUT", fragments: []string{"-i " + tap, "-d " + host, "tcp", "--dport 53", "-j ACCEPT"}},

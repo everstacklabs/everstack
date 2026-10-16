@@ -329,6 +329,8 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 						ServerCA:   agent.TLSServerCA,
 						ServerName: agent.TLSServerName,
 					}
+					// Env fallback is applied inside NewClientPool.
+					fcaCfg.Agent.AuthToken = agent.AuthToken
 				}
 
 				// Env overrides. Default to the sandbox agent fleet vars so

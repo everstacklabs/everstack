@@ -26,6 +26,18 @@
 // Environment variables:
 //
 //	FC_LISTEN_ADDR       gRPC listen address (default: :9090)
+//	FC_METRICS_ADDR      metrics + /logs/ SSE listen address (default: :9091)
+//	FC_NODE_IP           node IP to pin wildcard listen addresses to
+//	                     (set from the downward API; hostNetwork pods
+//	                     otherwise bind every interface on the node)
+//	FC_AUTH_TOKEN        shared bearer token callers must present on
+//	                     every RPC and on /logs/ (see auth.go)
+//	FC_AUTH_ALLOW_UNAUTHENTICATED
+//	                     "true" accepts calls without a valid token;
+//	                     rollout aid only, default false
+//	FC_GUEST_CIDR        /16 the per-VM /30s are carved from
+//	                     (default: 10.0.0.0/16; must not overlap the
+//	                     host's own networks)
 //	FC_BINARY            Firecracker binary path (default: /usr/bin/firecracker)
 //	FC_KERNEL            Kernel image path (default: /var/lib/everstack/vmlinux.bin)
 //	FC_ROOTFS_DIR        Rootfs directory (default: /var/lib/everstack/rootfs)
@@ -79,8 +91,39 @@ const (
 )
 
 func main() {
-	addr := envOr("FC_LISTEN_ADDR", ":9090")
 	nodeName := envOr("NODE_NAME", "unknown")
+	nodeIP := os.Getenv("FC_NODE_IP")
+
+	// Bind narrowly. With hostNetwork a wildcard listen is reachable from
+	// every interface on the node, including the per-VM TAP gateways and
+	// any overlay. Callers only ever dial the node IP.
+	addr, wildcard := resolveListenAddr(envOr("FC_LISTEN_ADDR", ":9090"), nodeIP)
+	if wildcard {
+		log.Printf("firecracker-agent: WARN gRPC listening on a wildcard address %s (set FC_NODE_IP to pin it to the node IP)", addr)
+	}
+	metricsAddr, metricsWildcard := resolveListenAddr(envOr("FC_METRICS_ADDR", ":9091"), nodeIP)
+	if metricsWildcard {
+		log.Printf("firecracker-agent: WARN metrics listening on a wildcard address %s (set FC_NODE_IP to pin it to the node IP)", metricsAddr)
+	}
+
+	// Guest address pool. Every per-VM /30, the inter-guest isolation
+	// drop and the host port guard derive from this one value, so it
+	// must be set before any of them run. Pick a /16 that does not
+	// overlap the host's own networks.
+	guestCIDR := envOr("FC_GUEST_CIDR", firecracker.DefaultGuestPoolCIDR)
+	if err := firecracker.ConfigureGuestPool(guestCIDR); err != nil {
+		log.Fatalf("firecracker-agent: FC_GUEST_CIDR: %v", err)
+	}
+	log.Printf("firecracker-agent: guest pool %s", firecracker.GuestPoolCIDR())
+
+	// Authenticate callers. Fails closed: no token and no explicit opt-in
+	// means the agent does not start.
+	authCfg, err := loadAuthConfig()
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	log.Printf("firecracker-agent: auth: %s", authCfg.describe())
+	auth := newAuthenticator(authCfg)
 
 	cfg := firecracker.FirecrackerConfig{
 		BinaryPath: envOr("FC_BINARY", "/usr/bin/firecracker"),
@@ -111,10 +154,7 @@ func main() {
 
 	ready := &readiness{}
 
-	grpcOpts := []grpc.ServerOption{
-		grpc.ChainUnaryInterceptor(notReadyUnaryInterceptor(ready), vmNotFoundUnaryInterceptor()),
-		grpc.ChainStreamInterceptor(notReadyStreamInterceptor(ready), vmNotFoundStreamInterceptor()),
-	}
+	grpcOpts := serverInterceptors(auth, ready)
 	if tlsOpt, err := serverCredentials(); err != nil {
 		log.Fatalf("tls: %v", err)
 	} else if tlsOpt != nil {
@@ -154,8 +194,15 @@ func main() {
 	if err := firecracker.RegisterVMStoreMetrics(prometheus.DefaultRegisterer, cfg.WorkDir, cfg.MinFreeDiskMB); err != nil {
 		log.Printf("firecracker-agent: vmstore metrics not registered: %v", err)
 	}
-	metricsAddr := envOr("FC_METRICS_ADDR", ":9091")
-	metricsSrv := startMetricsServer(metricsAddr, agentServer)
+	metricsSrv := startMetricsServer(metricsAddr, agentServer, auth)
+
+	// Host firewall: drop guest-originated traffic to our own ports.
+	// Binding to the node IP does not stop a guest from addressing the
+	// node IP through its TAP default route, and the per-VM chains only
+	// govern FORWARD. Re-asserted periodically because a host firewall
+	// reload can flush INPUT. Non-fatal: losing the guard is logged, not
+	// an outage.
+	go maintainHostPortGuard(ctx, listenPorts(addr, metricsAddr))
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -432,7 +479,7 @@ func envBool(key string, fallback bool) bool {
 // is the user-visible interface; without metrics we lose observability
 // but sandboxes keep working. Better to surface "metrics down" via
 // scrape failure alerts than to take the whole pod out of rotation.
-func startMetricsServer(addr string, agentServer *AgentServer) *http.Server {
+func startMetricsServer(addr string, agentServer *AgentServer, auth *authenticator) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -441,8 +488,10 @@ func startMetricsServer(addr string, agentServer *AgentServer) *http.Server {
 	// /logs/{sandboxID} — SSE-streamed sandbox logs. Same content
 	// the gRPC Logs RPC serves, exposed over HTTP for browser-
 	// direct consumption (EventSource) without a gRPC stack. See
-	// logs_sse.go for the wire format + query knobs.
-	mux.HandleFunc("/logs/", agentServer.handleLogsSSE)
+	// logs_sse.go for the wire format + query knobs. Gated by the
+	// same bearer token as the gRPC surface: it streams tenant
+	// output. /metrics and /healthz stay open for scrapes.
+	mux.Handle("/logs/", auth.requireHTTP(http.HandlerFunc(agentServer.handleLogsSSE)))
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           mux,
