@@ -2,7 +2,10 @@ package firecracker
 
 import (
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -418,4 +421,56 @@ func containsRule(rules []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// fakeIptables writes a stand-in iptables that answers `-S <chain>` with
+// chainOut/chainRC and the bare `-S` table listing with tableOut/tableRC.
+func fakeIptables(t *testing.T, chainOut string, chainRC int, tableOut string, tableRC int) iptFamily {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\n" +
+		"last=\"\"; for a in \"$@\"; do last=\"$a\"; done\n" +
+		"if [ \"$last\" = \"-S\" ]; then printf '%s' \"$TABLE_OUT\"; exit " + strconv.Itoa(tableRC) + "; fi\n" +
+		"printf '%s\\n' \"$CHAIN_OUT\" >&2; exit " + strconv.Itoa(chainRC) + "\n"
+	bin := filepath.Join(dir, "iptables")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHAIN_OUT", chainOut)
+	t.Setenv("TABLE_OUT", tableOut)
+	return iptFamily{bin: bin}
+}
+
+// Prod 2026-10-16: Alpine iptables-nft 1.8.10 on a host that also has
+// legacy tables reports a missing chain as "Incompatible with this
+// kernel", which the guard used to treat as fatal, so it never created
+// its chains and refused every VM create.
+func TestGuestDenyDump_MissingChainReportedAsIncompatible(t *testing.T) {
+	const incompatible = "# Warning: iptables-legacy tables present, use iptables-legacy to see them\niptables: Incompatible with this kernel."
+	table := "-P PREROUTING ACCEPT\n-P INPUT ACCEPT\n-N KUBE-IPTABLES-HINT\n-A PREROUTING -j CONNMARK --restore-mark\n"
+	f := fakeIptables(t, incompatible, 1, table, 0)
+	out, exists, err := f.dump("mangle", guestDenyMangleChain)
+	if err != nil || exists || out != "" {
+		t.Fatalf("missing chain: got (%q, %v, %v), want (\"\", false, nil)", out, exists, err)
+	}
+}
+
+func TestGuestDenyDump_FailsClosedWhenChainExistsOrTableUnreadable(t *testing.T) {
+	const incompatible = "iptables: Incompatible with this kernel."
+	declared := "-P PREROUTING ACCEPT\n-N " + guestDenyMangleChain + "\n"
+	if _, _, err := fakeIptables(t, incompatible, 1, declared, 0).dump("mangle", guestDenyMangleChain); err == nil {
+		t.Fatal("chain declared but unreadable must be an error")
+	}
+	if _, _, err := fakeIptables(t, incompatible, 1, "", 1).dump("mangle", guestDenyMangleChain); err == nil {
+		t.Fatal("table listing failed: must be an error")
+	}
+}
+
+func TestTableDeclaresChain(t *testing.T) {
+	dump := "# Warning: iptables-legacy tables present\n-P PREROUTING ACCEPT\n-N EVS-GUEST-DENY\n-A PREROUTING -j EVS-GUEST-DENY-X\n"
+	for chain, want := range map[string]bool{"EVS-GUEST-DENY": true, "PREROUTING": true, "EVS-GUEST-DENY-X": false, "EVS": false} {
+		if got := tableDeclaresChain(dump, chain); got != want {
+			t.Errorf("tableDeclaresChain(%q) = %v, want %v", chain, got, want)
+		}
+	}
 }

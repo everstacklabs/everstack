@@ -659,17 +659,38 @@ func (f iptFamily) run(args ...string) error {
 
 // dump returns `-t table -S chain`. A chain that does not exist yields
 // ("", false, nil) so callers can treat it as empty.
+//
+// A missing chain is not recognised from the error text: builds disagree
+// on it. Legacy says "No chain/target/match by that name"; Alpine's
+// iptables-nft 1.8.10 on a host that also has legacy tables says
+// "iptables: Incompatible with this kernel." for a chain that simply is
+// not there. Instead, when `-S chain` fails, list the whole table (which
+// works on every backend) and ask whether it declares the chain. Only a
+// table listing that succeeds and lacks the chain counts as "missing";
+// anything else stays an error, so the guard still fails closed.
 func (f iptFamily) dump(table, chain string) (string, bool, error) {
 	args := []string{"-w", strconv.Itoa(iptablesWaitSeconds), "-t", table, "-S", chain}
 	out, err := exec.Command(f.bin, args...).CombinedOutput()
-	if err != nil {
-		text := strings.ToLower(string(out))
-		if strings.Contains(text, "no chain") || strings.Contains(text, "does not exist") {
-			return "", false, nil
-		}
-		return "", false, fmt.Errorf("%s %s: %w (%s)", f.bin, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	if err == nil {
+		return string(out), true, nil
 	}
-	return string(out), true, nil
+	tableArgs := []string{"-w", strconv.Itoa(iptablesWaitSeconds), "-t", table, "-S"}
+	if all, terr := exec.Command(f.bin, tableArgs...).Output(); terr == nil && !tableDeclaresChain(string(all), chain) {
+		return "", false, nil
+	}
+	return "", false, fmt.Errorf("%s %s: %w (%s)", f.bin, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+}
+
+// tableDeclaresChain reports whether an `iptables -t table -S` dump
+// declares chain, as a user chain (-N) or a built-in policy (-P).
+func tableDeclaresChain(dump, chain string) bool {
+	for _, line := range strings.Split(dump, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && (fields[0] == "-N" || fields[0] == "-P") && fields[1] == chain {
+			return true
+		}
+	}
+	return false
 }
 
 func (f iptFamily) restoreChain(table, chain string, rules []string) error {
