@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc/health"
@@ -87,5 +88,27 @@ func TestReadyGate_RequiresPreflightAndGuard(t *testing.T) {
 	g.setPreflight(false)
 	if ready.IsReady() {
 		t.Fatal("a failed preflight must demote the agent")
+	}
+}
+
+// A rejected call names the gate that is red, not always "preflight".
+func TestReadyGate_RejectionNamesTheRedGate(t *testing.T) {
+	ready := &readiness{}
+	h := health.NewServer()
+	g := newReadyGate(ready, h)
+
+	if got := ready.notReadyError().Error(); !strings.Contains(got, "preflight not yet passed") {
+		t.Fatalf("before any gate reports: %q, want the preflight reason", got)
+	}
+	g.setPreflight(true)
+	got := ready.notReadyError().Error()
+	if !strings.Contains(got, "guest deny guard not in place") || strings.Contains(got, "preflight") {
+		t.Fatalf("preflight green, guard red: %q, want only the guard reason", got)
+	}
+	g.reportGuard(true)
+	g.setPreflight(false)
+	got = ready.notReadyError().Error()
+	if !strings.Contains(got, "preflight not yet passed") || strings.Contains(got, "guard") {
+		t.Fatalf("guard green, preflight red: %q, want only the preflight reason", got)
 	}
 }
