@@ -289,11 +289,14 @@ func logNetworkDiagnostics(cfg *NetworkConfig) {
 		"ip_forward_sysctl", dump("sysctl", "-n", "net.ipv4.ip_forward"),
 	).Info("firecracker_network: applied per-VM iptables state")
 
-	// DNS reachability probe: does the fcagent's own netns get an answer
-	// from the configured upstream? It sends a real query (root NS)
-	// through the same exchange the proxy uses. Dialing UDP is not a
-	// probe: it always succeeds, and on 2026-10-16 this logged "can
-	// reach upstream" while every guest lookup was SERVFAIL.
+	// DNS reachability probe: does the fcagent's own netns get an
+	// answer from the configured upstream? It sends a real query (root
+	// NS) through the same exchange the proxy uses. Dialing UDP is not
+	// a probe: it always succeeds, and on 2026-10-16 this logged "can
+	// reach upstream" while every guest lookup was SERVFAIL. It runs
+	// off the create path because a dead upstream costs up to 4s, and
+	// it warms the proxy's UDP-dead memory before the guest's first
+	// query.
 	upstream := "8.8.8.8:53"
 	if len(cfg.DNSServers) > 0 {
 		s := strings.TrimSpace(cfg.DNSServers[0])
@@ -304,23 +307,27 @@ func logNetworkDiagnostics(cfg *NetworkConfig) {
 			upstream = s
 		}
 	}
+	go probeUpstreamDNS(cfg.TapDevice, upstream)
+}
+
+func probeUpstreamDNS(tap, upstream string) {
 	q := new(dns.Msg)
 	q.SetQuestion(".", dns.TypeNS)
 	resp, transport, err := egress.ExchangeUpstream(q, upstream)
 	if err != nil {
 		logger.WithFields(
-			"tap", cfg.TapDevice,
+			"tap", tap,
 			"upstream", upstream,
 			"error", err.Error(),
 		).Error("firecracker_network: upstream DNS does not answer from the agent's netns over UDP or TCP; every guest lookup will SERVFAIL. Set FCAGENT_DNS_UPSTREAMS to a resolver this node can reach")
 		return
 	}
 	if transport != "udp" {
-		logger.WithFields("tap", cfg.TapDevice, "upstream", upstream).
-			Warn("firecracker_network: upstream DNS answers only over TCP from this node; guest lookups work but each pays a UDP timeout first. Set FCAGENT_DNS_UPSTREAMS to a resolver reachable over UDP")
+		logger.WithFields("tap", tap, "upstream", upstream).
+			Warn("firecracker_network: upstream DNS answers only over TCP from this node; guest lookups work over TCP, with a UDP timeout about once a minute. Set FCAGENT_DNS_UPSTREAMS to a resolver reachable over UDP")
 		return
 	}
-	logger.WithFields("tap", cfg.TapDevice, "upstream", upstream, "rcode", dns.RcodeToString[resp.Rcode]).
+	logger.WithFields("tap", tap, "upstream", upstream, "rcode", dns.RcodeToString[resp.Rcode]).
 		Info("firecracker_network: upstream DNS answers")
 }
 

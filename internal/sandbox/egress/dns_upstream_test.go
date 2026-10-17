@@ -3,6 +3,7 @@ package egress
 import (
 	"net"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 )
@@ -91,5 +92,34 @@ func TestExchangeUpstream_BothFail(t *testing.T) {
 	_ = l.Close() // nothing listening on either transport
 	if _, _, err := ExchangeUpstream(query(), addr); err == nil {
 		t.Fatal("want an error when neither transport answers")
+	}
+}
+
+// After a UDP failure the upstream goes straight to TCP, so a node that
+// cannot use UDP 53 pays the UDP timeout once a minute, not per query.
+func TestExchangeUpstream_RemembersDeadUDP(t *testing.T) {
+	addr := startDNS(t, "tcp", answer(dns.RcodeSuccess, false))
+	t.Cleanup(func() { udpDeadUntil.Delete(addr) })
+	if _, _, err := ExchangeUpstream(query(), addr); err != nil {
+		t.Fatal(err)
+	}
+	if !udpLooksDead(addr) {
+		t.Fatal("a failed UDP exchange must mark the upstream's UDP dead")
+	}
+	_, transport, err := ExchangeUpstream(query(), addr)
+	if err != nil || transport != "tcp" {
+		t.Fatalf("got (%q, %v), want a TCP answer", transport, err)
+	}
+}
+
+func TestExchangeUpstream_UDPSuccessClearsDeadMark(t *testing.T) {
+	addr := startDNS(t, "udp", answer(dns.RcodeSuccess, false))
+	t.Cleanup(func() { udpDeadUntil.Delete(addr) })
+	udpDeadUntil.Store(addr, time.Now().Add(-time.Second)) // expired mark
+	if _, transport, err := ExchangeUpstream(query(), addr); err != nil || transport != "udp" {
+		t.Fatalf("got (%q, %v), want UDP once the mark expired", transport, err)
+	}
+	if _, ok := udpDeadUntil.Load(addr); ok {
+		t.Fatal("a UDP success must clear the dead mark")
 	}
 }

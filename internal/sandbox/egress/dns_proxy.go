@@ -252,20 +252,50 @@ func IsClusterInternalName(domain string) bool {
 }
 
 // upstreamTimeout bounds one exchange with one upstream over one
-// transport. The guest's resolver gives up after about 5s, so a UDP try
-// plus a TCP try against the first upstream must fit inside that.
+// transport.
 const upstreamTimeout = 2 * time.Second
+
+// forwardBudget caps how long one guest query may spend walking the
+// upstream list. The guest's resolver gives up after 5s (no options in
+// its resolv.conf), and an answer that lands after that is wasted: Go's
+// resolver retries with a fresh ID and ignores it.
+const forwardBudget = 4 * time.Second
+
+// udpDeadFor is how long an upstream whose UDP exchange failed is sent
+// straight to TCP. Without it every guest query on a node that cannot
+// use UDP 53 pays the full UDP timeout first.
+const udpDeadFor = time.Minute
+
+// udpDeadUntil maps upstream -> time.Time before which UDP is skipped.
+var udpDeadUntil sync.Map
+
+func udpLooksDead(upstream string) bool {
+	v, ok := udpDeadUntil.Load(upstream)
+	return ok && time.Now().Before(v.(time.Time))
+}
 
 // ExchangeUpstream sends req to upstream over UDP and falls back to TCP
 // when UDP fails or the answer is truncated. Some hosts cannot reach
 // public resolvers over UDP 53 while TCP 53 works (the prod OVH node on
 // 2026-10-16), and a truncated UDP answer must be retried over TCP
-// anyway. Returns the transport that produced the answer.
+// anyway. An upstream whose UDP failed goes straight to TCP for
+// udpDeadFor. Returns the transport that produced the answer.
 func ExchangeUpstream(req *dns.Msg, upstream string) (*dns.Msg, string, error) {
-	udp := &dns.Client{Net: "udp", Timeout: upstreamTimeout}
-	resp, _, udpErr := udp.Exchange(req, upstream)
-	if udpErr == nil && !resp.Truncated {
-		return resp, "udp", nil
+	var resp *dns.Msg
+	var udpErr error
+	if udpLooksDead(upstream) {
+		udpErr = fmt.Errorf("skipped: UDP to %s failed within the last %s", upstream, udpDeadFor)
+	} else {
+		udp := &dns.Client{Net: "udp", Timeout: upstreamTimeout}
+		resp, _, udpErr = udp.Exchange(req, upstream)
+		if udpErr != nil {
+			udpDeadUntil.Store(upstream, time.Now().Add(udpDeadFor))
+		} else {
+			udpDeadUntil.Delete(upstream)
+			if !resp.Truncated {
+				return resp, "udp", nil
+			}
+		}
 	}
 	tcp := &dns.Client{Net: "tcp", Timeout: upstreamTimeout}
 	tresp, _, tcpErr := tcp.Exchange(req, upstream)
@@ -282,7 +312,11 @@ func ExchangeUpstream(req *dns.Msg, upstream string) (*dns.Msg, string, error) {
 
 // forwardUpstream resolves the query via an upstream DNS server.
 func (p *DNSProxy) forwardUpstream(w dns.ResponseWriter, req *dns.Msg) {
+	start := time.Now()
 	for _, upstream := range p.upstream {
+		if time.Since(start) >= forwardBudget {
+			break
+		}
 		resp, _, err := ExchangeUpstream(req, upstream)
 		if err != nil {
 			continue
