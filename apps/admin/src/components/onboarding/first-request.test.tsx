@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { InlineFirstRequest } from './first-request'
+
+const navigate = vi.fn()
+const mutateAsync = vi.fn()
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => navigate,
+}))
+
+vi.mock('@/hooks/vault/use-api-keys', () => ({
+  useCreateApiKey: () => ({ mutateAsync, isPending: false }),
+}))
+
+vi.mock('@/lib/api-url', () => ({
+  getApiBaseUrl: () => 'https://acme.eu-gra-1.everstack.ai',
+}))
+
+function renderRunner(props: Partial<Parameters<typeof InlineFirstRequest>[0]>) {
+  const onKey = vi.fn()
+  render(
+    <InlineFirstRequest
+      activePath="gateway"
+      firstAgentId={null}
+      hasProvider
+      model="@openai/gpt-4.1-mini"
+      testKey="sk-test-key"
+      onKey={onKey}
+      {...props}
+    />,
+  )
+  return { onKey }
+}
+
+describe('InlineFirstRequest', () => {
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    navigate.mockReset()
+    mutateAsync.mockReset()
+  })
+
+  it('points to the provider page instead of sending when none is configured', () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    renderRunner({ hasProvider: false })
+
+    expect(screen.getByText('No model provider configured')).toBeTruthy()
+    expect(screen.queryByText('Send test request')).toBeNull()
+    fireEvent.click(screen.getByText('Add a provider'))
+    expect(navigate).toHaveBeenCalledWith({ to: '/vault/llm-providers' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('sends a chat completion and shows the reply, model and latency', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            model: 'gpt-4.1-mini-2025-04-14',
+            choices: [{ message: { content: 'Hello from Everstack!' } }],
+          }),
+          { status: 200 },
+        ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    renderRunner({})
+
+    fireEvent.click(screen.getByText('Send test request'))
+
+    expect(await screen.findByText('Hello from Everstack!')).toBeTruthy()
+    expect(screen.getByText('gpt-4.1-mini-2025-04-14')).toBeTruthy()
+    expect(screen.getByText(/^\d+ ms$/)).toBeTruthy()
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(url).toBe('https://acme.eu-gra-1.everstack.ai/v1/chat/completions')
+    expect(JSON.parse(String(init.body)).model).toBe('@openai/gpt-4.1-mini')
+    // The existing key is reused; no new key is minted.
+    expect(mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('explains a provider auth failure and links to the providers page', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                message: 'anthropic: invalid x-api-key',
+                type: 'authentication_error',
+              },
+            }),
+            { status: 401 },
+          ),
+      ),
+    )
+    renderRunner({})
+
+    fireEvent.click(screen.getByText('Send test request'))
+
+    expect(
+      await screen.findByText('Your provider rejected its API key'),
+    ).toBeTruthy()
+    expect(screen.getByText('anthropic: invalid x-api-key')).toBeTruthy()
+    fireEvent.click(screen.getByText('Open providers'))
+    expect(navigate).toHaveBeenCalledWith({ to: '/vault/llm-providers' })
+  })
+
+  it('offers a fresh key when the gateway rejects the API key', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ error: { message: 'invalid api key' } }),
+            { status: 401 },
+          ),
+      ),
+    )
+    const { onKey } = renderRunner({})
+
+    fireEvent.click(screen.getByText('Send test request'))
+
+    expect(
+      await screen.findByText('This API key was not accepted'),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByText('Use a new key'))
+    expect(onKey).toHaveBeenCalledWith(null)
+  })
+})
