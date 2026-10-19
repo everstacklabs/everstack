@@ -8,14 +8,7 @@ import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
 import { ApiKeyType } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
-import { InterfaceDensityCards } from '@/components/common/interface-density-cards'
-import { getApiBaseUrl } from '@/lib/api-url'
 import { isCloudManaged } from '@/lib/cloud-mode'
-import {
-  type InterfaceDensity,
-  persistInterfaceDensity,
-  readStoredInterfaceDensity,
-} from '@/lib/interface-density'
 import { AgentFormDialog } from '@/components/deployments/agents'
 import type { AgentDefinition } from '@/server/agents'
 import { ConfigureProviderSheet } from '@/components/providers'
@@ -25,6 +18,7 @@ import { useCreateSandbox } from '@/hooks/deployments/use-sandbox'
 import { AgentLifecycleMode, type CreateAgentParams } from '@/server/agents'
 import type { SandboxTemplate } from '@/server/sandbox'
 import {
+  resolveCurrentStep,
   useOnboarding,
   type OnboardingLaunchStep,
 } from '@/hooks/use-onboarding'
@@ -32,6 +26,8 @@ import {
   type OnboardingPath,
   useOnboardingStore,
 } from '@/stores/onboarding-store'
+import { InlineFirstRequest, type TestKey } from './first-request'
+import { BRAND_SANS, gatewayBase } from './shared'
 
 const {
   Tabs,
@@ -44,11 +40,6 @@ const {
   CodeBlockCopyButton,
   CodeBlockItem,
 } = ui
-
-// Brand sans (Geist, loaded via the Google Fonts link in index.html), applied
-// scoped to onboarding. No monospace anywhere, per design direction.
-const BRAND_SANS =
-  '"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif'
 
 type LaunchPathConfig = {
   id: OnboardingPath
@@ -112,18 +103,6 @@ const CODE_TABS: { value: LangKey; label: string; language: string }[] = [
   { value: 'go', label: 'Go', language: 'go' },
   { value: 'python', label: 'Python', language: 'python' },
 ]
-
-function gatewayBase(): string {
-  try {
-    const b = getApiBaseUrl()
-    if (b) return b.replace(/\/$/, '')
-  } catch {
-    // fall through to origin
-  }
-  return typeof window !== 'undefined'
-    ? window.location.origin
-    : 'https://your-instance.everstack.ai'
-}
 
 function defaultModel(hasOpenAI: boolean): string {
   return hasOpenAI ? '@openai/gpt-4o' : '@anthropic/claude-sonnet-4-20250514'
@@ -239,11 +218,10 @@ const AGENT_TEMPLATES: AgentTemplate[] = [
 function buildSnippets(
   activePath: OnboardingPath,
   firstAgentId: string | null,
-  hasOpenAI: boolean,
+  model: string,
 ): LangSnippets {
   const base = gatewayBase()
   const key = '<YOUR_KEY>'
-  const model = defaultModel(hasOpenAI)
 
   if (activePath === 'gateway') {
     return {
@@ -371,6 +349,8 @@ export function LaunchCenter() {
     firstAgentId,
     firstAgent,
     hasOpenAI,
+    hasProvider,
+    testModel,
   } = useOnboarding()
   const selectPath = useOnboardingStore((s) => s.selectPath)
   const clearPath = useOnboardingStore((s) => s.clearPath)
@@ -404,6 +384,9 @@ export function LaunchCenter() {
   // Cloud-managed instances run on app.everstack.ai already, so the
   // "Hosted Instance" path is irrelevant there: only Agent + Gateway show.
   const cloud = isCloudManaged()
+  // Cheap model on whichever provider is connected, shared by the gateway
+  // snippet and the in-console test request so both send the same thing.
+  const gatewayModel = testModel?.model ?? defaultModel(hasOpenAI)
 
   const skipForNow = () => {
     dismiss()
@@ -421,7 +404,7 @@ export function LaunchCenter() {
       <CompletionScreen
         activePath={activePath}
         firstAgentId={firstAgentId}
-        hasOpenAI={hasOpenAI}
+        gatewayModel={gatewayModel}
         steps={launchSteps}
         markDone={markCelebrationShown}
       />
@@ -449,6 +432,8 @@ export function LaunchCenter() {
       firstAgentId={firstAgentId}
       firstAgent={firstAgent}
       hasOpenAI={hasOpenAI}
+      hasProvider={hasProvider}
+      gatewayModel={gatewayModel}
       onChangePath={handleClearPath}
       onSkip={skipForNow}
     />
@@ -522,7 +507,7 @@ function PathChooser({
             </p>
           </div>
           <div className="text-[11px] text-brand-main-300">
-            everstack · self-hosted
+            everstack · {cloud ? 'cloud' : 'self-hosted'}
           </div>
         </div>
       }
@@ -588,6 +573,8 @@ function ConsoleWizard({
   firstAgentId,
   firstAgent,
   hasOpenAI,
+  hasProvider,
+  gatewayModel,
   onChangePath,
   onSkip,
 }: {
@@ -596,6 +583,8 @@ function ConsoleWizard({
   firstAgentId: string | null
   firstAgent: AgentDefinition | null
   hasOpenAI: boolean
+  hasProvider: boolean
+  gatewayModel: string
   onChangePath: () => void
   onSkip: () => void
 }) {
@@ -607,20 +596,17 @@ function ConsoleWizard({
   const [providerName, setProviderName] = useState<string | null>(null)
   const [agentDialogOpen, setAgentDialogOpen] = useState(false)
   const [editingAgent, setEditingAgent] = useState<AgentDefinition | null>(null)
-  const [testKey, setTestKey] = useState<string | null>(null)
+  const [testKey, setTestKey] = useState<TestKey | null>(null)
 
   // A step pinned in the URL wins (deep-link / spine click); otherwise show the
   // first incomplete step so the flow still auto-advances.
-  const current =
-    steps.find((s) => s.id === search.obStep) ??
-    steps.find((s) => !s.complete) ??
-    steps[steps.length - 1]
+  const current = resolveCurrentStep(steps, search.obStep)
   const isTest = current?.id === 'test'
   const pathConfig =
     LAUNCH_PATHS.find((p) => p.id === activePath) ?? LAUNCH_PATHS[0]
   const snippets = useMemo(
-    () => buildSnippets(activePath, firstAgentId, hasOpenAI),
-    [activePath, firstAgentId, hasOpenAI],
+    () => buildSnippets(activePath, firstAgentId, gatewayModel),
+    [activePath, firstAgentId, gatewayModel],
   )
 
   // useInstanceHasData('logs') has staleTime: Infinity with all auto-refetch
@@ -674,7 +660,6 @@ function ConsoleWizard({
     // galleries and the StepNav "Open chat" finish button), so the spine
     // carries no inline action for them.
     if (
-      step.id === 'density' ||
       step.id === 'agent' ||
       step.id === 'sandbox' ||
       step.id === 'test'
@@ -748,9 +733,7 @@ function ConsoleWizard({
                 each step's content is built compact enough to fit it without
                 scrolling. */}
             <div className="flex min-h-[34rem] w-full flex-col justify-center">
-              {current?.id === 'density' ? (
-                <DensityGallery onChoose={goToNextStep} />
-              ) : current?.id === 'agent' ? (
+              {current?.id === 'agent' ? (
                 <AgentGallery
                   hasOpenAI={hasOpenAI}
                   firstAgent={firstAgent}
@@ -782,7 +765,8 @@ function ConsoleWizard({
                       <InlineFirstRequest
                         activePath={activePath}
                         firstAgentId={firstAgentId}
-                        hasOpenAI={hasOpenAI}
+                        hasProvider={hasProvider}
+                        model={gatewayModel}
                         testKey={testKey}
                         onKey={setTestKey}
                       />
@@ -910,29 +894,6 @@ function Spine({
   )
 }
 
-function DensityGallery({ onChoose }: { onChoose: () => void }) {
-  const [density, setDensity] = useState<InterfaceDensity | null>(() =>
-    readStoredInterfaceDensity(),
-  )
-
-  const chooseDensity = (value: InterfaceDensity) => {
-    persistInterfaceDensity(value)
-    setDensity(value)
-    onChoose()
-  }
-
-  return (
-    <GalleryShell
-      eyebrow="Step · layout"
-      title="Choose your layout density"
-      subtitle="Pick the default feel before you start. You can change this later in Settings."
-      bodyClassName="space-y-2"
-    >
-      <InterfaceDensityCards value={density} onChange={chooseDensity} />
-    </GalleryShell>
-  )
-}
-
 function ProviderQuickPick({
   onSelect,
 }: {
@@ -973,8 +934,8 @@ function ApiKeyAction({
   onKey,
   onPin,
 }: {
-  testKey: string | null
-  onKey: (key: string) => void
+  testKey: TestKey | null
+  onKey: (key: TestKey) => void
   onPin: () => void
 }) {
   const createApiKey = useCreateApiKey()
@@ -987,9 +948,10 @@ function ApiKeyAction({
         name: 'Onboarding key',
         type: ApiKeyType.USER,
       })
-      const key = res.apiKey?.hash
-      if (!key) throw new Error('No key was returned')
-      onKey(key)
+      const id = res.apiKey?.id
+      const secret = res.apiKey?.hash
+      if (!id || !secret) throw new Error('No key was returned')
+      onKey({ id, secret })
       onPin()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the key')
@@ -997,7 +959,7 @@ function ApiKeyAction({
   }
 
   if (testKey) {
-    return <ApiKeyPill keyValue={testKey} />
+    return <ApiKeyPill keyValue={testKey.secret} />
   }
   return (
     <div className="space-y-2">
@@ -1822,203 +1784,6 @@ function TerminalOutput({
   )
 }
 
-// ─── In-UI first request ────────────────────────────────────────────
-
-type ChatTurn = { role: 'user' | 'assistant' | 'error'; content: string }
-
-// InlineFirstRequest lets the user send a real message to their new agent (or
-// the gateway) straight from the console and watch the reply land, instead of
-// copying a snippet elsewhere. It generates a one-time test key on first send,
-// then reuses it. The gateway path sends the running transcript so it feels
-// like a conversation; the agent invoke path sends the latest message.
-function InlineFirstRequest({
-  activePath,
-  firstAgentId,
-  hasOpenAI,
-  testKey,
-  onKey,
-}: {
-  activePath: OnboardingPath
-  firstAgentId: string | null
-  hasOpenAI: boolean
-  testKey: string | null
-  onKey: (key: string) => void
-}) {
-  const createApiKey = useCreateApiKey()
-  const [turns, setTurns] = useState<ChatTurn[]>([])
-  const [draft, setDraft] = useState('Say hello from Everstack')
-  const [sending, setSending] = useState(false)
-
-  const send = async () => {
-    const text = draft.trim()
-    if (!text || sending) return
-    setSending(true)
-    const history = turns.filter((t) => t.role !== 'error')
-    setTurns((prev) => [...prev, { role: 'user', content: text }])
-    setDraft('')
-    try {
-      let key = testKey
-      if (!key) {
-        const res = await createApiKey.mutateAsync({
-          name: 'Onboarding key',
-          type: ApiKeyType.USER,
-        })
-        key = res.apiKey?.hash ?? null
-        if (key) onKey(key)
-      }
-      if (!key) throw new Error('Could not generate a test key')
-
-      const base = gatewayBase()
-      const url =
-        activePath === 'gateway'
-          ? `${base}/v1/chat/completions`
-          : `${base}/v1/deploy/${firstAgentId ?? ''}/invoke`
-      const body =
-        activePath === 'gateway'
-          ? {
-              model: defaultModel(hasOpenAI),
-              messages: [
-                ...history.map((t) => ({ role: t.role, content: t.content })),
-                { role: 'user', content: text },
-              ],
-            }
-          : { message: text }
-
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${key}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      })
-      const raw = await res.text()
-      if (!res.ok) {
-        setTurns((prev) => [
-          ...prev,
-          {
-            role: 'error',
-            content:
-              `${res.status} ${res.statusText} ${raw.slice(0, 200)}`.trim(),
-          },
-        ])
-        return
-      }
-      let content = raw
-      try {
-        const json = JSON.parse(raw)
-        content =
-          json?.choices?.[0]?.message?.content ??
-          json?.outputText ??
-          json?.message ??
-          JSON.stringify(json)
-      } catch {
-        // keep raw text
-      }
-      setTurns((prev) => [
-        ...prev,
-        { role: 'assistant', content: String(content).slice(0, 600) },
-      ])
-    } catch (err) {
-      setTurns((prev) => [
-        ...prev,
-        {
-          role: 'error',
-          content: err instanceof Error ? err.message : 'Request failed',
-        },
-      ])
-    } finally {
-      setSending(false)
-    }
-  }
-
-  return (
-    <div className="space-y-2.5 border-t border-brand-main-800 pt-3">
-      {turns.length > 0 && (
-        <div className="max-h-56 space-y-2 overflow-auto pr-1 scrollbar-macos">
-          {turns.map((turn, i) => (
-            <ChatBubble key={i} turn={turn} />
-          ))}
-          {sending && (
-            <div className="flex items-center gap-1.5 text-[11px] text-brand-main-300">
-              <Iconify.Icon
-                icon="lucide:loader-2"
-                className="size-3.5 animate-spin"
-              />
-              waiting for reply
-            </div>
-          )}
-        </div>
-      )}
-      <div className="flex items-end gap-2">
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              void send()
-            }
-          }}
-          rows={1}
-          placeholder={
-            activePath === 'gateway'
-              ? 'Send a message to the gateway'
-              : 'Send your agent a message'
-          }
-          className="min-h-9 flex-1 resize-none rounded border border-brand-main-700 bg-brand-main-900 px-3 py-2 text-xs text-brand-main-50 placeholder:text-brand-main-400 focus:border-brand-secondary-500/60 focus:outline-none"
-          style={{ fontFamily: BRAND_SANS }}
-        />
-        <Button
-          onClick={() => void send()}
-          disabled={sending || !draft.trim()}
-          className="gap-2"
-        >
-          {sending ? (
-            <Iconify.Icon
-              icon="lucide:loader-2"
-              className="size-4 animate-spin"
-            />
-          ) : (
-            <Iconify.Icon icon="lucide:send" className="size-4" />
-          )}
-          Send
-        </Button>
-      </div>
-      <p className="text-[11px] text-brand-main-300">
-        {testKey
-          ? 'Sends a real request with your test key.'
-          : 'Generates a one-time test key and sends a real request from here.'}
-      </p>
-    </div>
-  )
-}
-
-function ChatBubble({ turn }: { turn: ChatTurn }) {
-  if (turn.role === 'user') {
-    return (
-      <div className="ml-auto max-w-[85%] rounded border border-brand-secondary-500/30 bg-brand-secondary-500/10 px-3 py-1.5 text-[11px] leading-5 text-brand-secondary-100">
-        {turn.content}
-      </div>
-    )
-  }
-  if (turn.role === 'error') {
-    return (
-      <div className="max-w-[85%] rounded border border-danger-border bg-danger-surface px-3 py-1.5 text-[11px] leading-5 text-danger">
-        <span className="mr-1 inline-flex items-center align-[-2px]">
-          <Iconify.Icon icon="lucide:triangle-alert" className="size-3.5" />
-        </span>
-        {turn.content}
-      </div>
-    )
-  }
-  return (
-    <div className="max-w-[85%] rounded border border-brand-main-700 bg-brand-main-900 px-3 py-1.5 text-[11px] leading-5 text-brand-main-100">
-      <p className="whitespace-pre-wrap break-words">{turn.content}</p>
-    </div>
-  )
-}
-
 // ─── Hosted instance ────────────────────────────────────────────────
 
 function HostedInstanceScreen({
@@ -2101,20 +1866,20 @@ function HostedInstanceScreen({
 function CompletionScreen({
   activePath,
   firstAgentId,
-  hasOpenAI,
+  gatewayModel,
   steps,
   markDone,
 }: {
   activePath: OnboardingPath
   firstAgentId: string | null
-  hasOpenAI: boolean
+  gatewayModel: string
   steps: OnboardingLaunchStep[]
   markDone: () => void
 }) {
   const navigate = useNavigate()
   const snippets = useMemo(
-    () => buildSnippets(activePath, firstAgentId, hasOpenAI),
-    [activePath, firstAgentId, hasOpenAI],
+    () => buildSnippets(activePath, firstAgentId, gatewayModel),
+    [activePath, firstAgentId, gatewayModel],
   )
 
   const goResult = () => {
