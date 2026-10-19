@@ -86,6 +86,10 @@ type NetworkSpec struct {
 	GuestIP    string   `json:"guest_ip,omitempty"`
 	HostIP     string   `json:"host_ip,omitempty"`
 	MTU        int      `json:"mtu,omitempty"`
+	// DNSServers is legacy and ignored on restore. Older manifests hold
+	// the guest's resolver here (its old TAP host IP), which must never
+	// be used as a DNS upstream. Kept so those manifests still decode;
+	// no longer written.
 	DNSServers []string `json:"dns_servers,omitempty"`
 }
 
