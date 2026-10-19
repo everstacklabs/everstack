@@ -387,6 +387,7 @@ gateway:
     - provider: cohere
       model:
         - command-a-03-2025
+      api_key: "${COHERE_API_KEY}"
       base_url: https://api.cohere.com
       max_tokens: 4096
       default: true
