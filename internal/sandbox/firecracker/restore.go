@@ -127,6 +127,17 @@ func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts
 	// the snapshot's MAC + iface_id are preserved (the guest kernel
 	// sees no interface change) while the host-side TAP is whatever
 	// SetupNetwork allocated for us on this host.
+	//
+	// TODO: the guest is not re-addressed, so restored networking is
+	// broken unless SetupNetwork happens to hand back the snapshot's /30.
+	// The guest's memory still has eth0 on the old GuestIP with a default
+	// route via the old HostIP (configureGuestNetwork set both over vsock
+	// at create, and nothing here repeats it; there is no vsock client on
+	// this path). The new TAP's anti-spoof rule drops everything not
+	// sourced from the NEW GuestIP, so every guest packet, DNS included,
+	// is dropped at raw/PREROUTING. A fix either reclaims the manifest's
+	// GuestIP/HostIP /30 on restore or re-runs the eth0/resolv.conf setup
+	// over a reconstructed vsock client before the VM is handed out.
 	var overrides []NetworkOverride
 	switch {
 	case manifest.Network != nil && opts.Network != nil:
