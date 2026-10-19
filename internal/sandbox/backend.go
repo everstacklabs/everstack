@@ -434,8 +434,19 @@ type VMSnapshotter interface {
 // Returns an Instance with Status = StatusRunning on success. Errors
 // from a missing snapshot bubble up as snapshot.ErrSnapshotMissing
 // so callers can distinguish "no work to do" from real failures.
+//
+// policy is the egress policy the restored VM must come back with. The
+// caller takes it from the authoritative sandbox record, never from the
+// snapshot: a snapshot only describes the guest at capture time.
 type VMRestorer interface {
-	RestoreVMSnapshot(ctx context.Context, sandboxID, tenantID, agentID string, store snapshot.Store) (*Instance, error)
+	RestoreVMSnapshot(ctx context.Context, sandboxID, tenantID, agentID string, policy RestoreNetworkPolicy, store snapshot.Store) (*Instance, error)
+}
+
+// RestoreNetworkPolicy is the network policy applied to a VM restored
+// from a snapshot.
+type RestoreNetworkPolicy struct {
+	Mode         NetworkMode
+	AllowedHosts []string
 }
 
 // BackendTargeter is an optional interface that backends can implement to
