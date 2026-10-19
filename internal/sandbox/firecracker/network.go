@@ -215,9 +215,12 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 
 	// Start the per-VM DNS proxy before iptables so the host is ready to
 	// answer queries the moment the guest comes up. Runs in both Allow
-	// and Whitelist modes — they share the same network plumbing and
-	// differ only in whether the proxy enforces an allowlist (empty
-	// AllowedHosts ⇒ allow-all). Deny mode has no networking.
+	// and Whitelist modes: they share the same network plumbing and
+	// differ only in whether the proxy enforces an allowlist. Allow mode
+	// forwards every name. Whitelist mode with an empty AllowedHosts
+	// resolves NOTHING; snapshot restore relies on that to fail closed,
+	// so never treat an empty whitelist as allow-all. Deny mode has no
+	// networking.
 	if mode != sandbox.NetworkDeny {
 		proxy, err := startVMDNSProxy(vmID, hostIP, mode, allowedHosts, dnsServers)
 		if err != nil {
