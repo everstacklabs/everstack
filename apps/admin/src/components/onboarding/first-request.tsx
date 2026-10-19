@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
 import { Badge, Button } from '@everstack/ui/components'
 import { ApiKeyType } from '@everstack/proto/everstack/api_key/v1/api_key_pb'
-import { useCreateApiKey } from '@/hooks/vault/use-api-keys'
+import { useCreateApiKey, useDeleteApiKey } from '@/hooks/vault/use-api-keys'
 import {
   sendTestRequest,
   type TestRequestErrorKind,
@@ -23,6 +23,13 @@ type ChatTurn =
 
 const PROVIDERS_HREF = '/vault/llm-providers'
 
+// An API key minted during onboarding: the id to revoke it by, and the secret,
+// which is shown once and only ever held in memory.
+export interface TestKey {
+  id: string
+  secret: string
+}
+
 // Errors a provider-page visit fixes, versus a fresh API key.
 const PROVIDER_FIXES: readonly TestRequestErrorKind[] = [
   'no-provider',
@@ -33,8 +40,10 @@ const PROVIDER_FIXES: readonly TestRequestErrorKind[] = [
 // InlineFirstRequest lets the user send a real request to their new agent (or
 // the gateway) straight from the console and see the reply, the model that
 // answered, and the latency, instead of copying a snippet elsewhere. It
-// generates a one-time test key on first send, then reuses it. The key lives
-// only in component state for the request; it is never logged or persisted.
+// creates an "Onboarding key" on first send (unless the API key step already
+// made one), then reuses it. The secret lives only in component state; it is
+// never logged or persisted. A key the gateway rejects is revoked before a
+// replacement is created, so retries do not pile up unused keys.
 // The gateway path sends the running transcript so it feels like a
 // conversation; the agent invoke path sends the latest message.
 export function InlineFirstRequest({
@@ -50,11 +59,12 @@ export function InlineFirstRequest({
   hasProvider: boolean
   // Gateway model reference for the gateway path, e.g. "@openai/gpt-4.1-mini".
   model: string
-  testKey: string | null
-  onKey: (key: string | null) => void
+  testKey: TestKey | null
+  onKey: (key: TestKey | null) => void
 }) {
   const navigate = useNavigate()
   const createApiKey = useCreateApiKey()
+  const deleteApiKey = useDeleteApiKey()
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [draft, setDraft] = useState('Say hello from Everstack')
   const [sending, setSending] = useState(false)
@@ -108,10 +118,13 @@ export function InlineFirstRequest({
           name: 'Onboarding key',
           type: ApiKeyType.USER,
         })
-        key = res.apiKey?.hash ?? null
+        key =
+          res.apiKey?.id && res.apiKey.hash
+            ? { id: res.apiKey.id, secret: res.apiKey.hash }
+            : null
         if (key) onKey(key)
       }
-      if (!key) throw new Error('Could not generate a test key')
+      if (!key) throw new Error('Could not create an API key for the test')
 
       const base = gatewayBase()
       const isGateway = activePath === 'gateway'
@@ -119,7 +132,7 @@ export function InlineFirstRequest({
         url: isGateway
           ? `${base}/v1/chat/completions`
           : `${base}/v1/deploy/${firstAgentId ?? ''}/invoke`,
-        apiKey: key,
+        apiKey: key.secret,
         body: isGateway
           ? {
               model,
@@ -159,8 +172,25 @@ export function InlineFirstRequest({
     }
   }
 
-  // A rejected key is discarded so the next send generates a fresh one.
-  const resetKey = () => onKey(null)
+  // Revoke the rejected key first, then clear it so the next send creates a
+  // fresh one. If revoking fails the key is kept, so no second key is minted.
+  const resetKey = async () => {
+    if (!testKey) return
+    try {
+      await deleteApiKey.mutateAsync(testKey.id)
+      onKey(null)
+    } catch {
+      setTurns((prev) => [
+        ...prev,
+        {
+          role: 'error',
+          title: 'Could not remove the rejected key',
+          detail: 'Delete it from API keys, then try again.',
+          kind: 'failed',
+        },
+      ])
+    }
+  }
 
   return (
     <div className="space-y-2.5 border-t border-brand-main-800 pt-3">
@@ -171,7 +201,7 @@ export function InlineFirstRequest({
               key={i}
               turn={turn}
               onOpenProviders={openProviders}
-              onResetKey={resetKey}
+              onResetKey={() => void resetKey()}
             />
           ))}
           {sending && (
@@ -223,8 +253,8 @@ export function InlineFirstRequest({
       </div>
       <p className="text-xs text-brand-main-300">
         {testKey
-          ? 'Sends a real request with your test key.'
-          : 'Generates a one-time test key and sends a real request from here.'}
+          ? 'Sends a real request with your onboarding API key.'
+          : 'Creates an API key named Onboarding key and sends a real request from here.'}
       </p>
     </div>
   )

@@ -8,6 +8,7 @@ import { useApiKeys } from '@/hooks/vault/use-api-keys'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 import {
+  isUsableProvider,
   pickTestModel,
   type TestModel,
   type TestModelProvider,
@@ -54,17 +55,22 @@ export function useOnboarding() {
   const selectedPath = useOnboardingStore((s) => s.selectedPath)
   const sandboxSkipped = useOnboardingStore((s) => s.sandboxSkipped)
   const hydrated = useOnboardingStore((s) => s.hydrated)
-  // Step 1: LLM Provider configured
+
+  // Step 1: LLM Provider configured. The list holds every catalog provider,
+  // configured or not, so only active rows with enabled models count.
   const { data: providersData, isLoading: providersLoading } =
     useConfiguredProviders()
-  const hasProvider = (providersData?.providers?.length ?? 0) > 0
-  const hasOpenAI =
-    providersData?.providers?.some((p) => p.catalog?.name === 'openai') ?? false
+  const usableProviders = useMemo(
+    () => (providersData?.providers ?? EMPTY_PROVIDERS).filter(isUsableProvider),
+    [providersData],
+  )
+  const hasProvider = usableProviders.length > 0
+  const hasOpenAI = usableProviders.some((p) => p.catalog?.name === 'openai')
   // Cheap model for whichever provider is connected; drives the in-console
   // test request and the gateway quickstart snippet.
   const testModel: TestModel | null = useMemo(
-    () => pickTestModel(providersData?.providers ?? EMPTY_PROVIDERS),
-    [providersData],
+    () => pickTestModel(usableProviders),
+    [usableProviders],
   )
 
   // Step 2: Agent created

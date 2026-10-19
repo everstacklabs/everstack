@@ -26,7 +26,7 @@ import {
   type OnboardingPath,
   useOnboardingStore,
 } from '@/stores/onboarding-store'
-import { InlineFirstRequest } from './first-request'
+import { InlineFirstRequest, type TestKey } from './first-request'
 import { BRAND_SANS, gatewayBase } from './shared'
 
 const {
@@ -596,7 +596,7 @@ function ConsoleWizard({
   const [providerName, setProviderName] = useState<string | null>(null)
   const [agentDialogOpen, setAgentDialogOpen] = useState(false)
   const [editingAgent, setEditingAgent] = useState<AgentDefinition | null>(null)
-  const [testKey, setTestKey] = useState<string | null>(null)
+  const [testKey, setTestKey] = useState<TestKey | null>(null)
 
   // A step pinned in the URL wins (deep-link / spine click); otherwise show the
   // first incomplete step so the flow still auto-advances.
@@ -934,8 +934,8 @@ function ApiKeyAction({
   onKey,
   onPin,
 }: {
-  testKey: string | null
-  onKey: (key: string) => void
+  testKey: TestKey | null
+  onKey: (key: TestKey) => void
   onPin: () => void
 }) {
   const createApiKey = useCreateApiKey()
@@ -948,9 +948,10 @@ function ApiKeyAction({
         name: 'Onboarding key',
         type: ApiKeyType.USER,
       })
-      const key = res.apiKey?.hash
-      if (!key) throw new Error('No key was returned')
-      onKey(key)
+      const id = res.apiKey?.id
+      const secret = res.apiKey?.hash
+      if (!id || !secret) throw new Error('No key was returned')
+      onKey({ id, secret })
       onPin()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the key')
@@ -958,7 +959,7 @@ function ApiKeyAction({
   }
 
   if (testKey) {
-    return <ApiKeyPill keyValue={testKey} />
+    return <ApiKeyPill keyValue={testKey.secret} />
   }
   return (
     <div className="space-y-2">

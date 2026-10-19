@@ -1,49 +1,70 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   describeTestRequestError,
+  isUsableProvider,
   pickTestModel,
   sendTestRequest,
 } from './first-request'
 
+// The server lists every catalog provider, configured or not; unconfigured
+// rows carry a catalog name but no active configuration.
+const UNCONFIGURED = ['openai', 'anthropic', 'google', 'groq'].map((name) => ({
+  catalog: { name },
+  isActive: false,
+}))
+
+function configured(name: string, enabledModels: string[]) {
+  return { catalog: { name }, isActive: true, configuration: { enabledModels } }
+}
+
+describe('isUsableProvider', () => {
+  it('needs an active config with at least one enabled model', () => {
+    expect(isUsableProvider({ catalog: { name: 'openai' } })).toBe(false)
+    expect(
+      isUsableProvider({
+        catalog: { name: 'openai' },
+        isActive: true,
+        configuration: { enabledModels: [] },
+      }),
+    ).toBe(false)
+    expect(isUsableProvider(configured('openai', ['gpt-4o']))).toBe(true)
+  })
+})
+
 describe('pickTestModel', () => {
-  it('returns null when no provider is configured', () => {
+  it('returns null when only unconfigured catalog rows come back', () => {
     expect(pickTestModel([])).toBeNull()
+    expect(pickTestModel(UNCONFIGURED)).toBeNull()
   })
 
-  it('picks the cheap model for the configured provider', () => {
-    expect(pickTestModel([{ catalog: { name: 'groq' } }])).toEqual({
-      provider: 'groq',
-      model: '@groq/llama-3.1-8b-instant',
-    })
+  it('gives a Groq-only org a Groq model, not the unconfigured OpenAI row', () => {
+    expect(
+      pickTestModel([
+        ...UNCONFIGURED.filter((p) => p.catalog.name !== 'groq'),
+        configured('groq', ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant']),
+      ]),
+    ).toEqual({ provider: 'groq', model: '@groq/llama-3.1-8b-instant' })
   })
 
   it('prefers providers in catalog order regardless of connection order', () => {
     expect(
       pickTestModel([
-        { catalog: { name: 'google' } },
-        { catalog: { name: 'anthropic' } },
+        configured('google', ['gemini-2.5-flash-lite']),
+        configured('anthropic', ['claude-haiku-4-5', 'claude-sonnet-4-5']),
       ])?.model,
     ).toBe('@anthropic/claude-haiku-4-5')
   })
 
-  it('respects an enabled-model allowlist that excludes the cheap pick', () => {
-    expect(
-      pickTestModel([
-        {
-          catalog: { name: 'openai' },
-          configuration: { enabledModels: ['gpt-4o'] },
-        },
-      ])?.model,
-    ).toBe('@openai/gpt-4o')
+  it('uses an enabled model when the cheap pick is not enabled', () => {
+    expect(pickTestModel([configured('openai', ['gpt-4o'])])?.model).toBe(
+      '@openai/gpt-4o',
+    )
   })
 
   it('falls back to an enabled model for providers without a cheap default', () => {
     expect(
       pickTestModel([
-        {
-          catalog: { name: 'together' },
-          configuration: { enabledModels: ['config', 'meta-llama/Llama-3-8b'] },
-        },
+        configured('together', ['config', 'meta-llama/Llama-3-8b']),
       ])?.model,
     ).toBe('@together/meta-llama/Llama-3-8b')
   })
@@ -59,21 +80,45 @@ describe('describeTestRequestError', () => {
     expect(err.title).toBe('No model provider configured')
   })
 
-  it('separates a provider auth failure from a rejected Everstack key', () => {
-    const provider = describeTestRequestError(
-      401,
-      JSON.stringify({
-        error: { message: 'openai: Incorrect API key provided', type: 'x' },
-      }),
-    )
-    expect(provider.kind).toBe('provider-auth')
-    expect(provider.detail).toBe('openai: Incorrect API key provided')
+  // Real shape: the gateway maps an upstream 401/403 to FailedPrecondition,
+  // which the /v1 OpenAI layer renders as HTTP 500 (or 400 straight from
+  // grpc-gateway) with this message (upstream_errors.go, errors.go).
+  const PROVIDER_REJECTED = JSON.stringify({
+    error: {
+      message:
+        'the upstream provider (openai) rejected the configured API key: openai returned 401: Incorrect API key provided: sk-test*****abcd. (type=invalid_request_error, code=invalid_api_key)',
+      type: 'api_error',
+      param: null,
+      code: null,
+    },
+  })
 
+  it.each([500, 400])(
+    'recognises a provider key rejection by its message (HTTP %i)',
+    (status) => {
+      const err = describeTestRequestError(status, PROVIDER_REJECTED)
+      expect(err.kind).toBe('provider-auth')
+      expect(err.title).toBe('Your provider rejected its API key')
+      expect(err.detail).toContain('rejected the configured API key')
+    },
+  )
+
+  it('treats a 401 without a provider message as our key being rejected', () => {
     const ours = describeTestRequestError(
       401,
-      JSON.stringify({ error: { message: 'invalid api key' } }),
+      JSON.stringify({
+        error: { message: 'invalid api key', type: 'authentication_error' },
+      }),
     )
     expect(ours.kind).toBe('key-rejected')
+  })
+
+  it('does not blame the key for a 403 permission refusal', () => {
+    const err = describeTestRequestError(
+      403,
+      JSON.stringify({ error: { message: 'feature not available on plan' } }),
+    )
+    expect(err.kind).toBe('failed')
   })
 })
 

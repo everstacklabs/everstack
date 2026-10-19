@@ -14,19 +14,27 @@ const CHEAP_TEST_MODELS: Record<string, string> = {
   deepseek: 'deepseek-chat',
 }
 
-const PROVIDER_LABELS: Record<string, string> = {
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  google: 'Google',
-  groq: 'Groq',
-  mistral: 'Mistral',
-  deepseek: 'DeepSeek',
-}
-
-// The slice of a configured provider (ProviderStatus) the picker reads.
+// The slice of a provider row (ProviderStatus) the picker reads.
 export interface TestModelProvider {
   catalog?: { name?: string }
+  isActive?: boolean
   configuration?: { enabledModels?: string[] }
+}
+
+// "config" is a placeholder entry the provider sheet also filters out.
+function enabledModels(p: TestModelProvider): string[] {
+  return (p.configuration?.enabledModels ?? []).filter(
+    (m) => m.trim().toLowerCase() !== 'config',
+  )
+}
+
+/**
+ * ListConfiguredProviders returns every catalog provider, configured or not,
+ * so a row only counts when it is active and has an enabled model. The
+ * gateway skips configs with no enabled models, so those cannot route either.
+ */
+export function isUsableProvider(p: TestModelProvider): boolean {
+  return p.isActive === true && enabledModels(p).length > 0
 }
 
 export interface TestModel {
@@ -37,25 +45,20 @@ export interface TestModel {
 
 function modelFor(p: TestModelProvider): TestModel | null {
   const provider = p.catalog?.name
-  if (!provider) return null
-  // "config" is a placeholder entry the provider sheet also filters out.
-  const enabled = (p.configuration?.enabledModels ?? []).filter(
-    (m) => m.trim().toLowerCase() !== 'config',
-  )
+  if (!provider || !isUsableProvider(p)) return null
+  const enabled = enabledModels(p)
+  // The gateway only routes enabled models, so the cheap pick is used only
+  // when it is enabled for this provider.
   const cheap = CHEAP_TEST_MODELS[provider]
-  // Respect an explicit model allowlist: if the cheap pick is not enabled for
-  // this provider, the gateway would refuse it, so use an enabled model.
-  const name =
-    cheap && (enabled.length === 0 || enabled.includes(cheap))
-      ? cheap
-      : enabled[0]
-  return name ? { provider, model: `@${provider}/${name}` } : null
+  const name = cheap && enabled.includes(cheap) ? cheap : enabled[0]
+  return { provider, model: `@${provider}/${name}` }
 }
 
 /**
  * Picks the model the test request (and the gateway quickstart snippet) uses.
- * Providers with a known cheap model win, in catalog preference order, so the
- * choice is stable no matter which order the providers were connected in.
+ * Only usable providers count (see isUsableProvider). Providers with a known
+ * cheap model win, in catalog preference order, so the choice is stable no
+ * matter which order the providers were connected in.
  */
 export function pickTestModel(
   providers: readonly TestModelProvider[],
@@ -70,10 +73,6 @@ export function pickTestModel(
     if (picked) return picked
   }
   return null
-}
-
-export function providerLabel(provider: string): string {
-  return PROVIDER_LABELS[provider] ?? provider
 }
 
 export type TestRequestErrorKind =
@@ -133,21 +132,24 @@ export function describeTestRequestError(
       status,
     }
   }
-  if (status === 401 || status === 403) {
-    // A provider rejecting its own key comes back through the gateway with
-    // the provider named in the message; anything else is our API key.
-    const providerSide = Object.keys(PROVIDER_LABELS).some((p) =>
-      lower.includes(p),
-    )
-    if (providerSide || lower.includes('provider')) {
-      return {
-        ok: false,
-        kind: 'provider-auth',
-        title: 'Your provider rejected its API key',
-        detail,
-        status,
-      }
+  // The gateway reports a provider rejecting its configured key as
+  // FailedPrecondition, which the /v1 OpenAI layer renders as HTTP 500 (or
+  // 400), so this is matched on the message whatever the status.
+  if (
+    lower.includes('rejected the configured api key') ||
+    (lower.includes('upstream provider') && lower.includes('api key'))
+  ) {
+    return {
+      ok: false,
+      kind: 'provider-auth',
+      title: 'Your provider rejected its API key',
+      detail,
+      status,
     }
+  }
+  // 401 means the gateway did not accept our API key (unknown, revoked or
+  // deleted). A 403 is a permission or plan refusal, not a bad key.
+  if (status === 401) {
     return {
       ok: false,
       kind: 'key-rejected',

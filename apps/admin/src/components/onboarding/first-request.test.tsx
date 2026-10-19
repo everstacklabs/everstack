@@ -1,11 +1,18 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { InlineFirstRequest } from './first-request'
 
 const navigate = vi.fn()
 const mutateAsync = vi.fn()
+const deleteKey = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
@@ -13,6 +20,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 vi.mock('@/hooks/vault/use-api-keys', () => ({
   useCreateApiKey: () => ({ mutateAsync, isPending: false }),
+  useDeleteApiKey: () => ({ mutateAsync: deleteKey, isPending: false }),
 }))
 
 vi.mock('@/lib/api-url', () => ({
@@ -27,7 +35,7 @@ function renderRunner(props: Partial<Parameters<typeof InlineFirstRequest>[0]>) 
       firstAgentId={null}
       hasProvider
       model="@openai/gpt-4.1-mini"
-      testKey="sk-test-key"
+      testKey={{ id: 'key-1', secret: 'sk-test-key' }}
       onKey={onKey}
       {...props}
     />,
@@ -41,6 +49,7 @@ describe('InlineFirstRequest', () => {
     vi.unstubAllGlobals()
     navigate.mockReset()
     mutateAsync.mockReset()
+    deleteKey.mockReset()
   })
 
   it('points to the provider page instead of sending when none is configured', () => {
@@ -90,14 +99,19 @@ describe('InlineFirstRequest', () => {
       'fetch',
       vi.fn(
         async () =>
+          // The gateway's real shape for an upstream 401 (FailedPrecondition
+          // rendered by the /v1 OpenAI layer as HTTP 500).
           new Response(
             JSON.stringify({
               error: {
-                message: 'anthropic: invalid x-api-key',
-                type: 'authentication_error',
+                message:
+                  'the upstream provider (anthropic) rejected the configured API key: anthropic returned 401: invalid x-api-key (type=authentication_error)',
+                type: 'api_error',
+                param: null,
+                code: null,
               },
             }),
-            { status: 401 },
+            { status: 500 },
           ),
       ),
     )
@@ -108,12 +122,13 @@ describe('InlineFirstRequest', () => {
     expect(
       await screen.findByText('Your provider rejected its API key'),
     ).toBeTruthy()
-    expect(screen.getByText('anthropic: invalid x-api-key')).toBeTruthy()
+    expect(screen.getByText(/rejected the configured API key/)).toBeTruthy()
     fireEvent.click(screen.getByText('Open providers'))
     expect(navigate).toHaveBeenCalledWith({ to: '/vault/llm-providers' })
   })
 
-  it('offers a fresh key when the gateway rejects the API key', async () => {
+  it('revokes the rejected key before offering a fresh one', async () => {
+    deleteKey.mockResolvedValue({})
     vi.stubGlobal(
       'fetch',
       vi.fn(
@@ -132,6 +147,31 @@ describe('InlineFirstRequest', () => {
       await screen.findByText('This API key was not accepted'),
     ).toBeTruthy()
     fireEvent.click(screen.getByText('Use a new key'))
-    expect(onKey).toHaveBeenCalledWith(null)
+    await waitFor(() => expect(onKey).toHaveBeenCalledWith(null))
+    expect(deleteKey).toHaveBeenCalledWith('key-1')
+    expect(mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('keeps the key and says so when revoking it fails', async () => {
+    deleteKey.mockRejectedValue(new Error('boom'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ error: { message: 'invalid api key' } }),
+            { status: 401 },
+          ),
+      ),
+    )
+    const { onKey } = renderRunner({})
+
+    fireEvent.click(screen.getByText('Send test request'))
+    fireEvent.click(await screen.findByText('Use a new key'))
+
+    expect(
+      await screen.findByText(/Could not remove the rejected key/),
+    ).toBeTruthy()
+    expect(onKey).not.toHaveBeenCalled()
   })
 })

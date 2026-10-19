@@ -38,6 +38,7 @@ vi.mock('@/components/providers', () => ({
 }))
 vi.mock('@/hooks/vault/use-api-keys', () => ({
   useCreateApiKey: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDeleteApiKey: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 vi.mock('@/hooks/deployments/use-agents', () => ({
   useCreateAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),

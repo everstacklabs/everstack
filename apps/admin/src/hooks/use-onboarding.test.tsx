@@ -5,7 +5,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useOnboardingStore } from '@/stores/onboarding-store'
 import { resolveCurrentStep, useOnboarding } from './use-onboarding'
 
-let providers: { catalog: { name: string } }[] = []
+type ProviderRow = {
+  catalog: { name: string }
+  isActive: boolean
+  configuration?: { enabledModels: string[] }
+}
+
+// ListConfiguredProviders returns every catalog provider, configured or not.
+const CATALOG_ROWS: ProviderRow[] = ['openai', 'anthropic', 'groq'].map(
+  (name) => ({ catalog: { name }, isActive: false }),
+)
+
+let providers: ProviderRow[] = []
 let apiKeys: { id: string }[] = []
 
 vi.mock('@/hooks/vault/use-providers', () => ({
@@ -23,7 +34,7 @@ vi.mock('@/hooks/use-instance-has-data', () => ({
 
 describe('useOnboarding launch steps', () => {
   beforeEach(() => {
-    providers = []
+    providers = CATALOG_ROWS
     apiKeys = []
     useOnboardingStore.setState({ selectedPath: null, hydrated: true })
   })
@@ -50,8 +61,27 @@ describe('useOnboarding launch steps', () => {
     ])
   })
 
-  it('counts progress over the remaining steps', () => {
-    providers = [{ catalog: { name: 'groq' } }]
+  it('treats unconfigured catalog rows as no provider', () => {
+    useOnboardingStore.setState({ selectedPath: 'gateway' })
+    const { result } = renderHook(() => useOnboarding())
+    expect(result.current.hasProvider).toBe(false)
+    expect(result.current.hasOpenAI).toBe(false)
+    expect(result.current.testModel).toBeNull()
+    expect(result.current.launchSteps[0]).toMatchObject({
+      id: 'provider',
+      complete: false,
+    })
+  })
+
+  it('counts progress over the remaining steps for a Groq-only org', () => {
+    providers = [
+      ...CATALOG_ROWS.filter((p) => p.catalog.name !== 'groq'),
+      {
+        catalog: { name: 'groq' },
+        isActive: true,
+        configuration: { enabledModels: ['llama-3.1-8b-instant'] },
+      },
+    ]
     apiKeys = [{ id: 'k1' }]
     useOnboardingStore.setState({ selectedPath: 'gateway' })
     const { result } = renderHook(() => useOnboarding())
