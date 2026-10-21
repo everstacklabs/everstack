@@ -484,7 +484,40 @@ func gatewayRuntimeContext(ctx context.Context, sharedMode bool) (context.Contex
 	return ctx, managedGateway
 }
 
+// errOIDCAuthNotImplemented: auth.mode "oidc" is accepted by the config
+// schema, but the gateway registers no OIDC authentication for it (the
+// relying-party routes are a separate, env-gated part of builtin auth).
+// Starting would serve the dashboard with no authentication at all.
+var errOIDCAuthNotImplemented = errors.New("oidc auth mode is not implemented yet; use builtin or none")
+
+// errBuiltinAuthNeedsDatabase: builtin auth keeps users and sessions in the
+// primary database, so without one it cannot authenticate anybody.
+var errBuiltinAuthNeedsDatabase = errors.New(`auth mode "builtin" needs a primary Postgres database (database.postgres.dsn / EVS_POSTGRES_DSN) and none is configured; refusing to start without authentication. Configure the database, or set auth.mode to "none" explicitly`)
+
+// authModeStartupError reports why the configured auth mode cannot actually
+// authenticate in this process, or nil when it can. Each of these used to
+// log a warning and start with no authentication; an operator who asked for
+// authentication must get a startup error instead. "none" (or unset) is an
+// explicit choice and always starts.
+func authModeStartupError(mode string, injectedProvider, primaryDB bool) error {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "oidc":
+		return errOIDCAuthNotImplemented
+	case "builtin":
+		if !injectedProvider && !primaryDB {
+			return errBuiltinAuthNeedsDatabase
+		}
+	}
+	return nil
+}
+
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router, runtime *GatewayAPIRuntime) (*api.API, error) {
+	// Refuse an auth mode that cannot authenticate before anything starts.
+	if config != nil && config.Auth != nil {
+		if err := authModeStartupError(config.Auth.Mode, true, true); err != nil {
+			return nil, err
+		}
+	}
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
 	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
@@ -559,6 +592,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		var err error
 		initRes, err = database.InitializeFromConfig(ctx, config)
 		if err != nil {
+			return nil, err
+		}
+	}
+	if config != nil && config.Auth != nil {
+		injectedProvider := embeddedDefaults != nil && embeddedDefaults.AuthProvider != nil
+		primaryDB := initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil
+		if err := authModeStartupError(config.Auth.Mode, injectedProvider, primaryDB); err != nil {
 			return nil, err
 		}
 	}
@@ -3526,10 +3566,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			seatLimit := builtinCfg.SeatLimit
 			authServer, err := selfhostedauth.CreateServer(initRes.Primary.RW, authConfig, seatLimit)
 			if err != nil {
-				logger.WithError(err).Warn("auth: failed to initialize builtin auth service, skipping")
+				// Builtin auth was asked for; running without it would leave
+				// the gateway unauthenticated.
+				return nil, fmt.Errorf("auth: builtin authentication could not be initialized; refusing to start without authentication: %w", err)
 			} else if authServer != nil {
 				if err := apis.RegisterService(ctx, authServer); err != nil {
-					logger.WithError(err).Warn("auth: failed to register builtin auth service")
+					return nil, fmt.Errorf("auth: builtin authentication could not be registered; refusing to start without authentication: %w", err)
 				} else {
 					logger.Info("auth: builtin authentication enabled")
 					if !enterprise.ManagedGateway() {
@@ -3549,21 +3591,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			}
 		} else {
-			logger.Warn("auth: builtin mode requires database, falling back to no auth")
+			// Unreachable after authModeStartupError; kept so this switch
+			// can never fall back to no auth on its own.
+			return nil, errBuiltinAuthNeedsDatabase
 		}
 
 	case "oidc":
-		// OpenID Connect authentication (Keycloak, Auth0, Okta, Authelia, etc.)
-		oidcCfg := config.Auth.OIDC
-		if oidcCfg.IssuerURL == "" || oidcCfg.ClientID == "" {
-			logger.Warn("auth: oidc mode requires issuer_url and client_id, falling back to no auth")
-		} else {
-			logger.WithFields(
-				"issuer_url", oidcCfg.IssuerURL,
-				"client_id", oidcCfg.ClientID,
-			).Info("auth: oidc authentication enabled")
-			// TODO: Register OIDC auth middleware and callback routes
-		}
+		// Rejected by authModeStartupError at the top of startAPI. OIDC as a
+		// gateway auth mode is not implemented: nothing here would
+		// authenticate a request.
+		return nil, errOIDCAuthNotImplemented
 
 	case "none", "":
 		logger.Info("auth: authentication disabled (mode=none)")
