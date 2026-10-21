@@ -447,6 +447,15 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 		logger.WithFields("error", err.Error()).Error("handleCreateSandbox: failed to create sandbox")
 		errResp, _ := json.Marshal(map[string]string{"error": err.Error()})
 		status := http.StatusInternalServerError
+		if errors.Is(err, sandbox.ErrTenantPaused) {
+			status = http.StatusForbidden
+		} else if errors.Is(err, sandbox.ErrSandboxBillingRequired) {
+			status = http.StatusPaymentRequired
+		} else if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
+			status = http.StatusTooManyRequests
+		} else if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
+			status = http.StatusBadRequest
+		}
 		http.Error(w, string(errResp), status)
 		return
 	}
@@ -561,6 +570,15 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 		logger.WithFields("error", err.Error()).Error("handleCreateSandboxConnect: failed to create sandbox")
 		w.Header().Set("Content-Type", "application/json")
 		status, code := http.StatusInternalServerError, "internal"
+		if errors.Is(err, sandbox.ErrTenantPaused) {
+			status, code = http.StatusForbidden, "instance_paused"
+		} else if errors.Is(err, sandbox.ErrSandboxBillingRequired) {
+			status, code = http.StatusPaymentRequired, "failed_precondition"
+		} else if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
+			status, code = http.StatusTooManyRequests, "resource_exhausted"
+		} else if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
+			status, code = http.StatusBadRequest, "invalid_argument"
+		}
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(map[string]string{"code": code, "message": err.Error()})
 		return
@@ -676,6 +694,15 @@ func (s *Server) handleRecreateSandboxConnect(w http.ResponseWriter, r *http.Req
 		logger.WithFields("error", err.Error()).Error("handleRecreateSandbox: failed to recreate sandbox")
 		w.Header().Set("Content-Type", "application/json")
 		status, code := http.StatusInternalServerError, "internal"
+		if errors.Is(err, sandbox.ErrTenantPaused) {
+			status, code = http.StatusForbidden, "instance_paused"
+		} else if errors.Is(err, sandbox.ErrSandboxBillingRequired) {
+			status, code = http.StatusPaymentRequired, "failed_precondition"
+		} else if errors.Is(err, sandbox.ErrConcurrentSandboxLimit) {
+			status, code = http.StatusTooManyRequests, "resource_exhausted"
+		} else if errors.Is(err, sandbox.ErrUnsupportedSandboxSize) {
+			status, code = http.StatusBadRequest, "invalid_argument"
+		}
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(map[string]string{"code": code, "message": err.Error()})
 		return

@@ -110,7 +110,7 @@ export function CollectionList({ onCreateClick }: Props) {
                             })
                         }
                     }}
-                    className="p-1 text-white/40 light:text-black/40 hover:text-red-400 light:hover:text-red-600 transition-colors"
+                    className="p-1 text-white/40 light:text-black/40 hover:text-danger transition-colors"
                     title="Delete collection"
                 >
                     <Iconify.Icon icon="lucide:trash-2" className="w-4 h-4" />

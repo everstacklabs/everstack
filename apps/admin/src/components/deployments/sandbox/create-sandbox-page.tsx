@@ -515,10 +515,11 @@ export function CreateSandboxPage({
         toast.success('Sandbox created successfully')
         navigate({ to: '/deployments/sandboxes', search: { tab: 'instances' } })
       },
-      onError: (error) =>
+      onError: (error) => {
         toast.error(
           error instanceof Error ? error.message : 'Failed to create sandbox',
-        ),
+        )
+      },
     })
   }
 

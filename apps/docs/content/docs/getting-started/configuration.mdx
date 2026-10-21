@@ -51,8 +51,8 @@ gateway:
   models:
     - provider: openai
       model:
-        - gpt-4o
-        - gpt-4o-mini
+        - gpt-5.4
+        - gpt-5.4-mini
       api_key: sk-your-openai-key
       default: true
 ```
@@ -189,17 +189,17 @@ gateway:
       models:
         - provider: openai
           model:
-            - gpt-4o
-            - gpt-4o-mini
+            - gpt-5.4
+            - gpt-5.4-mini
           api_key: sk-your-key          # Or use Vault for key management
           base_url: https://api.openai.com/v1
           max_tokens: 4096
           default: true                 # Default provider for unmatched models
-          default_alias: gpt-4o         # Default model when none specified
+          default_alias: gpt-5.4        # Default model when none specified
 
         - provider: anthropic
           model:
-            - claude-sonnet-4-5-20250929
+            - claude-sonnet-5-5
             - claude-haiku-4-5-20251001
           api_key: sk-ant-your-key
           base_url: https://api.anthropic.com/v1

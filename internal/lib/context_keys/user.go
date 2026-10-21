@@ -21,6 +21,10 @@ const (
 	// in the active tenant, resolved once at session-auth time. Consumed by the
 	// authorization layer to bridge session membership into per-resource checks.
 	UserRoleKey
+	// APIKeyIDKey stores the id (api_keys.id) of the verified gateway API key
+	// the request authenticated with. Set only by WithAuthenticatedAPIKeyID,
+	// after key verification. Not the upstream provider key.
+	APIKeyIDKey
 )
 
 // ExtractUserID extracts the user ID from the verified request context.
@@ -117,6 +121,34 @@ func WithAuthenticatedAPIKey(ctx context.Context, tenantID, hash string) context
 	return WithTenantAuthenticated(ctx)
 }
 
+// WithAuthenticatedAPIKeyID is WithAuthenticatedAPIKey plus the verified key's
+// id, which attributes the request's inference spend to that key
+// (docs/design/spend-limits-v2.md). Call this only after key verification
+// succeeds; the id comes from the key record, never from the request.
+func WithAuthenticatedAPIKeyID(ctx context.Context, tenantID, hash, keyID string) context.Context {
+	return WithAPIKeyID(WithAuthenticatedAPIKey(ctx, tenantID, hash), keyID)
+}
+
+// WithAPIKeyID installs only the verified key's id, for surfaces that resolve
+// the tenant themselves and pass it explicitly (the inbound MCP and A2A
+// servers). Call it only with an id taken from a verified key record.
+func WithAPIKeyID(ctx context.Context, keyID string) context.Context {
+	if keyID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, APIKeyIDKey, keyID)
+}
+
+// GetAPIKeyID returns the id of the verified gateway API key the request
+// authenticated with, or "" when it did not use one (session, agent trigger,
+// internal call).
+func GetAPIKeyID(ctx context.Context) string {
+	if id, ok := ctx.Value(APIKeyIDKey).(string); ok {
+		return id
+	}
+	return ""
+}
+
 // WithTenantID returns a new context with the tenant ID stored.
 // Delegates to pkg/ctxkeys for cross-module compatibility.
 func WithTenantID(ctx context.Context, tenantID string) context.Context {
@@ -184,6 +216,22 @@ func HasVerifiedTenantPrincipal(ctx context.Context) bool {
 	}
 
 	return GetAPIKeyHash(ctx) != "" || GetAuthenticatedUserID(ctx) != ""
+}
+
+// IsVerifiedOrgAdmin reports whether the caller is a verified user principal
+// (HasVerifiedTenantPrincipal plus a concrete user id) whose role in the
+// active organization is owner or admin. API keys carry no role and never
+// qualify: operations gated on this (re-activating the gateway, changing
+// spend limits) are human admin actions.
+func IsVerifiedOrgAdmin(ctx context.Context) bool {
+	if !HasVerifiedTenantPrincipal(ctx) || GetAuthenticatedUserID(ctx) == "" {
+		return false
+	}
+	switch GetUserRole(ctx) {
+	case "owner", "admin":
+		return true
+	}
+	return false
 }
 
 // hashString creates a SHA256 hash of the input string.

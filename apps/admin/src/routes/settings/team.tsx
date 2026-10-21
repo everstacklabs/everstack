@@ -32,9 +32,9 @@ function roleBadgeClass(role: string | number) {
     case 'owner':
       return 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-300'
     case 'admin':
-      return 'border-blue-500/30 bg-blue-500/10 text-blue-300 light:text-blue-600'
+      return 'border-info-border bg-info-surface text-info'
     case 'member':
-      return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 light:text-emerald-600'
+      return 'border-success-border bg-success-surface text-success'
     default:
       return 'border-brand-main-500/40 bg-brand-main-700/40 text-brand-main-200'
   }

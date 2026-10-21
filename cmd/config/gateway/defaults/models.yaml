@@ -376,8 +376,7 @@ providers:
               status: stable
               structured_output: false
               variants: []
-            - added_in_version: 2.8.0
-              cache_read_cost_per_1k: 0.00025
+            - cache_read_cost_per_1k: 0.00025
               cache_write_1h_cost_per_1k: 0.02
               cache_write_cost_per_1k: 0.0125
               canonical_model_id: anthropic/claude-fable-5-1
@@ -1186,6 +1185,76 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0002
+              cache_write_1h_cost_per_1k: 0.008
+              cache_write_cost_per_1k: 0.005
+              canonical_model_id: anthropic/claude-opus-5-5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+                - computer_use
+              display_name: Claude Opus 5.5
+              input_cost_per_1k: 0.004
+              input_modalities:
+                - text
+                - image
+                - pdf
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: claude-opus-5-5
+              output_cost_per_1k: 0.02
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - medium
+                    - high
+                    - xhigh
+                    - max
+              publisher: anthropic
+              release_date: "2026-09-22"
+              status: stable
+              structured_output: false
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  description: Balanced reasoning for general-purpose work.
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: xhigh
+                  display_name: Extra-high reasoning
+                  description: Extended reasoning for long-horizon agentic work.
+                  parameters:
+                    reasoning_effort: xhigh
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
             - cache_read_cost_per_1k: 0.0005
               cache_write_cost_per_1k: 0.00625
               canonical_model_id: anthropic/claude-opus-5
@@ -1530,6 +1599,76 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0002
+              cache_write_1h_cost_per_1k: 0.004
+              cache_write_cost_per_1k: 0.0025
+              canonical_model_id: anthropic/claude-sonnet-5-5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - extended_thinking
+                - computer_use
+              display_name: Claude Sonnet 5.5
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - text
+                - image
+                - pdf
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: claude-sonnet-5-5
+              output_cost_per_1k: 0.01
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - medium
+                    - high
+                    - xhigh
+                    - max
+              publisher: anthropic
+              release_date: "2026-09-28"
+              status: stable
+              structured_output: false
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  description: Lower latency and cost for straightforward tasks.
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  description: Balanced reasoning for general-purpose work.
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  description: Deeper reasoning for complex analysis and coding.
+                  parameters:
+                    reasoning_effort: high
+                - id: xhigh
+                  display_name: Extra-high reasoning
+                  description: Extended reasoning for long-horizon agentic work.
+                  parameters:
+                    reasoning_effort: xhigh
+                - id: max
+                  display_name: Maximum reasoning
+                  description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
             - cache_read_cost_per_1k: 0.0002
               cache_write_cost_per_1k: 0.0025
               canonical_model_id: anthropic/claude-sonnet-5
@@ -4669,6 +4808,47 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 6e-06
+              canonical_model_id: deepseek/deepseek-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: DeepSeek V4.1 Flash
+              input_cost_per_1k: 0.0003
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 384000
+              max_tokens: 1000000
+              name: deepseek-flash
+              output_cost_per_1k: 0.0012
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 384000
+                  has_min_value: true
+                  has_max_value: true
+                - key: temperature
+                  display_name: Temperature
+                  type: number
+                - key: top_p
+                  display_name: Top P
+                  type: number
+                  max_value: 1
+                  has_min_value: true
+                  has_max_value: true
+              publisher: deepseek
+              release_date: "2026-09-10"
+              status: stable
+              structured_output: false
+              variants: []
             - canonical_model_id: deepseek/deepseek-r1
               capabilities:
                 - chat
@@ -4763,7 +4943,7 @@ providers:
               status: deprecated
               structured_output: false
               variants: []
-            - cache_read_cost_per_1k: 2.8e-06
+            - cache_read_cost_per_1k: 6e-06
               canonical_model_id: deepseek/deepseek-v4-flash-vision-exp
               capabilities:
                 - chat
@@ -4771,14 +4951,14 @@ providers:
                 - vision
                 - reasoning
               display_name: DeepSeek V4 Flash Vision Exp
-              input_cost_per_1k: 0.00014
+              input_cost_per_1k: 0.0003
               input_modalities:
                 - text
                 - image
               max_output_tokens: 384000
               max_tokens: 1000000
               name: deepseek-v4-flash-vision-exp
-              output_cost_per_1k: 0.00028
+              output_cost_per_1k: 0.0012
               output_modalities:
                 - text
               parameters:
@@ -4800,23 +4980,25 @@ providers:
                   has_max_value: true
               publisher: deepseek
               release_date: "2026-08-21"
-              status: beta
+              status: deprecated
               structured_output: false
               variants: []
-            - cache_read_cost_per_1k: 2.8e-06
+            - cache_read_cost_per_1k: 6e-06
               canonical_model_id: deepseek/deepseek-v4-flash
               capabilities:
                 - chat
                 - function_calling
+                - vision
                 - reasoning
               display_name: DeepSeek V4 Flash
-              input_cost_per_1k: 0.00014
+              input_cost_per_1k: 0.0003
               input_modalities:
                 - text
+                - image
               max_output_tokens: 384000
               max_tokens: 1000000
               name: deepseek-v4-flash
-              output_cost_per_1k: 0.00028
+              output_cost_per_1k: 0.0012
               output_modalities:
                 - text
               parameters:
@@ -4844,7 +5026,7 @@ providers:
                   has_max_value: true
               publisher: deepseek
               release_date: "2026-07-31"
-              status: stable
+              status: deprecated
               structured_output: false
               variants:
                 - id: high
@@ -8203,6 +8385,60 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 7.5e-05
+              canonical_model_id: google/gemini-3.8-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Gemini 3.8 Flash
+              input_cost_per_1k: 0.00075
+              input_modalities:
+                - text
+                - image
+                - video
+                - audio
+                - pdf
+              max_output_tokens: 65536
+              max_tokens: 1048576
+              name: gemini-3.8-flash
+              output_cost_per_1k: 0.00375
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 65536
+                  has_min_value: true
+                  has_max_value: true
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - medium
+                    - high
+              publisher: google
+              release_date: "2026-09-02"
+              status: stable
+              structured_output: true
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  parameters:
+                    reasoning_effort: high
             - cache_read_cost_per_1k: 7.5e-05
               canonical_model_id: google/gemini-flash-latest
               capabilities:
@@ -10395,6 +10631,94 @@ providers:
               structured_output: false
               variants: []
         name: Hugging Face
+    kev:
+        base_url: ""
+        models:
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: kev/kev-latest
+              capabilities:
+                - decisions
+              display_name: Kev (configured checkpoint)
+              input_cost_per_1k: 0
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 0
+              name: kev-latest
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: kev
+              status: stable
+              structured_output: false
+              variants: []
+        name: Kev (self-hosted)
+    laya:
+        base_url: ""
+        models:
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: laya/english
+              capabilities:
+                - decisions
+              display_name: Laya English
+              input_cost_per_1k: 0
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 512
+              name: english
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: laya
+              status: stable
+              structured_output: false
+              variants: []
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: laya/multilingual
+              capabilities:
+                - decisions
+              display_name: Laya Multilingual
+              input_cost_per_1k: 0
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 1024
+              name: multilingual
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: laya
+              status: stable
+              structured_output: false
+              variants: []
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: laya/typed-decisions
+              capabilities:
+                - decisions
+              display_name: Laya Typed Decisions
+              input_cost_per_1k: 0
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 1024
+              name: typed-decisions
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: laya
+              status: stable
+              structured_output: false
+              variants: []
+        name: Laya (self-hosted)
     minimax:
         base_url: https://api.minimax.io/v1
         models:
@@ -17327,8 +17651,7 @@ providers:
                   description: Deeper reasoning for complex analysis and coding.
                   parameters:
                     reasoning_effort: high
-            - added_in_version: 2.8.0
-              api_type: responses
+            - api_type: responses
               cache_read_cost_per_1k: 0.001
               cache_write_cost_per_1k: 0.0125
               canonical_model_id: openai/gpt-6-astra
@@ -17400,6 +17723,156 @@ providers:
                 - id: max
                   display_name: Maximum reasoning
                   description: Maximum available reasoning depth for the model.
+                  parameters:
+                    reasoning_effort: max
+            - added_in_version: 2.9.0
+              api_type: responses
+              cache_read_cost_per_1k: 1e-05
+              cache_write_cost_per_1k: 0.000125
+              canonical_model_id: openai/gpt-6-luna
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+                - computer_use
+                - coding
+              display_name: GPT-6 Luna
+              input_cost_per_1k: 0.0001
+              input_modalities:
+                - text
+                - image
+                - pdf
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
+              max_output_tokens: 128000
+              max_tokens: 1050000
+              name: gpt-6-luna
+              output_cost_per_1k: 0.0005
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - none
+                    - low
+                    - medium
+                    - high
+                    - xhigh
+                    - max
+              publisher: openai
+              release_date: "2026-09-22"
+              status: stable
+              structured_output: true
+              variants:
+                - id: none
+                  display_name: None reasoning
+                  parameters:
+                    reasoning_effort: none
+                - id: low
+                  display_name: Low reasoning
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  parameters:
+                    reasoning_effort: high
+                - id: xhigh
+                  display_name: Xhigh reasoning
+                  parameters:
+                    reasoning_effort: xhigh
+                - id: max
+                  display_name: Max reasoning
+                  parameters:
+                    reasoning_effort: max
+            - added_in_version: 2.9.0
+              api_type: responses
+              cache_read_cost_per_1k: 0.0002
+              cache_write_cost_per_1k: 0.0025
+              canonical_model_id: openai/gpt-6-sol
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+                - computer_use
+                - coding
+              display_name: GPT-6 Sol
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - text
+                - image
+                - pdf
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
+              max_output_tokens: 128000
+              max_tokens: 1050000
+              name: gpt-6-sol
+              output_cost_per_1k: 0.01
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - none
+                    - low
+                    - medium
+                    - high
+                    - xhigh
+                    - max
+              publisher: openai
+              release_date: "2026-09-22"
+              status: stable
+              structured_output: true
+              variants:
+                - id: none
+                  display_name: None reasoning
+                  parameters:
+                    reasoning_effort: none
+                - id: low
+                  display_name: Low reasoning
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  parameters:
+                    reasoning_effort: high
+                - id: xhigh
+                  display_name: Xhigh reasoning
+                  parameters:
+                    reasoning_effort: xhigh
+                - id: max
+                  display_name: Max reasoning
                   parameters:
                     reasoning_effort: max
             - canonical_model_id: openai/gpt-audio-2025-08-28
@@ -18407,6 +18880,101 @@ providers:
     openrouter:
         base_url: https://openrouter.ai/api/v1
         models:
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.00018
+              canonical_model_id: aion-labs/aion-3.5-mini
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: 'AionLabs: Aion 3.5 Mini (OpenRouter)'
+              input_cost_per_1k: 0.0007
+              input_modalities:
+                - text
+              max_output_tokens: 32768
+              max_tokens: 262144
+              name: aion-labs/aion-3.5-mini
+              output_cost_per_1k: 0.0014
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 32768
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aion-labs
+              release_date: "2026-09-23"
+              status: stable
+              structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.00075
+              canonical_model_id: aion-labs/aion-3.5
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: 'AionLabs: Aion 3.5 (OpenRouter)'
+              input_cost_per_1k: 0.003
+              input_modalities:
+                - text
+              max_output_tokens: 32768
+              max_tokens: 262144
+              name: aion-labs/aion-3.5
+              output_cost_per_1k: 0.006
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 32768
+                  has_min_value: true
+                  has_max_value: true
+              publisher: aion-labs
+              release_date: "2026-09-23"
+              status: stable
+              structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.00025
+              cache_write_1h_cost_per_1k: 0.02
+              cache_write_cost_per_1k: 0.0125
+              canonical_model_id: anthropic/claude-fable-5.1
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Anthropic: Claude Fable 5.1 (OpenRouter)'
+              input_cost_per_1k: 0.01
+              input_modalities:
+                - text
+                - image
+                - pdf
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: anthropic/claude-fable-5.1
+              output_cost_per_1k: 0.05
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: anthropic
+              release_date: "2026-09-01"
+              status: stable
+              structured_output: true
+              variants: []
             - cache_read_cost_per_1k: 0.001
               cache_write_cost_per_1k: 0.0125
               canonical_model_id: anthropic/claude-fable-5
@@ -18837,6 +19405,41 @@ providers:
                   description: Maximum available reasoning depth for the model.
                   parameters:
                     reasoning_effort: max
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0002
+              cache_write_1h_cost_per_1k: 0.008
+              cache_write_cost_per_1k: 0.005
+              canonical_model_id: anthropic/claude-opus-5.5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Anthropic: Claude Opus 5.5 (OpenRouter)'
+              input_cost_per_1k: 0.004
+              input_modalities:
+                - text
+                - image
+                - pdf
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: anthropic/claude-opus-5.5
+              output_cost_per_1k: 0.02
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: anthropic
+              release_date: "2026-09-22"
+              status: stable
+              structured_output: true
+              variants: []
             - cache_read_cost_per_1k: 0.0005
               cache_write_cost_per_1k: 0.00625
               canonical_model_id: anthropic/claude-opus-5
@@ -19091,6 +19694,41 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0002
+              cache_write_1h_cost_per_1k: 0.004
+              cache_write_cost_per_1k: 0.0025
+              canonical_model_id: anthropic/claude-sonnet-5.5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Anthropic: Claude Sonnet 5.5 (OpenRouter)'
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - text
+                - image
+                - pdf
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: anthropic/claude-sonnet-5.5
+              output_cost_per_1k: 0.01
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: anthropic
+              release_date: "2026-09-28"
+              status: stable
+              structured_output: true
+              variants: []
             - cache_read_cost_per_1k: 0.0002
               cache_write_cost_per_1k: 0.0025
               canonical_model_id: anthropic/claude-sonnet-5
@@ -19219,6 +19857,38 @@ providers:
               release_date: "2026-08-12"
               status: stable
               structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.00015
+              canonical_model_id: cohere/command-a-plus
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Cohere: Command A+ (OpenRouter)'
+              input_cost_per_1k: 0.0003
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 64000
+              max_tokens: 192000
+              name: cohere/command-a-plus
+              output_cost_per_1k: 0.0015
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 64000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: cohere
+              release_date: "2026-09-22"
+              status: stable
+              structured_output: true
               variants: []
             - canonical_model_id: deepseek/deepseek-r1
               capabilities:
@@ -19537,6 +20207,70 @@ providers:
                   description: Extended reasoning for long-horizon agentic work.
                   parameters:
                     reasoning_effort: xhigh
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 6e-06
+              canonical_model_id: deepseek/deepseek-v4.1-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'DeepSeek: DeepSeek V4.1 Flash (OpenRouter)'
+              input_cost_per_1k: 0.0003
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 943718
+              max_tokens: 1048576
+              name: deepseek/deepseek-v4.1-flash
+              output_cost_per_1k: 0.0012
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 943718
+                  has_min_value: true
+                  has_max_value: true
+              publisher: deepseek
+              release_date: "2026-09-10"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0003
+              canonical_model_id: fireworks/ember-1
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Fireworks: Ember-1 (OpenRouter)'
+              input_cost_per_1k: 0.003
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 943718
+              max_tokens: 1048576
+              name: fireworks/ember-1
+              output_cost_per_1k: 0.015
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 943718
+                  has_min_value: true
+                  has_max_value: true
+              publisher: fireworks
+              release_date: "2026-09-24"
+              status: stable
+              structured_output: true
+              variants: []
             - cache_read_cost_per_1k: 0.000125
               cache_write_cost_per_1k: 0.000375
               canonical_model_id: google/gemini-2.5-pro
@@ -20014,6 +20748,190 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 7.5e-05
+              cache_write_cost_per_1k: 4.16666666666667e-05
+              canonical_model_id: google/gemini-3.8-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Google: Gemini 3.8 Flash (OpenRouter)'
+              input_cost_per_1k: 0.00075
+              input_modalities:
+                - text
+                - image
+                - video
+                - pdf
+                - audio
+              max_output_tokens: 65536
+              max_tokens: 1048576
+              name: google/gemini-3.8-flash
+              output_cost_per_1k: 0.00375
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 65536
+                  has_min_value: true
+                  has_max_value: true
+              publisher: google
+              release_date: "2026-09-02"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 4e-06
+              canonical_model_id: inception/mercury-2.5
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: 'Inception: Mercury 2.5 (OpenRouter)'
+              input_cost_per_1k: 4e-05
+              input_modalities:
+                - text
+              max_output_tokens: 65536
+              max_tokens: 260000
+              name: inception/mercury-2.5
+              output_cost_per_1k: 0.00015
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 65536
+                  has_min_value: true
+                  has_max_value: true
+              publisher: inception
+              release_date: "2026-09-08"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              canonical_model_id: inclusionai/ling-3.0-flash-sante:free
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: 'inclusionAI: Ling 3.0 Flash Sante (free) (OpenRouter)'
+              input_cost_per_1k: 0
+              input_modalities:
+                - text
+              max_output_tokens: 32768
+              max_tokens: 262144
+              name: inclusionai/ling-3.0-flash-sante:free
+              output_cost_per_1k: 0
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 32768
+                  has_min_value: true
+                  has_max_value: true
+              publisher: inclusionai
+              release_date: "2026-09-04"
+              status: stable
+              structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 4.2e-06
+              canonical_model_id: inclusionai/ling-3.0-flash-vl
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'inclusionAI: Ling 3.0 Flash VL (OpenRouter)'
+              input_cost_per_1k: 2.1e-05
+              input_modalities:
+                - text
+                - image
+                - video
+              max_output_tokens: 32768
+              max_tokens: 262144
+              name: inclusionai/ling-3.0-flash-vl
+              output_cost_per_1k: 6.16e-05
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 32768
+                  has_min_value: true
+                  has_max_value: true
+              publisher: inclusionai
+              release_date: "2026-09-10"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 5e-05
+              canonical_model_id: inference-net/schematron-v2-small
+              capabilities:
+                - chat
+              display_name: 'Inference.net: Schematron V2 Small (OpenRouter)'
+              input_cost_per_1k: 5e-05
+              input_modalities:
+                - text
+              max_output_tokens: 4096
+              max_tokens: 128000
+              name: inference-net/schematron-v2-small
+              output_cost_per_1k: 0.00023
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 4096
+                  has_min_value: true
+                  has_max_value: true
+              publisher: inference-net
+              release_date: "2026-09-12"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 3e-05
+              canonical_model_id: inference-net/schematron-v2-turbo
+              capabilities:
+                - chat
+              display_name: 'Inference.net: Schematron V2 Turbo (OpenRouter)'
+              input_cost_per_1k: 3e-05
+              input_modalities:
+                - text
+              max_output_tokens: 8192
+              max_tokens: 128000
+              name: inference-net/schematron-v2-turbo
+              output_cost_per_1k: 0.00015
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 8192
+                  has_min_value: true
+                  has_max_value: true
+              publisher: inference-net
+              release_date: "2026-09-12"
+              status: stable
+              structured_output: true
+              variants: []
             - canonical_model_id: meta/llama-3.3-70b-instruct
               capabilities:
                 - chat
@@ -20198,6 +21116,40 @@ providers:
               release_date: "2026-08-05"
               status: stable
               structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.00015
+              canonical_model_id: meta/muse-spark-1.3
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Meta: Muse Spark 1.3 (OpenRouter)'
+              input_cost_per_1k: 0.00125
+              input_modalities:
+                - text
+                - image
+                - video
+                - pdf
+              max_output_tokens: 943718
+              max_tokens: 1048576
+              name: meta/muse-spark-1.3
+              output_cost_per_1k: 0.00425
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 943718
+                  has_min_value: true
+                  has_max_value: true
+              publisher: meta
+              release_date: "2026-09-02"
+              status: stable
+              structured_output: true
               variants: []
             - cache_read_cost_per_1k: 6e-05
               canonical_model_id: minimax/minimax-m3
@@ -20531,6 +21483,69 @@ providers:
                   description: Maximum available reasoning depth for the model.
                   parameters:
                     reasoning_effort: max
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 2.5e-06
+              canonical_model_id: nex-agi/nex-n2.5-mini
+              capabilities:
+                - chat
+                - vision
+                - reasoning
+              display_name: 'Nex AGI: Nex-N2.5-Mini (OpenRouter)'
+              input_cost_per_1k: 2.5e-05
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 235929
+              max_tokens: 262144
+              name: nex-agi/nex-n2.5-mini
+              output_cost_per_1k: 0.0001
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 235929
+                  has_min_value: true
+                  has_max_value: true
+              publisher: nex-agi
+              release_date: "2026-09-08"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 1.5e-05
+              canonical_model_id: nex-agi/nex-n2.5-pro
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Nex AGI: Nex-N2.5-Pro (OpenRouter)'
+              input_cost_per_1k: 7.5e-05
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 235929
+              max_tokens: 262144
+              name: nex-agi/nex-n2.5-pro
+              output_cost_per_1k: 0.00025
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 235929
+                  has_min_value: true
+                  has_max_value: true
+              publisher: nex-agi
+              release_date: "2026-09-08"
+              status: stable
+              structured_output: true
+              variants: []
             - cache_read_cost_per_1k: 0.0002
               canonical_model_id: nvidia/nemotron-3-ultra-550b-a55b
               capabilities:
@@ -21531,6 +22546,234 @@ providers:
                   description: Deeper reasoning for complex analysis and coding.
                   parameters:
                     reasoning_effort: high
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.001
+              cache_write_cost_per_1k: 0.0125
+              canonical_model_id: openai/gpt-6-astra-pro
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'OpenAI: GPT-6 Astra Pro (OpenRouter)'
+              input_cost_per_1k: 0.01
+              input_modalities:
+                - pdf
+                - image
+                - text
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
+              max_output_tokens: 128000
+              max_tokens: 1050000
+              name: openai/gpt-6-astra-pro
+              output_cost_per_1k: 0.05
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: openai
+              release_date: "2026-09-04"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.001
+              cache_write_cost_per_1k: 0.0125
+              canonical_model_id: openai/gpt-6-astra
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'OpenAI: GPT-6 Astra (OpenRouter)'
+              input_cost_per_1k: 0.01
+              input_modalities:
+                - pdf
+                - image
+                - text
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
+              max_output_tokens: 128000
+              max_tokens: 1050000
+              name: openai/gpt-6-astra
+              output_cost_per_1k: 0.05
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: openai
+              release_date: "2026-09-04"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 1e-05
+              cache_write_cost_per_1k: 0.000125
+              canonical_model_id: openai/gpt-6-luna-pro
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'OpenAI: GPT-6 Luna Pro (OpenRouter)'
+              input_cost_per_1k: 0.0001
+              input_modalities:
+                - pdf
+                - image
+                - text
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
+              max_output_tokens: 128000
+              max_tokens: 1050000
+              name: openai/gpt-6-luna-pro
+              output_cost_per_1k: 0.0005
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: openai
+              release_date: "2026-09-22"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 1e-05
+              cache_write_cost_per_1k: 0.000125
+              canonical_model_id: openai/gpt-6-luna
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'OpenAI: GPT-6 Luna (OpenRouter)'
+              input_cost_per_1k: 0.0001
+              input_modalities:
+                - pdf
+                - image
+                - text
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
+              max_output_tokens: 128000
+              max_tokens: 1050000
+              name: openai/gpt-6-luna
+              output_cost_per_1k: 0.0005
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: openai
+              release_date: "2026-09-22"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0002
+              cache_write_cost_per_1k: 0.0025
+              canonical_model_id: openai/gpt-6-sol-pro
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'OpenAI: GPT-6 Sol Pro (OpenRouter)'
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - pdf
+                - image
+                - text
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
+              max_output_tokens: 128000
+              max_tokens: 1050000
+              name: openai/gpt-6-sol-pro
+              output_cost_per_1k: 0.01
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: openai
+              release_date: "2026-09-22"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0002
+              cache_write_cost_per_1k: 0.0025
+              canonical_model_id: openai/gpt-6-sol
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'OpenAI: GPT-6 Sol (OpenRouter)'
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - pdf
+                - image
+                - text
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
+              max_output_tokens: 128000
+              max_tokens: 1050000
+              name: openai/gpt-6-sol
+              output_cost_per_1k: 0.01
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: openai
+              release_date: "2026-09-22"
+              status: stable
+              structured_output: true
+              variants: []
             - canonical_model_id: openai/text-embedding-3-large
               capabilities:
                 - embeddings
@@ -21566,6 +22809,71 @@ providers:
               publisher: openai
               status: stable
               structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              canonical_model_id: perceptron/perceptron-mk1.5
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Perceptron: Perceptron Mk1.5 (OpenRouter)'
+              input_cost_per_1k: 0.00015
+              input_modalities:
+                - text
+                - image
+                - video
+                - audio
+              max_output_tokens: 8192
+              max_tokens: 36864
+              name: perceptron/perceptron-mk1.5
+              output_cost_per_1k: 0.0015
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 8192
+                  has_min_value: true
+                  has_max_value: true
+              publisher: perceptron
+              release_date: "2026-09-25"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 3.75e-05
+              canonical_model_id: prism-ml/ternary-bonsai-2-27b
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'PrismML: Ternary Bonsai 2 27B (OpenRouter)'
+              input_cost_per_1k: 7.5e-05
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 32768
+              max_tokens: 262144
+              name: prism-ml/ternary-bonsai-2-27b
+              output_cost_per_1k: 0.0005
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 32768
+                  has_min_value: true
+                  has_max_value: true
+              publisher: prism-ml
+              release_date: "2026-09-18"
+              status: stable
+              structured_output: true
               variants: []
             - cache_read_cost_per_1k: 0.000295
               cache_write_cost_per_1k: 0.00184375
@@ -21814,6 +23122,73 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.00025
+              cache_write_cost_per_1k: 0.0025
+              canonical_model_id: qwen/qwen3.8-max-0902
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Qwen: Qwen3.8 Max (0902) (OpenRouter)'
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - text
+                - image
+                - video
+              max_output_tokens: 131072
+              max_tokens: 1000000
+              name: qwen/qwen3.8-max-0902
+              output_cost_per_1k: 0.006
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: qwen
+              release_date: "2026-09-03"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0005
+              canonical_model_id: qwen/qwen3.8-max-prime
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Qwen: Qwen3.8 Max Prime (OpenRouter)'
+              input_cost_per_1k: 0.004
+              input_modalities:
+                - text
+                - image
+                - video
+              max_output_tokens: 131072
+              max_tokens: 1000000
+              name: qwen/qwen3.8-max-prime
+              output_cost_per_1k: 0.012
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: qwen
+              release_date: "2026-09-23"
+              status: stable
+              structured_output: true
+              variants: []
             - cache_read_cost_per_1k: 0.00025
               cache_write_cost_per_1k: 0.0025
               canonical_model_id: qwen/qwen3.8-max
@@ -21877,6 +23252,110 @@ providers:
               release_date: "2026-08-03"
               status: stable
               structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 1.6e-05
+              canonical_model_id: qwen/qwen3.8-omni-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Qwen: Qwen3.8 Omni Flash (OpenRouter)'
+              input_cost_per_1k: 0.00015
+              input_modalities:
+                - text
+                - image
+                - audio
+                - video
+              max_output_tokens: 131072
+              max_tokens: 1000000
+              name: qwen/qwen3.8-omni-flash
+              output_cost_per_1k: 0.00047
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: qwen
+              release_date: "2026-09-21"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.00025
+              canonical_model_id: sakana/fugu-max
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Sakana: Fugu Max (OpenRouter)'
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - text
+                - image
+                - pdf
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: sakana/fugu-max
+              output_cost_per_1k: 0.006
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: sakana
+              release_date: "2026-09-11"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0005
+              canonical_model_id: sakana/fugu-ultra-v2
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Sakana: Fugu Ultra v2 (OpenRouter)'
+              input_cost_per_1k: 0.005
+              input_modalities:
+                - text
+                - image
+                - pdf
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 1.5
+              long_context_threshold_tokens: 272000
+              max_output_tokens: 128000
+              max_tokens: 1000000
+              name: sakana/fugu-ultra-v2
+              output_cost_per_1k: 0.03
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 128000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: sakana
+              release_date: "2026-09-11"
+              status: stable
+              structured_output: true
               variants: []
             - cache_read_cost_per_1k: 0.00015
               canonical_model_id: sakana/sakana-namazu
@@ -22249,6 +23728,67 @@ providers:
                   description: Maximum available reasoning depth for the model.
                   parameters:
                     reasoning_effort: max
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.00025
+              canonical_model_id: unbiased/pareto
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+              display_name: Pareto (OpenRouter)
+              input_cost_per_1k: 0.0025
+              input_modalities:
+                - text
+                - image
+              max_output_tokens: 131072
+              max_tokens: 262144
+              name: unbiased/pareto
+              output_cost_per_1k: 0.0075
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: unbiased
+              release_date: "2026-09-17"
+              status: stable
+              structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 5e-06
+              canonical_model_id: upstage/solar-mini4
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: 'Upstage: Solar Mini 4 (OpenRouter)'
+              input_cost_per_1k: 5e-05
+              input_modalities:
+                - text
+              max_output_tokens: 131072
+              max_tokens: 524288
+              name: upstage/solar-mini4
+              output_cost_per_1k: 0.0002
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: upstage
+              release_date: "2026-09-23"
+              status: stable
+              structured_output: true
+              variants: []
             - cache_read_cost_per_1k: 6e-06
               canonical_model_id: upstage/solar-pro4
               capabilities:
@@ -22514,6 +24054,43 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0005
+              canonical_model_id: xai/grok-4.7
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'SpaceXAI: Grok 4.7 (OpenRouter)'
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - text
+                - image
+                - pdf
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 2
+              long_context_threshold_tokens: 200000
+              max_output_tokens: 450000
+              max_tokens: 500000
+              name: x-ai/grok-4.7
+              output_cost_per_1k: 0.006
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 450000
+                  has_min_value: true
+                  has_max_value: true
+              publisher: xai
+              release_date: "2026-09-21"
+              status: stable
+              structured_output: true
+              variants: []
             - canonical_model_id: xai/grok-4
               capabilities:
                 - chat
@@ -22571,6 +24148,108 @@ providers:
               publisher: xai
               status: stable
               structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 2.8e-06
+              canonical_model_id: xiaomi/mimo-v2.6-flash
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Xiaomi: MiMo-V2.6-Flash (OpenRouter)'
+              input_cost_per_1k: 0.00014
+              input_modalities:
+                - text
+                - image
+                - video
+                - audio
+              max_output_tokens: 131072
+              max_tokens: 1048576
+              name: xiaomi/mimo-v2.6-flash
+              output_cost_per_1k: 0.00028
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: xiaomi
+              release_date: "2026-09-21"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 3.6e-05
+              canonical_model_id: xiaomi/mimo-v2.6-pro-ultraspeed
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Xiaomi: MiMo-V2.6-Pro-UltraSpeed (OpenRouter)'
+              input_cost_per_1k: 0.00435
+              input_modalities:
+                - text
+                - image
+                - video
+                - audio
+              max_output_tokens: 131072
+              max_tokens: 1048576
+              name: xiaomi/mimo-v2.6-pro-ultraspeed
+              output_cost_per_1k: 0.0087
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: xiaomi
+              release_date: "2026-09-21"
+              status: stable
+              structured_output: true
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 3.6e-06
+              canonical_model_id: xiaomi/mimo-v2.6-pro
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Xiaomi: MiMo-V2.6-Pro (OpenRouter)'
+              input_cost_per_1k: 0.000435
+              input_modalities:
+                - text
+                - image
+                - video
+                - audio
+              max_output_tokens: 131072
+              max_tokens: 1050000
+              name: xiaomi/mimo-v2.6-pro
+              output_cost_per_1k: 0.00087
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: xiaomi
+              release_date: "2026-09-21"
+              status: stable
+              structured_output: true
               variants: []
             - cache_read_cost_per_1k: 0.000221
               canonical_model_id: zai/glm-5.2
@@ -22648,6 +24327,69 @@ providers:
                   description: Extended reasoning for long-horizon agentic work.
                   parameters:
                     reasoning_effort: xhigh
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 9e-05
+              canonical_model_id: zai/glm-5.3-flashx
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: 'Z.ai: GLM 5.3 FlashX (OpenRouter)'
+              input_cost_per_1k: 0.00037
+              input_modalities:
+                - text
+                - image
+                - video
+              max_output_tokens: 131072
+              max_tokens: 1048576
+              name: z-ai/glm-5.3-flashx
+              output_cost_per_1k: 0.00125
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: zai
+              release_date: "2026-09-18"
+              status: stable
+              structured_output: false
+              variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.00056
+              canonical_model_id: zai/glm-5.3-prime
+              capabilities:
+                - chat
+                - function_calling
+                - reasoning
+              display_name: 'Z.ai: GLM 5.3 Prime (OpenRouter)'
+              input_cost_per_1k: 0.0028
+              input_modalities:
+                - text
+              max_output_tokens: 131072
+              max_tokens: 1000000
+              name: z-ai/glm-5.3-prime
+              output_cost_per_1k: 0.0088
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 131072
+                  has_min_value: true
+                  has_max_value: true
+              publisher: zai
+              release_date: "2026-09-23"
+              status: stable
+              structured_output: false
+              variants: []
             - cache_read_cost_per_1k: 0.00026
               canonical_model_id: zai/glm-5.3
               capabilities:
@@ -26275,6 +28017,30 @@ providers:
                   parameters:
                     reasoning_effort: max
         name: Together AI
+    typesafe:
+        base_url: https://api.typesafe.ai/v1
+        models:
+            - added_in_version: 2.10.0
+              api_type: systemone
+              canonical_model_id: typesafe/jev-1.13.0
+              capabilities:
+                - decisions
+              display_name: Jev 1.13
+              input_cost_per_1k: 4.2e-05
+              input_modalities:
+                - text
+              max_output_tokens: 0
+              max_tokens: 64000
+              name: jev-1.13.0
+              output_cost_per_1k: 0
+              output_modalities:
+                - json
+              parameters: []
+              publisher: typesafe
+              status: stable
+              structured_output: false
+              variants: []
+        name: TypeSafe AI
     vertex-ai:
         base_url: https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}
         models:
@@ -28183,6 +29949,66 @@ providers:
               status: stable
               structured_output: false
               variants: []
+            - added_in_version: 2.9.0
+              cache_read_cost_per_1k: 0.0005
+              canonical_model_id: xai/grok-4.7
+              capabilities:
+                - chat
+                - function_calling
+                - vision
+                - reasoning
+              display_name: Grok 4.7
+              input_cost_per_1k: 0.002
+              input_modalities:
+                - text
+                - image
+              long_context_cache_multiplier: 2
+              long_context_input_multiplier: 2
+              long_context_output_multiplier: 2
+              long_context_threshold_tokens: 200000
+              max_output_tokens: 500000
+              max_tokens: 500000
+              name: grok-4.7
+              output_cost_per_1k: 0.006
+              output_modalities:
+                - text
+              parameters:
+                - key: max_output_tokens
+                  display_name: Max output tokens
+                  type: integer
+                  min_value: 1
+                  max_value: 500000
+                  has_min_value: true
+                  has_max_value: true
+                - key: reasoning_effort
+                  display_name: Reasoning effort
+                  type: enum
+                  options:
+                    - low
+                    - medium
+                    - high
+                    - xhigh
+              publisher: xai
+              release_date: "2026-09-21"
+              status: stable
+              structured_output: false
+              variants:
+                - id: low
+                  display_name: Low reasoning
+                  parameters:
+                    reasoning_effort: low
+                - id: medium
+                  display_name: Medium reasoning
+                  parameters:
+                    reasoning_effort: medium
+                - id: high
+                  display_name: High reasoning
+                  parameters:
+                    reasoning_effort: high
+                - id: xhigh
+                  display_name: Xhigh reasoning
+                  parameters:
+                    reasoning_effort: xhigh
             - canonical_model_id: xai/grok-4
               capabilities:
                 - chat

@@ -706,7 +706,7 @@ func (s *Server) buildTrooperLoopInput(
 	}
 
 	// Sandbox config: always enabled for troopers, persistent, reuses provisioned sandbox
-	spawnConfig := agenttools.ParseSpawnConfig(agentConfig)
+	spawnConfig := agenttools.PlanSpawnConfig(ctx, agenttools.ParseSpawnConfig(agentConfig))
 	sandboxConfig := sandbox.SandboxConfig{
 		Enabled:        true,
 		Persistent:     true,

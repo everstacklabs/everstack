@@ -149,6 +149,11 @@ func (h *Handler) HandleConfigureProvider(ctx context.Context, cmd provider.Conf
 			return nil, fmt.Errorf("failed to save initial API key: %w", err)
 		}
 	} else if inputKey != "" {
+		// An unnamed key is stored as the config's single replace-in-place
+		// "Config API Key" row. Its source='config' label drives that upsert
+		// and the modify/delete guards below, not billing: this handler is
+		// always tenant-scoped, so the row is tenant-owned and the gateway
+		// serves it as BYOK (provider_api_keys.BillingSource).
 		configKey := &provider_api_keys.ProviderAPIKey{
 			ProviderConfigID: config.ID,
 			KeyName:          "Config API Key",

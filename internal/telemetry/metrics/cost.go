@@ -24,6 +24,13 @@ type CostDetails struct {
 	InputCost  float64
 	CachedCost float64
 	OutputCost float64
+
+	// Priceable is true only when the model resolved in the catalog with a
+	// positive input or output rate. A model missing from the catalog, or
+	// listed with no rate at all, is not priceable: the wallet must never
+	// serve it on a platform key, and never "debit zero" for it
+	// (docs/design/prepaid-credits-v2.md section 5, "Unpriced models").
+	Priceable bool
 }
 
 // CostCalculator provides cost calculation using the model catalog
@@ -186,6 +193,7 @@ func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, i
 	totalCost := inputCost + cachedCost + outputCost
 
 	return CostDetails{
+		Priceable:        modelDef.InputCostPer1k > 0 || modelDef.OutputCostPer1k > 0,
 		EstimatedUSD:     totalCost,
 		SavingsUSD:       0,
 		PricingModel:     "pay_per_token",
@@ -197,6 +205,24 @@ func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, i
 		CachedCost:       cachedCost,
 		OutputCost:       outputCost,
 	}
+}
+
+// IsPriced reports whether provider/model resolves in the catalog with a
+// positive rate, i.e. whether a platform-key attempt on it can be billed. It
+// is the pre-dispatch check the billing middleware fails closed on.
+func (cc *CostCalculator) IsPriced(provider, model string) bool {
+	if cc == nil {
+		return false
+	}
+	models := cc.models()
+	if models == nil {
+		return false
+	}
+	def, _, found := resolveCatalogModel(models, provider, model)
+	if !found || def == nil {
+		return false
+	}
+	return def.InputCostPer1k > 0 || def.OutputCostPer1k > 0
 }
 
 func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalog.ModelDefinition, string, bool) {

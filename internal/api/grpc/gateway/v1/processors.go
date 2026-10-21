@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/database"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
@@ -30,6 +31,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 )
 
 // Provider latency EWMA in milliseconds (alpha≈0.2 via integer smoothing)
@@ -56,6 +58,10 @@ func ProviderLatencyMsEWMA() int64 { return atomic.LoadInt64(&providerLatencyMsE
 
 // Shared handler for ChatCompletion across Connect & gRPC
 func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.ChatCompletionRequest, send func(*gatewaypb.ChatCompletionResponse) error) (err error) {
+	// Every exit: an upstream provider failure leaves with the matching
+	// status (a provider 400 is the caller's 400, not our 500).
+	defer func() { err = providerErrorToConnect(err) }()
+
 	// Per-tenant function-calling gate. Reject if the request includes
 	// `tools` while the tenant has function calling disabled. The chat
 	// itself still works without tools so we don't block the whole call.
@@ -108,8 +114,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 	}()
 
-	meter := newInferenceMeter(ctx, base, correlationID)
-	defer meter.settle(ctx)
+	// Wallet metering happens at provider dispatch (internal/providers/billing):
+	// every attempt this handler makes, including fallback and parallel-race
+	// losers and every tool-loop iteration, is its own settle unit there.
 
 	// Tag trace span with tenant_id for cloud instance isolation
 	if tid := database.TenantSchemaFromContext(ctx); tid != "" {
@@ -160,6 +167,15 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			err := connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no default model configured - please specify a model in the request or configure a default provider"))
 			span.RecordError(err)
 			span.SetStatus(codes.Error, "no default model configured")
+			return err
+		}
+	}
+
+	if model == "auto" {
+		normalized := toGatewayRequest(req)
+		state := decisionChatState(normalized.Messages, len(req.GetTools()) > 0)
+		model, err = base.selectDecisionRoute(ctx, model, state)
+		if err != nil {
 			return err
 		}
 	}
@@ -450,8 +466,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				)
 				attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
-				meter.record(streamUsage.KeySource, costDetails.EstimatedUSD)
-
 				base.recordUsageMetrics(
 					int64(streamUsage.PromptTokens),
 					int64(streamUsage.CompletionTokens),
@@ -463,18 +477,33 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 
 		var lastErr error
-		for _, step := range steps {
-			for _, alias := range step.Aliases {
+		streamDispatches := 0
+		for si, step := range steps {
+			for ai, alias := range step.Aliases {
 				attempts := step.MaxAttempts
 				if attempts <= 0 {
 					attempts = 1
 				}
 				for a := 1; a <= attempts; a++ {
 					start := time.Now()
-					tx := ctx
+					// The request's first try, a fallback target's first
+					// try, then the repeats the customer's max_attempts
+					// allows.
+					kind := billingmeter.KindFallback
+					switch {
+					case a > 1:
+						kind = billingmeter.KindRetry
+					case streamDispatches == 0:
+						kind = billingmeter.KindPrimary
+					}
+					streamDispatches++
+					// Nothing is configured after the last repeat of the last
+					// target: a failure there is interrupted, not a fallback.
+					last := si == len(steps)-1 && ai == len(step.Aliases)-1 && a == attempts
+					tx := billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, kind), last)
 					var cancel context.CancelFunc = func() {}
 					if step.TimeoutMs > 0 {
-						tx, cancel = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
+						tx, cancel = context.WithTimeout(tx, time.Duration(step.TimeoutMs)*time.Millisecond)
 					}
 					r := requestForModel(alias)
 					err := gw.HandleChatStream(tx, base.routerFor(ctx), r, captureSend)
@@ -505,10 +534,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						"elapsed_ms", elapsed.Milliseconds(),
 						"retryable", retrypolicy.IsRetryable(err),
 					).Warn("stream attempt failed")
-
 					// If auth error on first attempt, try key rotation before giving up on this alias
 					if a == 1 && retrypolicy.IsAuthenticationError(err) {
 						logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "error", err.Error()).Info("gateway: stream auth error, attempting key rotation")
+						authErr := err
 						maxKeyRotations := 10
 						for keyRotation := 0; keyRotation < maxKeyRotations; keyRotation++ {
 							rotated, currentKeyID := base.attemptKeyRotation(ctx, alias)
@@ -521,10 +550,12 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 							// Retry with rotated key
 							logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream retrying with rotated key")
-							tx2 := ctx
+							// A retry the platform makes for its own reasons:
+							// if it fails it is recorded and never charged.
+							tx2 := billingmeter.WithAttemptKind(ctx, billingmeter.KindPlatformRetry)
 							var cancel2 context.CancelFunc = func() {}
 							if step.TimeoutMs > 0 {
-								tx2, cancel2 = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
+								tx2, cancel2 = context.WithTimeout(tx2, time.Duration(step.TimeoutMs)*time.Millisecond)
 							}
 							r2 := requestForModel(alias)
 							err = gw.HandleChatStream(tx2, base.routerFor(ctx), r2, captureSend)
@@ -546,8 +577,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							}
 							logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream key rotation failed")
 						}
-						// After all rotations, update lastErr and break to next alias
-						lastErr = err
+						// After all rotations, update lastErr and break to next alias.
+						// Keep the original auth failure: the last key's error alone
+						// can hide why the first one was rejected.
+						lastErr = keyRotationError(authErr, err)
 						break
 					}
 
@@ -575,6 +608,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	// Fast-path: Check caches for non-streaming requests
 	isStreaming := req.Stream != nil && *req.Stream
+	// One cache view of the request: its fingerprints are computed once and
+	// shared by the exact/semantic lookups and the async stores.
+	cacheReq := &grpcRequestAdapter{req: req}
 	logger.WithFields(
 		"is_streaming", isStreaming,
 		"correlation_id", correlation.GetCorrelationID(ctx),
@@ -611,7 +647,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			exactChecked = true
 			telemetry.AddSpanEvent(cacheSpan, attrs.EventCacheExactLookup)
 
-			if cached, found := engine.GetCachedResponse(&grpcRequestAdapter{req}); found {
+			if cached, found := engine.GetCachedResponseWithContext(cacheCtx, cacheReq); found {
 				exactHit = true
 				exactDurationMs = time.Since(exactStart).Milliseconds()
 				engine.RecordFastPathRequest()
@@ -745,7 +781,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						"correlation_id", correlation.GetCorrelationID(ctx),
 					).Info("Checking semantic cache")
 
-					if cached, found := engine.GetSemanticCachedResponseWithContext(cacheCtx, queryText); found {
+					if cached, found := engine.GetSemanticCachedResponseWithContext(cacheCtx, cacheReq, queryText); found {
 						semanticHit = true
 						semanticDurationMs = time.Since(semanticStart).Milliseconds()
 						engine.RecordFastPathRequest()
@@ -877,7 +913,14 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	}
 
 	requestedModel := model // Store for fallback tracking
-	resp, err := gw.HandleChat(ctx, base.routerFor(ctx), norm)
+	// Every dispatch below tags its attempt (billingmeter.AttemptKind, Race)
+	// so the metering seam records why it was made: that decides its role in
+	// billing.inference_attempts and whether a failed attempt is charged.
+	// A failed first try (or tool-loop turn) falls back only when a fallback
+	// target is configured; otherwise it is interrupted.
+	primaryCtx := billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, billingmeter.KindPrimary),
+		!hasFallbackTarget(base.fallbackPlan(ctx), model))
+	resp, err := gw.HandleChat(primaryCtx, base.routerFor(ctx), norm)
 
 	// Tool Loop: Execute serverless functions if response contains tool calls
 	// This loop continues until the LLM returns a response without tool calls
@@ -922,7 +965,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		norm.ToolChoice = nil
 
 		// Re-invoke the LLM with the updated conversation
-		resp, err = gw.HandleChat(ctx, base.routerFor(ctx), norm)
+		resp, err = gw.HandleChat(primaryCtx, base.routerFor(ctx), norm)
 
 		// Add telemetry for tool loop iteration
 		span.AddEvent("tool_loop_iteration", trace.WithAttributes(
@@ -1009,8 +1052,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
-		meter.record(resp.KeySource, costDetails.EstimatedUSD)
-
 		// Record Prometheus metrics for tokens and cost
 		fpmetrics.RecordTokens(int64(resp.Usage.PromptTokens), int64(resp.Usage.CompletionTokens))
 		inputCostRatio := 0.3 // Roughly 30% input, 70% output for most models
@@ -1065,6 +1106,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				// Create a detached context that won't be cancelled when request completes
 				traceCtx := telemetry.GetTraceContext(ctx)
 				parentSpanContext := span.SpanContext()
+				// Cache entries are tenant-owned: carry the authenticated
+				// tenant into the detached context or nothing is stored.
+				cacheTenantID := contextkeys.ExtractTenantID(ctx)
 
 				go func() {
 					if !isValidCachedChatResponse(resp) {
@@ -1080,6 +1124,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					asyncCtx := trace.ContextWithRemoteSpanContext(context.Background(), parentSpanContext)
 					asyncCtx = correlation.WithCorrelationID(asyncCtx, corrID)
 					asyncCtx = telemetry.WithTraceContext(asyncCtx, traceCtx)
+					if cacheTenantID != "" {
+						asyncCtx = contextkeys.WithTenantID(asyncCtx, cacheTenantID)
+					}
 
 					// Start async cache storage span as a child of the parent span
 					asyncCtx, asyncSpan := telemetry.StartCacheStoreSpan(asyncCtx, "async")
@@ -1096,7 +1143,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						}
 
 						// Store in exact cache with context
-						engine.CacheResponseWithContext(asyncCtx, &grpcRequestAdapter{req}, cachedResp)
+						engine.CacheResponseWithContext(asyncCtx, cacheReq, cachedResp)
 						logger.WithFields("correlation_id", corrID).Info("Stored response in exact cache")
 
 						// Also store in semantic cache for similarity matching
@@ -1109,7 +1156,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							).Info("Fast-path: about to store in semantic cache")
 
 							if queryText != "" {
-								engine.CacheSemanticResponseWithContext(asyncCtx, queryText, cachedResp)
+								engine.CacheSemanticResponseWithContext(asyncCtx, cacheReq, queryText, cachedResp)
 								logger.WithFields(
 									"correlation_id", corrID,
 									"query_text", queryText,
@@ -1166,6 +1213,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			attribute.String("provider", telemetry.GetProviderForModel(model)),
 			attribute.String("reason", "auth_error"))
 
+		authErr := err
+
 		// Try rotating through all available keys for this provider
 		maxKeyRotations := 10 // Prevent infinite loop
 		keysTried := 0
@@ -1187,7 +1236,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 			// Retry with rotated provider
 			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1).Info("gateway: retrying with rotated key")
-			resp, err = gw.HandleChat(ctx, base.routerFor(ctx), norm)
 			if err == nil {
 				// Success! Clear the failed key marker for next request
 				if currentKeyID != "" {
@@ -1213,6 +1261,10 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1, "error", err.Error()).Info("gateway: key rotation attempt failed")
 		}
 
+		// Keep the original auth failure alongside whatever the rotated keys
+		// returned, so the actionable error is not replaced by a later one.
+		err = keyRotationError(authErr, err)
+
 		// Record key rotation completion if we exhausted keys without success
 		if !rotationSuccess && keysTried > 0 {
 			attrs.SetKeyRotationMetrics(span, keysTried, "auth_error", false, 0, keysTried, time.Since(keyRotationStart).Milliseconds())
@@ -1236,7 +1288,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 	// User info already extracted earlier for OTEL logging
 
-	for _, step := range plan {
+	for si, step := range plan {
 		if len(step.Aliases) == 0 {
 			continue
 		}
@@ -1250,44 +1302,41 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				tx, cancel = context.WithCancel(ctx)
 			}
 			defer cancel()
-			resCh := make(chan gw.ChatCompletionResponse, 1)
-			errCh := make(chan error, len(step.Aliases))
 			cfg := telemetry.GetGlobalTracingConfig()
-			for i, alias := range step.Aliases {
-				al := alias
-				attemptNum := int(fallbackAttempts) + i + 1
-				go func(attemptIdx int) {
-					r := requestForModel(al)
+			// The race decides which leg is served; every leg is recorded
+			// (served or race_loser) and charged for what it generated.
+			race := billingmeter.NewRace()
+			defer race.Close()
+			legBase := int(fallbackAttempts)
+			rr, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (gw.ChatCompletionResponse, error) {
+				al := step.Aliases[leg]
+				r := requestForModel(al)
 
-					// Create fallback span for this parallel attempt if tracing is enabled
-					var fallbackCtx context.Context = tx
-					var fallbackSpan trace.Span
-					if cfg != nil && cfg.TraceFallbacks {
-						fallbackCtx, fallbackSpan = telemetry.StartFallbackSpan(tx, attemptIdx, step.Name+" (parallel)",
-							telemetry.WithRequestID(correlationID),
-							telemetry.WithModel(al))
-						defer fallbackSpan.End()
-					}
+				// Create fallback span for this parallel attempt if tracing is enabled
+				fallbackCtx := legCtx
+				var fallbackSpan trace.Span
+				if cfg != nil && cfg.TraceFallbacks {
+					fallbackCtx, fallbackSpan = telemetry.StartFallbackSpan(fallbackCtx, legBase+leg+1, step.Name+" (parallel)",
+						telemetry.WithRequestID(correlationID),
+						telemetry.WithModel(al))
+					defer fallbackSpan.End()
+				}
 
-					if rr, e := gw.HandleChat(fallbackCtx, base.routerFor(ctx), r); e == nil {
-						if fallbackSpan != nil {
-							fallbackSpan.SetStatus(codes.Ok, "parallel fallback succeeded")
-						}
-						select {
-						case resCh <- rr:
-						default:
-						}
-					} else {
-						if fallbackSpan != nil {
-							telemetry.RecordError(fallbackSpan, e)
-						}
-						errCh <- e
+				rr, e := gw.HandleChat(fallbackCtx, base.routerFor(ctx), r)
+				if e != nil {
+					if fallbackSpan != nil {
+						telemetry.RecordError(fallbackSpan, e)
 					}
-				}(attemptNum)
-			}
-			select {
-			case rr := <-resCh:
-				cancel()
+					return rr, fmt.Errorf("%s: %w", al, e)
+				}
+				if fallbackSpan != nil {
+					fallbackSpan.SetStatus(codes.Ok, "parallel fallback succeeded")
+				}
+				return rr, nil
+			})
+			won := raceErr == nil
+			cancel()
+			if won {
 				fallbackAttempts++
 				durationMs := time.Since(fallbackStartTime).Milliseconds()
 				logger.WithFields(
@@ -1310,14 +1359,21 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				span.SetStatus(codes.Ok, "fallback succeeded")
 
 				return send(attachFallbackInfo(toProtoResponse(rr), requestedModel, rr.Model, step.Name, fallbackAttempts))
-			case <-tx.Done():
-				// timeout/cancel without success; proceed to next step
-				cancel()
 			}
+			// No winner; proceed to next step, keeping the legs' failures on
+			// the error the request returns if nothing later succeeds.
+			logger.WithFields(
+				"requested_model", requestedModel,
+				"fallback_reason", step.Name,
+				"legs", len(step.Aliases),
+				"error", raceErr.Error(),
+				"correlation_id", correlationID,
+			).Warn("gateway: parallel fallback step had no winner")
+			err = withRaceFailure(err, step.Name, raceErr)
 			continue
 		}
 		// priority / round_robin already expanded into single-alias steps
-		for _, alias := range step.Aliases {
+		for ai, alias := range step.Aliases {
 			if alias == "" || alias == model {
 				continue
 			}
@@ -1327,10 +1383,17 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			}
 			var last error
 			for a := 1; a <= attempts; a++ {
-				var tx context.Context = ctx
+				// The first try of a fallback target, then the repeats the
+				// customer's max_attempts allows.
+				kind := billingmeter.KindFallback
+				if a > 1 {
+					kind = billingmeter.KindRetry
+				}
+				final := si == len(plan)-1 && ai == len(step.Aliases)-1 && a == attempts
+				var tx context.Context = billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, kind), final)
 				var cancel context.CancelFunc = func() {}
 				if step.TimeoutMs > 0 {
-					tx, cancel = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
+					tx, cancel = context.WithTimeout(tx, time.Duration(step.TimeoutMs)*time.Millisecond)
 				}
 				start := time.Now()
 				r := requestForModel(alias)
@@ -1657,7 +1720,6 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 
 	// Primary provider call
 	norm := gw.EmbeddingsRequest{Model: model, Input: inputText}
-	resp, err := gw.HandleEmbeddings(ctx, base.routerFor(ctx), norm)
 	if err == nil {
 		// Start response processing span
 		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
@@ -1796,24 +1858,22 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		}
 		if step.Strategy == "parallel" && len(step.Aliases) > 1 {
 			tx, cancel := context.WithCancel(ctx)
-			resCh := make(chan gw.EmbeddingsResponse, 1)
-			errCh := make(chan error, len(step.Aliases))
-			for _, alias := range step.Aliases {
-				al := alias
-				go func() {
-					if rr, e := gw.HandleEmbeddings(tx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: al, Input: inputText}); e == nil {
-						select {
-						case resCh <- rr:
-						default:
-						}
-					} else {
-						errCh <- e
-					}
-				}()
+			race := billingmeter.NewRace()
+			defer race.Close()
+			rr, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (gw.EmbeddingsResponse, error) {
+				al := step.Aliases[leg]
+				rr, e := gw.HandleEmbeddings(legCtx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: al, Input: inputText})
+				if e != nil {
+					return rr, fmt.Errorf("%s: %w", al, e)
+				}
+				return rr, nil
+			})
+			won := raceErr == nil
+			cancel()
+			if !won {
+				err = withRaceFailure(err, step.Name, raceErr)
 			}
-			select {
-			case rr := <-resCh:
-				cancel()
+			if won {
 
 				// Record fallback success
 				latencyMs := time.Since(startTime).Milliseconds()
@@ -1858,60 +1918,12 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 						TotalTokens:  int32(fallbackTokens),
 					},
 				})
-			case <-tx.Done():
-				cancel()
 			}
 			continue
 		}
 		for _, alias := range step.Aliases {
 			if alias == "" || alias == model {
 				continue
-			}
-			if rr, e := gw.HandleEmbeddings(ctx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: alias, Input: inputText}); e == nil {
-				// Record fallback success
-				latencyMs := time.Since(startTime).Milliseconds()
-				span.SetAttributes(
-					attribute.Bool("fallback.triggered", true),
-					attribute.String("fallback.model", alias),
-					attribute.Int("llm.embeddings.dimension", len(rr.Embedding)),
-					attribute.Int64("latency_ms", latencyMs),
-				)
-				span.SetStatus(codes.Ok, "fallback succeeded")
-
-				// Calculate tokens for fallback
-				fallbackTokens := len(inputText) / 4
-				if fallbackTokens < 1 {
-					fallbackTokens = 1
-				}
-				if rr.Usage != nil {
-					fallbackTokens = rr.Usage.PromptTokens
-				}
-
-				// Calculate cost for fallback and record usage metrics
-				seqFallbackProvider := base.getProviderForModel(ctx, rr.Model)
-				seqFallbackCost := metrics.CalculateCost(seqFallbackProvider, rr.Model, fallbackTokens, 0, 0)
-				base.recordUsageMetrics(int64(fallbackTokens), 0, seqFallbackCost.EstimatedUSD, 0, false)
-
-				emb := make([]float32, len(rr.Embedding))
-				for i, v := range rr.Embedding {
-					emb[i] = float32(v)
-				}
-				return send(&gatewaypb.EmbeddingsResponse{
-					Object: "list",
-					Data: []*gatewaypb.EmbeddingData{
-						{
-							Object:    "embedding",
-							Embedding: emb,
-							Index:     0,
-						},
-					},
-					Model: rr.Model,
-					Id:    correlationID,
-					Usage: &gatewaypb.EmbeddingsUsage{
-						PromptTokens: int32(fallbackTokens),
-						TotalTokens:  int32(fallbackTokens),
-					},
-				})
 			}
 		}
 	}
@@ -1924,7 +1936,8 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 
 // grpcRequestAdapter adapts gRPC ChatCompletionRequest to the cache.ChatRequest interface.
 type grpcRequestAdapter struct {
-	req *gatewaypb.ChatCompletionRequest
+	req  *gatewaypb.ChatCompletionRequest
+	memo cache.FingerprintMemo
 }
 
 func (a *grpcRequestAdapter) GetModel() string {
@@ -1957,6 +1970,51 @@ func (a *grpcRequestAdapter) GetStream() bool {
 		return *a.req.Stream
 	}
 	return false
+}
+
+// CacheFingerprint is the deterministic wire encoding of the whole request
+// (model, every message and content part, tool calls, sampling, response
+// format, tools, tool choice) with only the stream hint and caller metadata
+// cleared.
+func (a *grpcRequestAdapter) CacheFingerprint() []byte {
+	return a.memo.Exact(func() []byte { return protoCacheFingerprint(a.req, false) })
+}
+
+// SemanticContextFingerprint is CacheFingerprint with the text of the final
+// user message (the semantic query) blanked.
+func (a *grpcRequestAdapter) SemanticContextFingerprint() []byte {
+	return a.memo.Semantic(func() []byte { return protoCacheFingerprint(a.req, true) })
+}
+
+func protoCacheFingerprint(req *gatewaypb.ChatCompletionRequest, blankQuery bool) []byte {
+	if req == nil {
+		return nil
+	}
+	c := proto.Clone(req).(*gatewaypb.ChatCompletionRequest)
+	c.Stream = nil
+	c.Metadata = nil
+	if blankQuery {
+		for i := len(c.Messages) - 1; i >= 0; i-- {
+			if c.Messages[i].GetRole() != gatewaypb.Role_ROLE_USER {
+				continue
+			}
+			for _, part := range c.Messages[i].Content {
+				if part.GetType() == "text" {
+					part.Data = nil
+				}
+			}
+			break
+		}
+	}
+	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(c)
+	if err != nil {
+		return nil
+	}
+	kind := "grpc-chat"
+	if blankQuery {
+		kind = "grpc-chat-semantic"
+	}
+	return append([]byte(kind+"\x00"), b...)
 }
 
 func (a *grpcRequestAdapter) GetMessages() []cache.Message {
@@ -2141,4 +2199,17 @@ func rtconfigFromCtx(ctx context.Context, base *Server) *rtconfig.Service {
 		}
 	}
 	return nil
+}
+
+// hasFallbackTarget reports whether the fallback plan names any target other
+// than the requested model, i.e. whether a failed first try can fall back.
+func hasFallbackTarget(plan []FallbackStep, model string) bool {
+	for _, step := range plan {
+		for _, alias := range step.Aliases {
+			if alias != "" && alias != model {
+				return true
+			}
+		}
+	}
+	return false
 }

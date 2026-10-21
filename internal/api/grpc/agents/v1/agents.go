@@ -16,6 +16,7 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	agentskills "github.com/everstacklabs/everstack/internal/agents/skills"
+	"github.com/everstacklabs/everstack/internal/api/grpc/planlimit"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -36,6 +37,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -491,10 +493,30 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
+	// Serialized quota gate: holds a per-(tenant, AGENTS) advisory lock across
+	// check -> command dispatch -> read-model confirmation, so concurrent
+	// CreateAgent calls cannot race past the cap through the async projection
+	// window (editions-and-billing.md, atomic enforcement).
+	// The cap is the organization's: every tenant id it owns counts, and two
+	// of its instances creating at once take the same lock.
+	slot, err := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+		enterprise.AgentsLimit(tenantID))
 	if err != nil {
-		return nil, connect.NewError(connect.CodeResourceExhausted, err)
+		return nil, agentLimitError(err)
 	}
 	defer slot.Release()
+
+	// A persistent agent also takes a PERSISTENT_AGENTS slot. Locks are always
+	// taken AGENTS then PERSISTENT_AGENTS, so two creators cannot deadlock.
+	var persistentSlot *enterprise.ResourceSlot
+	if protoAgentLifecycleModeToString(req.Msg.GetLifecycleMode()) == "persistent" {
+		persistentSlot, err = enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+			enterprise.PersistentAgentsLimit(tenantID).Managed())
+		if err != nil {
+			return nil, planlimit.ConnectError(err, "persistent agent")
+		}
+		defer persistentSlot.Release()
+	}
 
 	// Check for duplicate agent name within tenant
 	if s.db != nil {
@@ -555,7 +577,7 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, agentSaveError(err, req.Msg.GetName())
 	}
 
 	// If auto_provision is set and this is a persistent agent, provision the
@@ -622,6 +644,7 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	// Hold the quota slot until the read model reflects this agent so the
 	// next serialized creator counts it (bounded wait; see ResourceSlot).
 	slot.Confirm(ctx)
+	persistentSlot.Confirm(ctx)
 
 	return connect.NewResponse(&agentspb.CreateAgentResponse{
 		Agent: &agentspb.AgentDefinition{
@@ -987,7 +1010,7 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, agentSaveError(err, req.Msg.GetName())
 	}
 
 	// Persistent agent reprovision check
@@ -1284,9 +1307,19 @@ func (s *Server) ImportAgentFromOpencode(ctx context.Context, req *connect.Reque
 		contextkeys.GetUserID(ctx),
 		"", // traceID
 	)
+	// An imported agent is a new agent: it takes an AGENTS slot like
+	// CreateAgent does (imports are always ephemeral). Managed gateways only,
+	// so self-hosted import behaviour is unchanged.
+	slot, err := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+		enterprise.AgentsLimit(tenantID).Managed())
+	if err != nil {
+		return nil, agentLimitError(err)
+	}
+	defer slot.Release()
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	slot.Confirm(ctx)
 	preview.Id = cmd.ID
 
 	return connect.NewResponse(&agentspb.ImportAgentFromOpencodeResponse{
@@ -2421,7 +2454,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	loopInput.APIType = agentrt.ParseAPIType(agentConfig)
 
 	// Parse spawn config and sandbox config, wire tool interceptor if any synthetic tools are enabled
-	spawnConfig := agenttools.ParseSpawnConfig(agentConfig)
+	spawnConfig := agenttools.PlanSpawnConfig(ctx, agenttools.ParseSpawnConfig(agentConfig))
 	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
 	forkConfig := agentrt.ParseForkConfig(agentConfig)
 	monitorConfig := agentrt.ParseMonitorConfig(agentConfig)
@@ -3154,6 +3187,16 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 				UserID:     s.resolveUserID(ctx),
 				Emitter:    emitter,
 				SessionID:  swt.Session.ID,
+				// The platform meta-agent creates agents too; on a managed
+				// gateway they count against the same AGENTS cap.
+				ReserveAgentSlot: func(toolCtx context.Context) (func(context.Context), error) {
+					slot, err := enterprise.ReserveLimitSlot(toolCtx, s.db, enterprise.LicenseMonitorFromContext(toolCtx),
+						enterprise.AgentsLimit(tenantID).Managed())
+					if err != nil {
+						return nil, err
+					}
+					return func(done context.Context) { slot.Confirm(done); slot.Release() }, nil
+				},
 			}
 			for _, h := range agenttools.NewPlatformHandlers(platformCtx) {
 				if !isRuntimeToolEnabled(h.Name()) {
@@ -3197,7 +3240,16 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	// the agent itself excluded from the count so another turn on an
 	// already-running agent is never blocked.
 	if isPersistent && s.db != nil {
+		// The per-organization lock is held across the status write, so two
+		// agents starting at once cannot both take the last running slot.
+		// (Release, not Confirm: the count excludes this agent itself.)
+		runSlot, err := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+			enterprise.ConcurrentRunningLimit(tenantID, agent.ID))
+		if err != nil {
+			return planlimit.ConnectError(err, "concurrently running agent")
+		}
 		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, tenantID)
+		runSlot.Release()
 	}
 
 	// Now launch the session goroutine with sinks already wired
@@ -5908,3 +5960,29 @@ func appendUnique(slice []string, items ...string) []string {
 	}
 	return slice
 }
+
+// agentSaveError maps a violation of the per-tenant agent name constraint to
+// AlreadyExists so clients can say why the save failed. CreateAgent's
+// pre-check only sees live agents while the constraint also covers deleted
+// ones, and UpdateAgent has no pre-check, so both can reach the database
+// with a taken name. Anything else stays Internal.
+func agentSaveError(err error, name string) error {
+	var pgErr *pgconn.PgError
+	if (errors.As(err, &pgErr) && pgErr.ConstraintName == agentNameConstraint) ||
+		strings.Contains(err.Error(), agentNameConstraint) {
+		return connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("agent with name %q already exists", name))
+	}
+	logger.WithError(err).Error("agents: failed to save agent")
+	return connect.NewError(connect.CodeInternal, errors.New("failed to save agent"))
+}
+
+// agentLimitError maps a ReserveResourceSlot failure. Only a genuine quota
+// refusal is ResourceExhausted, whose message is written for users and shown
+// by clients. Anything else (a failed count query during a DB outage wraps
+// the raw driver error, with DB user, database, and host) is logged and
+// returned as a generic Internal.
+func agentLimitError(err error) error {
+	return planlimit.ConnectError(err, "agent")
+}
+
+const agentNameConstraint = "uq_agent_definitions_tenant_name"

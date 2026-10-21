@@ -313,12 +313,12 @@ function NewChatView({
         </div>
 
         {platformAgentError && !platformAgentId ? (
-          <div className="flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200/80 light:text-amber-700/80">
+          <div className="flex items-start gap-2 rounded border border-warning-border bg-warning-surface/60 px-3 py-2 text-xs text-warning/80">
             <AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
             <div className="min-w-0 space-y-0.5">
-              <p className="font-medium text-amber-200 light:text-amber-700">Platform agent unavailable.</p>
-              <p className="text-amber-200/60 light:text-amber-700/60 break-words">{platformAgentError.message}</p>
-              <p className="text-amber-200/50 light:text-amber-700/50">Pick one of your agents above to keep going.</p>
+              <p className="font-medium text-warning">Platform agent unavailable.</p>
+              <p className="text-warning/60 break-words">{platformAgentError.message}</p>
+              <p className="text-warning/50">Pick one of your agents above to keep going.</p>
             </div>
           </div>
         ) : null}

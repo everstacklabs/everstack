@@ -102,6 +102,36 @@ func (r *InvitationRepository) GetByEmail(ctx context.Context, email string) ([]
 	return invitations, err
 }
 
+// ListPendingForOrg lists one organization's pending invitations. Builtin
+// team invitations are created without an organization_id, so those are
+// attributed to their inviter's organization, and only when the inviter
+// belongs to exactly one: with several, the invitation is ambiguous and
+// shown in none rather than in all of them. Never
+// list pending invitations unscoped: the table holds every organization's
+// invitees.
+func (r *InvitationRepository) ListPendingForOrg(ctx context.Context, orgID uuid.UUID) ([]InvitationWithInviter, error) {
+	query := `
+		SELECT i.*, u.email as invited_by_email
+		FROM everstack.invitations i
+		LEFT JOIN everstack.users u ON i.invited_by = u.id
+		WHERE i.accepted_at IS NULL AND i.expires_at > NOW()
+		  AND (
+		    i.organization_id = $1
+		    OR (i.organization_id IS NULL
+		      AND EXISTS (
+		        SELECT 1 FROM everstack.organization_members m
+		        WHERE m.user_id = i.invited_by AND m.organization_id = $1
+		      )
+		      AND (SELECT COUNT(*) FROM everstack.organization_members m2
+		           WHERE m2.user_id = i.invited_by) = 1)
+		  )
+		ORDER BY i.created_at DESC
+	`
+	var invitations []InvitationWithInviter
+	err := r.db.SelectContext(ctx, &invitations, query, orgID)
+	return invitations, err
+}
+
 // ListPending lists all pending invitations (optionally for an organization)
 func (r *InvitationRepository) ListPending(ctx context.Context, orgID *uuid.UUID) ([]InvitationWithInviter, error) {
 	var invitations []InvitationWithInviter
@@ -141,6 +171,21 @@ func (r *InvitationRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	query := `DELETE FROM everstack.invitations WHERE id = $1`
 	_, err := r.db.ExecContext(ctx, query, id)
 	return err
+}
+
+// DeleteIfPending removes an invitation that has not been accepted and
+// reports how many rows went. The accepted_at guard makes a decline lose
+// cleanly to an accept that committed after the caller read the row: the
+// delete then matches nothing and the caller must not report success.
+// Deleting (rather than flagging) matches Delete, since the table has no
+// status column and a deleted token can never be redeemed.
+func (r *InvitationRepository) DeleteIfPending(ctx context.Context, id uuid.UUID) (int64, error) {
+	query := `DELETE FROM everstack.invitations WHERE id = $1 AND accepted_at IS NULL`
+	result, err := r.db.ExecContext(ctx, query, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 // DeleteExpired deletes all expired invitations

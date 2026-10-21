@@ -242,13 +242,13 @@ type StepState = 'complete' | 'current' | 'pending' | 'failed'
 
 function stepCardClass(state: StepState) {
   if (state === 'complete') {
-    return 'border-emerald-500/25 bg-emerald-500/10'
+    return 'border-success-border bg-success-surface'
   }
   if (state === 'current') {
     return 'border-brand-secondary-500/30 bg-brand-secondary-600/10'
   }
   if (state === 'failed') {
-    return 'border-red-500/25 bg-red-500/10'
+    return 'border-danger-border bg-danger-surface'
   }
   return 'border-brand-main-600 bg-brand-main-900/40'
 }

@@ -56,12 +56,17 @@ func (h *ManifestHandler) Start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tenantID := strings.TrimSpace(r.URL.Query().Get("tenant_id"))
-	if tenantID == "" {
-		tenantID = strings.TrimSpace(r.Header.Get("x-tenant-id"))
+	// The tenant comes from the authenticated principal. tenant_id (query or
+	// x-tenant-id) only selects among the caller's own ids: the callback
+	// installs the new app's credentials for session.TenantID, so a caller-
+	// chosen tenant here would let anyone replace another tenant's GitHub App.
+	requested := strings.TrimSpace(r.URL.Query().Get("tenant_id"))
+	if requested == "" {
+		requested = strings.TrimSpace(r.Header.Get("x-tenant-id"))
 	}
-	if tenantID == "" {
-		http.Error(w, "tenant_id is required", http.StatusBadRequest)
+	tenantID, err := AuthorizedTenantID(r.Context(), requested)
+	if err != nil {
+		http.Error(w, "not authorized for this tenant", http.StatusForbidden)
 		return
 	}
 
