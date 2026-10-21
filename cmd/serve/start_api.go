@@ -3474,10 +3474,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Register Auth gRPC service (Connect) - for admin dashboard authentication
-	// Supports auth modes: none, builtin, oidc
-	authMode := ""
+	// Supports auth modes: none, builtin, oidc. The mode is normalised again
+	// here because not every caller runs validator.ValidateAndFix, and an
+	// unknown value must stop startup rather than fall through to no auth.
+	rawAuthMode := ""
 	if config.Auth != nil {
-		authMode = config.Auth.Mode
+		rawAuthMode = config.Auth.Mode
+	}
+	authMode, authModeErr := validator.NormalizeAuthMode(rawAuthMode)
+	if authModeErr != nil {
+		return nil, authModeErr
 	}
 
 	switch authMode {
@@ -3565,11 +3571,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// TODO: Register OIDC auth middleware and callback routes
 		}
 
-	case "none", "":
+	case "none":
 		logger.Info("auth: authentication disabled (mode=none)")
-
-	default:
-		logger.WithFields("mode", authMode).Warn("auth: unknown auth mode, falling back to no auth")
 	}
 
 	// Register Logs gRPC service (Connect)
