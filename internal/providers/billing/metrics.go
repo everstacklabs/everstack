@@ -51,6 +51,19 @@ var (
 		Help:    "Admission estimate divided by the settled charge per platform-key attempt (>1: the reservation would have covered it).",
 		Buckets: []float64{0.25, 0.5, 0.8, 1, 1.25, 1.5, 2, 3, 5, 10, 25, 100},
 	}, []string{"modality"})
+	// byokEstimateRatio is the spend limit estimator error on BYOK: the
+	// list-price estimate held in P over the settled list-price cost.
+	byokEstimateRatio = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "billing_spend_byok_estimate_ratio",
+		Help:    "Spend limit pending estimate divided by the settled list-price cost per BYOK attempt (>1: P over-counted it).",
+		Buckets: []float64{0.25, 0.5, 0.8, 1, 1.25, 1.5, 2, 3, 5, 10, 25, 100},
+	}, []string{"modality"})
+	// spendShadowPanics counts recovered panics in the dispatch-side spend
+	// limit v2 shadow check. Must stay 0.
+	spendShadowPanics = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "billing_spend_limit_dispatch_panics_total",
+		Help: "Recovered panics in the dispatch-side spend limit shadow check. Must stay 0; attempts are unaffected.",
+	})
 	// shadowPanics counts recovered panics in the dispatch-side shadow
 	// admission. Must stay 0.
 	shadowPanics = promauto.NewCounter(prometheus.CounterOpts{
