@@ -504,7 +504,11 @@ func (s *SelfHostedAuthService) RequestMagicLink(ctx context.Context, email stri
 
 // VerifyMagicLink verifies a magic link token and creates a session
 func (s *SelfHostedAuthService) VerifyMagicLink(ctx context.Context, token string, ipAddress, userAgent *string) (*domain.UserWithOrganizations, *domain.Session, error) {
+	// Spend the token in one statement so concurrent verifications of the
+	// same link cannot each pass a read and mint a session.
+	magicLink, err := s.magicLinkRepo.Consume(ctx, token)
 	if err != nil {
+		return nil, nil, fmt.Errorf("failed to consume magic link: %w", err)
 	}
 	if magicLink == nil {
 		return nil, nil, ErrInvalidToken
@@ -971,8 +975,17 @@ func (s *SelfHostedAuthService) RevokeInvitation(ctx context.Context, invitation
 	return nil
 }
 
+// magicLinkPath is the admin app route that completes a magic-link sign-in.
+// It reads the token from the URL fragment and, once the user confirms,
+// passes it to VerifyMagicLink, which sets the session cookie.
 const magicLinkPath = "/verify-magic-link"
 
+// magicLinkURL builds the link mailed for passwordless sign-in. The token is
+// carried in the fragment, which browsers never send to a server or put in a
+// Referer, so it stays out of access logs. The page spends the token only
+// when the user clicks "Continue signing in": fetching the link, or a mail
+// scanner that renders it, does not sign anyone in, and a link planted by
+// someone else cannot silently swap the victim into another account.
 func magicLinkURL(baseURL, token string) string {
 	return strings.TrimRight(baseURL, "/") + magicLinkPath + "#token=" + url.QueryEscape(token)
 }
