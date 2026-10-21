@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -490,7 +491,12 @@ func (s *SelfHostedAuthService) RequestMagicLink(ctx context.Context, email stri
 		// sign-in still works without email.
 		logger.WithFields("token_sha256", secretlog.Fingerprint(magicLink.Token)).Warn("auth: magic link not delivered because no email sender is configured")
 	} else {
-		magicLinkURL := s.externalURL + "/auth/verify-magic-link?token=" + magicLink.Token
+		if sendErr := s.email.SendMagicLink(ctx, email, magicLinkURL(s.externalURL, magicLink.Token), "24 hours"); sendErr != nil {
+			// Logged, not returned. The response below is identical whether or
+			// not the account exists, and failing here would leak that
+			// distinction to anyone who could trigger a mail outage.
+			logger.WithError(sendErr).Errorf("auth: failed to send magic link email to %s", email)
+		}
 	}
 
 	return "If an account exists with this email, a magic link has been sent.", nil
@@ -963,4 +969,10 @@ func (s *SelfHostedAuthService) RevokeInvitation(ctx context.Context, invitation
 
 	logger.Infof("auth: invitation %s revoked", invitationID)
 	return nil
+}
+
+const magicLinkPath = "/verify-magic-link"
+
+func magicLinkURL(baseURL, token string) string {
+	return strings.TrimRight(baseURL, "/") + magicLinkPath + "#token=" + url.QueryEscape(token)
 }
