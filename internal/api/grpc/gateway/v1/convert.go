@@ -169,7 +169,7 @@ func toProtoResponse(resp gw.ChatCompletionResponse) *gatewaypb.ChatCompletionRe
 		Id:      resp.ID,
 		Created: resp.Created.Unix(),
 		Model:   resp.Model,
-		Usage:   &gatewaypb.Usage{PromptTokens: int32(resp.Usage.PromptTokens), CompletionTokens: int32(resp.Usage.CompletionTokens), TotalTokens: int32(resp.Usage.TotalTokens)},
+		Usage:   toProtoUsage(&resp.Usage),
 	}
 	for _, c := range resp.Choices {
 		out.Choices = append(out.Choices, &gatewaypb.Choice{
@@ -222,16 +222,63 @@ func toProtoResponseFromChunk(ch gw.ChatResponseChunk) *gatewaypb.ChatCompletion
 	choice := &gatewaypb.Choice{
 		Index:   0,
 		Message: msg,
-		// We could propagate a finish_reason from the first delta if present,
-		// but many providers only set it on final chunk.
+	}
+	// Providers only set finish_reason on the final chunk, so carry it through
+	// when it is there. Without it the OpenAI-compatible surface reconstructs
+	// every response with a hardcoded "stop", which is wrong for a response
+	// truncated by max_tokens or halted by a content filter.
+	for _, d := range ch.Choices {
+		if d.FinishReason != "" {
+			choice.FinishReason = d.FinishReason
+			break
+		}
 	}
 
-	return &gatewaypb.ChatCompletionResponse{
+	resp := &gatewaypb.ChatCompletionResponse{
 		Id:      ch.ID,
 		Created: ch.Created.Unix(),
 		Model:   ch.Model,
 		Choices: []*gatewaypb.Choice{choice},
 	}
+
+	// Carry token usage through. The non-streaming path already does this (see
+	// toProtoResponse), but the streaming path did not, and the
+	// OpenAI-compatible surface reconstructs its response from these chunks --
+	// so a client on /openai/v1 received usage of zero for every request and
+	// could not attribute cost at all. The counts were already being read here
+	// for internal cost metrics; they were simply never returned to the caller.
+	if ch.Usage != nil {
+		resp.Usage = toProtoUsage(ch.Usage)
+	}
+
+	return resp
+}
+
+// toProtoUsage converts usage to the OpenAI-shaped proto, including the
+// prompt and completion breakdowns when the provider reported them. cached
+// tokens follow OpenAI's meaning (prompt tokens read from cache), and
+// reasoning tokens are a subset of completion_tokens, never extra.
+func toProtoUsage(u *gw.Usage) *gatewaypb.Usage {
+	out := &gatewaypb.Usage{
+		PromptTokens:     int32(u.PromptTokens),
+		CompletionTokens: int32(u.CompletionTokens),
+		TotalTokens:      int32(u.TotalTokens),
+	}
+	if d := u.PromptDetails; d != nil {
+		if cached := u.CacheReadCount(); cached > 0 || d.AudioTokens > 0 {
+			out.PromptTokensDetails = &gatewaypb.UsageTokenDetails{
+				CachedTokens: int32(cached),
+				AudioTokens:  int32(d.AudioTokens),
+			}
+		}
+	}
+	if d := u.CompletionDetails; d != nil && (d.ReasoningTokens > 0 || d.AudioTokens > 0) {
+		out.CompletionTokensDetails = &gatewaypb.UsageTokenDetails{
+			ReasoningTokens: int32(d.ReasoningTokens),
+			AudioTokens:     int32(d.AudioTokens),
+		}
+	}
+	return out
 }
 
 func toProtoMessage(m gw.Message) *gatewaypb.Message {

@@ -15,7 +15,7 @@ import (
 // internal/api/grpc/server (RegisterConnectServer + FileDescriptor). The
 // service is Connect-only, so no grpc-gateway/REST plumbing is wired.
 var _ interface {
-	RegisterConnectServer(...connect.Interceptor) (string, http.Handler)
+	RegisterConnectServer(...connect.HandlerOption) (string, http.Handler)
 	FileDescriptor() protoreflect.FileDescriptor
 } = (*Server)(nil)
 
@@ -36,6 +36,11 @@ func CreateServer(ctx context.Context) *Server {
 // SetDB wires the PostgreSQL connection used to read and upsert state.
 func (s *Server) SetDB(db *sqlx.DB) {
 	s.db = db
+}
+
+// RegisterConnectServer registers the ConnectRPC handler.
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return onboardingpbconnect.NewOnboardingServiceHandler(s, opts...)
 }
 
 // FileDescriptor returns the proto file descriptor.

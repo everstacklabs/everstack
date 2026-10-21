@@ -18,7 +18,7 @@ import (
 
 // Ensure Server implements ConnectServer contract from internal/api/grpc/server
 var _ interface {
-	RegisterConnectServer(...connect.Interceptor) (string, http.Handler)
+	RegisterConnectServer(...connect.HandlerOption) (string, http.Handler)
 	FileDescriptor() protoreflect.FileDescriptor
 } = (*Server)(nil)
 
@@ -78,6 +78,11 @@ func CreateServerWithSchemasDBAndEventBus(schemaFiles map[string]string, db *sql
 		service:       svc,
 		runtimeConfig: NewRuntimeConfigServerWithEventBus(db, eventBus),
 	}, nil
+}
+
+// Connect server plumbing
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return configconnect.NewConfigServiceHandler(s, opts...)
 }
 
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {

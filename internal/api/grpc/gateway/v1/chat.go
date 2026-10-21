@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -160,11 +161,16 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 
 	// NOTE: ************** MOCK PATH **************
 	// Baseline mock path: when X-MF-Mock: true is present, short-circuit provider call
-	if strings.EqualFold(req.Header().Get("X-MF-Mock"), "true") {
+	if mockPathEnabled() && strings.EqualFold(req.Header().Get("X-MF-Mock"), "true") {
 		logger.WithFields(
 			"correlation_id", correlationID,
 			"procedure", "ChatCompletion",
 			"mock", true,
+			"tenant_id", tid,
+			"model", resolvedModel,
+			// G0 shadow: mock responses skip providers entirely (zero
+			// cost) but also skip all metering; tag for abuse tracking.
+			"shadow", "mock_unmetered_path",
 		).Info("Connect mock short-circuit")
 		resp := &gatewaypb.ChatCompletionResponse{
 			Id:      correlationID,
@@ -211,7 +217,11 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 }
 
 // Classic gRPC ChatCompletion
-func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv gatewaypb.GatewayService_ChatCompletionServer) error {
+func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv gatewaypb.GatewayService_ChatCompletionServer) (retErr error) {
+	// processChatCompletion reports statuses as Connect errors; the classic
+	// gRPC server only understands GRPCStatus, so translate on the way out.
+	defer func() { retErr = connectToGRPCError(retErr) }()
+
 	// Prepare metadata for headers (correlation ID + fallback info)
 	headerMD := metadata.New(map[string]string{})
 
@@ -232,12 +242,19 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 		if len(vals) == 0 {
 			vals = md.Get("x-mf-mock")
 		}
-		if len(vals) > 0 && strings.EqualFold(vals[0], "true") {
+		if mockPathEnabled() && len(vals) > 0 && strings.EqualFold(vals[0], "true") {
 			cid := correlation.GetCorrelationID(srv.Context())
+			mockTid := database.TenantSchemaFromContext(srv.Context())
+			if mockTid == "" {
+				mockTid = contextkeys.GetTenantID(srv.Context())
+			}
 			logger.WithFields(
 				"correlation_id", cid,
 				"procedure", "ChatCompletion",
 				"mock", true,
+				"tenant_id", mockTid,
+				// G0 shadow: see Connect mock path above.
+				"shadow", "mock_unmetered_path",
 			).Info("gRPC mock short-circuit")
 			model := req.GetModel()
 			if model == "" {
@@ -504,4 +521,13 @@ func (s *Server) extractAPIKey(ctx context.Context) string {
 		}
 	}
 	return ""
+}
+
+// mockPathEnabled gates the mock short-circuit to non-production
+// deployments. The mock path skips providers and therefore the billing seam;
+// in production a customer-controlled header must not turn a request into an
+// unmetered one. EVS_ENV defaults to production when unset (cmd/serve).
+func mockPathEnabled() bool {
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("EVS_ENV")))
+	return env != "" && env != "production" && env != "prod"
 }

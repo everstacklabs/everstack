@@ -12,7 +12,8 @@ import {
 } from "fumadocs-ui/layouts/docs/page";
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { BookOpen, Boxes, Code, Rocket, Terminal } from "lucide-react";
-import { type ComponentType, useMemo } from "react";
+import type { MDXContent } from "mdx/types";
+import { useMemo } from "react";
 import {
   APIContent,
   APIHeader,
@@ -81,9 +82,7 @@ export function DocsShell({ slugs }: { slugs: string[] }) {
     );
   }
 
-  const MDX = page.data.body as ComponentType<{
-    components?: Record<string, ComponentType<Record<string, unknown>>>;
-  }>;
+  const MDX = page.data.body as MDXContent;
   const isFull = (page.data as { full?: boolean }).full === true;
   const includeRoot = !ROOT_INDEX_URLS.has(page.url);
 

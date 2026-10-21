@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -22,13 +21,20 @@ import (
 type Provider struct {
 	cfg    Config
 	client *http.Client
+
+	// unaryClient serves non-streaming calls. It omits the shared transport's
+	// ResponseHeaderTimeout, which would otherwise cap total generation time,
+	// since a unary upstream withholds response headers until the completion
+	// is finished.
+	unaryClient *http.Client
 }
 
 func NewProvider(cfg Config) *Provider {
 	cli := clientx.Default()
 	return &Provider{
-		cfg:    cfg,
-		client: cli,
+		cfg:         cfg,
+		client:      cli,
+		unaryClient: clientx.Unary(),
 	}
 }
 
@@ -68,16 +74,17 @@ type qwenToolFuncDef struct {
 }
 
 type qwenChatReq struct {
-	Model          string        `json:"model"`
-	Messages       []qwenMessage `json:"messages"`
-	Tools          []qwenTool    `json:"tools,omitempty"`
-	Temperature    *float64      `json:"temperature,omitempty"`
-	TopP           *float64      `json:"top_p,omitempty"`
-	TopK           *int          `json:"top_k,omitempty"`
-	MaxTokens      int           `json:"max_tokens,omitempty"`
-	EnableThinking *bool         `json:"enable_thinking,omitempty"`
-	ThinkingBudget *int          `json:"thinking_budget,omitempty"`
-	Stream         bool          `json:"stream,omitempty"`
+	Model          string         `json:"model"`
+	Messages       []qwenMessage  `json:"messages"`
+	Tools          []qwenTool     `json:"tools,omitempty"`
+	Temperature    *float64       `json:"temperature,omitempty"`
+	TopP           *float64       `json:"top_p,omitempty"`
+	TopK           *int           `json:"top_k,omitempty"`
+	MaxTokens      int            `json:"max_tokens,omitempty"`
+	EnableThinking *bool          `json:"enable_thinking,omitempty"`
+	ThinkingBudget *int           `json:"thinking_budget,omitempty"`
+	Stream         bool           `json:"stream,omitempty"`
+	StreamOptions  *streamOptions `json:"stream_options,omitempty"`
 }
 
 type qwenChatResp struct {
@@ -197,7 +204,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	}
 
 	body, _ := json.Marshal(qwenReq)
-	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 30*time.Second))
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
 
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", p.cfg.BaseURL+"/chat/completions", bytes.NewReader(body))
@@ -214,7 +221,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"correlation_id", cid,
 	).Info("provider request issued")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.unaryClient.Do(httpReq)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -274,6 +281,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		Messages: convertMessages(req.Messages),
 		Tools:    convertTools(req.Tools),
 		Stream:   true,
+		// Ask for the final usage chunk so platform-key streams bill on
+		// reported tokens, not the billing seam's estimate.
+		StreamOptions: &streamOptions{IncludeUsage: true},
 	}
 	applyQwenSampling(&qReq, req.Sampling)
 
@@ -581,4 +591,10 @@ func (p *Provider) SupportsModel(model string) bool {
 		}
 	}
 	return false
+}
+
+// streamOptions asks an OpenAI-compatible endpoint to append a usage chunk
+// to the stream.
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }

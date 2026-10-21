@@ -549,6 +549,42 @@ func (r *Repository) ListForOrg(ctx context.Context, orgID string) ([]*Configura
 	return configs, nil
 }
 
+// ListPlatformOwned returns the active provider configurations nobody owns
+// (organization_id IS NULL): the operator's YAML/env-seeded rows. On a shared
+// gateway these are the platform key pool
+// (docs/design/prepaid-credits-v2.md 6.2, option C). They are served, never
+// listed, returned, edited or deleted, through any tenant-facing path: the
+// only caller is the bundle builder, which merges them in memory after the
+// tenant's own keys for allowlisted organizations.
+func (r *Repository) ListPlatformOwned(ctx context.Context) ([]*Configuration, error) {
+	query := `
+		SELECT id, organization_id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
+		       enabled_models, custom_base_url, custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		       COALESCE(catalog_status, '') as catalog_status,
+		       COALESCE(is_from_catalog, false) as is_from_catalog,
+		       catalog_synced_at, deprecated_at,
+		       COALESCE(provider_type, 'static') as provider_type,
+		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
+		       discovery_api_endpoint,
+		       last_used_at
+		FROM provider_configurations
+		WHERE organization_id IS NULL AND is_active = true
+		ORDER BY provider_name ASC
+	`
+	var rows []Configuration
+	if err := r.db.SelectContext(ctx, &rows, query); err != nil {
+		return nil, fmt.Errorf("failed to list platform-owned provider configurations: %w", err)
+	}
+	configs := make([]*Configuration, 0, len(rows))
+	for i := range rows {
+		if err := rows[i].unmarshalJSONB(); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		}
+		configs = append(configs, &rows[i])
+	}
+	return configs, nil
+}
+
 // GetForOrg fetches a tenant's provider configuration by name.
 func (r *Repository) GetForOrg(ctx context.Context, orgID, providerName string) (*Configuration, error) {
 	if orgID == "" {

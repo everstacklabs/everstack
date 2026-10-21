@@ -25,9 +25,21 @@ import (
 type Provider struct {
 	cfg    Config
 	client *http.Client
+
+	// unaryClient serves non-streaming calls. It omits the shared transport's
+	// ResponseHeaderTimeout, which would otherwise cap total generation time,
+	// since a unary upstream withholds response headers until the completion
+	// is finished.
+	unaryClient *http.Client
 }
 
 func NewProvider(cfg Config) *Provider {
+	// Trim the key once, here, so every request path validates and sends the
+	// same value. Surrounding whitespace (a YAML `api_key: "sk-... "`, a pasted
+	// key with a trailing tab or newline) worked before key validation existed
+	// because net/http trims header values; interior whitespace is still
+	// rejected by gw.ValidateAPIKeyFormat.
+	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
 	cli := cfg.HTTPClient
 	if cli == nil {
 		cli = clientx.Default()
@@ -39,8 +51,14 @@ func NewProvider(cfg Config) *Provider {
 	}
 	cli.Transport = attrs.NewInstrumentedTransport(cli.Transport, "openai")
 
+	unary := cfg.HTTPClient
+	if unary == nil {
+		unary = clientx.Unary()
+		unary.Transport = attrs.NewInstrumentedTransport(unary.Transport, "openai")
+	}
+
 	// BaseURL should be provided by bootstrap via provider catalog; do not hardcode here.
-	return &Provider{cfg: cfg, client: cli}
+	return &Provider{cfg: cfg, client: cli, unaryClient: unary}
 }
 
 func (p *Provider) Name() string { return "openai" }
@@ -204,16 +222,29 @@ type oaChatResponse struct {
 
 // Responses API types (for /v1/responses endpoint used by codex models)
 
-// oaResponsesInputItem represents a message in the Responses API input array.
-// Supports type="message", type="function_call", and type="function_call_output".
+// oaResponsesInputItem represents an item in the Responses API input array.
+// Native carries an output item returned by OpenAI so reasoning state can be
+// replayed byte-for-byte alongside tool outputs on the next request.
 type oaResponsesInputItem struct {
-	Role      string      `json:"role,omitempty"`
-	Content   interface{} `json:"content,omitempty"` // string or []oaResponsesContentPart
-	Type      string      `json:"type,omitempty"`
-	CallID    string      `json:"call_id,omitempty"`
-	Name      string      `json:"name,omitempty"`      // function_call: tool name
-	Arguments string      `json:"arguments,omitempty"` // function_call: JSON arguments
-	Output    string      `json:"output,omitempty"`
+	Role      string          `json:"role,omitempty"`
+	Content   interface{}     `json:"content,omitempty"` // string or []oaResponsesContentPart
+	Type      string          `json:"type,omitempty"`
+	CallID    string          `json:"call_id,omitempty"`
+	Name      string          `json:"name,omitempty"`      // function_call: tool name
+	Arguments string          `json:"arguments,omitempty"` // function_call: JSON arguments
+	Output    string          `json:"output,omitempty"`
+	Native    json.RawMessage `json:"-"`
+}
+
+func (item oaResponsesInputItem) MarshalJSON() ([]byte, error) {
+	if len(item.Native) > 0 {
+		if !json.Valid(item.Native) {
+			return nil, fmt.Errorf("invalid native Responses input item")
+		}
+		return append([]byte(nil), item.Native...), nil
+	}
+	type wireItem oaResponsesInputItem
+	return json.Marshal(wireItem(item))
 }
 
 // oaResponsesContentPart represents a content part in the Responses API.
@@ -233,6 +264,7 @@ type oaResponsesTool struct {
 type oaResponsesRequest struct {
 	Model           string                 `json:"model"`
 	Input           interface{}            `json:"input"`                  // string or []oaResponsesInputItem
+	Include         []string               `json:"include,omitempty"`      // Additional response state needed for stateless continuation
 	Instructions    string                 `json:"instructions,omitempty"` // system prompt
 	MaxOutputTokens int                    `json:"max_output_tokens,omitempty"`
 	Temperature     *float64               `json:"temperature,omitempty"`
@@ -270,19 +302,77 @@ type oaResponsesOutputContent struct {
 // oaResponsesOutputItem represents an item in the Responses API output array.
 type oaResponsesOutputItem struct {
 	ID      string                     `json:"id"`
-	Type    string                     `json:"type"` // "message", "function_call"
+	Type    string                     `json:"type"` // "message", "reasoning", "function_call", ...
 	Role    string                     `json:"role,omitempty"`
 	Content []oaResponsesOutputContent `json:"content,omitempty"`
 	// Function call fields
-	Name      string `json:"name,omitempty"`
-	CallID    string `json:"call_id,omitempty"`
-	Arguments string `json:"arguments,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	CallID    string          `json:"call_id,omitempty"`
+	Arguments string          `json:"arguments,omitempty"`
+	Native    json.RawMessage `json:"-"`
+}
+
+func (item *oaResponsesOutputItem) UnmarshalJSON(data []byte) error {
+	type wireItem oaResponsesOutputItem
+	var decoded wireItem
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*item = oaResponsesOutputItem(decoded)
+	item.Native = append(json.RawMessage(nil), data...)
+	return nil
+}
+
+func (item oaResponsesOutputItem) MarshalJSON() ([]byte, error) {
+	if len(item.Native) > 0 {
+		if !json.Valid(item.Native) {
+			return nil, fmt.Errorf("invalid native Responses output item")
+		}
+		return append([]byte(nil), item.Native...), nil
+	}
+	type wireItem oaResponsesOutputItem
+	return json.Marshal(wireItem(item))
+}
+
+const openAIResponsesOutputSequence = "openai_responses_output"
+
+func responsesOutputSequencePart(items []oaResponsesOutputItem) (gw.ContentPart, bool) {
+	if len(items) == 0 {
+		return gw.ContentPart{}, false
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		logger.WithFields("error", err).Warn("responses output: could not preserve native output sequence")
+		return gw.ContentPart{}, false
+	}
+	native := json.RawMessage(raw)
+	return gw.ContentPart{Type: openAIResponsesOutputSequence, ProviderJSON: &native}, true
+}
+
+func responsesOutputSequenceFromContent(parts []gw.ContentPart) ([]json.RawMessage, bool) {
+	for _, part := range parts {
+		if part.Type != openAIResponsesOutputSequence || part.ProviderJSON == nil || !json.Valid(*part.ProviderJSON) {
+			continue
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(*part.ProviderJSON, &items); err != nil || len(items) == 0 {
+			continue
+		}
+		return items, true
+	}
+	return nil, false
+}
+
+type oaResponsesInputTokensDetails struct {
+	CachedTokens     int `json:"cached_tokens,omitempty"`
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
 }
 
 type oaResponsesUsage struct {
-	InputTokens         int `json:"input_tokens"`
-	OutputTokens        int `json:"output_tokens"`
-	TotalTokens         int `json:"total_tokens"`
+	InputTokens         int                            `json:"input_tokens"`
+	OutputTokens        int                            `json:"output_tokens"`
+	TotalTokens         int                            `json:"total_tokens"`
+	InputTokensDetails  *oaResponsesInputTokensDetails `json:"input_tokens_details,omitempty"`
 	OutputTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens,omitempty"`
 	} `json:"output_tokens_details,omitempty"`
@@ -305,6 +395,9 @@ type oaResponsesResponse struct {
 // isResponsesModel returns true if the model should use /v1/responses.
 func (p *Provider) isResponsesModel(model string) bool {
 	m := strings.ToLower(model)
+	if p.cfg.APITypeForModel != nil && strings.EqualFold(strings.TrimSpace(p.cfg.APITypeForModel(model)), "responses") {
+		return true
+	}
 	// Check explicit config list first
 	for _, cm := range p.cfg.ResponsesModels {
 		if strings.ToLower(cm) == m {
@@ -396,6 +489,32 @@ func messagesToResponsesInput(messages []gw.Message) (instructions string, input
 				})
 			}
 			continue
+		}
+
+		// Reasoning models return a sequence of typed output items. OpenAI
+		// requires that complete sequence, including reasoning items, be sent
+		// back with function_call_output on the next request. Prefer the native
+		// sequence over rebuilding a lossy message/function-call approximation.
+		if msg.Role == gw.RoleAssistant {
+			if nativeItems, ok := responsesOutputSequenceFromContent(msg.Content); ok {
+				for _, native := range nativeItems {
+					if !json.Valid(native) {
+						continue
+					}
+					var header struct {
+						Type   string `json:"type"`
+						CallID string `json:"call_id"`
+					}
+					if err := json.Unmarshal(native, &header); err != nil || header.Type == "" {
+						continue
+					}
+					input = append(input, oaResponsesInputItem{Native: append(json.RawMessage(nil), native...)})
+					if header.Type == "function_call" && strings.TrimSpace(header.CallID) != "" {
+						validFunctionCalls[strings.TrimSpace(header.CallID)] = struct{}{}
+					}
+				}
+				continue
+			}
 		}
 
 		item := oaResponsesInputItem{
@@ -571,6 +690,9 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	if strings.TrimSpace(p.cfg.APIKey) == "" {
 		return gw.ChatCompletionResponse{}, fmt.Errorf("openai api key not provided")
 	}
+	if err := gw.ValidateAPIKeyFormat("openai", p.cfg.APIKey); err != nil {
+		return gw.ChatCompletionResponse{}, err
+	}
 	if req.Stream {
 		return gw.ChatCompletionResponse{}, gw.ErrNotImplemented("chat_stream_unary")
 	}
@@ -584,7 +706,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	buf, _ := json.Marshal(payload)
 
 	// Apply a per-request timeout for the unary call to avoid long hangs
-	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/chat/completions", bytes.NewReader(buf))
 	if err != nil {
@@ -602,7 +724,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"correlation_id", cid,
 	).Info("provider request issued")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.unaryClient.Do(httpReq)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -614,7 +736,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, errors.New("openai chat error: " + string(b))
+		return gw.ChatCompletionResponse{}, gw.NewUpstreamError("openai", resp.StatusCode, b)
 	}
 	var oa oaChatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&oa); err != nil {
@@ -630,6 +752,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 	payload := oaResponsesRequest{
 		Model:        req.Model,
 		Input:        input,
+		Include:      []string{"reasoning.encrypted_content"},
 		Instructions: instructions,
 		Temperature:  optionalTemperature(req.Sampling),
 		TopP:         optionalTopP(req.Sampling),
@@ -657,7 +780,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 
 	buf, _ := json.Marshal(payload)
 
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
 
 	endpoint := p.cfg.BaseURL + "/responses"
@@ -676,7 +799,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 		"correlation_id", cid,
 	).Info("provider request issued (responses)")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.unaryClient.Do(httpReq)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -687,7 +810,7 @@ func (p *Provider) chatViaResponses(ctx context.Context, req gw.ChatCompletionRe
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return gw.ChatCompletionResponse{}, errors.New("openai responses error: " + string(b))
+		return gw.ChatCompletionResponse{}, gw.NewUpstreamError("openai", resp.StatusCode, b)
 	}
 
 	var oa oaResponsesResponse
@@ -702,6 +825,10 @@ func (p *Provider) responsesToGatewayResponse(oa oaResponsesResponse) gw.ChatCom
 	// Extract text content from output items
 	var parts []gw.ContentPart
 	var toolCalls []gw.ToolCall
+	hasVisibleText := false
+	if nativeSequence, ok := responsesOutputSequencePart(oa.Output); ok {
+		parts = append(parts, nativeSequence)
+	}
 
 	for _, item := range oa.Output {
 		switch item.Type {
@@ -709,6 +836,7 @@ func (p *Provider) responsesToGatewayResponse(oa oaResponsesResponse) gw.ChatCom
 			for _, content := range item.Content {
 				if content.Type == "output_text" && content.Text != "" {
 					parts = append(parts, gw.Text(content.Text))
+					hasVisibleText = true
 				}
 			}
 		case "function_call":
@@ -724,7 +852,7 @@ func (p *Provider) responsesToGatewayResponse(oa oaResponsesResponse) gw.ChatCom
 	}
 
 	// If no parts from output items, fall back to output_text
-	if len(parts) == 0 && oa.OutputText != "" {
+	if !hasVisibleText && oa.OutputText != "" {
 		parts = append(parts, gw.Text(oa.OutputText))
 	}
 
@@ -753,6 +881,16 @@ func (p *Provider) responsesToGatewayResponse(oa oaResponsesResponse) gw.ChatCom
 		CompletionTokens: oa.Usage.OutputTokens,
 		TotalTokens:      oa.Usage.TotalTokens,
 	}
+	if details := oa.Usage.InputTokensDetails; details != nil {
+		cachedTokens := details.CachedTokens + details.CacheWriteTokens
+		if cachedTokens > 0 {
+			usage.PromptDetails = &gw.TokenDetails{
+				CachedTokens:     cachedTokens,
+				CacheReadTokens:  details.CachedTokens,
+				CacheWriteTokens: details.CacheWriteTokens,
+			}
+		}
+	}
 	if reasoningTokens > 0 {
 		usage.CompletionDetails = &gw.TokenDetails{
 			ReasoningTokens: reasoningTokens,
@@ -771,6 +909,9 @@ func (p *Provider) responsesToGatewayResponse(oa oaResponsesResponse) gw.ChatCom
 func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest, onChunk func(gw.ChatResponseChunk) error) error {
 	if strings.TrimSpace(p.cfg.APIKey) == "" {
 		return fmt.Errorf("openai api key not provided")
+	}
+	if err := gw.ValidateAPIKeyFormat("openai", p.cfg.APIKey); err != nil {
+		return err
 	}
 
 	// Route Responses API models or explicit api_type=responses to /v1/responses streaming
@@ -800,7 +941,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return errors.New("openai chat stream error: " + string(b))
+		return gw.NewUpstreamError("openai", resp.StatusCode, b)
 	}
 	// OpenAI streams SSE events prefixed by "data: ", ending with [DONE].
 	// Use bufio.Reader (same as Anthropic/Cohere) for correct buffering across reads.
@@ -944,6 +1085,7 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 	payload := oaResponsesRequest{
 		Model:        req.Model,
 		Input:        input,
+		Include:      []string{"reasoning.encrypted_content"},
 		Instructions: instructions,
 		Temperature:  optionalTemperature(req.Sampling),
 		TopP:         optionalTopP(req.Sampling),
@@ -988,7 +1130,7 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
-		return errors.New("openai responses stream error: " + string(b))
+		return gw.NewUpstreamError("openai", resp.StatusCode, b)
 	}
 
 	// Bound the SSE read loop with an idle timeout. If no bytes arrive
@@ -1096,6 +1238,20 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 			}},
 		}
 		return onChunk(chunk)
+	}
+
+	emitNativeOutputChunk := func(parts []gw.ContentPart) error {
+		if len(parts) == 0 {
+			return nil
+		}
+		return onChunk(gw.ChatResponseChunk{
+			ID:    responseID,
+			Model: responseModel,
+			Choices: []gw.ChoiceDelta{{
+				Index: 0,
+				Delta: gw.Message{Role: gw.RoleAssistant, Content: parts},
+			}},
+		})
 	}
 
 	emitToolCallsChunk := func(calls []gw.ToolCall) error {
@@ -1226,6 +1382,7 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 
 	finalizeFromCompleted := func(completed *oaResponsesResponse) error {
 		finalText := ""
+		finalNativeParts := []gw.ContentPart{}
 		finalToolCalls := []gw.ToolCall{}
 		finishReason := "stop"
 		var usage *gw.Usage
@@ -1239,8 +1396,14 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 				responseModel = resp.Model
 			}
 			if len(resp.Choices) > 0 {
-				finalText = messageText(resp.Choices[0].Message)
-				finalToolCalls = resp.Choices[0].Message.ToolCalls
+				message := resp.Choices[0].Message
+				finalText = messageText(message)
+				for _, part := range message.Content {
+					if part.Type == openAIResponsesOutputSequence && part.ProviderJSON != nil {
+						finalNativeParts = append(finalNativeParts, part)
+					}
+				}
+				finalToolCalls = message.ToolCalls
 				if resp.Choices[0].FinishReason != "" {
 					finishReason = resp.Choices[0].FinishReason
 				}
@@ -1252,6 +1415,10 @@ func (p *Provider) chatStreamViaResponses(ctx context.Context, req gw.ChatComple
 		mergedToolCalls := mergeToolCalls(finalToolCalls)
 		if len(mergedToolCalls) > 0 && finishReason == "stop" {
 			finishReason = "tool_calls"
+		}
+
+		if err := emitNativeOutputChunk(finalNativeParts); err != nil {
+			return err
 		}
 
 		if !emittedTextDelta && finalText != "" {

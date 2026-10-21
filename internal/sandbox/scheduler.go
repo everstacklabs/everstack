@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -28,6 +29,10 @@ type CronScheduler struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 	notifier CronNotifier // optional: sends channel notifications when crons fire
+
+	// tenantActiveFn reports whether a tenant's instance may run compute.
+	// Nil falls back to the manager's gate (and from there to "active").
+	tenantActiveFn atomic.Pointer[func(ctx context.Context, tenantID string) bool]
 }
 
 // SandboxCron represents a cron schedule for automated sandbox execution.
@@ -128,6 +133,20 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 		return
 	}
 	defer db.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtext($1))`, lockKey)
+
+	// A paused instance runs no compute. Still advance next_run_at exactly as
+	// a run would: the due query is LIMIT 20 ordered by next_run_at, so rows
+	// left in the past would starve every other tenant's crons.
+	if !s.tenantActive(ctx, c.TenantID) {
+		logger.WithFields("cron_id", c.ID, "tenant_id", c.TenantID, "sandbox_id", c.SandboxID).
+			Info("cron_scheduler: skipping cron; instance is paused")
+		db.ExecContext(ctx, `
+			UPDATE sandbox_crons SET
+				next_run_at = $1,
+				updated_at = NOW()
+			WHERE id = $2`, s.calculateNextRun(c.Schedule), c.ID)
+		return
+	}
 
 	logger.WithFields("cron_id", c.ID, "name", c.Name, "schedule", c.Schedule).
 		Info("cron_scheduler: executing cron job")
@@ -324,6 +343,27 @@ func (m *SandboxManager) RunCronNow(ctx context.Context, cronID int64) error {
 	}
 	scheduler.executeCron(ctx, c)
 	return nil
+}
+
+// SetTenantActiveFn installs the paused-instance gate for scheduled runs. fn
+// returns false when the tenant's instance is paused. Passing nil falls back
+// to the manager's gate. Safe for concurrent use.
+func (s *CronScheduler) SetTenantActiveFn(fn func(ctx context.Context, tenantID string) bool) {
+	if fn == nil {
+		s.tenantActiveFn.Store(nil)
+		return
+	}
+	s.tenantActiveFn.Store(&fn)
+}
+
+func (s *CronScheduler) tenantActive(ctx context.Context, tenantID string) bool {
+	if strings.TrimSpace(tenantID) == "" {
+		return true
+	}
+	if ptr := s.tenantActiveFn.Load(); ptr != nil {
+		return (*ptr)(ctx, tenantID)
+	}
+	return s.manager.TenantActive(ctx, tenantID)
 }
 
 // SetNotifier sets the channel notifier for cron notifications.

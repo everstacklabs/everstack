@@ -47,6 +47,11 @@ func CreateServer(ctx context.Context, db *sqlx.DB, registry *mcp.Registry, heal
 	}
 }
 
+// RegisterConnectServer returns the Connect handler path and handler.
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return mcpconnect.NewMcpServiceHandler(s, opts...)
+}
+
 // FileDescriptor returns the proto file descriptor for reflection.
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return mcppb.File_everstack_mcp_v1_mcp_service_proto

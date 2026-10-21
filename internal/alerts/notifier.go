@@ -28,9 +28,10 @@ type ChannelNotifier interface {
 
 // NotificationRouter dispatches alert notifications to the appropriate target.
 type NotificationRouter struct {
-	store      AlertStore
-	channelMgr ChannelNotifier
-	httpClient *http.Client
+	store        AlertStore
+	channelMgr   ChannelNotifier
+	httpClient   *http.Client
+	dashboardURL string // optional base URL for deep-linking (e.g. "https://app.everstack.ai")
 }
 
 // NewNotificationRouter creates a new NotificationRouter.

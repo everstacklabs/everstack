@@ -15,6 +15,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	providerutil "github.com/everstacklabs/everstack/internal/providers"
+	"github.com/everstacklabs/everstack/internal/providers/google/geminiusage"
 	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 )
@@ -23,14 +24,21 @@ import (
 type Provider struct {
 	cfg    Config
 	client *http.Client
+
+	// unaryClient serves non-streaming calls. It omits the shared transport's
+	// ResponseHeaderTimeout, which would otherwise cap total generation time,
+	// since a unary upstream withholds response headers until the completion
+	// is finished.
+	unaryClient *http.Client
 }
 
 // NewProvider creates a new Google provider
 func NewProvider(cfg Config) *Provider {
 	cli := clientx.Default()
 	return &Provider{
-		cfg:    cfg,
-		client: cli,
+		cfg:         cfg,
+		client:      cli,
+		unaryClient: clientx.Unary(),
 	}
 }
 
@@ -87,13 +95,7 @@ type geminiChatResp struct {
 			} `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
-	UsageMetadata struct {
-		PromptTokenCount        int `json:"promptTokenCount"`
-		CandidatesTokenCount    int `json:"candidatesTokenCount"`
-		TotalTokenCount         int `json:"totalTokenCount"`
-		CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
-		ThoughtTokenCount       int `json:"thoughtTokenCount,omitempty"`
-	} `json:"usageMetadata"`
+	UsageMetadata geminiusage.Metadata `json:"usageMetadata"`
 }
 
 // --- Conversion helpers ---
@@ -210,7 +212,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	body, _ := json.Marshal(geminiReq)
 	url := fmt.Sprintf("%s/models/%s:generateContent", p.cfg.BaseURL, req.Model)
 
-	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling, 12*time.Second))
+	ctx, cancel := context.WithTimeout(ctx, providerutil.ChatRequestTimeout(req.Sampling))
 	defer cancel()
 
 	httpReq, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
@@ -227,7 +229,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		"correlation_id", cid,
 	).Info("provider request issued")
 
-	resp, err := p.client.Do(httpReq)
+	resp, err := p.unaryClient.Do(httpReq)
 	if err != nil {
 		return gw.ChatCompletionResponse{}, err
 	}
@@ -270,25 +272,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 	msg := gw.NewMessage(gw.RoleAssistant, gw.Text(content))
 	msg.ToolCalls = toolCalls
 
-	usage := gw.Usage{
-		PromptTokens:     geminiResp.UsageMetadata.PromptTokenCount,
-		CompletionTokens: geminiResp.UsageMetadata.CandidatesTokenCount,
-		TotalTokens:      geminiResp.UsageMetadata.TotalTokenCount,
-	}
-
-	if geminiResp.UsageMetadata.CachedContentTokenCount > 0 {
-		usage.PromptDetails = &gw.TokenDetails{
-			CachedTokens: geminiResp.UsageMetadata.CachedContentTokenCount,
-			TextTokens:   geminiResp.UsageMetadata.PromptTokenCount - geminiResp.UsageMetadata.CachedContentTokenCount,
-		}
-	}
-	if geminiResp.UsageMetadata.ThoughtTokenCount > 0 {
-		if usage.CompletionDetails == nil {
-			usage.CompletionDetails = &gw.TokenDetails{}
-		}
-		usage.CompletionDetails.ReasoningTokens = geminiResp.UsageMetadata.ThoughtTokenCount
-		usage.CompletionDetails.TextTokens = geminiResp.UsageMetadata.CandidatesTokenCount - geminiResp.UsageMetadata.ThoughtTokenCount
-	}
+	usage := geminiResp.UsageMetadata.ToUsage()
 
 	return gw.NewChatResponse(fmt.Sprintf("google-%d", time.Now().Unix()), req.Model, []gw.Choice{{Index: 0, Message: msg}}, usage), nil
 }
@@ -400,21 +384,8 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 			// Add usage from chunk if available
 			if partial.UsageMetadata.TotalTokenCount > 0 {
-				chunk.Usage = &gw.Usage{
-					PromptTokens:     partial.UsageMetadata.PromptTokenCount,
-					CompletionTokens: partial.UsageMetadata.CandidatesTokenCount,
-					TotalTokens:      partial.UsageMetadata.TotalTokenCount,
-				}
-				if partial.UsageMetadata.CachedContentTokenCount > 0 {
-					chunk.Usage.PromptDetails = &gw.TokenDetails{
-						CachedTokens: partial.UsageMetadata.CachedContentTokenCount,
-					}
-				}
-				if partial.UsageMetadata.ThoughtTokenCount > 0 {
-					chunk.Usage.CompletionDetails = &gw.TokenDetails{
-						ReasoningTokens: partial.UsageMetadata.ThoughtTokenCount,
-					}
-				}
+				usage := partial.UsageMetadata.ToUsage()
+				chunk.Usage = &usage
 			}
 
 			if len(chunk.Choices) > 0 || chunk.Usage != nil {

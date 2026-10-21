@@ -26,12 +26,14 @@ type Client struct {
 	Images        *ImagesResource
 	Moderations   *ModerationsResource
 	Rerank        *RerankResource
+	Decisions     *DecisionsResource
 	Responses     *ResponsesResource
 	Agents        *AgentsResource
 	Datasets      *DatasetsResource
 	Evaluations   *EvaluationsResource
 	Observability *ObservabilityResource
 	Traces        *TracesResource
+	OpenAIAgents  *OpenAIAgentsResource
 
 	transport *Transport
 }
@@ -58,12 +60,14 @@ func NewClient(apiKey string, opts ...Option) *Client {
 	c.Images = &ImagesResource{t: t}
 	c.Moderations = &ModerationsResource{t: t}
 	c.Rerank = &RerankResource{t: t}
+	c.Decisions = &DecisionsResource{t: t}
 	c.Responses = &ResponsesResource{t: t}
 	c.Agents = newAgentsResource(t)
 	c.Datasets = newDatasetsResource(t)
 	c.Evaluations = newEvaluationsResource(t)
 	c.Observability = newObservabilityResource(t)
 	c.Traces = newTracesResource(t)
+	c.OpenAIAgents = newOpenAIAgentsResource(t)
 
 	return c
 }

@@ -384,6 +384,11 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	if err := m.RequireConcurrentSandboxSlot(ctx, savedConfigForBilling.TenantID, sandboxID); err != nil {
 		return nil, err
 	}
+	// Fail fast before the reconciler handoff; each allocation path below
+	// (ExecuteRevive, or the claim path here) fits the size it provisions.
+	if _, err := m.fitExistingInstanceMachineProfile(*savedConfigForBilling); err != nil {
+		return nil, err
+	}
 	if m.delegateLifecycleToReconciler() {
 		if err := m.setDesiredStateSQL(ctx, sandboxID, "running"); err != nil {
 			return nil, err
@@ -398,6 +403,9 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		return inst, nil
 	}
 
+	// Reconciler-delegated revives are reported by ExecuteRevive; this is
+	// the in-process allocation path.
+	m.shadowAdmitCompute(savedConfigForBilling.TenantID, ComputeSurfaceSandboxRevive)
 	// Phase 1: Claim (stopped → reviving, also check revivable_until).
 	// workspace_snapshot_ref is nullable in the schema — most stops happen
 	// before any snapshot is taken (or with snapshotting disabled), so the
@@ -430,6 +438,12 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to get saved config: %w", err)
 	}
+	fittedConfig, err := m.fitExistingInstanceMachineProfile(*savedConfig)
+	if err != nil {
+		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
+		return nil, err
+	}
+	savedConfig = &fittedConfig
 	prevInst := m.findInstanceBySandboxID(sandboxID)
 
 	// Phase 2a: Create new container with same config
@@ -1014,6 +1028,8 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
 		Persistent     sql.NullBool   `db:"persistent"`
+		InstanceID     sql.NullString `db:"instance_id"`
+		DestroyedAt    sql.NullTime   `db:"destroyed_at"`
 	}
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, fmt.Errorf("sandbox %s row lookup failed: %w", sandboxID, err)
@@ -1032,6 +1048,8 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,
 		Persistent:       row.Persistent.Bool,
+		InstanceID:       row.InstanceID.String,
+		DestroyedAt:      nullTimeValue(row.DestroyedAt),
 	}
 	if inst.Name == "" {
 		inst.Name = cfg.Name

@@ -1,6 +1,7 @@
 """Everstack — The official Python SDK for the Everstack AI platform."""
 
 from ._version import __version__
+from .resources.decisions import DecisionAnswer, DecisionResponse, DecisionUsage
 from ._client import Everstack, AsyncEverstack
 from ._errors import (
     EverstackError,
@@ -67,12 +68,35 @@ from .evals import (
     evaluate,
     assert_test,
 )
+from .resources.openai_agents import (
+    AsyncOpenAIAgents,
+    OpenAIAgentApproval,
+    OpenAIAgentArtifact,
+    OpenAIAgentCapabilities,
+    OpenAIAgentConnection,
+    OpenAIAgentEvent,
+    OpenAIAgentEventPage,
+    OpenAIAgentSession,
+    OpenAIAgentUsage,
+    OpenAIAgents,
+)
 
 __all__ = [
+    "DecisionAnswer", "DecisionResponse", "DecisionUsage",
     "__version__",
     # Clients
     "Everstack",
     "AsyncEverstack",
+    "AsyncOpenAIAgents",
+    "OpenAIAgentApproval",
+    "OpenAIAgentArtifact",
+    "OpenAIAgentCapabilities",
+    "OpenAIAgentConnection",
+    "OpenAIAgentEvent",
+    "OpenAIAgentEventPage",
+    "OpenAIAgentSession",
+    "OpenAIAgentUsage",
+    "OpenAIAgents",
     # Pytest-native evals
     "TestCase",
     "Metric",

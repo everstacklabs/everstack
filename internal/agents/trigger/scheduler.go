@@ -84,14 +84,34 @@ func (s *Scheduler) tick(ctx context.Context) {
 		return
 	}
 
-	now := time.Now()
-	for _, t := range triggers {
-		if s.isDue(t, now) {
-			logger.WithFields("trigger_id", t.ID, "name", t.Name, "cron", t.CronExpression).
-				Info("trigger_scheduler: firing cron trigger")
-			go s.executor.Execute(tickCtx, t, nil)
-		}
+	for _, t := range s.dueTriggers(tickCtx, triggers, time.Now()) {
+		logger.WithFields("trigger_id", t.ID, "name", t.Name, "cron", t.CronExpression).
+			Info("trigger_scheduler: firing cron trigger")
+		go s.executor.Execute(tickCtx, t, nil)
 	}
+}
+
+// dueTriggers returns the triggers that should fire at now: due by their cron
+// expression and owned by an active tenant. The tenant check reuses the
+// executor's SetTenantActiveFn (the Scheduler has no setter of its own), so one
+// wiring call covers cron, webhook and event triggers. isDue is a stateless
+// wall-clock window with no persisted next-run, so skipping a paused tenant's
+// trigger cannot delay or mis-schedule any other trigger; the paused trigger
+// simply misses its windows and is not caught up on resume.
+func (s *Scheduler) dueTriggers(ctx context.Context, triggers []*Trigger, now time.Time) []*Trigger {
+	due := make([]*Trigger, 0, len(triggers))
+	for _, t := range triggers {
+		if t == nil || !s.isDue(t, now) {
+			continue
+		}
+		if !s.executor.tenantActive(ctx, t.TenantID) {
+			logger.WithFields("trigger_id", t.ID, "tenant_id", t.TenantID).
+				Debug("trigger_scheduler: skipped cron trigger (tenant paused)")
+			continue
+		}
+		due = append(due, t)
+	}
+	return due
 }
 
 // isDue checks whether a cron trigger should fire based on the current time.
@@ -108,21 +128,49 @@ func (s *Scheduler) isDue(t *Trigger, now time.Time) bool {
 		logger.WithFields("trigger_id", t.ID, "error", err.Error()).Debug("trigger_scheduler: invalid cron expression")
 		return false
 	}
+	timezone := t.CronTimezone
+	if timezone == "" {
+		timezone = "UTC"
+	}
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		logger.WithFields("trigger_id", t.ID, "error", err.Error()).Debug("trigger_scheduler: invalid cron timezone")
+		return false
+	}
 
 	// Check if the cron expression says we should run within the scheduler window
 	// (10s interval + 1s buffer to avoid missing a tick)
-	checkFrom := now.Add(-(schedulerInterval + time.Second))
+	checkFrom := now.In(location).Add(-(schedulerInterval + time.Second))
 	nextRun := sched.Next(checkFrom)
-	return !nextRun.After(now)
+	if nextRun.IsZero() {
+		return false
+	}
+	return !nextRun.After(now.In(location))
 }
 
 // NextRun returns the next scheduled run time for a cron expression.
 func NextRun(expression string) (*time.Time, error) {
+	return NextRunWithTimezone(expression, "UTC", time.Now())
+}
+
+// NextRunWithTimezone returns the next UTC instant for a five-field cron in
+// an IANA timezone.
+func NextRunWithTimezone(expression, timezone string, from time.Time) (*time.Time, error) {
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 	sched, err := parser.Parse(expression)
 	if err != nil {
 		return nil, fmt.Errorf("parse cron: %w", err)
 	}
-	next := sched.Next(time.Now())
+	if timezone == "" {
+		timezone = "UTC"
+	}
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		return nil, fmt.Errorf("load cron timezone: %w", err)
+	}
+	next := sched.Next(from.In(location)).UTC()
+	if next.IsZero() {
+		return nil, fmt.Errorf("cron has no future run time")
+	}
 	return &next, nil
 }

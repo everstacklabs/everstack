@@ -26,6 +26,18 @@
 // Environment variables:
 //
 //	FC_LISTEN_ADDR       gRPC listen address (default: :9090)
+//	FC_METRICS_ADDR      metrics + /logs/ SSE listen address (default: :9091)
+//	FC_NODE_IP           node IP to pin wildcard listen addresses to
+//	                     (set from the downward API; hostNetwork pods
+//	                     otherwise bind every interface on the node)
+//	FC_AUTH_TOKEN        shared bearer token callers must present on
+//	                     every RPC and on /logs/ (see auth.go)
+//	FC_AUTH_ALLOW_UNAUTHENTICATED
+//	                     "true" accepts calls without a valid token;
+//	                     rollout aid only, default false
+//	FC_GUEST_CIDR        /16 the per-VM /30s are carved from
+//	                     (default: 10.0.0.0/16; must not overlap the
+//	                     host's own networks)
 //	FC_BINARY            Firecracker binary path (default: /usr/bin/firecracker)
 //	FC_KERNEL            Kernel image path (default: /var/lib/everstack/vmlinux.bin)
 //	FC_ROOTFS_DIR        Rootfs directory (default: /var/lib/everstack/rootfs)
@@ -46,11 +58,13 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
@@ -77,8 +91,39 @@ const (
 )
 
 func main() {
-	addr := envOr("FC_LISTEN_ADDR", ":9090")
 	nodeName := envOr("NODE_NAME", "unknown")
+	nodeIP := os.Getenv("FC_NODE_IP")
+
+	// Bind narrowly. With hostNetwork a wildcard listen is reachable from
+	// every interface on the node, including the per-VM TAP gateways and
+	// any overlay. Callers only ever dial the node IP.
+	addr, wildcard := resolveListenAddr(envOr("FC_LISTEN_ADDR", ":9090"), nodeIP)
+	if wildcard {
+		log.Printf("firecracker-agent: WARN gRPC listening on a wildcard address %s (set FC_NODE_IP to pin it to the node IP)", addr)
+	}
+	metricsAddr, metricsWildcard := resolveListenAddr(envOr("FC_METRICS_ADDR", ":9091"), nodeIP)
+	if metricsWildcard {
+		log.Printf("firecracker-agent: WARN metrics listening on a wildcard address %s (set FC_NODE_IP to pin it to the node IP)", metricsAddr)
+	}
+
+	// Guest address pool. Every per-VM /30, the inter-guest isolation
+	// drop and the host port guard derive from this one value, so it
+	// must be set before any of them run. Pick a /16 that does not
+	// overlap the host's own networks.
+	guestCIDR := envOr("FC_GUEST_CIDR", firecracker.DefaultGuestPoolCIDR)
+	if err := firecracker.ConfigureGuestPool(guestCIDR); err != nil {
+		log.Fatalf("firecracker-agent: FC_GUEST_CIDR: %v", err)
+	}
+	log.Printf("firecracker-agent: guest pool %s", firecracker.GuestPoolCIDR())
+
+	// Authenticate callers. Fails closed: no token and no explicit opt-in
+	// means the agent does not start.
+	authCfg, err := loadAuthConfig()
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	log.Printf("firecracker-agent: auth: %s", authCfg.describe())
+	auth := newAuthenticator(authCfg)
 
 	cfg := firecracker.FirecrackerConfig{
 		BinaryPath: envOr("FC_BINARY", "/usr/bin/firecracker"),
@@ -109,10 +154,7 @@ func main() {
 
 	ready := &readiness{}
 
-	grpcOpts := []grpc.ServerOption{
-		grpc.ChainUnaryInterceptor(notReadyUnaryInterceptor(ready), vmNotFoundUnaryInterceptor()),
-		grpc.ChainStreamInterceptor(notReadyStreamInterceptor(ready), vmNotFoundStreamInterceptor()),
-	}
+	grpcOpts := serverInterceptors(auth, ready)
 	if tlsOpt, err := serverCredentials(); err != nil {
 		log.Fatalf("tls: %v", err)
 	} else if tlsOpt != nil {
@@ -125,6 +167,7 @@ func main() {
 	// interceptor blocks every method until SetBackend runs and
 	// ready flips true. Reflection + health bypass the gate.
 	agentServer := NewAgentServer(nil, nodeName)
+	agentServer.SetRootfsReporters(rootfsGCReportersFromEnv())
 	fcpb.RegisterFirecrackerAgentServer(srv, agentServer)
 
 	healthSrv := health.NewServer()
@@ -145,8 +188,21 @@ func main() {
 	// /metrics. Separate port from gRPC because Prometheus scrapes
 	// HTTP-not-gRPC, and we don't want a misbehaving scraper to
 	// affect the gRPC listener's connection budget.
-	metricsAddr := envOr("FC_METRICS_ADDR", ":9091")
-	metricsSrv := startMetricsServer(metricsAddr, agentServer)
+	// VM store headroom next to the create guard's threshold, for the
+	// FirecrackerVMStoreHeadroom* alerts. Registered before preflight so
+	// the series exist even while the agent is NOT_SERVING.
+	if err := firecracker.RegisterVMStoreMetrics(prometheus.DefaultRegisterer, cfg.WorkDir, cfg.MinFreeDiskMB); err != nil {
+		log.Printf("firecracker-agent: vmstore metrics not registered: %v", err)
+	}
+	metricsSrv := startMetricsServer(metricsAddr, agentServer, auth)
+
+	// Host firewall: drop guest-originated traffic to our own ports.
+	// Binding to the node IP does not stop a guest from addressing the
+	// node IP through its TAP default route, and the per-VM chains only
+	// govern FORWARD. Re-asserted periodically because a host firewall
+	// reload can flush INPUT. Non-fatal: losing the guard is logged, not
+	// an outage.
+	go maintainHostPortGuard(ctx, listenPorts(addr, metricsAddr))
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -165,7 +221,17 @@ func main() {
 		cancel()
 	}()
 
-	go runPreflight(ctx, cfg, agentServer, ready, healthSrv)
+	// Readiness is the conjunction of preflight and the guest deny guard;
+	// either one failing takes the agent out of rotation.
+	gate := newReadyGate(ready, healthSrv)
+	go runPreflight(ctx, cfg, agentServer, gate)
+
+	// Guest private-destination deny: the shared iptables chains that keep
+	// every guest out of the pod network, the service CIDR, the overlay
+	// and the node itself. Installed now and re-asserted periodically;
+	// every VM create asserts it again and fails closed without it, and
+	// the agent is NOT_SERVING while it is missing.
+	go maintainGuestDeny(ctx, gate)
 
 	if err := srv.Serve(lis); err != nil {
 		log.Fatalf("gRPC server failed: %v", err)
@@ -182,8 +248,7 @@ func runPreflight(
 	ctx context.Context,
 	cfg firecracker.FirecrackerConfig,
 	agentServer *AgentServer,
-	ready *readiness,
-	healthSrv *health.Server,
+	gate *readyGate,
 ) {
 	backoff := preflightInitialBackoff
 	for {
@@ -285,36 +350,41 @@ func runPreflight(
 		<-ctx.Done()
 		workdirReconciler.Stop()
 	}()
-	ready.Set(true)
-	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-	healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_SERVING)
-	log.Println("firecracker-agent: preflight passed — SERVING")
+
+	// Rootfs GC: removes stale images and backups from FC_ROOTFS_DIR,
+	// which nothing else ever cleans (the 2026-10-13 vmstore incident).
+	// Starts after Recover so tracked VMs' images are known, sweeps once
+	// now and then hourly. Dry run unless FC_ROOTFS_GC_ENFORCE=true.
+	rootfsGC := firecracker.NewRootfsGC(backend, agentServer.RootfsReferences(), rootfsGCConfigFromEnv())
+	rootfsGC.Start()
+	go func() {
+		<-ctx.Done()
+		rootfsGC.Stop()
+	}()
+
+	log.Println("firecracker-agent: preflight passed")
+	gate.setPreflight(true)
 
 	ticker := time.NewTicker(preflightRecheckPeriod)
 	defer ticker.Stop()
+	preflightOK := true
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			results, err := firecracker.Preflight(cfg)
-			currentlyReady := ready.IsReady()
-			if err != nil && currentlyReady {
+			if err != nil && preflightOK {
 				for _, r := range results {
 					if !r.OK {
 						log.Printf("firecracker-agent: preflight regressed %s: %v", r.Name, r.Err)
 					}
 				}
-				ready.Set(false)
-				healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-				healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
-				log.Println("firecracker-agent: demoted to NOT_SERVING")
-			} else if err == nil && !currentlyReady {
-				ready.Set(true)
-				healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-				healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_SERVING)
-				log.Println("firecracker-agent: preflight recovered — SERVING")
+			} else if err == nil && !preflightOK {
+				log.Println("firecracker-agent: preflight recovered")
 			}
+			preflightOK = err == nil
+			gate.setPreflight(preflightOK)
 		}
 	}
 }
@@ -338,6 +408,56 @@ func envInt(key string, fallback int) int {
 	return n
 }
 
+// envDuration parses a Go duration. Unparseable or non-positive values
+// fall back, so a typo can never shorten the rootfs GC grace period to 0.
+func envDuration(key string, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		log.Printf("firecracker-agent: ignoring %s=%q, using %s", key, v, fallback)
+		return fallback
+	}
+	return d
+}
+
+// rootfsGCConfigFromEnv reads the rootfs GC settings:
+//
+//	FC_ROOTFS_GC_ENFORCE   delete eligible files (default false: dry run, log only)
+//	FC_ROOTFS_GC_GRACE     minimum age before a file is eligible (default 24h)
+//	FC_ROOTFS_GC_INTERVAL  time between sweeps (default 1h; one sweep runs at start)
+//	FC_ROOTFS_GC_KEEP      comma-separated rootfs tags never deleted
+//	FC_ROOTFS_GC_DIR       writable mount of FC_ROOTFS_DIR used for deletes
+//	                       (FC_ROOTFS_DIR itself is mounted read-only)
+func rootfsGCConfigFromEnv() firecracker.RootfsGCConfig {
+	cfg := firecracker.DefaultRootfsGCConfig()
+	cfg.Dir = strings.TrimSpace(os.Getenv("FC_ROOTFS_GC_DIR"))
+	cfg.Enforce = envBool("FC_ROOTFS_GC_ENFORCE", cfg.Enforce)
+	cfg.GracePeriod = envDuration("FC_ROOTFS_GC_GRACE", cfg.GracePeriod)
+	cfg.Interval = envDuration("FC_ROOTFS_GC_INTERVAL", cfg.Interval)
+	for _, tag := range strings.Split(os.Getenv("FC_ROOTFS_GC_KEEP"), ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			cfg.Keep = append(cfg.Keep, tag)
+		}
+	}
+	return cfg
+}
+
+// rootfsGCReportersFromEnv reads FC_ROOTFS_GC_REPORTERS, the reporter
+// names whose ReportRootfsReferences calls the GC trusts. Empty trusts
+// none, so every tag image is kept.
+func rootfsGCReportersFromEnv() []string {
+	var names []string
+	for _, name := range strings.Split(os.Getenv("FC_ROOTFS_GC_REPORTERS"), ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func envBool(key string, fallback bool) bool {
 	v := os.Getenv(key)
 	if v == "" {
@@ -359,7 +479,7 @@ func envBool(key string, fallback bool) bool {
 // is the user-visible interface; without metrics we lose observability
 // but sandboxes keep working. Better to surface "metrics down" via
 // scrape failure alerts than to take the whole pod out of rotation.
-func startMetricsServer(addr string, agentServer *AgentServer) *http.Server {
+func startMetricsServer(addr string, agentServer *AgentServer, auth *authenticator) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -368,8 +488,10 @@ func startMetricsServer(addr string, agentServer *AgentServer) *http.Server {
 	// /logs/{sandboxID} — SSE-streamed sandbox logs. Same content
 	// the gRPC Logs RPC serves, exposed over HTTP for browser-
 	// direct consumption (EventSource) without a gRPC stack. See
-	// logs_sse.go for the wire format + query knobs.
-	mux.HandleFunc("/logs/", agentServer.handleLogsSSE)
+	// logs_sse.go for the wire format + query knobs. Gated by the
+	// same bearer token as the gRPC surface: it streams tenant
+	// output. /metrics and /healthz stay open for scrapes.
+	mux.Handle("/logs/", auth.requireHTTP(http.HandlerFunc(agentServer.handleLogsSSE)))
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           mux,

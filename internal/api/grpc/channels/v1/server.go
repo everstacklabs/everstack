@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/api/grpc/planlimit"
 	"github.com/everstacklabs/everstack/internal/channels"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -53,6 +54,10 @@ func CreateServer(ctx context.Context, store channels.ChannelStore, manager *cha
 	return &Server{ctx: ctx, store: store, manager: manager, db: db}
 }
 
+func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {
+	return channelsconnect.NewChannelsServiceHandler(s, opts...)
+}
+
 func (s *Server) FileDescriptor() protoreflect.FileDescriptor {
 	return channelspb.File_everstack_channels_v1_channels_service_proto
 }
@@ -86,11 +91,12 @@ func (s *Server) CreateChannel(ctx context.Context, req *connect.Request[channel
 	platform := platformToString(msg.Platform)
 	monitor := enterprise.LicenseMonitorFromContext(ctx)
 
+	slot, err := enterprise.ReserveLimitSlot(ctx, s.db, monitor, enterprise.ChannelsLimit(tenantID))
 	if err != nil {
 		ent := enterprise.ResolveEntitlements(ctx, monitor)
 		logger.WithFields("tier", ent.Tier, "source", ent.Source, "platform", platform).
 			WithError(err).Info("channels: create blocked by channel limit")
-		return nil, connect.NewError(connect.CodeResourceExhausted, err)
+		return nil, planlimit.ConnectError(err, "channel")
 	}
 	defer slot.Release()
 

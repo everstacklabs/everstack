@@ -113,6 +113,9 @@ func Load(path string) (*ServicesConfig, error) {
 	// subdomains (e.g. .everstack.ai so the cookie works for both
 	// app.everstack.ai and *.tenants.everstack.ai).
 	_ = vp.BindEnv("services.auth.session.domain", "EVS_SESSION_COOKIE_DOMAIN")
+	// Secure flag for that cookie. The checked-in config says false for local
+	// HTTP development; deployments served over HTTPS set this to true.
+	_ = vp.BindEnv("services.auth.session.secure", "EVS_SERVICES_AUTH_SESSION_SECURE")
 
 	// M2M authentication settings
 	_ = vp.BindEnv("security.m2m.enabled", "EVS_SECURITY_M2M_ENABLED")
@@ -130,6 +133,16 @@ func Load(path string) (*ServicesConfig, error) {
 	_ = vp.BindEnv("services.auth.identity.enabled", "EVS_SERVICES_AUTH_IDENTITY_ENABLED")
 	_ = vp.BindEnv("services.auth.identity.base_url", "EVS_SERVICES_AUTH_IDENTITY_BASE_URL")
 	_ = vp.BindEnv("services.auth.identity.internal_token", "EVS_IDENTITY_INTERNAL_TOKEN")
+	_ = vp.BindEnv("services.auth.rate_limit.key_prefix", "EVS_SERVICES_AUTH_RATE_LIMIT_KEY_PREFIX")
+	_ = vp.BindEnv("services.auth.rate_limit.redis.required", "EVS_SERVICES_AUTH_RATE_LIMIT_REDIS_REQUIRED")
+	_ = vp.BindEnv("services.auth.rate_limit.redis.dsn", "EVS_SERVICES_AUTH_RATE_LIMIT_REDIS_DSN")
+	_ = vp.BindEnv("services.auth.rate_limit.redis.address", "EVS_SERVICES_AUTH_RATE_LIMIT_REDIS_ADDRESS")
+	_ = vp.BindEnv("services.auth.rate_limit.redis.password", "EVS_SERVICES_AUTH_RATE_LIMIT_REDIS_PASSWORD")
+	_ = vp.BindEnv("services.auth.rate_limit.redis.sentinel_master_name", "EVS_SERVICES_AUTH_RATE_LIMIT_REDIS_SENTINEL_MASTER_NAME")
+	_ = vp.BindEnv("services.auth.rate_limit.redis.sentinel_addresses", "EVS_SERVICES_AUTH_RATE_LIMIT_REDIS_SENTINEL_ADDRESSES")
+	_ = vp.BindEnv("services.auth.rate_limit.redis.tls_enabled", "EVS_SERVICES_AUTH_RATE_LIMIT_REDIS_TLS_ENABLED")
+	_ = vp.BindEnv("services.auth.rate_limit.redis.tls_ca_file", "EVS_SERVICES_AUTH_RATE_LIMIT_REDIS_TLS_CA_FILE")
+	_ = vp.BindEnv("services.auth.rate_limit.redis.tls_server_name", "EVS_SERVICES_AUTH_RATE_LIMIT_REDIS_TLS_SERVER_NAME")
 
 	// Merge into global Viper so policy.FromGlobal() can access bypass rules
 	globalViper := viper.GetViper()

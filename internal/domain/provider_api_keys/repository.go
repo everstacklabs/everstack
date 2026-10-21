@@ -21,7 +21,7 @@ type ProviderAPIKey struct {
 	KeyEncrypted     string
 	Weight           int
 	IsActive         bool
-	Source           string // "manual" or "config"
+	Source           string // SourceBYOK or SourcePlatform: how the row was written, not who owns it (see BillingSource)
 	RateLimitData    map[string]interface{}
 	CreatedAt        time.Time
 	UpdatedAt        time.Time

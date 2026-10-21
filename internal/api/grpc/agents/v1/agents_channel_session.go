@@ -222,13 +222,14 @@ func channelTenantContext(ctx context.Context, tenantID string) (context.Context
 	if tenantID == "" {
 		return nil, fmt.Errorf("channel tenant ID is required")
 	}
-	if existing := contextkeys.GetTenantID(ctx); existing != "" {
-		if existing != tenantID {
-			return nil, fmt.Errorf("channel tenant context mismatch")
-		}
-		return ctx, nil
+	if existing := contextkeys.GetTenantID(ctx); existing != "" && existing != tenantID {
+		return nil, fmt.Errorf("channel tenant context mismatch")
 	}
-	return contextkeys.WithTenantID(ctx, tenantID), nil
+	// The tenant comes from the stored channel config, not from the platform
+	// user, so it may resolve the organization's plan on a managed gateway.
+	// Without the mark this detached context resolved Community Edition
+	// limits for a cloud customer.
+	return enterprise.WithServerResolvedTenant(ctx, tenantID), nil
 }
 
 func (s *Server) loadSessionWithRetry(ctx context.Context, sys *cqrs.System, sessionID, tenantID string) (*agentsquery.SessionWithTurns, error) {
@@ -347,7 +348,7 @@ func (s *Server) buildChannelSessionLoop(
 	}
 
 	// Spawn + sandbox config
-	spawnConfig := agenttools.ParseSpawnConfig(agentConfig)
+	spawnConfig := agenttools.PlanSpawnConfig(ctx, agenttools.ParseSpawnConfig(agentConfig))
 	sandboxConfig := sandbox.ParseSandboxConfig(agentConfig)
 	executionMode, persistenceMode, templateConfigured := classifySessionModes(agentConfig, sandboxConfig)
 	loopInput.ExecutionMode = executionMode
@@ -717,7 +718,14 @@ func (s *Server) prepareAndLaunchChannelSession(
 	// itself so a new turn on an already-running agent is never blocked.
 	isPersistent := agent.LifecycleMode == "persistent"
 	if isPersistent && s.db != nil {
+		// Lock held across the status write; see runTurnStreamInternal.
+		runSlot, err := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+			enterprise.ConcurrentRunningLimit(result.loopInput.TenantID, agent.ID))
+		if err != nil {
+			return nil, err
+		}
 		s.db.ExecContext(ctx, `UPDATE agent_definitions SET lifecycle_status = 'running', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, agent.ID, result.loopInput.TenantID)
+		runSlot.Release()
 	}
 
 	// Launch in goroutine so caller can attach sinks before events flow

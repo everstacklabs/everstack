@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/oauthserver"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
+	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/requesthost"
 	"github.com/everstacklabs/everstack/pkg/authz/authzhttp"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	authv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/auth/v1"
@@ -34,6 +38,11 @@ type SelfHostedAuthHandler struct {
 	deviceTokens    *deviceauth.TokenManager
 	externalAuthURL string
 	oauthHandler    http.Handler
+
+	// limiter guards the endpoints that accept or mint credentials. The
+	// gateway serves these routes on instance hosts, where nothing else
+	// rate-limits them, so without it credential stuffing is unbounded.
+	limiter *authratelimit.AuthRateLimiter
 }
 
 type DeviceAuthorizationDependencies struct {
@@ -57,6 +66,10 @@ func NewSelfHostedAuthHandler(
 		cfg:           cfg,
 		seatLimit:     seatLimit,
 		batchCheck:    batchCheck,
+		// Matches the cloud auth service: enough headroom for a real user
+		// retrying on a bad connection, low enough that guessing passwords
+		// from one source is impractical.
+		limiter: authratelimit.NewAuthRateLimiter(20, 10),
 	}
 	if len(deviceDeps) > 0 {
 		handler.deviceAuth = deviceDeps[0].Store
@@ -252,21 +265,66 @@ func (h *SelfHostedAuthHandler) resolveSessionUser(ctx context.Context, header h
 		return nil
 	}
 
-	// 4. Final safety net for users whose local row exists but predates the
-	//    org feature. In cloud-relay mode the tenant_org context already
-	//    seeded an org, so this only kicks in for purely-self-hosted sessions.
+	// 3b. Managed gateway: the platform is the only authority on membership.
+	//     cookieSessionAuthMiddleware verified this user against the
+	//     host-selected instance's organization in the platform DB and put
+	//     that org (scope) and role in context. Gateway-local membership rows
+	//     are not maintained per tenant (logins no longer upsert them), so
+	//     they may be missing or name another tenant's org; the session is
+	//     scoped to exactly the host org with the platform role.
+	user = scopeManagedSessionToHostOrganization(ctx, user)
+
+	// 4. In cloud-relay mode the tenant_org context seeds the membership the
+	//    middleware verified. A purely self-hosted session whose user belongs
+	//    to no organization (a removed member) is not signed in to anything:
+	//    a session never grants a membership, so it resolves to no user.
 	if len(user.Organizations) == 0 {
-		if tenantOrgID != "" {
-			if orgUUID, err := uuid.Parse(tenantOrgID); err == nil {
-				user.Organizations = []domain.OrganizationMembership{
-					{ID: orgUUID, Role: "member"},
-				}
-			}
-		} else {
+		orgUUID, err := uuid.Parse(tenantOrgID)
+		if tenantOrgID == "" || err != nil {
+			logger.Infof("auth: session user %s has no organization", user.User.ID)
+			return nil
+		}
+		user.Organizations = []domain.OrganizationMembership{
+			{ID: orgUUID, Role: "member"},
 		}
 	}
 
 	return user
+}
+
+// scopeManagedSessionToHostOrganization replaces a session user's
+// organizations with the single host-selected organization and the role the
+// platform verified for it. It applies only on a managed gateway, and only
+// when the request was authenticated for the host instance; otherwise user is
+// returned unchanged.
+func scopeManagedSessionToHostOrganization(ctx context.Context, user *domain.UserWithOrganizations) *domain.UserWithOrganizations {
+	if user == nil || !enterprise.ManagedGateway() || !contextkeys.IsTenantAuthenticated(ctx) {
+		return user
+	}
+	scope, ok := contextkeys.RequestInstanceScopeFromContext(ctx)
+	if !ok {
+		return user
+	}
+	orgID, err := uuid.Parse(scope.OrganizationID)
+	if err != nil {
+		return user
+	}
+	role := strings.TrimSpace(contextkeys.GetUserRole(ctx))
+	if role == "" {
+		role = "member"
+	}
+	membership := domain.OrganizationMembership{ID: orgID, Slug: scope.OrganizationSlug, Name: scope.OrganizationSlug, Role: role}
+	for _, local := range user.Organizations {
+		if local.ID == orgID && local.Name != "" {
+			membership.Name = local.Name
+			if membership.Slug == "" {
+				membership.Slug = local.Slug
+			}
+		}
+	}
+	scoped := *user
+	scoped.Organizations = []domain.OrganizationMembership{membership}
+	return &scoped
 }
 
 func sessionOrganizationID(ctx context.Context) string {
@@ -365,8 +423,12 @@ func (h *SelfHostedAuthHandler) Register(ctx context.Context, req *connect.Reque
 	resp := connect.NewResponse(&authv1.RegisterResponse{
 		Success: true,
 		User:    protoUser,
+		// SessionToken is left empty on purpose: the HttpOnly cookie below
+		// carries the session, and a token in the body is readable by script.
 	})
 
+	// Set session cookie in response header
+	cookie := h.buildSessionCookie(ctx, req.Header(), session)
 	resp.Header().Add("Set-Cookie", cookie)
 
 	return resp, nil
@@ -389,6 +451,9 @@ func (h *SelfHostedAuthHandler) Login(ctx context.Context, req *connect.Request[
 		if errors.Is(err, service.ErrInvalidCredentials) {
 			return nil, connect.NewError(connect.CodeUnauthenticated, err)
 		}
+		if errors.Is(err, service.ErrNoOrganization) {
+			return nil, connect.NewError(connect.CodePermissionDenied, err)
+		}
 		logger.WithError(err).Error("auth: login failed")
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -398,8 +463,12 @@ func (h *SelfHostedAuthHandler) Login(ctx context.Context, req *connect.Request[
 	resp := connect.NewResponse(&authv1.LoginResponse{
 		Success: true,
 		User:    protoUser,
+		// SessionToken is left empty on purpose: the HttpOnly cookie below
+		// carries the session, and a token in the body is readable by script.
 	})
 
+	// Set session cookie in response header
+	cookie := h.buildSessionCookie(ctx, req.Header(), session)
 	resp.Header().Add("Set-Cookie", cookie)
 
 	return resp, nil
@@ -434,10 +503,12 @@ func (h *SelfHostedAuthHandler) VerifyMagicLink(ctx context.Context, req *connec
 	ipAddress := getClientIP(req.Header())
 	userAgent := req.Header().Get("User-Agent")
 
-	userWithOrgs, session, err := h.selfHostedSvc.VerifyMagicLink(ctx, token, &ipAddress, &userAgent)
 	if err != nil {
 		if errors.Is(err, service.ErrInvalidToken) {
 			return nil, connect.NewError(connect.CodeUnauthenticated, err)
+		}
+		if errors.Is(err, service.ErrNoOrganization) {
+			return nil, connect.NewError(connect.CodePermissionDenied, err)
 		}
 		logger.WithError(err).Error("auth: magic link verification failed")
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -494,7 +565,17 @@ func (h *SelfHostedAuthHandler) InviteTeamMember(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("email is required"))
 	}
 
+	// The active organization header only chooses among the caller's own
+	// memberships; the service refuses anything else.
+	activeOrgID := req.Header().Get("x-org-id")
+	result, err := h.selfHostedSvc.InviteTeamMember(ctx, sessionUser, activeOrgID, email, role, h.seatLimit)
 	if err != nil {
+		if errors.Is(err, service.ErrRoleNotGrantable) {
+			return nil, connect.NewError(connect.CodePermissionDenied, err)
+		}
+		if errors.Is(err, service.ErrOrganizationRequired) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
 		if errors.Is(err, service.ErrUserAlreadyExists) {
 			return nil, connect.NewError(connect.CodeAlreadyExists, err)
 		}
@@ -540,6 +621,7 @@ func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *conne
 	ipAddress := getClientIP(req.Header())
 	userAgent := req.Header().Get("User-Agent")
 
+	userWithOrgs, _, err := h.selfHostedSvc.AcceptInvitation(ctx, token, password, name, &ipAddress, &userAgent)
 	if err != nil {
 		if errors.Is(err, service.ErrInvitationNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, err)
@@ -550,6 +632,13 @@ func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *conne
 		if errors.Is(err, service.ErrInvitationUsed) {
 			return nil, connect.NewError(connect.CodeAlreadyExists, err)
 		}
+		if errors.Is(err, service.ErrInvitationRevoked) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		// An existing account invited back must use its current password.
+		if errors.Is(err, service.ErrInvalidCredentials) {
+			return nil, connect.NewError(connect.CodeUnauthenticated, err)
+		}
 		logger.WithError(err).Error("auth: accept invitation failed")
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -559,6 +648,8 @@ func (h *SelfHostedAuthHandler) AcceptInvitation(ctx context.Context, req *conne
 	return connect.NewResponse(&authv1.AcceptInvitationResponse{
 		Success: true,
 		User:    protoUser,
+		// SessionToken is left empty on purpose: no caller reads it, and a
+		// session token in a response body is readable by page script.
 	}), nil
 }
 
@@ -570,10 +661,17 @@ func (h *SelfHostedAuthHandler) ListTeamMembers(ctx context.Context, req *connec
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
 	}
 
-	if err != nil {
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
 
+	// Scope to the caller's own organizations; never list the whole table.
+	orgIDs := make([]uuid.UUID, 0, len(sessionUser.Organizations))
+	for _, org := range sessionUser.Organizations {
+		orgIDs = append(orgIDs, org.ID)
+	}
+	members, pending, err := h.selfHostedSvc.ListTeamMembers(ctx, orgIDs)
 	if err != nil {
 		logger.WithError(err).Error("auth: list team members failed")
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -636,7 +734,11 @@ func (h *SelfHostedAuthHandler) RemoveTeamMember(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid user_id"))
 	}
 
+	err = h.selfHostedSvc.RemoveTeamMember(ctx, sessionUser.User.ID, userID, managedOrganizationIDs(sessionUser))
 	if err != nil {
+		if errors.Is(err, service.ErrMemberNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
 		if errors.Is(err, service.ErrCannotRemoveOwner) {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 		}
@@ -660,7 +762,8 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("not authenticated"))
 	}
 
-	if err != nil {
+	sessionUser, err := h.selfHostedSvc.GetSessionUser(ctx, token)
+	if err != nil || sessionUser == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid session"))
 	}
 
@@ -674,6 +777,7 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid invitation_id"))
 	}
 
+	err = h.selfHostedSvc.RevokeInvitation(ctx, invitationID, managedOrganizationIDs(sessionUser))
 	if err != nil {
 		if errors.Is(err, service.ErrInvitationNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, err)
@@ -690,6 +794,26 @@ func (h *SelfHostedAuthHandler) RevokeInvitation(ctx context.Context, req *conne
 // NewSelfHostedConnectHandler creates an http.Handler for the self-hosted auth service
 func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHostedAuthService, seatLimit int) (string, http.Handler) {
 	h := NewSelfHostedAuthHandler(cfg, svc, seatLimit, nil)
+	path, handler := authconnect.NewAuthServiceHandler(h)
+	// See Server.RegisterConnectServer: the cookie helpers need the Host.
+	return path, requesthost.Middleware(handler)
+}
+
+// Limiter exposes the handler's rate limiter so the Connect surface can share
+// the same buckets. Two limiters would mean two independent budgets, and a
+// caller could simply spend both.
+func (h *SelfHostedAuthHandler) Limiter() *authratelimit.AuthRateLimiter {
+	return h.limiter
+}
+
+// limited wraps a handler in the per-caller rate limiter. Applied only to
+// routes that accept or mint a credential; the read-heavy session routes are
+// left alone so limiting them cannot slow the dashboard down.
+func (h *SelfHostedAuthHandler) limited(next http.HandlerFunc) http.Handler {
+	if h.limiter == nil {
+		return next
+	}
+	return h.limiter.Wrap(next)
 }
 
 // RegisterHTTPRoutes registers the HTTP endpoints for login/register on the given router
@@ -697,12 +821,12 @@ func NewSelfHostedConnectHandler(cfg *domain.InternalConfig, svc *service.SelfHo
 func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 	if h.oauthHandler != nil {
 		router.Handle("/oauth/authorize", h.oauthHandler).Methods(http.MethodGet)
-		router.Handle("/oauth/token", h.oauthHandler).Methods(http.MethodPost)
-		router.Handle("/oauth/revoke", h.oauthHandler).Methods(http.MethodPost)
+		router.Handle("/oauth/token", h.limiter.Wrap(h.oauthHandler)).Methods(http.MethodPost)
+		router.Handle("/oauth/revoke", h.limiter.Wrap(h.oauthHandler)).Methods(http.MethodPost)
 		router.Handle("/.well-known/oauth-authorization-server", h.oauthHandler).Methods(http.MethodGet)
 	}
 	router.HandleFunc("/api/auth/signin", h.handleCloudSignIn).Methods("GET")
-	router.HandleFunc("/api/auth/exchange", h.handleTokenExchange).Methods("GET")
+	router.Handle("/api/auth/exchange", h.limited(h.handleTokenExchange)).Methods("GET")
 	// Cloud relay → tenant landing. Cloud mints a single-use launch code
 	// and 302s here; we exchange the code back-channel for the user identity
 	// and mint our own builtin session. Replaces the older legacy
@@ -726,7 +850,158 @@ func (h *SelfHostedAuthHandler) RegisterHTTPRoutes(router *mux.Router) {
 		logger.Info("authz: BatchCheck endpoint mounted (/api/authz/batch-check)")
 	}
 
+	// HTTP Login endpoint - properly sets session cookie (ConnectRPC can't set cookies)
+	router.Handle("/auth/login", h.limited(func(w http.ResponseWriter, r *http.Request) {
+		logger.Info("auth: HTTP /auth/login endpoint called")
+
+		// Parse JSON body
+		var req struct {
+			Email    string `json:"email"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid request body"})
+			return
+		}
+
+		if req.Email == "" || req.Password == "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "email and password are required"})
+			return
+		}
+
+		ctx := r.Context()
+		ipAddress := r.Header.Get("X-Forwarded-For")
+		if ipAddress == "" {
+			ipAddress = r.RemoteAddr
+		}
+		userAgent := r.UserAgent()
+
+		userWithOrgs, session, err := h.selfHostedSvc.Login(ctx, req.Email, req.Password, &ipAddress, &userAgent)
+		if err != nil {
+			logger.WithError(err).Info("auth: login failed")
+			w.Header().Set("Content-Type", "application/json")
+			if errors.Is(err, service.ErrInvalidCredentials) {
+				w.WriteHeader(http.StatusUnauthorized)
+				json.NewEncoder(w).Encode(map[string]string{"error": "invalid credentials"})
+			} else if errors.Is(err, service.ErrNoOrganization) {
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{"error": noOrganizationMessage})
+			} else {
+				w.WriteHeader(http.StatusInternalServerError)
+				json.NewEncoder(w).Encode(map[string]string{"error": "login failed"})
+			}
+			return
+		}
+
+		// Set session cookie using the session returned from the service
+		h.selfHostedSvc.SetSessionCookieForRequest(w, r, session)
+
+		// Never log session.Token: it is a bearer credential, and anyone with log
+		// access could replay it to impersonate the user.
+		logger.Infof("auth: HTTP /auth/login - user %s logged in", userWithOrgs.User.Email)
+
+		// Return success response with user info
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"user": map[string]interface{}{
+				"id":    userWithOrgs.User.ID.String(),
+				"email": userWithOrgs.User.Email,
+				"name":  userWithOrgs.User.Name,
+			},
+		})
+	})).Methods("POST")
+
+	// HTTP Register endpoint - properly sets session cookie (ConnectRPC can't set cookies)
+	router.Handle("/auth/register", h.limited(func(w http.ResponseWriter, r *http.Request) {
+		// Parse JSON body
+		var req struct {
+			Email    string  `json:"email"`
+			Password string  `json:"password"`
+			Name     *string `json:"name,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid request body"})
+			return
+		}
+
+		if req.Email == "" || req.Password == "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "email and password are required"})
+			return
+		}
+
+		ctx := r.Context()
+		ipAddress := r.Header.Get("X-Forwarded-For")
+		if ipAddress == "" {
+			ipAddress = r.RemoteAddr
+		}
+		userAgent := r.UserAgent()
+
+		userWithOrgs, session, err := h.selfHostedSvc.Register(ctx, req.Email, req.Password, req.Name, &ipAddress, &userAgent)
+		if err != nil {
+			logger.WithError(err).Info("auth: registration failed")
+			w.Header().Set("Content-Type", "application/json")
+			if errors.Is(err, service.ErrInstanceHasOwner) {
+				w.WriteHeader(http.StatusConflict)
+				json.NewEncoder(w).Encode(map[string]string{"error": "instance already has an owner"})
+			} else if errors.Is(err, service.ErrSelfHostedOnly) {
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{"error": "registration is not available on this instance"})
+			} else if errors.Is(err, service.ErrUserAlreadyExists) {
+				w.WriteHeader(http.StatusConflict)
+				json.NewEncoder(w).Encode(map[string]string{"error": "user already exists"})
+			} else {
+				w.WriteHeader(http.StatusInternalServerError)
+				json.NewEncoder(w).Encode(map[string]string{"error": "registration failed"})
+			}
+			return
+		}
+
+		// Set session cookie using the session returned from the service
+		h.selfHostedSvc.SetSessionCookieForRequest(w, r, session)
+
+		logger.Infof("auth: user %s registered via HTTP endpoint", userWithOrgs.User.Email)
+
+		// Return success response with user info
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": true,
+			"user": map[string]interface{}{
+				"id":    userWithOrgs.User.ID.String(),
+				"email": userWithOrgs.User.Email,
+				"name":  userWithOrgs.User.Name,
+			},
+		})
+	})).Methods("POST")
 }
 
 // Ensure SelfHostedAuthHandler implements authconnect.AuthServiceHandler at compile time.
 var _ authconnect.AuthServiceHandler = (*SelfHostedAuthHandler)(nil)
+
+// managedOrganizationIDs returns the organizations in which the session user
+// may manage members (owner or admin). Member-management calls act only
+// inside these.
+func managedOrganizationIDs(user *domain.UserWithOrganizations) []uuid.UUID {
+	if user == nil {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(user.Organizations))
+	for _, org := range user.Organizations {
+		if domain.CanManageMembers(org.Role) {
+			ids = append(ids, org.ID)
+		}
+	}
+	return ids
+}
+
+// noOrganizationMessage is what the login form shows someone whose password
+// is right but who belongs to no organization on this instance.
+const noOrganizationMessage = "You're not a member of any organization on this instance. Ask an admin to invite you."

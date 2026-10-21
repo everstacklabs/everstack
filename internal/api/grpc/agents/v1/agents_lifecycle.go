@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/api/grpc/planlimit"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -726,6 +727,21 @@ func (s *Server) BindAgentChannel(ctx context.Context, req *connect.Request[agen
 	}
 	userID := contextkeys.GetUserID(ctx)
 
+	// CHANNEL_BINDINGS covers agent AND trooper bindings together (the legacy
+	// trooper RPC counts against the same cap).
+	// agent_channel_bindings has no deleted_at column (bindings are hard
+	// deleted), and trooper bindings already copied into agent bindings are
+	// counted once (enterprise.CountChannelBindingsQuery).
+	// Serialized per organization: two creators racing for the last slot
+	// take the same advisory lock, and the slot is held until the read
+	// model shows this create.
+	limitSlot, limitErr := enterprise.ReserveLimitSlot(ctx, s.db, enterprise.LicenseMonitorFromContext(ctx),
+		enterprise.ChannelBindingsLimit(tenantID))
+	if limitErr != nil {
+		return nil, planlimit.ConnectError(limitErr, "channel binding")
+	}
+	defer limitSlot.Release()
+
 	cmd := agentscmd.NewBindAgentChannelCommand(
 		tenantID, req.Msg.GetAgentId(), req.Msg.GetChannelConfigId(),
 		userID, "",
@@ -734,6 +750,7 @@ func (s *Server) BindAgentChannel(ctx context.Context, req *connect.Request[agen
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	limitSlot.Confirm(ctx)
 
 	return connect.NewResponse(&agentspb.BindAgentChannelResponse{
 		Binding: &agentspb.AgentChannelBinding{
@@ -925,6 +942,15 @@ func (s *Server) reconcilePersistentAgentsTick(ctx context.Context) {
 		  -- auto-wakes on SendMessage; WakeAgent RPC for explicit wake).
 		  -- Reviving sleeping agents here re-provisions the VM every tick
 		  -- and fights the reaper, producing a ~2-min sleep/wake flap.
+		  --
+		  -- 'suspended' is excluded for the same reason and must stay excluded:
+		  -- billing enforcement parks agents there when their organization is
+		  -- refused compute (see SandboxManager.SuspendTenantAgents). Before
+		  -- that status existed, enforcement stopped the sandbox but left the
+		  -- agent live, so this loop reprovisioned it ~90s later and the two
+		  -- fought indefinitely — six sandboxes on eu-gra-1-prod survived
+		  -- roughly 8,640 stop calls a day. Adding either value to this list
+		  -- restores that fight.
 		  AND ad.lifecycle_status IN ('created', 'idle', 'running', 'provisioning')
 		  AND ad.deleted_at IS NULL
 		  -- Skip agents currently being provisioned (updated within the last 4 min).
