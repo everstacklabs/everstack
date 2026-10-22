@@ -503,6 +503,7 @@ func (h *SelfHostedAuthHandler) VerifyMagicLink(ctx context.Context, req *connec
 	ipAddress := getClientIP(req.Header())
 	userAgent := req.Header().Get("User-Agent")
 
+	userWithOrgs, session, err := h.selfHostedSvc.VerifyMagicLink(ctx, token, &ipAddress, &userAgent)
 	if err != nil {
 		if errors.Is(err, service.ErrInvalidToken) {
 			return nil, connect.NewError(connect.CodeUnauthenticated, err)
@@ -516,6 +517,18 @@ func (h *SelfHostedAuthHandler) VerifyMagicLink(ctx context.Context, req *connec
 
 	protoUser := userToProto(&userWithOrgs.User, userWithOrgs.Organizations)
 
+	resp := connect.NewResponse(&authv1.VerifyMagicLinkResponse{
+		Success: true,
+		User:    protoUser,
+		// SessionToken is left empty on purpose: the HttpOnly cookie below
+		// carries the session, and a token in the body is readable by script.
+	})
+
+	// Without this the session existed only in the database and the browser
+	// that followed the link stayed signed out.
+	resp.Header().Add("Set-Cookie", h.buildSessionCookie(ctx, req.Header(), session))
+
+	return resp, nil
 }
 
 // errPasswordResetNotImplementedSelfHosted documents the gap: self-hosted has

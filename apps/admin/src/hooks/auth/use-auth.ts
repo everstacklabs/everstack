@@ -8,6 +8,7 @@ import {
     login as loginApi,
     register as registerApi,
     requestMagicLink as requestMagicLinkApi,
+    verifyMagicLink as verifyMagicLinkApi,
     signOut as signOutApi,
 } from '@/server/auth'
 import { isCloudManaged } from '@/lib/cloud-mode'
@@ -237,6 +238,18 @@ export function useRequestMagicLink() {
         mutationFn: async ({ email }: { email: string }) => {
             const response = await requestMagicLinkApi(email)
             return response
+        },
+    })
+}
+
+// Exchanges the token from a magic-link email for a session. The server sets
+// the session cookie on the response.
+export function useVerifyMagicLink() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async ({ token }: { token: string }) => verifyMagicLinkApi(token),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['auth', 'session'] })
         },
     })
 }
