@@ -67,6 +67,28 @@ func (r *MagicLinkRepository) GetByToken(ctx context.Context, token string) (*Ma
 	return &ml, err
 }
 
+// Consume atomically marks a valid (unused, unexpired) magic link token as
+// used and returns it, or returns nil when the token is unknown, expired or
+// already used. It is a single UPDATE, so of any number of concurrent
+// verifications of the same link exactly one gets the token; reading the
+// token and marking it used in separate statements let two of them through.
+func (r *MagicLinkRepository) Consume(ctx context.Context, token string) (*MagicLinkToken, error) {
+	query := `
+		UPDATE everstack.magic_link_tokens
+		   SET used_at = NOW()
+		 WHERE token = $1 AND used_at IS NULL AND expires_at > NOW()
+		RETURNING id, email, token, expires_at, used_at, created_at
+	`
+	var ml MagicLinkToken
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ml, nil
+}
+
 // DeleteByEmail deletes all magic link tokens for an email
 func (r *MagicLinkRepository) DeleteByEmail(ctx context.Context, email string) error {
 	query := `DELETE FROM everstack.magic_link_tokens WHERE email = $1`

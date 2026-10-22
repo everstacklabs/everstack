@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Navigate, useLocation } from '@tanstack/react-router'
 import { useAuthMode, useSession, useGlobalLogoutWatcher } from '@/hooks/auth'
 import { isCloudManaged } from '@/lib/cloud-mode'
+import { isPublicAuthRoute } from '@/lib/auth-routes'
 import { cloudLoginURLForPage } from '@/lib/auth-redirect'
 
 interface AuthGuardProps {
@@ -33,7 +34,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
     useGlobalLogoutWatcher()
 
     // Public routes that don't require authentication
-    const publicRoutes = ['/login', '/register', '/invite', '/device']
+    const isPublicRoute = isPublicAuthRoute(location.pathname)
 
     const unauthed = !!sessionError || !session?.authenticated
     const cloudManaged = isCloudManaged()
