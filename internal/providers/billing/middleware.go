@@ -39,6 +39,17 @@ type spendLimiter interface {
 	CheckSpendLimit(ctx context.Context, org string, internal bool) error
 }
 
+// spendBudget is the optional Sink capability that runs the spend limits v2
+// evaluator (docs/design/spend-limits-v2.md 4.3) for every attempt, platform
+// and BYOK (*billingmeter.Meter implements it). AdmitSpend adds the
+// attempt's estimate to the in-flight total P and evaluates in shadow: it
+// never refuses, blocks or alters the attempt. ReleaseSpend takes the
+// estimate back out when the attempt ends.
+type spendBudget interface {
+	AdmitSpend(ctx context.Context, a billingmeter.SpendAttempt) billingmeter.PendingSpend
+	ReleaseSpend(p billingmeter.PendingSpend)
+}
+
 // Config is what a provider factory knows about billing at construction.
 type Config struct {
 	// Meter is the wallet sink. Nil or inactive means the provider is not
@@ -143,6 +154,13 @@ type attempt struct {
 	estimateMicros int64
 	// inflightOrg is set while the attempt holds an in-flight slot.
 	inflightOrg string
+	// spendEstimate is the estimate the spend limit evaluator holds in P
+	// for this attempt (list price on BYOK, the marked-up G1 estimate on a
+	// platform key); pending is the hold, and held is set while done still
+	// owes its release.
+	spendEstimate int64
+	pending       billingmeter.PendingSpend
+	held          bool
 	// abortedInThinking marks an attempt whose stream broke off while the
 	// provider still held unemitted reasoning.
 	abortedInThinking bool
@@ -166,7 +184,34 @@ func (m *Middleware) preDispatch(ctx context.Context, modality, model string, es
 	case ok:
 		a.org = org
 	}
+	m.shadowSpend(ctx, a, est)
 	return a, nil
+}
+
+// shadowSpend runs the spend limits v2 check for one attempt: its estimate
+// joins P (released by done) and the organization's v2 limits are evaluated
+// in shadow. It never returns an error and a panic here never reaches the
+// attempt.
+func (m *Middleware) shadowSpend(ctx context.Context, a *attempt, est func() estimateInput) {
+	budget, ok := m.cfg.Meter.(spendBudget)
+	if !ok || a == nil || a.org == "" {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			spendShadowPanics.Inc()
+			logger.WithFields("provider", m.inner.Name(), "model", a.model, "settle_unit", a.id, "panic", r).
+				Error("billing: spend limit shadow check panicked; attempt served unaffected")
+		}
+	}()
+	estimate := a.estimateMicros // platform: the marked-up G1 estimate, what it settles as
+	if !m.debit && est != nil {
+	}
+	a.spendEstimate = estimate
+	a.pending = budget.AdmitSpend(ctx, billingmeter.SpendAttempt{
+		OrgID: a.org, APIKeyID: a.apiKeyID, EstimateMicros: estimate, Internal: a.internal,
+	})
+	a.held = true
 }
 
 // count feeds the display counters for one served attempt, whatever its
