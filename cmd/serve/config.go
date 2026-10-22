@@ -216,9 +216,13 @@ func MustNewConfig(v *viper.Viper, embeddedDefaults *EmbeddedDefaults) *validato
 		// Other components will be loaded as you implement them
 	}
 
-	// Run startup validation — logs warnings for common misconfigurations and
-	// auto-fixes recoverable issues (e.g. generating a session secret).
-	validator.ValidateAndFix(config)
+	// Run startup validation — logs warnings for common misconfigurations,
+	// auto-fixes recoverable issues (e.g. generating a session secret), and
+	// refuses to start on values it cannot safely guess at (an unknown
+	// auth.mode must not quietly become "no authentication").
+	if err := validator.ValidateAndFix(config); err != nil {
+		logger.WithFields("error", err).Fatal("invalid configuration")
+	}
 
 	// Configure logger and ID generator
 	if config.Server != nil && config.Server.Log != nil {
