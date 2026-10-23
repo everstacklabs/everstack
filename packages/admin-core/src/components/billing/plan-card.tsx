@@ -5,6 +5,7 @@ import { ui } from '@everstack/ui'
 import type { Plan, BillingPeriod } from '../../lib/plans'
 import {
     getFeatureDescription,
+    listedPlanFeatures,
     formatUsageLimit,
     formatSeatsLabel,
     PLAN_META,
@@ -54,6 +55,7 @@ export function PlanCard({
     const yearly = billingPeriod === 'yearly'
     const isCustom = displayPrice === 'Custom'
 
+    const enabledFeatures = listedPlanFeatures(plan.features)
     const keyUsageLimits = plan.usage_limits.slice(0, 2)
     const keyFeatures = enabledFeatures.slice(0, 3)
     const hiddenUsageLimits = plan.usage_limits.slice(keyUsageLimits.length)

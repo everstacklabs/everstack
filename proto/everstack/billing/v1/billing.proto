@@ -496,6 +496,18 @@ enum SpendLimitAction {
   SPEND_LIMIT_ACTION_NOTIFY = 3;
 }
 
+// SpendBasis is what a spend limit counts (docs/design/spend-limits-v2.md
+// 4.1). UNSPECIFIED on a write keeps an existing limit's basis and creates
+// a PLATFORM_CREDIT limit, so callers that predate it are unchanged.
+enum SpendBasis {
+  SPEND_BASIS_UNSPECIFIED = 0;
+  // Everstack credit only: limits written before spend limits v2.
+  SPEND_BASIS_PLATFORM_CREDIT = 1;
+  // Everstack credit charged plus traffic on the organization's own provider
+  // keys at catalog list price: one combined budget.
+  SPEND_BASIS_ALL_INFERENCE = 2;
+}
+
 // SpendLimit represents a spending limit configuration
 message SpendLimit {
   string id = 1;
@@ -509,6 +521,16 @@ message SpendLimit {
   double current_spend = 9;
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp updated_at = 11;
+  // The gateway API key this limit applies to. Unset on organization and
+  // instance limits.
+  optional string api_key_id = 12;
+  SpendBasis basis = 13;
+  // Percentages of the limit at which owners and admins are emailed. Fixed
+  // at 80 and 100 for now.
+  repeated int32 notify_percents = 14;
+  // Display name of the API key, as given when the limit was set. Unset on
+  // organization and instance limits.
+  optional string api_key_name = 15;
 }
 
 // GetSpendLimitsRequest - Get spend limits for an organization
@@ -531,6 +553,20 @@ message SetSpendLimitRequest {
   SpendLimitPeriod period = 5;
   SpendLimitAction action_on_exceed = 6;
   bool enabled = 7;
+  // Scope the limit to one gateway API key of this organization. Requires
+  // basis ALL_INFERENCE, limit_type ESTIMATED_COST and no instance_id. The
+  // key must have made at least one request for this organization.
+  optional string api_key_id = 8;
+  // UNSPECIFIED keeps an existing limit's basis, or creates PLATFORM_CREDIT.
+  // An existing PLATFORM_CREDIT limit is converted by sending ALL_INFERENCE.
+  SpendBasis basis = 9;
+  // Display name of the API key, used in emails. Required when a key limit
+  // is created; kept when omitted on an update.
+  optional string api_key_name = 10;
+  // The user who created the API key, emailed with owners and admins when
+  // the key's limit is reached. Must be a member of the organization. Kept
+  // when omitted on an update. Unset for keys with no creator.
+  optional string api_key_creator_user_id = 11;
 }
 
 message SetSpendLimitResponse {

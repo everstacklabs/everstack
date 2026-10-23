@@ -24,8 +24,11 @@ const (
 	EmailTypeCreditPurchased     EmailType = "credit_purchased"
 	EmailTypeCreditReversed      EmailType = "credit_reversed"
 	// Auto top-up: a charge went through, or failed and needs action.
-	EmailTypeAutoTopUpCharged  EmailType = "auto_topup_charged"
-	EmailTypeAutoTopUpFailed   EmailType = "auto_topup_failed"
+	EmailTypeAutoTopUpCharged EmailType = "auto_topup_charged"
+	EmailTypeAutoTopUpFailed  EmailType = "auto_topup_failed"
+	// Spend limits (docs/design/spend-limits-v2.md 4.5): estimated spend
+	// reached 80% or 100% of an organization or API key limit.
+	EmailTypeSpendLimit        EmailType = "spend_limit"
 	EmailTypeMagicLink         EmailType = "magic_link"
 	EmailTypePasswordReset     EmailType = "password_reset"
 	EmailTypeEmailVerification EmailType = "email_verification"
