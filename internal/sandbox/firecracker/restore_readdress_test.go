@@ -229,3 +229,44 @@ func TestRestoreSnapshot_RefusesAnotherTenantsManifest(t *testing.T) {
 		t.Fatal("refused restore still booted or configured a guest")
 	}
 }
+
+// The store never writes a manifest without a tenant, so a blank one is a
+// corrupt or misplaced manifest and must be refused like a foreign one.
+func TestRestoreSnapshot_RefusesManifestWithoutTenant(t *testing.T) {
+	h := newRestoreHarness(t)
+	m := legacyNetworkedManifest()
+	m.TenantID = ""
+	_, err := RestoreSnapshot(context.Background(), manifestStore{manifest: m}, RestoreOpts{
+		SandboxID: "sbx-1", TenantID: "tenant-a", FCBinary: "/nonexistent/firecracker",
+		WorkDirRoot: t.TempDir(), Network: h.netCfg,
+	})
+	if err == nil || !strings.Contains(err.Error(), "another tenant") {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+	if h.kills != 0 || len(h.guest.execs) != 0 {
+		t.Fatal("refused restore still booted or configured a guest")
+	}
+}
+
+// A network handed in for a deny-mode snapshot is the caller's to release:
+// RestoreSnapshot errors and must not release it itself (a second release
+// by the caller would free the /30 twice).
+func TestRestoreSnapshot_DenySnapshotWithNetworkLeavesReleaseToCaller(t *testing.T) {
+	h := newRestoreHarness(t)
+	m := legacyNetworkedManifest()
+	m.TenantID = "tenant-a"
+	m.Network = nil
+	_, err := RestoreSnapshot(context.Background(), manifestStore{manifest: m}, RestoreOpts{
+		SandboxID: "sbx-1", TenantID: "tenant-a", FCBinary: "/nonexistent/firecracker",
+		WorkDirRoot: t.TempDir(), Network: h.netCfg,
+	})
+	if err == nil {
+		t.Fatal("want an error for a deny snapshot given a network")
+	}
+	if len(h.cleanups) != 0 {
+		t.Fatalf("RestoreSnapshot released the network itself %d time(s); only the caller may", len(h.cleanups))
+	}
+	if h.kills != 0 {
+		t.Fatal("nothing was booted, nothing should be killed")
+	}
+}

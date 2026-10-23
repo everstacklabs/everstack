@@ -57,7 +57,7 @@ type RestoreOpts struct {
 // kills the VM and returns an error: a restored VM is never handed out
 // half-networked. Releasing opts.Network stays the caller's job, as it
 // owns the allocation.
-func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts) (*MicroVM, error) {
+func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts) (vm *MicroVM, err error) {
 	if store == nil {
 		return nil, errors.New("firecracker.RestoreSnapshot: nil store")
 	}
@@ -78,7 +78,10 @@ func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts
 	// The store keys manifests by tenant, so this only trips on a
 	// corrupt or misplaced manifest. Refuse rather than boot another
 	// tenant's memory image under this tenant's ID.
-	if manifest.TenantID != "" && manifest.TenantID != opts.TenantID {
+	// An empty manifest tenant also refuses: the store has never written
+	// one (it rejects a manifest without a tenant), so a blank value is
+	// exactly the corrupt or misplaced manifest this check exists for.
+	if manifest.TenantID != opts.TenantID {
 		return nil, errors.New("firecracker.RestoreSnapshot: manifest belongs to another tenant")
 	}
 
@@ -100,22 +103,30 @@ func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts
 		return nil, fmt.Errorf("firecracker.RestoreSnapshot: snapshot has network but RestoreOpts.Network is nil")
 	case manifest.Network == nil && opts.Network != nil:
 		// Caller pre-allocated a TAP but the snapshot was deny-mode.
-		// Drop it so we don't leak; load with no overrides preserves
-		// the snapshot's intent.
-		cleanupNetworkFn(opts.Network)
-		opts.Network = nil
+		// The caller owns the allocation and releases it on any error
+		// from here; releasing it here too would free the /30 twice.
+		return nil, errors.New("firecracker.RestoreSnapshot: snapshot has no network but RestoreOpts.Network is set")
 	}
 
 	boot, err := bootFromSnapshotFn(ctx, store, opts, overrides)
 	if err != nil {
 		return nil, err
 	}
+	// From here a booted firecracker process exists. A panic must not
+	// leak it: kill it and turn the panic into an error, so the caller's
+	// error path releases the TAP, the iptables rules and the /30.
+	defer func() {
+		if r := recover(); r != nil {
+			boot.kill()
+			vm, err = nil, fmt.Errorf("firecracker.RestoreSnapshot: panic after boot: %v", r)
+		}
+	}()
 
 	// The vsock guest CID lives in the snapshot state and is not in the
 	// manifest. Host-initiated vsock (CONNECT over the UDS) does not need
 	// it, so the restored VM's Vsock client carries 0 (see
 	// readdressRestoredGuest).
-	vm := &MicroVM{
+	vm = &MicroVM{
 		ID:         opts.SandboxID,
 		SocketPath: boot.socketPath,
 		Process:    boot.process,
