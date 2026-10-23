@@ -555,7 +555,8 @@ message SetSpendLimitRequest {
   bool enabled = 7;
   // Scope the limit to one gateway API key of this organization. Requires
   // basis ALL_INFERENCE, limit_type ESTIMATED_COST and no instance_id. The
-  // key must have made at least one request for this organization.
+  // key must belong to this organization: registered by the gateway when it
+  // was created, or seen in this organization's traffic.
   optional string api_key_id = 8;
   // UNSPECIFIED keeps an existing limit's basis, or creates PLATFORM_CREDIT.
   // An existing PLATFORM_CREDIT limit is converted by sending ALL_INFERENCE.
@@ -1499,3 +1500,14 @@ message ChangePlanResponse {
   repeated PlanChangeInstance kept_instances = 6;
   repeated PlanChangeInstance paused_instances = 7;
 }
+
+// RegisterApiKeyRequest - the managed gateway reports a key it created.
+message RegisterApiKeyRequest {
+  // The tenant the gateway stored on the key (api_keys.org_id): an
+  // organization id or a managed instance id.
+  string tenant_id = 1;
+  // The gateway API key id (api_keys.id).
+  string api_key_id = 2;
+}
+
+message RegisterApiKeyResponse {}

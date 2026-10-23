@@ -183,4 +183,12 @@ service BillingService {
   // schedules a downgrade for the period end. Owner or admin only. Refused
   // while the organization is past due.
   rpc ChangePlan(ChangePlanRequest) returns (ChangePlanResponse);
+
+  // RegisterApiKey records which organization a gateway API key belongs to,
+  // so SetSpendLimit can accept a limit for a key that has made no request
+  // yet. Internal only: callable by the managed gateway's M2M client right
+  // after it creates the key, never by a customer session. The tenant is
+  // the one the gateway stored on the key; billing resolves it to the
+  // organization. Idempotent.
+  rpc RegisterApiKey(RegisterApiKeyRequest) returns (RegisterApiKeyResponse);
 }
