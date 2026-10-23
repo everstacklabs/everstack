@@ -195,7 +195,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	// Build normalized request with tracing
 	normStart := time.Now()
 	perfTracker.StartStage(fpmetrics.StageNormalize)
-	perfTracker.StartStage(fpmetrics.StageTelemetry)
 	ctx, normSpan := telemetry.StartRequestNormalizationSpan(ctx)
 
 	// Add span event for normalization start
@@ -337,7 +336,6 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	ctx = telemetry.WithTraceContext(ctx, traceCtx)
 
 	normSpan.End()
-	perfTracker.EndStage(fpmetrics.StageTelemetry)
 	perfTracker.EndStage(fpmetrics.StageNormalize)
 
 	// Validate model exists BEFORE dispatching command with tracing
