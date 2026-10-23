@@ -75,8 +75,12 @@ service BillingService {
   // GetSpendLimits retrieves all spend limits for an organization
   rpc GetSpendLimits(GetSpendLimitsRequest) returns (GetSpendLimitsResponse);
 
+  // SetSpendLimit creates or updates a spend limit. Owners and admins only.
+  // Creating, enabling or raising a limit needs a plan with the
+  // are always allowed. Every change is audited.
   rpc SetSpendLimit(SetSpendLimitRequest) returns (SetSpendLimitResponse);
 
+  // DeleteSpendLimit removes a spend limit. Owners and admins only; audited.
   rpc DeleteSpendLimit(DeleteSpendLimitRequest) returns (DeleteSpendLimitResponse);
 
   // MigrateSubscription migrates a multi-item subscription to single-item (admin only)
