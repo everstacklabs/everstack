@@ -31,8 +31,10 @@ func (b *FirecrackerBackend) SaveVMSnapshot(ctx context.Context, sandboxID, tena
 // RestoreVMSnapshot implements sandbox.VMRestorer. Reads the manifest
 // from the snapshot store, allocates a host-side TAP that matches the
 // snapshot's guest MAC (so the guest kernel sees no interface change),
-// then spawns a fresh firecracker and loads the snapshot. The egress
-// policy comes from policy (the sandbox record), never the manifest.
+// then spawns a fresh firecracker, loads the snapshot and re-addresses
+// the guest onto the new /30. The egress policy comes from policy (the
+// sandbox record), never the manifest. On any failure the VM is killed
+// and the host network, /30 included, is released.
 //
 // On success the VM is registered in b.vms under sandboxID and a
 // sandbox.Instance is returned with Status = StatusRunning. Callers
@@ -60,8 +62,10 @@ func (b *FirecrackerBackend) RestoreVMSnapshot(ctx context.Context, sandboxID, t
 		Network:     netCfg,
 	})
 	if err != nil {
+		// Releases the TAP, iptables rules and the /30. RestoreSnapshot
+		// has already killed the VM if it got as far as booting one.
 		if netCfg != nil {
-			CleanupNetwork(netCfg)
+			cleanupNetworkFn(netCfg)
 		}
 		return nil, fmt.Errorf("firecracker.RestoreVMSnapshot: %w", err)
 	}
@@ -103,6 +107,10 @@ func (b *FirecrackerBackend) RestoreVMSnapshot(ctx context.Context, sandboxID, t
 // setupNetworkFn is SetupNetwork, swappable in tests: the real one needs
 // root, ip and iptables.
 var setupNetworkFn = SetupNetwork
+
+// cleanupNetworkFn is CleanupNetwork, swappable in tests for the same
+// reason.
+var cleanupNetworkFn = CleanupNetwork
 
 // setupRestoreNetwork allocates the host side of a restored VM's network
 // under the record's policy.
