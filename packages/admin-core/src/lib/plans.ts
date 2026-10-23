@@ -116,6 +116,25 @@ export function formatSeatsLabel(seatLimit: number): string {
   return `${seatLimit} seats included`;
 }
 
+/**
+ * Plan features that gate server-side behaviour but are not marketed yet:
+ * spend_limits is the plans.json flag for the spend limit write API, whose
+ * UI ships later. Plan cards, pricing pages and the pricing corpus never
+ * list these.
+ */
+export const UNLISTED_PLAN_FEATURES: ReadonlySet<string> = new Set([
+  "spend_limits",
+]);
+
+/** The plan's enabled features that may be shown to customers. */
+export function listedPlanFeatures(
+  features: PlanFeature[] | undefined | null,
+): PlanFeature[] {
+  return (features ?? []).filter(
+    (f) => f.enabled && !UNLISTED_PLAN_FEATURES.has(f.name),
+  );
+}
+
 // Helper function to get human-readable feature descriptions.
 // Programmer names from plans.json get mapped to copy that's safe to
 // show on a public pricing card. Anything not in the map falls
