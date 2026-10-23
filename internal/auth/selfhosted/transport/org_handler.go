@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/selfhosted/service"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/lib/orgident"
 	"github.com/everstacklabs/everstack/pkg/ctxkeys"
 	orgv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
@@ -43,6 +45,9 @@ func mapOrgError(err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, orgident.ErrInvalidSlug) {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	msg := strings.ToLower(err.Error())
 	switch {
 	// Target-user-not-member is a NOT FOUND about the subject of the operation;
@@ -65,7 +70,8 @@ func mapOrgError(err error) error {
 		return connect.NewError(connect.CodeAlreadyExists, err)
 	case strings.Contains(msg, "expired"),
 		strings.Contains(msg, "cannot remove yourself"),
-		strings.Contains(msg, "last owner"):
+		strings.Contains(msg, "last owner"),
+		strings.Contains(msg, "last organization"):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case strings.Contains(msg, "seat limit"):
 		return connect.NewError(connect.CodeResourceExhausted, err)

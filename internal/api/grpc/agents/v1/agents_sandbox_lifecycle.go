@@ -66,6 +66,7 @@ func (s *Server) ReviveSandbox(ctx context.Context, req *connect.Request[agentsp
 				sandboxID,
 				sandboxlc.DesireRunning,
 				s.sandboxMgr.ConcurrentSandboxLimit(cfg.TenantID),
+				s.sandboxMgr.ConcurrencyScope(ctx, cfg.TenantID),
 			); err != nil {
 				return nil, mapLifecycleError(err)
 			}
@@ -140,6 +141,7 @@ func (s *Server) HandleRestoreFromArchive(w http.ResponseWriter, r *http.Request
 		sandboxID,
 		sandboxlc.DesireRunning,
 		s.sandboxMgr.ConcurrentSandboxLimit(cfg.TenantID),
+		s.sandboxMgr.ConcurrencyScope(ctx, cfg.TenantID),
 	); err != nil {
 		if errors.Is(err, sandboxlc.ErrNotFound) {
 			writeJSONError(w, http.StatusNotFound, "sandbox not found")
@@ -272,6 +274,9 @@ func mapLifecycleError(err error) error {
 	case errors.Is(err, sandboxlc.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, sandbox.ErrLifecycleTransitionRejected):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, sandbox.ErrTenantPaused),
+		errors.Is(err, sandbox.ErrSandboxBillingRequired):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, sandbox.ErrConcurrentSandboxLimit):
 		return connect.NewError(connect.CodeResourceExhausted, err)

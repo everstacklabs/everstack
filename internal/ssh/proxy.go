@@ -2,11 +2,13 @@ package ssh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -47,6 +49,49 @@ type Proxy struct {
 	// credential probing now that the listener is public on :2222.
 	banMu sync.Mutex
 	bans  map[string]*banEntry
+
+	// tenantActiveFn reports whether a tenant's instance may run compute.
+	// Nil treats every tenant as active.
+	tenantActiveFn atomic.Pointer[func(ctx context.Context, tenantID string) bool]
+}
+
+// errInstancePaused is returned from the auth callbacks when the sandbox's
+// instance is paused. SSH never shows callback errors to the client; the text
+// is for server logs.
+var errInstancePaused = errors.New("auth failed: instance is paused (over plan instance limit or stopped); resume it to use SSH")
+
+// SetTenantActiveFn installs the paused-instance gate. fn returns false when
+// the tenant's instance is paused; SSH auth into its sandboxes is then
+// refused. Passing nil treats every tenant as active. Safe for concurrent use.
+func (p *Proxy) SetTenantActiveFn(fn func(ctx context.Context, tenantID string) bool) {
+	if fn == nil {
+		p.tenantActiveFn.Store(nil)
+		return
+	}
+	p.tenantActiveFn.Store(&fn)
+}
+
+// pausedTenant returns the first of ids whose instance is paused.
+func (p *Proxy) pausedTenant(ctx context.Context, ids ...string) (string, bool) {
+	ptr := p.tenantActiveFn.Load()
+	if ptr == nil {
+		return "", false
+	}
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		if !(*ptr)(ctx, id) {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 type rateLimitEntry struct {
@@ -445,8 +490,20 @@ func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) 
 		return nil, fmt.Errorf("auth failed")
 	}
 
+	var pausedErr error
 	for i := range keys {
 		sshKey := &keys[i]
+		if paused, ok := p.pausedTenant(ctx, sshKey.TenantID); ok {
+			p.logSSHAudit("ssh_key_auth_denied",
+				"user", idOrName,
+				"tenant_id", paused,
+				"ssh_user_id", sshKey.UserID,
+				"key_id", sshKey.ID,
+				"reason", "instance_paused",
+			).Info("ssh audit: key auth denied; instance is paused")
+			pausedErr = errInstancePaused
+			continue
+		}
 		scope := sandbox.TenantInstanceScope{
 			OrganizationID: sshKey.TenantID,
 			TenantID:       sshKey.TenantID,
@@ -465,6 +522,17 @@ func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) 
 		tenantID := inst.Config.TenantID
 		if tenantID == "" {
 			tenantID = scope.SandboxTenantID()
+		}
+		if paused, ok := p.pausedTenant(ctx, tenantID); ok {
+			p.logSSHAudit("ssh_key_auth_denied",
+				"user", idOrName,
+				"sandbox_id", sandboxID,
+				"tenant_id", paused,
+				"ssh_user_id", sshKey.UserID,
+				"reason", "instance_paused",
+			).Info("ssh audit: key auth denied; instance is paused")
+			pausedErr = errInstancePaused
+			continue
 		}
 
 		hasAccess, accessErr := p.config.KeyStore.CheckAccess(ctx, sandboxID, sshKey.UserID, tenantID)
@@ -497,6 +565,9 @@ func (p *Proxy) publicKeyCallback(connMeta ssh.ConnMetadata, key ssh.PublicKey) 
 		}, nil
 	}
 
+	if pausedErr != nil {
+		return nil, pausedErr
+	}
 	logger.WithFields("user", idOrName, "fingerprint", fingerprint).Warn("ssh auth: no scoped sandbox access matched")
 	return nil, fmt.Errorf("auth failed")
 }
@@ -555,6 +626,16 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 			"reason", "scope_incomplete",
 		).Warn("ssh audit: token auth failed")
 		return nil, fmt.Errorf("auth failed")
+	}
+	if paused, ok := p.pausedTenant(ctx, token.TenantID, token.InstanceID); ok {
+		p.logSSHAudit("ssh_token_auth_failed",
+			"sandbox_id", token.SandboxID,
+			"tenant_id", paused,
+			"token_id", token.ID,
+			"token_prefix", token.TokenPrefix,
+			"reason", "instance_paused",
+		).Info("ssh audit: token auth denied; instance is paused")
+		return nil, errInstancePaused
 	}
 
 	inst, ok := p.lookupSandboxByIdentifierInScope(ctx, token.SandboxID, scope.TenantInstance())

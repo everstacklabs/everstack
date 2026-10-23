@@ -91,6 +91,21 @@ message Usage {
   int32 prompt_tokens = 1;
   int32 completion_tokens = 2;
   int32 total_tokens = 3;
+  // Breakdown of prompt_tokens, OpenAI-shaped. Set only when the provider
+  // reports one.
+  UsageTokenDetails prompt_tokens_details = 4;
+  // Breakdown of completion_tokens, OpenAI-shaped. reasoning_tokens counts
+  // thinking tokens already included in completion_tokens (OpenAI reasoning,
+  // Gemini thoughts). Set only when the provider reports one.
+  UsageTokenDetails completion_tokens_details = 5;
+}
+
+// OpenAI-compatible token breakdown for Usage. Each count is a subset of the
+// parent prompt_tokens or completion_tokens, never additional to it.
+message UsageTokenDetails {
+  int32 cached_tokens = 1;
+  int32 reasoning_tokens = 2;
+  int32 audio_tokens = 3;
 }
 
 message Choice {

@@ -19,6 +19,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/events"
 	providerEvents "github.com/everstacklabs/everstack/internal/events/provider"
 	providerSubscriber "github.com/everstacklabs/everstack/internal/events/subscribers/provider"
@@ -29,6 +30,7 @@ import (
 	provider_config_svc "github.com/everstacklabs/everstack/internal/services/provider_config"
 	providerspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/providers/v1/providersconnect"
+	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
 	"google.golang.org/grpc"
@@ -395,8 +397,23 @@ func (s *Server) GetSyncStatus(ctx context.Context, req *connect.Request[provide
 	}), nil
 }
 
+// errManagedConfigFile is returned for the on-disk provider file RPCs on a
+// managed gateway. The file is process-wide and holds stored credentials;
+// on cloud it is shared by every tenant on the pod, so no tenant principal
+// may read or replace it. Per-tenant provider config goes through the
+// tenant-scoped provider RPCs instead (EVS-309 review).
+var errManagedConfigFile = connect.NewError(connect.CodePermissionDenied,
+	fmt.Errorf("the provider config file is not accessible on a managed gateway"))
+
+func managedConfigFileDenied(ctx context.Context) bool {
+	return enterprise.ManagedGateway() || tenant.ConfigFromContext(ctx) != nil
+}
+
 // GetConfigYAML gets the current YAML config content
 func (s *Server) GetConfigYAML(ctx context.Context, req *connect.Request[providerspb.GetConfigYAMLRequest]) (*connect.Response[providerspb.GetConfigYAMLResponse], error) {
+	if managedConfigFileDenied(ctx) {
+		return nil, errManagedConfigFile
+	}
 	// Read YAML file content
 	yamlContent, err := os.ReadFile(s.configPath)
 	if err != nil {
@@ -410,6 +427,9 @@ func (s *Server) GetConfigYAML(ctx context.Context, req *connect.Request[provide
 
 // SaveConfigYAML saves YAML config and syncs to database
 func (s *Server) SaveConfigYAML(ctx context.Context, req *connect.Request[providerspb.SaveConfigYAMLRequest]) (*connect.Response[providerspb.SaveConfigYAMLResponse], error) {
+	if managedConfigFileDenied(ctx) {
+		return nil, errManagedConfigFile
+	}
 	// Write YAML content to file
 	if err := os.WriteFile(s.configPath, []byte(req.Msg.YamlContent), 0644); err != nil {
 		return nil, mferrors.MFToConnectError(fmt.Errorf("failed to write YAML file: %w", err))

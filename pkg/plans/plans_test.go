@@ -352,3 +352,15 @@ func TestPlanLadderNeverGoesBackwards(t *testing.T) {
 		}
 	}
 }
+
+// The extra-instance fee is a decided price, not a placeholder
+// (docs/design/instance-over-limit.md): $10 per instance per month.
+func TestEmbeddedExtraInstancePrice(t *testing.T) {
+	cfg, err := plans.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CreditPricing == nil || cfg.CreditPricing.ExtraInstancePerMonth != 10.0 {
+		t.Fatalf("extra_instance_per_month = %+v, want 10.0", cfg.CreditPricing)
+	}
+}

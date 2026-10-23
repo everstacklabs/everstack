@@ -74,14 +74,15 @@ type dsToolFuncDef struct {
 }
 
 type dsChatReq struct {
-	Model           string      `json:"model"`
-	Messages        []dsMessage `json:"messages"`
-	Tools           []dsTool    `json:"tools,omitempty"`
-	Temperature     *float64    `json:"temperature,omitempty"`
-	TopP            *float64    `json:"top_p,omitempty"`
-	MaxTokens       int         `json:"max_tokens,omitempty"`
-	ReasoningEffort string      `json:"reasoning_effort,omitempty"`
-	Stream          bool        `json:"stream,omitempty"`
+	Model           string         `json:"model"`
+	Messages        []dsMessage    `json:"messages"`
+	Tools           []dsTool       `json:"tools,omitempty"`
+	Temperature     *float64       `json:"temperature,omitempty"`
+	TopP            *float64       `json:"top_p,omitempty"`
+	MaxTokens       int            `json:"max_tokens,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	Stream          bool           `json:"stream,omitempty"`
+	StreamOptions   *streamOptions `json:"stream_options,omitempty"`
 }
 
 type dsChatResp struct {
@@ -246,6 +247,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 		Messages: convertMessages(req.Messages),
 		Tools:    convertTools(req.Tools),
 		Stream:   true,
+		// Ask for the final usage chunk so platform-key streams bill on
+		// reported tokens, not the billing seam's estimate.
+		StreamOptions: &streamOptions{IncludeUsage: true},
 	}
 	if req.Sampling.Temperature > 0 || req.Sampling.TemperatureConfigured {
 		temperature := req.Sampling.Temperature
@@ -454,4 +458,10 @@ func (p *Provider) SupportsModel(model string) bool {
 		}
 	}
 	return false
+}
+
+// streamOptions asks an OpenAI-compatible endpoint to append a usage chunk
+// to the stream.
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }

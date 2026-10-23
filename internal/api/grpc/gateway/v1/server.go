@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	_ "github.com/everstacklabs/everstack/internal/providers/systemone"
 	"hash/fnv"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/api/common"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -327,6 +329,8 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 						ServerCA:   agent.TLSServerCA,
 						ServerName: agent.TLSServerName,
 					}
+					// Env fallback is applied inside NewClientPool.
+					fcaCfg.Agent.AuthToken = agent.AuthToken
 				}
 
 				// Env overrides. Default to the sandbox agent fleet vars so

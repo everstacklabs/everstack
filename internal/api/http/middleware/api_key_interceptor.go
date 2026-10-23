@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -55,8 +57,10 @@ func NewAPIKeyInterceptor(allowMissing bool) *APIKeyInterceptor {
 }
 
 type apiKeyCacheEntry struct {
-	valid     bool
-	orgID     string
+	valid bool
+	orgID string
+	// keyID is the api_keys.id of a valid key, for spend attribution.
+	keyID     string
 	expiresAt time.Time
 }
 
@@ -72,7 +76,16 @@ type sessionAuth struct {
 	tenantID  string
 	role      string
 	expiresAt time.Time
+	// unavailable marks a lookup that could not reach the session store.
+	// Such a result is a deny and is never cached.
+	unavailable bool
 }
+
+// sessionCacheTTL bounds how long a session-cookie answer is reused,
+// independently of the API-key cacheTTL. It must not exceed
+// sessionlive.MaxCacheTTL: a cached "valid" keeps a revoked Better Auth
+// session working until it expires.
+const sessionCacheTTL = sessionlive.MaxCacheTTL
 
 // WithAPIKeyValidation wraps an http.Handler with API key validation
 func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler {
@@ -136,13 +149,19 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// see a real tenant context. Without it every admin UI page would 403
 		// with "tenant context missing", which is the regression we hit after
 		// locking down the body-supplied tenant id fallback on 2026-05-06.
-		if i.sessionDB != nil {
+		// A cookie the tenant middleware already refused for this host (non
+		// member, or unresolved host on a managed gateway) must not be
+		// re-authenticated here as the user's own tenant (EVS-309).
+		sessionUnavailable := contextkeys.IsSessionUnavailable(r.Context())
+		if i.sessionDB != nil && !contextkeys.IsTenantAuthRejected(r.Context()) {
 			if cookie, err := r.Cookie("es_everstack_session"); err == nil && cookie.Value != "" {
-				if auth := i.resolveSession(r.Context(), cookie.Value); auth.valid {
+				auth := i.resolveSession(r.Context(), cookie.Value)
+				if auth.valid {
 					r = applySessionAuth(r, auth)
 					next.ServeHTTP(w, r)
 					return
 				}
+				sessionUnavailable = sessionUnavailable || auth.unavailable
 			}
 		}
 
@@ -211,17 +230,27 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		}
 
 		// Explicitly reject Authorization header for non-exempt routes.
-		// A Bearer token here is almost always an OpenAI SDK pointed at /v1
-		// instead of /openai/v1, so name the endpoint that does accept Bearer
-		// rather than only the header this surface wants.
+		// An issued API key sent as Bearer to an OpenAI verb under /v1 never
+		// gets here: the /v1 mount moves it onto the api-key header first
+		// (see withV1OpenAICompat in internal/api). What remains is a
+		// device-auth JWT, a session token, or a key on a route that takes
+		// only the api-key header, so name both accepted forms.
 		if hasAuthBearer(r.Header) {
 			i.writeErrorResponse(w, http.StatusUnauthorized,
 				"Invalid authorization token; use "+common.EverstackApiKey+
-					", or send OpenAI-compatible requests to /openai/v1, which accepts Authorization: Bearer",
+					", or send an Everstack API key as Authorization: Bearer to the OpenAI-compatible endpoints under /v1",
 				correlationID)
 			return
 		}
 		if !i.validateAPIKey(r) {
+			if sessionUnavailable {
+				// The only credential was a session cookie the session
+				// store could not verify: deny, as 503 rather than 401 so
+				// an outage does not read as a sign-out.
+				w.Header().Set("Retry-After", "1")
+				i.writeErrorResponse(w, http.StatusServiceUnavailable, "session verification unavailable, retry shortly", correlationID)
+				return
+			}
 			i.writeErrorResponse(w, http.StatusUnauthorized, "API key is required. Create one from the dashboard (Settings > Vault > API Keys). Docs: https://docs.everstack.ai/getting-started/vault/api-keys", correlationID)
 			return
 		}
@@ -265,7 +294,18 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Cache fast-path
 		cacheStart := time.Now()
-		if orgID, valid, hit := i.lookupCache(hash); hit {
+		if orgID, keyID, valid, hit := i.lookupCache(hash); hit {
+			// A key of a deleted managed instance stops working even while
+			// its positive answer is cached (managed gateways only).
+			if valid && tenantlive.Deleted(orgID) {
+				valid = false
+			}
+			// A valid key on another tenant's hostname is answered exactly
+			// like an unknown key. The cache keeps the positive answer: the
+			// key still works on its own host.
+			if valid && keyRefusedOnHost(r, orgID, hash) {
+				valid = false
+			}
 			if valid {
 				cacheDuration := time.Since(cacheStart)
 				totalDuration := time.Since(start)
@@ -279,7 +319,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"total_duration_us":    totalDuration.Microseconds(),
 					"cache_hit":            true,
 				}).Debug("API key validation profiling (cache hit)")
-				authCtx := contextkeys.WithAuthenticatedAPIKey(r.Context(), orgID, hash)
+				authCtx := contextkeys.WithAuthenticatedAPIKeyID(r.Context(), orgID, hash, keyID)
 				if orgID != "" {
 					authCtx = database.WithTenantSchema(authCtx, orgID)
 				}
@@ -299,37 +339,47 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 		cancel()
 		if qerr != nil || resp == nil {
-			i.rememberCache(hash, false, "")
+			i.rememberCache(hash, false, "", "")
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
-		var resolvedOrgID string
+		var resolvedOrgID, resolvedKeyID string
 		if qr, ok := resp.(*query.Response); ok {
 			if qr.Data == nil {
-				i.rememberCache(hash, false, "")
+				i.rememberCache(hash, false, "", "")
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
 			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
+				resolvedKeyID = rm.ID
 				if rm.InstanceID != nil && *rm.InstanceID != "" {
 					resolvedOrgID = *rm.InstanceID
 				} else if rm.OrgID != nil {
 					resolvedOrgID = *rm.OrgID
 				}
 			}
-			i.rememberCache(hash, true, resolvedOrgID)
+			if tenantlive.Deleted(resolvedOrgID) {
+				i.rememberCache(hash, false, "", "")
+				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
+				return
+			}
+			i.rememberCache(hash, true, resolvedOrgID, resolvedKeyID)
 
 			// Mark as valid in fast-path cache
 			if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
 				engine.MarkAPIKeyValid(apiKey)
 			}
+			if keyRefusedOnHost(r, resolvedOrgID, hash) {
+				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
+				return
+			}
 		} else {
-			i.rememberCache(hash, false, "")
+			i.rememberCache(hash, false, "", "")
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
 		dbDuration := time.Since(dbStart)
-		authCtx := contextkeys.WithAuthenticatedAPIKey(r.Context(), resolvedOrgID, hash)
+		authCtx := contextkeys.WithAuthenticatedAPIKeyID(r.Context(), resolvedOrgID, hash, resolvedKeyID)
 		if resolvedOrgID != "" {
 			authCtx = database.WithTenantSchema(authCtx, resolvedOrgID)
 		}
@@ -351,6 +401,39 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Call the next handler
 		next.ServeHTTP(w, r)
 	})
+}
+
+// keyRefusedOnHost reports whether a valid key that resolves to tenantID must
+// be refused because the request's hostname names a different tenant (see
+// contextkeys.HostScopeAdmitsTenant). Without this, tenant A's key sent to
+// tenant B's hostname ran as A while host-based attribution, limits and
+// last-use tracking filed it under B. Callers answer with the same 401 as an
+// unknown key, so the response does not reveal that the key is valid
+// elsewhere. Only ids and a hash prefix are logged, never the key.
+func keyRefusedOnHost(r *http.Request, tenantID, hash string) bool {
+	if contextkeys.HostScopeAdmitsTenant(r.Context(), tenantID) {
+		return false
+	}
+	hashPrefix := hash
+	if len(hashPrefix) > 8 {
+		hashPrefix = hashPrefix[:8]
+	}
+	hostInstance := ""
+	if scope, ok := contextkeys.HostSelectedTenantFromContext(r.Context()); ok {
+		hostInstance = scope.InstanceID
+	} else if scope, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
+		hostInstance = scope.InstanceID
+	}
+	logger.WithFields(map[string]interface{}{
+		"audit_event":   true,
+		"event_type":    "apikey.host_mismatch",
+		"key_tenant_id": tenantID,
+		"host_instance": hostInstance,
+		"host":          r.Host,
+		"hash_prefix":   hashPrefix,
+		"path":          r.URL.Path,
+	}).Warn("apikey: key presented on another tenant's host; refused as invalid")
+	return true
 }
 
 // isViteDevServerPath checks if the request is for Vite dev server assets
@@ -379,26 +462,26 @@ func isViteDevServerPath(path string) bool {
 	return false
 }
 
-// lookupCache returns (orgID, valid, hit). Carrying orgID in the cache lets
+// lookupCache returns (orgID, keyID, valid, hit). Carrying orgID in the cache lets
 // the wrapper install it on the request context after a warm-cache validation,
 // without re-querying the DB. Without that, every API-key authenticated
 // request would still need a follow-up lookup to know which tenant it
 // belongs to — or, worse, fall through with no tenant context at all.
-func (i *APIKeyInterceptor) lookupCache(hash string) (string, bool, bool) {
+func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, bool, bool) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	if e, ok := i.cache[hash]; ok {
 		if time.Now().Before(e.expiresAt) {
-			return e.orgID, e.valid, true
+			return e.orgID, e.keyID, e.valid, true
 		}
 	}
-	return "", false, false
+	return "", "", false, false
 }
 
-func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID string) {
+func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, expiresAt: time.Now().Add(i.cacheTTL)}
+	i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, expiresAt: time.Now().Add(i.cacheTTL)}
 }
 
 func extractAPIKeyFromHeaders(h http.Header) string {
@@ -507,53 +590,93 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyIn
 // resolves the user's primary organisation id. The org id is the missing
 // piece that lets downstream handlers read tenant from context only — see
 // the comment on sessionAuth for the rationale. Results are cached for
-// cacheTTL because every admin UI request goes through here.
+// sessionCacheTTL because every admin UI request goes through here.
 //
 // Org selection: pick the user's earliest-joined organisation. The admin
 // UI today reads `session.user.organizations[0]`, which is also ordered by
 // joined_at. A future "active org" concept (header / cookie field) would
 // override this; until then we mirror what the FE already does.
 func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) sessionAuth {
-	// Cache hit?
-	if cached, ok := i.sessionCache.Load(token); ok {
+	// A hostname-selected instance changes the answer, so it is part of the
+	// cache key: the same cookie on tenant B's host must not reuse tenant A.
+	hostScope, hasHostScope := contextkeys.RequestInstanceScopeFromContext(ctx)
+	cacheKey := token
+	if hasHostScope {
+		cacheKey = token + "\x00" + hostScope.InstanceID
+	}
+	if cached, ok := i.sessionCache.Load(cacheKey); ok {
 		if entry, ok := cached.(sessionAuth); ok {
 			if time.Now().Before(entry.expiresAt) {
 				return entry
 			}
-			i.sessionCache.Delete(token)
+			i.sessionCache.Delete(cacheKey)
 		}
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	var (
-		userID         string
-		sessionExpires time.Time
-	)
-	err := i.sessionDB.QueryRowContext(queryCtx,
-		`SELECT user_id::text, expires_at FROM everstack.sessions WHERE token = $1`, token,
-	).Scan(&userID, &sessionExpires)
+	// sessionlive.Lookup reads everstack.sessions (schema-qualified: the
+	// unqualified table resolves to public.* and is empty in real
+	// deployments, which once made every admin page permission_denied) and,
+	// for a row mirrored from Better Auth, confirms the identity session is
+	// still live.
+	session, err := sessionlive.Lookup(queryCtx, i.sessionDB, token)
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !sessionlive.IsRejected(err) {
 			logger.WithFields(map[string]interface{}{
 				"error": err.Error(),
-			}).Warn("apikey: self-hosted session DB lookup failed")
+			}).Warn("apikey: session verification failed")
+			return sessionAuth{unavailable: true}
 		}
-		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(i.cacheTTL)})
+		i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(sessionCacheTTL)})
 		return sessionAuth{}
 	}
-	if !time.Now().Before(sessionExpires) {
-		i.sessionCache.Store(token, sessionAuth{expiresAt: time.Now().Add(i.cacheTTL)})
-		return sessionAuth{}
+	userID := session.UserID
+	// A positive answer is reused for at most sessionCacheTTL and never
+	// past the mirror row's own expiry.
+	validUntil := time.Now().Add(sessionCacheTTL)
+	if session.ExpiresAt.Before(validUntil) {
+		validUntil = session.ExpiresAt
 	}
 
 	var tenantID, role string
+	if hasHostScope {
+		// The Host selected an instance: the session is valid for THAT
+		// instance only if the user is a member of its organization. Never
+		// answer with a different tenant the user happens to belong to.
+		if err := i.sessionDB.QueryRowContext(queryCtx,
+			`SELECT COALESCE(om.role, '') FROM everstack.organization_members om
+			 WHERE om.user_id = $1 AND om.organization_id = $2::uuid
+			 LIMIT 1`, userID, hostScope.OrganizationID,
+		).Scan(&role); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				logger.WithFields(map[string]interface{}{"error": err.Error(), "user_id": userID}).
+					Warn("apikey: host membership lookup failed")
+			}
+			i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(sessionCacheTTL)})
+			return sessionAuth{}
+		}
+		auth := sessionAuth{valid: true, userID: userID, tenantID: hostScope.InstanceID, role: role,
+			expiresAt: validUntil}
+		i.sessionCache.Store(cacheKey, auth)
+		return auth
+	}
+
+	// No hostname-selected instance. Look up the user's primary org. We
+	// don't fail closed if the user has no org — some pre-onboarding screens
+	// (org-create, billing setup) need to load before membership exists.
+	// Tenant-scoped handlers will reject such requests with PermissionDenied,
+	// which is the correct behaviour; onboarding endpoints should not be
+	// tenant-scoped in the first place. Prefer instance_id from tenant_config
+	// (cloud multi-instance mode), deterministically ordered; fall back to
+	// organization_id for self-hosted (single-instance) deployments.
 	if err := i.sessionDB.QueryRowContext(queryCtx,
 		`SELECT tc.instance_id::text, COALESCE(om.role, '')
 		 FROM everstack.tenant_config tc
 		 JOIN everstack.organization_members om ON om.organization_id = tc.organization_id
 		 WHERE om.user_id = $1 AND tc.status = 'active'
+		 ORDER BY om.joined_at ASC, tc.instance_id ASC
 		 LIMIT 1`, userID,
 	).Scan(&tenantID, &role); err != nil {
 		tenantID, role = "", ""
@@ -575,9 +698,9 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) se
 		userID:    userID,
 		tenantID:  tenantID,
 		role:      role,
-		expiresAt: time.Now().Add(i.cacheTTL),
+		expiresAt: validUntil,
 	}
-	i.sessionCache.Store(token, auth)
+	i.sessionCache.Store(cacheKey, auth)
 	return auth
 }
 

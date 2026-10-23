@@ -186,6 +186,19 @@ export {
   providers,
 } from "./types/index.js";
 
+// Transport (for runtimes where detection needs overriding, or where a custom
+// fetch has to be supplied)
+export {
+  createTransport,
+  createFetchTransport,
+  createWebTransport,
+  createNodeTransport,
+  createCompatibleFetch,
+  detectRuntime,
+  Headers as TransportHeaders,
+} from "./transport.js";
+export type { RuntimeKind, TransportOptions } from "./transport.js";
+
 // Resources (for advanced usage)
 export { Chat, Completions } from "./resources/chat.js";
 export { Agents, AgentStream } from "./resources/agents.js";
@@ -248,7 +261,10 @@ export type {
   ResponseOutputItem,
   ResponseUsage,
   ResponseStreamEvent,
+  ResponseDelta,
   DeleteResponseResult,
   ListResponsesParams,
   ListResponsesResult,
 } from "./resources/responses.js";
+
+export { Decisions, type DecisionParams, type DecisionQuestion, type DecisionAnswer, type DecisionResponse } from "./resources/decisions.js";

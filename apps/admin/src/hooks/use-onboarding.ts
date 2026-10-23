@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import {
   type OnboardingPath,
   useOnboardingStore,
@@ -8,9 +8,11 @@ import { useApiKeys } from '@/hooks/vault/use-api-keys'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 import {
-  INTERFACE_DENSITY_CHANGED_EVENT,
-  readStoredInterfaceDensity,
-} from '@/lib/interface-density'
+  isUsableProvider,
+  pickTestModel,
+  type TestModel,
+  type TestModelProvider,
+} from '@/lib/first-request'
 
 export interface OnboardingStep {
   id: string
@@ -26,6 +28,26 @@ export interface OnboardingLaunchStep extends OnboardingStep {
   helper: string
 }
 
+const EMPTY_PROVIDERS: TestModelProvider[] = []
+
+/**
+ * Resolves which launch step the wizard shows. A step pinned in the URL
+ * (`obStep`, from a deep link or a spine click) wins; otherwise the first
+ * incomplete step, so the flow auto-advances. The URL carries a step id, never
+ * an index, so a stale id from an older flow (the removed `density` step, say)
+ * simply falls through to the first incomplete step instead of breaking.
+ */
+export function resolveCurrentStep<T extends { id: string; complete: boolean }>(
+  steps: readonly T[],
+  pinnedId: string | undefined,
+): T | undefined {
+  return (
+    steps.find((s) => s.id === pinnedId) ??
+    steps.find((s) => !s.complete) ??
+    steps[steps.length - 1]
+  )
+}
+
 export function useOnboarding() {
   const dismissed = useOnboardingStore((s) => s.dismissed)
   const minimized = useOnboardingStore((s) => s.minimized)
@@ -33,36 +55,23 @@ export function useOnboarding() {
   const selectedPath = useOnboardingStore((s) => s.selectedPath)
   const sandboxSkipped = useOnboardingStore((s) => s.sandboxSkipped)
   const hydrated = useOnboardingStore((s) => s.hydrated)
-  const [hasDensityPreference, setHasDensityPreference] = useState(
-    () => readStoredInterfaceDensity() !== null,
-  )
 
-  useEffect(() => {
-    const syncDensityPreference = () => {
-      setHasDensityPreference(readStoredInterfaceDensity() !== null)
-    }
-
-    syncDensityPreference()
-    window.addEventListener(
-      INTERFACE_DENSITY_CHANGED_EVENT,
-      syncDensityPreference,
-    )
-    window.addEventListener('storage', syncDensityPreference)
-    return () => {
-      window.removeEventListener(
-        INTERFACE_DENSITY_CHANGED_EVENT,
-        syncDensityPreference,
-      )
-      window.removeEventListener('storage', syncDensityPreference)
-    }
-  }, [])
-
-  // Step 1: LLM Provider configured
+  // Step 1: LLM Provider configured. The list holds every catalog provider,
+  // configured or not, so only active rows with enabled models count.
   const { data: providersData, isLoading: providersLoading } =
     useConfiguredProviders()
-  const hasProvider = (providersData?.providers?.length ?? 0) > 0
-  const hasOpenAI =
-    providersData?.providers?.some((p) => p.catalog?.name === 'openai') ?? false
+  const usableProviders = useMemo(
+    () => (providersData?.providers ?? EMPTY_PROVIDERS).filter(isUsableProvider),
+    [providersData],
+  )
+  const hasProvider = usableProviders.length > 0
+  const hasOpenAI = usableProviders.some((p) => p.catalog?.name === 'openai')
+  // Cheap model for whichever provider is connected; drives the in-console
+  // test request and the gateway quickstart snippet.
+  const testModel: TestModel | null = useMemo(
+    () => pickTestModel(usableProviders),
+    [usableProviders],
+  )
 
   // Step 2: Agent created
   const { data: agents, isLoading: agentsLoading } = useAgents()
@@ -136,18 +145,6 @@ export function useOnboarding() {
   const agentLaunchSteps: OnboardingLaunchStep[] = useMemo(
     () => [
       {
-        id: 'density',
-        label: 'Choose layout density',
-        description:
-          'Pick how much information the admin UI should show at once.',
-        helper:
-          'Comfortable gives controls more room; Compact keeps tables and dashboards dense.',
-        actionLabel: hasDensityPreference ? 'Layout selected' : 'Choose layout',
-        href: '/settings/general',
-        icon: 'lucide:layout-dashboard',
-        complete: hasDensityPreference,
-      },
-      {
         id: 'provider',
         label: 'Connect an LLM provider',
         description:
@@ -209,7 +206,6 @@ export function useOnboarding() {
       },
     ],
     [
-      hasDensityPreference,
       hasProvider,
       hasAgent,
       hasApiKey,
@@ -222,18 +218,6 @@ export function useOnboarding() {
 
   const gatewayLaunchSteps: OnboardingLaunchStep[] = useMemo(
     () => [
-      {
-        id: 'density',
-        label: 'Choose layout density',
-        description:
-          'Pick how much information the admin UI should show at once.',
-        helper:
-          'Comfortable gives controls more room; Compact keeps tables and dashboards dense.',
-        actionLabel: hasDensityPreference ? 'Layout selected' : 'Choose layout',
-        href: '/settings/general',
-        icon: 'lucide:layout-dashboard',
-        complete: hasDensityPreference,
-      },
       {
         id: 'provider',
         label: 'Connect an LLM provider',
@@ -270,7 +254,7 @@ export function useOnboarding() {
         complete: hasData,
       },
     ],
-    [hasDensityPreference, hasProvider, hasApiKey, hasData],
+    [hasProvider, hasApiKey, hasData],
   )
 
   const launchStepsByPath: Record<OnboardingPath, OnboardingLaunchStep[]> =
@@ -308,6 +292,8 @@ export function useOnboarding() {
     firstAgentId,
     firstAgent,
     hasOpenAI,
+    hasProvider,
+    testModel,
     selectedPath,
     activePath,
     launchSteps,

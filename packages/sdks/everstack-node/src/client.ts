@@ -47,11 +47,12 @@ import { Memory } from "./resources/memory.js";
 import { Models } from "./resources/models.js";
 import { Moderations } from "./resources/moderations.js";
 import { Observability } from "./resources/observability.js";
+import { Decisions } from "./resources/decisions.js";
 import { Rerank } from "./resources/rerank.js";
 import { Responses } from "./resources/responses.js";
 import { Scores } from "./resources/scores.js";
 import { Traces, type CaptureOptions } from "./resources/traces.js";
-import { createTransport, type TransportOptions } from "./transport.js";
+import { createTransport, type RuntimeKind, type TransportOptions } from "./transport.js";
 import type { AllModels } from "./generated/models.js";
 import { EVERSTACK_GATEWAY_URL } from "./compat.js";
 
@@ -80,11 +81,28 @@ export interface EverstackOptions {
   /** Additional default headers */
   headers?: Record<string, string>;
 
-  /** Request timeout in milliseconds */
+  /** Request timeout in milliseconds, applied to every call. */
   timeout?: number;
 
-  /** Maximum number of retries */
+  /**
+   * Maximum number of retries.
+   *
+   * Not implemented yet: the SDK performs no automatic retries, so setting this
+   * has no effect. Retry around the call for now.
+   */
   maxRetries?: number;
+
+  /**
+   * Override the fetch implementation used on runtimes that transport over
+   * fetch. Has no effect on Node, which speaks HTTP/2 directly.
+   */
+  fetch?: typeof globalThis.fetch;
+
+  /**
+   * Force a particular runtime instead of detecting one. Set this only if
+   * detection picks the wrong transport for your host.
+   */
+  runtime?: RuntimeKind;
 }
 
 /**
@@ -188,6 +206,7 @@ export class Everstack<TModels extends string = AllModels> {
    * Document reranking resource
    */
   readonly rerank: Rerank;
+ readonly decisions: Decisions;
 
   /**
    * Responses API resource (agentic orchestration)
@@ -251,6 +270,9 @@ export class Everstack<TModels extends string = AllModels> {
       orgId: this._options.orgId,
       userId: this._options.userId,
       headers: this._options.headers,
+      timeoutMs: this._options.timeout,
+      fetch: this._options.fetch,
+      runtime: this._options.runtime,
     };
 
     const transport = createTransport(transportOptions);
@@ -290,6 +312,7 @@ export class Everstack<TModels extends string = AllModels> {
     this.images = new Images(this._client);
     this.moderations = new Moderations(this._client);
     this.rerank = new Rerank(this._client);
+ this.decisions = new Decisions(this._client);
     this.responses = new Responses(this._client);
     this.scores = new Scores(scoresClient);
     this.observability = new Observability(observabilityClient);
