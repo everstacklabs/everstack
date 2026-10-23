@@ -22,6 +22,19 @@ var _ interface {
 
 type Server struct {
 	ctx context.Context // Context containing CQRS system
+	// registrar reports each created key to billing so a spend limit can be
+	// set on it before it has made a request. Set only on a managed gateway
+	// (SetKeyRegistrar); nil on self-hosted, where nothing is registered.
+	registrar KeyRegistrar
+}
+
+type KeyRegistrar interface {
+	RegisterAPIKey(ctx context.Context, tenantID, apiKeyID string) error
+}
+
+// SetKeyRegistrar wires key registration with billing. Call before serving.
+func (s *Server) SetKeyRegistrar(r KeyRegistrar) {
+	s.registrar = r
 }
 
 type GrpcServer struct {

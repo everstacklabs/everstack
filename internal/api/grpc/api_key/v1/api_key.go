@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"connectrpc.com/connect"
 	api_keycmd "github.com/everstacklabs/everstack/internal/commands/handlers/api_key"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikey "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
@@ -64,6 +66,7 @@ func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	s.registerWithBilling(ctx, orgID, cmd.ID)
 	resp := &api_keypb.CreateApiKeyResponse{ApiKey: &api_keypb.ApiKey{Id: cmd.ID, Name: req.Msg.GetName(), Type: req.Msg.GetType()}}
 	// Return one-time plaintext in body; DB stores only hash
 	resp.ApiKey.Hash = plaintext
@@ -229,4 +232,18 @@ func (s *Server) RegenerateApiKey(ctx context.Context, req *connect.Request[api_
 
 func (s *Server) UpdateApiKey(ctx context.Context, req *connect.Request[api_keypb.UpdateApiKeyRequest]) (*connect.Response[api_keypb.UpdateApiKeyResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("UpdateApiKey not implemented"))
+}
+
+const keyRegistrationTimeout = 3 * time.Second
+
+func (s *Server) registerWithBilling(ctx context.Context, tenantID, keyID string) {
+	if s == nil || s.registrar == nil {
+		return
+	}
+	regCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRegistrationTimeout)
+	defer cancel()
+	if err := s.registrar.RegisterAPIKey(regCtx, tenantID, keyID); err != nil {
+		logger.WithFields("tenant_id", tenantID, "api_key_id", keyID, "error", err.Error()).
+			Warn("api key: registration with billing failed; a spend limit on this key is refused until it makes a request")
+	}
 }

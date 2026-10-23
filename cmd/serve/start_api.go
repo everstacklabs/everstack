@@ -1927,6 +1927,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register ApiKey gRPC service with same context (for CQRS access)
 	apikeyServer := api_key.CreateServerWithContext(ctx)
+	if managedGateway {
+	}
 	if err := apis.RegisterService(ctx, apikeyServer); err != nil {
 		return nil, err
 	}
