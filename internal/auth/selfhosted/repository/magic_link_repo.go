@@ -16,6 +16,7 @@ import (
 type MagicLinkToken struct {
 	ID        uuid.UUID  `db:"id"`
 	Email     string     `db:"email"`
+	Token     string     `db:"token"` // raw token from Create; the stored SHA-256 hex when read back
 	ExpiresAt time.Time  `db:"expires_at"`
 	UsedAt    *time.Time `db:"used_at"`
 	CreatedAt time.Time  `db:"created_at"`
@@ -50,6 +51,7 @@ func (r *MagicLinkRepository) Create(ctx context.Context, email string, expiresI
 		INSERT INTO everstack.magic_link_tokens (id, email, token, expires_at, created_at)
 		VALUES ($1, $2, $3, $4, $5)
 	`
+	_, err = r.db.ExecContext(ctx, query, ml.ID, ml.Email, hashToken(ml.Token), ml.ExpiresAt, ml.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +63,7 @@ func (r *MagicLinkRepository) Create(ctx context.Context, email string, expiresI
 func (r *MagicLinkRepository) GetByToken(ctx context.Context, token string) (*MagicLinkToken, error) {
 	query := `SELECT * FROM everstack.magic_link_tokens WHERE token = $1`
 	var ml MagicLinkToken
+	err := r.db.GetContext(ctx, &ml, query, hashToken(token))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -80,6 +83,7 @@ func (r *MagicLinkRepository) Consume(ctx context.Context, token string) (*Magic
 		RETURNING id, email, token, expires_at, used_at, created_at
 	`
 	var ml MagicLinkToken
+	err := r.db.GetContext(ctx, &ml, query, hashToken(token))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

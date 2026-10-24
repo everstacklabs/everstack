@@ -17,6 +17,7 @@ type Invitation struct {
 	ID             uuid.UUID  `db:"id"`
 	Email          string     `db:"email"`
 	Role           string     `db:"role"`
+	Token          string     `db:"token"` // raw token from Create; the stored SHA-256 hex when read back
 	InvitedBy      *uuid.UUID `db:"invited_by"`
 	OrganizationID *uuid.UUID `db:"organization_id"`
 	ExpiresAt      time.Time  `db:"expires_at"`
@@ -62,6 +63,9 @@ func (r *InvitationRepository) Create(ctx context.Context, email, role string, i
 		INSERT INTO everstack.invitations (id, email, role, token, invited_by, organization_id, expires_at, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`
+	_, err = r.db.ExecContext(ctx, query,
+		inv.ID, inv.Email, inv.Role, hashToken(inv.Token), inv.InvitedBy, inv.OrganizationID, inv.ExpiresAt, inv.CreatedAt,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +77,7 @@ func (r *InvitationRepository) Create(ctx context.Context, email, role string, i
 func (r *InvitationRepository) GetByToken(ctx context.Context, token string) (*Invitation, error) {
 	query := `SELECT * FROM everstack.invitations WHERE token = $1`
 	var inv Invitation
+	err := r.db.GetContext(ctx, &inv, query, hashToken(token))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
