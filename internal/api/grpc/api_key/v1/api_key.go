@@ -234,16 +234,83 @@ func (s *Server) UpdateApiKey(ctx context.Context, req *connect.Request[api_keyp
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("UpdateApiKey not implemented"))
 }
 
+// keyRegistrationTimeout bounds each billing call on the key paths.
 const keyRegistrationTimeout = 3 * time.Second
 
+// keyRegistrationRetryBackoff is the pause before the single retry of a
+// billing call that failed transiently. A variable so tests can shorten it.
+var keyRegistrationRetryBackoff = 250 * time.Millisecond
+
+// registerWithBilling reports a created key to billing, synchronously so a
+// spend limit set right after creation finds it. The tenant is the one this
+// handler just stored on the key, from the authenticated context, never from
+// the request body. A transient failure is retried once; a failure that
+// remains does not undo the key: it is logged, and billing then refuses a
+// limit on the key until it has made a request (billing's traffic fallback),
+// so ownership is never assumed.
 func (s *Server) registerWithBilling(ctx context.Context, tenantID, keyID string) {
 	if s == nil || s.registrar == nil {
 		return
 	}
-	regCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRegistrationTimeout)
-	defer cancel()
-	if err := s.registrar.RegisterAPIKey(regCtx, tenantID, keyID); err != nil {
+	if err := callBillingWithRetry(ctx, func(c context.Context) error {
+		return s.registrar.RegisterAPIKey(c, tenantID, keyID)
+	}); err != nil {
 		logger.WithFields("tenant_id", tenantID, "api_key_id", keyID, "error", err.Error()).
 			Warn("api key: registration with billing failed; a spend limit on this key is refused until it makes a request")
 	}
+}
+
+// unregisterWithBilling tells billing a deleted key is gone so its ownership
+// record is removed. The tenant is the authenticated caller's, the same one
+// the revocation was scoped to; billing removes only the row owned by the
+// organization it resolves to. Best effort: a failure is logged and the
+// delete still succeeds. A stale row is harmless, because a key's spend
+// limit only ever applies to traffic from the key's own organization.
+func (s *Server) unregisterWithBilling(ctx context.Context, tenantID, keyID string) {
+	if s == nil || s.registrar == nil || tenantID == "" || keyID == "" {
+		return
+	}
+	if err := callBillingWithRetry(ctx, func(c context.Context) error {
+		return s.registrar.UnregisterAPIKey(c, tenantID, keyID)
+	}); err != nil {
+		logger.WithFields("tenant_id", tenantID, "api_key_id", keyID, "error", err.Error()).
+			Warn("api key: unregistering the deleted key with billing failed; its ownership record stays")
+	}
+}
+
+// callBillingWithRetry runs call with a bounded deadline, detached from the
+// caller's cancellation, and retries it once after a short backoff when it
+// failed transiently. A permanent refusal (bad input, permission, conflict,
+// unknown tenant) is returned without a retry.
+func callBillingWithRetry(ctx context.Context, call func(context.Context) error) error {
+	base := context.WithoutCancel(ctx)
+	attempt := func() error {
+		c, cancel := context.WithTimeout(base, keyRegistrationTimeout)
+		defer cancel()
+		return call(c)
+	}
+	err := attempt()
+	if err == nil || !billingErrorTransient(err) {
+		return err
+	}
+	time.Sleep(keyRegistrationRetryBackoff)
+	return attempt()
+}
+
+// billingErrorTransient reports whether a billing call failure may succeed
+// on a retry: billing unreachable, overloaded or timed out, or an internal
+// failure on its side. Every code that is a verdict on the request itself
+// (InvalidArgument, PermissionDenied, Unauthenticated, AlreadyExists,
+// FailedPrecondition, NotFound, Unimplemented, ...) is permanent.
+func billingErrorTransient(err error) bool {
+	switch connect.CodeOf(err) {
+	case connect.CodeUnavailable,
+		connect.CodeDeadlineExceeded,
+		connect.CodeResourceExhausted,
+		connect.CodeAborted,
+		connect.CodeInternal,
+		connect.CodeUnknown:
+		return true
+	}
+	return false
 }

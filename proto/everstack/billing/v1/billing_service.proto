@@ -191,4 +191,10 @@ service BillingService {
   // the one the gateway stored on the key; billing resolves it to the
   // organization. Idempotent.
   rpc RegisterApiKey(RegisterApiKeyRequest) returns (RegisterApiKeyResponse);
+
+  // UnregisterApiKey removes the ownership record of a gateway API key the
+  // gateway deleted. Internal only, same caller as RegisterApiKey. Removes
+  // only the row for that key id owned by the organization the tenant
+  // resolves to; a key of another organization is never touched. Idempotent.
+  rpc UnregisterApiKey(UnregisterApiKeyRequest) returns (UnregisterApiKeyResponse);
 }

@@ -28,8 +28,12 @@ type Server struct {
 	registrar KeyRegistrar
 }
 
+// KeyRegistrar tells billing which tenant a newly created gateway API key
+// belongs to (billing RegisterApiKey over the gateway's M2M client), and
+// that a deleted key is gone (billing UnregisterApiKey, same client).
 type KeyRegistrar interface {
 	RegisterAPIKey(ctx context.Context, tenantID, apiKeyID string) error
+	UnregisterAPIKey(ctx context.Context, tenantID, apiKeyID string) error
 }
 
 // SetKeyRegistrar wires key registration with billing. Call before serving.
