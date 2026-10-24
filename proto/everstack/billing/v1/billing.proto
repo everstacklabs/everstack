@@ -1511,3 +1511,15 @@ message RegisterApiKeyRequest {
 }
 
 message RegisterApiKeyResponse {}
+
+// UnregisterApiKeyRequest - the managed gateway reports a key it deleted.
+message UnregisterApiKeyRequest {
+  // The tenant the deleting caller is authenticated as on the gateway: an
+  // organization id or a managed instance id. Only a registry row owned by
+  // the organization this tenant resolves to is removed.
+  string tenant_id = 1;
+  // The gateway API key id (api_keys.id).
+  string api_key_id = 2;
+}
+
+message UnregisterApiKeyResponse {}
