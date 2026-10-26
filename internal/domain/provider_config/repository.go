@@ -35,6 +35,10 @@ type Configuration struct {
 	UpdatedAt       time.Time         `db:"updated_at"`
 	SyncedToYAMLAt  *time.Time        `db:"synced_to_yaml_at"`
 	LastUsedAt      *time.Time        `db:"last_used_at"`
+	// IsTrial marks the model trial's instance-level row (TrialProviderName).
+	// Only ListTrialOwned returns it; every other unscoped reader and writer
+	// here skips it. Selected only by the queries that need it.
+	IsTrial bool `db:"is_trial"`
 
 	// Catalog sync fields
 	CatalogStatus   string     `db:"catalog_status"`    // "available", "configured", "active", "deprecated"
@@ -51,6 +55,13 @@ type Configuration struct {
 	EnabledModelsJSON  []byte `db:"enabled_models"`
 	CustomSettingsJSON []byte `db:"custom_settings"`
 }
+
+// TrialProviderName is the provider_name the model trial's row is stored
+// under (docs/design/free-trial-onboarding.md 3.1). No provider factory
+// registers it, and the instance-level openai row keeps its own name: the
+// gateway's trial path serves this row as openai in memory, and only for an
+// eligible organization.
+const TrialProviderName = "openai-trial"
 
 // Repository handles database operations for provider configurations
 type Repository struct {
@@ -84,6 +95,7 @@ func (r *Repository) List(ctx context.Context) ([]*Configuration, error) {
 		       discovery_api_endpoint,
 		       last_used_at
 		FROM provider_configurations
+		WHERE NOT is_trial
 		ORDER BY provider_name ASC
 	`
 
@@ -117,7 +129,7 @@ func (r *Repository) Get(ctx context.Context, providerName string) (*Configurati
 		       discovery_api_endpoint,
 		       last_used_at
 		FROM provider_configurations
-		WHERE provider_name = $1
+		WHERE provider_name = $1 AND NOT is_trial
 	`
 
 	var config Configuration
@@ -139,8 +151,8 @@ func (r *Repository) Get(ctx context.Context, providerName string) (*Configurati
 func (r *Repository) Exists(ctx context.Context, providerName string) (bool, error) {
 	query := `
 		SELECT EXISTS(
-			SELECT 1 FROM provider_configurations 
-			WHERE provider_name = $1
+			SELECT 1 FROM provider_configurations
+			WHERE provider_name = $1 AND NOT is_trial
 		)
 	`
 
@@ -161,6 +173,7 @@ func (r *Repository) ExistsTx(ctx context.Context, tx *sqlx.Tx, providerName str
 			SELECT 1 FROM provider_configurations
 			WHERE provider_name = $1
 			  AND organization_id IS NULL
+			  AND NOT is_trial
 		)
 	`
 	var exists bool
@@ -208,6 +221,7 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 			is_active = EXCLUDED.is_active,
 			updated_at = EXCLUDED.updated_at,
 			last_used_at = COALESCE(EXCLUDED.last_used_at, provider_configurations.last_used_at)
+		WHERE NOT provider_configurations.is_trial
 		RETURNING id, created_at, updated_at, last_used_at
 	`
 
@@ -253,7 +267,7 @@ func (r *Repository) Upsert(ctx context.Context, config *Configuration) error {
 func (r *Repository) Delete(ctx context.Context, providerName string) error {
 	query := `
 		DELETE FROM provider_configurations
-		WHERE provider_name = $1
+		WHERE provider_name = $1 AND NOT is_trial
 	`
 
 	result, err := r.db.ExecContext(ctx, query, providerName)
@@ -278,7 +292,7 @@ func (r *Repository) UpdateSyncTime(ctx context.Context, providerName string) er
 	query := `
 		UPDATE provider_configurations
 		SET synced_to_yaml_at = $1
-		WHERE provider_name = $2
+		WHERE provider_name = $2 AND NOT is_trial
 	`
 
 	_, err := r.db.ExecContext(ctx, query, time.Now(), providerName)
@@ -294,7 +308,7 @@ func (r *Repository) GetLastSyncTime(ctx context.Context, providerName string) (
 	query := `
 		SELECT synced_to_yaml_at
 		FROM provider_configurations
-		WHERE provider_name = $1
+		WHERE provider_name = $1 AND NOT is_trial
 	`
 
 	var syncTime *time.Time
@@ -318,7 +332,7 @@ func (r *Repository) ListActive(ctx context.Context) ([]*Configuration, error) {
 		       discovery_api_endpoint,
 		       last_used_at
 		FROM provider_configurations
-		WHERE is_active = true
+		WHERE is_active = true AND NOT is_trial
 		ORDER BY provider_name ASC
 	`
 
@@ -431,6 +445,7 @@ func upsertProviderFromCatalog(ctx context.Context, executor catalogExecContext,
 			is_from_catalog = true,
 			catalog_synced_at = $4,
 			updated_at = $6
+		WHERE NOT provider_configurations.is_trial
 	`
 
 	_, err := executor.ExecContext(ctx, query,
@@ -452,7 +467,7 @@ func (r *Repository) MarkDeprecated(ctx context.Context, providerName string) er
 		SET catalog_status = 'deprecated',
 		    deprecated_at = $1,
 		    updated_at = $2
-		WHERE provider_name = $3 AND is_from_catalog = true
+		WHERE provider_name = $3 AND is_from_catalog = true AND NOT is_trial
 	`
 
 	result, err := r.db.ExecContext(ctx, query, &now, now, providerName)
@@ -485,7 +500,8 @@ func (r *Repository) ListAllWithCatalogStatus(ctx context.Context) ([]*Configura
 		       discovery_api_endpoint,
 		       last_used_at
 		FROM provider_configurations
-		ORDER BY 
+		WHERE NOT is_trial
+		ORDER BY
 			CASE catalog_status
 				WHEN 'active' THEN 1
 				WHEN 'configured' THEN 2
@@ -555,7 +571,9 @@ func (r *Repository) ListForOrg(ctx context.Context, orgID string) ([]*Configura
 // (docs/design/prepaid-credits-v2.md 6.2, option C). They are served, never
 // listed, returned, edited or deleted, through any tenant-facing path: the
 // only caller is the bundle builder, which merges them in memory after the
-// tenant's own keys for allowlisted organizations.
+// tenant's own keys for allowlisted organizations. The model trial's row
+// (is_trial) is never part of the pool, whatever the allowlist says; only
+// ListTrialOwned returns it.
 func (r *Repository) ListPlatformOwned(ctx context.Context) ([]*Configuration, error) {
 	query := `
 		SELECT id, organization_id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
@@ -568,12 +586,46 @@ func (r *Repository) ListPlatformOwned(ctx context.Context) ([]*Configuration, e
 		       discovery_api_endpoint,
 		       last_used_at
 		FROM provider_configurations
-		WHERE organization_id IS NULL AND is_active = true
+		WHERE organization_id IS NULL AND is_active = true AND NOT is_trial
 		ORDER BY provider_name ASC
 	`
 	var rows []Configuration
 	if err := r.db.SelectContext(ctx, &rows, query); err != nil {
 		return nil, fmt.Errorf("failed to list platform-owned provider configurations: %w", err)
+	}
+	configs := make([]*Configuration, 0, len(rows))
+	for i := range rows {
+		if err := rows[i].unmarshalJSONB(); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal JSONB for provider %s: %w", rows[i].ProviderName, err)
+		}
+		configs = append(configs, &rows[i])
+	}
+	return configs, nil
+}
+
+// ListTrialOwned returns the active model trial row, if any
+// (docs/design/free-trial-onboarding.md 3.1). Its only caller is the
+// gateway's trial path, which serves it as openai, for one model, behind the
+// per-request trial allowance and only for an eligible organization. It is
+// never listed, returned, edited or deleted through any tenant-facing path.
+func (r *Repository) ListTrialOwned(ctx context.Context) ([]*Configuration, error) {
+	query := `
+		SELECT id, organization_id, provider_name, api_key_encrypted, COALESCE(api_key_source, 'yaml') as api_key_source,
+		       enabled_models, custom_base_url, custom_settings, is_active, created_at, updated_at, synced_to_yaml_at,
+		       COALESCE(catalog_status, '') as catalog_status,
+		       COALESCE(is_from_catalog, false) as is_from_catalog,
+		       catalog_synced_at, deprecated_at,
+		       COALESCE(provider_type, 'static') as provider_type,
+		       COALESCE(supports_model_discovery, false) as supports_model_discovery,
+		       discovery_api_endpoint,
+		       last_used_at, is_trial
+		FROM provider_configurations
+		WHERE organization_id IS NULL AND is_active = true AND is_trial
+		ORDER BY provider_name ASC
+	`
+	var rows []Configuration
+	if err := r.db.SelectContext(ctx, &rows, query); err != nil {
+		return nil, fmt.Errorf("failed to list model trial provider configurations: %w", err)
 	}
 	configs := make([]*Configuration, 0, len(rows))
 	for i := range rows {
@@ -739,7 +791,7 @@ func (r *Repository) UpdateLastUsedAt(ctx context.Context, providerName string) 
 	query := `
 		UPDATE provider_configurations
 		SET last_used_at = $1
-		WHERE provider_name = $2
+		WHERE provider_name = $2 AND NOT is_trial
 	`
 
 	result, err := r.db.ExecContext(ctx, query, time.Now(), providerName)
