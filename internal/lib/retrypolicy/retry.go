@@ -18,6 +18,21 @@ type httpStatusError interface {
 	HTTPStatusCode() int
 }
 
+// terminalRefusal is implemented by refusals that must never be retried or
+// failed over, whatever their status (billingmeter.ModelTrialRefusedError:
+// its rate-limited form is a 429, which would otherwise be retryable).
+type terminalRefusal interface {
+	error
+	ModelTrialRefusal() string
+}
+
+// IsTerminalRefusal reports whether err carries a refusal that no retry,
+// key rotation or fallback may answer.
+func IsTerminalRefusal(err error) bool {
+	var tr terminalRefusal
+	return errors.As(err, &tr)
+}
+
 func upstreamStatus(err error) (int, bool) {
 	var se httpStatusError
 	if errors.As(err, &se) && se.HTTPStatusCode() > 0 {
@@ -31,6 +46,9 @@ func upstreamStatus(err error) (int, bool) {
 // NOTE: Auth errors are NOT retryable with the same key, but should trigger key rotation.
 func IsRetryable(err error) bool {
 	if err == nil {
+		return false
+	}
+	if IsTerminalRefusal(err) {
 		return false
 	}
 	// Auth errors should not be retried with the same key
@@ -89,7 +107,7 @@ func IsRateLimitError(err error) bool {
 // IsAuthenticationError returns true if the error is an authentication/authorization failure.
 // These errors indicate invalid API key and should trigger key rotation instead of retry.
 func IsAuthenticationError(err error) bool {
-	if err == nil {
+	if err == nil || IsTerminalRefusal(err) {
 		return false
 	}
 	// Check for explicit unauthenticated error type

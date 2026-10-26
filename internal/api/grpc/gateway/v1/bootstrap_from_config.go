@@ -325,6 +325,23 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 		}
 
 		provider := strings.ToLower(config.ProviderName)
+		// Decision routing is a tenant setting; a platform or trial row
+		// never contributes one to a tenant's bundle.
+		if raw, ok := config.CustomSettings["decision_routing"]; ok && tenantProvenance(s.billingProvenance(config)) {
+			var routing decision.RoutingConfig
+			if err := json.Unmarshal([]byte(raw), &routing); err != nil {
+				return nil, fmt.Errorf("invalid decision routing settings")
+			}
+			if err := routing.Validate(); err != nil {
+				return nil, err
+			}
+			if routing.Enabled {
+				if decisionRouting.Enabled {
+					return nil, fmt.Errorf("only one decision routing configuration may be enabled per tenant")
+				}
+				decisionRouting = routing
+			}
+		}
 
 		// Filter models only when whitelist enforcement is enabled.
 		// Shared/cloud mode uses DB-configured models directly.

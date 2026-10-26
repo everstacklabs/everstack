@@ -637,6 +637,22 @@ func (r *Repository) ListTrialOwned(ctx context.Context) ([]*Configuration, erro
 	return configs, nil
 }
 
+// UpsertTrial seeds the model trial row from the operator's environment at
+// boot, as platform rows are seeded from provider env vars: active, owned by
+// nobody, stored under TrialProviderName with the key in the legacy
+// api_key_encrypted column (no provider_api_keys rows, so key rotation never
+// applies to it). The partial unique index on is_trial is the arbiter, so
+// there is only ever one trial row.
+func (r *Repository) UpsertTrial(ctx context.Context, apiKey string) error {
+	if apiKey == "" {
+		return fmt.Errorf("model trial api key is required")
+	}
+	if err != nil {
+		return fmt.Errorf("failed to seed model trial provider configuration: %w", err)
+	}
+	return nil
+}
+
 // GetForOrg fetches a tenant's provider configuration by name.
 func (r *Repository) GetForOrg(ctx context.Context, orgID, providerName string) (*Configuration, error) {
 	if orgID == "" {

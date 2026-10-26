@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/activity"
 	"github.com/everstacklabs/everstack/internal/api/common"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -187,8 +188,19 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 	// after model validation succeeds, to avoid creating session.started
 	// events for requests that fail early (e.g., model not found)
 
+	// The model trial gate notes the organization's remaining free
+	// requests here; the header goes out with the first message.
+	ctx, trialNote := billingmeter.WithModelTrialNote(ctx)
+	trialHeaderSent := false
+
 	// Wrap send callback to add fallback headers if present
 	retErr = processChatCompletion(ctx, s, req.Msg, func(r *gatewaypb.ChatCompletionResponse) error {
+		if !trialHeaderSent {
+			if v, ok := modelTrialHeader(trialNote); ok {
+				stream.ResponseHeader().Set(common.EverstackModelTrial, v)
+			}
+			trialHeaderSent = true
+		}
 		// Add fallback headers if fallback was used
 		if r.FallbackInfo != nil && r.FallbackInfo.FallbackUsed {
 			// Emit canonical x-evs-* and legacy x-mf-* response headers so
@@ -284,6 +296,8 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 			}
 		}
 		ctx := g.base.withKeySourceFromHeaders(srv.Context(), hdr)
+		ctx, trialNote := billingmeter.WithModelTrialNote(ctx)
+		trialHeaderSent := false
 
 		// NOTE: CQRS command dispatch happens INSIDE processChatCompletion
 		// after model validation succeeds, to avoid creating session.started
@@ -291,6 +305,12 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 
 		// Wrap send callback to add fallback headers if present
 		return processChatCompletion(ctx, g.base, req, func(r *gatewaypb.ChatCompletionResponse) error {
+			if !trialHeaderSent {
+				if v, ok := modelTrialHeader(trialNote); ok {
+					_ = srv.SetHeader(metadata.Pairs(common.EverstackModelTrial, v))
+				}
+				trialHeaderSent = true
+			}
 			// Add fallback headers if fallback was used
 			if r.FallbackInfo != nil && r.FallbackInfo.FallbackUsed {
 				fallbackMD := metadata.New(map[string]string{
@@ -321,8 +341,17 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 	// after model validation succeeds, to avoid creating session.started
 	// events for requests that fail early (e.g., model not found)
 
+	ctx, trialNote := billingmeter.WithModelTrialNote(srv.Context())
+	trialHeaderSent := false
+
 	// Wrap send callback to add fallback headers if present
-	return processChatCompletion(srv.Context(), g.base, req, func(r *gatewaypb.ChatCompletionResponse) error {
+	return processChatCompletion(ctx, g.base, req, func(r *gatewaypb.ChatCompletionResponse) error {
+		if !trialHeaderSent {
+			if v, ok := modelTrialHeader(trialNote); ok {
+				_ = srv.SetHeader(metadata.Pairs(common.EverstackModelTrial, v))
+			}
+			trialHeaderSent = true
+		}
 		// Add fallback headers if fallback was used
 		if r.FallbackInfo != nil && r.FallbackInfo.FallbackUsed {
 			fallbackMD := metadata.New(map[string]string{
