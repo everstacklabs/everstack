@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { useRegisterMcpServer, useInitiateMcpOAuth } from '@/hooks/gateway/use-mcp'
 import type { McpTransportType, McpAuthType } from '@/server/mcp'
+import { isCloudManaged } from '@/lib/cloud-mode'
 
 const {
     Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody,
@@ -48,6 +49,13 @@ export function RegisterMcpServerDialog({ open, onOpenChange }: RegisterMcpServe
 
     const registerMutation = useRegisterMcpServer()
     const oauthMutation = useInitiateMcpOAuth()
+    // Managed gateways serve many tenants from one process and refuse stdio
+    // servers, so the option is not offered there.
+    const managedCloud = useMemo(() => isCloudManaged(), [])
+    const transportOptions = useMemo(
+        () => (managedCloud ? TRANSPORT_OPTIONS.filter((opt) => opt.value !== 'MCP_TRANSPORT_TYPE_STDIO') : TRANSPORT_OPTIONS),
+        [managedCloud],
+    )
     const isStdio = transportType === 'MCP_TRANSPORT_TYPE_STDIO'
     const isOAuth = authType === 'MCP_AUTH_TYPE_OAUTH2'
 
@@ -167,13 +175,18 @@ export function RegisterMcpServerDialog({ open, onOpenChange }: RegisterMcpServe
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent className={brandSelectContentClass}>
-                                    {TRANSPORT_OPTIONS.map((opt) => (
+                                    {transportOptions.map((opt) => (
                                         <SelectItem key={opt.value} value={opt.value}>
                                             {opt.label}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
+                            {managedCloud && (
+                                <p className="text-xs text-brand-main-200">
+                                    Stdio (subprocess) servers are only available on self-hosted gateways. Connect to a hosted MCP server over SSE or Streamable HTTP.
+                                </p>
+                            )}
                         </div>
 
                         {isStdio ? (
