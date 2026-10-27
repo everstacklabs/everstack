@@ -282,7 +282,7 @@ export function useOnboarding() {
         id: 'test',
         label: 'Send a gateway request',
         description:
-          'Call `/v1/responses` or `/v1/chat/completions` through Everstack.',
+          'Call /v1/chat/completions or /v1/responses through Everstack.',
         helper:
           'Once traffic lands, traces and logs become your source of truth.',
         actionLabel: hasData ? 'Traffic observed' : 'View request snippets',
