@@ -7,6 +7,7 @@ import { useConfiguredProviders } from '@/hooks/vault/use-providers'
 import { useApiKeys } from '@/hooks/vault/use-api-keys'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
+import { useModelTrial } from '@/hooks/billing/use-model-trial'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 import {
   isUsableProvider,
@@ -72,15 +73,25 @@ export function useOnboarding() {
   // Covers providers configured through YAML rather than the console, which
   // ListConfiguredProviders does not see.
   const { data: servableModels } = useGatewayModels()
+  const trial = trialData ?? null
   // Cheap model for whichever provider is connected; drives the in-console
   // test request and the gateway quickstart snippet. Null means nothing is
   // routable yet, and no test request is attempted.
-  const testModel: TestModel | null = useMemo(
+  const ownModel: TestModel | null = useMemo(
     () =>
       pickTestModel(usableProviders) ??
       pickServableModel(servableModels ?? EMPTY_SERVABLE),
     [usableProviders, servableModels],
   )
+  // Gateway path only: a starter agent carries tools and a routed model, which
+  // free requests refuse, so the agent path still asks for a key.
+  const usingTrial =
+    selectedPath === 'gateway' &&
+    ownModel === null &&
+    trial?.state === 'active'
+  const testModel: TestModel | null =
+    ownModel ??
+    (usingTrial && trial ? { provider: 'openai', model: trial.model } : null)
   const hasProvider = testModel !== null
   const hasOpenAI =
     usableProviders.some((p) => p.catalog?.name === 'openai') ||
@@ -238,7 +249,11 @@ export function useOnboarding() {
           'Add a provider key so the OpenAI-compatible gateway can route traffic.',
         helper:
           'This powers chat completions, responses, fallback, and observability.',
-        actionLabel: hasProvider ? 'Provider connected' : 'Connect provider',
+        actionLabel: usingTrial
+          ? 'Free requests active'
+          : hasProvider
+            ? 'Provider connected'
+            : 'Connect provider',
         href: '/vault/llm-providers',
         icon: 'hugeicons:ai-lock',
         complete: hasProvider,
@@ -267,7 +282,7 @@ export function useOnboarding() {
         complete: hasData,
       },
     ],
-    [hasProvider, hasApiKey, hasData],
+    [hasProvider, usingTrial, hasApiKey, hasData],
   )
 
   const launchStepsByPath: Record<OnboardingPath, OnboardingLaunchStep[]> =
@@ -307,6 +322,8 @@ export function useOnboarding() {
     hasOpenAI,
     hasProvider,
     testModel,
+    trial,
+    usingTrial,
     selectedPath,
     activePath,
     launchSteps,

@@ -1,3 +1,5 @@
+import { parseTrialHeader, trialRefusalFromCode } from '@/lib/model-trial'
+
 // Pure helpers behind the onboarding "Send test request" runner: pick a cheap
 // model for whichever provider is configured, and turn the gateway's reply into
 // something a first-time user can act on. Kept free of React so the request
@@ -50,6 +52,12 @@ export interface TestModel {
   provider: string
   // Gateway model reference, e.g. "@openai/gpt-4.1-mini".
   model: string
+}
+
+// The model a freshly connected provider is enabled with, so a key added
+// from the playground can route a request straight away.
+export function cheapModelFor(provider: string): string | null {
+  return CHEAP_TEST_MODELS[provider]?.[0] ?? null
 }
 
 function cheapest(provider: string, enabled: readonly string[]): string | null {
@@ -119,6 +127,8 @@ export type TestRequestErrorKind =
   | 'model-unavailable'
   | 'plan-limit'
   | 'rate-limited'
+  // A free-request refusal (error.code "model_trial_*"): the fix is an own key.
+  | 'trial'
   | 'unreachable'
   | 'failed'
 
@@ -135,10 +145,18 @@ export interface TestRequestFailure {
   retryAfterSeconds?: number
   // The gateway's reply, for an optional details disclosure.
   raw?: string
+  // Free requests left, when the gateway said so (x-evs-model-trial).
+  trialRemaining?: number
 }
 
 export type TestRequestResult =
-  | { ok: true; reply: string; model: string; latencyMs: number }
+  | {
+      ok: true
+      reply: string
+      model: string
+      latencyMs: number
+      trialRemaining?: number
+    }
   | TestRequestFailure
 
 // Pulls the human message out of the gateway's OpenAI-style envelope
@@ -198,6 +216,13 @@ export interface DescribeErrorContext {
   // The model the request asked for, named in the copy when it cannot route.
   requestedModel?: string
   retryAfter?: string | null
+}
+
+// Appends "Try again in N seconds." when a Retry-After header was sent.
+function withRetry(detail: string, seconds: number | undefined): string {
+  return seconds
+    ? `${detail} Try again in ${seconds} second${seconds === 1 ? '' : 's'}.`
+    : detail
 }
 
 /**
@@ -265,6 +290,28 @@ export function describeTestRequestError(
       detail: `No connected provider serves ${model ?? 'this model'}. Enable it under the provider that hosts it, or connect that provider, then send again.`,
     }
   }
+  // Free-request refusals carry their own code and copy; the card that
+  // renders them picks the design copy by reason, so the message is kept
+  // only as a fallback.
+  const refusal = trialRefusalFromCode(code)
+  if (refusal === 'rate_limited') {
+    const retryAfterSeconds = parseRetryAfter(context.retryAfter)
+    return {
+      ...base,
+      kind: 'rate-limited',
+      title: 'Free requests are limited to one every few seconds',
+      detail: withRetry('Give it a moment.', retryAfterSeconds),
+      retryAfterSeconds,
+    }
+  }
+  if (refusal) {
+    return {
+      ...base,
+      kind: 'trial',
+      title: 'Add your own key to keep going',
+      detail: message,
+    }
+  }
   if (status === 402) {
     return {
       ...base,
@@ -278,7 +325,7 @@ export function describeTestRequestError(
       kind: 'rate-limited',
       title: 'Rate limit reached',
       detail: retryAfterSeconds
-        ? `Too many requests in a short time. Try again in ${retryAfterSeconds} second${retryAfterSeconds === 1 ? '' : 's'}.`
+        ? withRetry('Too many requests in a short time.', retryAfterSeconds)
         : 'Too many requests in a short time. Wait a moment, then try again.',
       retryAfterSeconds,
     }
@@ -356,11 +403,16 @@ export async function sendTestRequest({
   }
   const raw = await res.text()
   const latencyMs = Math.round(now() - started)
+  const remaining = parseTrialHeader(res.headers.get('x-evs-model-trial'))
+  const trialRemaining = remaining === null ? undefined : remaining
   if (!res.ok) {
-    return describeTestRequestError(res.status, raw, {
-      requestedModel,
-      retryAfter: res.headers.get('retry-after'),
-    })
+    return {
+      ...describeTestRequestError(res.status, raw, {
+        requestedModel,
+        retryAfter: res.headers.get('retry-after'),
+      }),
+      trialRemaining,
+    }
   }
 
   let reply = raw
@@ -372,5 +424,5 @@ export async function sendTestRequest({
   } catch {
     // Keep the raw text as the reply.
   }
-  return { ok: true, reply: reply.slice(0, 600), model, latencyMs }
+  return { ok: true, reply: reply.slice(0, 600), model, latencyMs, trialRemaining }
 }

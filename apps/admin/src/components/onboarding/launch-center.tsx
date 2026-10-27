@@ -27,6 +27,7 @@ import {
   useOnboardingStore,
 } from '@/stores/onboarding-store'
 import { InlineFirstRequest, type TestKey } from './first-request'
+import { MODEL_TRIAL_QUERY_KEY } from '@/hooks/billing/use-model-trial'
 import { BRAND_SANS, gatewayBase } from './shared'
 import {
   buildSnippets,
@@ -223,6 +224,8 @@ export function LaunchCenter() {
     firstAgent,
     hasOpenAI,
     testModel,
+    trial,
+    usingTrial,
   } = useOnboarding()
   const selectPath = useOnboardingStore((s) => s.selectPath)
   const clearPath = useOnboardingStore((s) => s.clearPath)
@@ -307,6 +310,8 @@ export function LaunchCenter() {
       firstAgent={firstAgent}
       hasOpenAI={hasOpenAI}
       gatewayModel={gatewayModel}
+      trial={trial ?? null}
+      usingTrial={usingTrial === true}
       onChangePath={handleClearPath}
       onSkip={skipForNow}
     />
@@ -447,6 +452,8 @@ function ConsoleWizard({
   firstAgent,
   hasOpenAI,
   gatewayModel,
+  trial = null,
+  usingTrial = false,
   onChangePath,
   onSkip,
 }: {
@@ -456,6 +463,10 @@ function ConsoleWizard({
   firstAgent: AgentDefinition | null
   hasOpenAI: boolean
   gatewayModel: string | null
+  // Free model requests, when the org has them (cloud only, else null).
+  trial?: ModelTrial | null
+  // True while the test request runs on the trial model (no key of its own).
+  usingTrial?: boolean
   onChangePath: () => void
   onSkip: () => void
 }) {
@@ -519,6 +530,7 @@ function ConsoleWizard({
   const goToStep = (id: string) =>
     navigate({ to: '/', search: (prev) => ({ ...prev, obStep: id }) })
 
+
   // Advance to the next step in order (used by the sandbox Skip action).
   const goToNextStep = () => {
     const i = steps.findIndex((s) => s.id === current?.id)
@@ -552,142 +564,6 @@ function ConsoleWizard({
     )
   }
 
-  return (
-    <>
-      <OnboardingFrame
-        left={
-          <div className="flex min-h-full flex-col">
-            <div className="mt-12">
-              <button
-                type="button"
-                onClick={onChangePath}
-                className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-brand-secondary-300 transition-colors hover:text-brand-secondary-200"
-              >
-                {pathConfig.title}
-                <span className="text-brand-main-500">·</span>
-                <span className="text-brand-main-300">change</span>
-              </button>
-              <h1 className="mt-3 text-2xl font-semibold tracking-tight md:text-[28px]">
-                {pathConfig.railHeadline}
-              </h1>
-              <p className="mt-2 max-w-sm text-sm leading-6 text-brand-main-200">
-                {pathConfig.railSub}
-              </p>
-            </div>
-            <div className="mt-9 flex-1">
-              <Spine
-                steps={steps}
-                currentId={current?.id}
-                renderAction={renderAction}
-                onSelectStep={(id) =>
-                  navigate({
-                    to: '/',
-                    search: (prev) => ({ ...prev, obStep: id }),
-                  })
-                }
-              />
-            </div>
-            <div className="mt-6 flex items-center gap-4 text-xs text-brand-main-300">
-              <button
-                type="button"
-                onClick={onChangePath}
-                className="inline-flex items-center gap-1 transition-colors hover:text-brand-main-100"
-              >
-                <Iconify.Icon icon="lucide:arrow-left" className="size-3" />
-                Different path
-              </button>
-              <span className="text-brand-main-600">·</span>
-              <button
-                type="button"
-                onClick={onSkip}
-                className="transition-colors hover:text-brand-main-100"
-              >
-                Skip for now
-              </button>
-            </div>
-          </div>
-        }
-        right={
-          <div className="flex w-full flex-col">
-            {/* Consistent height so the panel doesn't resize between steps;
-                each step's content is built compact enough to fit it without
-                scrolling. */}
-            <div className="flex min-h-[34rem] w-full flex-col justify-center">
-              {current?.id === 'agent' ? (
-                <AgentGallery
-                  model={gatewayModel ?? defaultModel(hasOpenAI)}
-                  firstAgent={firstAgent}
-                  onScratch={() => openAgentDialog(null)}
-                  onPin={pinCurrent}
-                />
-              ) : current?.id === 'sandbox' ? (
-                <SandboxGallery
-                  firstAgent={firstAgent}
-                  onScratch={() => openAgentDialog(firstAgent)}
-                  onSkip={() => {
-                    skipSandbox()
-                    goToNextStep()
-                  }}
-                  onPin={pinCurrent}
-                />
-              ) : (
-                <ConsoleTerminal
-                  activePath={activePath}
-                  snippets={snippets}
-                  steps={steps}
-                  mode={isTest ? 'listening' : 'waiting'}
-                  keyState={testKey ? 'inlined' : 'placeholder'}
-                  runner={
-                    // The live in-UI request needs a resolvable tenant, which
-                    // only cloud-managed instances provide; self-hosted falls
-                    // back to the copy-paste snippets above.
-                    isTest && cloud ? (
-                      <InlineFirstRequest
-                        activePath={activePath}
-                        firstAgentId={firstAgentId}
-                        model={gatewayModel}
-                        testKey={testKey}
-                        onKey={setTestKey}
-                      />
-                    ) : null
-                  }
-                />
-              )}
-            </div>
-            <StepNav
-              steps={steps}
-              currentId={current?.id}
-              onGo={goToStep}
-              onFinish={openResult}
-              finishLabel={activePath === 'agent' ? 'Open chat' : 'View logs'}
-            />
-          </div>
-        }
-      />
-
-      {/* Mount dialogs only when opened, so their forms don't eagerly fire
-          MCP / Memory / provider queries while closed. */}
-      {providerName && (
-        <ConfigureProviderSheet
-          open
-          onOpenChange={(open) => {
-            if (!open) setProviderName(null)
-          }}
-          providerName={providerName}
-        />
-      )}
-      {agentDialogOpen && (
-        <AgentFormDialog
-          open
-          agent={editingAgent}
-          onOpenChange={(o) => {
-            setAgentDialogOpen(o)
-            if (!o) setEditingAgent(null)
-          }}
-        />
-      )}
-    </>
-  )
 }
 
 function Spine({
@@ -1462,6 +1338,7 @@ function ConsoleTerminal({
   steps,
   mode,
   keyState = 'placeholder',
+  providerLabel,
   runner,
 }: {
   activePath: OnboardingPath
@@ -1469,6 +1346,8 @@ function ConsoleTerminal({
   steps: OnboardingLaunchStep[]
   mode: TerminalMode
   keyState?: KeyState
+  // Overrides the provider line of the checklist (e.g. free requests).
+  providerLabel?: string
   runner?: ReactNode
 }) {
   return (
@@ -1521,7 +1400,7 @@ function ConsoleTerminal({
         </div>
 
         <div className="space-y-3 border-t border-brand-main-800 bg-brand-main-900/40 px-4 py-3">
-          <TerminalOutput mode={mode} steps={steps} />
+          <TerminalOutput mode={mode} steps={steps} providerLabel={providerLabel} />
           {runner && (
             <div className="border-t border-brand-main-800 pt-3">{runner}</div>
           )}
@@ -1602,13 +1481,15 @@ function CodeHero({
 function TerminalOutput({
   mode,
   steps,
+  providerLabel,
 }: {
   mode: TerminalMode
   steps: OnboardingLaunchStep[]
+  providerLabel?: string
 }) {
   const prereqs = steps.filter((s) => s.id !== 'test')
   const prereqLabel = (id: string, fallback: string) => {
-    if (id === 'provider') return 'provider connected'
+    if (id === 'provider') return providerLabel ?? 'provider connected'
     if (id === 'api-key') return 'api key generated'
     if (id === 'agent') return 'agent created'
     if (id === 'sandbox') return 'sandbox provisioned'

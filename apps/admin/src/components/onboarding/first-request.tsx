@@ -10,14 +10,26 @@ import {
   sendTestRequest,
   type TestRequestFailure,
 } from '@/lib/first-request'
+import {
+  addKeyCopy,
+  isRunningLow,
+  ownKeyChip,
+  runningLowLine,
+  trialRefusalFromCode,
+  trialStatusLine,
+  type ModelTrial,
+} from '@/lib/model-trial'
 import type { OnboardingPath } from '@/stores/onboarding-store'
+import { AddKeyCard, type AddedKey } from './add-key-card'
 import { gatewayBase } from './shared'
 import { TEST_PROMPT } from './snippets'
 
 type ChatTurn =
   | { role: 'user'; content: string }
   | { role: 'assistant'; content: string; model: string; latencyMs: number }
-  | { role: 'error'; failure: TestRequestFailure }
+  // A refused free request renders the add-your-key card in place of the
+  // reply; `resolved` is set once a key was added from it.
+  | { role: 'error'; failure: TestRequestFailure; resolved?: AddedKey }
 
 const PROVIDERS_HREF = '/vault/llm-providers'
 
@@ -44,21 +56,33 @@ const PROVIDER_FIXES: readonly TestRequestFailure['kind'][] = [
 // replacement is created, so retries do not pile up unused keys.
 // The gateway path sends the running transcript so it feels like a
 // conversation; the agent invoke path sends the latest message.
+//
+// Free requests (model trial): when `usingTrial` is set, `model` is the trial
+// model and the line under the composer shows what is left. A refusal from
+// the gateway ("model_trial_*") renders the add-your-key card in place of the
+// reply; saving a key there resends the refused message on the new provider.
+// With `trial` null the component behaves as if the feature did not exist.
 export function InlineFirstRequest({
   activePath,
   firstAgentId,
   model,
   testKey,
   onKey,
+  trial = null,
+  usingTrial = false,
+  onTrialUpdate,
 }: {
   activePath: OnboardingPath
   firstAgentId: string | null
   // Gateway model reference the instance can serve, e.g.
-  // "@anthropic/claude-haiku-4-5". Null when nothing is routable yet, in
-  // which case no request is sent.
+  // "@anthropic/claude-haiku-4-5", or the bare trial model while free
+  // requests are in use. Null when nothing is routable yet, in which case no
+  // request is sent.
   model: string | null
   testKey: TestKey | null
   onKey: (key: TestKey | null) => void
+  trial?: ModelTrial | null
+  usingTrial?: boolean
 }) {
   const navigate = useNavigate()
   const createApiKey = useCreateApiKey()
@@ -66,24 +90,47 @@ export function InlineFirstRequest({
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [draft, setDraft] = useState(TEST_PROMPT)
   const [sending, setSending] = useState(false)
+  // A provider added from the inline card, until the providers query
+  // catches up and `model` carries it.
+  const [addedModel, setAddedModel] = useState<string | null>(null)
+  const [lastSent, setLastSent] = useState<string | null>(null)
 
   const openProviders = () => navigate({ to: PROVIDERS_HREF })
+  const activeModel = model ?? addedModel
 
   // Nothing to route to yet: say so up front instead of sending a request
-  // that can only fail.
-  if (model === null) {
+  // that can only fail. With free requests that are used up, expired or
+  // paused, the fix is a key of your own, so the card goes straight here.
+  // Once there is a transcript (the last free request was just refused in
+  // it), the conversation stays on screen with its inline card instead.
+  if (activeModel === null && turns.length === 0) {
     return <NoModelNotice onConnect={openProviders} />
   }
 
-  const send = async () => {
+  const send = () => {
     const text = draft.trim()
-    if (!text || sending) return
+    if (!text || sending || activeModel === null) return
+    setDraft('')
+    return sendMessage(text, { model: activeModel, echoUser: true })
+  }
+
+  const sendMessage = async (
+    text: string,
+    opts: { model: string; echoUser: boolean },
+  ) => {
+    if (sending) return
     setSending(true)
+    setLastSent(text)
     const history = turns.flatMap((t) =>
       t.role === 'error' ? [] : [{ role: t.role, content: t.content }],
     )
-    setTurns((prev) => [...prev, { role: 'user', content: text }])
-    setDraft('')
+    if (opts.echoUser) {
+      setTurns((prev) => [...prev, { role: 'user', content: text }])
+    } else if (history.at(-1)?.role === 'user') {
+      // A resend: the refused message is already the last turn.
+      history.pop()
+    }
+    const model = opts.model
     try {
       let key = testKey
       if (!key) {
@@ -109,7 +156,9 @@ export function InlineFirstRequest({
         body: isGateway
           ? {
               model,
-              messages: [...history, { role: 'user', content: text }],
+              messages: onTrial
+                ? [{ role: 'user', content: text }]
+                : [...history, { role: 'user', content: text }],
             }
           : { message: text },
         requestedModel: isGateway ? model : undefined,
@@ -167,71 +216,21 @@ export function InlineFirstRequest({
     }
   }
 
-  return (
-    <div className="space-y-2.5">
-      {turns.length > 0 && (
-        <div className="max-h-64 space-y-2 overflow-auto pr-1 scrollbar-macos">
-          {turns.map((turn, i) => (
-            <ChatBubble
-              key={i}
-              turn={turn}
-              onOpenProviders={openProviders}
-              onResetKey={() => void resetKey()}
-            />
-          ))}
-          {sending && (
-            <div className="flex items-center gap-1.5 px-1 text-xs text-brand-main-300">
-              <Iconify.Icon
-                icon="lucide:loader-2"
-                className="size-3.5 animate-spin"
-              />
-              waiting for reply
-            </div>
-          )}
-        </div>
-      )}
-      <div className="flex items-end gap-2">
-        <Textarea
-          aria-label="Test message"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              void send()
-            }
-          }}
-          rows={1}
-          placeholder={
-            activePath === 'gateway'
-              ? 'Send a message to the gateway'
-              : 'Send your agent a message'
-          }
-          className="min-h-9 flex-1 resize-none border-brand-main-700 bg-brand-main-900 text-xs text-brand-main-50 placeholder:text-brand-main-400"
-        />
-        <Button
-          onClick={() => void send()}
-          disabled={sending || !draft.trim()}
-          className="gap-2"
-        >
-          {sending ? (
-            <Iconify.Icon
-              icon="lucide:loader-2"
-              className="size-4 animate-spin"
-            />
-          ) : (
-            <Iconify.Icon icon="lucide:send" className="size-4" />
-          )}
-          {turns.length === 0 ? 'Send test request' : 'Send'}
-        </Button>
-      </div>
-      <p className="text-[11px] text-brand-main-300">
-        {testKey
-          ? `Sends a real request to ${bareModel(model) ?? 'your model'} with your onboarding API key.`
-          : `Creates an API key named Onboarding key, then sends a real request to ${bareModel(model) ?? 'your model'}.`}
-      </p>
-    </div>
-  )
+  // A key added from a refusal card: remember the provider, mark the card
+  // done, and resend the refused message on the new provider.
+  const resolveRefusal = (index: number, added: AddedKey) => {
+    setAddedModel(added.model)
+    setTurns((prev) =>
+      prev.map((t, i) =>
+        i === index && t.role === 'error' ? { ...t, resolved: added } : t,
+      ),
+    )
+    if (lastSent) {
+      void sendMessage(lastSent, { model: added.model, echoUser: false })
+    }
+  }
+
+
 }
 
 function NoModelNotice({ onConnect }: { onConnect: () => void }) {
@@ -265,18 +264,39 @@ function NoModelNotice({ onConnect }: { onConnect: () => void }) {
 
 function ChatBubble({
   turn,
+  trial,
   onOpenProviders,
   onResetKey,
+  onKeyAdded,
 }: {
   turn: ChatTurn
+  trial: ModelTrial | null
   onOpenProviders: () => void
   onResetKey: () => void
+  onKeyAdded: (added: AddedKey) => void
 }) {
   if (turn.role === 'user') {
     return (
       <div className="ml-auto w-fit max-w-[85%] rounded border border-brand-secondary-500/30 bg-brand-secondary-500/10 px-3 py-1.5 text-xs leading-5 text-brand-secondary-100">
         {turn.content}
       </div>
+    )
+  }
+  if (turn.role === 'error' && turn.failure.kind === 'trial') {
+    if (turn.resolved) {
+      return (
+        <p className="flex items-center gap-1.5 px-1 text-[11px] text-brand-main-300">
+          <Iconify.Icon icon="lucide:check" className="size-3 text-success" />
+          {ownKeyChip(turn.resolved.model)}. Sending again.
+        </p>
+      )
+    }
+    const reason = trialRefusalFromCode(turn.failure.code) ?? 'not_eligible'
+    return (
+      <AddKeyCard
+        title={addKeyCopy(reason, trial, turn.failure.detail).title}
+        onSaved={onKeyAdded}
+      />
     )
   }
   if (turn.role === 'error') {
