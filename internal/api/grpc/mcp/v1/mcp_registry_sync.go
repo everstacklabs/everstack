@@ -58,15 +58,15 @@ func (s *Server) ensureServerRegistered(ctx context.Context, tenantID, serverID 
 	cfg := buildServerConfig(serverID, ownerTenantID, name, serverURL, transportType, authType, authConfigJSON, headersJSON, stdioConfigJSON)
 	// Pre-existing stdio rows (written before the write-path guard, or by
 	// a deployment that later became shared) must never be started here.
-	// The registry refuses them too; this check gives the caller a precise
-	// code instead of Internal.
+	// The registry refuses them too; this check gives the caller the same
+	// code and message as the write path instead of Internal.
 	if cfg.TransportType == mcp.TransportStdio && !s.stdioAllowed() {
 		logger.WithFields(
 			"server_id", serverID,
 			"tenant_id", tenantID,
 			"name", name,
 		).Warn("mcp: refusing to start tenant stdio server on shared gateway")
-		return connect.NewError(connect.CodeFailedPrecondition, errStdioNotAvailable)
+		return stdioRefusedError()
 	}
 	if cfg.AuthConfig != nil && cfg.AuthConfig.Type == mcp.AuthTypeOAuth2 {
 		if cfg.AuthConfig.AccessToken == "" {
@@ -78,7 +78,7 @@ func (s *Server) ensureServerRegistered(ctx context.Context, tenantID, serverID 
 
 	if _, err := s.registry.Register(ctx, cfg); err != nil {
 		if errors.Is(err, mcp.ErrStdioNotAllowed) {
-			return connect.NewError(connect.CodeFailedPrecondition, errStdioNotAvailable)
+			return stdioRefusedError()
 		}
 		return connect.NewError(connect.CodeInternal, fmt.Errorf("register mcp server in live registry: %w", err))
 	}

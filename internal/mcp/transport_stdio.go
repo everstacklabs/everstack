@@ -73,6 +73,12 @@ func (t *stdioTransport) start() error {
 	if t.started {
 		return nil
 	}
+	// Exec-time policy gate, the last line before a process is spawned:
+	// a transport constructed before the switch was flipped (or by a
+	// future path that bypasses NewTransport) still cannot run.
+	if !StdioAllowed() {
+		return ErrStdioNotAllowed
+	}
 
 	cmd := exec.Command(t.cfg.Command, t.cfg.Args...)
 	if t.cfg.WorkingDir != "" {

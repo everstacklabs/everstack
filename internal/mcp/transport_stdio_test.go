@@ -153,6 +153,7 @@ func TestStdioTransport_ChildDoesNotInheritGatewayEnv(t *testing.T) {
 
 func TestRegistry_RefusesStdioWhenDisallowed(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "exec-marker")
+	t.Cleanup(SetStdioPolicyForTest(true))
 	reg := NewRegistry(nil)
 	reg.DisallowStdio()
 	if reg.StdioAllowed() {
@@ -193,6 +194,55 @@ func TestRegistry_RefusesStdioWhenDisallowed(t *testing.T) {
 	})
 	if err == nil || errors.Is(err, ErrStdioNotAllowed) {
 		t.Fatalf("SSE registration should fail on connection, not policy: %v", err)
+	}
+}
+
+// TestStdioTransportConstructors_RefuseWhenDisallowed is the defense in
+// depth below the registry: a caller that builds a client or transport
+// directly (no Registry.Register) is refused by the constructor, and a
+// transport built before the switch flipped is refused at exec time. In no
+// case does the configured command run.
+func TestStdioTransportConstructors_RefuseWhenDisallowed(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "exec-marker")
+	cfg := ServerConfig{
+		ID:            "direct-stdio",
+		TenantID:      "tenant-a",
+		Name:          "direct stdio",
+		TransportType: TransportStdio,
+		StdioConfig:   helperStdioConfig("marker", map[string]string{"MCP_STDIO_MARKER": marker}),
+	}
+
+	t.Cleanup(SetStdioPolicyForTest(true))
+	// Built while stdio is still allowed, started after it is disallowed.
+	early, err := newStdioTransport(cfg)
+	if err != nil {
+		t.Fatalf("newStdioTransport: %v", err)
+	}
+	t.Cleanup(func() { _ = early.Close() })
+
+	DisallowStdio()
+
+	if tp, err := NewTransport(cfg); !errors.Is(err, ErrStdioNotAllowed) || tp != nil {
+		t.Fatalf("NewTransport = (%v, %v), want (nil, ErrStdioNotAllowed)", tp, err)
+	}
+	if c, err := NewClient(cfg, nil); !errors.Is(err, ErrStdioNotAllowed) || c != nil {
+		t.Fatalf("NewClient = (%v, %v), want (nil, ErrStdioNotAllowed)", c, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := early.Send(ctx, &JsonRpcRequest{Method: "initialize"}); !errors.Is(err, ErrStdioNotAllowed) {
+		t.Fatalf("Send on a pre-built transport = %v, want ErrStdioNotAllowed", err)
+	}
+
+	time.Sleep(200 * time.Millisecond)
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("marker exists (stat err=%v): the configured command was executed", statErr)
+	}
+
+	// Non-stdio transports are unaffected by the switch.
+	if _, err := NewTransport(ServerConfig{Name: "sse", TransportType: TransportSSE, URL: "http://127.0.0.1:1/sse"}); errors.Is(err, ErrStdioNotAllowed) {
+		t.Fatalf("SSE transport refused by the stdio policy: %v", err)
 	}
 }
 

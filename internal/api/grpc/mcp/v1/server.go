@@ -90,21 +90,26 @@ func (s *Server) resolveTenantID(ctx context.Context, _ string) (string, error) 
 	return "", connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 }
 
-// errStdioNotAvailable is the client-facing refusal for every stdio write or
-// start on a gateway that serves more than one tenant. The wording is
-// deliberately about the deployment, not the request: the request is well
-// formed, the transport just does not exist here.
-var errStdioNotAvailable = errors.New("stdio transport is not available on shared gateways; use sse or streamable_http")
+// stdioRefusedError is the single client-facing refusal for every stdio
+// write or start on a gateway that serves more than one tenant: Register,
+// Update and the lazy start path all return exactly this code and message,
+// and so does any refusal surfacing from the mcp package below (its
+// ErrStdioNotAllowed text is the message). The wording is about the
+// deployment and carries no ids.
+func stdioRefusedError() error {
+	return connect.NewError(connect.CodeInvalidArgument, mcp.ErrStdioNotAllowed)
+}
 
 // stdioAllowed reports whether this gateway may run stdio MCP servers. A
 // stdio server is a child process of the gateway with the gateway's
 // privileges, so it is only acceptable where the gateway serves exactly one
 // tenant. Two independent signals are consulted and either one refuses:
-// the registry's own switch (set by the embedder in managed mode, and the
-// gate the transport layer enforces) and the SharedGatewayMode marker on
-// the server context (the same marker gateway/v1 uses for instance scoping).
+// the mcp package's process-wide switch (set by the embedder in managed
+// mode, and the gate the registry and transport constructors enforce) and
+// the SharedGatewayMode marker on the server context (the same marker
+// gateway/v1 uses for instance scoping).
 func (s *Server) stdioAllowed() bool {
-	if s.registry != nil && !s.registry.StdioAllowed() {
+	if !mcp.StdioAllowed() {
 		return false
 	}
 	if s.ctx != nil {
@@ -126,7 +131,7 @@ func (s *Server) checkStdioWrite(stdioTransport, hasStdioConfig bool) error {
 	if s.stdioAllowed() {
 		return nil
 	}
-	return connect.NewError(connect.CodeInvalidArgument, errStdioNotAvailable)
+	return stdioRefusedError()
 }
 
 // cqrsSystem extracts the CQRS system from the provided context.

@@ -16,12 +16,15 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// newSharedModeServer mirrors how startAPI wires a managed gateway: the
-// registry has stdio disallowed and the server context carries the
+// newSharedModeServer mirrors how startAPI wires a managed gateway: stdio
+// is disallowed process-wide and the server context carries the
 // SharedGatewayMode marker. db is nil on purpose for the write-path tests:
 // if a guard lets a request through, the handler dereferences it and the
-// test fails loudly instead of silently passing.
-func newSharedModeServer(db *sqlx.DB) *Server {
+// test fails loudly instead of silently passing. The process-wide switch is
+// restored when the test ends so later tests see a self-hosted default.
+func newSharedModeServer(t *testing.T, db *sqlx.DB) *Server {
+	t.Helper()
+	t.Cleanup(mcp.SetStdioPolicyForTest(true))
 	reg := mcp.NewRegistry(nil)
 	reg.DisallowStdio()
 	ctx := context.WithValue(context.Background(), contextkeys.SharedGatewayMode, true)
@@ -47,12 +50,24 @@ func wantCode(t *testing.T, err error, code connect.Code) {
 	}
 }
 
+// wantStdioRefusal pins that every stdio refusal (register, update, lazy
+// start) carries the same code and the same customer-facing message.
+func wantStdioRefusal(t *testing.T, err error) {
+	t.Helper()
+	wantCode(t, err, connect.CodeInvalidArgument)
+	var ce *connect.Error
+	_ = errors.As(err, &ce)
+	if ce.Message() != mcp.ErrStdioNotAllowed.Error() {
+		t.Fatalf("refusal message = %q, want %q", ce.Message(), mcp.ErrStdioNotAllowed.Error())
+	}
+}
+
 func stdioCfg() *mcppb.McpStdioConfig {
 	return &mcppb.McpStdioConfig{Command: "/bin/sh", Args: []string{"-c", "true"}}
 }
 
 func TestRegisterMcpServer_RefusesStdioOnSharedGateway(t *testing.T) {
-	s := newSharedModeServer(nil)
+	s := newSharedModeServer(t, nil)
 
 	// Explicit stdio transport.
 	_, err := s.RegisterMcpServer(tenantCtx(), connect.NewRequest(&mcppb.RegisterMcpServerRequest{
@@ -61,7 +76,7 @@ func TestRegisterMcpServer_RefusesStdioOnSharedGateway(t *testing.T) {
 		StdioConfig:   stdioCfg(),
 		Enabled:       true,
 	}))
-	wantCode(t, err, connect.CodeInvalidArgument)
+	wantStdioRefusal(t, err)
 
 	// Stdio config smuggled under a non-stdio transport is refused too: an
 	// Update could flip the transport later and the config would run.
@@ -72,35 +87,43 @@ func TestRegisterMcpServer_RefusesStdioOnSharedGateway(t *testing.T) {
 		StdioConfig:   stdioCfg(),
 		Enabled:       true,
 	}))
-	wantCode(t, err, connect.CodeInvalidArgument)
+	wantStdioRefusal(t, err)
 }
 
 func TestUpdateMcpServer_RefusesStdioOnSharedGateway(t *testing.T) {
-	s := newSharedModeServer(nil)
+	s := newSharedModeServer(t, nil)
 	stdio := mcppb.McpTransportType_MCP_TRANSPORT_TYPE_STDIO
 
 	_, err := s.UpdateMcpServer(tenantCtx(), connect.NewRequest(&mcppb.UpdateMcpServerRequest{
 		Id:            "7",
 		TransportType: &stdio,
 	}))
-	wantCode(t, err, connect.CodeInvalidArgument)
+	wantStdioRefusal(t, err)
 
 	_, err = s.UpdateMcpServer(tenantCtx(), connect.NewRequest(&mcppb.UpdateMcpServerRequest{
 		Id:          "7",
 		StdioConfig: stdioCfg(),
 	}))
-	wantCode(t, err, connect.CodeInvalidArgument)
+	wantStdioRefusal(t, err)
 }
 
 // TestStdioGuard_EitherSignalRefuses pins that the registry switch and the
 // SharedGatewayMode context marker are each sufficient on their own, and
 // that a self-hosted server (neither set) lets stdio writes through.
 func TestStdioGuard_EitherSignalRefuses(t *testing.T) {
-	registryOnly := &Server{ctx: context.Background(), registry: mcp.NewRegistry(nil)}
-	registryOnly.registry.DisallowStdio()
-	if registryOnly.stdioAllowed() {
-		t.Fatal("registry switch alone should refuse stdio")
-	}
+	func() {
+		defer mcp.SetStdioPolicyForTest(true)()
+		registryOnly := &Server{ctx: context.Background(), registry: mcp.NewRegistry(nil)}
+		registryOnly.registry.DisallowStdio()
+		if registryOnly.stdioAllowed() {
+			t.Fatal("registry switch alone should refuse stdio")
+		}
+		// The registry switch is the process-wide switch: a server with no
+		// registry at all is refused too.
+		if (&Server{ctx: context.Background()}).stdioAllowed() {
+			t.Fatal("process-wide switch should refuse stdio without a registry")
+		}
+	}()
 
 	ctxOnly := &Server{
 		ctx:      context.WithValue(context.Background(), contextkeys.SharedGatewayMode, true),
@@ -118,7 +141,7 @@ func TestStdioGuard_EitherSignalRefuses(t *testing.T) {
 		t.Fatalf("self-hosted stdio write should pass the guard: %v", err)
 	}
 	// Non-stdio writes never consult the policy.
-	if err := newSharedModeServer(nil).checkStdioWrite(false, false); err != nil {
+	if err := newSharedModeServer(t, nil).checkStdioWrite(false, false); err != nil {
 		t.Fatalf("non-stdio write should pass the guard on a shared gateway: %v", err)
 	}
 }
@@ -154,7 +177,7 @@ func assertNotExecuted(t *testing.T, marker string) {
 func TestEnsureServerRegistered_DoesNotStartPreexistingStdioRow(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
 	db, mock := newMockDB(t)
-	s := newSharedModeServer(db)
+	s := newSharedModeServer(t, db)
 
 	mock.ExpectQuery(`SELECT name, url, transport_type, auth_type, auth_config, headers, stdio_config, enabled, tenant_id`).
 		WithArgs(int64(42), "tenant-a").
@@ -162,7 +185,7 @@ func TestEnsureServerRegistered_DoesNotStartPreexistingStdioRow(t *testing.T) {
 			AddRow("legacy stdio", "", "stdio", "none", "{}", "{}", stdioRowJSON(marker), true, "tenant-a"))
 
 	err := s.ensureServerRegistered(tenantCtx(), "tenant-a", "42")
-	wantCode(t, err, connect.CodeFailedPrecondition)
+	wantStdioRefusal(t, err)
 	if _, ok := s.registry.Get("42"); ok {
 		t.Fatal("refused stdio server must not be in the live registry")
 	}
@@ -178,7 +201,7 @@ func TestEnsureServerRegistered_DoesNotStartPreexistingStdioRow(t *testing.T) {
 func TestHydrateRegistryForTenant_SkipsStdioRowsOnSharedGateway(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
 	db, mock := newMockDB(t)
-	s := newSharedModeServer(db)
+	s := newSharedModeServer(t, db)
 
 	mock.ExpectQuery(`SELECT id, name, url, transport_type, auth_type, auth_config, headers, stdio_config, tenant_id`).
 		WithArgs("tenant-a").
@@ -203,7 +226,7 @@ func TestHydrateRegistryForTenant_SkipsStdioRowsOnSharedGateway(t *testing.T) {
 // by the registry itself.
 func TestRegistryLayerRefusesEvenIfHandlerGuardIsBypassed(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
-	s := newSharedModeServer(nil)
+	s := newSharedModeServer(t, nil)
 	cfg := buildServerConfig("42", "tenant-a", "legacy stdio", "", "stdio", "none", "{}", "{}", stdioRowJSON(marker))
 	_, err := s.registry.Register(context.Background(), cfg)
 	if !errors.Is(err, mcp.ErrStdioNotAllowed) {
