@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AGENT_PLACEHOLDER,
   buildSnippets,
+  KEY_ENV,
   KEY_PLACEHOLDER,
   MODEL_PLACEHOLDER,
   SNIPPET_TABS,
@@ -16,13 +17,16 @@ describe('buildSnippets (gateway path)', () => {
     model: '@anthropic/claude-haiku-4-5',
   })
 
-  it('authenticates every language with a Bearer token, never x-evs-api-key', () => {
+  it('reads the key from EVERSTACK_API_KEY and shows the export that sets it', () => {
     for (const tab of SNIPPET_TABS) {
       const code = snippets[tab.value]
       expect(code).not.toContain('x-evs-api-key')
-      expect(code).toContain(KEY_PLACEHOLDER)
+      expect(code).toContain(`export ${KEY_ENV}="${KEY_PLACEHOLDER}"`)
     }
-    expect(snippets.curl).toContain(`Authorization: Bearer ${KEY_PLACEHOLDER}`)
+    expect(snippets.curl).toContain(`Authorization: Bearer $${KEY_ENV}`)
+    expect(snippets.python).toContain(`os.environ["${KEY_ENV}"]`)
+    expect(snippets.node).toContain(`process.env.${KEY_ENV}`)
+    expect(snippets.go).toContain(`os.Getenv("${KEY_ENV}")`)
   })
 
   it('points the OpenAI SDKs at this instance /v1 with the routable model', () => {
@@ -44,15 +48,21 @@ describe('buildSnippets (gateway path)', () => {
     }
   })
 
-  it('inlines the real key only when one is passed', () => {
+  it('inlines the real key only in the export line, and only when passed', () => {
     const withKey = buildSnippets({
       path: 'gateway',
       base: BASE,
       model: '@openai/gpt-5.4-mini',
       apiKey: 'sk-evs-secret',
     })
-    expect(withKey.curl).toContain('Bearer sk-evs-secret')
-    expect(withKey.curl).not.toContain(KEY_PLACEHOLDER)
+    for (const tab of SNIPPET_TABS) {
+      const code = withKey[tab.value]
+      expect(code).toContain(`export ${KEY_ENV}="sk-evs-secret"`)
+      expect(code).not.toContain(KEY_PLACEHOLDER)
+      // One mention: the export. The code itself never carries the key.
+      expect(code.split('sk-evs-secret')).toHaveLength(2)
+    }
+    expect(withKey.curl).toContain(`Authorization: Bearer $${KEY_ENV}`)
   })
 
   it('falls back to a model placeholder when nothing is routable', () => {
@@ -70,7 +80,8 @@ describe('buildSnippets (agent path)', () => {
       agentId: 'agent-42',
     })
     expect(snippets.curl).toContain(`${BASE}/v1/deploy/agent-42/invoke`)
-    expect(snippets.curl).toContain(`Authorization: Bearer ${KEY_PLACEHOLDER}`)
+    expect(snippets.curl).toContain(`Authorization: Bearer $${KEY_ENV}`)
+    expect(snippets.curl).toContain(`export ${KEY_ENV}="${KEY_PLACEHOLDER}"`)
     expect(snippets.node).toContain('agentId: "agent-42"')
   })
 

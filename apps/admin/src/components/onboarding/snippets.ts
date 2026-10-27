@@ -7,7 +7,13 @@
 // x-evs-api-key). Agent path: the Everstack SDKs against the deploy invoke
 // endpoint.
 //
-// Lines are kept under ~72 characters so the panel never scrolls sideways.
+// The key never sits inline in a command: every snippet reads it from the
+// EVERSTACK_API_KEY environment variable and shows the export that sets it,
+// so a real key (shown once, right after it was generated) is one copyable
+// line and the code itself can be pasted anywhere.
+//
+// Lines are kept under ~72 characters so the panel never scrolls sideways;
+// the export line with a real key is the one exception and wraps as a unit.
 
 import type { OnboardingPath } from '@/stores/onboarding-store'
 
@@ -30,6 +36,7 @@ export const SNIPPET_TABS: readonly SnippetTab[] = [
 ]
 
 export const KEY_PLACEHOLDER = '<YOUR_KEY>'
+export const KEY_ENV = 'EVERSTACK_API_KEY'
 export const MODEL_PLACEHOLDER = '<MODEL>'
 export const AGENT_PLACEHOLDER = '<AGENT_ID>'
 export const TEST_PROMPT = 'Say hello from Everstack'
@@ -56,11 +63,15 @@ export function buildSnippets({
 }: SnippetInput): LangSnippets {
   const key = apiKey || KEY_PLACEHOLDER
   const m = model ?? MODEL_PLACEHOLDER
+  // The shell line that sets the key; shown as a comment in code samples.
+  const exportKey = `export ${KEY_ENV}="${key}"`
 
   if (path === 'gateway') {
     return {
-      curl: `curl ${base}/v1/chat/completions \\
-  -H "Authorization: Bearer ${key}" \\
+      curl: `${exportKey}
+
+curl ${base}/v1/chat/completions \\
+  -H "Authorization: Bearer $${KEY_ENV}" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${m}",
@@ -68,10 +79,12 @@ export function buildSnippets({
       { "role": "user", "content": "${TEST_PROMPT}" }
     ]
   }'`,
-      python: `from openai import OpenAI
+      python: `import os
+from openai import OpenAI
 
+# ${exportKey}
 client = OpenAI(
-    api_key="${key}",
+    api_key=os.environ["${KEY_ENV}"],
     base_url="${base}/v1",
 )
 
@@ -82,8 +95,9 @@ res = client.chat.completions.create(
 print(res.choices[0].message.content)`,
       node: `import OpenAI from "openai"
 
+// ${exportKey}
 const client = new OpenAI({
-  apiKey: "${key}",
+  apiKey: process.env.${KEY_ENV},
   baseURL: "${base}/v1",
 })
 
@@ -98,14 +112,16 @@ console.log(res.choices[0].message.content)`,
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
 )
 
 func main() {
+	// ${exportKey}
 	client := openai.NewClient(
-		option.WithAPIKey("${key}"),
+		option.WithAPIKey(os.Getenv("${KEY_ENV}")),
 		option.WithBaseURL("${base}/v1"),
 	)
 
@@ -127,14 +143,18 @@ func main() {
 
   const id = agentId || AGENT_PLACEHOLDER
   return {
-    curl: `curl -X POST ${base}/v1/deploy/${id}/invoke \\
-  -H "Authorization: Bearer ${key}" \\
+    curl: `${exportKey}
+
+curl -X POST ${base}/v1/deploy/${id}/invoke \\
+  -H "Authorization: Bearer $${KEY_ENV}" \\
   -H "Content-Type: application/json" \\
   -d '{ "message": "${TEST_PROMPT}" }'`,
-    python: `from everstack import Everstack
+    python: `import os
+from everstack import Everstack
 
+# ${exportKey}
 client = Everstack(
-    api_key="${key}",
+    api_key=os.environ["${KEY_ENV}"],
     base_url="${base}",
 )
 
@@ -147,8 +167,9 @@ res = client.agents.sessions.send_message(
 print(res)`,
     node: `import Everstack from "@everstack/node"
 
+// ${exportKey}
 const client = new Everstack({
-  apiKey: "${key}",
+  apiKey: process.env.${KEY_ENV},
   baseUrl: "${base}",
 })
 
@@ -167,13 +188,15 @@ console.log(turn.outputText)`,
 import (
 	"context"
 	"fmt"
+	"os"
 
 	everstack "github.com/everstacklabs/everstack-go"
 )
 
 func main() {
+	// ${exportKey}
 	client := everstack.NewClient(
-		"${key}",
+		os.Getenv("${KEY_ENV}"),
 		everstack.WithBaseURL("${base}"),
 	)
 	ctx := context.Background()
