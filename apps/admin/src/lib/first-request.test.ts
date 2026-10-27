@@ -99,9 +99,47 @@ describe('describeTestRequestError', () => {
       const err = describeTestRequestError(status, PROVIDER_REJECTED)
       expect(err.kind).toBe('provider-auth')
       expect(err.title).toBe('Your provider rejected its API key')
-      expect(err.detail).toContain('rejected the configured API key')
+      expect(err.detail).toContain('Openai refused the key')
+      expect(err.raw).toContain('rejected the configured API key')
     },
   )
+
+  it('names the requested model when the gateway cannot route it', () => {
+    const err = describeTestRequestError(
+      404,
+      JSON.stringify({
+        error: {
+          code: null,
+          message:
+            'model not found: gpt-4o (no provider found for model (model may not be activated or configured))',
+        },
+      }),
+      { requestedModel: '@openai/gpt-4o' },
+    )
+    expect(err.kind).toBe('model-unavailable')
+    expect(err.title).toBe('gpt-4o is not available here')
+    expect(err.detail).toContain('No connected provider serves gpt-4o')
+    expect(err.raw).toContain('model not found')
+  })
+
+  it('maps 402 to a plan or spend limit and 429 to a rate limit with Retry-After', () => {
+    const plan = describeTestRequestError(
+      402,
+      JSON.stringify({
+        error: { message: 'spend limit', type: 'insufficient_quota', code: 'spend_limit_exceeded' },
+      }),
+    )
+    expect(plan.kind).toBe('plan-limit')
+    expect(plan.code).toBe('spend_limit_exceeded')
+    expect(plan.title).toBe('Spend or plan limit reached')
+
+    const rate = describeTestRequestError(429, '{"error":{"message":"slow down"}}', {
+      retryAfter: '4',
+    })
+    expect(rate.kind).toBe('rate-limited')
+    expect(rate.retryAfterSeconds).toBe(4)
+    expect(rate.detail).toContain('Try again in 4 seconds')
+  })
 
   it('treats a 401 without a provider message as our key being rejected', () => {
     const ours = describeTestRequestError(

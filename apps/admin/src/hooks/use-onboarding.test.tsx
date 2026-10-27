@@ -18,6 +18,7 @@ const CATALOG_ROWS: ProviderRow[] = ['openai', 'anthropic', 'groq'].map(
 
 let providers: ProviderRow[] = []
 let apiKeys: { id: string }[] = []
+let servable: { provider: string; models: string[] }[] = []
 
 vi.mock('@/hooks/vault/use-providers', () => ({
   useConfiguredProviders: () => ({ data: { providers }, isLoading: false }),
@@ -28,6 +29,9 @@ vi.mock('@/hooks/vault/use-api-keys', () => ({
 vi.mock('@/hooks/deployments/use-agents', () => ({
   useAgents: () => ({ data: [], isLoading: false }),
 }))
+vi.mock('@/hooks/deployments/use-gateway-models', () => ({
+  useGatewayModels: () => ({ data: servable, isLoading: false }),
+}))
 vi.mock('@/hooks/use-instance-has-data', () => ({
   useInstanceHasData: () => ({ hasInstanceData: false }),
 }))
@@ -36,6 +40,7 @@ describe('useOnboarding launch steps', () => {
   beforeEach(() => {
     providers = CATALOG_ROWS
     apiKeys = []
+    servable = []
     useOnboardingStore.setState({ selectedPath: null, hydrated: true })
   })
 
@@ -89,6 +94,18 @@ describe('useOnboarding launch steps', () => {
     expect(result.current.launchSteps).toHaveLength(3)
     expect(result.current.launchAllComplete).toBe(false)
     expect(result.current.testModel?.model).toBe('@groq/llama-3.1-8b-instant')
+  })
+
+  it('counts a provider the gateway can serve from YAML config', () => {
+    // No console-configured provider, but ListModels (the data behind
+    // /v1/models) says the gateway routes Anthropic.
+    servable = [{ provider: 'anthropic', models: ['claude-haiku-4-5'] }]
+    useOnboardingStore.setState({ selectedPath: 'gateway' })
+    const { result } = renderHook(() => useOnboarding())
+    expect(result.current.hasProvider).toBe(true)
+    expect(result.current.hasOpenAI).toBe(false)
+    expect(result.current.testModel?.model).toBe('@anthropic/claude-haiku-4-5')
+    expect(result.current.launchSteps[0].complete).toBe(true)
   })
 })
 
