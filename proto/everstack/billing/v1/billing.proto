@@ -1523,3 +1523,41 @@ message UnregisterApiKeyRequest {
 }
 
 message UnregisterApiKeyResponse {}
+
+message GetModelTrialRequest {
+  string organization_id = 1;
+}
+
+// ModelTrialState is the state of an organization's free model requests.
+enum ModelTrialState {
+  MODEL_TRIAL_STATE_UNSPECIFIED = 0;
+  // Free requests can be used now.
+  MODEL_TRIAL_STATE_ACTIVE = 1;
+  // Every free request is used.
+  MODEL_TRIAL_STATE_EXHAUSTED = 2;
+  // The free requests expired (see expires_at).
+  MODEL_TRIAL_STATE_EXPIRED = 3;
+  // Free requests are paused for everyone: until resumes_at when set,
+  // otherwise until further notice.
+  MODEL_TRIAL_STATE_PAUSED = 4;
+  // The organization has no free requests.
+  MODEL_TRIAL_STATE_NOT_ELIGIBLE = 5;
+}
+
+message GetModelTrialResponse {
+  string organization_id = 1;
+  bool eligible = 2;
+  int32 granted = 3;
+  int32 used = 4;
+  int32 remaining = 5;
+  ModelTrialState state = 6;
+  // Unset until the free requests are granted (on first use); they expire a
+  // fixed number of days after the grant.
+  google.protobuf.Timestamp expires_at = 7;
+  // Set when paused by today's limit: the next 00:00 UTC.
+  google.protobuf.Timestamp resumes_at = 8;
+  // The one model free requests are served on, and the output cap per
+  // request.
+  string model = 9;
+  int32 max_output_tokens = 10;
+}

@@ -197,4 +197,10 @@ service BillingService {
   // only the row for that key id owned by the organization the tenant
   // resolves to; a key of another organization is never touched. Idempotent.
   rpc UnregisterApiKey(UnregisterApiKeyRequest) returns (UnregisterApiKeyResponse);
+
+  // GetModelTrial returns the organization's free model requests: how many
+  // it has, how many it used, and whether it can use them now
+  // (docs/design/free-trial-onboarding.md 4.2). Read-only; never grants.
+  // Read by any organization member.
+  rpc GetModelTrial(GetModelTrialRequest) returns (GetModelTrialResponse);
 }
