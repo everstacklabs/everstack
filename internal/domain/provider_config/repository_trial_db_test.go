@@ -124,6 +124,24 @@ func TestTrialRowIsExcludedFromEveryUnscopedPath(t *testing.T) {
 	}
 }
 
+// Rolling the migration back deletes the trial row, so its key can never
+// survive as an ordinary instance-level (platform) row.
+func TestTrialMigrationDownDropsTheTrialRow(t *testing.T) {
+	_, db := newTrialRepoDB(t)
+	ctx := context.Background()
+	insertTrialRow(t, db)
+	var n int
+	if err := db.GetContext(ctx, &n, `SELECT COUNT(*) FROM provider_configurations WHERE provider_name = $1`, TrialProviderName); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatal("the trial row survived the rollback")
+	}
+	if _, err := db.ExecContext(ctx, `SELECT is_trial FROM provider_configurations LIMIT 1`); err == nil {
+		t.Fatal("is_trial survived the rollback")
+	}
+}
+
 func TestTrialRowConstraints(t *testing.T) {
 	_, db := newTrialRepoDB(t)
 	ctx := context.Background()
