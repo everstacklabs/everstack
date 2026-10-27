@@ -55,6 +55,7 @@ const PROVIDER_FIXES: readonly TestRequestFailure['kind'][] = [
 // Errors where sending the same message again is the fix: a pause, a blip
 // on the network, or an upstream error.
 function isRetryable(failure: TestRequestFailure): boolean {
+  if (failure.retryable === false) return false
   return (
     failure.kind === 'rate-limited' ||
     failure.kind === 'unreachable' ||
@@ -287,6 +288,7 @@ export function InlineFirstRequest({
             kind: 'failed',
             title: 'Could not remove the rejected key',
             detail: 'Delete it from API keys, then try again.',
+            retryable: false,
           },
         },
       ])
@@ -465,7 +467,12 @@ export function InlineFirstRequest({
 // same height, so nothing jumps when it arrives.
 function RunnerSkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading" className="space-y-2.5">
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="Loading"
+      className="space-y-2.5"
+    >
       <div className="flex items-end gap-2">
         <div className="h-9 flex-1 animate-pulse rounded bg-brand-main-800/30" />
         <div className="h-9 w-36 animate-pulse rounded bg-brand-main-800/30" />

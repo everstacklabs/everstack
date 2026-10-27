@@ -167,6 +167,8 @@ export interface TestRequestFailure {
   code?: string
   // Seconds to wait, from a 429's Retry-After header.
   retryAfterSeconds?: number
+  // False when sending again cannot help (a local step failed first).
+  retryable?: boolean
   // `detail` without the "Try again in N seconds." tail, for a UI that
   // counts the wait down live instead of quoting a number that goes stale.
   detailWithoutWait?: string

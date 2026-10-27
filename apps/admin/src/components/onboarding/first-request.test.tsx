@@ -534,5 +534,7 @@ describe('InlineFirstRequest', () => {
       await screen.findByText(/Could not remove the rejected key/),
     ).toBeTruthy()
     expect(onKey).not.toHaveBeenCalled()
+    // Sending again would reuse the rejected key, so no retry is offered.
+    expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull()
   })
 })
