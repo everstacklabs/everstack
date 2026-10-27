@@ -15,9 +15,24 @@ import (
 
 // stdioInheritedEnv is the only part of the gateway's own environment a
 // stdio child receives. Everything else the gateway holds (database DSNs,
-// signing keys, provider credentials, service tokens) stays out of the
-// child; the server's configured env is layered on top.
-var stdioInheritedEnv = []string{"PATH", "HOME"}
+// signing keys, provider credentials, service tokens, any EVS_ or MF_
+// setting) stays out of the child; the server's configured env is layered
+// on top.
+//
+// Beyond PATH and HOME the list carries what common self-hosted setups
+// need to work at all: an egress proxy (both spellings, since tools differ
+// on which they read), a private CA bundle, a temp dir, locale, timezone
+// and the user name. None of these names a secret. Note that a proxy URL
+// can embed credentials (http://user:pass@proxy); that is the operator's
+// own proxy, which the child must use anyway to reach the network. Never
+// add a variable here whose name suggests a key, token, password or DSN.
+var stdioInheritedEnv = []string{
+	"PATH", "HOME", "USER", "TMPDIR",
+	"LANG", "LC_ALL", "TZ",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+	"http_proxy", "https_proxy", "no_proxy",
+	"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+}
 
 // childEnv builds the environment for a stdio MCP child process: the
 // allowlisted parent variables that exist, then the configured env in a

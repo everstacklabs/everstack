@@ -74,7 +74,19 @@ func helperStdioConfig(mode string, extra map[string]string) *StdioConfig {
 	}
 }
 
+// clearInheritedEnv unsets every allowlisted variable for the duration of
+// the test so assertions do not depend on the machine running them.
+// t.Setenv registers the restore; os.Unsetenv then removes the value.
+func clearInheritedEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range stdioInheritedEnv {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
+}
+
 func TestChildEnv_AllowlistPlusConfiguredOnly(t *testing.T) {
+	clearInheritedEnv(t)
 	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("HOME", "/var/lib/gateway")
 	t.Setenv("EVS_M2M_SIGNING_KEY", "gateway-secret")
@@ -94,6 +106,66 @@ func TestChildEnv_AllowlistPlusConfiguredOnly(t *testing.T) {
 	}
 }
 
+// TestChildEnv_PassesSelfHostedEssentials pins the passthrough list that
+// common self-hosted setups depend on (egress proxy, private CA, temp dir,
+// locale, timezone, user), in allowlist order, while secret-shaped and
+// gateway-namespaced variables still stay out.
+func TestChildEnv_PassesSelfHostedEssentials(t *testing.T) {
+	clearInheritedEnv(t)
+	essentials := []struct{ k, v string }{
+		{"PATH", "/usr/bin"},
+		{"HOME", "/home/gw"},
+		{"USER", "gw"},
+		{"TMPDIR", "/var/tmp"},
+		{"LANG", "en_US.UTF-8"},
+		{"LC_ALL", "C.UTF-8"},
+		{"TZ", "Europe/Paris"},
+		{"HTTP_PROXY", "http://proxy:3128"},
+		{"HTTPS_PROXY", "http://proxy:3128"},
+		{"NO_PROXY", "localhost,.internal"},
+		{"http_proxy", "http://proxy:3128"},
+		{"https_proxy", "http://proxy:3128"},
+		{"no_proxy", "localhost"},
+		{"SSL_CERT_FILE", "/etc/ssl/corp.pem"},
+		{"SSL_CERT_DIR", "/etc/ssl/certs"},
+		{"NODE_EXTRA_CA_CERTS", "/etc/ssl/corp.pem"},
+	}
+	for _, e := range essentials {
+		t.Setenv(e.k, e.v)
+	}
+	for _, k := range []string{
+		"EVS_M2M_SIGNING_KEY", "EVS_PLATFORM_DSN", "MF_DATABASE_POSTGRES_DSN",
+		"OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "DATABASE_URL",
+		"PGPASSWORD", "STRIPE_SECRET_KEY",
+	} {
+		t.Setenv(k, "secret")
+	}
+
+	got := childEnv(StdioConfig{})
+	want := make([]string, 0, len(essentials))
+	for _, e := range essentials {
+		want = append(want, e.k+"="+e.v)
+	}
+	// Env names are case-sensitive on darwin and linux, so both proxy
+	// spellings are distinct entries and both are passed.
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("childEnv = %q\nwant %q", got, want)
+	}
+
+	// The allowlist itself must never grow a secret-shaped or gateway name.
+	for _, k := range stdioInheritedEnv {
+		upper := strings.ToUpper(k)
+		if strings.HasPrefix(upper, "EVS_") || strings.HasPrefix(upper, "MF_") {
+			t.Errorf("gateway-namespaced variable in stdio allowlist: %s", k)
+		}
+		for _, bad := range []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASS", "DSN", "CREDENTIAL", "AUTH"} {
+			if strings.Contains(upper, bad) {
+				t.Errorf("secret-shaped variable in stdio allowlist: %s", k)
+			}
+		}
+	}
+}
+
 // TestStdioTransport_ChildDoesNotInheritGatewayEnv drives a real child
 // process and reads back its environment. It also pins the numeric id
 // round trip: the request id is an int64 and the echoed id decodes as a
@@ -102,6 +174,8 @@ func TestChildEnv_AllowlistPlusConfiguredOnly(t *testing.T) {
 func TestStdioTransport_ChildDoesNotInheritGatewayEnv(t *testing.T) {
 	t.Setenv("EVS_M2M_SIGNING_KEY", "gateway-secret")
 	t.Setenv("EVS_PLATFORM_DSN", "postgres://platform")
+	t.Setenv("OPENAI_API_KEY", "provider-secret")
+	t.Setenv("TZ", "Europe/Paris")
 
 	cfg := ServerConfig{
 		ID:            "env-probe",
@@ -132,11 +206,13 @@ func TestStdioTransport_ChildDoesNotInheritGatewayEnv(t *testing.T) {
 		t.Fatal("child reported an empty environment")
 	}
 
-	var sawCustom, sawPath bool
+	var sawCustom, sawPath, sawTZ bool
 	for _, kv := range result.Env {
 		switch {
-		case strings.HasPrefix(kv, "EVS_"):
+		case strings.HasPrefix(kv, "EVS_"), strings.HasPrefix(kv, "OPENAI_API_KEY="):
 			t.Errorf("gateway variable leaked into stdio child: %s", kv)
+		case kv == "TZ=Europe/Paris":
+			sawTZ = true
 		case kv == "CUSTOM_VAR=hello":
 			sawCustom = true
 		case strings.HasPrefix(kv, "PATH="):
@@ -148,6 +224,9 @@ func TestStdioTransport_ChildDoesNotInheritGatewayEnv(t *testing.T) {
 	}
 	if !sawPath {
 		t.Errorf("PATH was not inherited by the child: %q", result.Env)
+	}
+	if !sawTZ {
+		t.Errorf("allowlisted TZ was not inherited by the child: %q", result.Env)
 	}
 }
 
