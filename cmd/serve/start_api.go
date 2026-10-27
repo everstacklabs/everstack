@@ -3338,6 +3338,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Register MCP Gateway gRPC service (Connect)
 	if agentsDB != nil {
 		mcpRegistry := mcp.NewRegistry(nil)
+		if managedGateway {
+			mcpRegistry.DisallowStdio()
+		}
 		if openAIAgentsService != nil {
 			toolStore, toolStoreErr := openaiapitools.NewPostgresStore(agentsDB, 2*time.Minute)
 			approvalGate, approvalErr := openaiapitools.NewPostgresApprovalGate(agentsDB, 15*time.Minute)
