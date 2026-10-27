@@ -90,8 +90,21 @@ export function formatTrialDate(date: Date): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'long' }).format(date)
 }
 
+function plural(n: number): string {
+  return `${n} free request${n === 1 ? '' : 's'}`
+}
+
+// What a free request covers and when they expire, without the count.
+export function trialTermsLine(trial: ModelTrial): string {
+  const terms = `Text only on ${displayModelName(trial.model)}, up to ${trial.maxOutputTokens} output tokens each.`
+  return trial.expiresAt
+    ? `${terms} They expire on ${formatTrialDate(trial.expiresAt)}.`
+    : terms
+}
+
 // Screen 5: the line under the message box while free requests are in use.
 export function trialStatusLine(trial: ModelTrial): string {
+  const head = `${plural(trial.remaining)} left on ${displayModelName(trial.model)}, text only, up to ${trial.maxOutputTokens} output tokens each.`
   const expiry = trial.expiresAt
     ? ` They expire on ${formatTrialDate(trial.expiresAt)}.`
     : ''
@@ -102,9 +115,9 @@ export function isRunningLow(trial: ModelTrial): boolean {
   return trial.state === 'active' && trial.remaining <= RUNNING_LOW_AT
 }
 
-// Screen 7.
+// Screen 7. Shown with trialTermsLine, so the count appears once.
 export function runningLowLine(trial: ModelTrial): string {
-  return `${n} free request${n === 1 ? '' : 's'} left. Add your own key to keep going.`
+  return `${plural(trial.remaining)} left. Add your own key to keep going.`
 }
 
 // What a send tells the trial reader: the exact count from the response
@@ -137,6 +150,24 @@ export function applyTrialRefusal(
   }
 }
 
+// Folds the exact count from the x-evs-model-trial header into the local
+// trial. The last free request leaves it at zero, which the server reports
+// as used up, so the state moves with it: the playground then offers a key
+// instead of a send that can only be refused.
+export function applyTrialRemaining(
+  trial: ModelTrial,
+  remaining: number,
+): ModelTrial {
+  const next = {
+    ...trial,
+    remaining,
+    used: Math.max(0, trial.granted - remaining),
+  }
+  return remaining === 0 && trial.state === 'active'
+    ? { ...next, state: 'exhausted' }
+    : next
+}
+
 export interface AddKeyCopy {
   title: string
 }
@@ -153,6 +184,9 @@ export function addKeyCopy(
   switch (reason) {
     case 'exhausted':
       return {
+        title: trial?.granted
+          ? `You have used your ${trial.granted} free requests. Add your own key to keep going.`
+          : 'You have used your free requests. Add your own key to keep going.',
       }
     case 'expired':
       return {
@@ -194,6 +228,11 @@ export function addKeyCopy(
       }
   }
 }
+
+// The add-key card when there are no free requests to speak of (switched
+// off, or unavailable): a plain first step, not a refusal.
+export const FIRST_KEY_TITLE =
+  'Add an OpenAI or Anthropic key to send your first request.'
 
 // Screen 12: "Using your OpenAI key". Reads the provider off a gateway model
 // reference such as "@openai/gpt-5.4-mini".

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   addKeyCopy,
   applyTrialRefusal,
+  applyTrialRemaining,
   displayModelName,
   isRunningLow,
   ownKeyChip,
@@ -9,6 +10,7 @@ import {
   runningLowLine,
   trialRefusalFromCode,
   trialStatusLine,
+  trialTermsLine,
   type ModelTrial,
 } from './model-trial'
 
@@ -85,6 +87,28 @@ describe('copy', () => {
     )
   })
 
+  it('folds the header count in and marks the trial used up at zero', () => {
+    const seven = applyTrialRemaining(trial, 7)
+    expect(seven).toMatchObject({ state: 'active', remaining: 7, used: 13 })
+    const zero = applyTrialRemaining(trial, 0)
+    expect(zero).toMatchObject({ state: 'exhausted', remaining: 0, used: 20 })
+    // The card for that state names the same count the trial carried.
+    expect(addKeyCopy(zero.state, zero).title).toBe(
+      'You have used your 20 free requests. Add your own key to keep going.',
+    )
+    // A paused trial stays paused; only an active one is used up by a count.
+    expect(applyTrialRemaining({ ...trial, state: 'paused' }, 0).state).toBe(
+      'paused',
+    )
+  })
+
+  it('writes the terms without the count, for next to the running-low line', () => {
+    expect(trialTermsLine({ ...trial, expiresAt: null })).toBe(
+      'Text only on GPT-5.4 Mini, up to 300 output tokens each.',
+    )
+    expect(trialTermsLine(trial)).not.toMatch(/\d+ free request/)
+  })
+
   it('runs low at three', () => {
     expect(isRunningLow({ ...trial, remaining: 4 })).toBe(false)
     expect(isRunningLow({ ...trial, remaining: 3 })).toBe(true)
@@ -118,6 +142,9 @@ describe('copy', () => {
         'Free requests accept up to 4000 bytes of text per request. Add your own key to send longer prompts.',
       ).title,
     ).toContain('4000 bytes')
+    expect(addKeyCopy('exhausted', null).title).toBe(
+      'You have used your free requests. Add your own key to keep going.',
+    )
     expect(addKeyCopy('not_eligible', null).title).toContain(
       'not available for this organization',
     )

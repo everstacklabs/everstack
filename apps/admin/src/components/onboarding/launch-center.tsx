@@ -30,9 +30,15 @@ import { InlineFirstRequest, type TestKey } from './first-request'
 import { MODEL_TRIAL_QUERY_KEY } from '@/hooks/billing/use-model-trial'
 import {
   applyTrialRefusal,
+  applyTrialRemaining,
   type ModelTrial,
   type TrialUpdate,
 } from '@/lib/model-trial'
+import {
+  DEFAULT_KEY_PROVIDER,
+  quickstartModel,
+  type KeyProvider,
+} from '@/lib/first-request'
 import { BRAND_SANS, gatewayBase } from './shared'
 import {
   buildSnippets,
@@ -229,6 +235,7 @@ export function LaunchCenter() {
     firstAgent,
     hasOpenAI,
     testModel,
+    modelLoading,
     trial,
     usingTrial,
   } = useOnboarding()
@@ -317,6 +324,7 @@ export function LaunchCenter() {
       gatewayModel={gatewayModel}
       trial={trial ?? null}
       usingTrial={usingTrial === true}
+      modelLoading={modelLoading === true}
       onChangePath={handleClearPath}
       onSkip={skipForNow}
     />
@@ -459,6 +467,7 @@ function ConsoleWizard({
   gatewayModel,
   trial = null,
   usingTrial = false,
+  modelLoading = false,
   onChangePath,
   onSkip,
 }: {
@@ -472,6 +481,8 @@ function ConsoleWizard({
   trial?: ModelTrial | null
   // True while the test request runs on the trial model (no key of its own).
   usingTrial?: boolean
+  // The reads behind gatewayModel are still in flight.
+  modelLoading?: boolean
   onChangePath: () => void
   onSkip: () => void
 }) {
@@ -484,6 +495,10 @@ function ConsoleWizard({
   const [agentDialogOpen, setAgentDialogOpen] = useState(false)
   const [editingAgent, setEditingAgent] = useState<AgentDefinition | null>(null)
   const [testKey, setTestKey] = useState<TestKey | null>(null)
+  // The provider picked on the playground's add-key card. Until something
+  // routes, the snippet names the model a key for it would be enabled with.
+  const [keyProvider, setKeyProvider] =
+    useState<KeyProvider>(DEFAULT_KEY_PROVIDER)
 
   // A step pinned in the URL wins (deep-link / spine click); otherwise show the
   // first incomplete step so the flow still auto-advances.
@@ -498,11 +513,11 @@ function ConsoleWizard({
       buildSnippets({
         path: activePath,
         base: gatewayBase(),
-        model: gatewayModel,
+        model: quickstartModel(gatewayModel, keyProvider),
         agentId: firstAgentId,
         apiKey: testKey?.secret ?? null,
       }),
-    [activePath, firstAgentId, gatewayModel, testKey],
+    [activePath, firstAgentId, gatewayModel, keyProvider, testKey],
   )
 
   // useInstanceHasData('logs') has staleTime: Infinity with all auto-refetch
@@ -543,12 +558,20 @@ function ConsoleWizard({
   // to keep the user on the playground instead of auto-advancing away.
   const onTrialUpdate = (update: TrialUpdate) => {
     if (update.kind === 'remaining') {
-      const remaining = update.remaining
-      queryClient.setQueryData<ModelTrial | null>(MODEL_TRIAL_QUERY_KEY, (old) =>
-        old
-          ? { ...old, remaining, used: Math.max(0, old.granted - remaining) }
-          : old,
+      const old = queryClient.getQueryData<ModelTrial | null>(
+        MODEL_TRIAL_QUERY_KEY,
       )
+      if (!old) return
+      const next = applyTrialRemaining(old, update.remaining)
+      // The last free request just went out: the state flips to used up,
+      // which un-completes the provider step, so pin the playground first.
+      if (next.state !== old.state && current && search.obStep !== current.id) {
+        goToStep(current.id)
+      }
+      queryClient.setQueryData<ModelTrial | null>(MODEL_TRIAL_QUERY_KEY, next)
+      if (next.state !== old.state) {
+        void queryClient.invalidateQueries({ queryKey: MODEL_TRIAL_QUERY_KEY })
+      }
       return
     }
     if (current && search.obStep !== current.id) goToStep(current.id)
@@ -593,6 +616,155 @@ function ConsoleWizard({
     )
   }
 
+  return (
+    <>
+      <OnboardingFrame
+        left={
+          <div className="flex min-h-full flex-col">
+            <div className="mt-12">
+              <button
+                type="button"
+                onClick={onChangePath}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-brand-secondary-300 transition-colors hover:text-brand-secondary-200"
+              >
+                {pathConfig.title}
+                <span className="text-brand-main-500">·</span>
+                <span className="text-brand-main-300">change</span>
+              </button>
+              <h1 className="mt-3 text-2xl font-semibold tracking-tight md:text-[28px]">
+                {pathConfig.railHeadline}
+              </h1>
+              <p className="mt-2 max-w-sm text-sm leading-6 text-brand-main-200">
+                {pathConfig.railSub}
+              </p>
+            </div>
+            <div className="mt-9 flex-1">
+              <Spine
+                steps={steps}
+                currentId={current?.id}
+                renderAction={renderAction}
+                onSelectStep={(id) =>
+                  navigate({
+                    to: '/',
+                    search: (prev) => ({ ...prev, obStep: id }),
+                  })
+                }
+              />
+            </div>
+            <div className="mt-6 flex items-center gap-4 text-xs text-brand-main-300">
+              <button
+                type="button"
+                onClick={onChangePath}
+                className="inline-flex items-center gap-1 transition-colors hover:text-brand-main-100"
+              >
+                <Iconify.Icon icon="lucide:arrow-left" className="size-3" />
+                Different path
+              </button>
+              <span className="text-brand-main-600">·</span>
+              <button
+                type="button"
+                onClick={onSkip}
+                className="transition-colors hover:text-brand-main-100"
+              >
+                Skip for now
+              </button>
+            </div>
+          </div>
+        }
+        right={
+          <div className="flex w-full flex-col">
+            {/* Consistent height so the panel doesn't resize between steps;
+                each step's content is built compact enough to fit it without
+                scrolling. */}
+            <div className="flex min-h-[34rem] w-full flex-col justify-center">
+              {current?.id === 'agent' ? (
+                <AgentGallery
+                  model={gatewayModel ?? defaultModel(hasOpenAI)}
+                  firstAgent={firstAgent}
+                  onScratch={() => openAgentDialog(null)}
+                  onPin={pinCurrent}
+                />
+              ) : current?.id === 'sandbox' ? (
+                <SandboxGallery
+                  firstAgent={firstAgent}
+                  onScratch={() => openAgentDialog(firstAgent)}
+                  onSkip={() => {
+                    skipSandbox()
+                    goToNextStep()
+                  }}
+                  onPin={pinCurrent}
+                />
+              ) : (
+                <ConsoleTerminal
+                  activePath={activePath}
+                  snippets={snippets}
+                  steps={steps}
+                  mode={isTest ? 'listening' : 'waiting'}
+                  keyState={testKey ? 'inlined' : 'placeholder'}
+                  providerLabel={
+                    usingTrial
+                      ? 'free requests active'
+                      : gatewayModel === null && !modelLoading
+                        ? 'waiting for a provider key'
+                        : undefined
+                  }
+                  runner={
+                    // The live in-UI request needs a resolvable tenant, which
+                    // only cloud-managed instances provide; self-hosted falls
+                    // back to the copy-paste snippets above.
+                    isTest && cloud ? (
+                      <InlineFirstRequest
+                        activePath={activePath}
+                        firstAgentId={firstAgentId}
+                        model={gatewayModel}
+                        testKey={testKey}
+                        onKey={setTestKey}
+                        trial={trial}
+                        usingTrial={usingTrial}
+                        onTrialUpdate={onTrialUpdate}
+                        loading={modelLoading}
+                        keyProvider={keyProvider}
+                        onKeyProviderChange={setKeyProvider}
+                      />
+                    ) : null
+                  }
+                />
+              )}
+            </div>
+            <StepNav
+              steps={steps}
+              currentId={current?.id}
+              onGo={goToStep}
+              onFinish={openResult}
+              finishLabel={activePath === 'agent' ? 'Open chat' : 'View logs'}
+            />
+          </div>
+        }
+      />
+
+      {/* Mount dialogs only when opened, so their forms don't eagerly fire
+          MCP / Memory / provider queries while closed. */}
+      {providerName && (
+        <ConfigureProviderSheet
+          open
+          onOpenChange={(open) => {
+            if (!open) setProviderName(null)
+          }}
+          providerName={providerName}
+        />
+      )}
+      {agentDialogOpen && (
+        <AgentFormDialog
+          open
+          agent={editingAgent}
+          onOpenChange={(o) => {
+            setAgentDialogOpen(o)
+            if (!o) setEditingAgent(null)
+          }}
+        />
+      )}
+    </>
+  )
 }
 
 function Spine({
@@ -1358,7 +1530,7 @@ function StepNav({
 type TerminalMode = 'waiting' | 'listening' | 'received'
 
 // Whether the snippets carry the real key (just generated, held in memory)
-// or the <YOUR_KEY> placeholder.
+// or the KEY_PLACEHOLDER stand-in.
 type KeyState = 'inlined' | 'placeholder'
 
 function ConsoleTerminal({
@@ -1678,7 +1850,7 @@ function CompletionScreen({
       buildSnippets({
         path: activePath,
         base: gatewayBase(),
-        model: gatewayModel,
+        model: quickstartModel(gatewayModel),
         agentId: firstAgentId,
       }),
     [activePath, firstAgentId, gatewayModel],

@@ -4,9 +4,9 @@ import {
   buildSnippets,
   KEY_ENV,
   KEY_PLACEHOLDER,
-  MODEL_PLACEHOLDER,
   SNIPPET_TABS,
 } from './snippets'
+import { quickstartModel } from '@/lib/first-request'
 
 const BASE = 'https://acme.eu-gra-1.everstack.ai'
 
@@ -65,9 +65,33 @@ describe('buildSnippets (gateway path)', () => {
     expect(withKey.curl).toContain(`Authorization: Bearer $${KEY_ENV}`)
   })
 
-  it('falls back to a model placeholder when nothing is routable', () => {
-    const none = buildSnippets({ path: 'gateway', base: BASE, model: null })
-    expect(none.curl).toContain(`"model": "${MODEL_PLACEHOLDER}"`)
+  it('names a real model in every state, never a placeholder', () => {
+    // Free requests active: the bare trial model.
+    const trial = buildSnippets({
+      path: 'gateway',
+      base: BASE,
+      model: quickstartModel('gpt-5.4-mini'),
+    })
+    expect(trial.curl).toContain('"model": "gpt-5.4-mini"')
+    // Nothing routable (free requests used up, off, or never there): the
+    // model a key for the picked provider will be enabled with.
+    const openai = buildSnippets({
+      path: 'gateway',
+      base: BASE,
+      model: quickstartModel(null),
+    })
+    expect(openai.curl).toContain('"model": "@openai/gpt-5.4-mini"')
+    const anthropic = buildSnippets({
+      path: 'gateway',
+      base: BASE,
+      model: quickstartModel(null, 'anthropic'),
+    })
+    expect(anthropic.python).toContain('model="@anthropic/claude-haiku-4-5"')
+    for (const snippets of [trial, openai, anthropic]) {
+      for (const tab of SNIPPET_TABS) {
+        expect(snippets[tab.value]).not.toMatch(/<[A-Z_]+>/)
+      }
+    }
   })
 })
 
@@ -85,8 +109,15 @@ describe('buildSnippets (agent path)', () => {
     expect(snippets.node).toContain('agentId: "agent-42"')
   })
 
-  it('uses an agent placeholder before the agent exists', () => {
-    const snippets = buildSnippets({ path: 'agent', base: BASE, model: null })
+  it('uses a plain-word agent stand-in before the agent exists', () => {
+    const snippets = buildSnippets({
+      path: 'agent',
+      base: BASE,
+      model: quickstartModel(null),
+    })
     expect(snippets.curl).toContain(AGENT_PLACEHOLDER)
+    for (const tab of SNIPPET_TABS) {
+      expect(snippets[tab.value]).not.toMatch(/<[A-Z_]+>/)
+    }
   })
 })

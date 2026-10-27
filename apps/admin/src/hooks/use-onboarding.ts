@@ -72,8 +72,17 @@ export function useOnboarding() {
   // What the gateway itself says it can route (the data behind /v1/models).
   // Covers providers configured through YAML rather than the console, which
   // ListConfiguredProviders does not see.
-  const { data: servableModels } = useGatewayModels()
+  const { data: servableModels, isLoading: servableLoading } =
+    useGatewayModels()
+  // Free model requests (cloud only; null when off or unavailable). While they
+  // are active and the org has no key of its own, the playground runs on the
+  // trial model so the first request works before any provider is connected.
+  const { data: trialData, isLoading: trialLoading } = useModelTrial()
   const trial = trialData ?? null
+  // True until every read that decides the test model has answered, so the
+  // playground can hold its place instead of flashing "add a key" at a user
+  // whose free requests or provider are still loading.
+  const modelLoading = providersLoading || servableLoading || trialLoading
   // Cheap model for whichever provider is connected; drives the in-console
   // test request and the gateway quickstart snippet. Null means nothing is
   // routable yet, and no test request is attempted.
@@ -322,6 +331,7 @@ export function useOnboarding() {
     hasOpenAI,
     hasProvider,
     testModel,
+    modelLoading,
     trial,
     usingTrial,
     selectedPath,

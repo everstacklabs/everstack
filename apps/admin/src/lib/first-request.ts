@@ -60,6 +60,30 @@ export function cheapModelFor(provider: string): string | null {
   return CHEAP_TEST_MODELS[provider]?.[0] ?? null
 }
 
+// The providers a key can be added for inline, from the onboarding step.
+export type KeyProvider = 'openai' | 'anthropic'
+export const DEFAULT_KEY_PROVIDER: KeyProvider = 'openai'
+
+// Gateway model reference a key added inline is enabled with, e.g.
+// "@openai/gpt-5.4-mini". The add-key card enables exactly this model.
+export function keyModelFor(provider: KeyProvider): string {
+  return `@${provider}/${cheapModelFor(provider)}`
+}
+
+/**
+ * The model the gateway quickstart snippet names. Always a real model, never
+ * a placeholder: the routable test model when there is one (the bare trial
+ * model while free requests are in use), otherwise the model a key for the
+ * chosen provider would be enabled with, so the snippet already reads the
+ * way it will work once that key is added.
+ */
+export function quickstartModel(
+  testModel: string | null,
+  keyProvider: KeyProvider = DEFAULT_KEY_PROVIDER,
+): string {
+  return testModel ?? keyModelFor(keyProvider)
+}
+
 function cheapest(provider: string, enabled: readonly string[]): string | null {
   if (enabled.length === 0) return null
   const preferred = CHEAP_TEST_MODELS[provider] ?? []
@@ -143,6 +167,9 @@ export interface TestRequestFailure {
   code?: string
   // Seconds to wait, from a 429's Retry-After header.
   retryAfterSeconds?: number
+  // `detail` without the "Try again in N seconds." tail, for a UI that
+  // counts the wait down live instead of quoting a number that goes stale.
+  detailWithoutWait?: string
   // The gateway's reply, for an optional details disclosure.
   raw?: string
   // Free requests left, when the gateway said so (x-evs-model-trial).
@@ -186,6 +213,17 @@ export function gatewayErrorCode(raw: string): string | undefined {
   }
 }
 
+// The error's type (e.g. "insufficient_quota"); some refusals carry their
+// reason here instead of in a string code.
+function gatewayErrorType(raw: string): string | undefined {
+  try {
+    const type = JSON.parse(raw)?.error?.type
+    return typeof type === 'string' && type ? type : undefined
+  } catch {
+    return undefined
+  }
+}
+
 // Pretty-prints a JSON body for the details disclosure; leaves text alone.
 function prettyRaw(raw: string): string | undefined {
   const text = raw.trim()
@@ -197,10 +235,20 @@ function prettyRaw(raw: string): string | undefined {
   }
 }
 
-function parseRetryAfter(value: string | null | undefined): number | undefined {
-  if (!value) return undefined
+// Retry-After is either delta-seconds or an HTTP date.
+export function parseRetryAfter(
+  value: string | null | undefined,
+  now: number = Date.now(),
+): number | undefined {
+  if (!value?.trim()) return undefined
   const seconds = Number(value)
-  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : undefined
+  if (Number.isFinite(seconds)) {
+    return seconds > 0 ? Math.ceil(seconds) : undefined
+  }
+  const at = Date.parse(value)
+  if (Number.isNaN(at)) return undefined
+  const delta = Math.ceil((at - now) / 1000)
+  return delta > 0 ? delta : undefined
 }
 
 // Model name without the "@provider/" routing prefix, for copy.
@@ -210,6 +258,46 @@ export function bareModel(model: string | undefined): string | undefined {
 
 function titleCase(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+// A 402 names its reason in error.code (or error.type on older envelopes).
+// Each reason gets its own next step; the reason itself is never shown.
+function quotaCopy(
+  code: string | undefined,
+  type: string | undefined,
+): { title: string; detail: string } {
+  const reason = code ?? type
+  switch (reason) {
+    case 'spend_limit_exceeded':
+      return {
+        title: 'Your spend limit is reached',
+        detail:
+          'This organization has hit the spend limit set in Billing. It resets at 00:00 UTC, or you can raise it now.',
+      }
+    case 'insufficient_credit':
+      return {
+        title: 'Out of credit',
+        detail: 'Add credit in Billing, then send again.',
+      }
+    case 'wallet_frozen':
+      return {
+        title: 'Billing needs attention',
+        detail:
+          'Requests are on hold until the payment issue in Billing is resolved.',
+      }
+    case 'model_not_in_free_allowlist':
+      return {
+        title: 'This model is not on the free plan',
+        detail:
+          'Upgrade your plan in Billing, or send to a model the free plan includes.',
+      }
+    default:
+      return {
+        title: 'Spend or plan limit reached',
+        detail:
+          'A spend limit or plan allowance has been used up. Review your limits in Billing, then try again.',
+      }
+  }
 }
 
 export interface DescribeErrorContext {
@@ -301,6 +389,7 @@ export function describeTestRequestError(
       kind: 'rate-limited',
       title: 'Free requests are limited to one every few seconds',
       detail: withRetry('Give it a moment.', retryAfterSeconds),
+      detailWithoutWait: 'Give it a moment.',
       retryAfterSeconds,
     }
   }
@@ -313,10 +402,7 @@ export function describeTestRequestError(
     }
   }
   if (status === 402) {
-    return {
-      ...base,
-      title: 'Spend or plan limit reached',
-    }
+    return { ...base, kind: 'plan-limit', ...quotaCopy(code, gatewayErrorType(raw)) }
   }
   if (status === 429) {
     const retryAfterSeconds = parseRetryAfter(context.retryAfter)
@@ -327,6 +413,7 @@ export function describeTestRequestError(
       detail: retryAfterSeconds
         ? withRetry('Too many requests in a short time.', retryAfterSeconds)
         : 'Too many requests in a short time. Wait a moment, then try again.',
+      detailWithoutWait: 'Too many requests in a short time.',
       retryAfterSeconds,
     }
   }

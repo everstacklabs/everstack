@@ -91,10 +91,10 @@ describe('InlineFirstRequest', () => {
     configureProvider.mockReset()
   })
 
-  it('points to the provider page instead of sending when nothing is routable', () => {
+  it('points an agent with no model to the provider page instead of sending', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    renderRunner({ model: null })
+    renderRunner({ model: null, activePath: 'agent', firstAgentId: 'agent-1' })
 
     expect(screen.getByText('No model to send to yet')).toBeTruthy()
     expect(screen.queryByText('Send test request')).toBeNull()
@@ -324,7 +324,9 @@ describe('InlineFirstRequest', () => {
     // re-renders with the new state.
     expect(onTrialUpdate).toHaveBeenCalledWith({ kind: 'refused', reason: 'exhausted' })
     expect(screen.queryByText(/free requests? left/)).toBeNull()
-    expect(screen.getByText('Add your own key above to keep going.')).toBeTruthy()
+    // The card is the one next step: no message box that can only be refused.
+    expect(screen.queryByLabelText('Test message')).toBeNull()
+    expect(screen.getAllByRole('form', { name: 'Add your own provider key' })).toHaveLength(1)
 
     // The trial re-read comes back exhausted: no model to send to, but the
     // conversation and its inline card stay put.
@@ -334,7 +336,7 @@ describe('InlineFirstRequest', () => {
       usingTrial: false,
     })
     expect(screen.getByText('Say hello from Everstack')).toBeTruthy()
-    expect(screen.getByText('Add your own key above to keep going.')).toBeTruthy()
+    expect(screen.getAllByRole('form', { name: 'Add your own provider key' })).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('radio', { name: 'Anthropic' }))
     fireEvent.change(screen.getByLabelText('API key'), {
@@ -375,6 +377,135 @@ describe('InlineFirstRequest', () => {
     ).toBeTruthy()
     expect(screen.queryByText('Send test request')).toBeNull()
   })
+
+  it('offers a key straight away on the gateway path when there are no free requests', () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const onKeyProviderChange = vi.fn()
+    renderRunner({ model: null, trial: null, onKeyProviderChange })
+
+    expect(
+      screen.getByText('Add an OpenAI or Anthropic key to send your first request.'),
+    ).toBeTruthy()
+    expect(screen.queryByText('Send test request')).toBeNull()
+    // The pick is lifted so the snippet can name the model it will enable.
+    fireEvent.click(screen.getByRole('radio', { name: 'Anthropic' }))
+    expect(onKeyProviderChange).toHaveBeenCalledWith('anthropic')
+    fireEvent.click(screen.getByText('Other providers'))
+    expect(navigate).toHaveBeenCalledWith({ to: '/vault/llm-providers' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('says why when free requests are paused or switched off', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({
+      model: null,
+      trial: { ...TRIAL, state: 'paused', resumesAt: null },
+    })
+    expect(
+      screen.getByText(
+        'Free requests are paused. Add your own OpenAI or Anthropic key to keep going now.',
+      ),
+    ).toBeTruthy()
+  })
+
+  it('holds the message box place while the model is still loading', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({ model: null, trial: null, loading: true })
+    expect(screen.getByLabelText('Loading')).toBeTruthy()
+    expect(screen.queryByText('No model to send to yet')).toBeNull()
+    expect(screen.queryByRole('form')).toBeNull()
+  })
+
+  it('swaps the message box for the key card when the last free request lands', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ok('Last one', { 'x-evs-model-trial': 'remaining=0' })),
+    )
+    const onTrialUpdate = vi.fn()
+    const { rerender } = renderRunner({
+      model: 'gpt-5.4-mini',
+      trial: { ...TRIAL, remaining: 1, used: 19 },
+      usingTrial: true,
+      onTrialUpdate,
+    })
+    fireEvent.click(screen.getByText('Send test request'))
+    expect(await screen.findByText('Last one')).toBeTruthy()
+    expect(onTrialUpdate).toHaveBeenCalledWith({ kind: 'remaining', remaining: 0 })
+
+    // The parent folds remaining=0 into a used-up trial.
+    rerender({
+      model: null,
+      trial: { ...TRIAL, state: 'exhausted', remaining: 0, used: 20 },
+      usingTrial: false,
+      onTrialUpdate,
+    })
+    expect(screen.getByText('Last one')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'You have used your 20 free requests. Add your own key to keep going.',
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByLabelText('Test message')).toBeNull()
+    expect(screen.queryByText(/free requests? left/)).toBeNull()
+  })
+
+  it('offers billing for a spend limit and a timed retry for a rate limit', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              message: 'spend limit',
+              type: 'insufficient_quota',
+              code: 'spend_limit_exceeded',
+            },
+          }),
+          { status: 402 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response('{"error":{"message":"slow down"}}', {
+          status: 429,
+          headers: { 'retry-after': '2' },
+        }),
+      )
+      .mockResolvedValueOnce(ok('Through'))
+    vi.stubGlobal('fetch', fetchMock)
+    renderRunner({})
+
+    fireEvent.click(screen.getByText('Send test request'))
+    expect(await screen.findByText('Your spend limit is reached')).toBeTruthy()
+    fireEvent.click(screen.getByText('Open billing'))
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/settings/billing' }),
+    )
+
+    fireEvent.change(screen.getByLabelText('Test message'), {
+      target: { value: 'Again' },
+    })
+    fireEvent.click(screen.getByText('Send'))
+    expect(await screen.findByText('Rate limit reached')).toBeTruthy()
+    // Only the newest error offers a retry, and it waits out Retry-After.
+    const wait = screen.getByRole('button', { name: /Try again in \d+s/ })
+    expect((wait as HTMLButtonElement).disabled).toBe(true)
+    // The live countdown is the only number on the card.
+    expect(screen.getByText('Too many requests in a short time.')).toBeTruthy()
+    const retry = await screen.findByRole(
+      'button',
+      { name: 'Try again' },
+      { timeout: 3500 },
+    )
+    fireEvent.click(retry)
+    expect(await screen.findByText('Through')).toBeTruthy()
+    const [, init] = fetchMock.mock.calls[2] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(init.body)).messages.at(-1)).toEqual({
+      role: 'user',
+      content: 'Again',
+    })
+    expect(screen.getAllByText('Again')).toHaveLength(1)
+  }, 10000)
 
   it('shows the own-key chip once a provider exists alongside a trial', () => {
     vi.stubGlobal('fetch', vi.fn())

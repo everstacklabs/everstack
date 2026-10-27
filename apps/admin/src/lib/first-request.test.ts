@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   describeTestRequestError,
   isUsableProvider,
+  keyModelFor,
+  parseRetryAfter,
   pickTestModel,
+  quickstartModel,
   sendTestRequest,
 } from './first-request'
 
@@ -70,6 +73,34 @@ describe('pickTestModel', () => {
   })
 })
 
+describe('quickstartModel', () => {
+  it('uses the routable model when there is one', () => {
+    expect(quickstartModel('@groq/llama-3.1-8b-instant', 'anthropic')).toBe(
+      '@groq/llama-3.1-8b-instant',
+    )
+    expect(quickstartModel('gpt-5.4-mini')).toBe('gpt-5.4-mini')
+  })
+
+  it('otherwise names the model the add-key card enables for the picked provider', () => {
+    expect(quickstartModel(null)).toBe('@openai/gpt-5.4-mini')
+    expect(quickstartModel(null, 'anthropic')).toBe('@anthropic/claude-haiku-4-5')
+    expect(quickstartModel(null, 'anthropic')).toBe(keyModelFor('anthropic'))
+  })
+})
+
+describe('parseRetryAfter', () => {
+  it('reads seconds and HTTP dates, and ignores anything else', () => {
+    const now = Date.UTC(2026, 9, 27, 12, 0, 0)
+    expect(parseRetryAfter('3', now)).toBe(3)
+    expect(parseRetryAfter('1.2', now)).toBe(2)
+    expect(parseRetryAfter('0', now)).toBeUndefined()
+    expect(parseRetryAfter('Tue, 27 Oct 2026 12:00:05 GMT', now)).toBe(5)
+    expect(parseRetryAfter('Tue, 27 Oct 2026 11:59:00 GMT', now)).toBeUndefined()
+    expect(parseRetryAfter('soon', now)).toBeUndefined()
+    expect(parseRetryAfter(null, now)).toBeUndefined()
+  })
+})
+
 describe('describeTestRequestError', () => {
   it('maps a missing provider to an actionable title', () => {
     const err = describeTestRequestError(
@@ -131,7 +162,7 @@ describe('describeTestRequestError', () => {
     )
     expect(plan.kind).toBe('plan-limit')
     expect(plan.code).toBe('spend_limit_exceeded')
-    expect(plan.title).toBe('Spend or plan limit reached')
+    expect(plan.title).toBe('Your spend limit is reached')
 
     const rate = describeTestRequestError(429, '{"error":{"message":"slow down"}}', {
       retryAfter: '4',
@@ -139,6 +170,40 @@ describe('describeTestRequestError', () => {
     expect(rate.kind).toBe('rate-limited')
     expect(rate.retryAfterSeconds).toBe(4)
     expect(rate.detail).toContain('Try again in 4 seconds')
+  })
+
+  it('gives each 402 reason its own next step and never shows the reason', () => {
+    const quota = (code: string) =>
+      describeTestRequestError(
+        402,
+        JSON.stringify({
+          error: { message: 'x', type: 'insufficient_quota', code },
+        }),
+      )
+    const spend = quota('spend_limit_exceeded')
+    expect(spend.kind).toBe('plan-limit')
+    expect(spend.title).toBe('Your spend limit is reached')
+    expect(spend.detail).toContain('00:00 UTC')
+    expect(quota('insufficient_credit').title).toBe('Out of credit')
+    expect(quota('wallet_frozen').title).toBe('Billing needs attention')
+    // The older envelope carries the reason in error.type.
+    expect(
+      describeTestRequestError(
+        402,
+        '{"error":{"type":"spend_limit_exceeded","message":"Spend limit exceeded","code":402}}',
+      ).title,
+    ).toBe('Your spend limit is reached')
+    for (const code of [
+      'spend_limit_exceeded',
+      'insufficient_credit',
+      'wallet_frozen',
+      'model_not_in_free_allowlist',
+      'something_new',
+    ]) {
+      const { title, detail } = quota(code)
+      expect(`${title} ${detail}`).not.toContain(code)
+      expect(`${title} ${detail}`).not.toContain('_')
+    }
   })
 
   it('treats a 401 without a provider message as our key being rejected', () => {
