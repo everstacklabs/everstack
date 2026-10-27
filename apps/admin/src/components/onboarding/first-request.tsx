@@ -18,6 +18,7 @@ import {
   trialRefusalFromCode,
   trialStatusLine,
   type ModelTrial,
+  type TrialUpdate,
 } from '@/lib/model-trial'
 import type { OnboardingPath } from '@/stores/onboarding-store'
 import { AddKeyCard, type AddedKey } from './add-key-card'
@@ -83,6 +84,9 @@ export function InlineFirstRequest({
   onKey: (key: TestKey | null) => void
   trial?: ModelTrial | null
   usingTrial?: boolean
+  // What the last send learned about the free requests (count, refusal, or
+  // "re-read"), so the caller keeps the trial state in step with the UI.
+  onTrialUpdate?: (update: TrialUpdate) => void
 }) {
   const navigate = useNavigate()
   const createApiKey = useCreateApiKey()
@@ -174,6 +178,19 @@ export function InlineFirstRequest({
             }
           : { role: 'error', failure: result },
       ])
+      // Keep the free-request state honest: a refusal moves it at once (so
+      // the status line agrees with the card), the header gives the exact
+      // count, and without either the caller re-reads it.
+      if (!result.ok && result.kind === 'trial') {
+        onTrialUpdate?.({
+          kind: 'refused',
+          reason: trialRefusalFromCode(result.code) ?? 'not_eligible',
+        })
+      } else if (result.trialRemaining !== undefined) {
+        onTrialUpdate?.({ kind: 'remaining', remaining: result.trialRemaining })
+      } else if (usingTrial) {
+        onTrialUpdate?.({ kind: 'reread' })
+      }
     } catch (err) {
       setTurns((prev) => [
         ...prev,
@@ -230,6 +247,10 @@ export function InlineFirstRequest({
     }
   }
 
+  // A refusal card that has not been answered with a key yet: the status
+  // line under the composer must not contradict it.
+  const refusalPending = turns.some(
+  )
 
 }
 

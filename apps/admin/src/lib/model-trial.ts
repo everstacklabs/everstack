@@ -107,6 +107,36 @@ export function runningLowLine(trial: ModelTrial): string {
   return `${n} free request${n === 1 ? '' : 's'} left. Add your own key to keep going.`
 }
 
+// What a send tells the trial reader: the exact count from the response
+// header, a refusal the gateway just made, or "re-read, the header was not
+// readable".
+export type TrialUpdate =
+  | { kind: 'remaining'; remaining: number }
+  | { kind: 'refused'; reason: TrialRefusal }
+  | { kind: 'reread' }
+
+// Folds a refusal the gateway just sent into the local trial, so the status
+// under the composer agrees with the card the moment it appears, before the
+// re-read lands. Input-shaped refusals (text only, too large, tools) leave
+// the trial as it is: it can still serve the next plain message.
+export function applyTrialRefusal(
+  trial: ModelTrial,
+  reason: TrialRefusal,
+): ModelTrial {
+  switch (reason) {
+    case 'exhausted':
+      return { ...trial, state: 'exhausted', remaining: 0, used: trial.granted }
+    case 'expired':
+      return { ...trial, state: 'expired', remaining: 0 }
+    case 'paused':
+      return { ...trial, state: 'paused' }
+    case 'not_eligible':
+      return { ...trial, state: 'not_eligible', eligible: false, remaining: 0 }
+    default:
+      return trial
+  }
+}
+
 export interface AddKeyCopy {
   title: string
 }

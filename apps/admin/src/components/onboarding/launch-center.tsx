@@ -28,6 +28,11 @@ import {
 } from '@/stores/onboarding-store'
 import { InlineFirstRequest, type TestKey } from './first-request'
 import { MODEL_TRIAL_QUERY_KEY } from '@/hooks/billing/use-model-trial'
+import {
+  applyTrialRefusal,
+  type ModelTrial,
+  type TrialUpdate,
+} from '@/lib/model-trial'
 import { BRAND_SANS, gatewayBase } from './shared'
 import {
   buildSnippets,
@@ -530,6 +535,30 @@ function ConsoleWizard({
   const goToStep = (id: string) =>
     navigate({ to: '/', search: (prev) => ({ ...prev, obStep: id }) })
 
+  // What a send learned about the free requests. The header count is exact
+  // and only moves `remaining`. A refusal moves the local state to what the
+  // gateway just said (exhausted, expired, paused) so the playground agrees
+  // with its own card at once, then the server's view is re-read. Either
+  // can un-complete the provider step, so the current step is pinned first
+  // to keep the user on the playground instead of auto-advancing away.
+  const onTrialUpdate = (update: TrialUpdate) => {
+    if (update.kind === 'remaining') {
+      const remaining = update.remaining
+      queryClient.setQueryData<ModelTrial | null>(MODEL_TRIAL_QUERY_KEY, (old) =>
+        old
+          ? { ...old, remaining, used: Math.max(0, old.granted - remaining) }
+          : old,
+      )
+      return
+    }
+    if (current && search.obStep !== current.id) goToStep(current.id)
+    if (update.kind === 'refused') {
+      queryClient.setQueryData<ModelTrial | null>(MODEL_TRIAL_QUERY_KEY, (old) =>
+        old ? applyTrialRefusal(old, update.reason) : old,
+      )
+    }
+    void queryClient.invalidateQueries({ queryKey: MODEL_TRIAL_QUERY_KEY })
+  }
 
   // Advance to the next step in order (used by the sandbox Skip action).
   const goToNextStep = () => {

@@ -239,6 +239,7 @@ describe('InlineFirstRequest', () => {
     ).toBeTruthy()
     fireEvent.click(screen.getByText('Send test request'))
     expect(await screen.findByText('Hi!')).toBeTruthy()
+    expect(onTrialUpdate).toHaveBeenCalledWith({ kind: 'remaining', remaining: 19 })
   })
 
   it('sends only the latest message on a free request', async () => {
@@ -293,11 +294,14 @@ describe('InlineFirstRequest', () => {
       .mockResolvedValueOnce(ok('Hello again'))
     vi.stubGlobal('fetch', fetchMock)
     configureProvider.mockResolvedValue({})
+    const onTrialUpdate = vi.fn()
     const { rerender } = renderRunner({
       model: 'gpt-5.4-mini',
-      trial: TRIAL,
+      trial: { ...TRIAL, remaining: 1, used: 19 },
       usingTrial: true,
+      onTrialUpdate,
     })
+    expect(screen.getAllByText(/1 free request left/).length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getByText('Send test request'))
 
@@ -309,6 +313,12 @@ describe('InlineFirstRequest', () => {
     expect(
       screen.getByText('Your key is used only for requests from this organization.'),
     ).toBeTruthy()
+    // The refusal is reported so the trial state moves with it, and the
+    // "N left" line never contradicts the card, even before the parent
+    // re-renders with the new state.
+    expect(onTrialUpdate).toHaveBeenCalledWith({ kind: 'refused', reason: 'exhausted' })
+    expect(screen.queryByText(/free requests? left/)).toBeNull()
+    expect(screen.getByText('Add your own key above to keep going.')).toBeTruthy()
 
     // The trial re-read comes back exhausted: no model to send to, but the
     // conversation and its inline card stay put.

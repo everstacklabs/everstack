@@ -3914,6 +3914,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		apis.EnableServerReflection()
 	}
 
+	if managedGateway {
+	}
+
 	// Auth Service proxy for managed (cloud) instances.
 	// Proxies browser auth, OAuth PKCE, and AuthService RPCs to the auth service.
 	// OAuth callbacks therefore set cookies on the instance's domain.

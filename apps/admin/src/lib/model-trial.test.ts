@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   addKeyCopy,
+  applyTrialRefusal,
   displayModelName,
   isRunningLow,
   ownKeyChip,
@@ -44,6 +45,28 @@ describe('trialRefusalFromCode', () => {
     expect(trialRefusalFromCode('spend_limit_exceeded')).toBeNull()
     expect(trialRefusalFromCode('model_trial_something_new')).toBeNull()
     expect(trialRefusalFromCode(undefined)).toBeNull()
+  })
+})
+
+describe('applyTrialRefusal', () => {
+  it('moves the local trial to the state the gateway just refused with', () => {
+    expect(applyTrialRefusal(trial, 'exhausted')).toMatchObject({
+      state: 'exhausted',
+      remaining: 0,
+      used: 20,
+    })
+    expect(applyTrialRefusal(trial, 'expired').state).toBe('expired')
+    expect(applyTrialRefusal(trial, 'paused').state).toBe('paused')
+    expect(applyTrialRefusal(trial, 'not_eligible')).toMatchObject({
+      state: 'not_eligible',
+      eligible: false,
+    })
+  })
+
+  it('leaves an active trial alone on input-shaped refusals', () => {
+    for (const reason of ['text_only', 'tools_unsupported', 'input_too_large', 'rate_limited'] as const) {
+      expect(applyTrialRefusal(trial, reason)).toEqual(trial)
+    }
   })
 })
 
