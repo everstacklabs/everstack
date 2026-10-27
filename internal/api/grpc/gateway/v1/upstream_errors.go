@@ -7,8 +7,9 @@ import (
 
 	"connectrpc.com/connect"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
-	"google.golang.org/grpc/codes"
+	spb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/anypb"
 )
 
 // providerErrorToConnect gives a provider failure a status the caller can act
@@ -72,11 +73,18 @@ func keyRotationError(first, last error) error {
 }
 
 // connectToGRPCError carries a Connect status across the classic gRPC server,
-// which only understands errors with a GRPCStatus method.
+// which only understands errors with a GRPCStatus method. The error details
+// travel too: grpc-gateway renders them on /v1, and the spend limit and model
+// trial refusals are recognised there by their google.rpc.ErrorInfo reason
+// (middleware.SpendLimitStatus answers 402, or 429 with Retry-After).
 func connectToGRPCError(err error) error {
 	var connectErr *connect.Error
-	if errors.As(err, &connectErr) {
-		return status.Error(codes.Code(connectErr.Code()), connectErr.Message())
+	if !errors.As(err, &connectErr) {
+		return err
 	}
-	return err
+	st := &spb.Status{Code: int32(connectErr.Code()), Message: connectErr.Message()}
+	for _, d := range connectErr.Details() {
+		st.Details = append(st.Details, &anypb.Any{TypeUrl: "type.googleapis.com/" + d.Type(), Value: d.Bytes()})
+	}
+	return status.ErrorProto(st)
 }
