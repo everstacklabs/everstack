@@ -29,6 +29,12 @@ vi.mock('@/lib/api-url', () => ({
   getApiBaseUrl: () => 'https://acme.eu-gra-1.everstack.ai',
 }))
 
+// Icons load over the network and would set state after the jsdom
+// environment is torn down; nothing here asserts on them.
+vi.mock('@everstack/ui/icons', () => ({
+  Iconify: { Icon: () => null },
+}))
+
 vi.mock('@/hooks/vault/use-providers', () => ({
   useConfigureProvider: () => ({
     mutateAsync: configureProvider,
