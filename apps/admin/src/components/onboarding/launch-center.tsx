@@ -1583,7 +1583,7 @@ function CodeHero({
             lineNumbers={false}
             // Session replay masks the panel while the real key is in it.
             {...(keyState === 'inlined' ? replayMask : {})}
-            className="text-[13px] leading-6 [&_.line]:whitespace-pre-wrap [&_.line]:[overflow-wrap:anywhere] [&_pre]:py-3"
+            className="text-[13px] leading-6 [&_.line]:min-h-6 [&_.line]:whitespace-pre-wrap [&_.line]:[overflow-wrap:anywhere] [&_pre]:py-3"
           >
             <CodeBlockContent
               language={grammar(item.language)}
