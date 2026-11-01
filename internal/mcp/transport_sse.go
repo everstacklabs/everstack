@@ -42,7 +42,7 @@ func newSSETransport(cfg ServerConfig) (*sseTransport, error) {
 	return &sseTransport{
 		baseURL: cfg.URL,
 		headers: headers,
-		client:  &http.Client{},
+		client:  newHTTPClient(0),
 		pending: make(map[string]chan *JsonRpcResponse),
 	}, nil
 }
