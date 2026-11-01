@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -11,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
-	"github.com/everstacklabs/everstack/internal/lib/httpcors"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/mcp"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -153,6 +152,9 @@ func (s *Server) handleOAuthInitiate(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "failed to store OAuth state")
 		return
 	}
+	if mcp.PublicEndpointsRequired() {
+		setOAuthBindingCookie(w, redirectURI, state, oauthStateTTLSeconds)
+	}
 
 	// Build authorization URL
 	q := authURL.Query()
@@ -180,7 +182,7 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Look up state from DB
+	// Consume the state: of two concurrent callbacks, only one finds the row.
 	var (
 		serverID      int64
 		tenantID      string
@@ -192,19 +194,25 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		expiresAt     time.Time
 	)
 	err := s.db.QueryRowContext(ctx,
-		`SELECT server_id, tenant_id, code_verifier, redirect_uri, token_endpoint, client_id, client_secret, expires_at
-		 FROM mcp_oauth_states WHERE state = $1`, state,
+		`DELETE FROM mcp_oauth_states WHERE state = $1
+		 RETURNING server_id, tenant_id, code_verifier, redirect_uri, token_endpoint, client_id, client_secret, expires_at`, state,
 	).Scan(&serverID, &tenantID, &codeVerifier, &redirectURI, &tokenEndpoint, &clientID, &clientSecret, &expiresAt)
 	if err != nil {
 		writeOAuthCallbackError(w, "Invalid or expired OAuth state")
 		return
 	}
 
-	// A signed-in browser belonging to another tenant must not complete this
-	// flow: its authorization would land on the initiating tenant's server.
-	if sessionTenant := contextkeys.ExtractTenantID(ctx); sessionTenant != "" && sessionTenant != tenantID {
-		writeOAuthCallbackError(w, "Invalid or expired OAuth state")
-		return
+	// Only the browser that started the flow may finish it. Otherwise a tenant
+	// could send anyone its authorization link and collect their tokens on its
+	// own server. Enforced where tenants share a gateway: a self-hosted UI may
+	// sit on a different host from the API, where this cookie would not arrive.
+	if mcp.PublicEndpointsRequired() {
+		c, cookieErr := r.Cookie(oauthBindingCookieName(redirectURI))
+		if cookieErr != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
+			writeOAuthCallbackError(w, "Please start the authorization again from the dashboard")
+			return
+		}
+		setOAuthBindingCookie(w, redirectURI, "", -1)
 	}
 
 	// Check expiry
@@ -212,10 +220,6 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		writeOAuthCallbackError(w, "OAuth state has expired")
 		return
 	}
-
-	// Delete used state
-	_, _ = s.db.ExecContext(ctx,
-		`DELETE FROM mcp_oauth_states WHERE state = $1`, state)
 
 	// Exchange code for tokens
 	tokens, err := mcp.ExchangeCode(ctx, tokenEndpoint, code, codeVerifier, redirectURI, clientID, clientSecret)
@@ -356,9 +360,35 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// oauthStateTTLSeconds matches the expires_at default on mcp_oauth_states.
+const oauthStateTTLSeconds = 600
+
+// oauthBindingCookieName uses the __Host- prefix on https so a sibling tenant
+// subdomain can't plant the cookie with Domain=.
+func oauthBindingCookieName(redirectURI string) string {
+	if strings.HasPrefix(redirectURI, "https://") {
+		return "__Host-evs_mcp_oauth"
+	}
+	return "evs_mcp_oauth"
+}
+
+// setOAuthBindingCookie remembers the state in the initiating browser. Lax is
+// what lets it travel on the authorization server's redirect back.
+func setOAuthBindingCookie(w http.ResponseWriter, redirectURI, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthBindingCookieName(redirectURI),
+		Value:    value,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   strings.HasPrefix(redirectURI, "https://"),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
 // callbackBaseAllowed decides where an authorization code may be sent. The
 // value comes from the request body, so on a gateway shared between tenants it
-// must be this gateway or a configured dashboard origin.
+// must be this gateway, which is also the only host the binding cookie reaches.
 func callbackBaseAllowed(r *http.Request, base string) bool {
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
@@ -368,7 +398,7 @@ func callbackBaseAllowed(r *http.Request, base string) bool {
 	if !mcp.PublicEndpointsRequired() {
 		return true
 	}
-	return strings.EqualFold(u.Host, r.Host) || httpcors.PolicyFromEnv().Allows(base)
+	return strings.EqualFold(u.Host, r.Host)
 }
 
 // writeOAuthCallbackError renders the popup's error page. json.Marshal escapes

@@ -61,6 +61,7 @@ export function RegisterMcpServerDialog({ open, onOpenChange }: RegisterMcpServe
 
     // Listen for OAuth popup completion
     const handleOAuthMessage = useCallback((event: MessageEvent) => {
+        if (event.origin !== window.location.origin) return
         if (event.data?.type === 'mcp-oauth-success') {
             setOauthPending(false)
             toast.success('OAuth authorization successful')

@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,15 +28,18 @@ func oauthTestServer(t *testing.T) (*Server, sqlmock.Sqlmock) {
 }
 
 func expectStateLookup(mock sqlmock.Sqlmock, tokenEndpoint string) {
-	mock.ExpectQuery(regexp.QuoteMeta(`FROM mcp_oauth_states WHERE state = $1`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`DELETE FROM mcp_oauth_states WHERE state = $1`)).
 		WithArgs("st").
 		WillReturnRows(sqlmock.NewRows([]string{"server_id", "tenant_id", "code_verifier", "redirect_uri", "token_endpoint", "client_id", "client_secret", "expires_at"}).
 			AddRow(int64(7), "tenant-a", "verifier", "https://gw/mcp/oauth/callback", tokenEndpoint, "cid", "", time.Now().Add(time.Hour)))
 }
 
-func callback(s *Server, ctx context.Context) *httptest.ResponseRecorder {
+func callback(s *Server, ctx context.Context, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/mcp/oauth/callback?code=c&state=st", nil).WithContext(ctx)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
 	s.handleOAuthCallback(rec, req)
 	return rec
 }
@@ -54,7 +56,6 @@ func TestOAuthCallback_TokenEndpointBodyNeverRendered(t *testing.T) {
 
 	s, mock := oauthTestServer(t)
 	expectStateLookup(mock, token.URL)
-	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM mcp_oauth_states`)).WillReturnResult(sqlmock.NewResult(0, 1))
 
 	rec := callback(s, context.Background())
 	if rec.Code != http.StatusBadRequest {
@@ -74,25 +75,75 @@ func TestWriteOAuthCallbackError_EscapesBothContexts(t *testing.T) {
 	}
 }
 
-// Another tenant's signed-in browser can't complete a flow, and the code is
-// never exchanged.
-func TestOAuthCallback_RefusesOtherTenantsSession(t *testing.T) {
-	var hits atomic.Int32
-	token := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-	defer token.Close()
+// On a shared gateway a browser that didn't start the flow can't finish it,
+// even a signed-out one. The refusal text is the assertion: the egress guard
+// would also stop this loopback token endpoint, so a request count proves nothing.
+func TestOAuthCallback_RefusesBrowserThatDidNotInitiate(t *testing.T) {
+	defer mcp.SetPublicEndpointsForTest(true)()
+
+	for name, cookies := range map[string][]*http.Cookie{
+		"no cookie":     nil,
+		"other state":   {{Name: "__Host-evs_mcp_oauth", Value: "other"}},
+		"non-host name": {{Name: "evs_mcp_oauth", Value: "st"}},
+	} {
+		s, mock := oauthTestServer(t)
+		expectStateLookup(mock, "http://127.0.0.1:1/token")
+		if got := callback(s, context.Background(), cookies...).Body.String(); !strings.Contains(got, "start the authorization again") {
+			t.Fatalf("%s: not refused:\n%s", name, got)
+		}
+	}
+}
+
+// The initiating browser completes the flow on the real path: initiate sets the
+// cookie and the callback accepts it. The switch flips after discovery because
+// the egress guard it also controls would refuse this loopback test server.
+func TestOAuthBinding_InitiatingBrowserCompletes(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "oauth-authorization-server"):
+			restore := mcp.SetPublicEndpointsForTest(true)
+			t.Cleanup(restore)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"authorization_endpoint": srv.URL + "/authorize",
+				"token_endpoint":         srv.URL + "/token",
+			})
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
 
 	s, mock := oauthTestServer(t)
-	expectStateLookup(mock, token.URL)
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT url FROM mcp_servers`)).
+		WillReturnRows(sqlmock.NewRows([]string{"url"}).AddRow(srv.URL))
+	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO mcp_oauth_states`)).WillReturnResult(sqlmock.NewResult(0, 1))
 
-	rec := callback(s, contextkeys.WithTenantID(context.Background(), "tenant-b"))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d", rec.Code)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "https://gw.example.com/mcp/oauth/initiate",
+		strings.NewReader(`{"server_id":"7","callback_base_url":"https://gw.example.com"}`)).
+		WithContext(contextkeys.WithTenantID(context.Background(), "tenant-a"))
+	s.handleOAuthInitiate(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initiate status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if hits.Load() != 0 {
-		t.Fatalf("code exchanged %d times", hits.Load())
+
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("cookies = %v", cookies)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
+	c := cookies[0]
+	if c.Name != "__Host-evs_mcp_oauth" || !c.Secure || !c.HttpOnly || c.Path != "/" || c.Domain != "" || c.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("binding cookie = %+v", c)
+	}
+
+	// The cookie passes when it carries the callback's state. The egress guard
+	// then refuses the loopback token endpoint, so reaching the exchange is the
+	// proof; token writes are covered by TestOAuthTokenWrites_ScopedToTenant.
+	expectStateLookup(mock, srv.URL+"/token")
+	got := callback(s, context.Background(), &http.Cookie{Name: c.Name, Value: "st"}).Body.String()
+	if !strings.Contains(got, "Token exchange failed") {
+		t.Fatalf("callback did not reach the token exchange:\n%s", got)
 	}
 }
 
@@ -104,7 +155,6 @@ func TestOAuthTokenWrites_ScopedToTenant(t *testing.T) {
 
 	s, mock := oauthTestServer(t)
 	expectStateLookup(mock, token.URL)
-	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM mcp_oauth_states`)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(`WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL`)).
 		WithArgs(sqlmock.AnyArg(), int64(7), "tenant-a").
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -156,7 +206,6 @@ func TestOAuthInitiate_RefusesNonWebAuthorizationEndpoint(t *testing.T) {
 }
 
 func TestCallbackBaseAllowed(t *testing.T) {
-	t.Setenv("EVS_CORS_ALLOWED_ORIGINS", "https://app.example.com")
 	req := httptest.NewRequest(http.MethodPost, "https://gw.example.com/mcp/oauth/initiate", nil)
 
 	for _, tc := range []struct {
@@ -164,7 +213,8 @@ func TestCallbackBaseAllowed(t *testing.T) {
 		managed, selfed bool
 	}{
 		{"https://gw.example.com", true, true},
-		{"https://app.example.com", true, true},
+		{"https://GW.example.com", true, true},
+		{"https://app.example.com", false, true},
 		{"https://attacker.example", false, true},
 		{"http://localhost:3000", false, true},
 		{"javascript:alert(1)", false, false},
