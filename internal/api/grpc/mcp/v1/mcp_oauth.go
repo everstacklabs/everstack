@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/httpcors"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/mcp"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -80,6 +84,15 @@ func (s *Server) handleOAuthInitiate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The browser opens this URL from the dashboard's origin and the server
+	// that supplied it is tenant-chosen, so anything but a web URL (javascript:
+	// and friends) stops here.
+	authURL, err := url.Parse(discovery.AuthorizationEndpoint)
+	if err != nil || (authURL.Scheme != "https" && authURL.Scheme != "http") || authURL.Host == "" {
+		writeJSONError(w, http.StatusBadGateway, "OAuth discovery returned an unusable authorization endpoint")
+		return
+	}
+
 	// Generate PKCE pair
 	verifier, challenge, err := mcp.GeneratePKCE()
 	if err != nil {
@@ -103,6 +116,10 @@ func (s *Server) handleOAuthInitiate(w http.ResponseWriter, r *http.Request) {
 			scheme = "http"
 		}
 		callbackBase = fmt.Sprintf("%s://%s", scheme, r.Host)
+	}
+	if !callbackBaseAllowed(r, callbackBase) {
+		writeJSONError(w, http.StatusBadRequest, "callback_base_url is not allowed")
+		return
 	}
 	redirectURI := callbackBase + "/mcp/oauth/callback"
 
@@ -132,16 +149,12 @@ func (s *Server) handleOAuthInitiate(w http.ResponseWriter, r *http.Request) {
 		tenantID, serverID, state, verifier, redirectURI, discovery.TokenEndpoint, clientID, clientSecret,
 	)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to store OAuth state: %v", err))
+		logger.Error("failed to store OAuth state", "error", err, "server_id", serverID)
+		writeJSONError(w, http.StatusInternalServerError, "failed to store OAuth state")
 		return
 	}
 
 	// Build authorization URL
-	authURL, err := url.Parse(discovery.AuthorizationEndpoint)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "invalid authorization endpoint")
-		return
-	}
 	q := authURL.Query()
 	q.Set("response_type", "code")
 	q.Set("client_id", clientID)
@@ -187,6 +200,13 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A signed-in browser belonging to another tenant must not complete this
+	// flow: its authorization would land on the initiating tenant's server.
+	if sessionTenant := contextkeys.ExtractTenantID(ctx); sessionTenant != "" && sessionTenant != tenantID {
+		writeOAuthCallbackError(w, "Invalid or expired OAuth state")
+		return
+	}
+
 	// Check expiry
 	if time.Now().After(expiresAt) {
 		writeOAuthCallbackError(w, "OAuth state has expired")
@@ -201,7 +221,9 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	tokens, err := mcp.ExchangeCode(ctx, tokenEndpoint, code, codeVerifier, redirectURI, clientID, clientSecret)
 	if err != nil {
 		logger.Error("OAuth code exchange failed", "error", err, "server_id", serverID)
-		writeOAuthCallbackError(w, fmt.Sprintf("Token exchange failed: %v", err))
+		// The error carries the token endpoint's response body, which a
+		// tenant-chosen server controls. It stays in the log.
+		writeOAuthCallbackError(w, "Token exchange failed")
 		return
 	}
 
@@ -222,8 +244,8 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 
 	_, err = s.db.ExecContext(ctx,
 		`UPDATE mcp_servers SET auth_type = 'oauth2', auth_config = $1, updated_at = NOW()
-		 WHERE id = $2 AND deleted_at IS NULL`,
-		string(authConfigJSON), serverID,
+		 WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL`,
+		string(authConfigJSON), serverID, tenantID,
 	)
 	if err != nil {
 		logger.Error("failed to update server auth config", "error", err, "server_id", serverID)
@@ -313,8 +335,8 @@ func (s *Server) makeTokenUpdateCallback(serverID int64, tenantID string) func(*
 
 		_, err := s.db.ExecContext(s.ctx,
 			`UPDATE mcp_servers SET auth_config = $1, updated_at = NOW()
-			 WHERE id = $2 AND deleted_at IS NULL`,
-			string(authConfigJSON), serverID,
+			 WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL`,
+			string(authConfigJSON), serverID, tenantID,
 		)
 		if err != nil {
 			logger.Error("failed to persist refreshed tokens", "error", err, "server_id", serverID)
@@ -334,7 +356,25 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// callbackBaseAllowed decides where an authorization code may be sent. The
+// value comes from the request body, so on a gateway shared between tenants it
+// must be this gateway or a configured dashboard origin.
+func callbackBaseAllowed(r *http.Request, base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if !mcp.PublicEndpointsRequired() {
+		return true
+	}
+	return strings.EqualFold(u.Host, r.Host) || httpcors.PolicyFromEnv().Allows(base)
+}
+
+// writeOAuthCallbackError renders the popup's error page. json.Marshal escapes
+// <, > and &, which keeps the message inside the script string.
 func writeOAuthCallbackError(w http.ResponseWriter, msg string) {
+	jsMsg, _ := json.Marshal(msg)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusBadRequest)
 	fmt.Fprintf(w, `<!DOCTYPE html>
@@ -343,11 +383,11 @@ func writeOAuthCallbackError(w http.ResponseWriter, msg string) {
 <p>Authorization failed: %s</p>
 <script>
   if (window.opener) {
-    window.opener.postMessage({ type: 'mcp-oauth-error', error: %q }, '*');
+    window.opener.postMessage({ type: 'mcp-oauth-error', error: %s }, '*');
   }
   setTimeout(function() { window.close(); }, 3000);
 </script>
-</body></html>`, msg, msg)
+</body></html>`, html.EscapeString(msg), jsMsg)
 }
 
 // reRegisterServerContext is a minimal interface to pass either context.Context
