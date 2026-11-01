@@ -6,10 +6,13 @@ import {
 import { useConfiguredProviders } from '@/hooks/vault/use-providers'
 import { useApiKeys } from '@/hooks/vault/use-api-keys'
 import { useAgents } from '@/hooks/deployments/use-agents'
+import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 import {
   isUsableProvider,
+  pickServableModel,
   pickTestModel,
+  type ServableModels,
   type TestModel,
   type TestModelProvider,
 } from '@/lib/first-request'
@@ -29,6 +32,7 @@ export interface OnboardingLaunchStep extends OnboardingStep {
 }
 
 const EMPTY_PROVIDERS: TestModelProvider[] = []
+const EMPTY_SERVABLE: ServableModels[] = []
 
 /**
  * Resolves which launch step the wizard shows. A step pinned in the URL
@@ -64,14 +68,23 @@ export function useOnboarding() {
     () => (providersData?.providers ?? EMPTY_PROVIDERS).filter(isUsableProvider),
     [providersData],
   )
-  const hasProvider = usableProviders.length > 0
-  const hasOpenAI = usableProviders.some((p) => p.catalog?.name === 'openai')
+  // What the gateway itself says it can route (the data behind /v1/models).
+  // Covers providers configured through YAML rather than the console, which
+  // ListConfiguredProviders does not see.
+  const { data: servableModels } = useGatewayModels()
   // Cheap model for whichever provider is connected; drives the in-console
-  // test request and the gateway quickstart snippet.
+  // test request and the gateway quickstart snippet. Null means nothing is
+  // routable yet, and no test request is attempted.
   const testModel: TestModel | null = useMemo(
-    () => pickTestModel(usableProviders),
-    [usableProviders],
+    () =>
+      pickTestModel(usableProviders) ??
+      pickServableModel(servableModels ?? EMPTY_SERVABLE),
+    [usableProviders, servableModels],
   )
+  const hasProvider = testModel !== null
+  const hasOpenAI =
+    usableProviders.some((p) => p.catalog?.name === 'openai') ||
+    testModel?.provider === 'openai'
 
   // Step 2: Agent created
   const { data: agents, isLoading: agentsLoading } = useAgents()

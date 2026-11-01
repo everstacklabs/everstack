@@ -33,7 +33,6 @@ function renderRunner(props: Partial<Parameters<typeof InlineFirstRequest>[0]>) 
     <InlineFirstRequest
       activePath="gateway"
       firstAgentId={null}
-      hasProvider
       model="@openai/gpt-4.1-mini"
       testKey={{ id: 'key-1', secret: 'sk-test-key' }}
       onKey={onKey}
@@ -52,14 +51,14 @@ describe('InlineFirstRequest', () => {
     deleteKey.mockReset()
   })
 
-  it('points to the provider page instead of sending when none is configured', () => {
+  it('points to the provider page instead of sending when nothing is routable', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    renderRunner({ hasProvider: false })
+    renderRunner({ model: null })
 
-    expect(screen.getByText('No model provider configured')).toBeTruthy()
+    expect(screen.getByText('No model to send to yet')).toBeTruthy()
     expect(screen.queryByText('Send test request')).toBeNull()
-    fireEvent.click(screen.getByText('Add a provider'))
+    fireEvent.click(screen.getByText('Connect a provider'))
     expect(navigate).toHaveBeenCalledWith({ to: '/vault/llm-providers' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -122,9 +121,45 @@ describe('InlineFirstRequest', () => {
     expect(
       await screen.findByText('Your provider rejected its API key'),
     ).toBeTruthy()
+    expect(screen.getByText(/Anthropic refused the key/)).toBeTruthy()
+    // The gateway's own words are kept behind the details disclosure.
+    expect(screen.getByText(/Gateway response \(500\)/)).toBeTruthy()
     expect(screen.getByText(/rejected the configured API key/)).toBeTruthy()
     fireEvent.click(screen.getByText('Open providers'))
     expect(navigate).toHaveBeenCalledWith({ to: '/vault/llm-providers' })
+  })
+
+  it('names the model and the fix when the gateway cannot route it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code: null,
+                message:
+                  'model not found: gpt-4.1-mini (no provider found for model (model may not be activated or configured))',
+                param: null,
+                type: 'invalid_request_error',
+              },
+            }),
+            { status: 404 },
+          ),
+      ),
+    )
+    renderRunner({})
+
+    fireEvent.click(screen.getByText('Send test request'))
+
+    expect(
+      await screen.findByText('gpt-4.1-mini is not available here'),
+    ).toBeTruthy()
+    expect(screen.getByText(/No connected provider serves gpt-4.1-mini/)).toBeTruthy()
+    // The raw JSON only lives behind the closed details disclosure.
+    const raw = screen.getByText(/"invalid_request_error"/)
+    expect(raw.closest('details')?.open).toBe(false)
+    expect(screen.getByText('Open providers')).toBeTruthy()
   })
 
   it('revokes the rejected key before offering a fresh one', async () => {

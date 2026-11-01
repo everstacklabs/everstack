@@ -3,15 +3,16 @@
 // something a first-time user can act on. Kept free of React so the request
 // and error mapping can be unit tested without rendering the launch center.
 
-// Smallest generally available chat model per catalog provider. A test request
-// only has to prove the route works, so it should cost next to nothing.
-const CHEAP_TEST_MODELS: Record<string, string> = {
-  openai: 'gpt-4.1-mini',
-  anthropic: 'claude-haiku-4-5',
-  google: 'gemini-2.5-flash-lite',
-  groq: 'llama-3.1-8b-instant',
-  mistral: 'mistral-small-latest',
-  deepseek: 'deepseek-chat',
+// Cheap, fast chat models per catalog provider, best first. A test request
+// only has to prove the route works, so it should cost next to nothing. The
+// first one the provider has enabled wins; otherwise the first enabled model.
+const CHEAP_TEST_MODELS: Record<string, readonly string[]> = {
+  openai: ['gpt-5.4-mini', 'gpt-5-mini', 'gpt-4.1-mini'],
+  anthropic: ['claude-haiku-4-5', 'claude-haiku-4-5-20251001', 'claude-haiku-4.5'],
+  google: ['gemini-2.5-flash-lite'],
+  groq: ['llama-3.1-8b-instant'],
+  mistral: ['mistral-small-latest'],
+  deepseek: ['deepseek-chat'],
 }
 
 // The slice of a provider row (ProviderStatus) the picker reads.
@@ -21,11 +22,19 @@ export interface TestModelProvider {
   configuration?: { enabledModels?: string[] }
 }
 
+// The slice of the gateway's ListModels reply (ProviderModels) the picker reads.
+export interface ServableModels {
+  provider: string
+  models: string[]
+}
+
 // "config" is a placeholder entry the provider sheet also filters out.
+function cleanModels(models: readonly string[] | undefined): string[] {
+  return (models ?? []).filter((m) => m.trim().toLowerCase() !== 'config')
+}
+
 function enabledModels(p: TestModelProvider): string[] {
-  return (p.configuration?.enabledModels ?? []).filter(
-    (m) => m.trim().toLowerCase() !== 'config',
-  )
+  return cleanModels(p.configuration?.enabledModels)
 }
 
 /**
@@ -43,15 +52,19 @@ export interface TestModel {
   model: string
 }
 
+function cheapest(provider: string, enabled: readonly string[]): string | null {
+  if (enabled.length === 0) return null
+  const preferred = CHEAP_TEST_MODELS[provider] ?? []
+  return preferred.find((m) => enabled.includes(m)) ?? enabled[0]
+}
+
 function modelFor(p: TestModelProvider): TestModel | null {
   const provider = p.catalog?.name
   if (!provider || !isUsableProvider(p)) return null
-  const enabled = enabledModels(p)
   // The gateway only routes enabled models, so the cheap pick is used only
   // when it is enabled for this provider.
-  const cheap = CHEAP_TEST_MODELS[provider]
-  const name = cheap && enabled.includes(cheap) ? cheap : enabled[0]
-  return { provider, model: `@${provider}/${name}` }
+  const name = cheapest(provider, enabledModels(p))
+  return name ? { provider, model: `@${provider}/${name}` } : null
 }
 
 /**
@@ -75,24 +88,58 @@ export function pickTestModel(
   return null
 }
 
+/**
+ * Same choice, read from what the gateway says it can serve (ListModels, the
+ * data behind /v1/models). Covers instances whose providers come from YAML
+ * config rather than the console, where ListConfiguredProviders is empty.
+ */
+export function pickServableModel(
+  servable: readonly ServableModels[],
+): TestModel | null {
+  const rows = servable
+    .map((s) => ({ provider: s.provider.toLowerCase(), models: cleanModels(s.models) }))
+    .filter((s) => s.provider && s.models.length > 0)
+  const ordered = [
+    ...Object.keys(CHEAP_TEST_MODELS)
+      .map((name) => rows.find((r) => r.provider === name))
+      .filter((r): r is NonNullable<typeof r> => r !== undefined),
+    ...rows,
+  ]
+  for (const row of ordered) {
+    const name = cheapest(row.provider, row.models)
+    if (name) return { provider: row.provider, model: `@${row.provider}/${name}` }
+  }
+  return null
+}
+
 export type TestRequestErrorKind =
   | 'no-provider'
   | 'key-rejected'
   | 'provider-auth'
   | 'model-unavailable'
+  | 'plan-limit'
   | 'rate-limited'
   | 'unreachable'
   | 'failed'
 
+export interface TestRequestFailure {
+  ok: false
+  kind: TestRequestErrorKind
+  // Plain-language headline and next step; never the gateway's raw body.
+  title: string
+  detail: string
+  status?: number
+  // The gateway's own error code when it sent one (e.g. "spend_limit_exceeded").
+  code?: string
+  // Seconds to wait, from a 429's Retry-After header.
+  retryAfterSeconds?: number
+  // The gateway's reply, for an optional details disclosure.
+  raw?: string
+}
+
 export type TestRequestResult =
   | { ok: true; reply: string; model: string; latencyMs: number }
-  | {
-      ok: false
-      kind: TestRequestErrorKind
-      title: string
-      detail: string
-      status?: number
-    }
+  | TestRequestFailure
 
 // Pulls the human message out of the gateway's OpenAI-style envelope
 // ({"error":{"message"}}), the native {"message"} shape, or plain text.
@@ -111,25 +158,69 @@ export function gatewayErrorMessage(raw: string): string {
   return text
 }
 
+// The gateway's machine-readable error code, if the body carries one.
+export function gatewayErrorCode(raw: string): string | undefined {
+  try {
+    const code = JSON.parse(raw)?.error?.code
+    return typeof code === 'string' && code ? code : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// Pretty-prints a JSON body for the details disclosure; leaves text alone.
+function prettyRaw(raw: string): string | undefined {
+  const text = raw.trim()
+  if (!text) return undefined
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2).slice(0, 2000)
+  } catch {
+    return text.slice(0, 2000)
+  }
+}
+
+function parseRetryAfter(value: string | null | undefined): number | undefined {
+  if (!value) return undefined
+  const seconds = Number(value)
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : undefined
+}
+
+// Model name without the "@provider/" routing prefix, for copy.
+export function bareModel(model: string | undefined): string | undefined {
+  return model?.replace(/^@[^/]+\//, '') || undefined
+}
+
+function titleCase(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+export interface DescribeErrorContext {
+  // The model the request asked for, named in the copy when it cannot route.
+  requestedModel?: string
+  retryAfter?: string | null
+}
+
 /**
- * Maps a failed gateway response to a plain-language title plus the
- * gateway's own message, so the UI can offer the matching next step.
+ * Maps a failed gateway response to a plain-language title and next step.
+ * The gateway's own message never becomes the headline; it is kept in `raw`
+ * for a details disclosure.
  */
 export function describeTestRequestError(
   status: number,
   raw: string,
-): Extract<TestRequestResult, { ok: false }> {
+  context: DescribeErrorContext = {},
+): TestRequestFailure {
   const message = gatewayErrorMessage(raw).slice(0, 300)
   const lower = message.toLowerCase()
-  const detail = message || `The gateway answered with status ${status}.`
+  const code = gatewayErrorCode(raw)
+  const base = { ok: false as const, status, code, raw: prettyRaw(raw) }
 
   if (status === 412 || lower.includes('no providers configured')) {
     return {
-      ok: false,
+      ...base,
       kind: 'no-provider',
       title: 'No model provider configured',
       detail: 'Add a provider key so the gateway has a model to route to.',
-      status,
     }
   }
   // The gateway reports a provider rejecting its configured key as
@@ -139,23 +230,23 @@ export function describeTestRequestError(
     lower.includes('rejected the configured api key') ||
     (lower.includes('upstream provider') && lower.includes('api key'))
   ) {
+    const provider = /upstream provider \(([a-z0-9_-]+)\)/i.exec(message)?.[1]
     return {
-      ok: false,
+      ...base,
       kind: 'provider-auth',
       title: 'Your provider rejected its API key',
-      detail,
-      status,
+      detail: `${provider ? titleCase(provider) : 'The provider'} refused the key configured on this instance. Check the key under Providers, then try again.`,
     }
   }
   // 401 means the gateway did not accept our API key (unknown, revoked or
   // deleted). A 403 is a permission or plan refusal, not a bad key.
   if (status === 401) {
     return {
-      ok: false,
+      ...base,
       kind: 'key-rejected',
       title: 'This API key was not accepted',
-      detail,
-      status,
+      detail:
+        'The gateway did not recognise the key used for this request. Create a new onboarding key and send again.',
     }
   }
   if (
@@ -166,31 +257,46 @@ export function describeTestRequestError(
         lower.includes('does not exist') ||
         lower.includes('unknown')))
   ) {
+    const model = bareModel(context.requestedModel)
     return {
-      ok: false,
+      ...base,
       kind: 'model-unavailable',
-      title: 'That model is not available',
-      detail,
-      status,
+      title: model ? `${model} is not available here` : 'Model not available',
+      detail: `No connected provider serves ${model ?? 'this model'}. Enable it under the provider that hosts it, or connect that provider, then send again.`,
+    }
+  }
+  if (status === 402) {
+    return {
+      ...base,
+      title: 'Spend or plan limit reached',
     }
   }
   if (status === 429) {
+    const retryAfterSeconds = parseRetryAfter(context.retryAfter)
     return {
-      ok: false,
+      ...base,
       kind: 'rate-limited',
-      detail,
-      status,
+      title: 'Rate limit reached',
+      detail: retryAfterSeconds
+        ? `Too many requests in a short time. Try again in ${retryAfterSeconds} second${retryAfterSeconds === 1 ? '' : 's'}.`
+        : 'Too many requests in a short time. Wait a moment, then try again.',
+      retryAfterSeconds,
+    }
+  }
+  if (status >= 500) {
+    return {
+      ...base,
+      kind: 'failed',
+      title: 'The provider did not complete the request',
+      detail:
+        'The upstream provider returned an error. Try again in a moment; if it keeps failing, check the provider under Providers.',
     }
   }
   return {
-    ok: false,
+    ...base,
     kind: 'failed',
-    title:
-      status >= 500
-        ? 'The provider did not complete the request'
-        : 'The request was rejected',
-    detail,
-    status,
+    title: 'The request was rejected',
+    detail: `The gateway answered with status ${status}. Open the details below for its reply.`,
   }
 }
 
@@ -250,7 +356,12 @@ export async function sendTestRequest({
   }
   const raw = await res.text()
   const latencyMs = Math.round(now() - started)
-  if (!res.ok) return describeTestRequestError(res.status, raw)
+  if (!res.ok) {
+    return describeTestRequestError(res.status, raw, {
+      requestedModel,
+      retryAfter: res.headers.get('retry-after'),
+    })
+  }
 
   let reply = raw
   let model = requestedModel ?? ''

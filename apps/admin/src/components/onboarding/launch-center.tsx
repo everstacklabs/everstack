@@ -28,18 +28,28 @@ import {
 } from '@/stores/onboarding-store'
 import { InlineFirstRequest, type TestKey } from './first-request'
 import { BRAND_SANS, gatewayBase } from './shared'
+import {
+  buildSnippets,
+  KEY_PLACEHOLDER,
+  SNIPPET_TABS,
+  type LangSnippets,
+  type SnippetLang,
+} from './snippets'
 
 const {
   Tabs,
   TabsList,
   TabsTrigger,
-  TabsContent,
   CodeBlock,
   CodeBlockBody,
   CodeBlockContent,
   CodeBlockCopyButton,
   CodeBlockItem,
 } = ui
+
+// Shiki themes for the quickstart panel: a light grammar on the light theme
+// (the panel's brand-main-950 surface turns white there), mocha on dark.
+const CODE_THEMES = { light: 'github-light', dark: 'catppuccin-mocha' }
 
 type LaunchPathConfig = {
   id: OnboardingPath
@@ -94,18 +104,10 @@ const PROVIDERS = [
   { name: 'groq', label: 'Groq', icon: 'simple-icons:groq' },
 ]
 
-type LangKey = 'curl' | 'node' | 'go' | 'python'
-type LangSnippets = Record<LangKey, string>
-
-const CODE_TABS: { value: LangKey; label: string; language: string }[] = [
-  { value: 'curl', label: 'cURL', language: 'bash' },
-  { value: 'node', label: 'Node', language: 'typescript' },
-  { value: 'go', label: 'Go', language: 'go' },
-  { value: 'python', label: 'Python', language: 'python' },
-]
-
+// Model a starter agent is created with when the instance has no routable
+// model yet (agent creation sends no request, so a placeholder is harmless).
 function defaultModel(hasOpenAI: boolean): string {
-  return hasOpenAI ? '@openai/gpt-4o' : '@anthropic/claude-sonnet-4-20250514'
+  return hasOpenAI ? '@openai/gpt-5.4-mini' : '@anthropic/claude-haiku-4-5'
 }
 
 // One-click starter agents. Each pre-fills a coherent name + instructions so a
@@ -210,135 +212,6 @@ const AGENT_TEMPLATES: AgentTemplate[] = [
   },
 ]
 
-// curl + the real Everstack SDKs (@everstack/node, everstack-go, everstack
-// python). The key is never inlined as plaintext: snippets keep the
-// <YOUR_KEY> placeholder and the real key lives in the click-to-reveal pill.
-// cURL authenticates with the x-evs-api-key header (the gateway looks for the
-// api-key header, not a Bearer token).
-function buildSnippets(
-  activePath: OnboardingPath,
-  firstAgentId: string | null,
-  model: string,
-): LangSnippets {
-  const base = gatewayBase()
-  const key = '<YOUR_KEY>'
-
-  if (activePath === 'gateway') {
-    return {
-      curl: `curl ${base}/v1/chat/completions \\
-  -H "x-evs-api-key: ${key}" \\
-  -H "Content-Type: application/json" \\
-  -d '{"model":"${model}","messages":[{"role":"user","content":"Say hello from Everstack"}]}'`,
-      node: `import Everstack from "@everstack/node"
-
-const client = new Everstack({
-  apiKey: "${key}",
-  baseUrl: "${base}",
-})
-
-const res = await client.chat.completions.create({
-  model: "${model}",
-  messages: [{ role: "user", content: "Say hello from Everstack" }],
-})
-
-console.log(res.choices[0].message.content)`,
-      go: `package main
-
-import (
-	"context"
-	"fmt"
-
-	everstack "github.com/everstacklabs/everstack-go"
-)
-
-func main() {
-	client := everstack.NewClient("${key}", everstack.WithBaseURL("${base}"))
-
-	res, err := client.Chat.Completions.Create(context.Background(), &everstack.ChatCompletionParams{
-		Model: "${model}",
-		Messages: []everstack.Message{
-			{Role: "user", Content: "Say hello from Everstack"},
-		},
-	})
-	if err != nil {
-		panic(err)
-	}
-
-	fmt.Println(*res.Choices[0].Message.Content)
-}`,
-      python: `from everstack import Everstack
-
-client = Everstack(api_key="${key}", base_url="${base}")
-
-res = client.chat.completions.create(
-    model="${model}",
-    messages=[{"role": "user", "content": "Say hello from Everstack"}],
-)
-print(res.choices[0].message.content)`,
-    }
-  }
-
-  const agentId = firstAgentId ?? '<AGENT_ID>'
-  const agentUrl = `${base}/v1/deploy/${agentId}/invoke`
-  return {
-    node: `import Everstack from "@everstack/node"
-
-const client = new Everstack({
-  apiKey: "${key}",
-  baseUrl: "${base}",
-})
-
-const session = await client.agents.sessions.create({ agentId: "${agentId}" })
-
-const turn = await client.agents.sessions.runTurn({
-  sessionId: session.session.id,
-  input: "Say hello from Everstack",
-})
-
-console.log(turn.outputText)`,
-    go: `package main
-
-import (
-	"context"
-	"fmt"
-
-	everstack "github.com/everstacklabs/everstack-go"
-)
-
-func main() {
-	client := everstack.NewClient("${key}", everstack.WithBaseURL("${base}"))
-	ctx := context.Background()
-
-	session, err := client.Agents.Sessions.Create(ctx, map[string]any{
-		"agent_id": "${agentId}",
-	})
-	if err != nil {
-		panic(err)
-	}
-
-	result, err := client.Agents.Sessions.RunTurn(ctx, session["id"].(string), map[string]any{
-		"message": "Say hello from Everstack",
-	})
-	if err != nil {
-		panic(err)
-	}
-
-	fmt.Println(result)
-}`,
-    python: `from everstack import Everstack
-
-client = Everstack(api_key="${key}", base_url="${base}")
-
-session = client.agents.sessions.create(agent_id="${agentId}")
-
-res = client.agents.sessions.send_message(
-    session_id=session["id"],
-    message="Say hello from Everstack",
-)
-print(res)`,
-  }
-}
-
 export function LaunchCenter() {
   const navigate = useNavigate()
   const {
@@ -349,7 +222,6 @@ export function LaunchCenter() {
     firstAgentId,
     firstAgent,
     hasOpenAI,
-    hasProvider,
     testModel,
   } = useOnboarding()
   const selectPath = useOnboardingStore((s) => s.selectPath)
@@ -386,7 +258,9 @@ export function LaunchCenter() {
   const cloud = isCloudManaged()
   // Cheap model on whichever provider is connected, shared by the gateway
   // snippet and the in-console test request so both send the same thing.
-  const gatewayModel = testModel?.model ?? defaultModel(hasOpenAI)
+  // Null until something is routable: nothing guesses a model the instance
+  // cannot serve.
+  const gatewayModel = testModel?.model ?? null
 
   const skipForNow = () => {
     dismiss()
@@ -432,7 +306,6 @@ export function LaunchCenter() {
       firstAgentId={firstAgentId}
       firstAgent={firstAgent}
       hasOpenAI={hasOpenAI}
-      hasProvider={hasProvider}
       gatewayModel={gatewayModel}
       onChangePath={handleClearPath}
       onSkip={skipForNow}
@@ -573,7 +446,6 @@ function ConsoleWizard({
   firstAgentId,
   firstAgent,
   hasOpenAI,
-  hasProvider,
   gatewayModel,
   onChangePath,
   onSkip,
@@ -583,8 +455,7 @@ function ConsoleWizard({
   firstAgentId: string | null
   firstAgent: AgentDefinition | null
   hasOpenAI: boolean
-  hasProvider: boolean
-  gatewayModel: string
+  gatewayModel: string | null
   onChangePath: () => void
   onSkip: () => void
 }) {
@@ -604,9 +475,18 @@ function ConsoleWizard({
   const isTest = current?.id === 'test'
   const pathConfig =
     LAUNCH_PATHS.find((p) => p.id === activePath) ?? LAUNCH_PATHS[0]
+  // The real key is inlined only while it is held in memory from the API key
+  // step; after a reload the placeholder comes back.
   const snippets = useMemo(
-    () => buildSnippets(activePath, firstAgentId, gatewayModel),
-    [activePath, firstAgentId, gatewayModel],
+    () =>
+      buildSnippets({
+        path: activePath,
+        base: gatewayBase(),
+        model: gatewayModel,
+        agentId: firstAgentId,
+        apiKey: testKey?.secret ?? null,
+      }),
+    [activePath, firstAgentId, gatewayModel, testKey],
   )
 
   // useInstanceHasData('logs') has staleTime: Infinity with all auto-refetch
@@ -735,7 +615,7 @@ function ConsoleWizard({
             <div className="flex min-h-[34rem] w-full flex-col justify-center">
               {current?.id === 'agent' ? (
                 <AgentGallery
-                  hasOpenAI={hasOpenAI}
+                  model={gatewayModel ?? defaultModel(hasOpenAI)}
                   firstAgent={firstAgent}
                   onScratch={() => openAgentDialog(null)}
                   onPin={pinCurrent}
@@ -756,7 +636,7 @@ function ConsoleWizard({
                   snippets={snippets}
                   steps={steps}
                   mode={isTest ? 'listening' : 'waiting'}
-                  hasTestKey={!!testKey}
+                  keyState={testKey ? 'inlined' : 'placeholder'}
                   runner={
                     // The live in-UI request needs a resolvable tenant, which
                     // only cloud-managed instances provide; self-hosted falls
@@ -765,7 +645,6 @@ function ConsoleWizard({
                       <InlineFirstRequest
                         activePath={activePath}
                         firstAgentId={firstAgentId}
-                        hasProvider={hasProvider}
                         model={gatewayModel}
                         testKey={testKey}
                         onKey={setTestKey}
@@ -1044,7 +923,7 @@ function ApiKeyPill({ keyValue }: { keyValue: string }) {
       <p className="text-[11px] text-brand-main-300">
         {copied
           ? 'Copied to clipboard.'
-          : 'Click to reveal and copy, then paste it into the snippet.'}
+          : 'Click to reveal and copy. The snippet already includes it.'}
       </p>
     </div>
   )
@@ -1103,19 +982,19 @@ function Chip({ children }: { children: ReactNode }) {
 // spawn duplicates). Reselect replaces the agent's config wholesale so switching
 // away from the Coder template correctly drops its sandbox.
 function AgentGallery({
-  hasOpenAI,
+  model,
   firstAgent,
   onScratch,
   onPin,
 }: {
-  hasOpenAI: boolean
+  // Gateway model reference the starter agents are created with.
+  model: string
   firstAgent: AgentDefinition | null
   onScratch: () => void
   onPin: () => void
 }) {
   const createAgent = useCreateAgent()
   const updateAgent = useUpdateAgent()
-  const model = defaultModel(hasOpenAI)
   const [createdId, setCreatedId] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
@@ -1573,19 +1452,23 @@ function StepNav({
 
 type TerminalMode = 'waiting' | 'listening' | 'received'
 
+// Whether the snippets carry the real key (just generated, held in memory)
+// or the <YOUR_KEY> placeholder.
+type KeyState = 'inlined' | 'placeholder'
+
 function ConsoleTerminal({
   activePath,
   snippets,
   steps,
   mode,
-  hasTestKey,
+  keyState = 'placeholder',
   runner,
 }: {
   activePath: OnboardingPath
   snippets: LangSnippets
   steps: OnboardingLaunchStep[]
   mode: TerminalMode
-  hasTestKey?: boolean
+  keyState?: KeyState
   runner?: ReactNode
 }) {
   return (
@@ -1624,90 +1507,91 @@ function ConsoleTerminal({
           </span>
         </div>
 
-        <div className="p-4">
-          <CodeHero snippets={snippets} />
+        <div className="space-y-2 p-4">
+          <CodeHero snippets={snippets} keyState={keyState} />
+          <p className="flex items-center gap-1.5 text-[11px] text-brand-main-300">
+            <Iconify.Icon
+              icon={keyState === 'inlined' ? 'lucide:shield-alert' : 'ph:key-bold'}
+              className="size-3 shrink-0"
+            />
+            {keyState === 'inlined'
+              ? 'This key is shown once. Store it somewhere safe.'
+              : `Replace ${KEY_PLACEHOLDER} with the key from the API key step.`}
+          </p>
         </div>
 
         <div className="space-y-3 border-t border-brand-main-800 bg-brand-main-900/40 px-4 py-3">
           <TerminalOutput mode={mode} steps={steps} />
-          {runner}
+          {runner && (
+            <div className="border-t border-brand-main-800 pt-3">{runner}</div>
+          )}
         </div>
       </div>
-      <p className="mt-3 text-center text-[11px] text-brand-main-300">
-        {hasTestKey
-          ? 'Replace <YOUR_KEY> with the key from the API key step.'
-          : 'Replace <YOUR_KEY> with an API key once you generate one.'}
-      </p>
     </motion.div>
   )
 }
 
-function CodeHero({ snippets }: { snippets: LangSnippets }) {
-  return (
-    <Tabs defaultValue="curl">
-      <TabsList className="mb-3 inline-flex h-auto gap-1 rounded border border-brand-main-700 bg-brand-main-900/60 p-1">
-        {CODE_TABS.map((tab) => (
-          <TabsTrigger
-            key={tab.value}
-            value={tab.value}
-            className="rounded px-3 py-1 text-xs text-brand-main-200 transition-colors data-[state=active]:bg-brand-secondary-500/15 data-[state=active]:text-brand-secondary-200"
-          >
-            {tab.label}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-      {CODE_TABS.map((tab) => (
-        <TabsContent key={tab.value} value={tab.value} className="mt-0">
-          <CodeView code={snippets[tab.value]} language={tab.language} />
-        </TabsContent>
-      ))}
-    </Tabs>
-  )
-}
-
-function CodeView({ code, language }: { code: string; language: string }) {
-  const ext =
-    language === 'typescript'
-      ? 'ts'
-      : language === 'go'
-        ? 'go'
-        : language === 'bash'
-          ? 'sh'
-          : 'py'
-  const data = [{ language, filename: `example.${ext}`, code }]
+// CodeHero is the tabbed quickstart: one CodeBlock holding every language,
+// a tab strip plus copy button in its header, and the active snippet sized
+// to its content below (no fixed height, no sideways scrolling).
+function CodeHero({
+  snippets,
+  keyState,
+}: {
+  snippets: LangSnippets
+  keyState: KeyState
+}) {
+  const [lang, setLang] = useState<SnippetLang>('curl')
+  const data = SNIPPET_TABS.map((tab) => ({
+    language: tab.value,
+    filename: tab.filename,
+    code: snippets[tab.value],
+  }))
+  const grammar = (value: string) =>
+    SNIPPET_TABS.find((t) => t.value === value)?.language ?? 'plaintext'
   return (
     <CodeBlock
       data={data}
-      defaultValue={language}
+      value={lang}
+      onValueChange={(v) => setLang(v as SnippetLang)}
       className="rounded border-brand-main-800 bg-brand-main-950"
     >
+      <div className="flex items-center justify-between gap-2 border-b border-brand-main-800 px-2 py-1.5">
+        <Tabs value={lang} onValueChange={(v) => setLang(v as SnippetLang)}>
+          <TabsList className="inline-flex h-auto gap-0.5 rounded bg-transparent p-0">
+            {SNIPPET_TABS.map((tab) => (
+              <TabsTrigger
+                key={tab.value}
+                value={tab.value}
+                className="rounded px-2.5 py-1 text-xs text-brand-main-300 transition-colors hover:text-brand-main-100 data-[state=active]:bg-brand-secondary-500/15 data-[state=active]:text-brand-secondary-200 data-[state=active]:shadow-none"
+              >
+                {tab.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <CodeBlockCopyButton
+          aria-label="Copy snippet"
+          className="size-7 text-brand-main-300 hover:text-brand-main-50"
+        />
+      </div>
       <CodeBlockBody>
         {(item) => (
           <CodeBlockItem
             key={item.language}
             value={item.language}
-            className="relative"
+            lineNumbers={false}
+            // Session replay masks the panel while the real key is in it.
+            {...(keyState === 'inlined' ? replayMask : {})}
+            className="max-h-[26rem] overflow-y-auto text-[13px] leading-6 scrollbar-macos [&_.line]:min-h-6 [&_.line]:whitespace-pre-wrap [&_.line]:[overflow-wrap:anywhere] [&_pre]:py-3"
           >
-            {/* Fixed height with a dark fill: every language tab is the exact
-                same height. The horizontal scrollbar lives on THIS box (pinned
-                at the panel's bottom edge) rather than the inner <code>, which
-                otherwise only revealed it after scrolling to the last line.
-                Overriding the component's [&_code]:overflow-x-auto lets long
-                lines overflow into this scroller instead. */}
-            <div
-              className="h-[24rem] overflow-auto bg-brand-main-950 scrollbar-macos"
-              style={{ fontFamily: BRAND_SANS }}
+            <CodeBlockContent
+              language={grammar(item.language)}
+              themes={CODE_THEMES}
+              className="!bg-transparent [&_.shiki]:!bg-transparent [&_pre]:!bg-transparent"
             >
-              <CodeBlockContent
-                language={language}
-                className="!bg-brand-main-950 [&_.shiki]:!bg-transparent [&_pre]:!bg-transparent [&_code]:!overflow-x-visible"
-              >
-                {item.code}
-              </CodeBlockContent>
-            </div>
-            <div className="absolute right-2 top-2">
-              <CodeBlockCopyButton />
-            </div>
+              {item.code}
+            </CodeBlockContent>
           </CodeBlockItem>
         )}
       </CodeBlockBody>
@@ -1872,13 +1756,21 @@ function CompletionScreen({
 }: {
   activePath: OnboardingPath
   firstAgentId: string | null
-  gatewayModel: string
+  gatewayModel: string | null
   steps: OnboardingLaunchStep[]
   markDone: () => void
 }) {
   const navigate = useNavigate()
+  // No key in memory here (the secret is only shown once, on the wizard), so
+  // the snippets carry the placeholder.
   const snippets = useMemo(
-    () => buildSnippets(activePath, firstAgentId, gatewayModel),
+    () =>
+      buildSnippets({
+        path: activePath,
+        base: gatewayBase(),
+        model: gatewayModel,
+        agentId: firstAgentId,
+      }),
     [activePath, firstAgentId, gatewayModel],
   )
 
