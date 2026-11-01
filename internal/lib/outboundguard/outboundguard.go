@@ -209,6 +209,16 @@ func controlCheck(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
+// DialContext returns the guard's validating dialer on its own, for callers
+// that need the address checks (public unicast only, the checked address is
+// the one dialed, re-checked at connect) but not NewTransport's request
+// policy: long-lived streams such as SSE cannot live with its whole-request
+// timeout, response header timeout or body cap. Only Resolver and Dial in
+// cfg apply. Use it as an http.Transport DialContext with Proxy set to nil.
+func DialContext(cfg Config) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return guardedDialContext(cfg)
+}
+
 func guardedDialContext(cfg Config) func(ctx context.Context, network, address string) (net.Conn, error) {
 	resolve := cfg.Resolver
 	if resolve == nil {

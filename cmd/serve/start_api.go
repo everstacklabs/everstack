@@ -538,8 +538,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// gateway every tenant shares this process, so stdio is switched off
 	// process-wide before anything can construct an MCP transport; the
 	// registry, NewTransport and the exec itself all consult this switch.
+	// Tenant-chosen MCP URLs are fetched from inside the platform network,
+	// so on a managed gateway every MCP HTTP connection (transports, OAuth
+	// discovery and token requests) is limited to public unicast addresses.
 	if managedGateway {
 		mcp.DisallowStdio()
+		mcp.RequirePublicEndpoints()
 	}
 
 	// Load services config early so bypass policies are available in global viper

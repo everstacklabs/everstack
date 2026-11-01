@@ -35,7 +35,7 @@ func newStreamableHTTPTransport(cfg ServerConfig) (*streamableHTTPTransport, err
 		url:         cfg.URL,
 		baseHeaders: cfg.Headers,
 		auth:        cfg.AuthConfig,
-		client:      &http.Client{},
+		client:      newHTTPClient(0),
 	}, nil
 }
 
