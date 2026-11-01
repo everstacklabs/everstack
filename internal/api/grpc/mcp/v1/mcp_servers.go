@@ -252,6 +252,10 @@ func (s *Server) UpdateMcpServer(ctx context.Context, req *connect.Request[mcppb
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("mcp server not found"))
 	}
 
+	// The live entry holds the old URL, credentials and enabled state. Drop it
+	// so the next use reconnects from this row, or is refused if now disabled.
+	s.dropFromRegistry(tenantID, serverID)
+
 	// Emit event
 	s.publishEvent(ctx, "mcp.server.updated", map[string]interface{}{
 		"server_id": serverID,
@@ -264,6 +268,16 @@ func (s *Server) UpdateMcpServer(ctx context.Context, req *connect.Request[mcppb
 	}
 
 	return connect.NewResponse(&mcppb.UpdateMcpServerResponse{Server: server}), nil
+}
+
+// dropFromRegistry closes this process's live connection to a tenant's server.
+// The registry is keyed by the canonical id, which the raw request id ("07")
+// need not be.
+func (s *Server) dropFromRegistry(tenantID string, serverID int64) {
+	id := strconv.FormatInt(serverID, 10)
+	if s.registry.OwnedBy(tenantID, id) {
+		s.registry.Unregister(id)
+	}
 }
 
 // ─── DeleteMcpServer ────────────────────────────────────────────────
@@ -291,7 +305,7 @@ func (s *Server) DeleteMcpServer(ctx context.Context, req *connect.Request[mcppb
 	}
 
 	// Remove from live registry
-	s.registry.Unregister(req.Msg.Id)
+	s.dropFromRegistry(tenantID, serverID)
 
 	// Emit event
 	s.publishEvent(ctx, "mcp.server.deleted", map[string]interface{}{
