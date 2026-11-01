@@ -27,6 +27,18 @@ import {
   useOnboardingStore,
 } from '@/stores/onboarding-store'
 import { InlineFirstRequest, type TestKey } from './first-request'
+import { MODEL_TRIAL_QUERY_KEY } from '@/hooks/billing/use-model-trial'
+import {
+  applyTrialRefusal,
+  applyTrialRemaining,
+  type ModelTrial,
+  type TrialUpdate,
+} from '@/lib/model-trial'
+import {
+  DEFAULT_KEY_PROVIDER,
+  quickstartModel,
+  type KeyProvider,
+} from '@/lib/first-request'
 import { BRAND_SANS, gatewayBase } from './shared'
 import {
   buildSnippets,
@@ -223,6 +235,9 @@ export function LaunchCenter() {
     firstAgent,
     hasOpenAI,
     testModel,
+    modelLoading,
+    trial,
+    usingTrial,
   } = useOnboarding()
   const selectPath = useOnboardingStore((s) => s.selectPath)
   const clearPath = useOnboardingStore((s) => s.clearPath)
@@ -307,6 +322,9 @@ export function LaunchCenter() {
       firstAgent={firstAgent}
       hasOpenAI={hasOpenAI}
       gatewayModel={gatewayModel}
+      trial={trial ?? null}
+      usingTrial={usingTrial === true}
+      modelLoading={modelLoading === true}
       onChangePath={handleClearPath}
       onSkip={skipForNow}
     />
@@ -447,6 +465,9 @@ function ConsoleWizard({
   firstAgent,
   hasOpenAI,
   gatewayModel,
+  trial = null,
+  usingTrial = false,
+  modelLoading = false,
   onChangePath,
   onSkip,
 }: {
@@ -456,6 +477,12 @@ function ConsoleWizard({
   firstAgent: AgentDefinition | null
   hasOpenAI: boolean
   gatewayModel: string | null
+  // Free model requests, when the org has them (cloud only, else null).
+  trial?: ModelTrial | null
+  // True while the test request runs on the trial model (no key of its own).
+  usingTrial?: boolean
+  // The reads behind gatewayModel are still in flight.
+  modelLoading?: boolean
   onChangePath: () => void
   onSkip: () => void
 }) {
@@ -468,6 +495,10 @@ function ConsoleWizard({
   const [agentDialogOpen, setAgentDialogOpen] = useState(false)
   const [editingAgent, setEditingAgent] = useState<AgentDefinition | null>(null)
   const [testKey, setTestKey] = useState<TestKey | null>(null)
+  // The provider picked on the playground's add-key card. Until something
+  // routes, the snippet names the model a key for it would be enabled with.
+  const [keyProvider, setKeyProvider] =
+    useState<KeyProvider>(DEFAULT_KEY_PROVIDER)
 
   // A step pinned in the URL wins (deep-link / spine click); otherwise show the
   // first incomplete step so the flow still auto-advances.
@@ -482,11 +513,11 @@ function ConsoleWizard({
       buildSnippets({
         path: activePath,
         base: gatewayBase(),
-        model: gatewayModel,
+        model: quickstartModel(gatewayModel, keyProvider),
         agentId: firstAgentId,
         apiKey: testKey?.secret ?? null,
       }),
-    [activePath, firstAgentId, gatewayModel, testKey],
+    [activePath, firstAgentId, gatewayModel, keyProvider, testKey],
   )
 
   // useInstanceHasData('logs') has staleTime: Infinity with all auto-refetch
@@ -518,6 +549,39 @@ function ConsoleWizard({
 
   const goToStep = (id: string) =>
     navigate({ to: '/', search: (prev) => ({ ...prev, obStep: id }) })
+
+  // What a send learned about the free requests. The header count is exact
+  // and only moves `remaining`. A refusal moves the local state to what the
+  // gateway just said (exhausted, expired, paused) so the playground agrees
+  // with its own card at once, then the server's view is re-read. Either
+  // can un-complete the provider step, so the current step is pinned first
+  // to keep the user on the playground instead of auto-advancing away.
+  const onTrialUpdate = (update: TrialUpdate) => {
+    if (update.kind === 'remaining') {
+      const old = queryClient.getQueryData<ModelTrial | null>(
+        MODEL_TRIAL_QUERY_KEY,
+      )
+      if (!old) return
+      const next = applyTrialRemaining(old, update.remaining)
+      // The last free request just went out: the state flips to used up,
+      // which un-completes the provider step, so pin the playground first.
+      if (next.state !== old.state && current && search.obStep !== current.id) {
+        goToStep(current.id)
+      }
+      queryClient.setQueryData<ModelTrial | null>(MODEL_TRIAL_QUERY_KEY, next)
+      if (next.state !== old.state) {
+        void queryClient.invalidateQueries({ queryKey: MODEL_TRIAL_QUERY_KEY })
+      }
+      return
+    }
+    if (current && search.obStep !== current.id) goToStep(current.id)
+    if (update.kind === 'refused') {
+      queryClient.setQueryData<ModelTrial | null>(MODEL_TRIAL_QUERY_KEY, (old) =>
+        old ? applyTrialRefusal(old, update.reason) : old,
+      )
+    }
+    void queryClient.invalidateQueries({ queryKey: MODEL_TRIAL_QUERY_KEY })
+  }
 
   // Advance to the next step in order (used by the sandbox Skip action).
   const goToNextStep = () => {
@@ -637,6 +701,13 @@ function ConsoleWizard({
                   steps={steps}
                   mode={isTest ? 'listening' : 'waiting'}
                   keyState={testKey ? 'inlined' : 'placeholder'}
+                  providerLabel={
+                    usingTrial
+                      ? 'free requests active'
+                      : gatewayModel === null && !modelLoading
+                        ? 'waiting for a provider key'
+                        : undefined
+                  }
                   runner={
                     // The live in-UI request needs a resolvable tenant, which
                     // only cloud-managed instances provide; self-hosted falls
@@ -648,6 +719,12 @@ function ConsoleWizard({
                         model={gatewayModel}
                         testKey={testKey}
                         onKey={setTestKey}
+                        trial={trial}
+                        usingTrial={usingTrial}
+                        onTrialUpdate={onTrialUpdate}
+                        loading={modelLoading}
+                        keyProvider={keyProvider}
+                        onKeyProviderChange={setKeyProvider}
                       />
                     ) : null
                   }
@@ -1453,7 +1530,7 @@ function StepNav({
 type TerminalMode = 'waiting' | 'listening' | 'received'
 
 // Whether the snippets carry the real key (just generated, held in memory)
-// or the <YOUR_KEY> placeholder.
+// or the KEY_PLACEHOLDER stand-in.
 type KeyState = 'inlined' | 'placeholder'
 
 function ConsoleTerminal({
@@ -1462,6 +1539,7 @@ function ConsoleTerminal({
   steps,
   mode,
   keyState = 'placeholder',
+  providerLabel,
   runner,
 }: {
   activePath: OnboardingPath
@@ -1469,6 +1547,8 @@ function ConsoleTerminal({
   steps: OnboardingLaunchStep[]
   mode: TerminalMode
   keyState?: KeyState
+  // Overrides the provider line of the checklist (e.g. free requests).
+  providerLabel?: string
   runner?: ReactNode
 }) {
   return (
@@ -1521,7 +1601,7 @@ function ConsoleTerminal({
         </div>
 
         <div className="space-y-3 border-t border-brand-main-800 bg-brand-main-900/40 px-4 py-3">
-          <TerminalOutput mode={mode} steps={steps} />
+          <TerminalOutput mode={mode} steps={steps} providerLabel={providerLabel} />
           {runner && (
             <div className="border-t border-brand-main-800 pt-3">{runner}</div>
           )}
@@ -1602,13 +1682,15 @@ function CodeHero({
 function TerminalOutput({
   mode,
   steps,
+  providerLabel,
 }: {
   mode: TerminalMode
   steps: OnboardingLaunchStep[]
+  providerLabel?: string
 }) {
   const prereqs = steps.filter((s) => s.id !== 'test')
   const prereqLabel = (id: string, fallback: string) => {
-    if (id === 'provider') return 'provider connected'
+    if (id === 'provider') return providerLabel ?? 'provider connected'
     if (id === 'api-key') return 'api key generated'
     if (id === 'agent') return 'agent created'
     if (id === 'sandbox') return 'sandbox provisioned'
@@ -1768,7 +1850,7 @@ function CompletionScreen({
       buildSnippets({
         path: activePath,
         base: gatewayBase(),
-        model: gatewayModel,
+        model: quickstartModel(gatewayModel),
         agentId: firstAgentId,
       }),
     [activePath, firstAgentId, gatewayModel],

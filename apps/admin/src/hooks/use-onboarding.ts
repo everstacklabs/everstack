@@ -7,6 +7,7 @@ import { useConfiguredProviders } from '@/hooks/vault/use-providers'
 import { useApiKeys } from '@/hooks/vault/use-api-keys'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
+import { useModelTrial } from '@/hooks/billing/use-model-trial'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 import {
   isUsableProvider,
@@ -71,16 +72,35 @@ export function useOnboarding() {
   // What the gateway itself says it can route (the data behind /v1/models).
   // Covers providers configured through YAML rather than the console, which
   // ListConfiguredProviders does not see.
-  const { data: servableModels } = useGatewayModels()
+  const { data: servableModels, isLoading: servableLoading } =
+    useGatewayModels()
+  // Free model requests (cloud only; null when off or unavailable). While they
+  // are active and the org has no key of its own, the playground runs on the
+  // trial model so the first request works before any provider is connected.
+  const { data: trialData, isLoading: trialLoading } = useModelTrial()
+  const trial = trialData ?? null
+  // True until every read that decides the test model has answered, so the
+  // playground can hold its place instead of flashing "add a key" at a user
+  // whose free requests or provider are still loading.
+  const modelLoading = providersLoading || servableLoading || trialLoading
   // Cheap model for whichever provider is connected; drives the in-console
   // test request and the gateway quickstart snippet. Null means nothing is
   // routable yet, and no test request is attempted.
-  const testModel: TestModel | null = useMemo(
+  const ownModel: TestModel | null = useMemo(
     () =>
       pickTestModel(usableProviders) ??
       pickServableModel(servableModels ?? EMPTY_SERVABLE),
     [usableProviders, servableModels],
   )
+  // Gateway path only: a starter agent carries tools and a routed model, which
+  // free requests refuse, so the agent path still asks for a key.
+  const usingTrial =
+    selectedPath === 'gateway' &&
+    ownModel === null &&
+    trial?.state === 'active'
+  const testModel: TestModel | null =
+    ownModel ??
+    (usingTrial && trial ? { provider: 'openai', model: trial.model } : null)
   const hasProvider = testModel !== null
   const hasOpenAI =
     usableProviders.some((p) => p.catalog?.name === 'openai') ||
@@ -238,7 +258,11 @@ export function useOnboarding() {
           'Add a provider key so the OpenAI-compatible gateway can route traffic.',
         helper:
           'This powers chat completions, responses, fallback, and observability.',
-        actionLabel: hasProvider ? 'Provider connected' : 'Connect provider',
+        actionLabel: usingTrial
+          ? 'Free requests active'
+          : hasProvider
+            ? 'Provider connected'
+            : 'Connect provider',
         href: '/vault/llm-providers',
         icon: 'hugeicons:ai-lock',
         complete: hasProvider,
@@ -258,7 +282,7 @@ export function useOnboarding() {
         id: 'test',
         label: 'Send a gateway request',
         description:
-          'Call `/v1/responses` or `/v1/chat/completions` through Everstack.',
+          'Call /v1/chat/completions or /v1/responses through Everstack.',
         helper:
           'Once traffic lands, traces and logs become your source of truth.',
         actionLabel: hasData ? 'Traffic observed' : 'View request snippets',
@@ -267,7 +291,7 @@ export function useOnboarding() {
         complete: hasData,
       },
     ],
-    [hasProvider, hasApiKey, hasData],
+    [hasProvider, usingTrial, hasApiKey, hasData],
   )
 
   const launchStepsByPath: Record<OnboardingPath, OnboardingLaunchStep[]> =
@@ -307,6 +331,9 @@ export function useOnboarding() {
     hasOpenAI,
     hasProvider,
     testModel,
+    modelLoading,
+    trial,
+    usingTrial,
     selectedPath,
     activePath,
     launchSteps,

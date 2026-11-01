@@ -8,11 +8,13 @@ import {
   waitFor,
 } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ModelTrial } from '@/lib/model-trial'
 import { InlineFirstRequest } from './first-request'
 
 const navigate = vi.fn()
 const mutateAsync = vi.fn()
 const deleteKey = vi.fn()
+const configureProvider = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
@@ -27,9 +29,41 @@ vi.mock('@/lib/api-url', () => ({
   getApiBaseUrl: () => 'https://acme.eu-gra-1.everstack.ai',
 }))
 
-function renderRunner(props: Partial<Parameters<typeof InlineFirstRequest>[0]>) {
-  const onKey = vi.fn()
-  render(
+// Icons load over the network and would set state after the jsdom
+// environment is torn down; nothing here asserts on them.
+vi.mock('@everstack/ui/icons', () => ({
+  Iconify: { Icon: () => null },
+}))
+
+vi.mock('@/hooks/vault/use-providers', () => ({
+  useConfigureProvider: () => ({
+    mutateAsync: configureProvider,
+    isPending: false,
+  }),
+}))
+
+const TRIAL: ModelTrial = {
+  state: 'active',
+  eligible: true,
+  granted: 20,
+  used: 0,
+  remaining: 20,
+  model: 'gpt-5.4-mini',
+  maxOutputTokens: 300,
+  expiresAt: null,
+  resumesAt: null,
+}
+
+const ok = (content: string, headers: Record<string, string> = {}) =>
+  new Response(
+    JSON.stringify({ model: 'gpt-5.4-mini', choices: [{ message: { content } }] }),
+    { status: 200, headers },
+  )
+
+type RunnerProps = Partial<Parameters<typeof InlineFirstRequest>[0]>
+
+function runnerElement(props: RunnerProps, onKey = vi.fn()) {
+  return (
     <InlineFirstRequest
       activePath="gateway"
       firstAgentId={null}
@@ -37,9 +71,14 @@ function renderRunner(props: Partial<Parameters<typeof InlineFirstRequest>[0]>) 
       testKey={{ id: 'key-1', secret: 'sk-test-key' }}
       onKey={onKey}
       {...props}
-    />,
+    />
   )
-  return { onKey }
+}
+
+function renderRunner(props: RunnerProps) {
+  const onKey = vi.fn()
+  const view = render(runnerElement(props, onKey))
+  return { onKey, rerender: (next: RunnerProps) => view.rerender(runnerElement(next, onKey)) }
 }
 
 describe('InlineFirstRequest', () => {
@@ -49,12 +88,13 @@ describe('InlineFirstRequest', () => {
     navigate.mockReset()
     mutateAsync.mockReset()
     deleteKey.mockReset()
+    configureProvider.mockReset()
   })
 
-  it('points to the provider page instead of sending when nothing is routable', () => {
+  it('points an agent with no model to the provider page instead of sending', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    renderRunner({ model: null })
+    renderRunner({ model: null, activePath: 'agent', firstAgentId: 'agent-1' })
 
     expect(screen.getByText('No model to send to yet')).toBeTruthy()
     expect(screen.queryByText('Send test request')).toBeNull()
@@ -187,6 +227,292 @@ describe('InlineFirstRequest', () => {
     expect(mutateAsync).not.toHaveBeenCalled()
   })
 
+  it('shows what is left on free requests and reads the count from the reply', async () => {
+    const onTrialUpdate = vi.fn()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ok('Hi!', { 'x-evs-model-trial': 'remaining=19' })),
+    )
+    renderRunner({
+      model: 'gpt-5.4-mini',
+      trial: TRIAL,
+      usingTrial: true,
+      onTrialUpdate,
+    })
+
+    expect(
+      screen.getByText(/20 free requests left on GPT-5.4 Mini, text only/),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByText('Send test request'))
+    expect(await screen.findByText('Hi!')).toBeTruthy()
+    expect(onTrialUpdate).toHaveBeenCalledWith({ kind: 'remaining', remaining: 19 })
+  })
+
+  it('sends only the latest message on a free request', async () => {
+    const fetchMock = vi.fn(async () => ok('one')).mockImplementation(
+      async () => ok('reply'),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    renderRunner({ model: 'gpt-5.4-mini', trial: TRIAL, usingTrial: true })
+
+    fireEvent.click(screen.getByText('Send test request'))
+    await screen.findByText('reply')
+    fireEvent.change(screen.getByLabelText('Test message'), {
+      target: { value: 'Second message' },
+    })
+    fireEvent.click(screen.getByText('Send'))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(init.body)).messages).toEqual([
+      { role: 'user', content: 'Second message' },
+    ])
+  })
+
+  it('warns when free requests run low', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({
+      model: 'gpt-5.4-mini',
+      trial: { ...TRIAL, remaining: 3, used: 17 },
+      usingTrial: true,
+    })
+    expect(
+      screen.getByText('3 free requests left. Add your own key to keep going.'),
+    ).toBeTruthy()
+  })
+
+  it('replaces a refused free request with the add-key card and resends on save', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              message: 'You have used all your free requests.',
+              type: 'insufficient_quota',
+              param: null,
+              code: 'model_trial_exhausted',
+            },
+          }),
+          { status: 402 },
+        ),
+      )
+      .mockResolvedValueOnce(ok('Hello again'))
+    vi.stubGlobal('fetch', fetchMock)
+    configureProvider.mockResolvedValue({})
+    const onTrialUpdate = vi.fn()
+    const { rerender } = renderRunner({
+      model: 'gpt-5.4-mini',
+      trial: { ...TRIAL, remaining: 1, used: 19 },
+      usingTrial: true,
+      onTrialUpdate,
+    })
+    expect(screen.getAllByText(/1 free request left/).length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByText('Send test request'))
+
+    expect(
+      await screen.findByText(
+        'You have used your 20 free requests. Add your own key to keep going.',
+      ),
+    ).toBeTruthy()
+    expect(
+      screen.getByText('Your key is used only for requests from this organization.'),
+    ).toBeTruthy()
+    // The refusal is reported so the trial state moves with it, and the
+    // "N left" line never contradicts the card, even before the parent
+    // re-renders with the new state.
+    expect(onTrialUpdate).toHaveBeenCalledWith({ kind: 'refused', reason: 'exhausted' })
+    expect(screen.queryByText(/free requests? left/)).toBeNull()
+    // The card is the one next step: no message box that can only be refused.
+    expect(screen.queryByLabelText('Test message')).toBeNull()
+    expect(screen.getAllByRole('form', { name: 'Add your own provider key' })).toHaveLength(1)
+
+    // The trial re-read comes back exhausted: no model to send to, but the
+    // conversation and its inline card stay put.
+    rerender({
+      model: null,
+      trial: { ...TRIAL, state: 'exhausted', remaining: 0, used: 20 },
+      usingTrial: false,
+    })
+    expect(screen.getByText('Say hello from Everstack')).toBeTruthy()
+    expect(screen.getAllByRole('form', { name: 'Add your own provider key' })).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Anthropic' }))
+    fireEvent.change(screen.getByLabelText('API key'), {
+      target: { value: 'sk-ant-test' },
+    })
+    fireEvent.click(screen.getByText('Add key and resend'))
+
+    expect(await screen.findByText('Hello again')).toBeTruthy()
+    expect(configureProvider).toHaveBeenCalledWith({
+      providerName: 'anthropic',
+      apiKey: 'sk-ant-test',
+      apiKeyName: 'Default',
+      apiKeyWeight: 1,
+      enabledModels: ['claude-haiku-4-5'],
+    })
+    // The resend goes to the provider that was just added, and the message
+    // is not echoed a second time.
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    const resent = JSON.parse(String(init.body))
+    expect(resent.model).toBe('@anthropic/claude-haiku-4-5')
+    expect(resent.messages).toEqual([
+      { role: 'user', content: 'Say hello from Everstack' },
+    ])
+    expect(screen.getAllByText('Say hello from Everstack')).toHaveLength(1)
+    expect(screen.getAllByText(/Using your Anthropic key/).length).toBeGreaterThan(0)
+  })
+
+  it('offers the add-key card up front when free requests are used up', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({
+      model: null,
+      trial: { ...TRIAL, state: 'exhausted', remaining: 0, used: 20 },
+    })
+    expect(
+      screen.getByText(
+        'You have used your 20 free requests. Add your own key to keep going.',
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText('Send test request')).toBeNull()
+  })
+
+  it('offers a key straight away on the gateway path when there are no free requests', () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const onKeyProviderChange = vi.fn()
+    renderRunner({ model: null, trial: null, onKeyProviderChange })
+
+    expect(
+      screen.getByText('Add an OpenAI or Anthropic key to send your first request.'),
+    ).toBeTruthy()
+    expect(screen.queryByText('Send test request')).toBeNull()
+    // The pick is lifted so the snippet can name the model it will enable.
+    fireEvent.click(screen.getByRole('radio', { name: 'Anthropic' }))
+    expect(onKeyProviderChange).toHaveBeenCalledWith('anthropic')
+    fireEvent.click(screen.getByText('Other providers'))
+    expect(navigate).toHaveBeenCalledWith({ to: '/vault/llm-providers' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('says why when free requests are paused or switched off', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({
+      model: null,
+      trial: { ...TRIAL, state: 'paused', resumesAt: null },
+    })
+    expect(
+      screen.getByText(
+        'Free requests are paused. Add your own OpenAI or Anthropic key to keep going now.',
+      ),
+    ).toBeTruthy()
+  })
+
+  it('holds the message box place while the model is still loading', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({ model: null, trial: null, loading: true })
+    expect(screen.getByLabelText('Loading')).toBeTruthy()
+    expect(screen.queryByText('No model to send to yet')).toBeNull()
+    expect(screen.queryByRole('form')).toBeNull()
+  })
+
+  it('swaps the message box for the key card when the last free request lands', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ok('Last one', { 'x-evs-model-trial': 'remaining=0' })),
+    )
+    const onTrialUpdate = vi.fn()
+    const { rerender } = renderRunner({
+      model: 'gpt-5.4-mini',
+      trial: { ...TRIAL, remaining: 1, used: 19 },
+      usingTrial: true,
+      onTrialUpdate,
+    })
+    fireEvent.click(screen.getByText('Send test request'))
+    expect(await screen.findByText('Last one')).toBeTruthy()
+    expect(onTrialUpdate).toHaveBeenCalledWith({ kind: 'remaining', remaining: 0 })
+
+    // The parent folds remaining=0 into a used-up trial.
+    rerender({
+      model: null,
+      trial: { ...TRIAL, state: 'exhausted', remaining: 0, used: 20 },
+      usingTrial: false,
+      onTrialUpdate,
+    })
+    expect(screen.getByText('Last one')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'You have used your 20 free requests. Add your own key to keep going.',
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByLabelText('Test message')).toBeNull()
+    expect(screen.queryByText(/free requests? left/)).toBeNull()
+  })
+
+  it('offers billing for a spend limit and a timed retry for a rate limit', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              message: 'spend limit',
+              type: 'insufficient_quota',
+              code: 'spend_limit_exceeded',
+            },
+          }),
+          { status: 402 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response('{"error":{"message":"slow down"}}', {
+          status: 429,
+          headers: { 'retry-after': '2' },
+        }),
+      )
+      .mockResolvedValueOnce(ok('Through'))
+    vi.stubGlobal('fetch', fetchMock)
+    renderRunner({})
+
+    fireEvent.click(screen.getByText('Send test request'))
+    expect(await screen.findByText('Your spend limit is reached')).toBeTruthy()
+    fireEvent.click(screen.getByText('Open billing'))
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/settings/billing' }),
+    )
+
+    fireEvent.change(screen.getByLabelText('Test message'), {
+      target: { value: 'Again' },
+    })
+    fireEvent.click(screen.getByText('Send'))
+    expect(await screen.findByText('Rate limit reached')).toBeTruthy()
+    // Only the newest error offers a retry, and it waits out Retry-After.
+    const wait = screen.getByRole('button', { name: /Try again in \d+s/ })
+    expect((wait as HTMLButtonElement).disabled).toBe(true)
+    // The live countdown is the only number on the card.
+    expect(screen.getByText('Too many requests in a short time.')).toBeTruthy()
+    const retry = await screen.findByRole(
+      'button',
+      { name: 'Try again' },
+      { timeout: 3500 },
+    )
+    fireEvent.click(retry)
+    expect(await screen.findByText('Through')).toBeTruthy()
+    const [, init] = fetchMock.mock.calls[2] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(init.body)).messages.at(-1)).toEqual({
+      role: 'user',
+      content: 'Again',
+    })
+    expect(screen.getAllByText('Again')).toHaveLength(1)
+  }, 10000)
+
+  it('shows the own-key chip once a provider exists alongside a trial', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    renderRunner({ model: '@openai/gpt-5.4-mini', trial: TRIAL })
+    expect(screen.getByText('Using your OpenAI key')).toBeTruthy()
+  })
+
   it('keeps the key and says so when revoking it fails', async () => {
     deleteKey.mockRejectedValue(new Error('boom'))
     vi.stubGlobal(
@@ -208,5 +534,7 @@ describe('InlineFirstRequest', () => {
       await screen.findByText(/Could not remove the rejected key/),
     ).toBeTruthy()
     expect(onKey).not.toHaveBeenCalled()
+    // Sending again would reuse the rejected key, so no retry is offered.
+    expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull()
   })
 })

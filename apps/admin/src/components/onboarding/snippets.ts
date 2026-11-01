@@ -35,19 +35,22 @@ export const SNIPPET_TABS: readonly SnippetTab[] = [
   { value: 'go', label: 'Go', language: 'go', filename: 'main.go' },
 ]
 
-export const KEY_PLACEHOLDER = '<YOUR_KEY>'
+// Stand-ins for values the console cannot show (a key after it was shown
+// once, an agent not created yet). Plain words, never angle brackets, so a
+// copied snippet stays valid shell and code and fails with a clear auth or
+// not-found error instead of a syntax one.
+export const KEY_PLACEHOLDER = 'your-everstack-api-key'
 export const KEY_ENV = 'EVERSTACK_API_KEY'
-export const MODEL_PLACEHOLDER = '<MODEL>'
-export const AGENT_PLACEHOLDER = '<AGENT_ID>'
+export const AGENT_PLACEHOLDER = 'your-agent-id'
 export const TEST_PROMPT = 'Say hello from Everstack'
 
 export interface SnippetInput {
   path: OnboardingPath
   // This instance's gateway origin, no trailing slash.
   base: string
-  // Gateway model reference, e.g. "@anthropic/claude-haiku-4-5". Null when
-  // the instance has nothing to route to yet.
-  model: string | null
+  // Gateway model reference, e.g. "@anthropic/claude-haiku-4-5", or the bare
+  // trial model. Always a real model: see quickstartModel.
+  model: string
   agentId?: string | null
   // The real key, inlined only while it is held in memory right after it was
   // generated. Null keeps the placeholder.
@@ -62,7 +65,7 @@ export function buildSnippets({
   apiKey,
 }: SnippetInput): LangSnippets {
   const key = apiKey || KEY_PLACEHOLDER
-  const m = model ?? MODEL_PLACEHOLDER
+  const m = model
   // The shell line that sets the key; shown as a comment in code samples.
   const exportKey = `export ${KEY_ENV}="${key}"`
 

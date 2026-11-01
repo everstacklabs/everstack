@@ -27,7 +27,12 @@ vi.mock('@/hooks/use-onboarding', () => ({
     hasOpenAI: false,
     hasProvider: false,
     testModel: null,
+    trial: null,
+    usingTrial: false,
   }),
+}))
+vi.mock('@/hooks/billing/use-model-trial', () => ({
+  MODEL_TRIAL_QUERY_KEY: ['billing', 'model-trial'],
 }))
 // Heavy dialogs and data hooks the path chooser never renders.
 vi.mock('@/components/deployments/agents', () => ({
@@ -48,7 +53,7 @@ vi.mock('@/hooks/deployments/use-sandbox', () => ({
   useCreateSandbox: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn(), setQueryData: vi.fn() }),
 }))
 
 describe('LaunchCenter path chooser', () => {
