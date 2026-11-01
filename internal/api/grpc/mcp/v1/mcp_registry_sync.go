@@ -56,6 +56,18 @@ func (s *Server) ensureServerRegistered(ctx context.Context, tenantID, serverID 
 	}
 
 	cfg := buildServerConfig(serverID, ownerTenantID, name, serverURL, transportType, authType, authConfigJSON, headersJSON, stdioConfigJSON)
+	// Pre-existing stdio rows (written before the write-path guard, or by
+	// a deployment that later became shared) must never be started here.
+	// The registry refuses them too; this check gives the caller the same
+	// code and message as the write path instead of Internal.
+	if cfg.TransportType == mcp.TransportStdio && !s.stdioAllowed() {
+		logger.WithFields(
+			"server_id", serverID,
+			"tenant_id", tenantID,
+			"name", name,
+		).Warn("mcp: refusing to start tenant stdio server on shared gateway")
+		return stdioRefusedError()
+	}
 	if cfg.AuthConfig != nil && cfg.AuthConfig.Type == mcp.AuthTypeOAuth2 {
 		if cfg.AuthConfig.AccessToken == "" {
 			return connect.NewError(connect.CodeFailedPrecondition,
@@ -65,6 +77,9 @@ func (s *Server) ensureServerRegistered(ctx context.Context, tenantID, serverID 
 	}
 
 	if _, err := s.registry.Register(ctx, cfg); err != nil {
+		if errors.Is(err, mcp.ErrStdioNotAllowed) {
+			return stdioRefusedError()
+		}
 		return connect.NewError(connect.CodeInternal, fmt.Errorf("register mcp server in live registry: %w", err))
 	}
 
@@ -113,7 +128,7 @@ func (s *Server) HydrateRegistryForTenant(ctx context.Context, tenantID string) 
 	var pending []serverRow
 	for rows.Next() {
 		var (
-			id                                                                                int64
+			id                                                                              int64
 			name, url, transport, authType, authJSON, headersJSON, stdioJSON, ownerTenantID string
 		)
 		if err := rows.Scan(&id, &name, &url, &transport, &authType, &authJSON, &headersJSON, &stdioJSON, &ownerTenantID); err != nil {
@@ -138,6 +153,18 @@ func (s *Server) HydrateRegistryForTenant(ctx context.Context, tenantID string) 
 	registered := 0
 	for _, sr := range pending {
 		cfg := buildServerConfig(sr.id, sr.ownerTenantID, sr.name, sr.url, sr.transport, sr.authType, sr.authJSON, sr.headersJSON, sr.stdioJSON)
+		if cfg.TransportType == mcp.TransportStdio && !s.stdioAllowed() {
+			// Pre-existing row from before the stdio guard. Skipped, not
+			// errored: the row stays visible on the MCP page (its health
+			// will read unknown) and nothing is exec'd. Logged at Warn so
+			// operators can find the rows to clean up.
+			logger.WithFields(
+				"server_id", sr.id,
+				"tenant_id", tenantID,
+				"name", sr.name,
+			).Warn("mcp: skipping tenant stdio server; stdio transport is disabled on shared gateways")
+			continue
+		}
 		if cfg.AuthConfig != nil && cfg.AuthConfig.Type == mcp.AuthTypeOAuth2 {
 			if cfg.AuthConfig.AccessToken == "" {
 				// OAuth server that hasn't completed authorization yet —

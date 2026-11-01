@@ -46,9 +46,37 @@ func NewRegistry(logger *slog.Logger) *Registry {
 	}
 }
 
+// DisallowStdio makes Register refuse any server whose transport is stdio,
+// regardless of where its config came from. Intended for gateways that
+// serve more than one tenant, where a tenant-supplied command would run
+// inside the shared gateway process. It flips the process-wide switch (see
+// the package-level DisallowStdio), so the transport constructors below
+// this registry refuse too; the switch is one-way for the life of the
+// process.
+func (r *Registry) DisallowStdio() {
+	DisallowStdio()
+	r.logger.Info("mcp registry: stdio transport disabled for this process")
+}
+
+// StdioAllowed reports whether stdio-transport servers may be registered.
+func (r *Registry) StdioAllowed() bool {
+	return StdioAllowed()
+}
+
 // Register adds a server to the registry, establishes a connection,
 // initializes the MCP protocol, and discovers tools.
 func (r *Registry) Register(ctx context.Context, cfg ServerConfig) (*ServerEntry, error) {
+	// Policy gate first: NewClient would otherwise build a stdio transport
+	// and Initialize would exec the configured command.
+	if cfg.TransportType == TransportStdio && !r.StdioAllowed() {
+		r.logger.Warn("mcp registry: refusing stdio server",
+			"server_id", cfg.ID,
+			"tenant_id", cfg.TenantID,
+			"name", cfg.Name,
+		)
+		return nil, fmt.Errorf("mcp registry: register %q: %w", cfg.Name, ErrStdioNotAllowed)
+	}
+
 	client, err := NewClient(cfg, r.logger)
 	if err != nil {
 		return nil, fmt.Errorf("mcp registry: create client for %q: %w", cfg.Name, err)

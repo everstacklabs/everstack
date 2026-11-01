@@ -534,6 +534,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// descend from this one, so the managed flag is process state rather than
 	// a context value.
 	enterprise.SetManagedGateway(managedGateway)
+	// A stdio MCP server is a child process of this gateway. On a managed
+	// gateway every tenant shares this process, so stdio is switched off
+	// process-wide before anything can construct an MCP transport; the
+	// registry, NewTransport and the exec itself all consult this switch.
+	if managedGateway {
+		mcp.DisallowStdio()
+	}
 
 	// Load services config early so bypass policies are available in global viper
 	// This must happen before any policy.FromGlobal() calls
@@ -3338,6 +3345,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Register MCP Gateway gRPC service (Connect)
 	if agentsDB != nil {
 		mcpRegistry := mcp.NewRegistry(nil)
+		// A stdio MCP server is a child process of this gateway, started
+		// with this process's environment and privileges. On a managed
+		// gateway every tenant shares that process, so tenant-configured
+		// stdio servers are refused at write time (RegisterMcpServer,
+		// UpdateMcpServer) and at start time (registry, hydration, the
+		// transport constructor and the exec), so rows written before this
+		// guard cannot run either. Self-hosted single-tenant gateways keep
+		// stdio. mcp.DisallowStdio already ran above; this repeats it on
+		// the registry so the decision is visible (and logged) here.
+		if managedGateway {
+			mcpRegistry.DisallowStdio()
+		}
 		if openAIAgentsService != nil {
 			toolStore, toolStoreErr := openaiapitools.NewPostgresStore(agentsDB, 2*time.Minute)
 			approvalGate, approvalErr := openaiapitools.NewPostgresApprovalGate(agentsDB, 15*time.Minute)

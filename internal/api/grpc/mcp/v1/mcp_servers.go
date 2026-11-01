@@ -29,6 +29,12 @@ func (s *Server) RegisterMcpServer(ctx context.Context, req *connect.Request[mcp
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
 	}
 
+	// Refuse before the INSERT: a refused registry start must not leave a
+	// stdio row behind for hydration to pick up later.
+	if err := s.checkStdioWrite(req.Msg.TransportType == mcppb.McpTransportType_MCP_TRANSPORT_TYPE_STDIO, req.Msg.StdioConfig != nil); err != nil {
+		return nil, err
+	}
+
 	transportType := protoTransportToString(req.Msg.TransportType)
 	authType := protoAuthTypeToString(req.Msg.AuthType)
 	authConfig := structToJSON(req.Msg.AuthConfig)
@@ -171,6 +177,14 @@ func (s *Server) UpdateMcpServer(ctx context.Context, req *connect.Request[mcppb
 	}
 
 	serverID := mustParseInt64(req.Msg.Id)
+
+	// Same policy as Register: neither flipping the transport to stdio nor
+	// attaching a stdio config is allowed where stdio is disabled. Checked
+	// before the UPDATE is built so nothing is persisted.
+	wantsStdioTransport := req.Msg.TransportType != nil && *req.Msg.TransportType == mcppb.McpTransportType_MCP_TRANSPORT_TYPE_STDIO
+	if err := s.checkStdioWrite(wantsStdioTransport, req.Msg.StdioConfig != nil); err != nil {
+		return nil, err
+	}
 
 	// Build dynamic UPDATE
 	sets := []string{}
