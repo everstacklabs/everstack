@@ -20,7 +20,10 @@ func (s *Server) ensureServerRegistered(ctx context.Context, tenantID, serverID 
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("server_id is required"))
 	}
 
-	if _, ok := s.registry.Get(serverID); ok {
+	// The registry is shared by every tenant on a managed gateway, so a hit
+	// only counts when the caller owns it. Another tenant's live server falls
+	// through to the tenant-scoped DB load below and comes back NotFound.
+	if s.registry.OwnedBy(tenantID, serverID) {
 		return nil
 	}
 
@@ -51,7 +54,7 @@ func (s *Server) ensureServerRegistered(ctx context.Context, tenantID, serverID 
 	}
 
 	// Another request may have restored the server while we were loading from DB.
-	if _, ok := s.registry.Get(serverID); ok {
+	if s.registry.OwnedBy(tenantID, serverID) {
 		return nil
 	}
 
@@ -245,10 +248,10 @@ func (s *Server) resolveServerIDForToolFromDB(ctx context.Context, tenantID, too
 		`SELECT t.server_id
 		 FROM mcp_server_tools t
 		 JOIN mcp_servers s ON s.id = t.server_id
-		 WHERE s.deleted_at IS NULL AND s.enabled = true AND t.name = $1
+		 WHERE s.deleted_at IS NULL AND s.enabled = true AND t.name = $1 AND s.tenant_id = $2
 		 ORDER BY t.last_seen_at DESC
 		 LIMIT 1`,
-		toolName,
+		toolName, tenantID,
 	).Scan(&serverID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
