@@ -50,6 +50,14 @@ func IsNonRetriableError(err error) bool {
 		return true
 	}
 
+	// A model trial refusal is terminal: a retry is refused again and a
+	// fallback target would serve the request on a key the caller did not
+	// choose. Matched by method so this package need not import billing.
+	var trial interface{ ModelTrialRefusal() string }
+	if errors.As(err, &trial) {
+		return true
+	}
+
 	// Check if error is ErrNotImplemented (e.g., streaming not supported)
 	var notImplErr ErrNotImplemented
 	if errors.As(err, &notImplErr) {

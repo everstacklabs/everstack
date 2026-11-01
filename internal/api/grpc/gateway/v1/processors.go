@@ -554,6 +554,12 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						return nil
 					}
 					lastErr = err
+					// A model trial refusal is terminal: no retry, no key
+					// rotation, no fallback target.
+					if trialErr, ok := billingmeter.ModelTrialConnectError(err); ok {
+						perfTracker.EndStage(fpmetrics.StageProvider)
+						return trialErr
+					}
 					logger.WithFields(
 						"alias", alias,
 						"attempt", a,
@@ -1235,6 +1241,15 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		}
 		perfTracker.EndStage(fpmetrics.StageTelemetry)
 		return sendErr
+	}
+
+	// A model trial refusal is terminal: no retry, no key rotation, no
+	// fallback plan. Rendered as ResourceExhausted with the reason, which
+	// /v1 answers as 402 (429 with Retry-After for the interval).
+	if trialErr, ok := billingmeter.ModelTrialConnectError(err); ok {
+		telemetry.RecordError(span, err)
+		span.SetStatus(codes.Error, "model trial refused")
+		return trialErr
 	}
 
 	// Check if this is a model not found error - these should NOT trigger fallback
