@@ -204,13 +204,18 @@ func (r *Registry) CallToolForTenant(ctx context.Context, tenantID, serverID, to
 	return entry.Client.CallTool(ctx, toolName, args)
 }
 
-// FindServerForTool looks up which server owns a tool by name.
-// Returns the server ID and true if found.
-func (r *Registry) FindServerForTool(toolName string) (string, bool) {
+// FindServerForToolForTenant looks up which of the tenant's servers owns a
+// tool by name. The registry holds every tenant's servers on a shared
+// gateway, so an unscoped lookup would route one tenant's call to another
+// tenant's server. Empty tenantID finds nothing (fail closed).
+func (r *Registry) FindServerForToolForTenant(tenantID, toolName string) (string, bool) {
+	if tenantID == "" {
+		return "", false
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for _, entry := range r.servers {
-		if !entry.Enabled {
+		if !entry.Enabled || entry.Config.TenantID != tenantID {
 			continue
 		}
 		for _, t := range entry.Tools {
@@ -220,6 +225,16 @@ func (r *Registry) FindServerForTool(toolName string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// OwnedBy reports whether serverID is registered and owned by tenantID.
+// Empty tenantID owns nothing (fail closed).
+func (r *Registry) OwnedBy(tenantID, serverID string) bool {
+	if tenantID == "" {
+		return false
+	}
+	entry, ok := r.Get(serverID)
+	return ok && entry.Config.TenantID == tenantID
 }
 
 // RefreshTools re-discovers tools for a given server.
