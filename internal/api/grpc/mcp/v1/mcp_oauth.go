@@ -398,7 +398,9 @@ func callbackBaseAllowed(r *http.Request, base string) bool {
 	if !mcp.PublicEndpointsRequired() {
 		return true
 	}
-	return strings.EqualFold(u.Host, r.Host)
+	// Exact https:// keeps the cookie on its __Host- name, which is chosen from
+	// this same string. No path, so the code can only land on the callback route.
+	return strings.HasPrefix(base, "https://") && u.Path == "" && strings.EqualFold(u.Host, r.Host)
 }
 
 // writeOAuthCallbackError renders the popup's error page. json.Marshal escapes
