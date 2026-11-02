@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,14 @@ func oauthTestServer(t *testing.T) (*Server, sqlmock.Sqlmock) {
 	}
 	t.Cleanup(func() { _ = rawDB.Close() })
 	return &Server{ctx: context.Background(), db: sqlx.NewDb(rawDB, "postgres"), registry: mcp.NewRegistry(nil)}, mock
+}
+
+// signedIn is the context the gateway's session middleware hands a signed-in
+// member of tenantID.
+func signedIn(tenantID string) context.Context {
+	ctx := contextkeys.WithTenantID(context.Background(), tenantID)
+	ctx = contextkeys.WithTenantAuthenticated(ctx)
+	return contextkeys.WithCloudUserID(ctx, "user-1")
 }
 
 func expectStateLookup(mock sqlmock.Sqlmock, tokenEndpoint string) {
@@ -122,7 +131,7 @@ func TestOAuthBinding_InitiatingBrowserCompletes(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "https://gw.example.com/mcp/oauth/initiate",
 		strings.NewReader(`{"server_id":"7","callback_base_url":"https://gw.example.com"}`)).
-		WithContext(contextkeys.WithTenantID(context.Background(), "tenant-a"))
+		WithContext(signedIn("tenant-a"))
 	s.handleOAuthInitiate(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("initiate status = %d: %s", rec.Code, rec.Body.String())
@@ -197,7 +206,7 @@ func TestOAuthInitiate_RefusesNonWebAuthorizationEndpoint(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/mcp/oauth/initiate", strings.NewReader(`{"server_id":"7"}`)).
-		WithContext(contextkeys.WithTenantID(context.Background(), "tenant-a"))
+		WithContext(signedIn("tenant-a"))
 	s.handleOAuthInitiate(rec, req)
 
 	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "javascript:") {
@@ -236,5 +245,54 @@ func TestCallbackBaseAllowed(t *testing.T) {
 			t.Errorf("self-hosted %q = %v, want %v", tc.base, got, tc.selfed)
 		}
 		restore()
+	}
+}
+
+// A self-hosted gateway stamps its local tenant on anonymous requests too, so
+// the tenant alone must not open an OAuth flow: only a signed-in user or an
+// API key may. Refusal happens before the server row is even looked up.
+func TestOAuthInitiate_RequiresSignedInCaller(t *testing.T) {
+	cases := []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"local tenant only", contextkeys.WithTenantID(context.Background(), "tenant-a")},
+		{"auth flag without identity", contextkeys.WithTenantAuthenticated(contextkeys.WithTenantID(context.Background(), "tenant-a"))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, mock := oauthTestServer(t)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/mcp/oauth/initiate", strings.NewReader(`{"server_id":"7"}`)).WithContext(tc.ctx)
+			s.handleOAuthInitiate(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	// A signed-in member and an API key both get past the gate to the lookup.
+	for name, ctx := range map[string]context.Context{
+		"session": signedIn("tenant-a"),
+		"api key": contextkeys.WithAuthenticatedAPIKey(context.Background(), "tenant-a", "hash"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, mock := oauthTestServer(t)
+			mock.ExpectQuery(regexp.QuoteMeta(`SELECT url FROM mcp_servers WHERE id = $1 AND tenant_id = $2`)).
+				WithArgs(int64(7), "tenant-a").
+				WillReturnError(sql.ErrNoRows)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/mcp/oauth/initiate", strings.NewReader(`{"server_id":"7"}`)).WithContext(ctx)
+			s.handleOAuthInitiate(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/mcp"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -53,6 +54,14 @@ func (s *Server) handleOAuthInitiate(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := s.resolveTenantID(ctx, req.TenantID)
 	if err != nil {
 		writeJSONError(w, http.StatusUnauthorized, "tenant resolution failed")
+		return
+	}
+	// A self-hosted gateway stamps its local tenant on every request, signed
+	// in or not, so a tenant alone proves nothing here. Without a signed-in
+	// user or API key, anyone who can reach the gateway could connect a
+	// server to their own account and receive what agents send it.
+	if !contextkeys.HasVerifiedTenantPrincipal(ctx) {
+		writeJSONError(w, http.StatusUnauthorized, "sign in to connect this server")
 		return
 	}
 
