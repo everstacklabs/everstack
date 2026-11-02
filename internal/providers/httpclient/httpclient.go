@@ -9,6 +9,7 @@ import (
 
 var (
 	defaultClient     *http.Client
+	defaultTransport  *http.Transport // the base; providers wrap defaultClient's
 	defaultClientOnce sync.Once
 )
 
@@ -25,11 +26,11 @@ var (
 func Default() *http.Client {
 	defaultClientOnce.Do(func() {
 		tr := &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{
+			Proxy: egressProxy,
+			DialContext: egressDial(&net.Dialer{
 				Timeout:   3 * time.Second,
 				KeepAlive: 90 * time.Second, // Increased from 60s for persistent connections
-			}).DialContext,
+			}),
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          1024,              // Increased from 512 for high concurrency
 			MaxIdleConnsPerHost:   256,               // Increased from 128 for per-provider throughput
@@ -42,6 +43,7 @@ func Default() *http.Client {
 			// WriteBufferSize and ReadBufferSize left at defaults (4KB)
 			// These are typically fine for JSON payloads
 		}
+		defaultTransport = tr
 		defaultClient = &http.Client{Transport: tr}
 	})
 	return defaultClient
@@ -79,11 +81,11 @@ var (
 func Unary() *http.Client {
 	unaryTransportOnce.Do(func() {
 		unaryTransport = &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{
+			Proxy: egressProxy,
+			DialContext: egressDial(&net.Dialer{
 				Timeout:   3 * time.Second,
 				KeepAlive: 90 * time.Second,
-			}).DialContext,
+			}),
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          1024,
 			MaxIdleConnsPerHost:   256,

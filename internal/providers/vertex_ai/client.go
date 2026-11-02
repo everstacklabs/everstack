@@ -219,6 +219,9 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 
 func buildTokenSource(creds string) (oauth2.TokenSource, error) {
 	creds = strings.TrimSpace(creds)
+	if clientx.PublicEndpointsRequired() {
+		return buildManagedTokenSource(creds)
+	}
 	if creds == "" {
 		defaultCreds, err := googleoauth.FindDefaultCredentials(context.Background(), vertexScope)
 		if err != nil {
@@ -234,6 +237,31 @@ func buildTokenSource(creds string) (oauth2.TokenSource, error) {
 		return googleCreds.TokenSource, nil
 	}
 	return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: creds, TokenType: "Bearer"}), nil
+}
+
+// buildManagedTokenSource is buildTokenSource for gateways serving more than
+// one tenant, where the credential is tenant-supplied and the oauth2 library
+// acts on what it says:
+//
+//   - external_account credentials name a URL or file to read a subject token
+//     from, then send it to a token URL of the tenant's choosing, so they could
+//     read internal services and local files such as the pod's service account
+//     token. Only service_account is accepted.
+//   - token_uri is tenant-chosen too, so token requests use the guarded client.
+//   - An empty credential would fall back to the platform's own identity.
+func buildManagedTokenSource(creds string) (oauth2.TokenSource, error) {
+	if creds == "" {
+		return nil, fmt.Errorf("vertex credentials are required")
+	}
+	if !strings.HasPrefix(creds, "{") {
+		return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: creds, TokenType: "Bearer"}), nil
+	}
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, clientx.Unary())
+	googleCreds, err := googleoauth.CredentialsFromJSONWithType(ctx, []byte(creds), googleoauth.ServiceAccount, vertexScope)
+	if err != nil {
+		return nil, fmt.Errorf("vertex credentials must be a service account key: %w", err)
+	}
+	return googleCreds.TokenSource, nil
 }
 
 func (p *Provider) setHeaders(ctx context.Context, h http.Header) error {

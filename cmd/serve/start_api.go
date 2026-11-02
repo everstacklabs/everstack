@@ -544,6 +544,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if managedGateway {
 		mcp.DisallowStdio()
 		mcp.RequirePublicEndpoints()
+		// Provider base URLs are tenant-chosen in the same way.
+		httpclient.RequirePublicEndpoints()
 	}
 
 	// Load services config early so bypass policies are available in global viper
