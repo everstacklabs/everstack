@@ -283,9 +283,10 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 <body>
 <p>Authorization successful. This window will close automatically.</p>
 <script>
-  if (window.opener) {
-    window.opener.postMessage({ type: 'mcp-oauth-success', serverId: '`+strconv.FormatInt(serverID, 10)+`' }, '*');
-  }
+  (function (msg) {
+    try { var ch = new BroadcastChannel('`+oauthResultChannel+`'); ch.postMessage(msg); ch.close(); } catch (e) {}
+    if (window.opener) { window.opener.postMessage(msg, window.location.origin); }
+  })({ type: 'mcp-oauth-success', serverId: '`+strconv.FormatInt(serverID, 10)+`' });
   window.close();
 </script>
 </body></html>`)
@@ -412,6 +413,12 @@ func callbackBaseAllowed(r *http.Request, base string) bool {
 	return strings.HasPrefix(base, "https://") && u.Path == "" && strings.EqualFold(u.Host, r.Host)
 }
 
+// oauthResultChannel is the BroadcastChannel the callback page reports on. The
+// dashboard opens the popup without an opener link, so that a tenant-chosen
+// authorization page cannot navigate the dashboard tab; the channel is
+// same-origin only, which is also where the callback page lives.
+const oauthResultChannel = "evs-mcp-oauth"
+
 // writeOAuthCallbackError renders the popup's error page. json.Marshal escapes
 // <, > and &, which keeps the message inside the script string.
 func writeOAuthCallbackError(w http.ResponseWriter, msg string) {
@@ -423,12 +430,13 @@ func writeOAuthCallbackError(w http.ResponseWriter, msg string) {
 <body>
 <p>Authorization failed: %s</p>
 <script>
-  if (window.opener) {
-    window.opener.postMessage({ type: 'mcp-oauth-error', error: %s }, '*');
-  }
+  (function (msg) {
+    try { var ch = new BroadcastChannel('%s'); ch.postMessage(msg); ch.close(); } catch (e) {}
+    if (window.opener) { window.opener.postMessage(msg, window.location.origin); }
+  })({ type: 'mcp-oauth-error', error: %s });
   setTimeout(function() { window.close(); }, 3000);
 </script>
-</body></html>`, html.EscapeString(msg), jsMsg)
+</body></html>`, html.EscapeString(msg), oauthResultChannel, jsMsg)
 }
 
 // reRegisterServerContext is a minimal interface to pass either context.Context
