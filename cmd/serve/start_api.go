@@ -2850,6 +2850,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.Warn("github: agents DB is unavailable; skipping GitHub integration initialization")
 		} else {
 			ghStore := ghpkg.NewStore(agentsDB)
+			ghStore.SetSharedGateway(isManagedGateway(sharedMode))
 			var ghApp *ghpkg.App
 
 			if sandboxMgr != nil && cookieSessionAuthDB != nil {

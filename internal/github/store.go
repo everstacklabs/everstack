@@ -63,6 +63,11 @@ type ManifestSession struct {
 // Store handles database operations for GitHub App integrations.
 type Store struct {
 	db *sqlx.DB
+	// sharedGateway refuses claims of unowned installations. A pending row
+	// comes from the shared app's webhook with no tenant, and nothing binds it
+	// to the tenant that installed it, so on a gateway serving several tenants
+	// any of them could claim it by its (sequential) installation id.
+	sharedGateway bool
 }
 
 var (
@@ -79,6 +84,14 @@ var (
 // NewStore creates a new GitHub integration store.
 func NewStore(db *sqlx.DB) *Store {
 	return &Store{db: db}
+}
+
+// SetSharedGateway marks the store as serving several tenants, which stops
+// ClaimInstallation from handing out unowned (pending) installations.
+func (s *Store) SetSharedGateway(shared bool) {
+	if s != nil {
+		s.sharedGateway = shared
+	}
 }
 
 func (s *Store) ensureDB() error {
@@ -221,7 +234,8 @@ func (s *Store) GetInstallationForTenant(ctx context.Context, tenantID string, i
 
 // ClaimInstallation links an installation to tenantID and activates it, but
 // only when the installation is unclaimed (a pending row from the shared
-// legacy app's webhook, empty tenant_id) or already belongs to tenantID. An
+// legacy app's webhook, empty tenant_id; never on a shared gateway, see
+// sharedGateway) or already belongs to tenantID. An
 // installation owned by another tenant is never re-pointed; that case and a
 // missing installation both return ErrInstallationNotFound so the caller
 // learns nothing about other tenants' installations.
@@ -236,13 +250,13 @@ func (s *Store) ClaimInstallation(ctx context.Context, tenantID string, installa
 		UPDATE github_app_installations
 		SET tenant_id = $2, status = 'active', updated_at = NOW()
 		WHERE installation_id = $1
-		  AND (tenant_id = '' OR tenant_id = $2)
+		  AND (tenant_id = $2 OR (tenant_id = '' AND $3))
 		  AND status IN ('pending', 'active')
 		RETURNING id, tenant_id, installation_id, account_login, account_type, app_id,
 		          permissions, repository_selection, status, installed_by, created_at, updated_at`
 
 	var inst Installation
-	if err := s.db.QueryRowxContext(ctx, q, installationID, tenantID).StructScan(&inst); err != nil {
+	if err := s.db.QueryRowxContext(ctx, q, installationID, tenantID, !s.sharedGateway).StructScan(&inst); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrInstallationNotFound
 		}

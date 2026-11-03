@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -67,6 +68,12 @@ func (h *ManifestHandler) Start(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := AuthorizedTenantID(r.Context(), requested)
 	if err != nil {
 		http.Error(w, "not authorized for this tenant", http.StatusForbidden)
+		return
+	}
+	// The callback installs the new app's credentials over the org's current
+	// ones, so only an owner or admin may start it.
+	if !contextkeys.IsVerifiedOrgAdmin(r.Context()) {
+		http.Error(w, "only organization owners and admins can connect GitHub", http.StatusForbidden)
 		return
 	}
 
