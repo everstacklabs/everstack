@@ -41,10 +41,11 @@ func newGitHubTestServer(t *testing.T) (*Server, sqlmock.Sqlmock) {
 }
 
 // sessionPrincipal mirrors what the session/API-key middleware installs for
-// a signed-in member of orgID.
+// a signed-in admin of orgID.
 func sessionPrincipal(orgID string) context.Context {
 	ctx := contextkeys.WithUserID(context.Background(), "user-1")
 	ctx = contextkeys.WithTenantID(ctx, orgID)
+	ctx = contextkeys.WithUserRole(ctx, "admin")
 	return contextkeys.WithTenantAuthenticated(ctx)
 }
 
@@ -123,8 +124,8 @@ func TestGitHubRPCsRequireAuthenticatedPrincipal(t *testing.T) {
 // cannot be re-pointed.
 func TestLinkGitHubInstallationNeverRepointsAnotherTenants(t *testing.T) {
 	s, mock := newGitHubTestServer(t)
-	mock.ExpectQuery(regexp.QuoteMeta("AND (tenant_id = '' OR tenant_id = $2)")).
-		WithArgs(int64(42), ghOrgA).
+	mock.ExpectQuery(regexp.QuoteMeta("AND (tenant_id = $2 OR (tenant_id = '' AND $3))")).
+		WithArgs(int64(42), ghOrgA, true).
 		WillReturnRows(sqlmock.NewRows(ghInstallationColumns)) // owned by someone else: no row
 
 	req := connect.NewRequest(&agentspb.LinkGitHubInstallationRequest{TenantId: ghOrgA, InstallationId: 42})
@@ -143,6 +144,7 @@ func TestLinkGitHubInstallationNeverRepointsAnotherTenants(t *testing.T) {
 func instancePrincipal(instanceID, orgID string) context.Context {
 	ctx := contextkeys.WithCloudUserID(context.Background(), "user-1")
 	ctx = contextkeys.WithTenantID(ctx, instanceID)
+	ctx = contextkeys.WithUserRole(ctx, "admin")
 	ctx = contextkeys.WithTenantAuthenticated(ctx)
 	return contextkeys.WithRequestInstanceScope(ctx, contextkeys.RequestInstanceScope{
 		InstanceID: instanceID, OrganizationID: orgID, OrganizationSlug: "slug",
@@ -191,8 +193,8 @@ func TestOrgKeyedInstallationVisibleFromOwnInstanceOnly(t *testing.T) {
 	}
 
 	// Relinking the pre-existing row from the instance claims it for org A.
-	mock.ExpectQuery(regexp.QuoteMeta("AND (tenant_id = '' OR tenant_id = $2)")).
-		WithArgs(int64(42), ghOrgA).
+	mock.ExpectQuery(regexp.QuoteMeta("AND (tenant_id = $2 OR (tenant_id = '' AND $3))")).
+		WithArgs(int64(42), ghOrgA, true).
 		WillReturnRows(sqlmock.NewRows(ghInstallationColumns).
 			AddRow(1, ghOrgA, 42, "acme", "Organization", 7, []byte(`{}`), "all", "active", nil, now, now))
 	link := connect.NewRequest(&agentspb.LinkGitHubInstallationRequest{TenantId: ghOrgA, InstallationId: 42})
@@ -238,6 +240,48 @@ func TestGitHubRepoTreeRefusesForeignTenantHeader(t *testing.T) {
 	s.handleListGitHubRepoTree(w, r, nil)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("anonymous tree: status = %d, want 403", w.Code)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Linking and removing change the organization's GitHub integration, so a
+// viewer (or an API key, which carries no role) is refused before any store
+// access; listing stays open to every member.
+func TestGitHubMutationsRequireOrgAdmin(t *testing.T) {
+	viewer := contextkeys.WithUserRole(sessionPrincipal(ghOrgA), "viewer")
+	apiKey := contextkeys.WithAuthenticatedAPIKey(context.Background(), ghOrgA, "hash")
+	for name, ctx := range map[string]context.Context{"viewer": viewer, "api key": apiKey} {
+		t.Run(name, func(t *testing.T) {
+			s, mock := newGitHubTestServer(t)
+			_, err := s.RemoveGitHubInstallation(ctx, connect.NewRequest(&agentspb.RemoveGitHubInstallationRequest{InstallationId: 42}))
+			if connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Fatalf("remove: err = %v, want PermissionDenied", err)
+			}
+			_, err = s.LinkGitHubInstallation(ctx, connect.NewRequest(&agentspb.LinkGitHubInstallationRequest{InstallationId: 42}))
+			if connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Fatalf("link: err = %v, want PermissionDenied", err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// On a gateway serving several tenants a pending (tenant-less) installation is
+// never claimable: nothing ties it to the tenant that installed it, and
+// installation ids are sequential.
+func TestClaimRefusesUnownedInstallationOnSharedGateway(t *testing.T) {
+	s, mock := newGitHubTestServer(t)
+	s.githubStore.SetSharedGateway(true)
+	mock.ExpectQuery(regexp.QuoteMeta("AND (tenant_id = $2 OR (tenant_id = '' AND $3))")).
+		WithArgs(int64(42), ghOrgA, false).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	_, err := s.LinkGitHubInstallation(sessionPrincipal(ghOrgA), connect.NewRequest(&agentspb.LinkGitHubInstallationRequest{InstallationId: 42}))
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("err = %v, want NotFound", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
