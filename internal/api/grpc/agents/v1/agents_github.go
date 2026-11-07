@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/everstacklabs/everstack/internal/github"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
@@ -69,7 +70,7 @@ func (s *Server) RemoveGitHubInstallation(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeUnimplemented, ErrGitHubNotConfigured)
 	}
 
-	tenantID, err := githubRequestTenant(ctx, req.Msg.TenantId, req.Header().Get("x-tenant-id"))
+	tenantID, err := githubAdminTenant(ctx, req.Msg.TenantId, req.Header().Get("x-tenant-id"))
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +103,7 @@ func (s *Server) LinkGitHubInstallation(ctx context.Context, req *connect.Reques
 		return nil, connect.NewError(connect.CodeUnimplemented, ErrGitHubNotConfigured)
 	}
 
-	tenantID, err := githubRequestTenant(ctx, req.Msg.TenantId, req.Header().Get("x-tenant-id"))
+	tenantID, err := githubAdminTenant(ctx, req.Msg.TenantId, req.Header().Get("x-tenant-id"))
 	if err != nil {
 		return nil, err
 	}
@@ -437,6 +438,23 @@ func installationToProto(inst *github.Installation) *agentspb.GitHubInstallation
 // from the authenticated principal. The body tenant_id (or, when empty, the
 // x-tenant-id header) is only a selector among the principal's own ids; a
 // value naming any other tenant is refused.
+// githubAdminTenant is githubRequestTenant for calls that change the
+// organization's GitHub integration (link, remove). Those are owner/admin
+// actions: a viewer must not be able to disconnect the org's repositories or
+// attach an installation to it.
+func githubAdminTenant(ctx context.Context, bodyTenantID, headerTenantID string) (string, error) {
+	tenantID, err := githubRequestTenant(ctx, bodyTenantID, headerTenantID)
+	if err != nil {
+		return "", err
+	}
+	if !contextkeys.IsVerifiedOrgAdmin(ctx) {
+		return "", connect.NewError(connect.CodePermissionDenied, errGitHubAdminRequired)
+	}
+	return tenantID, nil
+}
+
+var errGitHubAdminRequired = errors.New("only organization owners and admins can change the GitHub integration")
+
 func githubRequestTenant(ctx context.Context, bodyTenantID, headerTenantID string) (string, error) {
 	requested := strings.TrimSpace(bodyTenantID)
 	if requested == "" {

@@ -26,6 +26,7 @@ func newManifestTestHandler(t *testing.T) (*ManifestHandler, sqlmock.Sqlmock) {
 func memberOf(orgID string) context.Context {
 	ctx := contextkeys.WithUserID(context.Background(), "user-1")
 	ctx = contextkeys.WithTenantID(ctx, orgID)
+	ctx = contextkeys.WithUserRole(ctx, "owner")
 	return contextkeys.WithTenantAuthenticated(ctx)
 }
 
@@ -41,6 +42,9 @@ func TestManifestStartRefusesForeignOrAnonymousTenant(t *testing.T) {
 	}{
 		{"anonymous with tenant_id", context.Background(), "/integrations/github/manifest/start?tenant_id=org-b"},
 		{"anonymous with x-tenant-id only", context.Background(), "/integrations/github/manifest/start"},
+		// The callback replaces the org's GitHub App credentials: owners and
+		// admins only.
+		{"viewer of own org", contextkeys.WithUserRole(memberOf("org-b"), "viewer"), "/integrations/github/manifest/start?tenant_id=org-b"},
 	}
 	for _, tc := range cases {
 		r := httptest.NewRequest(http.MethodGet, tc.url, nil).WithContext(tc.ctx)
