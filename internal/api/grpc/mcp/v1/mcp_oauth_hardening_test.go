@@ -296,3 +296,35 @@ func TestOAuthInitiate_RequiresSignedInCaller(t *testing.T) {
 		})
 	}
 }
+
+// The dashboard opens the popup without an opener link, so both callback pages
+// must report on the same-origin channel, and any opener message they still
+// send must be addressed to their own origin rather than '*'.
+func TestOAuthCallbackPages_ReportOnSameOriginChannel(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeOAuthCallbackError(rec, "nope")
+	errPage := rec.Body.String()
+
+	token := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "a"})
+	}))
+	defer token.Close()
+	s, mock := oauthTestServer(t)
+	expectStateLookup(mock, token.URL)
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE mcp_servers`)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(regexp.QuoteMeta(`FROM mcp_servers WHERE id = $1 AND tenant_id = $2`)).
+		WillReturnRows(sqlmock.NewRows([]string{"name"}))
+	okRec := callback(s, contextkeys.WithTenantID(context.Background(), "tenant-a"))
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("callback status = %d: %s", okRec.Code, okRec.Body.String())
+	}
+
+	for name, page := range map[string]string{"error": errPage, "success": okRec.Body.String()} {
+		if !strings.Contains(page, "new BroadcastChannel('"+oauthResultChannel+"')") {
+			t.Errorf("%s page does not post on the result channel:\n%s", name, page)
+		}
+		if strings.Contains(page, "'*'") {
+			t.Errorf("%s page still posts to any origin:\n%s", name, page)
+		}
+	}
+}
