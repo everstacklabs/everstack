@@ -150,7 +150,7 @@ func toFields(fields ...interface{}) logrus.Fields {
 	if len(fields)%2 != 0 {
 		return logrus.Fields{"oddFields": len(fields)}
 	}
-	logFields := make(logrus.Fields, len(fields)%2)
+	logFields := make(logrus.Fields, len(fields)/2)
 	for i := 0; i < len(fields); i = i + 2 {
 		key := fields[i].(string)
 		logFields[key] = fields[i+1]
@@ -160,243 +160,262 @@ func toFields(fields ...interface{}) logrus.Fields {
 
 func Debug(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Debug(args...) })
+	e.log(logrus.DebugLevel, func() { e.Entry.Debug(args...) })
 }
 
 func (e *Entry) Debug(args ...interface{}) {
-	e.log(func() { e.Entry.Debug(args...) })
+	e.log(logrus.DebugLevel, func() { e.Entry.Debug(args...) })
 }
 
 func Debugln(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Debugln(args...) })
+	e.log(logrus.DebugLevel, func() { e.Entry.Debugln(args...) })
 }
 
 func (e *Entry) Debugln(args ...interface{}) {
-	e.log(func() { e.Entry.Debugln(args...) })
+	e.log(logrus.DebugLevel, func() { e.Entry.Debugln(args...) })
 }
 
 func Debugf(format string, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Debugf(format, args...) })
+	e.log(logrus.DebugLevel, func() { e.Entry.Debugf(format, args...) })
 }
 
 func (e *Entry) Debugf(format string, args ...interface{}) {
-	e.log(func() { e.Entry.Debugf(format, args...) })
+	e.log(logrus.DebugLevel, func() { e.Entry.Debugf(format, args...) })
 }
 
 func Info(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Info(args...) })
+	e.log(logrus.InfoLevel, func() { e.Entry.Info(args...) })
 }
 
 func (e *Entry) Info(args ...interface{}) {
-	e.log(func() { e.Entry.Info(args...) })
+	e.log(logrus.InfoLevel, func() { e.Entry.Info(args...) })
 }
 
 func Infoln(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Infoln(args...) })
+	e.log(logrus.InfoLevel, func() { e.Entry.Infoln(args...) })
 }
 
 func (e *Entry) Infoln(args ...interface{}) {
-	e.log(func() { e.Entry.Infoln(args...) })
+	e.log(logrus.InfoLevel, func() { e.Entry.Infoln(args...) })
 }
 
 func Infof(format string, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Infof(format, args...) })
+	e.log(logrus.InfoLevel, func() { e.Entry.Infof(format, args...) })
 }
 
 func (e *Entry) Infof(format string, args ...interface{}) {
-	e.log(func() { e.Entry.Infof(format, args...) })
+	e.log(logrus.InfoLevel, func() { e.Entry.Infof(format, args...) })
 }
 
 func Trace(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Trace(args...) })
+	e.log(logrus.TraceLevel, func() { e.Entry.Trace(args...) })
 }
 
 func (e *Entry) Trace(args ...interface{}) {
-	e.log(func() { e.Entry.Trace(args...) })
+	e.log(logrus.TraceLevel, func() { e.Entry.Trace(args...) })
 }
 
 func Traceln(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Traceln(args...) })
+	e.log(logrus.TraceLevel, func() { e.Entry.Traceln(args...) })
 }
 
 func (e *Entry) Traceln(args ...interface{}) {
-	e.log(func() { e.Entry.Traceln(args...) })
+	e.log(logrus.TraceLevel, func() { e.Entry.Traceln(args...) })
 }
 
 func Tracef(format string, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Tracef(format, args...) })
+	e.log(logrus.TraceLevel, func() { e.Entry.Tracef(format, args...) })
 }
 
 func (e *Entry) Tracef(format string, args ...interface{}) {
-	e.log(func() { e.Entry.Tracef(format, args...) })
+	e.log(logrus.TraceLevel, func() { e.Entry.Tracef(format, args...) })
 }
 
 func Warn(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Warn(args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warn(args...) })
 }
 
 func (e *Entry) Warn(args ...interface{}) {
-	e.log(func() { e.Entry.Warn(args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warn(args...) })
 }
 
 func Warnln(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Warnln(args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warnln(args...) })
 }
 
 func (e *Entry) Warnln(args ...interface{}) {
-	e.log(func() { e.Entry.Warnln(args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warnln(args...) })
 }
 
 func Warnf(format string, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Warnf(format, args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warnf(format, args...) })
 }
 
 func (e *Entry) Warnf(format string, args ...interface{}) {
-	e.log(func() { e.Entry.Warnf(format, args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warnf(format, args...) })
 }
 
 func Warning(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Warning(args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warning(args...) })
 }
 
 func (e *Entry) Warning(args ...interface{}) {
-	e.log(func() { e.Entry.Warning(args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warning(args...) })
 }
 
 func Warningln(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Warningln(args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warningln(args...) })
 }
 
 func (e *Entry) Warningln(args ...interface{}) {
-	e.log(func() { e.Entry.Warningln(args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warningln(args...) })
 }
 
 func Warningf(format string, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Warningf(format, args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warningf(format, args...) })
 }
 
 func (e *Entry) Warningf(format string, args ...interface{}) {
-	e.log(func() { e.Entry.Warningf(format, args...) })
+	e.log(logrus.WarnLevel, func() { e.Entry.Warningf(format, args...) })
 }
 
 func Error(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Error(args...) })
+	e.log(logrus.ErrorLevel, func() { e.Entry.Error(args...) })
 }
 
 func (e *Entry) Error(args ...interface{}) {
-	e.log(func() { e.Entry.Error(args...) })
+	e.log(logrus.ErrorLevel, func() { e.Entry.Error(args...) })
 }
 
 func Errorln(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Errorln(args...) })
+	e.log(logrus.ErrorLevel, func() { e.Entry.Errorln(args...) })
 }
 
 func (e *Entry) Errorln(args ...interface{}) {
-	e.log(func() { e.Entry.Errorln(args...) })
+	e.log(logrus.ErrorLevel, func() { e.Entry.Errorln(args...) })
 }
 
 func Errorf(format string, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Errorf(format, args...) })
+	e.log(logrus.ErrorLevel, func() { e.Entry.Errorf(format, args...) })
 }
 
 func (e *Entry) Errorf(format string, args ...interface{}) {
-	e.log(func() { e.Entry.Errorf(format, args...) })
+	e.log(logrus.ErrorLevel, func() { e.Entry.Errorf(format, args...) })
 }
 
 func Fatal(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Fatal(args...) })
+	e.log(logrus.FatalLevel, func() { e.Entry.Fatal(args...) })
 }
 
 func (e *Entry) Fatal(args ...interface{}) {
-	e.log(func() { e.Entry.Fatal(args...) })
+	e.log(logrus.FatalLevel, func() { e.Entry.Fatal(args...) })
 }
 
 func Fatalln(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Fatalln(args...) })
+	e.log(logrus.FatalLevel, func() { e.Entry.Fatalln(args...) })
 }
 
 func (e *Entry) Fatalln(args ...interface{}) {
-	e.log(func() { e.Entry.Fatalln(args...) })
+	e.log(logrus.FatalLevel, func() { e.Entry.Fatalln(args...) })
 }
 
 func Fatalf(format string, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Fatalf(format, args...) })
+	e.log(logrus.FatalLevel, func() { e.Entry.Fatalf(format, args...) })
 }
 
 func (e *Entry) Fatalf(format string, args ...interface{}) {
-	e.log(func() { e.Entry.Fatalf(format, args...) })
+	e.log(logrus.FatalLevel, func() { e.Entry.Fatalf(format, args...) })
 }
 
 func Panic(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Panic(args...) })
+	e.log(logrus.PanicLevel, func() { e.Entry.Panic(args...) })
 }
 
 func (e *Entry) Panic(args ...interface{}) {
-	e.log(func() { e.Entry.Panic(args...) })
+	e.log(logrus.PanicLevel, func() { e.Entry.Panic(args...) })
 }
 
 func Panicln(args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Panicln(args...) })
+	e.log(logrus.PanicLevel, func() { e.Entry.Panicln(args...) })
 }
 
 func (e *Entry) Panicln(args ...interface{}) {
-	e.log(func() { e.Entry.Panic(args...) })
+	e.log(logrus.PanicLevel, func() { e.Entry.Panic(args...) })
 }
 
 func Panicf(format string, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Panicf(format, args...) })
+	e.log(logrus.PanicLevel, func() { e.Entry.Panicf(format, args...) })
 }
 
 func (e *Entry) Panicf(format string, args ...interface{}) {
-	e.log(func() { e.Entry.Panicf(format, args...) })
+	e.log(logrus.PanicLevel, func() { e.Entry.Panicf(format, args...) })
 }
 
 func (e *Entry) Log(level logrus.Level, args ...interface{}) {
-	e.log(func() { e.Entry.Log(level, args...) })
+	e.log(level, func() { e.Entry.Log(level, args...) })
 }
 
 func Logf(level logrus.Level, format string, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Logf(level, format, args...) })
+	e.log(level, func() { e.Entry.Logf(level, format, args...) })
 }
 
 func (e *Entry) Logf(level logrus.Level, format string, args ...interface{}) {
-	e.log(func() { e.Entry.Logf(level, format, args...) })
+	e.log(level, func() { e.Entry.Logf(level, format, args...) })
 }
 
 func Logln(level logrus.Level, args ...interface{}) {
 	e := New()
-	e.log(func() { e.Entry.Logln(level, args...) })
+	e.log(level, func() { e.Entry.Logln(level, args...) })
 }
 
 func (e *Entry) Logln(level logrus.Level, args ...interface{}) {
-	e.log(func() { e.Entry.Logln(level, args...) })
+	e.log(level, func() { e.Entry.Logln(level, args...) })
 }
 
-func (e *Entry) log(logFn func()) {
+// IsLevelEnabled reports whether a line at level would be logged. Use it to
+// skip building an expensive field or payload for a line the level filters
+// out; the logging calls themselves already cost little when suppressed.
+func IsLevelEnabled(level logrus.Level) bool {
+	return (*logrus.Logger)(log).IsLevelEnabled(level)
+}
+
+// log runs logFn, which emits the entry at level, after attaching the caller.
+//
+// An entry below the logger's level is dropped by logrus before any formatter
+// or hook sees it, so it is dropped here first: finding the caller means
+// walking the stack, formatting a string and copying the entry's fields, and
+// that used to be paid for every suppressed Debug and Info call. With the
+// gateway at warn level it was about a third of a chat request's handler
+// time. Fatal and Panic always go through, because logrus exits or panics
+// for them whether or not the level is enabled.
+func (e *Entry) log(level logrus.Level, logFn func()) {
+	if level > logrus.FatalLevel && e.Entry != nil && e.Entry.Logger != nil && !e.Entry.Logger.IsLevelEnabled(level) {
+		return
+	}
 	e = e.checkOnError()
 	if e == nil {
 		return
