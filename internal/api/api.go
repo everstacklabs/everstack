@@ -647,6 +647,23 @@ func withOpenAICompatTransform(next http.Handler) http.Handler {
 	})
 }
 
+// openAIStreamDefaultKey marks a chat request that arrived on the
+// OpenAI-compatible surface without a `stream` field.
+type openAIStreamDefaultKey struct{}
+
+// withOpenAIStreamDefault records that the request omitted `stream` on the
+// OpenAI-compatible surface, where that means a non-streaming call.
+func withOpenAIStreamDefault(ctx context.Context) context.Context {
+	return context.WithValue(ctx, openAIStreamDefaultKey{}, true)
+}
+
+// openAIStreamDefault reports whether transformChatCompletionRequest should
+// write the OpenAI default (`stream: false`) into the request it forwards.
+func openAIStreamDefault(ctx context.Context) bool {
+	v, _ := ctx.Value(openAIStreamDefaultKey{}).(bool)
+	return v
+}
+
 // bufferingResponseWriter captures a downstream response so it can be rewritten
 // before being sent to the client (used by the /openai/v1 round-trip surface).
 type bufferingResponseWriter struct {
@@ -874,6 +891,14 @@ func serveOpenAICompat(w http.ResponseWriter, r2 *http.Request, next http.Handle
 			if json.Unmarshal(b, &m) == nil {
 				if s, ok := m["stream"].(bool); ok && s {
 					streamWanted = true
+				}
+				// OpenAI defines an absent (or null) `stream` as false. The
+				// native handler instead falls back to the instance's
+				// streaming default, which turns this buffered request into a
+				// streamed upstream call that is then re-aggregated frame by
+				// frame. Pin the OpenAI meaning so the upstream call is unary.
+				if v, present := m["stream"]; isChat && (!present || v == nil) {
+					r2 = r2.WithContext(withOpenAIStreamDefault(r2.Context()))
 				}
 			}
 			r2.Body = io.NopCloser(bytes.NewReader(b))
@@ -1344,6 +1369,16 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 	}
 	if sampling != nil {
 		reqData["sampling"] = sampling
+	}
+
+	// On the OpenAI-compatible surface an absent `stream` means false. Make
+	// that explicit: the proto field is optional and the handler would
+	// otherwise apply the instance streaming default to the upstream call.
+	if openAIStreamDefault(r.Context()) {
+		if v, present := reqData["stream"]; !present || v == nil {
+			reqData["stream"] = false
+			modified = true
+		}
 	}
 
 	if modified {
