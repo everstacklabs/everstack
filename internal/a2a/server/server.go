@@ -1,7 +1,7 @@
 // Package server implements an A2A (Agent2Agent) server that exposes deployed
-// Everstack agents as A2A-discoverable agents. External A2A clients — notably
-// Google ADK — fetch an agent's "Agent Card" and then use the agent as a remote
-// sub-agent via JSON-RPC message/send.
+// Everstack agents as A2A-discoverable agents. External A2A clients, notably
+// Google ADK, fetch an agent's "Agent Card" and then use the agent as a remote
+// sub-agent via legacy message/send or A2A 1.0 SendMessage.
 //
 // This is the inbound A2A counterpart to the MCP server: where MCP exposes
 // Everstack *tools*, A2A exposes Everstack *agents* as peers. Both share the
@@ -104,16 +104,24 @@ func (s *Server) Mount(r Router) {
 
 // AgentCard is the A2A discovery document describing one agent.
 type AgentCard struct {
-	Name               string            `json:"name"`
-	Description        string            `json:"description"`
-	URL                string            `json:"url"`
-	Version            string            `json:"version"`
-	ProtocolVersion    string            `json:"protocolVersion"`
-	Provider           AgentProvider     `json:"provider"`
-	Capabilities       AgentCapabilities `json:"capabilities"`
-	DefaultInputModes  []string          `json:"defaultInputModes"`
-	DefaultOutputModes []string          `json:"defaultOutputModes"`
-	Skills             []AgentSkill      `json:"skills"`
+	Name                string            `json:"name"`
+	Description         string            `json:"description"`
+	URL                 string            `json:"url"`
+	Version             string            `json:"version"`
+	ProtocolVersion     string            `json:"protocolVersion"`
+	Provider            AgentProvider     `json:"provider"`
+	Capabilities        AgentCapabilities `json:"capabilities"`
+	DefaultInputModes   []string          `json:"defaultInputModes"`
+	DefaultOutputModes  []string          `json:"defaultOutputModes"`
+	Skills              []AgentSkill      `json:"skills"`
+	SupportedInterfaces []AgentInterface  `json:"supportedInterfaces"`
+}
+
+// AgentInterface advertises a transport and protocol version in preference order.
+type AgentInterface struct {
+	URL             string `json:"url"`
+	ProtocolBinding string `json:"protocolBinding"`
+	ProtocolVersion string `json:"protocolVersion"`
 }
 
 type AgentProvider struct {
@@ -173,6 +181,10 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 		Capabilities:       AgentCapabilities{Streaming: false, PushNotifications: false, StateTransitionHistory: false},
 		DefaultInputModes:  []string{"text/plain"},
 		DefaultOutputModes: []string{"text/plain"},
+		SupportedInterfaces: []AgentInterface{
+			{URL: base, ProtocolBinding: "JSONRPC", ProtocolVersion: "1.0"},
+			{URL: base, ProtocolBinding: "JSONRPC", ProtocolVersion: "0.3"},
+		},
 		Skills: []AgentSkill{{
 			ID:          "chat",
 			Name:        name,
@@ -241,7 +253,14 @@ type messageSendParams struct {
 	Message a2aMessage `json:"message"`
 }
 
+// maxRPCBodyBytes caps one JSON-RPC request body on both bindings.
+const maxRPCBodyBytes = 4 << 20
+
 func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
+	version := bindingVersion(r.Header.Get("A2A-Version"))
+	if version == "1.0" {
+		w.Header().Set("A2A-Version", "1.0")
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -256,6 +275,20 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	agentID := mux.Vars(r)["agentId"]
 	if !s.isPublished(r.Context(), tenantID, agentID) {
 		http.Error(w, "agent not found", http.StatusNotFound)
+		return
+	}
+	// A task is text. Bound the body so an authenticated caller cannot make
+	// the decoder buffer an arbitrarily large request.
+	r.Body = http.MaxBytesReader(w, r.Body, maxRPCBodyBytes)
+
+	if version == "1.0" {
+		s.handleV1RPC(w, r, contextkeys.WithAPIKeyID(r.Context(), apiKeyID), tenantID, agentID)
+		return
+	}
+	if version != "" && version != "0.2" && version != "0.3" {
+		var req rpcRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		writeV1Error(w, &req, codeVersionNotSupported, "A2A version not supported")
 		return
 	}
 
