@@ -55,13 +55,13 @@ function Caveats({ items }: { items: string[] }) {
 // The code block highlighter has no JSON5 grammar; JavaScript reads the same.
 const highlightAs = (language: string) => (language === 'json5' ? 'javascript' : language)
 
-function BlockView({ block, onCopy }: { block: RenderedBlock; onCopy?: () => void }) {
+function BlockView({ block, onCopyText }: { block: RenderedBlock; onCopyText: (text: string) => (() => void) | undefined }) {
     return (
         <div className="min-w-0 space-y-2">
             <h4 className="text-xs font-medium text-brand-secondary-100">{block.title}</h4>
             {block.type === 'code' && (
                 <div className="min-w-0 max-w-full [&_pre]:overflow-x-auto">
-                    <CodeBox code={block.code} language={highlightAs(block.language)} onCopy={onCopy} />
+                    <CodeBox code={block.code} language={highlightAs(block.language)} onCopy={onCopyText(block.code)} />
                 </div>
             )}
             {block.type === 'values' && (
@@ -74,7 +74,7 @@ function BlockView({ block, onCopy }: { block: RenderedBlock; onCopy?: () => voi
                             <div key={v.label} className="grid gap-1 sm:grid-cols-[120px_1fr] sm:items-center sm:gap-3">
                                 <dt className="text-[11px] text-brand-main-300">{v.label}</dt>
                                 <dd className="min-w-0">
-                                    <CopyField value={v.value} onCopy={onCopy} ariaLabel={`Copy ${v.label}`} />
+                                    <CopyField value={v.value} onCopy={onCopyText(v.value)} ariaLabel={`Copy ${v.label}`} />
                                 </dd>
                             </div>
                         ))}
@@ -210,6 +210,8 @@ export function BotSetup({
     if (sections.length === 0) {
         return <p className={`text-sm ${mutedClass}`}>This bot has no surfaces enabled. Edit it to choose some.</p>
     }
+    // Only a copy that carries the key counts as having saved it.
+    const onCopyText = (text: string) => (apiKey && onCopy && text.includes(apiKey) ? onCopy : undefined)
     const usesModel = surfaces.includes('inference')
     const usesAgent = surfaces.includes('a2a')
 
@@ -228,7 +230,7 @@ export function BotSetup({
             <div className="grid gap-3 sm:grid-cols-2">
                 <div className="min-w-0 space-y-1.5 sm:col-span-2">
                     <span className="text-xs font-medium">Gateway URL</span>
-                    <CopyField value={gatewayUrl} onCopy={onCopy} ariaLabel="Copy gateway URL" />
+                    <CopyField value={gatewayUrl} ariaLabel="Copy gateway URL" />
                 </div>
                 {usesModel && <ModelField value={model} onChange={setModel} />}
                 {usesAgent && <AgentField value={agentId} onChange={setAgentId} />}
@@ -237,7 +239,7 @@ export function BotSetup({
                 <section className="space-y-2" aria-label="Single file">
                     <h3 className="text-[11px] uppercase tracking-wider text-brand-main-300">Everything in one file</h3>
                     {merged.note && <p className="text-xs text-brand-main-200">{merged.note}</p>}
-                    <BlockView block={merged} onCopy={onCopy} />
+                    <BlockView block={merged} onCopyText={onCopyText} />
                 </section>
             )}
             {sections.map((section) =>
@@ -246,7 +248,7 @@ export function BotSetup({
                         <h3 className="text-[11px] uppercase tracking-wider text-brand-main-300">{section.label}</h3>
                         <Caveats items={section.notes} />
                         {section.blocks.map((block) => (
-                            <BlockView key={block.title} block={block} onCopy={onCopy} />
+                            <BlockView key={block.title} block={block} onCopyText={onCopyText} />
                         ))}
                     </section>
                 ),

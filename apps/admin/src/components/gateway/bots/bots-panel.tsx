@@ -109,21 +109,13 @@ function ConfirmDialog({
     )
 }
 
+// Mounted with a key per bot, so each open starts from that bot's values.
 function EditBotDialog({ bot, onClose }: { bot: Bot | null; onClose: () => void }) {
     const update = useUpdateBot()
     const remotes = useRemoteAgents()
-    const [name, setName] = useState('')
-    const [surfaces, setSurfaces] = useState<string[]>([])
-    const [remote, setRemote] = useState('')
-    const [loadedFor, setLoadedFor] = useState<string | null>(null)
-    if (bot && loadedFor !== bot.id) {
-        setLoadedFor(bot.id)
-        setName(bot.name)
-        setSurfaces(bot.surfaces)
-        setRemote(bot.remote_agent ?? '')
-        update.reset()
-    }
-    if (!bot && loadedFor !== null) setLoadedFor(null)
+    const [name, setName] = useState(bot?.name ?? '')
+    const [surfaces, setSurfaces] = useState<string[]>(bot?.surfaces ?? [])
+    const [remote, setRemote] = useState(bot?.remote_agent ?? '')
 
     const remoteList = remotes.data ?? []
     const showRemote = Boolean(kindEntry(bot?.kind ?? '')?.exposesA2a) && (remoteList.length > 0 || Boolean(bot?.remote_agent))
@@ -384,7 +376,7 @@ export function BotsPanel() {
                 bots={list}
                 remotes={remotes.data ?? []}
             />
-            <EditBotDialog bot={editing} onClose={() => setEditing(null)} />
+            <EditBotDialog key={editing?.id ?? 'closed'} bot={editing} onClose={() => setEditing(null)} />
             <SetupDialog target={setup} onClose={() => setSetup(null)} />
             <ConfirmDialog
                 open={rotating !== null}

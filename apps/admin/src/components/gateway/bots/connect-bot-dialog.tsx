@@ -98,7 +98,8 @@ export function ConnectBotDialog({
                 open={open}
                 onOpenChange={(value) => {
                     if (value) onOpenChange(true)
-                    else guard.request(Boolean(created))
+                    // Closing mid-request would drop the key the gateway is about to return.
+                    else if (!create.isPending) guard.request(Boolean(created))
                 }}
             >
                 <DialogContent className="max-h-[90dvh] overflow-y-auto overflow-x-hidden sm:max-w-[760px]">
@@ -169,7 +170,7 @@ export function ConnectBotDialog({
                                     </p>
                                 )}
                                 <div className="flex justify-end gap-3 border-t border-brand-main-700 pt-4">
-                                    <Button type="button" variant="outline" onClick={close}>
+                                    <Button type="button" variant="outline" onClick={close} disabled={create.isPending}>
                                         Cancel
                                     </Button>
                                     <Button

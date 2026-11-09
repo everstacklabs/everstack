@@ -30,6 +30,8 @@ type Bot = {
 
 let bots: Bot[]
 let listStatus: number
+let remotes: { id: string; name: string }[]
+const writeText = vi.fn(async (_text: string) => {})
 let postBots: (body: any) => Response
 const calls: { method: string; path: string; body?: any }[] = []
 
@@ -75,6 +77,10 @@ beforeEach(() => {
     bots = []
     listStatus = 200
     calls.length = 0
+    remotes = []
+    writeText.mockClear()
+    // jsdom has no clipboard.
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     postBots = (body) => {
         const created = bot({ id: 'new', name: body.name, kind: body.kind, surfaces: body.surfaces })
         bots = [...bots, created]
@@ -103,11 +109,15 @@ beforeEach(() => {
             return json(200, { bot: { ...current, key_hint: 'sk-...9876' }, api_key: ROTATED })
         }
         const item = /^\/api\/bots\/([^/]+)$/.exec(path)
+        if (item && method === 'PATCH') {
+            const current = bots.find((b) => b.id === item[1])!
+            return json(200, { bot: { ...current, ...body } })
+        }
         if (item && method === 'DELETE') {
             bots = bots.filter((b) => b.id !== item[1])
             return new Response(null, { status: 204 })
         }
-        if (path === '/api/interop/remotes') return json(200, { remotes: [] })
+        if (path === '/api/interop/remotes') return json(200, { remotes })
         if (path === '/api/interop/a2a/published') return json(200, { published: {} })
         return json(404, { error: 'not_found' })
     })
@@ -208,6 +218,37 @@ describe('connect a bot', () => {
         expect(later.textContent).not.toContain(KEY)
     })
 
+    it('closes without asking once the key was copied, but not after copying only the URL', async () => {
+        const openStep2 = async () => {
+            fireEvent.click(await screen.findByRole('button', { name: 'Connect a bot' }))
+            const dialog = await screen.findByRole('dialog')
+            await act(async () => {
+                fireEvent.click(within(dialog).getByRole('button', { name: 'Connect bot' }))
+            })
+            await screen.findByText(/You will not see this key again/)
+            return screen.getByRole('dialog')
+        }
+        renderPage()
+        let setup = await openStep2()
+        await act(async () => {
+            fireEvent.click(within(setup).getByRole('button', { name: 'Copy gateway URL' }))
+        })
+        expect(writeText).toHaveBeenCalledWith('https://gw.test')
+        fireEvent.click(within(setup).getByRole('button', { name: 'Done' }))
+        expect(await screen.findByRole('alertdialog')).toBeDefined()
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Keep open' }))
+        })
+        await act(async () => {
+            fireEvent.click(within(setup).getByRole('button', { name: 'Copy bot key' }))
+        })
+        expect(writeText).toHaveBeenLastCalledWith(KEY)
+        fireEvent.click(within(setup).getByRole('button', { name: 'Done' }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(screen.queryByRole('alertdialog')).toBeNull()
+        expect(document.body.textContent).not.toContain(KEY)
+    })
+
     it('offers only Tools for Grok Bot', async () => {
         renderPage()
         fireEvent.click(await screen.findByRole('button', { name: 'Connect a bot' }))
@@ -270,6 +311,38 @@ describe('row actions', () => {
         expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/bots/b1')).toBe(true)
         expect(await screen.findByText(/A bot connection gives one personal bot/)).toBeDefined()
         expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+})
+
+describe('edit', () => {
+    it('sends only what changed, and null to unlink the remote', async () => {
+        const errors = vi.spyOn(console, 'error')
+        remotes = [{ id: 'r1', name: 'claw-a2a' }]
+        bots = [bot({ id: 'b1', name: 'home-claw', remote_agent: 'claw-a2a' })]
+        renderPage()
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit home-claw' }))
+        let dialog = await screen.findByRole('dialog')
+        await within(dialog).findByRole('combobox', { name: /Remote agent/ })
+        fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'house-claw' } })
+        await act(async () => {
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+        })
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([{ name: 'house-claw' }])
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit home-claw' }))
+        dialog = await screen.findByRole('dialog')
+        expect((within(dialog).getByLabelText('Name') as HTMLInputElement).value).toBe('home-claw')
+        const native = dialog.querySelector('select') as HTMLSelectElement
+        fireEvent.change(native, { target: { value: '__none__' } })
+        await act(async () => {
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+        })
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)[1]).toEqual({ remote_agent: null })
+        const reactWarnings = errors.mock.calls.filter((args) => /Warning|Cannot update/.test(String(args[0])))
+        expect(reactWarnings).toEqual([])
+        errors.mockRestore()
     })
 })
 

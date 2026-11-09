@@ -30,7 +30,7 @@ export function KeyReveal({
         <div className="min-w-0 space-y-5">
             <div className="space-y-2 rounded border border-brand-main-700/70 bg-brand-main-950/70 p-3">
                 <p className="text-[11px] uppercase tracking-wider text-brand-main-300">Bot key</p>
-                <CopyField value={apiKey} onCopy={onCopied} ariaLabel="Copy bot key" />
+                <CopyField value={apiKey} onCopy={onCopied} ariaLabel="Copy bot key" wrap />
                 <p className="rounded border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning">
                     You will not see this key again. Copy it or the config below before you close this window.
                 </p>
