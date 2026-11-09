@@ -86,7 +86,8 @@ type Server struct {
 	memoryEmbedder           memory.EmbedderInterface // Embedding generator for memory (may be nil)
 	memoryEmbeddingModel     string                   // Configured embedding model name
 	memoryEmbeddingDimension int                      // Configured embedding dimension
-	interopStore             *interop.Store           // Interop control plane (saved A2A remotes, etc.; may be nil)
+	externalRuns             *interop.RunService
+	interopStore             *interop.Store // Interop control plane (saved A2A remotes, etc.; may be nil)
 
 	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS
@@ -327,6 +328,9 @@ func (s *Server) SetMemoryBackend(store memory.VectorStore, embedder memory.Embe
 // call_external_agent tool to resolve saved remote agents by name.
 func (s *Server) SetInteropStore(store *interop.Store) {
 	s.interopStore = store
+	if store != nil {
+		s.externalRuns = interop.NewRunService(store)
+	}
 }
 
 // SetMemoryConfig sets the embedding model and dimension for memory tools.
