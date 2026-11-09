@@ -458,6 +458,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// Capture usage from the final streaming chunk for metrics recording
 		var streamUsage *gw.Usage
 		var streamModel string
+		var toolStream gw.ToolStream
 		captureSend := func(c gw.ChatResponseChunk) error {
 			if c.Usage != nil {
 				streamUsage = c.Usage
@@ -465,7 +466,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			if c.Model != "" {
 				streamModel = c.Model
 			}
-			return send(toProtoResponseFromChunk(c))
+			return send(toProtoResponseFromChunk(toolStream.Complete(c)))
 		}
 		recordStreamUsage := func() {
 			if streamUsage != nil {
@@ -531,6 +532,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						tx, cancel = context.WithTimeout(tx, time.Duration(step.TimeoutMs)*time.Millisecond)
 					}
 					r := requestForModel(alias)
+					toolStream = gw.ToolStream{}
 					err := gw.HandleChatStream(tx, base.routerFor(ctx), r, captureSend)
 					elapsed := time.Since(start)
 					if cancel != nil {
@@ -590,6 +592,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 								tx2, cancel2 = context.WithTimeout(tx2, time.Duration(step.TimeoutMs)*time.Millisecond)
 							}
 							r2 := requestForModel(alias)
+							toolStream = gw.ToolStream{}
 							err = gw.HandleChatStream(tx2, base.routerFor(ctx), r2, captureSend)
 							if cancel2 != nil {
 								cancel2()

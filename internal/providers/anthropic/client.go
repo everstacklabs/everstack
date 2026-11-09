@@ -273,6 +273,15 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 		}
 	}
 
+	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(out.Tools) > 0 {
+		choice := map[string]interface{}{"type": "auto", "disable_parallel_tool_use": true}
+		if m, ok := out.ToolChoice.(map[string]string); ok {
+			for k, v := range m {
+				choice[k] = v
+			}
+		}
+		out.ToolChoice = choice
+	}
 	// Convert messages
 	for _, m := range req.Messages {
 		role := string(m.Role)
@@ -600,9 +609,10 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	// Track streaming tool calls: index → accumulated data
 	type streamingToolCall struct {
-		ID       string
-		Name     string
-		ArgsJSON strings.Builder
+		ID          string
+		Name        string
+		ArgsJSON    strings.Builder
+		InitialArgs string
 	}
 	var activeToolCalls []streamingToolCall
 	var currentBlockIndex int
@@ -699,8 +709,9 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 							activeToolCalls = append(activeToolCalls, streamingToolCall{})
 						}
 						activeToolCalls[currentBlockIndex] = streamingToolCall{
-							ID:   tcID,
-							Name: tcName,
+							ID:          tcID,
+							Name:        tcName,
+							InitialArgs: initialToolInput(cb["input"]),
 						}
 					} else if cbType == "thinking" || cbType == "redacted_thinking" {
 						fields := make(map[string]interface{}, len(cb))
@@ -790,7 +801,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					tc := activeToolCalls[currentBlockIndex]
 					args := tc.ArgsJSON.String()
 					if args == "" {
-						args = "{}"
+						args = tc.InitialArgs
 					}
 					d := gw.ChoiceDelta{
 						Index: 0,
@@ -915,4 +926,15 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func initialToolInput(input interface{}) string {
+	if input == nil {
+		return "{}"
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
 }

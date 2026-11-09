@@ -23,6 +23,7 @@ import (
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	http_util "github.com/everstacklabs/everstack/internal/api/http"
+	"github.com/everstacklabs/everstack/internal/api/http/anthropic"
 	"github.com/everstacklabs/everstack/internal/api/http/handlers"
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
@@ -269,6 +270,7 @@ func NewAPI(
 		// sending its key as Bearer gets OpenAI-shaped answers on the OpenAI
 		// verbs, native x-evs-api-key callers keep proto-JSON. See
 		// withV1OpenAICompat.
+		api.mountMessages(handler)
 		api.RegisterHandlerPrefixes(withV1OpenAICompat(handler), "/v1")
 		// /openai/v1 is the older alias of the same OpenAI-compatible surface,
 		// still served for clients configured against it. Reuses the same
@@ -280,6 +282,14 @@ func NewAPI(
 	// Serve OpenAPI JSONs under /openapi
 	api.RegisterHandlerOnPrefix("/openapi", http.StripPrefix("/openapi", http.FileServer(http.Dir("openapi"))))
 	return api, nil
+}
+
+// mountMessages registers exact paths before the /v1 prefix. The translator
+// invokes the same OpenAI wire adapter and authenticated chain once, in process.
+func (a *API) mountMessages(inner http.Handler) {
+	handler := anthropic.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveOpenAICompat(w, r, inner) }))
+	a.router.Handle("/v1/messages", handler)
+	a.router.Handle("/v1/messages/count_tokens", handler)
 }
 
 // apiConfigFromCtx retrieves the validated gateway config from context if stored by the caller.
@@ -976,13 +986,15 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 	// choice index to reconstruct the full message.
 	type frameChoice struct {
 		Message struct {
-			Content []struct {
+			ToolCalls []map[string]interface{} `json:"tool_calls"`
+			Content   []struct {
 				Text              string `json:"text"`
 				ProviderJSON      string `json:"provider_json"`
 				ProviderJSONCamel string `json:"providerJson"`
 			} `json:"content"`
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
+		Index        int    `json:"index"`
 	}
 	type frame struct {
 		ID      string          `json:"id"`
@@ -993,6 +1005,7 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 	}
 
 	texts := map[int]*strings.Builder{}
+	toolCalls := map[int][]map[string]interface{}{}
 	providerContent := map[int][]interface{}{}
 	finish := map[int]string{}
 	var id, model string
@@ -1029,7 +1042,23 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 		if len(f.Usage) > 0 {
 			usage = f.Usage
 		}
-		for i, c := range f.Choices {
+		for position, c := range f.Choices {
+			i := position
+			if len(c.Message.ToolCalls) > 0 {
+				i = c.Index
+			}
+			for _, call := range c.Message.ToolCalls {
+				call["type"] = "function"
+				f, _ := call["function"].(map[string]interface{})
+				if f == nil {
+					f = map[string]interface{}{}
+					call["function"] = f
+				}
+				if _, ok := f["arguments"]; !ok {
+					f["arguments"] = ""
+				}
+				toolCalls[i] = append(toolCalls[i], call)
+			}
 			if texts[i] == nil {
 				texts[i] = &strings.Builder{}
 			}
@@ -1070,6 +1099,15 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 		message := map[string]interface{}{
 			"role":    "assistant",
 			"content": texts[i].String(),
+		}
+		if len(toolCalls[i]) > 0 {
+			message["tool_calls"] = toolCalls[i]
+			if texts[i].Len() == 0 {
+				message["content"] = nil
+			}
+			if fr == "stop" || fr == "function_call" {
+				fr = "tool_calls"
+			}
 		}
 		if len(providerContent[i]) > 0 {
 			// Everstack extension: clients replay this opaque provider-native
@@ -1243,6 +1281,10 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 				// Content is already an array, ensure each part has the right format
 				for j, part := range contentArr {
 					if partMap, ok := part.(map[string]interface{}); ok {
+						if image, ok := partMap["image_url"].(map[string]interface{}); ok {
+							partMap["image_url"] = image["url"]
+							modified = true
+						}
 						// If it's a simple text part with just "text" key, normalize it
 						if _, hasType := partMap["type"]; !hasType {
 							if text, hasText := partMap["text"].(string); hasText {
@@ -1270,6 +1312,22 @@ func transformChatCompletionRequest(r *http.Request) *http.Request {
 		modified = true
 	}
 
+	if tc, ok := reqData["tool_choice"].(map[string]interface{}); ok {
+		if tc["type"] == "function" {
+			reqData["tool_choice"] = map[string]interface{}{"specific_tool": tc}
+			modified = true
+		}
+	}
+	if user, ok := reqData["user"].(string); ok {
+		metadata, _ := reqData["metadata"].(map[string]interface{})
+		if metadata == nil {
+			metadata = map[string]interface{}{}
+		}
+		metadata["user"] = user
+		reqData["metadata"] = metadata
+		delete(reqData, "user")
+		modified = true
+	}
 	// The protobuf request groups sampling controls under "sampling", while the
 	// OpenAI-compatible surface keeps them at the top level. Move every
 	// supported field by key presence rather than value so explicit zeroes such
