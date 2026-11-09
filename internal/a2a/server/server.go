@@ -207,7 +207,7 @@ type rpcError struct {
 // A2A message / part / task types (subset).
 type a2aPart struct {
 	Kind string `json:"kind"`
-	Text string `json:"text,omitempty"`
+	Text string `json:"text"` // required on a text part, even when empty
 }
 
 type a2aMessage struct {

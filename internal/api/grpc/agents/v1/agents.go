@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -2731,15 +2732,30 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 		// Register the A2A client tool. Opt-in via the agent's configured tools
 		// list (the interceptor only surfaces synthetic tools the agent lists),
 		// so registering it unconditionally is safe. Lets an agent call remote
-		// A2A agents — Google ADK agents and any A2A-compliant server. When the
+		// agents using the legacy A2A message/send subset. When the
 		// interop store is wired, the agent can reference saved remotes by name.
 		var a2aRemotes agenttools.RemoteResolver
 		if s.interopStore != nil {
 			a2aRemotes = interopRemoteResolver{store: s.interopStore, tenant: tenantID}
 		}
+		var externalRuns agenttools.ExternalRuns
+		if s.externalRuns != nil {
+			externalRuns = externalRunTools{service: s.externalRuns, tenant: tenantID}
+			// Opt-in like call_external_agent itself: only agents that list
+			// it may read or cancel runs.
+			if isRuntimeToolEnabled("call_external_agent") && slices.Contains(loopInput.Tools, "call_external_agent") {
+				for _, cancel := range []bool{false, true} {
+					handler := &agenttools.ExternalRunHandler{Runs: externalRuns, Cancel: cancel}
+					interceptor.RegisterHandler(handler)
+					loopInput.Tools = appendUnique(loopInput.Tools, handler.Name())
+				}
+			}
+		}
 		interceptor.RegisterHandler(&agenttools.A2ACallHandler{
-			HTTPClient: http.DefaultClient,
-			Remotes:    a2aRemotes,
+			Runs: externalRuns,
+			// Nil HTTPClient enforces the SSRF guard and bounded call timeout.
+			Remotes:          a2aRemotes,
+			PrivateEndpoints: strings.Split(os.Getenv("EVS_A2A_PRIVATE_ENDPOINTS"), ","),
 		})
 
 		// Register memory handlers (always-on when backend is configured)
