@@ -57,9 +57,13 @@ const highlightAs = (language: string) => (language === 'json5' ? 'javascript' :
 
 function BlockView({ block, onCopy }: { block: RenderedBlock; onCopy?: () => void }) {
     return (
-        <div className="space-y-2">
+        <div className="min-w-0 space-y-2">
             <h4 className="text-xs font-medium text-brand-secondary-100">{block.title}</h4>
-            {block.type === 'code' && <CodeBox code={block.code} language={highlightAs(block.language)} onCopy={onCopy} />}
+            {block.type === 'code' && (
+                <div className="min-w-0 max-w-full [&_pre]:overflow-x-auto">
+                    <CodeBox code={block.code} language={highlightAs(block.language)} onCopy={onCopy} />
+                </div>
+            )}
             {block.type === 'values' && (
                 <>
                     <p className="rounded border border-warning-border bg-warning-surface px-3 py-2 text-xs leading-5 text-warning">
@@ -210,7 +214,7 @@ export function BotSetup({
     const usesAgent = surfaces.includes('a2a')
 
     return (
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
             <div className="space-y-1 text-xs leading-5 text-brand-main-200">
                 <p>
                     <span className="text-brand-main-300">Settings: </span>

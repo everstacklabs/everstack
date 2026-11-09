@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { describeBotError, useCreateBot, type Bot } from '@/hooks/gateway/use-bots'
 import type { RemoteAgent } from '@/hooks/gateway/use-interop'
@@ -36,6 +36,12 @@ export function ConnectBotDialog({
     const [remote, setRemote] = useState('')
     // The key lives only here, for as long as this window is open.
     const [created, setCreated] = useState<{ bot: Bot; key: string } | null>(null)
+    // Step 2 starts at the top, where the key is, even if step 1 was scrolled.
+    const topRef = useRef<HTMLHeadingElement>(null)
+    useEffect(() => {
+        const dialog = topRef.current?.closest('[role="dialog"]')
+        if (created && dialog) dialog.scrollTop = 0
+    }, [created])
 
     const close = () => {
         setCreated(null)
@@ -95,7 +101,7 @@ export function ConnectBotDialog({
                     else guard.request(Boolean(created))
                 }}
             >
-                <DialogContent className="max-h-[90dvh] w-full max-w-[760px] overflow-auto">
+                <DialogContent className="max-h-[90dvh] overflow-y-auto overflow-x-hidden sm:max-w-[760px]">
                     {!created ? (
                         <>
                             <DialogTitle>Connect a bot</DialogTitle>
@@ -103,7 +109,7 @@ export function ConnectBotDialog({
                                 The bot gets its own key that can only use what you allow here.
                             </DialogDescription>
                             <form
-                                className="mt-4 space-y-5"
+                                className="mt-4 min-w-0 space-y-5"
                                 onSubmit={(event) => {
                                     event.preventDefault()
                                     submit()
@@ -177,12 +183,12 @@ export function ConnectBotDialog({
                         </>
                     ) : (
                         <>
-                            <DialogTitle>Set up {created.bot.name}</DialogTitle>
+                            <DialogTitle ref={topRef}>Set up {created.bot.name}</DialogTitle>
                             <DialogDescription className={mutedClass}>
                                 Paste this into {kindEntry(created.bot.kind)?.name ?? 'the bot'}. It shows as connected
                                 after its first call.
                             </DialogDescription>
-                            <div className="mt-4">
+                            <div className="mt-4 min-w-0">
                                 <KeyReveal
                                     apiKey={created.key}
                                     kind={created.bot.kind}

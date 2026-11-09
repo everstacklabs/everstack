@@ -27,7 +27,7 @@ export function KeyReveal({
     onCopied: () => void
 }) {
     return (
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
             <div className="space-y-2 rounded border border-brand-main-700/70 bg-brand-main-950/70 p-3">
                 <p className="text-[11px] uppercase tracking-wider text-brand-main-300">Bot key</p>
                 <CopyField value={apiKey} onCopy={onCopied} ariaLabel="Copy bot key" />

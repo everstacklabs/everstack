@@ -144,7 +144,7 @@ function EditBotDialog({ bot, onClose }: { bot: Bot | null; onClose: () => void 
 
     return (
         <Dialog open={bot !== null} onOpenChange={(value) => !value && onClose()}>
-            <DialogContent className="max-h-[90dvh] w-full max-w-[560px] overflow-auto">
+            <DialogContent className="max-h-[90dvh] overflow-y-auto overflow-x-hidden sm:max-w-[560px]">
                 <DialogTitle>Edit bot</DialogTitle>
                 <DialogDescription className="text-brand-main-300">
                     {bot ? `${kindName(bot.kind)}. The key stays the same.` : ''}
@@ -209,7 +209,7 @@ function SetupDialog({ target, onClose }: { target: { bot: Bot; key?: string } |
     return (
         <>
             <Dialog open={target !== null} onOpenChange={(value) => !value && guard.request(hasKey)}>
-                <DialogContent className="max-h-[90dvh] w-full max-w-[760px] overflow-auto">
+                <DialogContent className="max-h-[90dvh] overflow-y-auto overflow-x-hidden sm:max-w-[760px]">
                     {target && (
                         <>
                             <DialogTitle>{hasKey ? `New key for ${target.bot.name}` : `Set up ${target.bot.name}`}</DialogTitle>
@@ -218,7 +218,7 @@ function SetupDialog({ target, onClose }: { target: { bot: Bot; key?: string } |
                                     ? 'The previous key stops working within a few minutes. Update the bot with this one.'
                                     : `For ${kindName(target.bot.kind)}. Keys are shown only once, so snippets use a placeholder for it.`}
                             </DialogDescription>
-                            <div className="mt-4">
+                            <div className="mt-4 min-w-0">
                                 {target.key ? (
                                     <KeyReveal
                                         apiKey={target.key}
@@ -323,9 +323,9 @@ export function BotsPanel() {
                     {list.map((bot) => (
                         <li
                             key={bot.id}
-                            className="flex flex-wrap items-center justify-between gap-3 rounded border border-brand-main-600/40 bg-brand-main-800/40 px-3 py-2"
+                            className="flex flex-col gap-2 rounded border border-brand-main-600/40 bg-brand-main-800/40 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                         >
-                            <div className="flex min-w-0 flex-1 flex-col gap-1">
+                            <div className="flex min-w-0 flex-col gap-1 sm:flex-1">
                                 <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                                     <span className="truncate text-sm text-brand-secondary-100">{bot.name}</span>
                                     <span className="text-[11px] text-brand-main-300">{kindName(bot.kind)}</span>
