@@ -76,7 +76,7 @@ describe('bot catalog', () => {
                 expect(setup).not.toBeNull()
                 for (const text of allText(setup!)) {
                     expect(text, `${kind} ${surfaces.join(',')}`).not.toMatch(/\{\{\s*[A-Za-z_]+\s*\}\}/)
-                    expect(text).not.toContain('—')
+                    expect(text).not.toContain('\u2014')
                     expect(text).not.toContain(`${GATEWAY}//`)
                 }
             }

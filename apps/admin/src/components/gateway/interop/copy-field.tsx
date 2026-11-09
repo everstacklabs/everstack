@@ -13,7 +13,17 @@ async function copyText(value: string): Promise<boolean> {
 }
 
 /** A single-line value with a copy button. */
-export function CopyField({ value, label }: { value: string; label?: string }) {
+export function CopyField({
+    value,
+    label,
+    onCopy,
+    ariaLabel,
+}: {
+    value: string
+    label?: string
+    onCopy?: () => void
+    ariaLabel?: string
+}) {
     const [copied, setCopied] = useState(false)
     return (
         <div className="flex items-center gap-2">
@@ -22,8 +32,10 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
             </code>
             <Button
                 variant="outline"
+                aria-label={ariaLabel}
                 onClick={async () => {
                     if (await copyText(value)) {
+                        onCopy?.()
                         setCopied(true)
                         setTimeout(() => setCopied(false), 1500)
                     }
@@ -37,7 +49,15 @@ export function CopyField({ value, label }: { value: string; label?: string }) {
 
 /** A multi-line, Shiki-highlighted code block with a copy button - matches the
  *  deployment detail / onboarding code blocks. */
-export function CodeBox({ code, language = 'bash' }: { code: string; language?: string }) {
+export function CodeBox({
+    code,
+    language = 'bash',
+    onCopy,
+}: {
+    code: string
+    language?: string
+    onCopy?: () => void
+}) {
     const data = [{ language, filename: `snippet.${language === 'bash' ? 'sh' : language}`, code }]
     return (
         <CodeBlock data={data} defaultValue={language} className="rounded border border-brand-main-600/40 bg-brand-main-950">
@@ -51,7 +71,7 @@ export function CodeBox({ code, language = 'bash' }: { code: string; language?: 
                             {item.code}
                         </CodeBlockContent>
                         <div className="absolute right-2 top-2">
-                            <CodeBlockCopyButton size="sm" />
+                            <CodeBlockCopyButton size="sm" onCopy={onCopy} />
                         </div>
                     </CodeBlockItem>
                 )}
