@@ -75,6 +75,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
+	"github.com/everstacklabs/everstack/internal/bots"
 	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
@@ -865,7 +866,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// gateway, where no per-request tenant is injected into
 					// context and the api-key interceptor would otherwise reject
 					// the Bearer token (see isOTLPIngestPath bypass).
-					otlpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
+					otlpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil).ForSurface(apikeylib.SurfaceTelemetry)
 
 					// Per-tenant processed-bytes meter: buffers decompressed
 					// OTLP ingest bytes and flushes them to billing_usage_records
@@ -935,6 +936,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// other people's tenants, and must not have a single local tenant
 			// injected into every request.
 			router.Use(middleware.NewLocalTenantMiddleware(initRes.Primary.RW, isManagedGateway(sharedMode)).Wrap)
+			// Raw sandbox/WebSocket/SSE routes precede the /v1 catch-all. Resolve
+			// presented gateway keys here too, before any local-tenant fallback.
+			keyedREST := middleware.NewAPIKeyInterceptor(false)
+			router.Use(func(next http.Handler) http.Handler {
+				guarded := keyedREST.WithKeyedRESTValidation(next)
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					guarded.ServeHTTP(w, r.WithContext(cqrs.WithSystem(r.Context(), sys)))
+				})
+			})
 		}
 
 	}
@@ -3501,13 +3511,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				// provider exposes run_adk_agent whenever the runtime exists.
 			})
 			mcpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
-			mcpInbound := mcpserver.New(mcpToolProvider, mcpAuth, nil)
+			mcpInbound := mcpserver.New(mcpToolProvider, mcpAuth.ForSurface(apikeylib.SurfaceMCP), nil)
 			apis.HandleFunc("/mcp", mcpInbound.ServeHTTP)
 			logger.Info("mcp: inbound server mounted at /mcp (authenticate with an Everstack API key as a Bearer token)")
 
 			// Admin control-plane endpoints for the interop UI (first-party,
 			// tenant resolved from request context).
 			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).Mount(apis)
+			bots.NewHandlers(bots.NewStore(agentsDB), apikeyServer, interopStore).Mount(apis)
 
 			// A2A server: expose deployed Everstack agents as A2A agents so
 			// external A2A clients (Google ADK, ...) can use them as sub-agents.
@@ -3516,7 +3527,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				a2aSrv := a2aserver.New(a2aserver.Deps{
 					Agents:    a2aserver.NewDBAgentLookup(agentsDB),
 					Runner:    agentRunner,
-					Auth:      mcpAuth,
+					Auth:      mcpAuth.ForSurface(apikeylib.SurfaceA2A),
 					Publisher: interopStore,
 					// PublicURL left empty: Agent Card URLs are derived from the
 					// inbound request (scheme + host), which is correct behind the

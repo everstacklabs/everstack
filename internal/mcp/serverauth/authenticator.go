@@ -37,8 +37,9 @@ type apiKeyLookup interface {
 
 // APIKeyAuthenticator authenticates MCP requests via an Everstack API key.
 type APIKeyAuthenticator struct {
-	lookup apiKeyLookup
-	logger *slog.Logger
+	lookup  apiKeyLookup
+	logger  *slog.Logger
+	surface apikeylib.Surface
 }
 
 var _ server.Authenticator = (*APIKeyAuthenticator)(nil)
@@ -83,7 +84,9 @@ func (a *APIKeyAuthenticator) AuthenticateKey(r *http.Request) (tenantID, apiKey
 		return "", "", false
 	}
 
-	res, err := a.lookup.Handle(r.Context(), apikey.NewGetApiKeyByHashQuery(hash, "", ""))
+	q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
+	q.Surface = a.surface
+	res, err := a.lookup.Handle(r.Context(), q)
 	if err != nil {
 		a.logger.Warn("MCP auth: api key lookup failed", "error", err)
 		return "", "", false
@@ -94,6 +97,10 @@ func (a *APIKeyAuthenticator) AuthenticateKey(r *http.Request) (tenantID, apiKey
 	rm, ok := res.(apikey.APIKeyReadModel)
 	if !ok {
 		a.logger.Warn("MCP auth: unexpected api key lookup result type")
+		return "", "", false
+	}
+
+	if !apikeylib.Allowed(rm.Surfaces, a.surface) {
 		return "", "", false
 	}
 
@@ -145,4 +152,11 @@ func extractKey(r *http.Request) string {
 		return k
 	}
 	return ""
+}
+
+// ForSurface returns an immutable view declaring the serving protocol.
+func (a *APIKeyAuthenticator) ForSurface(surface apikeylib.Surface) *APIKeyAuthenticator {
+	view := *a
+	view.surface = surface
+	return &view
 }

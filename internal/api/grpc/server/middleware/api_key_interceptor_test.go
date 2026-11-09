@@ -19,7 +19,7 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-func TestValidateAPIKey_BypassesForTenantContext(t *testing.T) {
+func TestValidateAPIKey_TenantConfigAloneDoesNotAuthenticate(t *testing.T) {
 	interceptor := NewAPIKeyInterceptorWithPolicy(false, nil)
 
 	ctx := tenant.WithConfig(context.Background(), &tenant.Config{
@@ -28,8 +28,8 @@ func TestValidateAPIKey_BypassesForTenantContext(t *testing.T) {
 		SchemaName:     "inst_test_schema",
 	})
 
-	if _, err := interceptor.validateAPIKey(ctx, http.Header{}, "/everstack.gateway.v1.GatewayService/ListModels", "corr-test"); err != nil {
-		t.Fatalf("expected tenant-context request to bypass API key validation, got error: %v", err)
+	if _, err := interceptor.validateAPIKey(ctx, http.Header{}, "/everstack.gateway.v1.GatewayService/ListModels", "corr-test"); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("host selection must not authenticate: %v", err)
 	}
 }
 

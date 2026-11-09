@@ -81,6 +81,9 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 		return s.resolveJWTContext(ctx, apiKey)
 	}
 
+	if contextkeys.GetAPIKeySurfaces(ctx) != nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
+	}
 	// API-key authentication can use the principal installed by middleware.
 	userID := contextkeys.GetUserID(ctx)
 	orgID := contextkeys.GetTenantID(ctx)
@@ -98,7 +101,7 @@ func (s *CLIServer) resolveAPIKeyContext(ctx context.Context, header http.Header
 
 	var result apiKeyContext
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked`,
+		`SELECT COALESCE(user_id, ''), COALESCE(org_id, '') FROM api_keys WHERE hash = $1 AND NOT revoked AND surfaces IS NULL`,
 		keyHash,
 	).Scan(&result.UserID, &result.OrgID)
 	if errors.Is(err, sql.ErrNoRows) {

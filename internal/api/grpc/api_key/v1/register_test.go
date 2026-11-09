@@ -11,6 +11,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/query"
 	api_keypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1"
 )
 
@@ -166,7 +167,9 @@ func TestCreateApiKeyRegistrationRetry(t *testing.T) {
 
 func deleteKey(t *testing.T, s *Server, bus *fakeCommandBus, tenant, keyID string) (*api_keypb.DeleteApiKeyResponse, error) {
 	t.Helper()
-	ctx := cqrs.WithSystem(context.Background(), &cqrs.System{CommandBus: bus})
+	queryBus := query.NewQueryBus()
+	queryBus.RegisterHandler(&keyByIDStub{})
+	ctx := cqrs.WithSystem(context.Background(), &cqrs.System{CommandBus: bus, QueryBus: queryBus})
 	if tenant != "" {
 		ctx = contextkeys.WithTenantID(ctx, tenant)
 	}

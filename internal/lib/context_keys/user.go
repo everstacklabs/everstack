@@ -25,6 +25,7 @@ const (
 	// the request authenticated with. Set only by WithAuthenticatedAPIKeyID,
 	// after key verification. Not the upstream provider key.
 	APIKeyIDKey
+	APIKeySurfacesKey
 )
 
 // ExtractUserID extracts the user ID from the verified request context.
@@ -288,4 +289,19 @@ func IsInternalCall(ctx context.Context) bool {
 		return v
 	}
 	return false
+}
+
+// WithAPIKeySurfaces carries the verified set, preserving nil versus empty.
+func WithAPIKeySurfaces(ctx context.Context, surfaces []string) context.Context {
+	if surfaces != nil {
+		surfaces = append([]string{}, surfaces...)
+	}
+	return context.WithValue(ctx, APIKeySurfacesKey, surfaces)
+}
+func GetAPIKeySurfaces(ctx context.Context) []string {
+	surfaces, _ := ctx.Value(APIKeySurfacesKey).([]string)
+	if surfaces == nil {
+		return nil
+	}
+	return append([]string{}, surfaces...)
 }

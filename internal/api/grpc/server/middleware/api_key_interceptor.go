@@ -17,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
+	"github.com/everstacklabs/everstack/internal/api/surfaceauth"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -31,7 +32,6 @@ import (
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/openai_agents/v1/openaiagentsconnect"
-	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 const (
@@ -54,6 +54,7 @@ type cacheEntry struct {
 	orgID string
 	// keyID is the api_keys.id of a valid key, for spend attribution.
 	keyID     string
+	surfaces  []string
 	expiresAt time.Time
 }
 
@@ -156,18 +157,18 @@ func (i *APIKeyConnectInterceptor) cleanupCache() {
 // org id (the bloom filter has no payload). The cache layer stores the org id
 // alongside the validity bit, so warm-cache requests stay one map lookup. The
 // key's id rides the same entry, for spend attribution.
-func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) (orgID, keyID string, valid bool) {
+func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) (orgID, keyID string, surfaces []string, valid bool) {
 	if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
 		_, definitelyInvalid := engine.ValidateAPIKey(apiKey)
 		if definitelyInvalid {
-			return "", "", false
+			return "", "", nil, false
 		}
 	}
 
 	if cached, ok := i.cache.Load(hash); ok {
 		if entry, ok := cached.(cacheEntry); ok {
 			if time.Now().Before(entry.expiresAt) {
-				return entry.orgID, entry.keyID, entry.valid
+				return entry.orgID, entry.keyID, entry.surfaces, entry.valid
 			}
 			i.cache.Delete(hash)
 		}
@@ -175,7 +176,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil || sys == nil {
-		return "", "", false
+		return "", "", nil, false
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -183,41 +184,30 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 
 	start := time.Now()
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
+	q.CallerEnforces = true
 	resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 
-	valid = qerr == nil && resp != nil
-	if valid {
-		if qr, ok := resp.(*query.Response); ok && qr.Data != nil {
-			if rm, ok := qr.Data.(apikeyq.APIKeyReadModel); ok {
-				keyID = rm.ID
-				if rm.InstanceID != nil && *rm.InstanceID != "" {
-					orgID = *rm.InstanceID
-				} else if rm.OrgID != nil {
-					orgID = *rm.OrgID
-				}
-			}
-		} else if rm, ok := resp.(apikeyq.APIKeyReadModel); ok {
-			keyID = rm.ID
-			if rm.InstanceID != nil && *rm.InstanceID != "" {
-				orgID = *rm.InstanceID
-			} else if rm.OrgID != nil {
-				orgID = *rm.OrgID
-			}
+	if qr, ok := resp.(*query.Response); ok {
+		resp = qr.Data
+	}
+	if rm, ok := resp.(apikeyq.APIKeyReadModel); qerr == nil && ok {
+		valid = true
+		keyID = rm.ID
+		surfaces = rm.Surfaces
+		if rm.InstanceID != nil && *rm.InstanceID != "" {
+			orgID = *rm.InstanceID
+		} else if rm.OrgID != nil {
+			orgID = *rm.OrgID
 		}
 	}
 
 	if !valid {
-		hashPrefix := hash
-		if len(hash) > 8 {
-			hashPrefix = hash[:8]
-		}
 		respType := "nil"
 		if resp != nil {
 			respType = fmt.Sprintf("%T", resp)
 		}
 		logger.WithFields(
 			"elapsed_ms", time.Since(start).Milliseconds(),
-			"hash_prefix", hashPrefix,
 			"query_error", qerr != nil,
 			"resp_nil", resp == nil,
 			"resp_type", respType,
@@ -228,6 +218,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		valid:     valid,
 		orgID:     orgID,
 		keyID:     keyID,
+		surfaces:  surfaces,
 		expiresAt: time.Now().Add(cacheExpiration),
 	})
 
@@ -237,7 +228,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		}
 	}
 
-	return orgID, keyID, valid
+	return orgID, keyID, surfaces, valid
 }
 
 // validateAPIKey performs the complete API key validation flow. It returns a
@@ -247,16 +238,24 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 // is the regression the body-trust removal exposed on 2026-05-06. For API
 // key and bypass paths we return ctx unchanged.
 func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) (context.Context, error) {
-	// Managed/shared tenant requests are authenticated by tenant middleware.
-	if tenant.ConfigFromContext(ctx) != nil {
-		return ctx, nil
+	// A forwarded identity is signed by this process, never copied from a client.
+	if identity, ok := internalauth.GatewayKeyIdentity(hdr); ok {
+		if !contextkeys.HostScopeAdmitsTenant(ctx, identity.TenantID) || tenantlive.Deleted(identity.TenantID) {
+			return ctx, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
+		}
+		ctx = contextkeys.WithAuthenticatedAPIKeyID(ctx, identity.TenantID, identity.Hash, identity.KeyID)
+		ctx = contextkeys.WithAPIKeySurfaces(ctx, identity.Surfaces)
+		ctx = database.WithTenantSchema(ctx, identity.TenantID)
 	}
 	if contextkeys.IsTenantAuthenticated(ctx) {
+		if contextkeys.GetAPIKeyHash(ctx) != "" && !surfaceauth.Procedure(contextkeys.GetAPIKeySurfaces(ctx), proc) {
+			return ctx, connect.NewError(connect.CodePermissionDenied, errors.New("this API key cannot call this API"))
+		}
 		return ctx, nil
 	}
 
 	// Check policy-based bypass (configured in services/config/config.yaml)
-	if i.policy != nil && i.policy.ShouldBypassProcedure(proc) {
+	if i.policy != nil && i.policy.ShouldBypassProcedure(proc) && common.GetHeader(hdr.Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey) == "" {
 		logger.WithFields("procedure", proc, "correlation_id", correlationID).Debug("Bypassing API key validation per policy")
 		return ctx, nil
 	}
@@ -345,7 +344,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	}
 
 	// Validate against DB with caching (pass both apiKey and hash for fast-path)
-	orgID, keyID, valid := i.validateCached(ctx, key, hash)
+	orgID, keyID, surfaces, valid := i.validateCached(ctx, key, hash)
 	// A key of a deleted managed instance stops working, even while its
 	// positive answer is still cached (tenantlive, managed gateways only).
 	if valid && tenantlive.Deleted(orgID) {
@@ -356,10 +355,6 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	// elsewhere. The cached positive answer stays: the key still works on
 	// its own host. See contextkeys.HostScopeAdmitsTenant.
 	if valid && !contextkeys.HostScopeAdmitsTenant(ctx, orgID) {
-		hashPrefix := hash
-		if len(hashPrefix) > 8 {
-			hashPrefix = hashPrefix[:8]
-		}
 		hostInstance := ""
 		if scope, ok := contextkeys.HostSelectedTenantFromContext(ctx); ok {
 			hostInstance = scope.InstanceID
@@ -371,7 +366,6 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 			"event_type", "apikey.host_mismatch",
 			"key_tenant_id", orgID,
 			"host_instance", hostInstance,
-			"hash_prefix", hashPrefix,
 			"procedure", proc,
 			"correlation_id", correlationID,
 		).Warn("apikey: key presented on another tenant's host; refused as invalid")
@@ -385,6 +379,9 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		)
 	}
 
+	if !surfaceauth.Procedure(surfaces, proc) {
+		return ctx, connect.NewError(connect.CodePermissionDenied, errors.New("this API key cannot call this API"))
+	}
 	// Install the key's owning org id as the request's tenant id. Without
 	// this every API-key authenticated call would reach handlers with no
 	// tenant in context — the same gap that produced the cross-tenant leak
@@ -393,7 +390,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		ctx = contextkeys.WithTenantID(ctx, orgID)
 		ctx = database.WithTenantSchema(ctx, orgID)
 	}
-	return contextkeys.WithAuthenticatedAPIKeyID(ctx, orgID, hash, keyID), nil
+	return contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(ctx, orgID, hash, keyID), surfaces), nil
 }
 
 func isCLIBearerProcedure(procedure string) bool {

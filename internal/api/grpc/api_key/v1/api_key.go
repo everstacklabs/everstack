@@ -28,46 +28,12 @@ var (
 )
 
 func (s *Server) CreateApiKey(ctx context.Context, req *connect.Request[api_keypb.CreateApiKeyRequest]) (*connect.Response[api_keypb.CreateApiKeyResponse], error) {
-	sys, err := cqrs.GetSystemFromContext(ctx)
-	if err != nil && s.ctx != nil {
-		sys, err = cqrs.GetSystemFromContext(s.ctx)
-	}
+	key, err := s.createKey(ctx, req.Msg.GetName(), req.Msg.GetType(), req.Msg.GetUserId(), nil)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+		return nil, err
 	}
-	// Generate a random plaintext key
-	buf := make([]byte, 32)
-	_, _ = rand.Read(buf)
-	raw := base64.RawURLEncoding.EncodeToString(buf)
-	// Dynamic prefix
-	acct := svcAcctPrefix
-	if req.Msg.GetType() == api_keypb.ApiKeyType_API_KEY_TYPE_USER {
-		acct = usrAcctPrefix
-	}
-	prefix := fmt.Sprintf("%s%s-", acct, apiVersion)
-	plaintext := prefix + raw
-
-	// Resolve org_id and instance_id for tenant isolation. Context is
-	// the trust anchor; EVS_ORG_ID is the self-hosted single-tenant
-	// override that ListApiKeys/DeleteApiKey already document. If both
-	// are empty the request is unauthenticated against any tenant —
-	// fail closed rather than minting a key that lands in an
-	// unattributable row.
-	orgID := contextkeys.GetTenantID(ctx)
-	if orgID == "" {
-		orgID = os.Getenv("EVS_ORG_ID")
-	}
-	if orgID == "" {
-		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
-	}
-	instanceID := os.Getenv("EVS_INSTANCE_ID")
-
-	cmd := api_keycmd.NewCreateApiKeyCommand(req.Msg.GetName(), req.Msg.GetType().String(), plaintext, req.Msg.GetUserId(), orgID, instanceID)
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	s.registerWithBilling(ctx, orgID, cmd.ID)
-	resp := &api_keypb.CreateApiKeyResponse{ApiKey: &api_keypb.ApiKey{Id: cmd.ID, Name: req.Msg.GetName(), Type: req.Msg.GetType()}}
+	plaintext := key.Plaintext
+	resp := &api_keypb.CreateApiKeyResponse{ApiKey: &api_keypb.ApiKey{Id: key.ID, Name: req.Msg.GetName(), Type: req.Msg.GetType()}}
 	// Return one-time plaintext in body; DB stores only hash
 	resp.ApiKey.Hash = plaintext
 	out := connect.NewResponse(resp)
@@ -88,9 +54,18 @@ func (s *Server) DeleteApiKey(ctx context.Context, req *connect.Request[api_keyp
 	if orgID == "" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
 	}
-	cmd := api_keycmd.NewRevokeApiKeyCommand(req.Msg.GetId(), orgID, "", "")
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+	res, err := sys.QueryBus.Execute(ctx, apikey.NewGetApiKeyByIDQuery(req.Msg.GetId(), orgID, ""))
+	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if qr, ok := res.(*query.Response); ok {
+		res = qr.Data
+	}
+	if rm, ok := res.(apikey.APIKeyReadModel); ok && rm.Surfaces != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("this key belongs to a bot; remove the bot instead"))
+	}
+	if err := s.revokeKey(ctx, req.Msg.GetId()); err != nil {
+		return nil, err
 	}
 	return connect.NewResponse(&api_keypb.DeleteApiKeyResponse{Success: true, Message: "revocation dispatched"}), nil
 }
@@ -172,6 +147,7 @@ func (s *Server) ListApiKeys(ctx context.Context, req *connect.Request[api_keypb
 	}
 
 	q := apikey.NewListApiKeysQuery(userID, orgID, instanceID, typeStr, "")
+	q.ExcludeSurfaceLimited = true
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -185,6 +161,9 @@ func (s *Server) ListApiKeys(ctx context.Context, req *connect.Request[api_keypb
 			if qr.Data != nil {
 				if apiKeyList, ok := qr.Data.([]apikey.APIKeyReadModel); ok {
 					for _, rm := range apiKeyList {
+						if rm.Surfaces != nil {
+							continue
+						}
 						sensitiveID := ""
 						if rm.SensitiveID != "" {
 							sensitiveID = rm.SensitiveID
@@ -205,6 +184,9 @@ func (s *Server) ListApiKeys(ctx context.Context, req *connect.Request[api_keypb
 		} else if apiKeyList, ok := res.([]apikey.APIKeyReadModel); ok {
 			// Direct list (fallback)
 			for _, rm := range apiKeyList {
+				if rm.Surfaces != nil {
+					continue
+				}
 				sensitiveID := ""
 				if rm.SensitiveID != "" {
 					sensitiveID = rm.SensitiveID
@@ -313,4 +295,76 @@ func billingErrorTransient(err error) bool {
 		return true
 	}
 	return false
+}
+
+// createdKey is the one-time credential returned by the shared creation path.
+type createdKey struct{ ID, Plaintext, Hint string }
+
+// createKey is shared by the public RPC and the trusted bot service. Surfaces
+// never come from a public protobuf request.
+func (s *Server) createKey(ctx context.Context, name string, keyType api_keypb.ApiKeyType, userID string, surfaces []string) (createdKey, error) {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return createdKey{}, connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+	orgID := contextkeys.GetTenantID(ctx)
+	if orgID == "" {
+		orgID = os.Getenv("EVS_ORG_ID")
+	}
+	if orgID == "" {
+		return createdKey{}, connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return createdKey{}, err
+	}
+	acct := svcAcctPrefix
+	if keyType == api_keypb.ApiKeyType_API_KEY_TYPE_USER {
+		acct = usrAcctPrefix
+	}
+	plaintext := fmt.Sprintf("%s%s-%s", acct, apiVersion, base64.RawURLEncoding.EncodeToString(buf))
+	cmd := api_keycmd.NewCreateApiKeyCommand(name, keyType.String(), plaintext, userID, orgID, os.Getenv("EVS_INSTANCE_ID"))
+	cmd.Surfaces = surfaces
+	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
+		// A dispatch can fail after persistence. Revoke any partially created key.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		cleanupErr := s.revokeKey(cleanup, cmd.ID)
+		return createdKey{}, errors.Join(err, cleanupErr)
+	}
+	s.registerWithBilling(ctx, orgID, cmd.ID)
+	return createdKey{ID: cmd.ID, Plaintext: plaintext, Hint: utils.MaskApiKey(plaintext)}, nil
+}
+
+// CreateBotKey is trusted server-side code, not a public RPC.
+func (s *Server) CreateBotKey(ctx context.Context, name string, surfaces []string) (id, plaintext, hint string, err error) {
+	if contextkeys.GetTenantID(ctx) == "" || surfaces == nil {
+		return "", "", "", errors.New("bot tenant and surfaces required")
+	}
+	key, err := s.createKey(ctx, "bot:"+name, api_keypb.ApiKeyType_API_KEY_TYPE_ORG, contextkeys.GetAuthenticatedUserID(ctx), surfaces)
+	return key.ID, key.Plaintext, key.Hint, err
+}
+
+func (s *Server) RevokeBotKey(ctx context.Context, id string) error { return s.revokeKey(ctx, id) }
+
+func (s *Server) revokeKey(ctx context.Context, id string) error {
+	sys, err := cqrs.GetSystemFromContext(ctx)
+	if err != nil && s.ctx != nil {
+		sys, err = cqrs.GetSystemFromContext(s.ctx)
+	}
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, errors.New("CQRS system not available"))
+	}
+	orgID := contextkeys.GetTenantID(ctx)
+	if orgID == "" {
+		return connect.NewError(connect.CodePermissionDenied, errors.New("tenant context missing"))
+	}
+	if err := sys.CommandBus.Dispatch(ctx, api_keycmd.NewRevokeApiKeyCommand(id, orgID, "", "")); err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	s.unregisterWithBilling(ctx, orgID, id)
+	return nil
 }

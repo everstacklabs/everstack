@@ -37,6 +37,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
 )
@@ -605,39 +606,20 @@ func jsonCompatForConnectPaths(next http.Handler, gw http.Handler) http.Handler 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ct := strings.ToLower(r.Header.Get("Content-Type"))
 		if strings.HasPrefix(ct, "application/json") {
-			p := r.URL.Path
-			if strings.HasPrefix(p, "/everstack.gateway.v1.GatewayService/") {
-				// Defense-in-depth: enforce API key requirement and reject Authorization Bearer here too
-				// if auth := r.Header.Get(common.Authorization); auth != "" && strings.HasPrefix(auth, "Bearer ") {
-				// 	w.Header().Set("Content-Type", "application/json")
-				// 	w.WriteHeader(http.StatusUnauthorized)
-				// 	_, _ = w.Write([]byte(`{"error":{"code":401,"message":"Invalid authorization token; use x-mf-api-key"}}`))
-				// 	return
-				// }
-				// if r.Header.Get(common.EverstackApiKey) == "" {
-				// 	w.Header().Set("Content-Type", "application/json")
-				// 	w.WriteHeader(http.StatusUnauthorized)
-				// 	_, _ = w.Write([]byte(`{"error":{"code":401,"message":"API key is required"}}`))
-				// 	return
-				// }
-				var mapped string
-				switch {
-				case strings.HasSuffix(p, "/ChatCompletion"):
-					mapped = "/v1/chat/completions"
-					// Transform chat request: convert OpenAI format to proto format
-					r = transformChatCompletionRequest(r)
-				case strings.HasSuffix(p, "/Embeddings"):
-					mapped = "/v1/embeddings"
-					// Transform embeddings request: extract text from messages if input is empty
-					r = transformEmbeddingsRequest(r)
-				}
-				if mapped != "" {
-					// Clone the request and rewrite the path
-					r2 := r.Clone(r.Context())
-					r2.URL.Path = mapped
-					gw.ServeHTTP(w, r2)
-					return
-				}
+			var mapped string
+			switch r.URL.Path {
+			case gatewayconnect.GatewayServiceChatCompletionProcedure:
+				mapped = "/v1/chat/completions"
+				r = transformChatCompletionRequest(r)
+			case gatewayconnect.GatewayServiceEmbeddingsProcedure:
+				mapped = "/v1/embeddings"
+				r = transformEmbeddingsRequest(r)
+			}
+			if mapped != "" {
+				r2 := r.Clone(r.Context())
+				r2.URL.Path = mapped
+				gw.ServeHTTP(w, r2)
+				return
 			}
 		}
 		next.ServeHTTP(w, r)

@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
+	"github.com/everstacklabs/everstack/internal/api/surfaceauth"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -27,7 +28,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikey "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
-	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 const (
@@ -61,6 +61,7 @@ type apiKeyCacheEntry struct {
 	orgID string
 	// keyID is the api_keys.id of a valid key, for spend attribution.
 	keyID     string
+	surfaces  []string
 	expiresAt time.Time
 }
 
@@ -112,7 +113,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// limits by IP.
 		policyBypass := i.policy != nil && i.policy.ShouldBypassPath(path)
 		anonHosting := isAnonymousHostingPath(path)
-		if policyBypass || anonHosting {
+		if (policyBypass || anonHosting) && extractAPIKeyFromHeaders(r.Header) == "" {
 			// For hosting, only bypass when the caller presented NO credential
 			// at all. An API key or a Bearer (device-auth JWT) must fall
 			// through to normal validation so the publish is attributed to the
@@ -128,17 +129,17 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		}
 
 		// Skip API key validation for Vite dev server assets (HMR, client, etc.)
-		if isViteDevServerPath(path) {
+		if isViteDevServerPath(path) && extractAPIKeyFromHeaders(r.Header) == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		// Managed/shared tenant requests are authenticated by tenant middleware.
-		if tenant.ConfigFromContext(r.Context()) != nil {
-			next.ServeHTTP(w, r)
-			return
-		}
+		// Host selection alone is not authentication. Recheck key identities.
 		if contextkeys.IsTenantAuthenticated(r.Context()) {
+			if contextkeys.GetAPIKeyHash(r.Context()) != "" && !surfaceauth.Request(contextkeys.GetAPIKeySurfaces(r.Context()), r) {
+				i.writeErrorResponse(w, http.StatusForbidden, "this API key cannot call this API", correlationID)
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -294,7 +295,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Cache fast-path
 		cacheStart := time.Now()
-		if orgID, keyID, valid, hit := i.lookupCache(hash); hit {
+		if orgID, keyID, surfaces, valid, hit := i.lookupCache(hash); hit {
 			// A key of a deleted managed instance stops working even while
 			// its positive answer is cached (managed gateways only).
 			if valid && tenantlive.Deleted(orgID) {
@@ -307,6 +308,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				valid = false
 			}
 			if valid {
+				if !surfaceauth.Request(surfaces, r) {
+					i.writeErrorResponse(w, http.StatusForbidden, "this API key cannot call this API", correlationID)
+					return
+				}
 				cacheDuration := time.Since(cacheStart)
 				totalDuration := time.Since(start)
 				logger.WithFields(map[string]interface{}{
@@ -319,7 +324,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"total_duration_us":    totalDuration.Microseconds(),
 					"cache_hit":            true,
 				}).Debug("API key validation profiling (cache hit)")
-				authCtx := contextkeys.WithAuthenticatedAPIKeyID(r.Context(), orgID, hash, keyID)
+				authCtx := contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(r.Context(), orgID, hash, keyID), surfaces)
 				if orgID != "" {
 					authCtx = database.WithTenantSchema(authCtx, orgID)
 				}
@@ -335,35 +340,42 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// Database lookup
 		dbStart := time.Now()
 		q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
+		q.CallerEnforces = true
 		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 		cancel()
 		if qerr != nil || resp == nil {
-			i.rememberCache(hash, false, "", "")
+			i.rememberCache(hash, false, "", "", nil)
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
 		var resolvedOrgID, resolvedKeyID string
+		var surfaces []string
 		if qr, ok := resp.(*query.Response); ok {
 			if qr.Data == nil {
-				i.rememberCache(hash, false, "", "")
+				i.rememberCache(hash, false, "", "", nil)
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
 			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
 				resolvedKeyID = rm.ID
+				surfaces = rm.Surfaces
 				if rm.InstanceID != nil && *rm.InstanceID != "" {
 					resolvedOrgID = *rm.InstanceID
 				} else if rm.OrgID != nil {
 					resolvedOrgID = *rm.OrgID
 				}
-			}
-			if tenantlive.Deleted(resolvedOrgID) {
-				i.rememberCache(hash, false, "", "")
+			} else {
+				i.rememberCache(hash, false, "", "", nil)
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			i.rememberCache(hash, true, resolvedOrgID, resolvedKeyID)
+			if tenantlive.Deleted(resolvedOrgID) {
+				i.rememberCache(hash, false, "", "", nil)
+				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
+				return
+			}
+			i.rememberCache(hash, true, resolvedOrgID, resolvedKeyID, surfaces)
 
 			// Mark as valid in fast-path cache
 			if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
@@ -374,12 +386,16 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				return
 			}
 		} else {
-			i.rememberCache(hash, false, "", "")
+			i.rememberCache(hash, false, "", "", nil)
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
+		if !surfaceauth.Request(surfaces, r) {
+			i.writeErrorResponse(w, http.StatusForbidden, "this API key cannot call this API", correlationID)
+			return
+		}
 		dbDuration := time.Since(dbStart)
-		authCtx := contextkeys.WithAuthenticatedAPIKeyID(r.Context(), resolvedOrgID, hash, resolvedKeyID)
+		authCtx := contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(r.Context(), resolvedOrgID, hash, resolvedKeyID), surfaces)
 		if resolvedOrgID != "" {
 			authCtx = database.WithTenantSchema(authCtx, resolvedOrgID)
 		}
@@ -409,14 +425,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 // tenant B's hostname ran as A while host-based attribution, limits and
 // last-use tracking filed it under B. Callers answer with the same 401 as an
 // unknown key, so the response does not reveal that the key is valid
-// elsewhere. Only ids and a hash prefix are logged, never the key.
+// elsewhere. Only tenant and host metadata are logged.
 func keyRefusedOnHost(r *http.Request, tenantID, hash string) bool {
 	if contextkeys.HostScopeAdmitsTenant(r.Context(), tenantID) {
 		return false
-	}
-	hashPrefix := hash
-	if len(hashPrefix) > 8 {
-		hashPrefix = hashPrefix[:8]
 	}
 	hostInstance := ""
 	if scope, ok := contextkeys.HostSelectedTenantFromContext(r.Context()); ok {
@@ -430,7 +442,6 @@ func keyRefusedOnHost(r *http.Request, tenantID, hash string) bool {
 		"key_tenant_id": tenantID,
 		"host_instance": hostInstance,
 		"host":          r.Host,
-		"hash_prefix":   hashPrefix,
 		"path":          r.URL.Path,
 	}).Warn("apikey: key presented on another tenant's host; refused as invalid")
 	return true
@@ -467,21 +478,21 @@ func isViteDevServerPath(path string) bool {
 // without re-querying the DB. Without that, every API-key authenticated
 // request would still need a follow-up lookup to know which tenant it
 // belongs to — or, worse, fall through with no tenant context at all.
-func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, bool, bool) {
+func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, []string, bool, bool) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	if e, ok := i.cache[hash]; ok {
 		if time.Now().Before(e.expiresAt) {
-			return e.orgID, e.keyID, e.valid, true
+			return e.orgID, e.keyID, e.surfaces, e.valid, true
 		}
 	}
-	return "", "", false, false
+	return "", "", nil, false, false
 }
 
-func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string) {
+func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string, surfaces []string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, expiresAt: time.Now().Add(i.cacheTTL)}
+	i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, expiresAt: time.Now().Add(i.cacheTTL)}
 }
 
 func extractAPIKeyFromHeaders(h http.Header) string {
