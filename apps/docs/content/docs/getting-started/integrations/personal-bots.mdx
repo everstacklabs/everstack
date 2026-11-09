@@ -29,7 +29,7 @@ Each bot has exactly one key. The key does not appear in the API keys list; mana
 | `telemetry` | Traces | Sends OpenTelemetry traces and logs | `/v1/traces`, `/v1/logs` (OTLP over HTTP) |
 | `a2a` | Agents | Calls your published Everstack agents | `/a2a/agents/<agentId>` |
 
-Every endpoint takes the key as `Authorization: Bearer <your bot key>`. All endpoints are on the gateway origin, the same address you use for the dashboard.
+Bots send the key as `Authorization: Bearer <your bot key>` on `/v1`, `/mcp`, the OTLP endpoints and A2A. On `/v1/messages`, Anthropic clients send it either as `x-api-key` or as a Bearer token, depending on the client and its SDK version. All endpoints are on the gateway origin, the same address you use for the dashboard.
 
 For A2A, the gateway serves both the legacy JSON-RPC binding (`message/send`) and A2A 1.0 (`SendMessage` with the header `A2A-Version: 1.0`). Replies are synchronous: the call returns when the agent run finishes. There is no streaming and no task polling.
 
