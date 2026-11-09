@@ -30,7 +30,7 @@ export function CopyField({
     const [copied, setCopied] = useState(false)
     return (
         <div className="flex items-center gap-2">
-            <code className={`flex-1 ${wrap ? 'break-all' : 'truncate'} rounded bg-brand-main-800/40 px-3 py-1.5 text-xs border border-brand-main-600/40 text-brand-main-100`}>
+            <code className={`flex-1 ${wrap ? 'wrap-anywhere' : 'truncate'} rounded bg-brand-main-800/40 px-3 py-1.5 text-xs border border-brand-main-600/40 text-brand-main-100`}>
                 {value}
             </code>
             <Button

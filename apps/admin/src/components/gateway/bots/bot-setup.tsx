@@ -74,7 +74,7 @@ function BlockView({ block, onCopyText }: { block: RenderedBlock; onCopyText: (t
                             <div key={v.label} className="grid gap-1 sm:grid-cols-[120px_1fr] sm:items-center sm:gap-3">
                                 <dt className="text-[11px] text-brand-main-300">{v.label}</dt>
                                 <dd className="min-w-0">
-                                    <CopyField value={v.value} onCopy={onCopyText(v.value)} ariaLabel={`Copy ${v.label}`} />
+                                    <CopyField value={v.value} onCopy={onCopyText(v.value)} ariaLabel={`Copy ${v.label}`} wrap />
                                 </dd>
                             </div>
                         ))}
