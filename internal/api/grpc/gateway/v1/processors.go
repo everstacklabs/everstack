@@ -1210,7 +1210,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 								).Info("Stored response in semantic cache")
 							}
 						} else {
-							logger.WithFields("correlation_id", corrID).Warn("Semantic cache not enabled during storage")
+							// The semantic cache is optional and off by default;
+							// its absence is the normal case, not a warning.
+							logger.WithFields("correlation_id", corrID).Debug("Semantic cache not enabled during storage")
 						}
 
 						asyncSpan.SetStatus(codes.Ok, "cache storage completed")
