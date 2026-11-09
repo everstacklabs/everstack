@@ -174,6 +174,7 @@ var (
 	globalOTELShutdown         func()
 	globalCollectorShutdown    func() error
 	globalAgentsShutdown       func(context.Context) error
+	globalEventsShutdown       func(context.Context) error
 	globalSandboxProxyShutdown func(context.Context) error
 )
 
@@ -940,6 +941,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Eval runner is started later, after memory and sandbox initialization.
 
 		ctx = cqrs.WithSystem(ctx, sys)
+		// Buffered event writes are flushed on shutdown (see shutdownServer).
+		globalEventsShutdown = sys.Shutdown
 		if initRes.Primary.RW != nil {
 			ctx = context.WithValue(ctx, contextkeys.PrimaryDB, initRes.Primary.RW)
 		}
@@ -4087,6 +4090,11 @@ func shouldStartSelfHostedCloudLicensing(managedGateway bool) bool {
 
 // legacy loader removed; activation now uses services/config/config.yaml
 
+// eventsDrainTimeout bounds the final flush of buffered event writes. A flush
+// is one multi-row insert per tenant, so this is ample when ClickHouse is up
+// and short enough not to hold a terminating pod when it is not.
+const eventsDrainTimeout = 5 * time.Second
+
 func shutdownServer(ctx context.Context, server *http.Server) error {
 	// Shut down sandbox proxy first (before agents, so in-flight proxy requests drain)
 	if globalSandboxProxyShutdown != nil {
@@ -4121,6 +4129,13 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 		flushCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		if flushErr := globalActivityRecorder.Stop(flushCtx); flushErr != nil {
 			logger.WithError(flushErr).Warn("bot activity shutdown flush did not finish")
+		}
+		cancel()
+	}
+	if globalEventsShutdown != nil {
+		drainCtx, cancel := context.WithTimeout(context.Background(), eventsDrainTimeout)
+		if drainErr := globalEventsShutdown(drainCtx); drainErr != nil {
+			logger.WithFields("error", drainErr.Error()).Error("event writer drain failed; buffered events lost")
 		}
 		cancel()
 	}

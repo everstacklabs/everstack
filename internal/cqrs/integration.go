@@ -4,6 +4,7 @@ package cqrs
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/commands"
@@ -400,9 +401,25 @@ func (s *System) Health() map[string]interface{} {
 	return health
 }
 
-// Shutdown gracefully shuts down the CQRS system.
+// Shutdown flushes event writes that are still buffered, waiting no longer
+// than ctx allows. Call it once nothing can dispatch commands any more: an
+// event appended after this returns is not written.
 func (s *System) Shutdown(ctx context.Context) error {
 	logger.Info("shutting down CQRS system")
 
-	return nil
+	// A buffering writer (the batched ClickHouse writer) holds events that a
+	// command already reported as dispatched; closing it drains them. A
+	// writer that writes through has nothing to flush and no Close.
+	closer, buffered := s.Writer.(io.Closer)
+	if !buffered {
+		return nil
+	}
+	drained := make(chan error, 1)
+	go func() { drained <- closer.Close() }()
+	select {
+	case err := <-drained:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("event writer did not drain before shutdown: %w", ctx.Err())
+	}
 }
