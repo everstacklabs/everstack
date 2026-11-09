@@ -61,11 +61,18 @@ func NewGRPCJSONGateway(ctx context.Context, host string, port uint16, tlsConfig
 
 	endpoint := fmt.Sprintf("%s:%d", host, port)
 	dialOpts := []grpc.DialOption{
-		grpc.WithTransportCredentials(selectTransportCreds(tlsConfig)),
 		grpc.WithChainUnaryInterceptor(
 			client_middleware.UnaryActivityClientInterceptor(),
 		),
 		grpc.WithStatsHandler(client_middleware.DefaultTracingClient()),
+	}
+	if loopback := LoopbackFromContext(ctx); loopback != nil {
+		// The caller serves the handlers in this process: call them over the
+		// in-memory transport instead of dialing our own address. See Loopback.
+		endpoint = loopback.Target(endpoint)
+		dialOpts = append(dialOpts, loopback.DialOptions()...)
+	} else {
+		dialOpts = append(dialOpts, grpc.WithTransportCredentials(selectTransportCreds(tlsConfig)))
 	}
 
 	if err := gatewayv1.RegisterGatewayServiceHandlerFromEndpoint(ctx, mux, endpoint, dialOpts); err != nil {

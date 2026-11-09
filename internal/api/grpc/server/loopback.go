@@ -1,0 +1,153 @@
+package server
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+
+	"golang.org/x/net/http2"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+// The REST gateway (grpc-gateway) reaches the Connect handlers by making a
+// gRPC call back into this same process. That call used to be a real network
+// connection to external_domain:port, which had three costs:
+//
+//   - It shared the public listener's HTTP/2 settings. Go's http2 server allows
+//     250 concurrent streams per connection and gRPC keeps one connection, so
+//     the whole REST surface, /v1/chat/completions included, could never have
+//     more than 250 requests in flight. Everything past that queued inside the
+//     gRPC client with no error and no metric.
+//   - Every request paid a TCP round trip (and a TLS one when the server has a
+//     certificate) to talk to itself.
+//   - The dial target is the configured external domain, so the "loopback"
+//     depended on DNS, on that name routing back to this process, and on
+//     HTTPS_PROXY not capturing it.
+//
+// Loopback replaces the network with an in-memory pipe served by its own
+// HTTP/2 server. The requests are the ones the gRPC client sent before (same
+// :authority, same metadata) and they enter the same handler tree, so
+// authentication, tenant resolution and every interceptor run exactly as they
+// did. Only the wire underneath is different.
+
+const (
+	// loopbackTransportEnv selects the transport. "memory" (the default) is the
+	// in-process pipe; "tcp" restores the network dial to external_domain:port
+	// for an operator who needs the previous behaviour back.
+	loopbackTransportEnv = "EVS_GATEWAY_LOOPBACK_TRANSPORT"
+
+	// loopbackMaxStreams bounds concurrent in-process calls on one connection.
+	// It is not a capacity control: the public listener and the handlers behind
+	// it already admit or refuse the outer request. It only has to be high
+	// enough that the pipe is never the thing a request waits on.
+	loopbackMaxStreams = 1 << 20
+
+	// loopbackBufferSize is the in-memory pipe's buffer in each direction.
+	loopbackBufferSize = 1 << 20
+)
+
+// loopbackInMemory reports whether the gateway should call itself over the
+// in-memory transport rather than the network.
+func loopbackInMemory() bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv(loopbackTransportEnv)), "tcp")
+}
+
+type loopbackContextKey struct{}
+
+// WithLoopback returns a context carrying a new in-memory transport for the
+// REST gateway built from it, or ctx unchanged when the operator selected tcp.
+//
+// Only a caller that goes on to Serve the transport may use this: a gateway
+// built with a transport nobody serves would wait on its own calls forever.
+// A process that mounts the gateway router inside another server leaves the
+// context alone and keeps the network dial.
+func WithLoopback(ctx context.Context) context.Context {
+	if !loopbackInMemory() {
+		return ctx
+	}
+	return context.WithValue(ctx, loopbackContextKey{}, NewLoopback())
+}
+
+// LoopbackFromContext returns the transport WithLoopback attached, or nil.
+func LoopbackFromContext(ctx context.Context) *Loopback {
+	l, _ := ctx.Value(loopbackContextKey{}).(*Loopback)
+	return l
+}
+
+// Loopback is the in-memory transport between the REST gateway's gRPC client
+// and this process's own handlers.
+type Loopback struct {
+	lis *bufconn.Listener
+}
+
+// NewLoopback creates a transport nobody is serving yet. Calls dialled before
+// Serve block until it is, exactly as a TCP dial waits on a listener's backlog.
+func NewLoopback() *Loopback {
+	return &Loopback{lis: bufconn.Listen(loopbackBufferSize)}
+}
+
+// Target is the gRPC target for endpoint on this transport. The passthrough
+// scheme hands the address to the dialer untouched, so no DNS lookup happens,
+// while the call's :authority stays the endpoint itself: host based routing
+// sees the same Host header it saw over the network.
+func (l *Loopback) Target(endpoint string) string {
+	return "passthrough:///" + endpoint
+}
+
+// DialOptions connects a gRPC client to this transport. The address gRPC asks
+// for is ignored; there is only one place to go.
+func (l *Loopback) DialOptions() []grpc.DialOption {
+	return []grpc.DialOption{
+		// Nothing leaves the process, so there is nothing for TLS to protect.
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			conn, err := l.lis.DialContext(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return loopbackConn{Conn: conn}, nil
+		}),
+	}
+}
+
+// Serve answers calls on this transport with handler, which must be the same
+// handler tree the public listener serves. It returns once the accept loop is
+// running; the returned function stops it.
+func (l *Loopback) Serve(ctx context.Context, handler http.Handler) (stop func()) {
+	h2 := &http2.Server{MaxConcurrentStreams: loopbackMaxStreams}
+	go func() {
+		for {
+			conn, err := l.lis.Accept()
+			if err != nil {
+				// Stopped, and a closed bufconn listener never recovers.
+				return
+			}
+			go h2.ServeConn(loopbackConn{Conn: conn}, &http2.ServeConnOpts{
+				Context: ctx,
+				Handler: handler,
+			})
+		}
+	}()
+	return func() { _ = l.lis.Close() }
+}
+
+// loopbackAddr is the address both ends of the in-memory pipe report.
+//
+// It is a real loopback TCP address on purpose. Code behind the gateway
+// decides how far to trust X-Forwarded-For, and which bucket a rate limiter
+// uses, from the peer address. Over the network that peer was this host (or
+// a proxy in front of it); a non-IP address here would silently reclassify
+// every REST call as coming from one untrusted client.
+var loopbackAddr net.Addr = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}
+
+// loopbackConn presents the in-memory pipe as a local TCP connection.
+type loopbackConn struct {
+	net.Conn
+}
+
+func (loopbackConn) LocalAddr() net.Addr  { return loopbackAddr }
+func (loopbackConn) RemoteAddr() net.Addr { return loopbackAddr }
