@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/google/uuid"
 )
 
@@ -172,7 +173,13 @@ func (s *Server) handleV1Send(w http.ResponseWriter, ctx context.Context, tenant
 	}
 	// Use the same synchronous runner and request context as the legacy binding.
 	// returnImmediately does not affect direct Message responses (section 3.2.2).
-	output, err := s.d.Runner.Run(ctx, tenantID, agentID, text.String())
+	// Same call depth limit as the legacy binding: refuse before any agent work.
+	runCtx, err := contextkeys.NextAgentHop(ctx)
+	if err != nil {
+		writeV1Error(w, req, codeInvalidRequest, err.Error())
+		return
+	}
+	output, err := s.d.Runner.Run(runCtx, tenantID, agentID, text.String())
 	result := v1SendResult{}
 	if err != nil {
 		result.Task = &v1Task{ID: uuid.NewString(), ContextID: contextID, Status: v1TaskStatus{
