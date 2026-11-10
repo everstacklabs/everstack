@@ -47,3 +47,37 @@ func TestSSEToolWithEmptyArguments(t *testing.T) {
 		t.Fatal(call)
 	}
 }
+
+func TestReviewSSEMultiChoiceIndexes(t *testing.T) {
+	for _, withTools := range []bool{false, true} {
+		s := &sseWriter{format: "openai"}
+		first := decodeChunk(t, s.transformToOpenAIChunk(`{"result":{"choices":[{"index":1,"message":{"content":[{"text":"one"}]}},{"message":{"content":[{"text":"zero"}]}}]}}`))
+		choices := first["choices"].([]any)
+		for n, want := range []int{1, 0} {
+			choice := choices[n].(map[string]any)
+			if choice["index"] != float64(want) {
+				t.Fatal(choices)
+			}
+		}
+		frame := `{"result":{"choices":[{"index":1,"message":{"content":[{"text":"!"}]},"finish_reason":"stop"}]}}`
+		if withTools {
+			frame = `{"result":{"choices":[{"index":1,"message":{"tool_calls":[{"id":"a","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}}`
+		}
+		out := decodeChunk(t, s.transformToOpenAIChunk(frame))
+		choice := out["choices"].([]any)[0].(map[string]any)
+		if choice["index"] != float64(1) {
+			t.Fatal(choice)
+		}
+		if withTools {
+			if choice["finish_reason"] != "tool_calls" || choice["delta"].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)["index"] != float64(0) {
+				t.Fatal(choice)
+			}
+		} else if choice["finish_reason"] != "stop" {
+			t.Fatal(choice)
+		}
+		out = decodeChunk(t, s.transformToOpenAIChunk(`{"result":{"choices":[{"index":0,"message":{},"finish_reason":"stop"}]}}`))
+		if out["choices"].([]any)[0].(map[string]any)["finish_reason"] != "stop" {
+			t.Fatal("choice 1 tools contaminated choice 0", out)
+		}
+	}
+}

@@ -213,28 +213,29 @@ func toProtoChunk(chunk gw.ChatResponseChunk) *gatewaypb.ChatResponseChunk {
 // toProtoResponseFromChunk converts a streaming chunk into a minimal
 // ChatCompletionResponse by concatenating text deltas into a single message.
 func toProtoResponseFromChunk(ch gw.ChatResponseChunk) *gatewaypb.ChatCompletionResponse {
-	// Keep historical text-only framing byte for byte. A tool-bearing frame
-	// carries every choice's complete tool calls as well as its text.
-	var parts []gw.ContentPart
-	hasTools := false
+	// Group repeated deltas for the same choice without mixing distinct choices.
+	// This preserves historical single-choice frames (for example Gemini text
+	// parts) while retaining the real index for multi-choice streams.
+	choices := make([]*gatewaypb.Choice, 0, len(ch.Choices))
+	positions := map[int]int{}
 	for _, d := range ch.Choices {
-		parts = append(parts, d.Delta.Content...)
-		hasTools = hasTools || len(d.Delta.ToolCalls) > 0
+		position, ok := positions[d.Index]
+		if !ok {
+			position = len(choices)
+			positions[d.Index] = position
+			choices = append(choices, &gatewaypb.Choice{Index: int32(d.Index), Message: toProtoMessage(gw.NewMessage(gw.RoleAssistant))})
+		}
+		choice := choices[position]
+		msg := toProtoMessage(d.Delta)
+		choice.Message.Content = append(choice.Message.Content, msg.Content...)
+		choice.Message.ToolCalls = append(choice.Message.ToolCalls, msg.ToolCalls...)
+		if choice.FinishReason == "" {
+			choice.FinishReason = d.FinishReason
+		}
 	}
-	choices := []*gatewaypb.Choice{}
-	if hasTools {
-		for _, d := range ch.Choices {
-			choices = append(choices, &gatewaypb.Choice{Index: int32(d.Index), Message: toProtoMessage(d.Delta), FinishReason: d.FinishReason})
-		}
-	} else {
-		choice := &gatewaypb.Choice{Message: toProtoMessage(gw.NewMessage(gw.RoleAssistant, parts...))}
-		for _, d := range ch.Choices {
-			if d.FinishReason != "" {
-				choice.FinishReason = d.FinishReason
-				break
-			}
-		}
-		choices = append(choices, choice)
+	// Preserve the historical usage-only single-choice terminator.
+	if len(choices) == 0 {
+		choices = append(choices, &gatewaypb.Choice{Message: toProtoMessage(gw.NewMessage(gw.RoleAssistant))})
 	}
 
 	resp := &gatewaypb.ChatCompletionResponse{

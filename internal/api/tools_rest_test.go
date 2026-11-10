@@ -83,3 +83,42 @@ func TestUnaryToolWithProtoOmittedEmptyArguments(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestReviewUnaryMultiChoiceIndexes(t *testing.T) {
+	for _, withTools := range []bool{false, true} {
+		frames := `{"result":{"choices":[{"index":1,"message":{"content":[{"text":"one"}]}},{"index":0,"message":{"content":[{"text":"zero"}]}}]}}` + "\n"
+		if withTools {
+			frames += `{"result":{"choices":[{"index":1,"message":{"tool_calls":[{"id":"a","type":"function","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}}` + "\n"
+		} else {
+			frames += `{"result":{"choices":[{"index":1,"message":{"content":[{"text":"!"}]},"finish_reason":"length"}]}}` + "\n"
+		}
+		frames += `{"result":{"choices":[{"index":0,"message":{},"finish_reason":"stop"}]}}` + "\n"
+		raw, ok := protoChatCompletionToOpenAI([]byte(frames))
+		if !ok {
+			t.Fatal("conversion failed")
+		}
+		var out struct {
+			Choices []struct {
+				Index   int `json:"index"`
+				Message struct {
+					Content string `json:"content"`
+					Calls   []any  `json:"tool_calls"`
+				} `json:"message"`
+				Finish string `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Choices) != 2 || out.Choices[0].Index != 0 || out.Choices[1].Index != 1 || out.Choices[0].Message.Content != "zero" || out.Choices[0].Finish != "stop" || len(out.Choices[0].Message.Calls) != 0 {
+			t.Fatal(string(raw))
+		}
+		if withTools {
+			if out.Choices[1].Message.Content != "one" || len(out.Choices[1].Message.Calls) != 1 || out.Choices[1].Finish != "tool_calls" {
+				t.Fatal(string(raw))
+			}
+		} else if out.Choices[1].Message.Content != "one!" || out.Choices[1].Finish != "length" {
+			t.Fatal(string(raw))
+		}
+	}
+}

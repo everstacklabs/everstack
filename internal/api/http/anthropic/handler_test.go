@@ -10,7 +10,7 @@ import (
 )
 
 const validRequest = `{"model":"m","max_tokens":20,"messages":[{"role":"user","content":"hi"}]}`
-const unary = `{"id":"c","model":"actual","choices":[{"message":{"content":"hello","tool_calls":[{"id":"a","function":{"name":"f","arguments":"{\"x\":1}"}},{"id":"b","function":{"name":"g","arguments":"broken"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":8,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":3}}}`
+const unary = `{"id":"c","model":"actual","choices":[{"message":{"content":"hello","tool_calls":[{"id":"a","function":{"name":"f","arguments":"{\"x\":1}"}},{"id":"b","function":{"name":"g","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":8,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":3}}}`
 
 func TestUnaryResponse(t *testing.T) {
 	for _, finish := range []struct{ in, out string }{{"stop", "end_turn"}, {"length", "max_tokens"}, {"tool_calls", "tool_use"}, {"function_call", "tool_use"}, {"content_filter", "refusal"}} {
@@ -25,7 +25,7 @@ func TestUnaryResponse(t *testing.T) {
 		out := decode(t, w.Body.Bytes())
 		content := out["content"].([]any)
 		u := out["usage"].(map[string]any)
-		if w.Code != 200 || out["id"] != "msg_c" || out["type"] != "message" || out["role"] != "assistant" || out["model"] != "actual" || out["stop_reason"] != finish.out || out["stop_sequence"] != nil || len(content) != 3 || u["input_tokens"] != float64(8) || u["output_tokens"] != float64(4) || u["cache_read_input_tokens"] != float64(3) {
+		if w.Code != 200 || out["id"] != "msg_c" || out["type"] != "message" || out["role"] != "assistant" || out["model"] != "actual" || out["stop_reason"] != finish.out || out["stop_sequence"] != nil || len(content) != 3 || u["input_tokens"] != float64(5) || u["output_tokens"] != float64(4) || u["cache_read_input_tokens"] != float64(3) {
 			t.Fatal(w.Body.String())
 		}
 		if content[1].(map[string]any)["input"].(map[string]any)["x"] != float64(1) || len(content[2].(map[string]any)["input"].(map[string]any)) != 0 {

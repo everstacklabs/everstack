@@ -1042,11 +1042,8 @@ func protoChatCompletionToOpenAI(body []byte) ([]byte, bool) {
 		if len(f.Usage) > 0 {
 			usage = f.Usage
 		}
-		for position, c := range f.Choices {
-			i := position
-			if len(c.Message.ToolCalls) > 0 {
-				i = c.Index
-			}
+		for _, c := range f.Choices {
+			i := c.Index
 			for _, call := range c.Message.ToolCalls {
 				call["type"] = "function"
 				f, _ := call["function"].(map[string]interface{})

@@ -246,12 +246,13 @@ func (s *sseWriter) transformToOpenAIChunk(line string) []byte {
 
 	outChoices := make([]map[string]interface{}, 0, 1)
 	if choices, ok := obj["choices"].([]interface{}); ok {
-		for i, c := range choices {
+		for _, c := range choices {
 			ch, ok := c.(map[string]interface{})
 			if !ok {
 				continue
 			}
-			idx := i
+			// Proto JSON omits the zero index, even when choice 0 is not first.
+			idx := 0
 			if v, ok := ch["index"].(float64); ok {
 				idx = int(v)
 			}

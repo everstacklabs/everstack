@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -129,17 +130,18 @@ type claudeTool struct {
 }
 
 type messagesReq struct {
-	Model        string                `json:"model"`
-	Messages     []msg                 `json:"messages"`
-	Tools        []claudeTool          `json:"tools,omitempty"`
-	ToolChoice   interface{}           `json:"tool_choice,omitempty"`
-	Stream       bool                  `json:"stream,omitempty"`
-	MaxTokens    int                   `json:"max_tokens,omitempty"`
-	Temperature  *float64              `json:"temperature,omitempty"`
-	TopP         *float64              `json:"top_p,omitempty"`
-	TopK         *int                  `json:"top_k,omitempty"`
-	OutputConfig *claudeOutputConfig   `json:"output_config,omitempty"`
-	Thinking     *claudeThinkingConfig `json:"thinking,omitempty"`
+	StopSequences []string              `json:"stop_sequences,omitempty"`
+	Model         string                `json:"model"`
+	Messages      []msg                 `json:"messages"`
+	Tools         []claudeTool          `json:"tools,omitempty"`
+	ToolChoice    interface{}           `json:"tool_choice,omitempty"`
+	Stream        bool                  `json:"stream,omitempty"`
+	MaxTokens     int                   `json:"max_tokens,omitempty"`
+	Temperature   *float64              `json:"temperature,omitempty"`
+	TopP          *float64              `json:"top_p,omitempty"`
+	TopK          *int                  `json:"top_k,omitempty"`
+	OutputConfig  *claudeOutputConfig   `json:"output_config,omitempty"`
+	Thinking      *claudeThinkingConfig `json:"thinking,omitempty"`
 }
 
 type claudeOutputConfig struct {
@@ -199,7 +201,7 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 	if p.apiKey == "" {
 		return messagesReq{}, errors.New("anthropic api key not provided")
 	}
-	out := messagesReq{Model: req.Model, Stream: req.Stream}
+	out := messagesReq{Model: req.Model, Stream: req.Stream, StopSequences: req.Sampling.Stop}
 	switch {
 	case req.Sampling.MaxTokens > 0:
 		out.MaxTokens = req.Sampling.MaxTokens
@@ -354,6 +356,13 @@ func (p *Provider) toClaude(req gw.ChatCompletionRequest) (messagesReq, error) {
 			// user or system → user
 			var parts []interface{}
 			for _, c := range m.Content {
+				if c.Type == "image_url" && c.ImageURL != nil {
+					image, err := anthropicImage(*c.ImageURL)
+					if err != nil {
+						return messagesReq{}, err
+					}
+					parts = append(parts, image)
+				}
 				if c.Type == "text" && c.Text != nil {
 					parts = append(parts, claudeContent{Type: "text", Text: *c.Text})
 				}
@@ -431,6 +440,9 @@ func stampLastBlock(content []interface{}, mark *cacheControl) {
 	idx := len(content) - 1
 	switch v := content[idx].(type) {
 	case claudeContent:
+		v.CacheControl = mark
+		content[idx] = v
+	case claudeImageContent:
 		v.CacheControl = mark
 		content[idx] = v
 	case claudeToolUseContent:
@@ -937,4 +949,30 @@ func initialToolInput(input interface{}) string {
 		return "{}"
 	}
 	return string(raw)
+}
+
+// User image parts use the same conversion for unary and streaming requests.
+type claudeImageContent struct {
+	Type         string            `json:"type"`
+	Source       map[string]string `json:"source"`
+	CacheControl *cacheControl     `json:"cache_control,omitempty"`
+}
+
+func anthropicImage(imageURL string) (claudeImageContent, error) {
+	image := claudeImageContent{Type: "image"}
+	if strings.HasPrefix(imageURL, "data:") {
+		header, data, ok := strings.Cut(strings.TrimPrefix(imageURL, "data:"), ",")
+		media, encoded := strings.CutSuffix(header, ";base64")
+		if !ok || !encoded || media == "" {
+			return image, errors.New("unsupported image data URL")
+		}
+		image.Source = map[string]string{"type": "base64", "media_type": media, "data": data}
+	} else {
+		u, err := url.Parse(imageURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return image, errors.New("unsupported image URL")
+		}
+		image.Source = map[string]string{"type": "url", "url": imageURL}
+	}
+	return image, nil
 }

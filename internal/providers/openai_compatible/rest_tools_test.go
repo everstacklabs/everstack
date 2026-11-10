@@ -32,10 +32,8 @@ data: [DONE]
 	p.unaryClient = cli
 	noParallel := false
 	req := gw.ChatCompletionRequest{Model: "gpt-4o", Sampling: gw.SamplingParams{MaxTokens: 32}, Tools: []gw.ToolDefinition{{Type: "function", Function: gw.ToolFunctionDef{Name: "f", Parameters: map[string]interface{}{"type": "object"}}}}, ToolChoice: "required", ParallelToolCalls: &noParallel, Messages: []gw.Message{{Role: gw.RoleAssistant, ToolCalls: []gw.ToolCall{{ID: "old", Type: "function", Function: gw.ToolCallFunction{Name: "f", Arguments: "{}"}}}}, {Role: gw.RoleTool, ToolCallID: "old", Content: []gw.ContentPart{gw.Text("ok")}}}}
-	var collector gw.ToolStream
 	var calls []gw.ToolCall
-	err := p.ChatStream(context.Background(), req, func(c gw.ChatResponseChunk) error {
-		c = collector.Complete(c)
+	err := gw.StreamToolAttempt(func(on func(gw.ChatResponseChunk) error) error { return p.ChatStream(context.Background(), req, on) }, func(c gw.ChatResponseChunk) error {
 		for _, d := range c.Choices {
 			calls = append(calls, d.Delta.ToolCalls...)
 		}

@@ -153,7 +153,14 @@ type usage struct {
 }
 
 func (u usage) anthropic() object {
-	out := object{"input_tokens": u.Input, "output_tokens": u.Output}
+	input := u.Input
+	if u.Details != nil {
+		input -= u.Details.Cached
+	}
+	if input < 0 {
+		input = 0
+	}
+	out := object{"input_tokens": input, "output_tokens": u.Output}
 	if u.Details != nil {
 		out["cache_read_input_tokens"] = u.Details.Cached
 	}
@@ -194,7 +201,7 @@ func messageID(id string) string {
 }
 func stopReason(finish string) any {
 	switch finish {
-	case "stop":
+	case "stop", "stop_sequence":
 		return "end_turn"
 	case "length":
 		return "max_tokens"
@@ -206,7 +213,7 @@ func stopReason(finish string) any {
 		return nil
 	}
 }
-func message(resp chatResponse) object {
+func message(resp chatResponse) (object, error) {
 	content := []object{}
 	var finish string
 	if len(resp.Choices) > 0 {
@@ -216,9 +223,9 @@ func message(resp chatResponse) object {
 			content = append(content, object{"type": "text", "text": *c.Message.Content})
 		}
 		for _, tc := range c.Message.Calls {
-			var input any = object{}
-			if json.Unmarshal([]byte(tc.Function.Arguments), &input) != nil {
-				input = object{}
+			input, _, err := toolArguments(tc.Function.Arguments)
+			if err != nil {
+				return nil, err
 			}
 			content = append(content, object{"type": "tool_use", "id": tc.ID, "name": tc.Function.Name, "input": input})
 		}
@@ -227,5 +234,18 @@ func message(resp chatResponse) object {
 	if resp.Usage != nil {
 		u = *resp.Usage
 	}
-	return object{"id": messageID(resp.ID), "type": "message", "role": "assistant", "model": resp.Model, "content": content, "stop_reason": stopReason(finish), "stop_sequence": nil, "usage": u.anthropic()}
+	return object{"id": messageID(resp.ID), "type": "message", "role": "assistant", "model": resp.Model, "content": content, "stop_reason": stopReason(finish), "stop_sequence": nil, "usage": u.anthropic()}, nil
+}
+
+var errMalformedToolArguments = errors.New("the model returned malformed tool arguments")
+
+func toolArguments(args string) (any, string, error) {
+	if strings.TrimSpace(args) == "" {
+		args = "{}"
+	}
+	var input any
+	if json.Unmarshal([]byte(args), &input) != nil {
+		return nil, "", errMalformedToolArguments
+	}
+	return input, args, nil
 }

@@ -11,8 +11,15 @@ import (
 
 // responseWriter intercepts status and headers until either a real SSE chunk or
 // a complete unary/error response is known. Only one SSE frame is buffered.
+const (
+	MaxInnerBodyBytes = 64 << 20
+	MaxSSEEventBytes  = 8 << 20
+)
+
 type responseWriter struct {
+	eventDataBytes    int
 	inputKnownAtStart bool
+	inputAtStart      int
 	w                 http.ResponseWriter
 	header            http.Header
 	status            int
@@ -53,12 +60,56 @@ func (s *responseWriter) Write(p []byte) (int, error) {
 		s.status = 200
 	}
 	if s.status < 200 || s.status >= 300 || !s.streamWanted || !strings.HasPrefix(s.header.Get("Content-Type"), "text/event-stream") {
+		if len(p) > MaxInnerBodyBytes-s.buffer.Len() {
+			s.fail(502, "gateway response exceeds 64 MiB limit")
+			s.writeErr = io.ErrClosedPipe
+			return 0, s.writeErr
+		}
 		return s.buffer.Write(p)
 	}
 	n := len(p)
 	// SSE data is parsed incrementally, including frames split across writes.
 	for len(p) > 0 {
 		i := bytes.IndexByte(p, '\n')
+		part := len(p)
+		if i >= 0 {
+			part = i
+		}
+		// Count partial data lines too, so withholding a newline cannot
+		// grow an event beyond its aggregate data budget.
+		var prefix [6]byte
+		used := copy(prefix[:], s.buffer.Bytes())
+		used += copy(prefix[used:], p[:part])
+		lineBytes := s.buffer.Len() + part
+		dataTooLarge := false
+		if used >= 5 && string(prefix[:5]) == "data:" {
+			header := 5
+			if used >= 6 && prefix[5] == ' ' {
+				header = 6
+			}
+			payload := lineBytes - header
+			if lineBytes > 0 {
+				last := byte(0)
+				if part > 0 {
+					last = p[part-1]
+				} else {
+					last = s.buffer.Bytes()[s.buffer.Len()-1]
+				}
+				if last == '\r' {
+					payload--
+				}
+			}
+			budget := MaxSSEEventBytes - s.eventDataBytes
+			if len(s.data) > 0 {
+				budget--
+			}
+			dataTooLarge = payload > budget
+		}
+		if dataTooLarge || part > MaxSSEEventBytes+7-s.buffer.Len() {
+			s.fail(502, "gateway SSE event exceeds 8 MiB limit")
+			s.writeErr = io.ErrClosedPipe
+			return 0, s.writeErr
+		}
 		if i < 0 {
 			s.buffer.Write(p)
 			break
@@ -71,17 +122,27 @@ func (s *responseWriter) Write(p []byte) (int, error) {
 			if len(s.data) > 0 {
 				s.frame(strings.Join(s.data, "\n"))
 				s.data = nil
+				s.eventDataBytes = 0
 			}
 		} else if strings.HasPrefix(line, "data:") {
-			s.data = append(s.data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+			value := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
+			size := len(value)
+			if len(s.data) > 0 {
+				size++
+			}
+			if size > MaxSSEEventBytes-s.eventDataBytes {
+				s.fail(502, "gateway SSE event exceeds 8 MiB limit")
+				s.writeErr = io.ErrClosedPipe
+				return 0, s.writeErr
+			}
+			s.eventDataBytes += size
+			s.data = append(s.data, value)
 		}
 		if s.done {
 			break
 		}
 	}
-	if s.buffer.Len() > int(MaxBodyBytes) {
-		s.fail(502, "invalid gateway stream")
-	}
+
 	if s.writeErr != nil {
 		return 0, s.writeErr
 	}
@@ -115,6 +176,7 @@ func (s *responseWriter) start(resp chatResponse) {
 		u = *resp.Usage
 	}
 	u.Output = 0
+	s.inputAtStart = u.anthropic()["input_tokens"].(int)
 	msg := object{"id": messageID(resp.ID), "type": "message", "role": "assistant", "model": resp.Model, "content": []object{}, "stop_reason": nil, "stop_sequence": nil, "usage": u.anthropic()}
 	s.event("message_start", object{"message": msg})
 	s.event("ping", object{})
@@ -148,6 +210,20 @@ func (s *responseWriter) frame(data string) {
 		return
 	}
 	s.start(resp)
+	for i := range resp.Choices {
+		if resp.Choices[i].Index != 0 {
+			continue
+		}
+		for n := range resp.Choices[i].Delta.Calls {
+			call := &resp.Choices[i].Delta.Calls[n]
+			_, args, err := toolArguments(call.Function.Arguments)
+			if err != nil {
+				s.fail(502, err.Error())
+				return
+			}
+			call.Function.Arguments = args
+		}
+	}
 	if resp.Usage != nil {
 		s.usage = *resp.Usage
 	}
@@ -229,8 +305,8 @@ func (s *responseWriter) complete() {
 	}
 	s.closeText()
 	finalUsage := object{"output_tokens": s.usage.Output}
-	if !s.inputKnownAtStart {
-		finalUsage["input_tokens"] = s.usage.Input
+	if !s.inputKnownAtStart || s.usage.anthropic()["input_tokens"].(int) != s.inputAtStart {
+		finalUsage["input_tokens"] = s.usage.anthropic()["input_tokens"]
 	}
 	if s.usage.Details != nil {
 		finalUsage["cache_read_input_tokens"] = s.usage.Details.Cached
@@ -285,10 +361,15 @@ func (s *responseWriter) finish() {
 		s.complete()
 		return
 	}
+	msg, err := message(resp)
+	if err != nil {
+		s.fail(502, err.Error())
+		return
+	}
 	copyHeaders(s.w.Header(), s.header)
 	s.w.Header().Set("Content-Type", "application/json")
 	s.w.WriteHeader(s.status)
-	_ = json.NewEncoder(s.w).Encode(message(resp))
+	_ = json.NewEncoder(s.w).Encode(msg)
 }
 
 var _ http.Flusher = (*responseWriter)(nil)

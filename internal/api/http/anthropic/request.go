@@ -38,6 +38,7 @@ type request struct {
 	} `json:"metadata"`
 }
 type block struct {
+	IsError   bool            `json:"is_error"`
 	Type      string          `json:"type"`
 	Text      string          `json:"text"`
 	ID        string          `json:"id"`
@@ -147,9 +148,12 @@ func translateRequest(raw []byte) ([]byte, bool, error) {
 				if m.Role != "user" {
 					return nil, false, fmt.Errorf("tool_result requires user role")
 				}
-				text, err := textBlocks(b.Content)
+				text, err := toolResultText(b.Content)
 				if err != nil {
 					return nil, false, err
+				}
+				if b.IsError && !strings.HasPrefix(strings.ToLower(text), "error: ") {
+					text = "Error: " + text
 				}
 				messages = append(messages, object{"role": "tool", "tool_call_id": b.ToolUseID, "content": text})
 			case "thinking", "redacted_thinking":
@@ -198,4 +202,27 @@ func translateRequest(raw []byte) ([]byte, bool, error) {
 	}
 	b, err := json.Marshal(out)
 	return b, in.Stream, err
+}
+
+// Images in tool results are rejected explicitly; user-turn images are supported.
+func toolResultText(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	bs, err := blocks(raw)
+	if err != nil {
+		return "", err
+	}
+	texts := []string{}
+	for _, b := range bs {
+		switch b.Type {
+		case "text":
+			texts = append(texts, b.Text)
+		case "image":
+			return "", fmt.Errorf("images in tool results are not supported")
+		default:
+			return "", fmt.Errorf("unsupported tool result block type: %s", b.Type)
+		}
+	}
+	return strings.Join(texts, "\n"), nil
 }
