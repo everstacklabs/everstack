@@ -104,3 +104,32 @@ func TestRawRESTGuardExplicitKeyWinsOverSDKBearer(t *testing.T) {
 		}
 	}
 }
+
+// The Messages route authenticates inside its own chain so that refusals come
+// back in Anthropic's error shape. The guard must hand it through untouched,
+// with the caller's original credential headers, whatever key is presented.
+func TestRawRESTGuardLeavesMessagesToItsOwnChain(t *testing.T) {
+	interceptor := NewAPIKeyInterceptor(false)
+	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
+		for _, header := range []string{"x-api-key", "Authorization", common.EverstackApiKey} {
+			var got *http.Request
+			r := mux.NewRouter()
+			r.Use(interceptor.WithKeyedRESTValidation)
+			r.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { got = r; w.WriteHeader(204) })
+			request := httptest.NewRequest("POST", path, nil)
+			value := tenantAKey + "-wrong"
+			if header == "Authorization" {
+				value = "Bearer " + value
+			}
+			request.Header.Set(header, value)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, request)
+			if got == nil || w.Code != 204 {
+				t.Fatalf("%s with %s: the guard answered %d instead of the route", path, header, w.Code)
+			}
+			if got.Header.Get(header) != value {
+				t.Fatalf("%s with %s: credential header was altered", path, header)
+			}
+		}
+	}
+}

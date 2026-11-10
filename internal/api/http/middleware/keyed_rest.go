@@ -26,6 +26,14 @@ func (i *APIKeyInterceptor) WithKeyedRESTValidation(next http.Handler) http.Hand
 				next.ServeHTTP(w, r)
 				return
 			}
+			// The Anthropic Messages translator hands the request to that same
+			// authenticated /v1 chain, which checks the key and its surfaces
+			// and whose refusals the translator turns into Anthropic's error
+			// shape. Answering here would return an OpenAI-shaped error.
+			if template == "/v1/messages" || template == "/v1/messages/count_tokens" {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 		original := r
 		if extractAPIKeyFromHeaders(r.Header) == "" {
