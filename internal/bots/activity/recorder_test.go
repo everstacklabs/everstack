@@ -110,3 +110,63 @@ func TestBacklogHasBoundedKeysAndRows(t *testing.T) {
 		t.Fatal("unbounded backlog")
 	}
 }
+
+func TestStopRetriesFinalFlushAndReturnsFailure(t *testing.T) {
+	for _, recover := range []bool{false, true} {
+		t.Run(strconv.FormatBool(recover), func(t *testing.T) {
+			raw, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			unavailable := errors.New("final database failure")
+			mock.ExpectBegin().WillReturnError(unavailable)
+			if recover {
+				mock.ExpectBegin()
+				mock.ExpectExec("UPDATE api_keys").WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectExec("INSERT INTO api_key_activity_daily").WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectCommit()
+			}
+			r := New(sqlx.NewDb(raw, "sqlmock"))
+			r.Record("key", "tenant", apikey.SurfaceMCP)
+			budget := 40 * time.Millisecond
+			if recover {
+				budget = time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), budget)
+			defer cancel()
+			err = r.Stop(ctx)
+			if recover && err != nil {
+				t.Fatalf("retry failed: %v", err)
+			}
+			if !recover && !errors.Is(err, unavailable) {
+				t.Fatalf("Stop lost final flush error: %v", err)
+			}
+			select {
+			case <-r.done:
+			case <-time.After(time.Second):
+				t.Fatal("worker did not stop")
+			}
+			if err = mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestFinalFlushRetryKeepsErrorWhenBudgetEnds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	failure := errors.New("flush still unavailable")
+	attempts := 0
+	err := retryFinalFlush(ctx, func(context.Context) error {
+		attempts++
+		if attempts == 2 {
+			cancel()
+		}
+		return failure
+	})
+	if attempts != 2 || !errors.Is(err, failure) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("attempts=%d err=%v", attempts, err)
+	}
+}

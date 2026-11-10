@@ -2,6 +2,7 @@ package serverauth
 
 import (
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -39,6 +40,19 @@ func TestMCPRestrictedKeyCannotListOrCallADK(t *testing.T) {
 			} else if strings.Contains(w.Body.String(), "run_adk_agent") != (surfaces == nil) {
 				t.Fatal("restricted key saw ADK")
 			}
+		}
+	}
+}
+
+func TestHostedADKDepthGapDocumented(t *testing.T) {
+	data, err := os.ReadFile("../../../docs/design/personal-bots-gateway-2026-11-09.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := strings.SplitN(strings.SplitN(string(data), "### Abuse limits", 2)[1], "### Brain", 2)[0]
+	for _, text := range []string{"hosted ADK Python runtime", "does not forward the depth", "surface-limited keys cannot call `run_adk_agent`", "known gap for ordinary keys"} {
+		if !strings.Contains(section, text) {
+			t.Fatalf("missing ADK boundary: %q", text)
 		}
 	}
 }

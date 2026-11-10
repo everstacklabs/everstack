@@ -3,6 +3,7 @@ package activity
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -33,16 +34,18 @@ type event struct {
 	at          time.Time
 }
 type Recorder struct {
-	db      *sqlx.DB
-	events  chan event
-	stop    chan struct{}
-	done    chan struct{}
-	once    sync.Once
-	dropped atomic.Uint64
+	db             *sqlx.DB
+	events         chan event
+	stop           chan context.Context
+	done           chan struct{}
+	once           sync.Once
+	dropped        atomic.Uint64
+	finalError     error // published when done closes
+	lastFlushError atomic.Pointer[flushError]
 }
 
 func New(db *sqlx.DB) *Recorder {
-	r := &Recorder{db: db, events: make(chan event, 16384), stop: make(chan struct{}), done: make(chan struct{})}
+	r := &Recorder{db: db, events: make(chan event, 16384), stop: make(chan context.Context, 1), done: make(chan struct{})}
 	go r.run()
 	return r
 }
@@ -59,14 +62,22 @@ func (r *Recorder) Record(keyID, tenantID string, surface apikey.Surface) {
 	}
 }
 
-// Stop drains calls accepted before shutdown and attempts a final flush. The
+// Stop drains accepted calls and retries the final flush within ctx. The
 // worker owns all database writes, including the shutdown transaction.
 func (r *Recorder) Stop(ctx context.Context) error {
-	r.once.Do(func() { close(r.stop) })
+	r.once.Do(func() { r.stop <- ctx })
 	select {
 	case <-r.done:
-		return nil
+		return r.finalError
 	case <-ctx.Done():
+		select {
+		case <-r.done:
+			return r.finalError
+		default:
+		}
+		if failure := r.lastFlushError.Load(); failure != nil {
+			return errors.Join(failure.err, ctx.Err())
+		}
 		return ctx.Err()
 	}
 }
@@ -81,32 +92,38 @@ func (r *Recorder) run() {
 			r.dropped.Add(1)
 		}
 	}
-	flush := func() {
+	flush := func(parent context.Context) error {
 		if n := r.dropped.Swap(0); n > 0 {
 			slog.Warn("bot activity overflow", "dropped_calls", n)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 		defer cancel()
 		if err := r.flush(ctx, pending); err != nil {
+			r.lastFlushError.Store(&flushError{err})
+			// Retrying a retained batch after an ambiguous commit (commit succeeded,
+			// acknowledgement lost) can double count it. This is accepted for an
+			// approximate call counter.
 			slog.Warn("bot activity flush failed; retaining bounded backlog", "error", err, "rows", len(pending))
-			return
+			return err
 		}
+		r.lastFlushError.Store(nil)
 		clear(pending)
 		clear(keys)
+		return nil
 	}
 	for {
 		select {
 		case e := <-r.events:
 			add(e)
 		case <-ticker.C:
-			flush()
-		case <-r.stop:
+			_ = flush(context.Background())
+		case shutdownCtx := <-r.stop:
 			for {
 				select {
 				case e := <-r.events:
 					add(e)
 				default:
-					flush()
+					r.finalError = retryFinalFlush(shutdownCtx, flush)
 					return
 				}
 			}
@@ -181,4 +198,22 @@ func aggregate(pending map[rowKey]row, keys map[string]bool, e event) bool {
 	}
 	pending[k] = v
 	return true
+}
+
+type flushError struct{ err error }
+
+func retryFinalFlush(ctx context.Context, flush func(context.Context) error) error {
+	for {
+		err := flush(ctx)
+		if err == nil {
+			return nil
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(err, ctx.Err())
+		case <-timer.C:
+		}
+	}
 }

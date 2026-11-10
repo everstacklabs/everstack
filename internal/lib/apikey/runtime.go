@@ -72,6 +72,11 @@ func RetryAfter(ctx context.Context) int { n, _ := ctx.Value(rejectionKey{}).(in
 // It returns a private context decision, allowing existing authenticators to
 // keep auth failure distinct from a rate limit without trusting client headers.
 func Accept(ctx context.Context, key, tenant string, surfaces []string, s Surface, rpm *int) context.Context {
+	// Anonymous self-hosted ingest has no safe shared abuse identity: a
+	// tenant bucket would let anyone deny telemetry for the whole deployment.
+	if key == "" {
+		return ctx
+	}
 	if Processed(ctx, key, s) {
 		return ctx
 	}
@@ -99,9 +104,7 @@ func Accept(ctx context.Context, key, tenant string, surfaces []string, s Surfac
 		return 0
 	}
 	identity := "key:" + key
-	if key == "" {
-		identity = "tenant:" + tenant
-	}
+
 	if n := consume("surface:"+string(s)+":"+identity, r.defaults[s]); n > 0 {
 		return context.WithValue(ctx, rejectionKey{}, n)
 	}

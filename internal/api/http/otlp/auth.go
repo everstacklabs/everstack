@@ -70,15 +70,8 @@ func WithTenantAuth(next http.Handler, auth TenantResolver) http.Handler {
 		// No credential at all — fall back to a tenant resolved upstream
 		// (self-hosted standalone mode).
 		if contextkeys.GetTenantID(r.Context()) != "" || database.TenantSchemaFromContext(r.Context()) != "" {
-			tenant := contextkeys.GetTenantID(r.Context())
-			if tenant == "" {
-				tenant = database.TenantSchemaFromContext(r.Context())
-			}
-			ctx := apikeylib.Accept(r.Context(), "", tenant, nil, apikeylib.SurfaceTelemetry, nil)
-			if apikeylib.WriteRateLimit(w, ctx) {
-				return
-			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, ingestKey{}, "")))
+			// Keyless ingest intentionally consumes no shared rate-limit bucket.
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ingestKey{}, "")))
 			return
 		}
 		reject(w)
