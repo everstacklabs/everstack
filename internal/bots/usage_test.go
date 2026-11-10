@@ -16,7 +16,7 @@ func TestListUsesOneTenantScopedUsageQuery(t *testing.T) {
 	defer raw.Close()
 	store := NewStore(sqlx.NewDb(raw, "sqlmock"))
 	mock.ExpectQuery(`SELECT b.id,.* WHERE b.tenant_id=\$1 ORDER BY`).WithArgs("tenant").WillReturnRows(sqlmock.NewRows([]string{"id", "api_key_id"}).AddRow("bot-one", "one").AddRow("bot-two", "two"))
-	mock.ExpectQuery(`SELECT api_key_id,surface,SUM\(calls\).* FROM api_key_activity_daily\s+WHERE tenant_id=\$1 AND api_key_id=ANY\(\$2\)`).WithArgs("tenant", `{"one","two"}`).WillReturnRows(sqlmock.NewRows([]string{"api_key_id", "surface", "calls"}).AddRow("one", "mcp", int64(7)).AddRow("two", "inference", int64(9)))
+	mock.ExpectQuery(`SELECT a\.api_key_id,a\.surface,SUM\(a\.calls\).* FROM api_key_activity_daily a\s+JOIN api_keys k ON k\.id::text=a\.api_key_id AND k\.org_id=\$1\s+WHERE a\.api_key_id=ANY\(\$2\)`).WithArgs("tenant", `{"one","two"}`).WillReturnRows(sqlmock.NewRows([]string{"api_key_id", "surface", "calls"}).AddRow("one", "mcp", int64(7)).AddRow("two", "inference", int64(9)))
 	list, err := store.List(context.Background(), "tenant")
 	if err != nil {
 		t.Fatal(err)

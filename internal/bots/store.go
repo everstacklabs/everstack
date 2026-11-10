@@ -208,9 +208,16 @@ func (s *Store) loadUsage(ctx context.Context, tenant string, bots []Bot) error 
 		Surface string `db:"surface"`
 		Calls   int64  `db:"calls"`
 	}
-	err := s.db.SelectContext(ctx, &totals, `SELECT api_key_id,surface,SUM(calls) AS calls FROM api_key_activity_daily
- WHERE tenant_id=$1 AND api_key_id=ANY($2) AND day >= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date - 29
- AND day <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date GROUP BY api_key_id,surface`, tenant, pq.Array(ids))
+	// Ownership is checked through the key's org_id, the same rule every other
+	// bot query uses. The activity row's tenant_id must be the tenant that key
+	// resolves to: the instance id on a gateway that runs with EVS_INSTANCE_ID,
+	// the org id otherwise. Comparing it with the dashboard tenant alone would
+	// hide usage on an instance-scoped gateway.
+	err := s.db.SelectContext(ctx, &totals, `SELECT a.api_key_id,a.surface,SUM(a.calls) AS calls FROM api_key_activity_daily a
+ JOIN api_keys k ON k.id::text=a.api_key_id AND k.org_id=$1
+ WHERE a.api_key_id=ANY($2)
+ AND (a.tenant_id=k.instance_id OR (NULLIF(k.instance_id,'') IS NULL AND a.tenant_id=k.org_id)) AND a.day >= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date - 29
+ AND a.day <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date GROUP BY a.api_key_id,a.surface`, tenant, pq.Array(ids))
 	if err != nil {
 		return err
 	}
