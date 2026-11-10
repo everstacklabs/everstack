@@ -203,6 +203,7 @@ const openclaw: KindEntry = {
       },
     },
   },
+  agents: { defaults: { model: { primary: "everstack-anthropic/{{MODEL}}" } } },
 }`,
             },
         ],
@@ -237,6 +238,13 @@ openclaw mcp doctor --probe`,
             },
         ],
         telemetry: [
+            {
+                type: 'code',
+                title: 'Install the telemetry plugin',
+                language: 'bash',
+                code: `openclaw plugins install @openclaw/diagnostics-otel`,
+                caveats: ['Without the plugin OpenClaw accepts the config but exports nothing.'],
+            },
             {
                 type: 'code',
                 title: 'OpenTelemetry export',
@@ -391,11 +399,14 @@ model:
         telemetry: [
             {
                 type: 'code',
-                title: 'Install the hermes-otel plugin',
+                title: 'Install the hermes_otel plugin',
                 language: 'bash',
-                code: `hermes plugins install hermes-otel
+                code: `hermes plugins install hermes_otel
 hermes plugins enable hermes_otel`,
-                caveats: ['Hermes itself exports only health data; run traces need the community `hermes-otel` plugin.'],
+                caveats: [
+                    'Hermes itself exports only health data; run traces need the community `hermes_otel` plugin.',
+                    'Restart Hermes after enabling it (`hermes gateway restart` when the gateway is running).',
+                ],
             },
             {
                 type: 'code',
@@ -525,7 +536,7 @@ const nanobot: KindEntry = {
                 language: 'json',
                 merged: true,
                 code: JSON.stringify(nanobotParts.mcp, null, 2),
-                caveats: ['nanobot blocks private and loopback hosts unless they are listed in `tools.ssrfWhitelist`.'],
+                caveats: ['nanobot blocks private and loopback hosts unless their range is listed, for example `"ssrfWhitelist": ["10.0.0.0/8"]` under `tools`.'],
             },
         ],
     },

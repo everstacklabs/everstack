@@ -182,6 +182,7 @@ Merge these keys into your existing file.
       },
     },
   },
+  agents: { defaults: { model: { primary: "everstack-anthropic/<model>" } } },
 }
 ```
 
@@ -218,6 +219,14 @@ openclaw mcp doctor --probe
 </Tab>
 
 <Tab value="Traces">
+
+**Install the telemetry plugin**
+
+```bash
+openclaw plugins install @openclaw/diagnostics-otel
+```
+
+- Without the plugin OpenClaw accepts the config but exports nothing.
 
 **OpenTelemetry export**
 
@@ -366,14 +375,15 @@ mcp_servers:
 
 <Tab value="Traces">
 
-**Install the hermes-otel plugin**
+**Install the hermes_otel plugin**
 
 ```bash
-hermes plugins install hermes-otel
+hermes plugins install hermes_otel
 hermes plugins enable hermes_otel
 ```
 
-- Hermes itself exports only health data; run traces need the community `hermes-otel` plugin.
+- Hermes itself exports only health data; run traces need the community `hermes_otel` plugin.
+- Restart Hermes after enabling it (`hermes gateway restart` when the gateway is running).
 
 **~/.hermes/hermes_otel.yaml**
 
@@ -559,7 +569,7 @@ Merge these keys into your existing config.json rather than replacing it.
 }
 ```
 
-- nanobot blocks private and loopback hosts unless they are listed in `tools.ssrfWhitelist`.
+- nanobot blocks private and loopback hosts unless their range is listed, for example `"ssrfWhitelist": ["10.0.0.0/8"]` under `tools`.
 
 </Tab>
 
