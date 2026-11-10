@@ -160,7 +160,11 @@ const openclaw: KindEntry = {
             title: 'openclaw.json',
             language: 'json5',
             code: `{\n${parts.join('\n')}\n}`,
-            note: 'Merge these keys into your existing file.',
+            // Without the plugin the file validates and no trace is exported, so
+            // say it here, next to the file people paste and stop at.
+            note: enabled.has('telemetry')
+                ? 'Merge these keys into your existing file. For traces, first run: openclaw plugins install @openclaw/diagnostics-otel'
+                : 'Merge these keys into your existing file.',
         }
     },
     surfaces: {

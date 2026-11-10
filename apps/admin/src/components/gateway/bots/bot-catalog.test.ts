@@ -130,6 +130,33 @@ describe('bot catalog', () => {
         expect(mcp.notes.join(' ')).toMatch(/streamable-http/)
     })
 
+    // Each of these came from running the real bot with the rendered config.
+    it('tells OpenClaw users to install the telemetry plugin, beside the one-file config and under Traces', () => {
+        const install = 'openclaw plugins install @openclaw/diagnostics-otel'
+        const withTraces = renderSetup('openclaw', ['inference', 'mcp', 'telemetry'], { gatewayUrl: GATEWAY })!
+        expect(withTraces.merged?.note).toContain(install)
+        const traces = withTraces.sections.find((s) => s.surface === 'telemetry')!
+        expect(traces.blocks.some((b) => b.type === 'code' && b.code === install)).toBe(true)
+        const withoutTraces = renderSetup('openclaw', ['inference', 'mcp'], { gatewayUrl: GATEWAY })!
+        expect(withoutTraces.merged?.note).not.toContain('plugins install')
+        const tracesOnly = renderSetup('openclaw', ['telemetry'], { gatewayUrl: GATEWAY })!
+        expect(allText(tracesOnly).join('\n')).toContain(install)
+    })
+
+    it('makes the OpenClaw Anthropic block usable as pasted', () => {
+        const setup = renderSetup('openclaw', ['inference'], { gatewayUrl: GATEWAY, model: 'some-model' })!
+        const alt = codeBlocks(setup).find((b) => b.title.startsWith('Anthropic-compatible'))!
+        expect(alt.code).toContain('primary: "everstack-anthropic/some-model"')
+        expect(alt.code).toContain(`baseUrl: "${GATEWAY}"`)
+    })
+
+    it('installs the Hermes trace plugin under its catalog name', () => {
+        const text = allText(renderSetup('hermes', ['telemetry'], { gatewayUrl: GATEWAY })!).join('\n')
+        expect(text).toContain('hermes plugins install hermes_otel')
+        expect(text).not.toContain('hermes-otel')
+        expect(text).toContain('hermes gateway restart')
+    })
+
     it('matches the surfaces the gateway accepts per kind', () => {
         // Hand copy of internal/bots/http.go kindSurfaces.
         expect(BACKEND_SURFACES['grok-build']).toEqual(['inference', 'mcp'])
