@@ -58,9 +58,11 @@ const highlightAs = (language: string) => (language === 'json5' ? 'javascript' :
 function BlockView({ block, onCopyText }: { block: RenderedBlock; onCopyText: (text: string) => (() => void) | undefined }) {
     return (
         <div className="min-w-0 space-y-2">
-            <h4 className="text-xs font-medium text-brand-secondary-100">{block.title}</h4>
+            <h4 className="text-xs font-medium text-brand-main-200">{block.title}</h4>
             {block.type === 'code' && (
-                <div className="min-w-0 max-w-full [&_pre]:overflow-x-auto">
+                // The sheet body's auto-hiding scrollbar colour is inherited, which would
+                // give long lines a thick bright bar; keep theirs thin and quiet.
+                <div className="min-w-0 max-w-full [scrollbar-color:var(--color-brand-main-600)_transparent] [&_*]:[scrollbar-width:thin] [&_pre]:overflow-x-auto">
                     <CodeBox code={block.code} language={highlightAs(block.language)} onCopy={onCopyText(block.code)} />
                 </div>
             )}
@@ -183,6 +185,16 @@ function AgentField({ value, onChange }: { value: string; onChange: (value: stri
     )
 }
 
+/** One part of the setup, set off from the part above it by a rule. */
+function SetupSection({ label, ariaLabel, children }: { label: string; ariaLabel?: string; children: ReactNode }) {
+    return (
+        <section className="min-w-0 space-y-3 border-t border-brand-main-600/40 pt-5" aria-label={ariaLabel ?? label}>
+            <h3 className="text-sm font-medium text-brand-secondary-100">{label}</h3>
+            {children}
+        </section>
+    )
+}
+
 /** Where this bot's telemetry ends up. Copying the id is not copying the key,
  *  so it never counts toward the close check. */
 function KeyIdAttribute({ apiKeyId }: { apiKeyId: string }) {
@@ -232,18 +244,22 @@ export function BotSetup({
     const usesAgent = surfaces.includes('a2a')
 
     return (
-        <div className="min-w-0 space-y-5">
-            <div className="space-y-1 text-xs leading-5 text-brand-main-200">
-                <p>
-                    <span className="text-brand-main-300">Settings: </span>
-                    <Prose text={entry.configLocation} />.
-                </p>
-                <p>
-                    <span className="text-brand-main-300">Apply: </span>
-                    <Prose text={entry.apply} />
-                </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+        <div className="min-w-0 space-y-6">
+            <dl className="divide-y divide-brand-main-600/40 rounded border border-brand-main-600/40 text-xs leading-5">
+                <div className="grid gap-x-3 gap-y-0.5 px-3 py-2.5 sm:grid-cols-[72px_1fr]">
+                    <dt className="text-brand-main-300">Settings</dt>
+                    <dd className="min-w-0 text-brand-main-100">
+                        <Prose text={entry.configLocation} />.
+                    </dd>
+                </div>
+                <div className="grid gap-x-3 gap-y-0.5 px-3 py-2.5 sm:grid-cols-[72px_1fr]">
+                    <dt className="text-brand-main-300">Apply</dt>
+                    <dd className="min-w-0 text-brand-main-100">
+                        <Prose text={entry.apply} />
+                    </dd>
+                </div>
+            </dl>
+            <div className="grid gap-4 sm:grid-cols-2">
                 <div className="min-w-0 space-y-1.5 sm:col-span-2">
                     <span className="text-xs font-medium">Gateway URL</span>
                     <CopyField value={gatewayUrl} ariaLabel="Copy gateway URL" />
@@ -252,22 +268,20 @@ export function BotSetup({
                 {usesAgent && <AgentField value={agentId} onChange={setAgentId} />}
             </div>
             {merged && (
-                <section className="space-y-2" aria-label="Single file">
-                    <h3 className="text-[11px] uppercase tracking-wider text-brand-main-300">Everything in one file</h3>
-                    {merged.note && <p className="text-xs text-brand-main-200">{merged.note}</p>}
+                <SetupSection label="Everything in one file" ariaLabel="Single file">
+                    {merged.note && <p className="text-xs leading-5 text-brand-main-200">{merged.note}</p>}
                     <BlockView block={merged} onCopyText={onCopyText} />
-                </section>
+                </SetupSection>
             )}
             {sections.map((section) =>
                 section.blocks.length === 0 && section.notes.length === 0 && !(section.surface === 'telemetry' && apiKeyId) ? null : (
-                    <section key={section.surface} className="space-y-3" aria-label={section.label}>
-                        <h3 className="text-[11px] uppercase tracking-wider text-brand-main-300">{section.label}</h3>
+                    <SetupSection key={section.surface} label={section.label}>
                         <Caveats items={section.notes} />
                         {section.surface === 'telemetry' && apiKeyId && <KeyIdAttribute apiKeyId={apiKeyId} />}
                         {section.blocks.map((block) => (
                             <BlockView key={block.title} block={block} onCopyText={onCopyText} />
                         ))}
-                    </section>
+                    </SetupSection>
                 ),
             )}
         </div>

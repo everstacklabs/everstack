@@ -14,7 +14,8 @@ import { useRemoteAgents } from '@/hooks/gateway/use-interop'
 import { SURFACE_INFO, SURFACES, kindEntry, kindName, type Surface } from './bot-catalog'
 import { BotLogo } from './bot-logo'
 import { BotSetup, inputClass, mutedClass } from './bot-setup'
-import { ConnectBotDialog } from './connect-bot-dialog'
+import { BotSheet, BotSheetActions } from './bot-sheet'
+import { ConnectBotSheet } from './connect-bot-sheet'
 import { KeyReveal, useGuardedClose } from './key-reveal'
 import { RateLimitField, RemoteSelect, SurfaceChecklist, parseRateLimitInput } from './bot-fields'
 
@@ -27,10 +28,6 @@ const {
     AlertDialogHeader,
     AlertDialogTitle,
     Button,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogTitle,
     Input,
     Label,
 } = ui
@@ -138,7 +135,7 @@ function ConfirmDialog({
 }
 
 // Mounted with a key per bot, so each open starts from that bot's values.
-function EditBotDialog({ bot, onClose }: { bot: Bot | null; onClose: () => void }) {
+function EditBotSheet({ bot, onClose }: { bot: Bot | null; onClose: () => void }) {
     const update = useUpdateBot()
     const remotes = useRemoteAgents()
     const [name, setName] = useState(bot?.name ?? '')
@@ -165,66 +162,70 @@ function EditBotDialog({ bot, onClose }: { bot: Bot | null; onClose: () => void 
         update.mutate(body, { onSuccess: onClose })
     }
 
+    const formId = 'edit-bot-form'
+
     return (
-        <Dialog open={bot !== null} onOpenChange={(value) => !value && onClose()}>
-            <DialogContent className="max-h-[90dvh] overflow-y-auto overflow-x-hidden sm:max-w-[560px]">
-                <DialogTitle>Edit bot</DialogTitle>
-                <DialogDescription className="text-brand-main-300">
-                    {bot ? `${kindName(bot.kind)}. The key stays the same.` : ''}
-                </DialogDescription>
-                <form
-                    className="mt-4 space-y-5"
-                    onSubmit={(event) => {
-                        event.preventDefault()
-                        save()
-                    }}
-                >
-                    <div className="space-y-2">
-                        <Label htmlFor="edit-bot-name">Name</Label>
-                        <Input
-                            id="edit-bot-name"
-                            value={name}
-                            onChange={(event) => setName(event.target.value)}
-                            maxLength={64}
-                            required
-                            className={inputClass}
-                        />
-                    </div>
-                    {bot && <SurfaceChecklist kind={bot.kind} value={surfaces} onChange={setSurfaces} idPrefix="edit" />}
-                    {showRemote && (
-                        <RemoteSelect
-                            remotes={
-                                bot?.remote_agent && !remoteList.some((r) => r.name === bot.remote_agent)
-                                    ? [...remoteList, { id: bot.remote_agent, name: bot.remote_agent } as (typeof remoteList)[number]]
-                                    : remoteList
-                            }
-                            value={remote}
-                            onChange={setRemote}
-                        />
-                    )}
-                    <RateLimitField value={rateLimit} onChange={setRateLimit} idPrefix="edit" />
-                    {update.isError && (
-                        <p role="alert" className="text-sm text-danger">
-                            Could not save. {describeBotError(update.error)}
-                        </p>
-                    )}
-                    <div className="flex justify-end gap-3 border-t border-brand-main-700 pt-4">
-                        <Button type="button" variant="outline" onClick={onClose}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" disabled={update.isPending || !name.trim() || surfaces.length === 0 || !limit.ok}>
-                            {update.isPending ? 'Saving…' : 'Save'}
-                        </Button>
-                    </div>
-                </form>
-            </DialogContent>
-        </Dialog>
+        <BotSheet
+            open={bot !== null}
+            onOpenChange={(value) => !value && onClose()}
+            kind={bot?.kind}
+            title="Edit bot"
+            description={bot ? `${kindName(bot.kind)}. The key stays the same.` : ''}
+            footer={
+                <BotSheetActions error={update.isError ? `Could not save. ${describeBotError(update.error)}` : undefined}>
+                    <Button type="button" variant="outline" onClick={onClose}>
+                        Cancel
+                    </Button>
+                    <Button
+                        type="submit"
+                        form={formId}
+                        disabled={update.isPending || !name.trim() || surfaces.length === 0 || !limit.ok}
+                    >
+                        {update.isPending ? 'Saving…' : 'Save'}
+                    </Button>
+                </BotSheetActions>
+            }
+        >
+            <form
+                id={formId}
+                className="min-w-0 space-y-6"
+                onSubmit={(event) => {
+                    event.preventDefault()
+                    save()
+                }}
+            >
+                <div className="space-y-2">
+                    <Label htmlFor="edit-bot-name">Name</Label>
+                    <Input
+                        id="edit-bot-name"
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        maxLength={64}
+                        required
+                        className={inputClass}
+                    />
+                </div>
+                {bot && <SurfaceChecklist kind={bot.kind} value={surfaces} onChange={setSurfaces} idPrefix="edit" />}
+                {showRemote && (
+                    <RemoteSelect
+                        remotes={
+                            bot?.remote_agent && !remoteList.some((r) => r.name === bot.remote_agent)
+                                ? [...remoteList, { id: bot.remote_agent, name: bot.remote_agent } as (typeof remoteList)[number]]
+                                : remoteList
+                        }
+                        value={remote}
+                        onChange={setRemote}
+                    />
+                )}
+                <RateLimitField value={rateLimit} onChange={setRateLimit} idPrefix="edit" />
+            </form>
+        </BotSheet>
     )
 }
 
 /** Setup for an existing bot. Right after a rotation it also holds the new
  *  key; otherwise the snippets show a placeholder. */
-function SetupDialog({ target, onClose }: { target: { bot: Bot; key?: string } | null; onClose: () => void }) {
+function SetupSheet({ target, onClose }: { target: { bot: Bot; key?: string } | null; onClose: () => void }) {
     const guard = useGuardedClose(() => {
         guard.reset()
         onClose()
@@ -232,36 +233,37 @@ function SetupDialog({ target, onClose }: { target: { bot: Bot; key?: string } |
     const hasKey = Boolean(target?.key)
     return (
         <>
-            <Dialog open={target !== null} onOpenChange={(value) => !value && guard.request(hasKey)}>
-                <DialogContent className="max-h-[90dvh] overflow-y-auto overflow-x-hidden sm:max-w-[760px]">
-                    {target && (
-                        <>
-                            <DialogTitle>{hasKey ? `New key for ${target.bot.name}` : `Set up ${target.bot.name}`}</DialogTitle>
-                            <DialogDescription className={mutedClass}>
-                                {hasKey
-                                    ? 'The previous key stops working within 30 seconds. Update the bot with this one.'
-                                    : `For ${kindName(target.bot.kind)}. Keys are shown only once, so snippets use a placeholder for it.`}
-                            </DialogDescription>
-                            <div className="mt-4 min-w-0">
-                                {target.key ? (
-                                    <KeyReveal
-                                        apiKey={target.key}
-                                        apiKeyId={target.bot.api_key_id}
-                                        kind={target.bot.kind}
-                                        surfaces={target.bot.surfaces}
-                                        onCopied={guard.markCopied}
-                                    />
-                                ) : (
-                                    <BotSetup kind={target.bot.kind} surfaces={target.bot.surfaces} apiKeyId={target.bot.api_key_id} />
-                                )}
-                            </div>
-                            <div className="mt-5 flex justify-end border-t border-brand-main-700 pt-4">
-                                <Button onClick={() => guard.request(hasKey)}>Done</Button>
-                            </div>
-                        </>
-                    )}
-                </DialogContent>
-            </Dialog>
+            <BotSheet
+                open={target !== null}
+                onOpenChange={(value) => !value && guard.request(hasKey)}
+                kind={target?.bot.kind}
+                title={target ? (hasKey ? `New key for ${target.bot.name}` : `Set up ${target.bot.name}`) : ''}
+                description={
+                    target
+                        ? hasKey
+                            ? 'The previous key stops working within 30 seconds. Update the bot with this one.'
+                            : `For ${kindName(target.bot.kind)}. Keys are shown only once, so snippets use a placeholder for it.`
+                        : ''
+                }
+                footer={
+                    <BotSheetActions>
+                        <Button onClick={() => guard.request(hasKey)}>Done</Button>
+                    </BotSheetActions>
+                }
+            >
+                {target &&
+                    (target.key ? (
+                        <KeyReveal
+                            apiKey={target.key}
+                            apiKeyId={target.bot.api_key_id}
+                            kind={target.bot.kind}
+                            surfaces={target.bot.surfaces}
+                            onCopied={guard.markCopied}
+                        />
+                    ) : (
+                        <BotSetup kind={target.bot.kind} surfaces={target.bot.surfaces} apiKeyId={target.bot.api_key_id} />
+                    ))}
+            </BotSheet>
             {guard.confirm}
         </>
     )
@@ -406,14 +408,14 @@ export function BotsPanel() {
                 </ul>
             )}
 
-            <ConnectBotDialog
+            <ConnectBotSheet
                 open={connectOpen}
                 onOpenChange={setConnectOpen}
                 bots={list}
                 remotes={remotes.data ?? []}
             />
-            <EditBotDialog key={editing?.id ?? 'closed'} bot={editing} onClose={() => setEditing(null)} />
-            <SetupDialog target={setup} onClose={() => setSetup(null)} />
+            <EditBotSheet key={editing?.id ?? 'closed'} bot={editing} onClose={() => setEditing(null)} />
+            <SetupSheet target={setup} onClose={() => setSetup(null)} />
             <ConfirmDialog
                 open={rotating !== null}
                 title={`Make a new key for ${rotating?.name ?? ''}?`}

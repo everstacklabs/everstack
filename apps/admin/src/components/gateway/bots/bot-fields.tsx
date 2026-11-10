@@ -26,27 +26,29 @@ export function SurfaceChecklist({
     const toggle = (surface: string, on: boolean) =>
         onChange(SURFACES.filter((s) => (s === surface ? on : value.includes(s))))
     return (
-        <fieldset className="space-y-2">
-            <legend className="mb-1 text-sm font-medium">What it may use</legend>
-            {offered.map((surface) => {
-                const id = `${idPrefix}-surface-${surface}`
-                return (
-                    <div key={surface} className="flex items-start gap-2">
-                        <Checkbox
-                            id={id}
-                            className="mt-0.5"
-                            checked={value.includes(surface)}
-                            onCheckedChange={(checked) => toggle(surface, checked === true)}
-                        />
-                        <Label htmlFor={id} className="flex cursor-pointer flex-col items-start gap-0.5 font-normal">
-                            <span className="text-sm">{SURFACE_INFO[surface].label}</span>
-                            <span className="text-[11px] leading-4 text-brand-main-300">
-                                {SURFACE_INFO[surface].description}
-                            </span>
-                        </Label>
-                    </div>
-                )
-            })}
+        <fieldset className="min-w-0 space-y-2">
+            <legend className="mb-2 text-sm font-medium">What it may use</legend>
+            <div className="divide-y divide-brand-main-600/40 rounded border border-brand-main-600/40">
+                {offered.map((surface) => {
+                    const id = `${idPrefix}-surface-${surface}`
+                    return (
+                        <div key={surface} className="flex items-start gap-2.5 px-3 py-2.5">
+                            <Checkbox
+                                id={id}
+                                className="mt-0.5"
+                                checked={value.includes(surface)}
+                                onCheckedChange={(checked) => toggle(surface, checked === true)}
+                            />
+                            <Label htmlFor={id} className="flex flex-1 cursor-pointer flex-col items-start gap-0.5 font-normal">
+                                <span className="text-sm">{SURFACE_INFO[surface].label}</span>
+                                <span className="text-[11px] leading-4 text-brand-main-300">
+                                    {SURFACE_INFO[surface].description}
+                                </span>
+                            </Label>
+                        </div>
+                    )
+                })}
+            </div>
             {entry?.hosted && (
                 <p className={`text-[11px] ${mutedClass}`}>
                     {entry.name} is hosted by {entry.hosted}, so it can only use tools from this gateway.
