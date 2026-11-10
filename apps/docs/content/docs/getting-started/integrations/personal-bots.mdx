@@ -1093,4 +1093,7 @@ Save the remote agent with endpoint `https://your-bot.example.com/a2a/default` a
 - A bot over its rate limit gets HTTP 429 with a `Retry-After` header.
 - Separately from any bot rate limit, the gateway limits every API key by default to 300 requests a minute on `/mcp`, 600 a minute on OTLP ingest, and 60 a minute on the A2A server. Operators can change these.
 - Per-bot spend budgets are not available yet.
+- The Bots page needs dashboard sign-in. On Everstack Cloud that is your normal login. On a self-hosted gateway, turn sign-in on (`auth.mode: builtin`); with `auth.mode: none` the Bots and A2A admin pages answer 401.
+- Trace and log ingest (`/v1/traces`, `/v1/logs`) is served only when the gateway has its ClickHouse telemetry store configured. Without it those endpoints return 404 for every caller.
+- The agent call depth is limited: an agent reached through `run_agent` or A2A can start one more agent, and a third level is refused. This stops an agent whose tools point back at the same gateway from calling itself in a loop.
 - The bot must support the setting shown. Where this guide lists plain values, check the bot's own documentation for where they go.
