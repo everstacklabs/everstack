@@ -364,7 +364,9 @@ func (t *getAgentTool) Execute(ctx context.Context, args map[string]interface{})
 }
 
 type runAgentTool struct {
-	runner   *agentrun.Runner
+	runner interface {
+		Run(context.Context, string, string, string) (string, error)
+	}
 	tenantID string
 }
 
@@ -382,6 +384,11 @@ func (t *runAgentTool) Definition() gw.ToolDefinition {
 }
 
 func (t *runAgentTool) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	var hopErr error
+	ctx, hopErr = contextkeys.NextAgentHop(ctx)
+	if hopErr != nil {
+		return "", hopErr
+	}
 	agentID, _ := args["agent_id"].(string)
 	message, _ := args["message"].(string)
 	if agentID == "" || message == "" {
@@ -393,7 +400,9 @@ func (t *runAgentTool) Execute(ctx context.Context, args map[string]interface{})
 // ─── ADK runtime tool ───────────────────────────────────────────────
 
 type runADKTool struct {
-	rt       *adk.Runtime
+	rt interface {
+		Run(context.Context, adk.RunRequest) (*adk.RunResult, error)
+	}
 	tenantID string
 }
 
@@ -412,6 +421,11 @@ func (t *runADKTool) Definition() gw.ToolDefinition {
 }
 
 func (t *runADKTool) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	var hopErr error
+	ctx, hopErr = contextkeys.NextAgentHop(ctx)
+	if hopErr != nil {
+		return "", hopErr
+	}
 	code, _ := args["agent_code"].(string)
 	input, _ := args["input"].(string)
 	if code == "" {

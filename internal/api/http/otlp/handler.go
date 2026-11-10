@@ -181,6 +181,7 @@ func (h *TracesHandler) insertSpans(ctx context.Context, tenantID string, rss []
 		// Tenant is always the authenticated caller's tenant — never trust
 		// the client-supplied tenant.id.
 		resAttrs["tenant.id"] = tenantID
+		stampKey(ctx, resAttrs)
 		serviceName := resAttrs["service.name"]
 
 		for _, ss := range rs.GetScopeSpans() {

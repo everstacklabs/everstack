@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,9 +63,10 @@ type apiKeyCacheEntry struct {
 	valid bool
 	orgID string
 	// keyID is the api_keys.id of a valid key, for spend attribution.
-	keyID     string
-	surfaces  []string
-	expiresAt time.Time
+	keyID        string
+	surfaces     []string
+	rateLimitRPM *int
+	expiresAt    time.Time
 }
 
 // sessionAuth carries the bits of a validated session cookie that downstream
@@ -141,6 +143,14 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			if contextkeys.GetAPIKeyHash(r.Context()) != "" && !surfaceauth.Request(contextkeys.GetAPIKeySurfaces(r.Context()), r) {
 				i.writeErrorResponse(w, http.StatusForbidden, "this API key cannot call this API", correlationID)
 				return
+			}
+			if contextkeys.GetAPIKeyHash(r.Context()) != "" {
+				ctx := r.Context()
+				ctx = apikeylib.Accept(ctx, contextkeys.GetAPIKeyID(ctx), contextkeys.GetTenantID(ctx), contextkeys.GetAPIKeySurfaces(ctx), apikeylib.SurfaceInference, contextkeys.GetAPIKeyRateLimit(ctx))
+				if i.rateLimited(w, ctx) {
+					return
+				}
+				r = r.WithContext(ctx)
 			}
 			next.ServeHTTP(w, r)
 			return
@@ -297,7 +307,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Cache fast-path
 		cacheStart := time.Now()
-		if orgID, keyID, surfaces, valid, hit := i.lookupCache(hash); hit {
+		if orgID, keyID, surfaces, rpm, valid, hit := i.lookupCache(hash); hit {
 			// A key of a deleted managed instance stops working even while
 			// its positive answer is cached (managed gateways only).
 			if valid && tenantlive.Deleted(orgID) {
@@ -326,9 +336,13 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"total_duration_us":    totalDuration.Microseconds(),
 					"cache_hit":            true,
 				}).Debug("API key validation profiling (cache hit)")
-				authCtx := contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(r.Context(), orgID, hash, keyID), surfaces)
+				authCtx := contextkeys.WithAPIKeyRateLimit(contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(r.Context(), orgID, hash, keyID), surfaces), rpm)
 				if orgID != "" {
 					authCtx = database.WithTenantSchema(authCtx, orgID)
+				}
+				authCtx = apikeylib.Accept(authCtx, contextkeys.GetAPIKeyID(authCtx), contextkeys.GetTenantID(authCtx), surfaces, apikeylib.SurfaceInference, rpm)
+				if i.rateLimited(w, authCtx) {
+					return
 				}
 				r = r.WithContext(authCtx)
 				next.ServeHTTP(w, r)
@@ -354,6 +368,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		}
 		var resolvedOrgID, resolvedKeyID string
 		var surfaces []string
+		var rpm *int
 		if qr, ok := resp.(*query.Response); ok {
 			if qr.Data == nil {
 				i.rememberCache(hash, false, "", "", nil)
@@ -363,6 +378,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
 				resolvedKeyID = rm.ID
 				surfaces = rm.Surfaces
+				rpm = rm.RateLimitRPM
 				if rm.InstanceID != nil && *rm.InstanceID != "" {
 					resolvedOrgID = *rm.InstanceID
 				} else if rm.OrgID != nil {
@@ -378,7 +394,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces) {
+			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces, rpm) {
 				i.writeErrorResponse(w, http.StatusUnauthorized, "API key changed; retry request", correlationID)
 				return
 			}
@@ -401,9 +417,13 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 			return
 		}
 		dbDuration := time.Since(dbStart)
-		authCtx := contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(r.Context(), resolvedOrgID, hash, resolvedKeyID), surfaces)
+		authCtx := contextkeys.WithAPIKeyRateLimit(contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(r.Context(), resolvedOrgID, hash, resolvedKeyID), surfaces), rpm)
 		if resolvedOrgID != "" {
 			authCtx = database.WithTenantSchema(authCtx, resolvedOrgID)
+		}
+		authCtx = apikeylib.Accept(authCtx, contextkeys.GetAPIKeyID(authCtx), contextkeys.GetTenantID(authCtx), surfaces, apikeylib.SurfaceInference, rpm)
+		if i.rateLimited(w, authCtx) {
+			return
 		}
 		r = r.WithContext(authCtx)
 
@@ -479,30 +499,35 @@ func isViteDevServerPath(path string) bool {
 	return false
 }
 
-// lookupCache returns (orgID, keyID, valid, hit). Carrying orgID in the cache lets
+// lookupCache returns the identity, surfaces, limit, validity and cache hit.
+// Carrying orgID in the cache lets
 // the wrapper install it on the request context after a warm-cache validation,
 // without re-querying the DB. Without that, every API-key authenticated
 // request would still need a follow-up lookup to know which tenant it
 // belongs to — or, worse, fall through with no tenant context at all.
-func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, []string, bool, bool) {
+func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, []string, *int, bool, bool) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	if e, ok := i.cache[hash]; ok {
 		if time.Now().Before(e.expiresAt) {
-			return e.orgID, e.keyID, e.surfaces, e.valid, true
+			return e.orgID, e.keyID, e.surfaces, e.rateLimitRPM, e.valid, true
 		}
 	}
-	return "", "", nil, false, false
+	return "", "", nil, nil, false, false
 }
 
-func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string, surfaces []string) {
-	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces)
+func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) {
+	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces, rateLimits...)
 }
-func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string) bool {
+func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) bool {
+	var rpm *int
+	if len(rateLimits) > 0 {
+		rpm = rateLimits[0]
+	}
 	return apikeylib.WithCacheRevision(revision, func() {
 		i.mu.Lock()
 		defer i.mu.Unlock()
-		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, expiresAt: time.Now().Add(apikeylib.CacheTTL(surfaces, i.cacheTTL))}
+		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, rateLimitRPM: rpm, expiresAt: time.Now().Add(apikeylib.CacheTTL(surfaces, i.cacheTTL))}
 	})
 }
 func (i *APIKeyInterceptor) registerCacheInvalidation() {
@@ -774,4 +799,15 @@ func WithAPIKeyValidationAndPolicy(next http.Handler, allowMissing bool, policy 
 		interceptor.policy = policy
 	}
 	return interceptor.WithAPIKeyValidation(next)
+}
+
+func (i *APIKeyInterceptor) rateLimited(w http.ResponseWriter, ctx context.Context) bool {
+	if n := apikeylib.RetryAfter(ctx); n > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(n))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": map[string]interface{}{"message": "rate limit exceeded", "type": "rate_limit_error", "code": "rate_limit_exceeded"}})
+		return true
+	}
+	return false
 }

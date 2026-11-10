@@ -229,7 +229,7 @@ func TestAllKindsAndDefaults(t *testing.T) {
 			t.Fatalf("%s: %+v", kind, b)
 		}
 		list := h.call("tenant-a", "GET", "/api/bots", "")
-		if strings.Contains(list.Body.String(), "sk-once") || strings.Contains(list.Body.String(), "api_key_id") {
+		if strings.Contains(list.Body.String(), "sk-once") {
 			t.Fatal("list exposed key material")
 		}
 	}
@@ -337,5 +337,33 @@ func TestGrokBuildAllowsOnlyInferenceAndMCP(t *testing.T) {
 	for _, surface := range []string{"telemetry", "a2a"} {
 		h := newHarness()
 		checkCode(t, h.call("tenant-a", "POST", "/api/bots", `{"name":"build","kind":"grok-build","surfaces":["`+surface+`"]}`), 400, "invalid_surfaces")
+	}
+}
+
+func TestBotRateLimitValidationAndResponses(t *testing.T) {
+	for _, value := range []string{`0`, `-1`, `100001`, `1.5`, `"12"`, `true`, `[]`, `{}`} {
+		h := newHarness()
+		checkCode(t, h.call("tenant-a", "POST", "/api/bots", `{"name":"bad","kind":"custom","rate_limit_rpm":`+value+`}`), 400, "invalid_rate_limit")
+		bot := createBot(t, h, "tenant-a", "good", "custom")
+		checkCode(t, h.call("tenant-a", "PATCH", "/api/bots/"+bot.ID, `{"rate_limit_rpm":`+value+`}`), 400, "invalid_rate_limit")
+	}
+	h := newHarness()
+	checkCode(t, h.call("tenant-a", "POST", "/api/bots", `{"name":"bad","kind":"custom","rate_limit_rpm":null}`), 400, "invalid_rate_limit")
+	r := h.call("tenant-a", "POST", "/api/bots", `{"name":"limited","kind":"custom","rate_limit_rpm":1}`)
+	checkCode(t, r, 201, "")
+	var response struct {
+		Bot Bot `json:"bot"`
+	}
+	if err := json.Unmarshal(r.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	b := response.Bot
+	if b.APIKeyID == "" || b.RateLimitRPM == nil || *b.RateLimitRPM != 1 || b.Usage.Calls30d != 0 || len(b.Usage.BySurface) != 4 {
+		t.Fatalf("response: %s", r.Body)
+	}
+	r = h.call("tenant-a", "PATCH", "/api/bots/"+b.ID, `{"rate_limit_rpm":null}`)
+	checkCode(t, r, 200, "")
+	if !strings.Contains(r.Body.String(), `"rate_limit_rpm":null`) {
+		t.Fatal(r.Body)
 	}
 }

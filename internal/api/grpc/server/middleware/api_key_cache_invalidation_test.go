@@ -16,6 +16,7 @@ import (
 )
 
 type cacheSurfaceStore struct {
+	rpm      *int
 	surfaces []string
 	during   func()
 	calls    int
@@ -28,7 +29,7 @@ func (s *cacheSurfaceStore) Handle(context.Context, query.Query) (interface{}, e
 		s.during()
 	}
 	tenant := "tenant"
-	return apikeyq.APIKeyReadModel{ID: "cache-test-key", OrgID: &tenant, Surfaces: s.surfaces}, nil
+	return apikeyq.APIKeyReadModel{ID: "cache-test-key", OrgID: &tenant, Surfaces: s.surfaces, RateLimitRPM: s.rpm}, nil
 }
 func cacheContext(s *cacheSurfaceStore) context.Context {
 	bus := query.NewQueryBus()
@@ -42,7 +43,7 @@ func TestRestrictedConnectCacheTTLAndInvalidation(t *testing.T) {
 		ctx := cacheContext(store)
 		interceptors := []*APIKeyConnectInterceptor{NewAPIKeyInterceptor(false), NewAPIKeyInterceptorWithSessionDB(false, nil, nil)}
 		for _, i := range interceptors {
-			if _, _, _, valid := i.validateCached(ctx, "key", "digest"); !valid {
+			if _, _, _, _, valid := i.validateCached(ctx, "key", "digest"); !valid {
 				t.Fatal("lookup failed")
 			}
 			cached, _ := i.cache.Load("digest")
@@ -78,7 +79,7 @@ func TestRestrictedConnectCacheTTLAndInvalidation(t *testing.T) {
 func TestRestrictedConnectCacheCannotRepopulateAfterInvalidation(t *testing.T) {
 	store := &cacheSurfaceStore{surfaces: []string{"inference"}, during: func() { apikey.InvalidateCaches("", "cache-test-key") }}
 	i := NewAPIKeyInterceptor(false)
-	if _, _, _, valid := i.validateCached(cacheContext(store), "key", "digest"); valid {
+	if _, _, _, _, valid := i.validateCached(cacheContext(store), "key", "digest"); valid {
 		t.Fatal("pre-change lookup authenticated after invalidation")
 	}
 	if _, exists := i.cache.Load("digest"); exists {

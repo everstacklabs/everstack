@@ -16,11 +16,13 @@ const GatewayIdentityHeader = "x-evs-gateway-key-identity"
 // GatewayIdentity is the API-key identity already verified by HTTP middleware.
 // The signed envelope preserves NULL versus empty surfaces across the RPC hop.
 type GatewayIdentity struct {
-	TenantID string
-	KeyID    string
-	Hash     string
-	Surfaces []string
-	IssuedAt int64
+	TenantID     string
+	KeyID        string
+	Hash         string
+	Surfaces     []string
+	RateLimitRPM *int
+	Processed    bool
+	IssuedAt     int64
 }
 
 func SignGatewayIdentity(identity GatewayIdentity) string {

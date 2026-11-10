@@ -62,7 +62,7 @@ func testBotStore(t *testing.T, idType string) (*Store, *keyserver.Server, conte
 	if idType == "uuid" {
 		patterns = []string{"api_keys_init_*", "alter_api_key_with_revoke_*"}
 	}
-	patterns = append(patterns, "api_keys_add_user_org_*", "add_sensitive_id_api_keys_*", "api_keys_add_instance_id_*", "interop_tables_*", "external_agent_runs_*", "bot_connections_*")
+	patterns = append(patterns, "api_keys_add_user_org_*", "add_sensitive_id_api_keys_*", "api_keys_add_instance_id_*", "interop_tables_*", "external_agent_runs_*", "bot_connections_*", "bot_activity_*")
 	for _, pattern := range patterns {
 		matches, err := filepath.Glob(filepath.Join("../database/migrations/sql/postgres", pattern, "up.sql"))
 		if err != nil || len(matches) != 1 {
@@ -303,5 +303,61 @@ func TestPostgresRollbackRevokesRestrictedKeysPermanently(t *testing.T) {
 		if err = store.db.GetContext(ctx, &revoked, `SELECT revoked FROM api_keys WHERE org_id=$1 AND id::text=$2`, "tenant-a", ordinaryID); err != nil || revoked {
 			t.Fatalf("%s changed ordinary key: %v", direction, err)
 		}
+	}
+}
+
+func TestPostgresBotUsageAndRateLimitRoundTrip(t *testing.T) {
+	store, keys, ctx := testBotStore(t, "text")
+	real := newRealHarness(store, keys)
+	created := real.request(ctx, "POST", "/api/bots", `{"name":"Metered","kind":"custom","rate_limit_rpm":12}`, "application/json")
+	checkCode(t, created, 201, "")
+	list, err := store.List(ctx, "tenant-a")
+	if err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	bot := list[0]
+	if bot.RateLimitRPM == nil || *bot.RateLimitRPM != 12 || bot.Usage.Calls30d != 0 || len(bot.Usage.BySurface) != 4 {
+		t.Fatalf("create: %+v", bot)
+	}
+	// Old/current keys, dates, and tenants must not contaminate this bot's usage.
+	_, err = store.db.Exec(`INSERT INTO api_key_activity_daily(tenant_id,api_key_id,day,surface,calls) VALUES
+ ('tenant-a',$1,(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date,'mcp',7),
+ ('tenant-a',$1,(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date-29,'inference',3),
+ ('tenant-a',$1,(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date-30,'telemetry',99),
+ ('foreign',$1,(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date-1,'a2a',99),
+ ('tenant-a','old-key',(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date,'mcp',99)`, bot.APIKeyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.db.Exec(`UPDATE api_keys SET last_used_at=NOW() WHERE id::text=$1 AND org_id='tenant-a'`, bot.APIKeyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.db.Exec(`UPDATE bot_connections SET last_seen_at='2000-01-01' WHERE id=$1 AND tenant_id='tenant-a'`, bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err = store.List(ctx, "tenant-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := list[0]
+	if got.Usage.Calls30d != 10 || got.Usage.BySurface["mcp"] != 7 || got.Usage.BySurface["inference"] != 3 || got.LastSeenAt == nil || got.LastSeenAt.Year() == 2000 {
+		t.Fatalf("list: %+v", got)
+	}
+	checkCode(t, real.request(ctx, "PATCH", "/api/bots/"+bot.ID, `{"rate_limit_rpm":23}`, "application/json"), 200, "")
+	gotPtr, err := store.Get(ctx, "tenant-a", bot.ID)
+	if err != nil || gotPtr.RateLimitRPM == nil || *gotPtr.RateLimitRPM != 23 || gotPtr.Usage.Calls30d != 10 {
+		t.Fatal(gotPtr, err)
+	}
+	checkCode(t, real.request(ctx, "POST", "/api/bots/"+bot.ID+"/rotate-key", "", "application/json"), 200, "")
+	gotPtr, err = store.Get(ctx, "tenant-a", bot.ID)
+	if err != nil || gotPtr.RateLimitRPM == nil || *gotPtr.RateLimitRPM != 23 || gotPtr.Usage.Calls30d != 0 || gotPtr.LastSeenAt != nil {
+		t.Fatal(gotPtr, err)
+	}
+	checkCode(t, real.request(ctx, "PATCH", "/api/bots/"+bot.ID, `{"rate_limit_rpm":null}`, "application/json"), 200, "")
+	gotPtr, err = store.Get(ctx, "tenant-a", bot.ID)
+	if err != nil || gotPtr.RateLimitRPM != nil {
+		t.Fatal(gotPtr, err)
 	}
 }

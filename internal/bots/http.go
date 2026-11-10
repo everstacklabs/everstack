@@ -28,22 +28,13 @@ type RemoteLookup interface {
 	ListRemoteAgents(context.Context, string) ([]interop.RemoteAgent, error)
 }
 type Handlers struct {
-	store         Repository
-	keys          KeyService
-	remotes       RemoteLookup
-	openDashboard bool
+	store   Repository
+	keys    KeyService
+	remotes RemoteLookup
 }
 
 func NewHandlers(store Repository, keys KeyService, remotes RemoteLookup) *Handlers {
 	return &Handlers{store: store, keys: keys, remotes: remotes}
-}
-
-// AllowOpenDashboard marks a self-hosted gateway that runs with auth.mode
-// "none": the bot routes then accept requests without a session, like the rest
-// of the dashboard in that mode. The caller must never set it in shared mode.
-func (h *Handlers) AllowOpenDashboard(open bool) *Handlers {
-	h.openDashboard = open
-	return h
 }
 func (h *Handlers) Mount(r Router) {
 	r.HandleFunc("/api/bots", h.guard(h.collection))
@@ -56,7 +47,7 @@ func (h *Handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 		ctx := r.Context()
 		// Only a verified dashboard user may manage credentials. Host selection,
 		// local tenant fallback and API-key authentication never qualify.
-		if !contextkeys.MayUseDashboard(ctx, h.openDashboard) {
+		if !contextkeys.IsDashboardUser(ctx) {
 			fail(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -205,12 +196,18 @@ func (h *Handlers) collection(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"bots": list})
 	case http.MethodPost:
 		var body struct {
-			Name        string          `json:"name"`
-			Kind        string          `json:"kind"`
-			Surfaces    json.RawMessage `json:"surfaces"`
-			RemoteAgent *string         `json:"remote_agent"`
+			Name         string          `json:"name"`
+			Kind         string          `json:"kind"`
+			Surfaces     json.RawMessage `json:"surfaces"`
+			RemoteAgent  *string         `json:"remote_agent"`
+			RateLimitRPM json.RawMessage `json:"rate_limit_rpm"`
 		}
 		if !readBody(w, r, &body) {
+			return
+		}
+		rpm, ok := parseRateLimit(body.RateLimitRPM)
+		if !ok || string(body.RateLimitRPM) == "null" {
+			fail(w, 400, "invalid_rate_limit")
 			return
 		}
 		body.Name = strings.TrimSpace(body.Name)
@@ -236,11 +233,12 @@ func (h *Handlers) collection(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		user := contextkeys.GetAuthenticatedUserID(r.Context())
-		bot := Bot{TenantID: tenant, Name: body.Name, Kind: body.Kind, APIKeyID: id, KeyHint: hint, Surfaces: surfaces, RemoteAgent: nullable(body.RemoteAgent), CreatedBy: &user}
+		bot := Bot{RateLimitRPM: rpm, Usage: emptyUsage(), TenantID: tenant, Name: body.Name, Kind: body.Kind, APIKeyID: id, KeyHint: hint, Surfaces: surfaces, RemoteAgent: nullable(body.RemoteAgent), CreatedBy: &user}
 		if err = h.store.Insert(r.Context(), &bot); err != nil {
 			replyError(w, errors.Join(err, h.cleanupKey(r.Context(), id)))
 			return
 		}
+		apikey.InvalidateCaches("", id)
 		writeJSON(w, http.StatusCreated, map[string]interface{}{"bot": bot, "api_key": plain})
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -286,12 +284,21 @@ func (h *Handlers) item(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodPatch:
 		var body struct {
-			Name        *string         `json:"name"`
-			Surfaces    json.RawMessage `json:"surfaces"`
-			RemoteAgent json.RawMessage `json:"remote_agent"`
+			Name         *string         `json:"name"`
+			Surfaces     json.RawMessage `json:"surfaces"`
+			RemoteAgent  json.RawMessage `json:"remote_agent"`
+			RateLimitRPM json.RawMessage `json:"rate_limit_rpm"`
 		}
 		if !readBody(w, r, &body) {
 			return
+		}
+		if len(body.RateLimitRPM) > 0 {
+			rpm, ok := parseRateLimit(body.RateLimitRPM)
+			if !ok {
+				fail(w, 400, "invalid_rate_limit")
+				return
+			}
+			bot.RateLimitRPM = rpm
 		}
 		if body.Name != nil {
 			bot.Name = strings.TrimSpace(*body.Name)
@@ -352,10 +359,23 @@ func (h *Handlers) rotate(w http.ResponseWriter, r *http.Request) {
 	apikey.InvalidateCaches("", oldKeyID)
 	bot.APIKeyID = id
 	bot.KeyHint = hint
+	bot.LastSeenAt = nil
+	bot.Usage = emptyUsage()
 	if err = h.store.Update(r.Context(), bot); err != nil {
 		replyError(w, errors.Join(err, h.cleanupKey(r.Context(), id)))
 		return
 	}
 	apikey.InvalidateCaches("", id)
 	writeJSON(w, 200, map[string]interface{}{"bot": bot, "api_key": plain})
+}
+
+func parseRateLimit(raw json.RawMessage) (*int, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, true
+	}
+	var n int
+	if json.Unmarshal(raw, &n) != nil || n < 1 || n > 100000 {
+		return nil, false
+	}
+	return &n, true
 }

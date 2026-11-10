@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"net/http"
 	"strings"
 
@@ -127,7 +128,7 @@ func gatewayRequestMetadata(ctx context.Context, req *http.Request) metadata.MD 
 	appendHeader("x-mf-mock")
 	// Never forward an incoming identity header. Mint only from verified context.
 	if hash := contextkeys.GetAPIKeyHash(req.Context()); hash != "" && contextkeys.IsTenantAuthenticated(req.Context()) {
-		identity := internalauth.GatewayIdentity{TenantID: contextkeys.GetTenantID(req.Context()), KeyID: contextkeys.GetAPIKeyID(req.Context()), Hash: hash, Surfaces: contextkeys.GetAPIKeySurfaces(req.Context())}
+		identity := internalauth.GatewayIdentity{TenantID: contextkeys.GetTenantID(req.Context()), KeyID: contextkeys.GetAPIKeyID(req.Context()), Hash: hash, Surfaces: contextkeys.GetAPIKeySurfaces(req.Context()), RateLimitRPM: contextkeys.GetAPIKeyRateLimit(req.Context()), Processed: apikeylib.Processed(req.Context(), contextkeys.GetAPIKeyID(req.Context()), apikeylib.SurfaceInference)}
 		pairs = append(pairs, internalauth.GatewayIdentityHeader, internalauth.SignGatewayIdentity(identity))
 		transport := http.Header{}
 		internalauth.SetGatewayTransportHeader(transport)

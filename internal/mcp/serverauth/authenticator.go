@@ -126,7 +126,9 @@ func (a *APIKeyAuthenticator) AuthenticateKeyContext(r *http.Request) (ctx conte
 		a.logger.Warn("MCP auth: key presented on another tenant's host; refused", "key_tenant_id", tenantID, "host", r.Host)
 		return ctx, "", "", false
 	}
-	return contextkeys.WithAPIKeySurfaces(ctx, rm.Surfaces), tenantID, rm.ID, true
+	ctx = contextkeys.WithAPIKeyRateLimit(contextkeys.WithAPIKeySurfaces(ctx, rm.Surfaces), rm.RateLimitRPM)
+	ctx = apikeylib.Accept(ctx, rm.ID, tenantID, rm.Surfaces, a.surface, rm.RateLimitRPM)
+	return ctx, tenantID, rm.ID, true
 }
 
 // PresentsCredential reports whether the caller supplied an API key at all, in

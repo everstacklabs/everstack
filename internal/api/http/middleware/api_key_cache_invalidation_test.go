@@ -33,17 +33,17 @@ func TestRestrictedHTTPCacheTTLAndInvalidation(t *testing.T) {
 		}
 		apikey.InvalidateCaches("", "cache-test-key")
 		for _, i := range interceptors {
-			if _, _, _, _, hit := i.lookupCache("digest"); hit {
+			if _, _, _, _, _, hit := i.lookupCache("digest"); hit {
 				t.Fatal("id invalidation missed cache")
 			}
-			if _, _, _, _, hit := i.lookupCache("unrelated"); !hit {
+			if _, _, _, _, _, hit := i.lookupCache("unrelated"); !hit {
 				t.Fatal("unrelated key evicted")
 			}
 			i.rememberCache("digest", true, "tenant", "cache-test-key", surfaces)
 		}
 		apikey.InvalidateCaches("digest", "")
 		for _, i := range interceptors {
-			if _, _, _, _, hit := i.lookupCache("digest"); hit {
+			if _, _, _, _, _, hit := i.lookupCache("digest"); hit {
 				t.Fatal("hash invalidation missed cache")
 			}
 		}

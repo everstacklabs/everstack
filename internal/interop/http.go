@@ -23,11 +23,10 @@ type Router interface {
 // closed if no tenant is present. There is deliberately NO single-tenant
 // fallback - these settings gate externally reachable surfaces.
 type Handlers struct {
-	openDashboard bool
-	store         *Store
-	runs          *RunService
-	sharedMode    bool // true in managed cloud (multi-tenant); false self-hosted
-	adkCapable    bool // true when the ADK runtime is constructed (sandbox backend present)
+	store      *Store
+	runs       *RunService
+	sharedMode bool // true in managed cloud (multi-tenant); false self-hosted
+	adkCapable bool // true when the ADK runtime is constructed (sandbox backend present)
 }
 
 // NewHandlers builds the admin handlers over the given store. sharedMode reflects
@@ -36,14 +35,6 @@ type Handlers struct {
 // sandbox backend exists).
 func NewHandlers(store *Store, sharedMode bool, adkCapable bool) *Handlers {
 	return &Handlers{store: store, runs: NewRunService(store), sharedMode: sharedMode, adkCapable: adkCapable}
-}
-
-// AllowOpenDashboard marks a self-hosted gateway that runs with auth.mode
-// "none": the admin routes then accept requests without a session, like the
-// rest of the dashboard in that mode. Never set it in shared (cloud) mode.
-func (h *Handlers) AllowOpenDashboard(open bool) *Handlers {
-	h.openDashboard = open && !h.sharedMode
-	return h
 }
 
 // Mount registers the admin routes.
@@ -281,7 +272,7 @@ func (h *Handlers) adkStatus(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) dashboardOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !contextkeys.MayUseDashboard(r.Context(), h.openDashboard) {
+		if !contextkeys.IsDashboardUser(r.Context()) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}

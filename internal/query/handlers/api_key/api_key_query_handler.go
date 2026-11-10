@@ -46,16 +46,17 @@ func (q GetApiKeyByIDQuery) Validate() error {
 
 // APIKeyReadModel maps to api_keys
 type APIKeyReadModel struct {
-	Surfaces    pq.StringArray `db:"surfaces" json:"surfaces"`
-	ID          string         `db:"id" json:"id"`
-	Name        string         `db:"name" json:"name"`
-	Hash        string         `db:"hash" json:"hash"`
-	Type        string         `db:"type" json:"type"`
-	SensitiveID string         `db:"sensitive_id" json:"sensitive_id"`
-	OrgID       *string        `db:"org_id" json:"org_id,omitempty"`
-	InstanceID  *string        `db:"instance_id" json:"instance_id,omitempty"`
-	CreatedAt   string         `db:"created_at" json:"created_at"`
-	UpdatedAt   string         `db:"updated_at" json:"updated_at"`
+	RateLimitRPM *int           `db:"rate_limit_rpm" json:"rate_limit_rpm"`
+	Surfaces     pq.StringArray `db:"surfaces" json:"surfaces"`
+	ID           string         `db:"id" json:"id"`
+	Name         string         `db:"name" json:"name"`
+	Hash         string         `db:"hash" json:"hash"`
+	Type         string         `db:"type" json:"type"`
+	SensitiveID  string         `db:"sensitive_id" json:"sensitive_id"`
+	OrgID        *string        `db:"org_id" json:"org_id,omitempty"`
+	InstanceID   *string        `db:"instance_id" json:"instance_id,omitempty"`
+	CreatedAt    string         `db:"created_at" json:"created_at"`
+	UpdatedAt    string         `db:"updated_at" json:"updated_at"`
 }
 
 // ApiKeyQueryHandler handles GetApiKeyByID queries.
@@ -81,7 +82,7 @@ func (h *ApiKeyQueryHandler) Handle(ctx context.Context, q query.Query) (interfa
 	).Debug("executing get api key by id query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, created_at, updated_at FROM api_keys WHERE id = $1 AND org_id = $2`, qry.ID, qry.OrgID)
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, created_at, updated_at FROM api_keys WHERE id = $1 AND org_id = $2`, qry.ID, qry.OrgID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -140,7 +141,7 @@ func (h *ApiKeyByHashQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	).Debug("executing get api key by hash query")
 
 	var out APIKeyReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, created_at, updated_at FROM api_keys WHERE hash = $1 AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash)
+	err := h.db.GetContext(ctx, &out, `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, created_at, updated_at FROM api_keys WHERE hash = $1 AND COALESCE(revoked, FALSE) = FALSE`, qry.Hash)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -212,7 +213,7 @@ func (h *ListApiKeysQueryHandler) Handle(ctx context.Context, q query.Query) (in
 	).Debug("executing list api keys query")
 
 	// Build the query with optional filters
-	query := `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, created_at, updated_at FROM api_keys WHERE COALESCE(revoked, FALSE) = FALSE`
+	query := `SELECT id, name, hash, type, sensitive_id, org_id, instance_id, surfaces, rate_limit_rpm, created_at, updated_at FROM api_keys WHERE COALESCE(revoked, FALSE) = FALSE`
 	if qry.ExcludeSurfaceLimited {
 		query += " AND surfaces IS NULL"
 	}

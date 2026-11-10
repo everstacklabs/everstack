@@ -17,19 +17,30 @@ var (
 	ErrNameTaken = errors.New("name_taken")
 )
 
+type Usage struct {
+	Calls30d  int64            `json:"calls_30d"`
+	BySurface map[string]int64 `json:"by_surface"`
+}
+
+func emptyUsage() Usage {
+	return Usage{BySurface: map[string]int64{"inference": 0, "mcp": 0, "telemetry": 0, "a2a": 0}}
+}
+
 type Bot struct {
-	ID          string         `db:"id" json:"id"`
-	TenantID    string         `db:"tenant_id" json:"-"`
-	Name        string         `db:"name" json:"name"`
-	Kind        string         `db:"kind" json:"kind"`
-	APIKeyID    string         `db:"api_key_id" json:"-"`
-	Surfaces    pq.StringArray `db:"surfaces" json:"surfaces"`
-	KeyHint     string         `db:"key_hint" json:"key_hint"`
-	RemoteAgent *string        `db:"remote_agent" json:"remote_agent"`
-	CreatedBy   *string        `db:"created_by" json:"-"`
-	CreatedAt   time.Time      `db:"created_at" json:"created_at"`
-	UpdatedAt   time.Time      `db:"updated_at" json:"-"`
-	LastSeenAt  *time.Time     `db:"last_seen_at" json:"last_seen_at"`
+	RateLimitRPM *int           `db:"rate_limit_rpm" json:"rate_limit_rpm"`
+	Usage        Usage          `db:"-" json:"usage"`
+	ID           string         `db:"id" json:"id"`
+	TenantID     string         `db:"tenant_id" json:"-"`
+	Name         string         `db:"name" json:"name"`
+	Kind         string         `db:"kind" json:"kind"`
+	APIKeyID     string         `db:"api_key_id" json:"api_key_id"`
+	Surfaces     pq.StringArray `db:"surfaces" json:"surfaces"`
+	KeyHint      string         `db:"key_hint" json:"key_hint"`
+	RemoteAgent  *string        `db:"remote_agent" json:"remote_agent"`
+	CreatedBy    *string        `db:"created_by" json:"-"`
+	CreatedAt    time.Time      `db:"created_at" json:"created_at"`
+	UpdatedAt    time.Time      `db:"updated_at" json:"-"`
+	LastSeenAt   *time.Time     `db:"last_seen_at" json:"last_seen_at"`
 }
 
 type Repository interface {
@@ -48,7 +59,7 @@ type Store struct {
 
 func NewStore(db *sqlx.DB) *Store { return &Store{db: db, mutationGate: make(chan struct{}, 1)} }
 
-const botSelect = `SELECT b.id,b.tenant_id,b.name,b.kind,b.api_key_id,b.remote_agent,b.created_by,b.created_at,b.updated_at,b.last_seen_at,
+const botSelect = `SELECT b.id,b.tenant_id,b.name,b.kind,b.api_key_id,b.remote_agent,b.created_by,b.created_at,b.updated_at,k.last_used_at AS last_seen_at,k.rate_limit_rpm,
  COALESCE(k.surfaces,'{}'::text[]) AS surfaces,COALESCE(k.sensitive_id,'') AS key_hint
  FROM bot_connections b LEFT JOIN api_keys k ON k.id::text=b.api_key_id AND k.org_id=b.tenant_id`
 
@@ -58,6 +69,9 @@ func (s *Store) List(ctx context.Context, tenant string) ([]Bot, error) {
 	}
 	out := []Bot{}
 	err := s.db.SelectContext(ctx, &out, botSelect+` WHERE b.tenant_id=$1 ORDER BY b.created_at,b.id`, tenant)
+	if err == nil {
+		err = s.loadUsage(ctx, tenant, out)
+	}
 	return out, err
 }
 func (s *Store) Get(ctx context.Context, tenant, id string) (*Bot, error) {
@@ -70,15 +84,35 @@ func (s *Store) Get(ctx context.Context, tenant, id string) (*Bot, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	if err == nil {
+		list := []Bot{out}
+		err = s.loadUsage(ctx, tenant, list)
+		out = list[0]
+	}
 	return &out, err
 }
 func (s *Store) Insert(ctx context.Context, b *Bot) error {
 	if b.TenantID == "" {
 		return ErrNoTenant
 	}
-	err := s.db.QueryRowContext(ctx, `INSERT INTO bot_connections (tenant_id,name,kind,api_key_id,remote_agent,created_by)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `INSERT INTO bot_connections (tenant_id,name,kind,api_key_id,remote_agent,created_by)
  VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,created_at,updated_at`, b.TenantID, b.Name, b.Kind, b.APIKeyID, b.RemoteAgent, b.CreatedBy).Scan(&b.ID, &b.CreatedAt, &b.UpdatedAt)
-	return storeError(err)
+	if err != nil {
+		return storeError(err)
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE api_keys SET rate_limit_rpm=$3 WHERE org_id=$1 AND id::text=$2`, b.TenantID, b.APIKeyID, b.RateLimitRPM)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrNotFound
+	}
+	return tx.Commit()
 }
 func (s *Store) Update(ctx context.Context, b *Bot) error {
 	if b.TenantID == "" {
@@ -101,7 +135,7 @@ func (s *Store) Update(ctx context.Context, b *Bot) error {
 	}
 
 	// The credential belongs to the same tenant. No unscoped key update.
-	res, err := tx.ExecContext(ctx, `UPDATE api_keys SET surfaces=$3,updated_at=NOW() WHERE org_id=$1 AND id::text=$2`, b.TenantID, b.APIKeyID, pq.Array(b.Surfaces))
+	res, err := tx.ExecContext(ctx, `UPDATE api_keys SET surfaces=$3,rate_limit_rpm=$4,updated_at=NOW() WHERE org_id=$1 AND id::text=$2`, b.TenantID, b.APIKeyID, pq.Array(b.Surfaces), b.RateLimitRPM)
 	if err != nil {
 		return err
 	}
@@ -156,4 +190,39 @@ func storeError(err error) error {
 		return ErrNameTaken
 	}
 	return err
+}
+
+// One tenant-scoped aggregate for the entire list, restricted to current keys.
+// Thirty UTC calendar days includes today and the preceding 29 days.
+func (s *Store) loadUsage(ctx context.Context, tenant string, bots []Bot) error {
+	ids := make([]string, 0, len(bots))
+	for i := range bots {
+		bots[i].Usage = emptyUsage()
+		ids = append(ids, bots[i].APIKeyID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var totals []struct {
+		Key     string `db:"api_key_id"`
+		Surface string `db:"surface"`
+		Calls   int64  `db:"calls"`
+	}
+	err := s.db.SelectContext(ctx, &totals, `SELECT api_key_id,surface,SUM(calls) AS calls FROM api_key_activity_daily
+ WHERE tenant_id=$1 AND api_key_id=ANY($2) AND day >= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date - 29
+ AND day <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date GROUP BY api_key_id,surface`, tenant, pq.Array(ids))
+	if err != nil {
+		return err
+	}
+	byID := map[string]int{}
+	for i := range bots {
+		byID[bots[i].APIKeyID] = i
+	}
+	for _, v := range totals {
+		if i, ok := byID[v.Key]; ok {
+			bots[i].Usage.Calls30d += v.Calls
+			bots[i].Usage.BySurface[v.Surface] = v.Calls
+		}
+	}
+	return nil
 }

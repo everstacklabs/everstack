@@ -12,6 +12,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"io"
 	"log/slog"
@@ -139,6 +140,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if apikeylib.WriteRateLimit(w, ctx) {
+		return
+	}
+	ctx = contextkeys.ReadAgentHop(ctx, r.Header)
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
 	if err != nil {
 		writeResponse(w, errorResp(nil, codeParseError, "failed to read request body"))

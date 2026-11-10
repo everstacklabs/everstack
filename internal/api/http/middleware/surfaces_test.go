@@ -62,11 +62,11 @@ func TestHTTPSurfaceCacheExpires(t *testing.T) {
 	interceptor := NewAPIKeyInterceptor(false)
 	interceptor.cacheTTL = time.Millisecond
 	interceptor.rememberCache("digest", true, "tenant", "id", []string{"inference"})
-	if _, _, surfaces, valid, hit := interceptor.lookupCache("digest"); !hit || !valid || len(surfaces) != 1 {
+	if _, _, surfaces, _, valid, hit := interceptor.lookupCache("digest"); !hit || !valid || len(surfaces) != 1 {
 		t.Fatal("set not cached")
 	}
 	time.Sleep(3 * time.Millisecond)
-	if _, _, _, _, hit := interceptor.lookupCache("digest"); hit {
+	if _, _, _, _, _, hit := interceptor.lookupCache("digest"); hit {
 		t.Fatal("stale surfaces survived TTL")
 	}
 }

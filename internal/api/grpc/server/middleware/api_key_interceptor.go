@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,9 +54,10 @@ type cacheEntry struct {
 	valid bool
 	orgID string
 	// keyID is the api_keys.id of a valid key, for spend attribution.
-	keyID     string
-	surfaces  []string
-	expiresAt time.Time
+	keyID        string
+	surfaces     []string
+	rateLimitRPM *int
+	expiresAt    time.Time
 }
 
 // APIKeyConnectInterceptor implements connect.Interceptor with caching and optimized validation.
@@ -159,18 +161,18 @@ func (i *APIKeyConnectInterceptor) cleanupCache() {
 // org id (the bloom filter has no payload). The cache layer stores the org id
 // alongside the validity bit, so warm-cache requests stay one map lookup. The
 // key's id rides the same entry, for spend attribution.
-func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) (orgID, keyID string, surfaces []string, valid bool) {
+func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey string, hash string) (orgID, keyID string, surfaces []string, rpm *int, valid bool) {
 	if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
 		_, definitelyInvalid := engine.ValidateAPIKey(apiKey)
 		if definitelyInvalid {
-			return "", "", nil, false
+			return "", "", nil, nil, false
 		}
 	}
 
 	if cached, ok := i.cache.Load(hash); ok {
 		if entry, ok := cached.(cacheEntry); ok {
 			if time.Now().Before(entry.expiresAt) {
-				return entry.orgID, entry.keyID, entry.surfaces, entry.valid
+				return entry.orgID, entry.keyID, entry.surfaces, entry.rateLimitRPM, entry.valid
 			}
 			i.cache.Delete(hash)
 		}
@@ -178,7 +180,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil || sys == nil {
-		return "", "", nil, false
+		return "", "", nil, nil, false
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -197,6 +199,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		valid = true
 		keyID = rm.ID
 		surfaces = rm.Surfaces
+		rpm = rm.RateLimitRPM
 		if rm.InstanceID != nil && *rm.InstanceID != "" {
 			orgID = *rm.InstanceID
 		} else if rm.OrgID != nil {
@@ -219,14 +222,15 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 
 	if !apikeylib.WithCacheRevision(revision, func() {
 		i.cache.Store(hash, cacheEntry{
-			valid:     valid,
-			orgID:     orgID,
-			keyID:     keyID,
-			surfaces:  surfaces,
-			expiresAt: time.Now().Add(apikeylib.CacheTTL(surfaces, cacheExpiration)),
+			valid:        valid,
+			orgID:        orgID,
+			keyID:        keyID,
+			surfaces:     surfaces,
+			rateLimitRPM: rpm,
+			expiresAt:    time.Now().Add(apikeylib.CacheTTL(surfaces, cacheExpiration)),
 		})
 	}) {
-		return "", "", nil, false
+		return "", "", nil, nil, false
 	}
 
 	if valid {
@@ -235,7 +239,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		}
 	}
 
-	return orgID, keyID, surfaces, valid
+	return orgID, keyID, surfaces, rpm, valid
 }
 
 // validateAPIKey performs the complete API key validation flow. It returns a
@@ -253,10 +257,17 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		ctx = contextkeys.WithAuthenticatedAPIKeyID(ctx, identity.TenantID, identity.Hash, identity.KeyID)
 		ctx = contextkeys.WithAPIKeySurfaces(ctx, identity.Surfaces)
 		ctx = database.WithTenantSchema(ctx, identity.TenantID)
+		ctx = contextkeys.WithAPIKeyRateLimit(ctx, identity.RateLimitRPM)
+		if identity.Processed {
+			ctx = apikeylib.MarkProcessed(ctx, identity.KeyID, apikeylib.SurfaceInference)
+		}
 	}
 	if contextkeys.IsTenantAuthenticated(ctx) {
 		if contextkeys.GetAPIKeyHash(ctx) != "" && !surfaceauth.Procedure(contextkeys.GetAPIKeySurfaces(ctx), proc) {
 			return ctx, connect.NewError(connect.CodePermissionDenied, errors.New("this API key cannot call this API"))
+		}
+		if contextkeys.GetAPIKeyHash(ctx) != "" {
+			return admitInference(ctx, contextkeys.GetAPIKeyID(ctx), contextkeys.GetTenantID(ctx), contextkeys.GetAPIKeySurfaces(ctx), contextkeys.GetAPIKeyRateLimit(ctx))
 		}
 		return ctx, nil
 	}
@@ -351,7 +362,7 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 	}
 
 	// Validate against DB with caching (pass both apiKey and hash for fast-path)
-	orgID, keyID, surfaces, valid := i.validateCached(ctx, key, hash)
+	orgID, keyID, surfaces, rpm, valid := i.validateCached(ctx, key, hash)
 	// A key of a deleted managed instance stops working, even while its
 	// positive answer is still cached (tenantlive, managed gateways only).
 	if valid && tenantlive.Deleted(orgID) {
@@ -397,7 +408,8 @@ func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.
 		ctx = contextkeys.WithTenantID(ctx, orgID)
 		ctx = database.WithTenantSchema(ctx, orgID)
 	}
-	return contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(ctx, orgID, hash, keyID), surfaces), nil
+	ctx = contextkeys.WithAPIKeyRateLimit(contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(ctx, orgID, hash, keyID), surfaces), rpm)
+	return admitInference(ctx, keyID, orgID, surfaces, rpm)
 }
 
 func isCLIBearerProcedure(procedure string) bool {
@@ -835,4 +847,14 @@ func (i *APIKeyConnectInterceptor) registerCacheInvalidation() {
 			return true
 		})
 	})
+}
+
+func admitInference(ctx context.Context, key, tenant string, surfaces []string, rpm *int) (context.Context, error) {
+	ctx = apikeylib.Accept(ctx, key, tenant, surfaces, apikeylib.SurfaceInference, rpm)
+	if n := apikeylib.RetryAfter(ctx); n > 0 {
+		err := connect.NewError(connect.CodeResourceExhausted, errors.New("rate limit exceeded"))
+		err.Meta().Set("Retry-After", strconv.Itoa(n))
+		return ctx, err
+	}
+	return ctx, nil
 }

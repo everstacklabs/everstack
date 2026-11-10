@@ -77,6 +77,7 @@ import (
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
 	"github.com/everstacklabs/everstack/internal/bots"
+	"github.com/everstacklabs/everstack/internal/bots/activity"
 	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
@@ -103,6 +104,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/interop"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
+	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
@@ -168,6 +170,7 @@ import (
 
 // Package-level shutdown functions for OTEL cleanup
 var (
+	globalActivityRecorder     *activity.Recorder
 	globalOTELShutdown         func()
 	globalCollectorShutdown    func() error
 	globalAgentsShutdown       func(context.Context) error
@@ -497,18 +500,6 @@ var errOIDCAuthNotImplemented = errors.New("oidc auth mode is not implemented ye
 // primary database, so without one it cannot authenticate anybody.
 var errBuiltinAuthNeedsDatabase = errors.New(`auth mode "builtin" needs a primary Postgres database (database.postgres.dsn / EVS_POSTGRES_DSN) and none is configured; refusing to start without authentication. Configure the database, or set auth.mode to "none" explicitly`)
 
-// dashboardIsOpen reports whether the gateway runs with auth.mode "none", the
-// documented mode in which the dashboard needs no login. An unreadable mode is
-// treated as closed.
-func dashboardIsOpen(config *validator.Config) bool {
-	raw := ""
-	if config != nil && config.Auth != nil {
-		raw = config.Auth.Mode
-	}
-	mode, err := validator.NormalizeAuthMode(raw)
-	return err == nil && mode == "none"
-}
-
 // authModeStartupError reports why the configured auth mode cannot actually
 // authenticate in this process, or nil when it can. Each of these used to
 // log a warning and start with no authentication; an operator who asked for
@@ -747,6 +738,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.Info("cookie_session_auth: using platform DB for cloud session lookups")
 		}
 	}
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		globalActivityRecorder = activity.New(initRes.Primary.RW)
+		var limitStore authratelimit.Store = authratelimit.NewMemoryStore()
+		if redisClient != nil {
+			limitStore = authratelimit.NewRedisStore(redisClient.Client(), "evs:key:rl:")
+		}
+		apikeylib.SetRuntime(apikeylib.NewRuntime(limitStore, globalActivityRecorder))
+	}
+
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
 	}
@@ -3528,9 +3528,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			apis.HandleFunc("/mcp", mcpInbound.ServeHTTP)
 			logger.Info("mcp: inbound server mounted at /mcp (authenticate with an Everstack API key as a Bearer token)")
 
-			openDashboard := !sharedMode && dashboardIsOpen(config)
-			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).AllowOpenDashboard(openDashboard).Mount(apis)
-			bots.NewHandlers(bots.NewStore(agentsDB), apikeyServer, interopStore).AllowOpenDashboard(openDashboard).Mount(apis)
+			// Admin control-plane endpoints for the interop UI (first-party,
+			// tenant resolved from request context).
+			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).Mount(apis)
+			bots.NewHandlers(bots.NewStore(agentsDB), apikeyServer, interopStore).Mount(apis)
 
 			// A2A server: expose deployed Everstack agents as A2A agents so
 			// external A2A clients (Google ADK, ...) can use them as sub-agents.
@@ -4116,6 +4117,13 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 	}
 
 	err := server.Shutdown(ctx)
+	if globalActivityRecorder != nil {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if flushErr := globalActivityRecorder.Stop(flushCtx); flushErr != nil {
+			logger.WithError(flushErr).Warn("bot activity shutdown flush did not finish")
+		}
+		cancel()
+	}
 	if err != nil {
 		return fmt.Errorf("could not shutdown gracefully: %w", err)
 	}
