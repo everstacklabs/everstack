@@ -473,6 +473,12 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 	if label == "" {
 		return contextkeys.RequestInstanceScope{}, fmt.Errorf("empty host label")
 	}
+	// A database with no tenant_config table (any self-hosted gateway)
+	// resolves no host at all. Answer as the failing query did, without
+	// paying for it on every request.
+	if missingTenantConfigTable.known(db, "") {
+		return contextkeys.RequestInstanceScope{}, errNoTenantConfigTable
+	}
 	// A recently confirmed unknown host answers exactly like the first miss
 	// without another unindexed scan (EVS-324 item 7). Label misses are
 	// keyed by label; a label that exists under a different full host is
@@ -491,6 +497,8 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			unknownHostCache.remember(db, label)
+		} else if isUndefinedRelation(err) {
+			missingTenantConfigTable.remember(db, "")
 		}
 		return contextkeys.RequestInstanceScope{}, err
 	}
