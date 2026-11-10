@@ -111,7 +111,16 @@ func TestSurfaceDefaultsAndDisable(t *testing.T) {
 				}
 				t.Setenv(tc.env, value)
 				previous := apikey.SetRuntime(apikey.NewRuntime(authratelimit.NewMemoryStore(), nil))
-				h := surfaceHandler(limitAuth(t, nil, false), tc.s)
+				// The defaults are for bot keys. An ordinary key keeps the
+				// unlimited behaviour it had before bots existed.
+				ordinary := surfaceHandler(limitAuth(t, nil, false), tc.s)
+				for i := 0; i < 3; i++ {
+					if w := surfaceCall(ordinary, tc.s, "one"); w.Code != 200 {
+						t.Fatalf("ordinary key limited by a bot default: %d", w.Code)
+					}
+				}
+				apikey.SetRuntime(apikey.NewRuntime(authratelimit.NewMemoryStore(), nil))
+				h := surfaceHandler(limitAuth(t, nil, true), tc.s)
 				first := surfaceCall(h, tc.s, "one")
 				second := surfaceCall(h, tc.s, "one")
 				if first.Code != 200 {

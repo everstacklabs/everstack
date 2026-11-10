@@ -1,4 +1,6 @@
-ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS rate_limit_rpm INTEGER NULL CHECK (rate_limit_rpm BETWEEN 1 AND 100000);
+-- No CHECK: validating one would scan api_keys under an exclusive lock. The
+-- bots API is the only writer and enforces 1 to 100000.
+ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS rate_limit_rpm INTEGER NULL;
 
 -- No foreign key: deployed api_keys.id columns may be UUID or TEXT.
 CREATE TABLE IF NOT EXISTS api_key_activity_daily (
