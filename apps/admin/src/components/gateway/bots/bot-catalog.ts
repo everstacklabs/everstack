@@ -151,7 +151,7 @@ const openclaw: KindEntry = {
     name: 'OpenClaw',
     description: 'Self-hosted personal assistant with chat channels, tools and plugins.',
     configLocation: '`~/.openclaw/openclaw.json` (JSON5)',
-    apply: 'OpenClaw watches the file and applies most changes on its own. Restart it after changing `channels.a2a`. After a rejected key it pauses the provider for about a minute, so a new key can take that long to start working.',
+    apply: 'OpenClaw watches the file and applies most changes on its own. Restart it after changing `channels.a2a`. After a rejected key it pauses the provider for about a minute, so a new key can take that long to start working. Restart OpenClaw after a new key: models and tools pick it up on their own, but trace export can stay off until a restart.',
     exposesA2a: true,
     merged: (enabled) => {
         const parts = SURFACES.filter((s) => enabled.has(s)).map((s) => openclawParts[s])
