@@ -503,3 +503,11 @@ describe('error copy', () => {
         expect(describeBotError(new TypeError('Failed to fetch'))).toBe('Could not reach the gateway.')
     })
 })
+
+describe('shortKeyHint', () => {
+    it('shortens the long mask the gateway returns and keeps short hints', async () => {
+        const { shortKeyHint } = await import('./bots-panel')
+        expect(shortKeyHint('sk-' + '*'.repeat(100) + 'a1b2')).toBe('sk-...a1b2')
+        expect(shortKeyHint('sk-...cdef')).toBe('sk-...cdef')
+    })
+})

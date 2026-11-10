@@ -43,6 +43,13 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
     ['minute', 60],
 ]
 
+// The gateway masks a key as its first and last characters around a long run
+// of asterisks. A row only needs enough to tell two keys apart.
+export function shortKeyHint(hint: string): string {
+    if (hint.length <= 14) return hint
+    return `${hint.slice(0, 3)}...${hint.slice(-4)}`
+}
+
 export function relativeTime(iso: string, now = Date.now()): string {
     const seconds = Math.round((new Date(iso).getTime() - now) / 1000)
     if (Number.isNaN(seconds)) return ''
@@ -350,7 +357,7 @@ export function BotsPanel() {
                                 </span>
                                 <span className="flex flex-wrap gap-x-3 text-[11px] text-brand-main-300">
                                     <span>
-                                        Key <code className="font-mono">{bot.key_hint}</code>
+                                        Key <code className="font-mono">{shortKeyHint(bot.key_hint)}</code>
                                     </span>
                                     <span>
                                         {bot.last_seen_at
