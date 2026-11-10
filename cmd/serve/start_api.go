@@ -95,6 +95,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
 	functionexecutor "github.com/everstacklabs/everstack/internal/functions/executor"
+	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/interop"

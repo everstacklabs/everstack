@@ -82,3 +82,41 @@ func TestLiveDBFunctionLookupTenantFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSingleTenantLookupFindsLegacyOwnerButNeverGuesses(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lookup := NewDBFunctionLookup(sqlx.NewDb(db, "sqlmock"))
+	const scoped = `SELECT \* FROM functions\s+WHERE name = \$1 AND tenant_id = \$2 AND enabled = true`
+	const byName = `SELECT \* FROM functions WHERE name = \$1 AND enabled = true LIMIT 2`
+	cols := []string{"id", "name", "tenant_id", "enabled"}
+
+	// Managed (the default): a miss stays a miss, no second query.
+	mock.ExpectQuery(scoped).WithArgs("weather", "request-tenant").WillReturnError(sql.ErrNoRows)
+	if _, err = lookup.GetFunctionByName(context.Background(), "weather", "request-tenant"); err == nil {
+		t.Fatal("managed gateway resolved a function outside the request tenant")
+	}
+
+	SetSingleTenant(true)
+	defer SetSingleTenant(false)
+
+	// Self-hosted: one function of that name under an older tenant id is found.
+	mock.ExpectQuery(scoped).WithArgs("weather", "request-tenant").WillReturnError(sql.ErrNoRows)
+	fn, err := lookup.GetFunctionByName(context.Background(), "weather", "request-tenant")
+	if err != nil || fn.ID != "fn-old" {
+		t.Fatal(fn, err)
+	}
+
+	// Two functions with that name: refused, not guessed.
+	mock.ExpectQuery(scoped).WithArgs("weather", "request-tenant").WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(byName).WithArgs("weather").WillReturnRows(sqlmock.NewRows(cols).AddRow("fn-1", "weather", "a", true).AddRow("fn-2", "weather", "b", true))
+	if _, err = lookup.GetFunctionByName(context.Background(), "weather", "request-tenant"); err == nil {
+		t.Fatal("ambiguous name resolved")
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
