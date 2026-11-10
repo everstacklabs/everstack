@@ -64,7 +64,9 @@ describe('bot catalog', () => {
         expect(defaultSurfaces('nanobot')).toEqual(['inference', 'mcp'])
         expect(defaultSurfaces('grok-bot')).toEqual(['mcp'])
         expect(defaultSurfaces('meta-muse')).toEqual(['mcp'])
-        expect(defaultSurfaces('grok-build')).toEqual(['mcp'])
+        expect(defaultSurfaces('grok-build')).toEqual(['inference', 'mcp'])
+        expect(offeredSurfaces('grok-build')).toEqual(['inference', 'mcp'])
+        expect(offeredSurfaces('meta-muse')).toEqual(['mcp'])
         expect(offeredSurfaces('grok-bot')).toEqual(['mcp'])
         for (const entry of BOT_CATALOG) expect(defaultSurfaces(entry.id)).not.toContain('a2a')
     })
@@ -126,6 +128,25 @@ describe('bot catalog', () => {
         // The merged parts are not repeated below; their caveats still are.
         const mcp = setup.sections.find((s) => s.surface === 'mcp')!
         expect(mcp.notes.join(' ')).toMatch(/streamable-http/)
+    })
+
+    it('matches the surfaces the gateway accepts per kind', () => {
+        // Hand copy of internal/bots/http.go kindSurfaces.
+        expect(BACKEND_SURFACES['grok-build']).toEqual(['inference', 'mcp'])
+        expect(BACKEND_SURFACES['grok-bot']).toEqual(['mcp'])
+        expect(BACKEND_SURFACES['meta-muse']).toEqual(['mcp'])
+    })
+
+    it('gives Grok Build a custom model provider with exact keys', () => {
+        const setup = renderSetup('grok-build', ['inference', 'mcp'], { gatewayUrl: GATEWAY, apiKey: KEY, model: 'm1' })!
+        expect(setup.sections.map((s) => s.surface)).toEqual(['inference', 'mcp'])
+        const code = (setup.sections[0].blocks[0] as { code: string }).code
+        expect(code).toContain('[model.everstack]')
+        expect(code).toContain('model = "m1"')
+        expect(code).toContain('base_url = "https://gw.example.com/v1"')
+        expect(code).toContain(`api_key = "${KEY}"`)
+        expect(code).toContain('api_backend = "chat_completions"')
+        expect(code).toContain('[models]\ndefault = "everstack"')
     })
 
     it('ignores surfaces the kind does not offer', () => {

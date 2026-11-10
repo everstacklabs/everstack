@@ -41,7 +41,7 @@ export const BACKEND_SURFACES: Record<BotKind, Surface[]> = {
     'nightly-openbot': ['inference', 'mcp', 'telemetry', 'a2a'],
     custom: ['inference', 'mcp', 'telemetry', 'a2a'],
     'grok-bot': ['mcp'],
-    'grok-build': ['mcp'],
+    'grok-build': ['inference', 'mcp'],
     'meta-muse': ['mcp'],
 }
 
@@ -846,10 +846,30 @@ const grokBuild: KindEntry = {
     id: 'grok-build',
     name: 'Grok Build',
     description: 'xAI coding agent for the terminal.',
-    configLocation: '`~/.grok/config.toml` (a project `.grok/config.toml` may also hold `[mcp_servers]`)',
+    configLocation: '`~/.grok/config.toml` (a project `.grok/config.toml` may hold `[mcp_servers]`, but not the model)',
     apply: 'Run `grok inspect` to check the loaded config.',
     exposesA2a: false,
     surfaces: {
+        inference: [
+            {
+                type: 'code',
+                title: 'Model provider',
+                language: 'toml',
+                code: `[model.everstack]
+model = "{{MODEL}}"
+base_url = "{{GATEWAY_URL}}/v1"
+name = "Everstack"
+api_key = "{{API_KEY}}"
+api_backend = "chat_completions"
+
+[models]
+default = "everstack"`,
+                caveats: [
+                    'To keep the key out of the file, use `env_key = "EVERSTACK_API_KEY"` instead of `api_key` and set that variable in your shell.',
+                    '`api_backend = "responses"` also works if you prefer the Responses API.',
+                ],
+            },
+        ],
         mcp: [
             {
                 type: 'code',
