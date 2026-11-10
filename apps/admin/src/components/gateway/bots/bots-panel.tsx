@@ -134,7 +134,7 @@ function ConfirmDialog({
     )
 }
 
-// Mounted with a key per bot, so each open starts from that bot's values.
+// Mounted fresh for each open, so it starts from that bot's values.
 function EditBotSheet({ bot, onClose }: { bot: Bot | null; onClose: () => void }) {
     const update = useUpdateBot()
     const remotes = useRemoteAgents()
@@ -276,6 +276,9 @@ export function BotsPanel() {
     const del = useDeleteBot()
     const [connectOpen, setConnectOpen] = useState(false)
     const [editing, setEditing] = useState<Bot | null>(null)
+    // Each Edit click mounts a fresh sheet; closing keeps that one mounted so it
+    // can slide shut.
+    const [editSeq, setEditSeq] = useState(0)
     const [setup, setSetup] = useState<{ bot: Bot; key?: string } | null>(null)
     const [rotating, setRotating] = useState<Bot | null>(null)
     const [removing, setRemoving] = useState<Bot | null>(null)
@@ -377,7 +380,15 @@ export function BotsPanel() {
                                 <Button variant="ghost" size="sm" onClick={() => setSetup({ bot })} aria-label={`Setup ${bot.name}`}>
                                     Setup
                                 </Button>
-                                <Button variant="ghost" size="sm" onClick={() => setEditing(bot)} aria-label={`Edit ${bot.name}`}>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => {
+                                        setEditing(bot)
+                                        setEditSeq((n) => n + 1)
+                                    }}
+                                    aria-label={`Edit ${bot.name}`}
+                                >
                                     Edit
                                 </Button>
                                 <Button
@@ -414,7 +425,7 @@ export function BotsPanel() {
                 bots={list}
                 remotes={remotes.data ?? []}
             />
-            <EditBotSheet key={editing?.id ?? 'closed'} bot={editing} onClose={() => setEditing(null)} />
+            <EditBotSheet key={editSeq} bot={editing} onClose={() => setEditing(null)} />
             <SetupSheet target={setup} onClose={() => setSetup(null)} />
             <ConfirmDialog
                 open={rotating !== null}

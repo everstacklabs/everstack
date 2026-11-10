@@ -227,11 +227,16 @@ describe('connect a bot', () => {
         expect(within(dialog).getByRole('radio', { name: /OpenClaw/ }).getAttribute('aria-checked')).toBe('true')
         expect(within(dialog).getByRole('checkbox', { name: /Models/ }).getAttribute('aria-checked')).toBe('true')
         expect(within(dialog).getByRole('checkbox', { name: /Agents/ }).getAttribute('aria-checked')).toBe('false')
+        // Step 2 opens at the top, where the key is, however far step 1 was scrolled.
+        const body = dialog.querySelector('[data-slot="sheet-body"]') as HTMLElement
+        body.scrollTop = 300
         await act(async () => {
             fireEvent.click(within(dialog).getByRole('button', { name: 'Connect bot' }))
         })
         const post = calls.find((c) => c.method === 'POST' && c.path === '/api/bots')!
         expect(post.body).toEqual({ name: 'openclaw-1', kind: 'openclaw', surfaces: ['inference', 'mcp', 'telemetry'] })
+        await screen.findByText(/You will not see this key again/)
+        expect((screen.getByRole('dialog').querySelector('[data-slot="sheet-body"]') as HTMLElement).scrollTop).toBe(0)
 
         expect(await screen.findByText(/You will not see this key again/)).toBeDefined()
         const setup = screen.getByRole('dialog')
