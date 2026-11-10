@@ -84,7 +84,7 @@ Configs that use `/v1/messages` are marked as Anthropic-compatible alternatives;
 ### OpenClaw
 
 - Settings: `~/.openclaw/openclaw.json` (JSON5).
-- Apply: OpenClaw watches the file and applies most changes on its own. Restart it after changing `channels.a2a`.
+- Apply: OpenClaw watches the file and applies most changes on its own. Restart it after changing `channels.a2a`. After a rejected key it pauses the provider for about a minute, so a new key can take that long to start working.
 
 <Tabs items={["One file","Models","Tools","Traces","Agents"]}>
 
