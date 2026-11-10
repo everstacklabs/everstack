@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
@@ -662,6 +663,11 @@ func (pm *ProjectionManager) handleApiKeyRevoked(ctx context.Context, event Even
 	_, err := pm.db.ExecContext(ctx, `
 		UPDATE api_keys SET revoked=TRUE, revoked_at=$2::timestamptz, updated_at=$2::timestamptz WHERE id=$1 AND org_id=$3
 	`, payload["id"], payload["revoked_at"], orgID)
+	if err == nil {
+		if id, ok := payload["id"].(string); ok {
+			apikey.InvalidateCaches("", id)
+		}
+	}
 	return err
 }
 

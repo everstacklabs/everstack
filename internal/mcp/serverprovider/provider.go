@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/http"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
 
 	adk "github.com/everstacklabs/everstack/internal/adk"
@@ -88,6 +89,9 @@ const toolRunADKAgent = "run_adk_agent"
 
 // adkAllowed reports whether run_adk_agent may be exposed/called for the tenant.
 func (p *Provider) adkAllowed(ctx context.Context, tenantID string) bool {
+	if contextkeys.GetAPIKeySurfaces(ctx) != nil {
+		return false
+	}
 	if p.d.ADK == nil {
 		return false // instance not capable
 	}
@@ -200,6 +204,9 @@ func (p *Provider) ListTools(ctx context.Context, tenantID string) ([]mcp.ToolIn
 func (p *Provider) CallTool(ctx context.Context, tenantID, name string, args map[string]interface{}) (*mcp.ToolCallResult, error) {
 	if tenantID == "" {
 		return nil, errNoTenant
+	}
+	if name == toolRunADKAgent && contextkeys.GetAPIKeySurfaces(ctx) != nil {
+		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
 	settings := p.resolveSettings(ctx, tenantID)
 	for _, h := range p.buildHandlers(tenantID) {

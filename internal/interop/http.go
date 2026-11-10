@@ -23,10 +23,11 @@ type Router interface {
 // closed if no tenant is present. There is deliberately NO single-tenant
 // fallback - these settings gate externally reachable surfaces.
 type Handlers struct {
-	store      *Store
-	runs       *RunService
-	sharedMode bool // true in managed cloud (multi-tenant); false self-hosted
-	adkCapable bool // true when the ADK runtime is constructed (sandbox backend present)
+	openDashboard bool
+	store         *Store
+	runs          *RunService
+	sharedMode    bool // true in managed cloud (multi-tenant); false self-hosted
+	adkCapable    bool // true when the ADK runtime is constructed (sandbox backend present)
 }
 
 // NewHandlers builds the admin handlers over the given store. sharedMode reflects
@@ -37,6 +38,14 @@ func NewHandlers(store *Store, sharedMode bool, adkCapable bool) *Handlers {
 	return &Handlers{store: store, runs: NewRunService(store), sharedMode: sharedMode, adkCapable: adkCapable}
 }
 
+// AllowOpenDashboard marks a self-hosted gateway that runs with auth.mode
+// "none": the admin routes then accept requests without a session, like the
+// rest of the dashboard in that mode. Never set it in shared (cloud) mode.
+func (h *Handlers) AllowOpenDashboard(open bool) *Handlers {
+	h.openDashboard = open && !h.sharedMode
+	return h
+}
+
 // Mount registers the admin routes.
 //
 // NOTE: these are deliberately mounted under /api/interop, NOT /v1/interop. The
@@ -45,16 +54,16 @@ func NewHandlers(store *Store, sharedMode bool, adkCapable bool) *Handlers {
 // gateway-transcoded RPC is swallowed and 404s. /api/* has no such catch-all,
 // mirroring how /mcp and /api/v1/storage/* avoid the same collision.
 func (h *Handlers) Mount(r Router) {
-	r.HandleFunc("/api/interop/a2a/published", jsonWrites(h.publishedList))
-	r.HandleFunc("/api/interop/a2a/published/{agentId}", jsonWrites(h.publishedSet))
-	r.HandleFunc("/api/interop/mcp/tools", jsonWrites(h.toolSettings))
-	r.HandleFunc("/api/interop/mcp/tools/{tool}", jsonWrites(h.toolSet))
-	r.HandleFunc("/api/interop/remotes", jsonWrites(h.remotes))
-	r.HandleFunc("/api/interop/remotes/{id}", jsonWrites(h.remoteDelete))
-	r.HandleFunc("/api/interop/adk/status", jsonWrites(h.adkStatus))
-	r.HandleFunc("/api/interop/runs", jsonWrites(h.externalRuns))
-	r.HandleFunc("/api/interop/runs/{id}", jsonWrites(h.externalRun))
-	r.HandleFunc("/api/interop/runs/{id}/{action}", jsonWrites(h.externalRunAction))
+	r.HandleFunc("/api/interop/a2a/published", h.dashboardOnly(jsonWrites(h.publishedList)))
+	r.HandleFunc("/api/interop/a2a/published/{agentId}", h.dashboardOnly(jsonWrites(h.publishedSet)))
+	r.HandleFunc("/api/interop/mcp/tools", h.dashboardOnly(jsonWrites(h.toolSettings)))
+	r.HandleFunc("/api/interop/mcp/tools/{tool}", h.dashboardOnly(jsonWrites(h.toolSet)))
+	r.HandleFunc("/api/interop/remotes", h.dashboardOnly(jsonWrites(h.remotes)))
+	r.HandleFunc("/api/interop/remotes/{id}", h.dashboardOnly(jsonWrites(h.remoteDelete)))
+	r.HandleFunc("/api/interop/adk/status", h.dashboardOnly(jsonWrites(h.adkStatus)))
+	r.HandleFunc("/api/interop/runs", h.dashboardOnly(jsonWrites(h.externalRuns)))
+	r.HandleFunc("/api/interop/runs/{id}", h.dashboardOnly(jsonWrites(h.externalRun)))
+	r.HandleFunc("/api/interop/runs/{id}/{action}", h.dashboardOnly(jsonWrites(h.externalRunAction)))
 	// No adk/enabled route: ADK is a universal capability - not gated, no off-switch.
 }
 
@@ -268,4 +277,14 @@ func (h *Handlers) adkStatus(w http.ResponseWriter, r *http.Request) {
 		"shared_mode":      h.sharedMode,
 		"network_mode":     networkMode,
 	})
+}
+
+func (h *Handlers) dashboardOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !contextkeys.MayUseDashboard(r.Context(), h.openDashboard) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		next(w, r)
+	}
 }

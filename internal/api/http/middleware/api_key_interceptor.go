@@ -48,12 +48,14 @@ type APIKeyInterceptor struct {
 
 // NewAPIKeyInterceptor creates a new API key interceptor with policy loaded from global config
 func NewAPIKeyInterceptor(allowMissing bool) *APIKeyInterceptor {
-	return &APIKeyInterceptor{
+	interceptor := &APIKeyInterceptor{
 		allowMissing: allowMissing,
 		policy:       apilic.FromGlobal(),
 		cache:        make(map[string]apiKeyCacheEntry, 1024),
 		cacheTTL:     60 * time.Second,
 	}
+	interceptor.registerCacheInvalidation()
+	return interceptor
 }
 
 type apiKeyCacheEntry struct {
@@ -338,6 +340,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		cacheDuration := time.Since(cacheStart)
 
 		// Database lookup
+		revision := apikeylib.CacheRevision()
 		dbStart := time.Now()
 		q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
 		q.CallerEnforces = true
@@ -375,7 +378,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			i.rememberCache(hash, true, resolvedOrgID, resolvedKeyID, surfaces)
+			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces) {
+				i.writeErrorResponse(w, http.StatusUnauthorized, "API key changed; retry request", correlationID)
+				return
+			}
 
 			// Mark as valid in fast-path cache
 			if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
@@ -490,9 +496,25 @@ func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, []string, 
 }
 
 func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string, surfaces []string) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, expiresAt: time.Now().Add(i.cacheTTL)}
+	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces)
+}
+func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string) bool {
+	return apikeylib.WithCacheRevision(revision, func() {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, expiresAt: time.Now().Add(apikeylib.CacheTTL(surfaces, i.cacheTTL))}
+	})
+}
+func (i *APIKeyInterceptor) registerCacheInvalidation() {
+	apikeylib.RegisterCacheInvalidator(func(hash, keyID string) {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		for k, entry := range i.cache {
+			if hash != "" && k == hash || keyID != "" && entry.keyID == keyID {
+				delete(i.cache, k)
+			}
+		}
+	})
 }
 
 func extractAPIKeyFromHeaders(h http.Header) string {
@@ -588,13 +610,15 @@ func (i *APIKeyInterceptor) writeErrorResponse(w http.ResponseWriter, statusCode
 // NewAPIKeyInterceptorWithSessionDB creates an interceptor with direct DB session validation
 // for self-hosted instances.
 func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyInterceptor {
-	return &APIKeyInterceptor{
+	interceptor := &APIKeyInterceptor{
 		allowMissing: allowMissing,
 		policy:       apilic.FromGlobal(),
 		cache:        make(map[string]apiKeyCacheEntry, 1024),
 		cacheTTL:     60 * time.Second,
 		sessionDB:    db,
 	}
+	interceptor.registerCacheInvalidation()
+	return interceptor
 }
 
 // resolveSession validates a session token against the sessions table and

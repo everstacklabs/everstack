@@ -59,3 +59,16 @@ func GatewayKeyIdentity(h http.Header) (GatewayIdentity, bool) {
 	age := time.Now().Unix() - identity.IssuedAt
 	return identity, age >= 0 && age <= 30 && identity.Hash != "" && identity.TenantID != ""
 }
+
+// GatewayTransportHeader identifies the gateway's own loopback RPC hop. This
+// credential never grants authentication; it only permits the signed envelope
+// through the HTTP edge sanitizer. It is separate from the internal-call token.
+const GatewayTransportHeader = "x-evs-gateway-transport"
+
+var gatewayTransportToken = generateToken()
+
+func SetGatewayTransportHeader(h http.Header) { h.Set(GatewayTransportHeader, gatewayTransportToken) }
+func IsGatewayTransport(h http.Header) bool {
+	values := h.Values(GatewayTransportHeader)
+	return len(values) == 1 && hmac.Equal([]byte(values[0]), []byte(gatewayTransportToken))
+}

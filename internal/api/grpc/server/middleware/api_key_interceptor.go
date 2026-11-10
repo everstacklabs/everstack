@@ -85,6 +85,7 @@ func NewAPIKeyInterceptorWithPolicy(allowMissing bool, policy *apilic.Policy) *A
 		policy:       policy,
 	}
 
+	interceptor.registerCacheInvalidation()
 	// Start cache cleanup goroutine
 	go interceptor.cleanupCache()
 
@@ -104,6 +105,7 @@ func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, policy *apilic.Policy,
 		sessionDB:    db,
 	}
 
+	interceptor.registerCacheInvalidation()
 	go interceptor.cleanupCache()
 
 	return interceptor
@@ -182,6 +184,7 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
+	revision := apikeylib.CacheRevision()
 	start := time.Now()
 	q := apikeyq.NewGetApiKeyByHashQuery(hash, "", "")
 	q.CallerEnforces = true
@@ -214,13 +217,17 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 		).Warn("apikey: not found or invalid")
 	}
 
-	i.cache.Store(hash, cacheEntry{
-		valid:     valid,
-		orgID:     orgID,
-		keyID:     keyID,
-		surfaces:  surfaces,
-		expiresAt: time.Now().Add(cacheExpiration),
-	})
+	if !apikeylib.WithCacheRevision(revision, func() {
+		i.cache.Store(hash, cacheEntry{
+			valid:     valid,
+			orgID:     orgID,
+			keyID:     keyID,
+			surfaces:  surfaces,
+			expiresAt: time.Now().Add(apikeylib.CacheTTL(surfaces, cacheExpiration)),
+		})
+	}) {
+		return "", "", nil, false
+	}
 
 	if valid {
 		if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
@@ -816,5 +823,16 @@ func (i *APIKeyConnectInterceptor) ClearCache() {
 	i.cache.Range(func(key, value interface{}) bool {
 		i.cache.Delete(key)
 		return true
+	})
+}
+
+func (i *APIKeyConnectInterceptor) registerCacheInvalidation() {
+	apikeylib.RegisterCacheInvalidator(func(hash, keyID string) {
+		i.cache.Range(func(k, v interface{}) bool {
+			if entry, ok := v.(cacheEntry); ok && (hash != "" && k == hash || keyID != "" && entry.keyID == keyID) {
+				i.cache.Delete(k)
+			}
+			return true
+		})
 	})
 }

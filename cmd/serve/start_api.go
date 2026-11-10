@@ -63,6 +63,7 @@ import (
 	openaiagentssvc "github.com/everstacklabs/everstack/internal/api/grpc/openai_agents/v1"
 	prompts "github.com/everstacklabs/everstack/internal/api/grpc/prompts/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
+	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	grpcmw "github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
 	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
@@ -495,6 +496,18 @@ var errOIDCAuthNotImplemented = errors.New("oidc auth mode is not implemented ye
 // errBuiltinAuthNeedsDatabase: builtin auth keeps users and sessions in the
 // primary database, so without one it cannot authenticate anybody.
 var errBuiltinAuthNeedsDatabase = errors.New(`auth mode "builtin" needs a primary Postgres database (database.postgres.dsn / EVS_POSTGRES_DSN) and none is configured; refusing to start without authentication. Configure the database, or set auth.mode to "none" explicitly`)
+
+// dashboardIsOpen reports whether the gateway runs with auth.mode "none", the
+// documented mode in which the dashboard needs no login. An unreadable mode is
+// treated as closed.
+func dashboardIsOpen(config *validator.Config) bool {
+	raw := ""
+	if config != nil && config.Auth != nil {
+		raw = config.Auth.Mode
+	}
+	mode, err := validator.NormalizeAuthMode(raw)
+	return err == nil && mode == "none"
+}
 
 // authModeStartupError reports why the configured auth mode cannot actually
 // authenticate in this process, or nil when it can. Each of these used to
@@ -3515,10 +3528,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			apis.HandleFunc("/mcp", mcpInbound.ServeHTTP)
 			logger.Info("mcp: inbound server mounted at /mcp (authenticate with an Everstack API key as a Bearer token)")
 
-			// Admin control-plane endpoints for the interop UI (first-party,
-			// tenant resolved from request context).
-			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).Mount(apis)
-			bots.NewHandlers(bots.NewStore(agentsDB), apikeyServer, interopStore).Mount(apis)
+			openDashboard := !sharedMode && dashboardIsOpen(config)
+			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).AllowOpenDashboard(openDashboard).Mount(apis)
+			bots.NewHandlers(bots.NewStore(agentsDB), apikeyServer, interopStore).AllowOpenDashboard(openDashboard).Mount(apis)
 
 			// A2A server: expose deployed Everstack agents as A2A agents so
 			// external A2A clients (Google ADK, ...) can use them as sub-agents.

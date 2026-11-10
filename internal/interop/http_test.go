@@ -13,7 +13,9 @@ import (
 )
 
 func withTestTenant(r *http.Request) context.Context {
-	return contextkeys.WithTenantID(r.Context(), "tenant-A")
+	ctx := contextkeys.WithTenantID(r.Context(), "tenant-A")
+	ctx = contextkeys.WithUserID(ctx, "dashboard-user")
+	return contextkeys.WithTenantAuthenticated(ctx)
 }
 
 type muxAdapter struct{ r *mux.Router }

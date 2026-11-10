@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/interop"
+	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/gorilla/mux"
 )
@@ -219,7 +220,9 @@ func TestAllKindsAndDefaults(t *testing.T) {
 		h := newHarness()
 		b := createBot(t, h, "tenant-a", " My bot ", kind)
 		want := []string{"inference", "mcp", "telemetry"}
-		if strings.HasPrefix(kind, "grok-") || kind == "meta-muse" {
+		if kind == "grok-build" {
+			want = []string{"inference", "mcp"}
+		} else if kind == "grok-bot" || kind == "meta-muse" {
 			want = []string{"mcp"}
 		}
 		if b.Name != "My bot" || !reflect.DeepEqual([]string(b.Surfaces), want) {
@@ -305,5 +308,34 @@ func TestBotPatchValidationAndExplicitRemoteClear(t *testing.T) {
 	stored := h.store.bots[bot.ID]
 	if stored.RemoteAgent != nil || stored.Surfaces == nil || len(stored.Surfaces) != 0 {
 		t.Fatal("clear changed empty-set semantics")
+	}
+}
+
+func TestBotLifecycleInvalidatesAuthorizationCaches(t *testing.T) {
+	h := newHarness()
+	bot := createBot(t, h, "tenant-a", "cache-lifecycle", "custom")
+	for _, step := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"PATCH", "/api/bots/" + bot.ID, `{"surfaces":["mcp"]}`, 200},
+		{"POST", "/api/bots/" + bot.ID + "/rotate-key", "", 200},
+		{"DELETE", "/api/bots/" + bot.ID, "", 204},
+	} {
+		revision := apikey.CacheRevision()
+		checkCode(t, h.call("tenant-a", step.method, step.path, step.body), step.status, "")
+		if revision == apikey.CacheRevision() {
+			t.Fatalf("%s did not invalidate caches", step.method)
+		}
+	}
+}
+func TestGrokBuildAllowsOnlyInferenceAndMCP(t *testing.T) {
+	for _, surfaces := range []string{`["inference","mcp"]`, `["inference"]`, `["mcp"]`, `[]`} {
+		h := newHarness()
+		checkCode(t, h.call("tenant-a", "POST", "/api/bots", `{"name":"build","kind":"grok-build","surfaces":`+surfaces+`}`), 201, "")
+	}
+	for _, surface := range []string{"telemetry", "a2a"} {
+		h := newHarness()
+		checkCode(t, h.call("tenant-a", "POST", "/api/bots", `{"name":"build","kind":"grok-build","surfaces":["`+surface+`"]}`), 400, "invalid_surfaces")
 	}
 }

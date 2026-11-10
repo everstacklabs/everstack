@@ -28,13 +28,22 @@ type RemoteLookup interface {
 	ListRemoteAgents(context.Context, string) ([]interop.RemoteAgent, error)
 }
 type Handlers struct {
-	store   Repository
-	keys    KeyService
-	remotes RemoteLookup
+	store         Repository
+	keys          KeyService
+	remotes       RemoteLookup
+	openDashboard bool
 }
 
 func NewHandlers(store Repository, keys KeyService, remotes RemoteLookup) *Handlers {
-	return &Handlers{store, keys, remotes}
+	return &Handlers{store: store, keys: keys, remotes: remotes}
+}
+
+// AllowOpenDashboard marks a self-hosted gateway that runs with auth.mode
+// "none": the bot routes then accept requests without a session, like the rest
+// of the dashboard in that mode. The caller must never set it in shared mode.
+func (h *Handlers) AllowOpenDashboard(open bool) *Handlers {
+	h.openDashboard = open
+	return h
 }
 func (h *Handlers) Mount(r Router) {
 	r.HandleFunc("/api/bots", h.guard(h.collection))
@@ -47,7 +56,7 @@ func (h *Handlers) guard(next http.HandlerFunc) http.HandlerFunc {
 		ctx := r.Context()
 		// Only a verified dashboard user may manage credentials. Host selection,
 		// local tenant fallback and API-key authentication never qualify.
-		if !contextkeys.IsTenantAuthenticated(ctx) || contextkeys.GetAuthenticatedUserID(ctx) == "" || contextkeys.GetAPIKeyHash(ctx) != "" {
+		if !contextkeys.MayUseDashboard(ctx, h.openDashboard) {
 			fail(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -111,8 +120,10 @@ func validName(name string) bool {
 }
 func kindSurfaces(kind string) ([]string, bool) {
 	switch kind {
-	case "grok-bot", "grok-build", "meta-muse":
+	case "grok-bot", "meta-muse":
 		return []string{"mcp"}, true
+	case "grok-build":
+		return []string{"inference", "mcp"}, true
 	case "openclaw", "hermes", "nanobot", "zeroclaw", "nanoclaw", "copilotkit-openbot", "nightly-openbot", "custom":
 		return []string{"inference", "mcp", "telemetry", "a2a"}, true
 	}
@@ -124,7 +135,7 @@ func parseSurfaces(raw json.RawMessage, kind string) ([]string, bool) {
 		return nil, false
 	}
 	if len(raw) == 0 {
-		if len(allowed) == 1 {
+		if len(allowed) <= 2 {
 			return allowed, true
 		}
 		return []string{"inference", "mcp", "telemetry"}, true
@@ -267,6 +278,7 @@ func (h *Handlers) item(w http.ResponseWriter, r *http.Request) {
 			replyError(w, err)
 			return
 		}
+		apikey.InvalidateCaches("", bot.APIKeyID)
 		if err := h.store.Delete(r.Context(), bot.TenantID, bot.ID, bot.UpdatedAt); err != nil {
 			replyError(w, err)
 			return
@@ -311,6 +323,7 @@ func (h *Handlers) item(w http.ResponseWriter, r *http.Request) {
 			replyError(w, err)
 			return
 		}
+		apikey.InvalidateCaches("", bot.APIKeyID)
 		writeJSON(w, 200, map[string]interface{}{"bot": bot})
 	}
 }
@@ -331,15 +344,18 @@ func (h *Handlers) rotate(w http.ResponseWriter, r *http.Request) {
 	}
 	// Revoke before replacing: any failure leaves a deletable bot with a dead
 	// old key, rather than an untracked live credential.
+	oldKeyID := bot.APIKeyID
 	if err = h.keys.RevokeBotKey(r.Context(), bot.APIKeyID); err != nil {
 		replyError(w, errors.Join(err, h.cleanupKey(r.Context(), id)))
 		return
 	}
+	apikey.InvalidateCaches("", oldKeyID)
 	bot.APIKeyID = id
 	bot.KeyHint = hint
 	if err = h.store.Update(r.Context(), bot); err != nil {
 		replyError(w, errors.Join(err, h.cleanupKey(r.Context(), id)))
 		return
 	}
+	apikey.InvalidateCaches("", id)
 	writeJSON(w, 200, map[string]interface{}{"bot": bot, "api_key": plain})
 }

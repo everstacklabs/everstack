@@ -265,3 +265,43 @@ func TestPostgresBotsTenantIsolationNamesAndCAS(t *testing.T) {
 		t.Fatal("conflicting rename changed key")
 	}
 }
+
+func TestPostgresRollbackRevokesRestrictedKeysPermanently(t *testing.T) {
+	store, keys, ctx := testBotStore(t, "text")
+	ids := []string{}
+	for _, surfaces := range [][]string{{}, {"mcp"}} {
+		id, _, _, err := keys.CreateBotKey(ctx, "rollback", surfaces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	ordinary, err := keys.CreateApiKey(ctx, connect.NewRequest(&pb.CreateApiKeyRequest{Name: "ordinary"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinaryID := ordinary.Msg.ApiKey.Id
+	for _, direction := range []string{"down", "up"} {
+		matches, err := filepath.Glob(filepath.Join("../database/migrations/sql/postgres", "bot_connections_*", direction+".sql"))
+		if err != nil || len(matches) != 1 {
+			t.Fatalf("migration: %v %v", matches, err)
+		}
+		sql, err := os.ReadFile(matches[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = store.db.ExecContext(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range ids {
+			var revoked bool
+			if err = store.db.GetContext(ctx, &revoked, `SELECT revoked FROM api_keys WHERE org_id=$1 AND id::text=$2`, "tenant-a", id); err != nil || !revoked {
+				t.Fatalf("%s unrevoked restricted key: %v", direction, err)
+			}
+		}
+		var revoked bool
+		if err = store.db.GetContext(ctx, &revoked, `SELECT revoked FROM api_keys WHERE org_id=$1 AND id::text=$2`, "tenant-a", ordinaryID); err != nil || revoked {
+			t.Fatalf("%s changed ordinary key: %v", direction, err)
+		}
+	}
+}

@@ -81,7 +81,7 @@ func NewGRPCJSONGateway(ctx context.Context, host string, port uint16, tlsConfig
 	handler = http_mw.CallDurationHandler(handler)
 	handler = http_mw.CORSInterceptor(handler)
 
-	return handler, nil
+	return StripClientGatewayIdentity(handler), nil
 }
 
 func selectTransportCreds(tlsConfig *tls.Config) credentials.TransportCredentials {
@@ -129,6 +129,25 @@ func gatewayRequestMetadata(ctx context.Context, req *http.Request) metadata.MD 
 	if hash := contextkeys.GetAPIKeyHash(req.Context()); hash != "" && contextkeys.IsTenantAuthenticated(req.Context()) {
 		identity := internalauth.GatewayIdentity{TenantID: contextkeys.GetTenantID(req.Context()), KeyID: contextkeys.GetAPIKeyID(req.Context()), Hash: hash, Surfaces: contextkeys.GetAPIKeySurfaces(req.Context())}
 		pairs = append(pairs, internalauth.GatewayIdentityHeader, internalauth.SignGatewayIdentity(identity))
+		transport := http.Header{}
+		internalauth.SetGatewayTransportHeader(transport)
+		pairs = append(pairs, internalauth.GatewayTransportHeader, transport.Get(internalauth.GatewayTransportHeader))
 	}
 	return metadata.Pairs(pairs...)
+}
+
+// StripClientGatewayIdentity runs at the HTTP edge, before authentication and
+// grpc-gateway's automatic metadata forwarding. Only the process-owned loopback
+// transport may carry a normal signed envelope. Prefixed copies are never used.
+func StripClientGatewayIdentity(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		owned := internalauth.IsGatewayTransport(r.Header)
+		r = r.Clone(r.Context())
+		for name := range r.Header {
+			if strings.EqualFold(name, "Grpc-Metadata-"+internalauth.GatewayIdentityHeader) || strings.EqualFold(name, "Grpc-Metadata-"+internalauth.GatewayTransportHeader) || !owned && (strings.EqualFold(name, internalauth.GatewayIdentityHeader) || strings.EqualFold(name, internalauth.GatewayTransportHeader)) {
+				delete(r.Header, name)
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }

@@ -305,3 +305,24 @@ func GetAPIKeySurfaces(ctx context.Context) []string {
 	}
 	return append([]string{}, surfaces...)
 }
+
+// IsDashboardUser requires verified human identity, never tenant scope or an API key alone.
+func IsDashboardUser(ctx context.Context) bool {
+	return IsTenantAuthenticated(ctx) && GetAuthenticatedUserID(ctx) != "" && !hasAPIKeyIdentity(ctx)
+}
+
+// MayUseDashboard is the gate for dashboard-only admin routes. openDashboard is
+// true only on a self-hosted gateway running with auth.mode "none", where the
+// dashboard is open to anyone who can reach it by documented design: there is
+// no session to verify, so a request qualifies as long as it does not act as an
+// API key. Everywhere else a verified dashboard user is required.
+func MayUseDashboard(ctx context.Context, openDashboard bool) bool {
+	if IsDashboardUser(ctx) {
+		return true
+	}
+	return openDashboard && !hasAPIKeyIdentity(ctx)
+}
+
+func hasAPIKeyIdentity(ctx context.Context) bool {
+	return GetAPIKeyHash(ctx) != "" || GetAPIKeyID(ctx) != "" || GetAPIKeySurfaces(ctx) != nil
+}
