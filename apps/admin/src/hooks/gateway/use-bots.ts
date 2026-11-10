@@ -48,6 +48,8 @@ function useOrganizationId(): string {
     return session?.user?.organizations?.[0]?.id ?? ''
 }
 
+const REQUEST_TIMEOUT_MS = 30_000
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const res = await fetch(`${getApiBaseUrl()}${path}`, {
         method,
@@ -57,6 +59,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
                 ? { Accept: 'application/json' }
                 : { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
+        // A gateway that accepts the connection and never answers must not leave
+        // a dialog stuck on "Working…" with every way out disabled.
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
     if (!res.ok) {
         const data = await res.json().catch(() => ({}))
@@ -166,6 +171,7 @@ const BOT_ERRORS: Record<string, string> = {
     tenant_required: 'Your session is not linked to an organization. Sign in again.',
     internal_error: 'The gateway could not complete the request. Try again.',
     gateway_unreachable: 'Could not reach the gateway.',
+    gateway_timeout: 'The gateway did not answer in time. Check the bot list before trying again.',
 }
 
 export function botErrorCode(error: unknown): string {
@@ -174,6 +180,7 @@ export function botErrorCode(error: unknown): string {
         return error.code
     }
     if (error instanceof TypeError) return 'gateway_unreachable'
+    if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) return 'gateway_timeout'
     return 'internal_error'
 }
 

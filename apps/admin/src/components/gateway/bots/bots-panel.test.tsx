@@ -506,6 +506,7 @@ describe('error copy', () => {
         expect(describeBotError(new BotsApiError('http_403', 403))).toMatch(/not allowed/)
         expect(describeBotError(new BotsApiError('http_502', 502))).toBe('The gateway answered with HTTP 502.')
         expect(describeBotError(new TypeError('Failed to fetch'))).toBe('Could not reach the gateway.')
+        expect(describeBotError(new DOMException('timed out', 'TimeoutError'))).toMatch(/did not answer in time/)
     })
 })
 

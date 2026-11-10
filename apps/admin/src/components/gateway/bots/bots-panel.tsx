@@ -167,13 +167,14 @@ function EditBotSheet({ bot, onClose }: { bot: Bot | null; onClose: () => void }
     return (
         <BotSheet
             open={bot !== null}
-            onOpenChange={(value) => !value && onClose()}
+            // Closing mid-save would hide whether the change went through.
+            onOpenChange={(value) => !value && !update.isPending && onClose()}
             kind={bot?.kind}
             title="Edit bot"
             description={bot ? `${kindName(bot.kind)}. The key stays the same.` : ''}
             footer={
                 <BotSheetActions error={update.isError ? `Could not save. ${describeBotError(update.error)}` : undefined}>
-                    <Button type="button" variant="outline" onClick={onClose}>
+                    <Button type="button" variant="outline" onClick={onClose} disabled={update.isPending}>
                         Cancel
                     </Button>
                     <Button
