@@ -62,11 +62,15 @@ func (discardSpans) Shutdown(context.Context) error                             
 // BenchmarkChatHandlerUnary measures the chat handler's own cost for one
 // non-streaming completion: request normalisation, routing, the provider
 // decorators (logging, compaction, tracing) and every span it records, with
-// the upstream answering instantly. It is configured the way the gateway
-// benchmark runs: tracing on through a batch processor, logs at warn.
+// the upstream answering instantly and tracing on through a batch processor.
 //
-// It leaves out what needs a running deployment: authentication, the REST
-// hop (see BenchmarkRESTChatHop), the response cache and event storage.
+// It runs at two log levels because they cost very differently. info is the
+// shipped default (server.log.level) and logs about a dozen lines a request;
+// warn logs none. Log output is discarded, so the info figure still leaves
+// out writing the lines and exporting them over OTLP.
+//
+// It also leaves out what needs a running deployment: authentication, the
+// REST hop (see BenchmarkRESTChatHop), the response cache and event storage.
 func BenchmarkChatHandlerUnary(b *testing.B) {
 	tracerProvider := sdktrace.NewTracerProvider(
 		sdktrace.WithSpanProcessor(sdktrace.NewBatchSpanProcessor(discardSpans{})),
@@ -78,7 +82,6 @@ func BenchmarkChatHandlerUnary(b *testing.B) {
 		_ = tracerProvider.Shutdown(context.Background())
 	})
 	logger.SetOutput(io.Discard)
-	logger.SetLevel(logrus.WarnLevel)
 
 	cat := catalog.NewCache()
 	if err := cat.Load([]byte(attemptCatalog), []byte("providers: {}\n")); err != nil {
@@ -118,11 +121,16 @@ func BenchmarkChatHandlerUnary(b *testing.B) {
 		b.Fatalf("setup request failed: %v", err)
 	}
 
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if err := processChatCompletion(ctx, s, request(i), send); err != nil {
-			b.Fatal(err)
-		}
+	for _, level := range []logrus.Level{logrus.InfoLevel, logrus.WarnLevel} {
+		b.Run("log="+level.String(), func(b *testing.B) {
+			logger.SetLevel(level)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if err := processChatCompletion(ctx, s, request(i), send); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
