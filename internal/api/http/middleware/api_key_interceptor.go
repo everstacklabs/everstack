@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
+	"github.com/everstacklabs/everstack/internal/api/surfaceauth"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/cqrs"
@@ -27,7 +29,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikey "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
-	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 const (
@@ -48,20 +49,24 @@ type APIKeyInterceptor struct {
 
 // NewAPIKeyInterceptor creates a new API key interceptor with policy loaded from global config
 func NewAPIKeyInterceptor(allowMissing bool) *APIKeyInterceptor {
-	return &APIKeyInterceptor{
+	interceptor := &APIKeyInterceptor{
 		allowMissing: allowMissing,
 		policy:       apilic.FromGlobal(),
 		cache:        make(map[string]apiKeyCacheEntry, 1024),
 		cacheTTL:     60 * time.Second,
 	}
+	interceptor.registerCacheInvalidation()
+	return interceptor
 }
 
 type apiKeyCacheEntry struct {
 	valid bool
 	orgID string
 	// keyID is the api_keys.id of a valid key, for spend attribution.
-	keyID     string
-	expiresAt time.Time
+	keyID        string
+	surfaces     []string
+	rateLimitRPM *int
+	expiresAt    time.Time
 }
 
 // sessionAuth carries the bits of a validated session cookie that downstream
@@ -112,7 +117,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		// limits by IP.
 		policyBypass := i.policy != nil && i.policy.ShouldBypassPath(path)
 		anonHosting := isAnonymousHostingPath(path)
-		if policyBypass || anonHosting {
+		if (policyBypass || anonHosting) && extractAPIKeyFromHeaders(r.Header) == "" {
 			// For hosting, only bypass when the caller presented NO credential
 			// at all. An API key or a Bearer (device-auth JWT) must fall
 			// through to normal validation so the publish is attributed to the
@@ -128,17 +133,25 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		}
 
 		// Skip API key validation for Vite dev server assets (HMR, client, etc.)
-		if isViteDevServerPath(path) {
+		if isViteDevServerPath(path) && extractAPIKeyFromHeaders(r.Header) == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		// Managed/shared tenant requests are authenticated by tenant middleware.
-		if tenant.ConfigFromContext(r.Context()) != nil {
-			next.ServeHTTP(w, r)
-			return
-		}
+		// Host selection alone is not authentication. Recheck key identities.
 		if contextkeys.IsTenantAuthenticated(r.Context()) {
+			if contextkeys.GetAPIKeyHash(r.Context()) != "" && !surfaceauth.Request(contextkeys.GetAPIKeySurfaces(r.Context()), r) {
+				i.writeErrorResponse(w, http.StatusForbidden, "this API key cannot call this API", correlationID)
+				return
+			}
+			if contextkeys.GetAPIKeyHash(r.Context()) != "" {
+				ctx := r.Context()
+				ctx = apikeylib.Accept(ctx, contextkeys.GetAPIKeyID(ctx), contextkeys.GetTenantID(ctx), contextkeys.GetAPIKeySurfaces(ctx), apikeylib.SurfaceInference, contextkeys.GetAPIKeyRateLimit(ctx))
+				if i.rateLimited(w, ctx) {
+					return
+				}
+				r = r.WithContext(ctx)
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -294,7 +307,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 
 		// Cache fast-path
 		cacheStart := time.Now()
-		if orgID, keyID, valid, hit := i.lookupCache(hash); hit {
+		if orgID, keyID, surfaces, rpm, valid, hit := i.lookupCache(hash); hit {
 			// A key of a deleted managed instance stops working even while
 			// its positive answer is cached (managed gateways only).
 			if valid && tenantlive.Deleted(orgID) {
@@ -307,6 +320,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				valid = false
 			}
 			if valid {
+				if !surfaceauth.Request(surfaces, r) {
+					i.writeErrorResponse(w, http.StatusForbidden, "this API key cannot call this API", correlationID)
+					return
+				}
 				cacheDuration := time.Since(cacheStart)
 				totalDuration := time.Since(start)
 				logger.WithFields(map[string]interface{}{
@@ -319,9 +336,13 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 					"total_duration_us":    totalDuration.Microseconds(),
 					"cache_hit":            true,
 				}).Debug("API key validation profiling (cache hit)")
-				authCtx := contextkeys.WithAuthenticatedAPIKeyID(r.Context(), orgID, hash, keyID)
+				authCtx := contextkeys.WithAPIKeyRateLimit(contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(r.Context(), orgID, hash, keyID), surfaces), rpm)
 				if orgID != "" {
 					authCtx = database.WithTenantSchema(authCtx, orgID)
+				}
+				authCtx = apikeylib.Accept(authCtx, contextkeys.GetAPIKeyID(authCtx), contextkeys.GetTenantID(authCtx), surfaces, apikeylib.SurfaceInference, rpm)
+				if i.rateLimited(w, authCtx) {
+					return
 				}
 				r = r.WithContext(authCtx)
 				next.ServeHTTP(w, r)
@@ -333,37 +354,50 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		cacheDuration := time.Since(cacheStart)
 
 		// Database lookup
+		revision := apikeylib.CacheRevision()
 		dbStart := time.Now()
 		q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
+		q.CallerEnforces = true
 		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		resp, qerr := sys.QueryBus.Execute(queryCtx, q)
 		cancel()
 		if qerr != nil || resp == nil {
-			i.rememberCache(hash, false, "", "")
+			i.rememberCache(hash, false, "", "", nil)
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
 		var resolvedOrgID, resolvedKeyID string
+		var surfaces []string
+		var rpm *int
 		if qr, ok := resp.(*query.Response); ok {
 			if qr.Data == nil {
-				i.rememberCache(hash, false, "", "")
+				i.rememberCache(hash, false, "", "", nil)
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
 			if rm, ok := qr.Data.(apikey.APIKeyReadModel); ok {
 				resolvedKeyID = rm.ID
+				surfaces = rm.Surfaces
+				rpm = rm.RateLimitRPM
 				if rm.InstanceID != nil && *rm.InstanceID != "" {
 					resolvedOrgID = *rm.InstanceID
 				} else if rm.OrgID != nil {
 					resolvedOrgID = *rm.OrgID
 				}
-			}
-			if tenantlive.Deleted(resolvedOrgID) {
-				i.rememberCache(hash, false, "", "")
+			} else {
+				i.rememberCache(hash, false, "", "", nil)
 				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 				return
 			}
-			i.rememberCache(hash, true, resolvedOrgID, resolvedKeyID)
+			if tenantlive.Deleted(resolvedOrgID) {
+				i.rememberCache(hash, false, "", "", nil)
+				i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
+				return
+			}
+			if !i.rememberCacheAt(revision, hash, true, resolvedOrgID, resolvedKeyID, surfaces, rpm) {
+				i.writeErrorResponse(w, http.StatusUnauthorized, "API key changed; retry request", correlationID)
+				return
+			}
 
 			// Mark as valid in fast-path cache
 			if engine := fastpath.GetGlobalEngine(); engine != nil && engine.IsEnabled() {
@@ -374,14 +408,22 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 				return
 			}
 		} else {
-			i.rememberCache(hash, false, "", "")
+			i.rememberCache(hash, false, "", "", nil)
 			i.writeErrorResponse(w, http.StatusUnauthorized, "Invalid API key", correlationID)
 			return
 		}
+		if !surfaceauth.Request(surfaces, r) {
+			i.writeErrorResponse(w, http.StatusForbidden, "this API key cannot call this API", correlationID)
+			return
+		}
 		dbDuration := time.Since(dbStart)
-		authCtx := contextkeys.WithAuthenticatedAPIKeyID(r.Context(), resolvedOrgID, hash, resolvedKeyID)
+		authCtx := contextkeys.WithAPIKeyRateLimit(contextkeys.WithAPIKeySurfaces(contextkeys.WithAuthenticatedAPIKeyID(r.Context(), resolvedOrgID, hash, resolvedKeyID), surfaces), rpm)
 		if resolvedOrgID != "" {
 			authCtx = database.WithTenantSchema(authCtx, resolvedOrgID)
+		}
+		authCtx = apikeylib.Accept(authCtx, contextkeys.GetAPIKeyID(authCtx), contextkeys.GetTenantID(authCtx), surfaces, apikeylib.SurfaceInference, rpm)
+		if i.rateLimited(w, authCtx) {
+			return
 		}
 		r = r.WithContext(authCtx)
 
@@ -409,14 +451,10 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 // tenant B's hostname ran as A while host-based attribution, limits and
 // last-use tracking filed it under B. Callers answer with the same 401 as an
 // unknown key, so the response does not reveal that the key is valid
-// elsewhere. Only ids and a hash prefix are logged, never the key.
+// elsewhere. Only tenant and host metadata are logged.
 func keyRefusedOnHost(r *http.Request, tenantID, hash string) bool {
 	if contextkeys.HostScopeAdmitsTenant(r.Context(), tenantID) {
 		return false
-	}
-	hashPrefix := hash
-	if len(hashPrefix) > 8 {
-		hashPrefix = hashPrefix[:8]
 	}
 	hostInstance := ""
 	if scope, ok := contextkeys.HostSelectedTenantFromContext(r.Context()); ok {
@@ -430,7 +468,6 @@ func keyRefusedOnHost(r *http.Request, tenantID, hash string) bool {
 		"key_tenant_id": tenantID,
 		"host_instance": hostInstance,
 		"host":          r.Host,
-		"hash_prefix":   hashPrefix,
 		"path":          r.URL.Path,
 	}).Warn("apikey: key presented on another tenant's host; refused as invalid")
 	return true
@@ -462,26 +499,47 @@ func isViteDevServerPath(path string) bool {
 	return false
 }
 
-// lookupCache returns (orgID, keyID, valid, hit). Carrying orgID in the cache lets
+// lookupCache returns the identity, surfaces, limit, validity and cache hit.
+// Carrying orgID in the cache lets
 // the wrapper install it on the request context after a warm-cache validation,
 // without re-querying the DB. Without that, every API-key authenticated
 // request would still need a follow-up lookup to know which tenant it
 // belongs to — or, worse, fall through with no tenant context at all.
-func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, bool, bool) {
+func (i *APIKeyInterceptor) lookupCache(hash string) (string, string, []string, *int, bool, bool) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	if e, ok := i.cache[hash]; ok {
 		if time.Now().Before(e.expiresAt) {
-			return e.orgID, e.keyID, e.valid, true
+			return e.orgID, e.keyID, e.surfaces, e.rateLimitRPM, e.valid, true
 		}
 	}
-	return "", "", false, false
+	return "", "", nil, nil, false, false
 }
 
-func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, expiresAt: time.Now().Add(i.cacheTTL)}
+func (i *APIKeyInterceptor) rememberCache(hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) {
+	i.rememberCacheAt(apikeylib.CacheRevision(), hash, valid, orgID, keyID, surfaces, rateLimits...)
+}
+func (i *APIKeyInterceptor) rememberCacheAt(revision uint64, hash string, valid bool, orgID, keyID string, surfaces []string, rateLimits ...*int) bool {
+	var rpm *int
+	if len(rateLimits) > 0 {
+		rpm = rateLimits[0]
+	}
+	return apikeylib.WithCacheRevision(revision, func() {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		i.cache[hash] = apiKeyCacheEntry{valid: valid, orgID: orgID, keyID: keyID, surfaces: surfaces, rateLimitRPM: rpm, expiresAt: time.Now().Add(apikeylib.CacheTTL(surfaces, i.cacheTTL))}
+	})
+}
+func (i *APIKeyInterceptor) registerCacheInvalidation() {
+	apikeylib.RegisterCacheInvalidator(func(hash, keyID string) {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		for k, entry := range i.cache {
+			if hash != "" && k == hash || keyID != "" && entry.keyID == keyID {
+				delete(i.cache, k)
+			}
+		}
+	})
 }
 
 func extractAPIKeyFromHeaders(h http.Header) string {
@@ -577,13 +635,15 @@ func (i *APIKeyInterceptor) writeErrorResponse(w http.ResponseWriter, statusCode
 // NewAPIKeyInterceptorWithSessionDB creates an interceptor with direct DB session validation
 // for self-hosted instances.
 func NewAPIKeyInterceptorWithSessionDB(allowMissing bool, db *sqlx.DB) *APIKeyInterceptor {
-	return &APIKeyInterceptor{
+	interceptor := &APIKeyInterceptor{
 		allowMissing: allowMissing,
 		policy:       apilic.FromGlobal(),
 		cache:        make(map[string]apiKeyCacheEntry, 1024),
 		cacheTTL:     60 * time.Second,
 		sessionDB:    db,
 	}
+	interceptor.registerCacheInvalidation()
+	return interceptor
 }
 
 // resolveSession validates a session token against the sessions table and
@@ -739,4 +799,15 @@ func WithAPIKeyValidationAndPolicy(next http.Handler, allowMissing bool, policy 
 		interceptor.policy = policy
 	}
 	return interceptor.WithAPIKeyValidation(next)
+}
+
+func (i *APIKeyInterceptor) rateLimited(w http.ResponseWriter, ctx context.Context) bool {
+	if n := apikeylib.RetryAfter(ctx); n > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(n))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": map[string]interface{}{"message": "rate limit exceeded", "type": "rate_limit_error", "code": "rate_limit_exceeded"}})
+		return true
+	}
+	return false
 }

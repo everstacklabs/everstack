@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"io"
 	"mime"
 	"net"
@@ -217,6 +218,7 @@ func (c *Client) call(ctx context.Context, conn Connection, method string, param
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	contextkeys.WriteAgentHop(ctx, req.Header)
 	if conn.Protocol == V1 {
 		req.Header.Set("A2A-Version", "1.0")
 	}

@@ -25,6 +25,7 @@ const (
 	// the request authenticated with. Set only by WithAuthenticatedAPIKeyID,
 	// after key verification. Not the upstream provider key.
 	APIKeyIDKey
+	APIKeySurfacesKey
 )
 
 // ExtractUserID extracts the user ID from the verified request context.
@@ -288,4 +289,38 @@ func IsInternalCall(ctx context.Context) bool {
 		return v
 	}
 	return false
+}
+
+// WithAPIKeySurfaces carries the verified set, preserving nil versus empty.
+func WithAPIKeySurfaces(ctx context.Context, surfaces []string) context.Context {
+	if surfaces != nil {
+		surfaces = append([]string{}, surfaces...)
+	}
+	return context.WithValue(ctx, APIKeySurfacesKey, surfaces)
+}
+func GetAPIKeySurfaces(ctx context.Context) []string {
+	surfaces, _ := ctx.Value(APIKeySurfacesKey).([]string)
+	if surfaces == nil {
+		return nil
+	}
+	return append([]string{}, surfaces...)
+}
+
+// IsDashboardUser requires verified human identity, never tenant scope or an API key alone.
+func IsDashboardUser(ctx context.Context) bool {
+	return IsTenantAuthenticated(ctx) && GetAuthenticatedUserID(ctx) != "" && !hasAPIKeyIdentity(ctx)
+}
+
+func hasAPIKeyIdentity(ctx context.Context) bool {
+	return GetAPIKeyHash(ctx) != "" || GetAPIKeyID(ctx) != "" || GetAPIKeySurfaces(ctx) != nil
+}
+
+type apiKeyRateLimitKey struct{}
+
+func WithAPIKeyRateLimit(ctx context.Context, rpm *int) context.Context {
+	return context.WithValue(ctx, apiKeyRateLimitKey{}, rpm)
+}
+func GetAPIKeyRateLimit(ctx context.Context) *int {
+	n, _ := ctx.Value(apiKeyRateLimitKey{}).(*int)
+	return n
 }

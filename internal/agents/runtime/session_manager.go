@@ -360,7 +360,7 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 	// Detach the runner context from the caller's HTTP request context.
 	// The session runner must outlive the SSE stream — if the client
 	// disconnects or navigates away the loop should continue running.
-	// context.WithoutCancel preserves values (tenant ID, CQRS system, etc.)
+	// context.WithoutCancel preserves values (tenant ID, CQRS system, agent hop)
 	// but does not propagate cancellation from the parent.
 	runCtx := context.WithoutCancel(ctx)
 

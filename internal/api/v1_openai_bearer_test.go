@@ -16,6 +16,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	"github.com/gorilla/mux"
 )
 
 // These tests drive the real API-key interceptor behind the /v1 and
@@ -104,8 +105,13 @@ func newHarness() *harness {
 		seen:  &gatewaySeen{},
 	}
 	chain := httpmw.NewAPIKeyInterceptor(false).WithAPIKeyValidation(stubGateway(h.seen))
-	h.v1 = withV1OpenAICompat(chain)
-	h.alias = withOpenAIRoundTrip(chain)
+	// Match production's root raw-route guard and /v1 catch-all subrouters.
+	router := mux.NewRouter()
+	router.Use(httpmw.NewAPIKeyInterceptor(false).WithKeyedRESTValidation)
+	router.PathPrefix("/v1").Subrouter().PathPrefix("").Handler(withV1OpenAICompat(chain))
+	router.PathPrefix("/openai/v1").Subrouter().PathPrefix("").Handler(withOpenAIRoundTrip(chain))
+	h.v1 = router
+	h.alias = router
 	return h
 }
 

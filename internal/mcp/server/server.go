@@ -12,6 +12,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"io"
 	"log/slog"
@@ -123,13 +124,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Authenticate every request to a tenant. Fail closed.
-	tenantID, apiKeyID, ok := h.auth.AuthenticateKey(r)
+	ctx := r.Context()
+	var tenantID, apiKeyID string
+	var ok bool
+	if auth, hasContext := h.auth.(interface {
+		AuthenticateKeyContext(*http.Request) (context.Context, string, string, bool)
+	}); hasContext {
+		ctx, tenantID, apiKeyID, ok = auth.AuthenticateKeyContext(r)
+	} else {
+		tenantID, apiKeyID, ok = h.auth.AuthenticateKey(r)
+	}
 	if !ok || tenantID == "" {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="everstack-mcp"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 
+	if apikeylib.WriteRateLimit(w, ctx) {
+		return
+	}
+	ctx = contextkeys.ReadAgentHop(ctx, r.Header)
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
 	if err != nil {
 		writeResponse(w, errorResp(nil, codeParseError, "failed to read request body"))
@@ -153,7 +167,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := h.dispatch(contextkeys.WithAPIKeyID(r.Context(), apiKeyID), tenantID, &req)
+	resp := h.dispatch(contextkeys.WithAPIKeyID(ctx, apiKeyID), tenantID, &req)
 	if resp == nil {
 		// Notification: acknowledge with 202 and no body.
 		w.WriteHeader(http.StatusAccepted)

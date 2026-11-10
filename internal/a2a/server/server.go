@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"net/http"
 	"strings"
@@ -149,12 +150,16 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	tenantID, _, ok := s.d.Auth.AuthenticateKey(r)
+	ctx, tenantID, _, ok := s.authenticate(r)
 	if !ok || tenantID == "" {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="everstack-a2a"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if apikeylib.WriteRateLimit(w, ctx) {
+		return
+	}
+	r = r.WithContext(contextkeys.ReadAgentHop(ctx, r.Header))
 	agentID := mux.Vars(r)["agentId"]
 	if !s.isPublished(r.Context(), tenantID, agentID) {
 		http.Error(w, "agent not found", http.StatusNotFound)
@@ -266,12 +271,16 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	tenantID, apiKeyID, ok := s.d.Auth.AuthenticateKey(r)
+	ctx, tenantID, apiKeyID, ok := s.authenticate(r)
 	if !ok || tenantID == "" {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="everstack-a2a"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if apikeylib.WriteRateLimit(w, ctx) {
+		return
+	}
+	r = r.WithContext(contextkeys.ReadAgentHop(ctx, r.Header))
 	agentID := mux.Vars(r)["agentId"]
 	if !s.isPublished(r.Context(), tenantID, agentID) {
 		http.Error(w, "agent not found", http.StatusNotFound)
@@ -326,7 +335,12 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, ctx context.Context, t
 		return
 	}
 
-	output, err := s.d.Runner.Run(ctx, tenantID, agentID, text)
+	runCtx, err := contextkeys.NextAgentHop(ctx)
+	if err != nil {
+		writeRPC(w, &rpcResponse{JSONRPC: jsonRPCVersion, ID: idValue(req.ID), Error: &rpcError{Code: codeInvalidRequest, Message: err.Error()}})
+		return
+	}
+	output, err := s.d.Runner.Run(runCtx, tenantID, agentID, text)
 	taskID := randID()
 	contextID := randID()
 	if err != nil {
@@ -407,4 +421,14 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 
 func writeRPC(w http.ResponseWriter, resp *rpcResponse) {
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) authenticate(r *http.Request) (context.Context, string, string, bool) {
+	if auth, ok := s.d.Auth.(interface {
+		AuthenticateKeyContext(*http.Request) (context.Context, string, string, bool)
+	}); ok {
+		return auth.AuthenticateKeyContext(r)
+	}
+	tenant, key, ok := s.d.Auth.AuthenticateKey(r)
+	return r.Context(), tenant, key, ok
 }

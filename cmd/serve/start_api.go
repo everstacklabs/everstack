@@ -63,6 +63,7 @@ import (
 	openaiagentssvc "github.com/everstacklabs/everstack/internal/api/grpc/openai_agents/v1"
 	prompts "github.com/everstacklabs/everstack/internal/api/grpc/prompts/v1"
 	providers "github.com/everstacklabs/everstack/internal/api/grpc/providers/v1"
+	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	grpcmw "github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
 	traces "github.com/everstacklabs/everstack/internal/api/grpc/traces/v1"
@@ -75,6 +76,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
+	"github.com/everstacklabs/everstack/internal/bots"
+	"github.com/everstacklabs/everstack/internal/bots/activity"
 	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
 	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
@@ -101,6 +104,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/interop"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
+	"github.com/everstacklabs/everstack/internal/lib/authratelimit"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	domain "github.com/everstacklabs/everstack/internal/lib/domain"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
@@ -166,6 +170,7 @@ import (
 
 // Package-level shutdown functions for OTEL cleanup
 var (
+	globalActivityRecorder     *activity.Recorder
 	globalOTELShutdown         func()
 	globalCollectorShutdown    func() error
 	globalAgentsShutdown       func(context.Context) error
@@ -733,6 +738,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.Info("cookie_session_auth: using platform DB for cloud session lookups")
 		}
 	}
+	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
+		globalActivityRecorder = activity.New(initRes.Primary.RW)
+		var limitStore authratelimit.Store = authratelimit.NewMemoryStore()
+		if redisClient != nil {
+			limitStore = authratelimit.NewRedisStore(redisClient.Client(), "evs:key:rl:")
+		}
+		apikeylib.SetRuntime(apikeylib.NewRuntime(limitStore, globalActivityRecorder))
+	}
+
 	if cookieSessionAuthDB == nil && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		cookieSessionAuthDB = initRes.Primary.RW
 	}
@@ -865,7 +879,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// gateway, where no per-request tenant is injected into
 					// context and the api-key interceptor would otherwise reject
 					// the Bearer token (see isOTLPIngestPath bypass).
-					otlpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
+					otlpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil).ForSurface(apikeylib.SurfaceTelemetry)
 
 					// Per-tenant processed-bytes meter: buffers decompressed
 					// OTLP ingest bytes and flushes them to billing_usage_records
@@ -935,6 +949,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// other people's tenants, and must not have a single local tenant
 			// injected into every request.
 			router.Use(middleware.NewLocalTenantMiddleware(initRes.Primary.RW, isManagedGateway(sharedMode)).Wrap)
+			// Raw sandbox/WebSocket/SSE routes precede the /v1 catch-all. Resolve
+			// presented gateway keys here too, before any local-tenant fallback.
+			keyedREST := middleware.NewAPIKeyInterceptor(false)
+			router.Use(func(next http.Handler) http.Handler {
+				guarded := keyedREST.WithKeyedRESTValidation(next)
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					guarded.ServeHTTP(w, r.WithContext(cqrs.WithSystem(r.Context(), sys)))
+				})
+			})
 		}
 
 	}
@@ -3501,13 +3524,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				// provider exposes run_adk_agent whenever the runtime exists.
 			})
 			mcpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
-			mcpInbound := mcpserver.New(mcpToolProvider, mcpAuth, nil)
+			mcpInbound := mcpserver.New(mcpToolProvider, mcpAuth.ForSurface(apikeylib.SurfaceMCP), nil)
 			apis.HandleFunc("/mcp", mcpInbound.ServeHTTP)
 			logger.Info("mcp: inbound server mounted at /mcp (authenticate with an Everstack API key as a Bearer token)")
 
 			// Admin control-plane endpoints for the interop UI (first-party,
 			// tenant resolved from request context).
 			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).Mount(apis)
+			bots.NewHandlers(bots.NewStore(agentsDB), apikeyServer, interopStore).Mount(apis)
 
 			// A2A server: expose deployed Everstack agents as A2A agents so
 			// external A2A clients (Google ADK, ...) can use them as sub-agents.
@@ -3516,7 +3540,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				a2aSrv := a2aserver.New(a2aserver.Deps{
 					Agents:    a2aserver.NewDBAgentLookup(agentsDB),
 					Runner:    agentRunner,
-					Auth:      mcpAuth,
+					Auth:      mcpAuth.ForSurface(apikeylib.SurfaceA2A),
 					Publisher: interopStore,
 					// PublicURL left empty: Agent Card URLs are derived from the
 					// inbound request (scheme + host), which is correct behind the
@@ -4093,6 +4117,13 @@ func shutdownServer(ctx context.Context, server *http.Server) error {
 	}
 
 	err := server.Shutdown(ctx)
+	if globalActivityRecorder != nil {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if flushErr := globalActivityRecorder.Stop(flushCtx); flushErr != nil {
+			logger.WithError(flushErr).Warn("bot activity shutdown flush did not finish")
+		}
+		cancel()
+	}
 	if err != nil {
 		return fmt.Errorf("could not shutdown gracefully: %w", err)
 	}

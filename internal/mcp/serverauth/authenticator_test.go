@@ -3,6 +3,7 @@ package serverauth
 import (
 	"context"
 	"errors"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
@@ -149,5 +150,28 @@ func TestAuthenticateKeyReturnsKeyID(t *testing.T) {
 	}
 	if tid, keyID, ok := a.AuthenticateKey(req(t, "", "")); ok || tid != "" || keyID != "" {
 		t.Fatalf("no key must fail closed with no id: (%q,%q,%v)", tid, keyID, ok)
+	}
+}
+
+// Every protocol view must declare its own surface, including AuthenticateKey.
+func TestDeclaredSurfaces(t *testing.T) {
+	for _, held := range []string{"mcp", "a2a", "telemetry", "inference"} {
+		a := newWithLookup(fakeLookup{result: apikey.APIKeyReadModel{ID: "key", OrgID: strptr("tenant"), Surfaces: []string{held}}}, nil)
+		for _, declared := range []string{"", "mcp", "a2a", "telemetry", "inference"} {
+			view := a.ForSurface(apikeylib.Surface(declared))
+			tenant, id, ok := view.AuthenticateKey(req(t, "Authorization", "Bearer sk-test"))
+			if ok != (held == declared) {
+				t.Fatalf("key=%s view=%s allowed=%v", held, declared, ok)
+			}
+			if !ok && (tenant != "" || id != "") {
+				t.Fatal("identity escaped on refusal")
+			}
+			if _, ok := view.Authenticate(req(t, "Authorization", "Bearer sk-test")); ok != (held == declared) {
+				t.Fatal("Authenticate differed")
+			}
+		}
+		if _, ok := a.Authenticate(req(t, "Authorization", "Bearer sk-test")); ok {
+			t.Fatal("undeclared authenticator accepted bot")
+		}
 	}
 }

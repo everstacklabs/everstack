@@ -45,16 +45,16 @@ func NewHandlers(store *Store, sharedMode bool, adkCapable bool) *Handlers {
 // gateway-transcoded RPC is swallowed and 404s. /api/* has no such catch-all,
 // mirroring how /mcp and /api/v1/storage/* avoid the same collision.
 func (h *Handlers) Mount(r Router) {
-	r.HandleFunc("/api/interop/a2a/published", jsonWrites(h.publishedList))
-	r.HandleFunc("/api/interop/a2a/published/{agentId}", jsonWrites(h.publishedSet))
-	r.HandleFunc("/api/interop/mcp/tools", jsonWrites(h.toolSettings))
-	r.HandleFunc("/api/interop/mcp/tools/{tool}", jsonWrites(h.toolSet))
-	r.HandleFunc("/api/interop/remotes", jsonWrites(h.remotes))
-	r.HandleFunc("/api/interop/remotes/{id}", jsonWrites(h.remoteDelete))
-	r.HandleFunc("/api/interop/adk/status", jsonWrites(h.adkStatus))
-	r.HandleFunc("/api/interop/runs", jsonWrites(h.externalRuns))
-	r.HandleFunc("/api/interop/runs/{id}", jsonWrites(h.externalRun))
-	r.HandleFunc("/api/interop/runs/{id}/{action}", jsonWrites(h.externalRunAction))
+	r.HandleFunc("/api/interop/a2a/published", h.dashboardOnly(jsonWrites(h.publishedList)))
+	r.HandleFunc("/api/interop/a2a/published/{agentId}", h.dashboardOnly(jsonWrites(h.publishedSet)))
+	r.HandleFunc("/api/interop/mcp/tools", h.dashboardOnly(jsonWrites(h.toolSettings)))
+	r.HandleFunc("/api/interop/mcp/tools/{tool}", h.dashboardOnly(jsonWrites(h.toolSet)))
+	r.HandleFunc("/api/interop/remotes", h.dashboardOnly(jsonWrites(h.remotes)))
+	r.HandleFunc("/api/interop/remotes/{id}", h.dashboardOnly(jsonWrites(h.remoteDelete)))
+	r.HandleFunc("/api/interop/adk/status", h.dashboardOnly(jsonWrites(h.adkStatus)))
+	r.HandleFunc("/api/interop/runs", h.dashboardOnly(jsonWrites(h.externalRuns)))
+	r.HandleFunc("/api/interop/runs/{id}", h.dashboardOnly(jsonWrites(h.externalRun)))
+	r.HandleFunc("/api/interop/runs/{id}/{action}", h.dashboardOnly(jsonWrites(h.externalRunAction)))
 	// No adk/enabled route: ADK is a universal capability - not gated, no off-switch.
 }
 
@@ -268,4 +268,14 @@ func (h *Handlers) adkStatus(w http.ResponseWriter, r *http.Request) {
 		"shared_mode":      h.sharedMode,
 		"network_mode":     networkMode,
 	})
+}
+
+func (h *Handlers) dashboardOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !contextkeys.IsDashboardUser(r.Context()) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		next(w, r)
+	}
 }

@@ -15,6 +15,7 @@ import (
 
 	a2a "github.com/everstacklabs/everstack/internal/a2a/client"
 	"github.com/google/uuid"
+	"github.com/gorilla/mux"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/jmoiron/sqlx"
 )
@@ -318,8 +319,11 @@ func TestPostgresRunHTTPUsesTenantAndIdempotency(t *testing.T) {
 	h.runs = &RunService{Repository: store, Client: client}
 	req := httptest.NewRequest(http.MethodPost, "/api/interop/runs", strings.NewReader(`{"remote":"bot","message":"hello","idempotency_key":"http-key-123","tenant_id":"another-tenant"}`))
 	req = req.WithContext(withTestTenant(req))
+	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	h.externalRuns(w, req)
+	router := mux.NewRouter()
+	h.Mount(muxAdapter{router})
+	router.ServeHTTP(w, req)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"working"`) {
 		t.Fatalf("HTTP start: %d %s", w.Code, w.Body.String())
 	}
@@ -328,7 +332,7 @@ func TestPostgresRunHTTPUsesTenantAndIdempotency(t *testing.T) {
 	}
 	foreign := httptest.NewRequest(http.MethodPost, "/api/interop/runs", strings.NewReader(`{}`))
 	w = httptest.NewRecorder()
-	h.externalRuns(w, foreign)
+	router.ServeHTTP(w, foreign)
 	if w.Code != 401 {
 		t.Fatal("unauthenticated run accepted")
 	}

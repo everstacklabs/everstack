@@ -9,11 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/usage"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // ProjectionManager manages read model projections from events.
@@ -106,7 +108,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// API key projections
-	if err := pm.bus.Subscribe(
+	if err := pm.bus.SubscribeCritical(
 		"api-key-created-projection",
 		"api.key.created",
 		"api-keys",
@@ -114,7 +116,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe(
+	if err := pm.bus.SubscribeCritical(
 		"api-key-revoked-projection",
 		"api.key.revoked",
 		"api-keys",
@@ -615,11 +617,26 @@ func (pm *ProjectionManager) handleApiKeyCreated(ctx context.Context, event Even
 	if pm.db == nil {
 		return nil
 	}
+	var surfaces []string
+	if value := payload["surfaces"]; value != nil {
+		raw, ok := value.([]interface{})
+		if !ok {
+			return fmt.Errorf("invalid API key surfaces")
+		}
+		surfaces = make([]string, 0, len(raw))
+		for _, v := range raw {
+			surface, ok := v.(string)
+			if !ok {
+				return fmt.Errorf("invalid API key surfaces")
+			}
+			surfaces = append(surfaces, surface)
+		}
+	}
 	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE)
-		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=EXCLUDED.hash, type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, revoked=FALSE, revoked_at=NULL
-	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"])
+		INSERT INTO api_keys (id, name, hash, type, sensitive_id, user_id, org_id, instance_id, created_at, updated_at, revoked, surfaces)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz,$10::timestamptz,FALSE,$11)
+		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, hash=EXCLUDED.hash, type=EXCLUDED.type, sensitive_id=EXCLUDED.sensitive_id, user_id=EXCLUDED.user_id, org_id=EXCLUDED.org_id, instance_id=EXCLUDED.instance_id, updated_at=EXCLUDED.updated_at, revoked=FALSE, revoked_at=NULL, surfaces=EXCLUDED.surfaces
+	`, payload["id"], payload["name"], payload["hash"], payload["type"], payload["sensitive_id"], payload["user_id"], payload["org_id"], payload["instance_id"], payload["created_at"], payload["updated_at"], pq.Array(surfaces))
 	return err
 }
 
@@ -646,6 +663,11 @@ func (pm *ProjectionManager) handleApiKeyRevoked(ctx context.Context, event Even
 	_, err := pm.db.ExecContext(ctx, `
 		UPDATE api_keys SET revoked=TRUE, revoked_at=$2::timestamptz, updated_at=$2::timestamptz WHERE id=$1 AND org_id=$3
 	`, payload["id"], payload["revoked_at"], orgID)
+	if err == nil {
+		if id, ok := payload["id"].(string); ok {
+			apikey.InvalidateCaches("", id)
+		}
+	}
 	return err
 }
 

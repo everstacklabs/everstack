@@ -21,7 +21,6 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	a2aserver "github.com/everstacklabs/everstack/internal/a2a/server"
-	"github.com/everstacklabs/everstack/internal/api/common"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/mcp/server"
@@ -37,8 +36,9 @@ type apiKeyLookup interface {
 
 // APIKeyAuthenticator authenticates MCP requests via an Everstack API key.
 type APIKeyAuthenticator struct {
-	lookup apiKeyLookup
-	logger *slog.Logger
+	lookup  apiKeyLookup
+	logger  *slog.Logger
+	surface apikeylib.Surface
 }
 
 var _ server.Authenticator = (*APIKeyAuthenticator)(nil)
@@ -69,9 +69,16 @@ func (a *APIKeyAuthenticator) Authenticate(r *http.Request) (string, bool) {
 // (docs/design/spend-limits-v2.md). It fails closed exactly like
 // Authenticate and returns no id on failure.
 func (a *APIKeyAuthenticator) AuthenticateKey(r *http.Request) (tenantID, apiKeyID string, ok bool) {
-	key := extractKey(r)
-	if key == "" {
-		return "", "", false
+	_, tenantID, apiKeyID, ok = a.AuthenticateKeyContext(r)
+	return
+}
+
+// AuthenticateKeyContext carries the verified surface set alongside the key id.
+func (a *APIKeyAuthenticator) AuthenticateKeyContext(r *http.Request) (ctx context.Context, tenantID, apiKeyID string, ok bool) {
+	ctx = r.Context()
+	key, presented, malformed := ExtractPresentedKey(r)
+	if !presented || malformed {
+		return ctx, "", "", false
 	}
 
 	// Hash with the configured HMAC secret (per-tenant if present in context,
@@ -80,21 +87,27 @@ func (a *APIKeyAuthenticator) AuthenticateKey(r *http.Request) (tenantID, apiKey
 	hash, ok := apikeylib.HashFromContext(r.Context(), key)
 	if !ok {
 		a.logger.Warn("MCP auth: no API key HMAC secret configured (set server.security.api_key_hash_secret or EVS_API_KEY_HASH_SECRET); rejecting")
-		return "", "", false
+		return ctx, "", "", false
 	}
 
-	res, err := a.lookup.Handle(r.Context(), apikey.NewGetApiKeyByHashQuery(hash, "", ""))
+	q := apikey.NewGetApiKeyByHashQuery(hash, "", "")
+	q.Surface = a.surface
+	res, err := a.lookup.Handle(r.Context(), q)
 	if err != nil {
 		a.logger.Warn("MCP auth: api key lookup failed", "error", err)
-		return "", "", false
+		return ctx, "", "", false
 	}
 	if res == nil {
-		return "", "", false // unknown or revoked key
+		return ctx, "", "", false // unknown or revoked key
 	}
 	rm, ok := res.(apikey.APIKeyReadModel)
 	if !ok {
 		a.logger.Warn("MCP auth: unexpected api key lookup result type")
-		return "", "", false
+		return ctx, "", "", false
+	}
+
+	if !apikeylib.Allowed(rm.Surfaces, a.surface) {
+		return ctx, "", "", false
 	}
 
 	// Prefer instance_id (cloud multi-instance), then org_id. No fallback to a
@@ -105,15 +118,17 @@ func (a *APIKeyAuthenticator) AuthenticateKey(r *http.Request) (tenantID, apiKey
 		tenantID = strings.TrimSpace(*rm.OrgID)
 	}
 	if tenantID == "" || tenantlive.Deleted(tenantID) {
-		return "", "", false // no tenant, or a deleted managed instance
+		return ctx, "", "", false // no tenant, or a deleted managed instance
 	}
 	// A key presented on another tenant's hostname fails like an unknown
 	// key (see contextkeys.HostScopeAdmitsTenant).
 	if !contextkeys.HostScopeAdmitsTenant(r.Context(), tenantID) {
 		a.logger.Warn("MCP auth: key presented on another tenant's host; refused", "key_tenant_id", tenantID, "host", r.Host)
-		return "", "", false
+		return ctx, "", "", false
 	}
-	return tenantID, rm.ID, true
+	ctx = contextkeys.WithAPIKeyRateLimit(contextkeys.WithAPIKeySurfaces(ctx, rm.Surfaces), rm.RateLimitRPM)
+	ctx = apikeylib.Accept(ctx, rm.ID, tenantID, rm.Surfaces, a.surface, rm.RateLimitRPM)
+	return ctx, tenantID, rm.ID, true
 }
 
 // PresentsCredential reports whether the caller supplied an API key at all, in
@@ -124,25 +139,16 @@ func (a *APIKeyAuthenticator) AuthenticateKey(r *http.Request) (tenantID, apiKey
 // failed" must be handled differently: the first may legitimately fall through
 // to another tenant source on a standalone deployment, the second must always
 // be rejected. Resolving that from the raw headers at the call site would
-// duplicate extractKey and drift from it, so the answer lives here, next to the
+// duplicate credential parsing and drift from it, so the answer lives here, next to the
 // function whose header list it has to match.
 func (a *APIKeyAuthenticator) PresentsCredential(r *http.Request) bool {
-	return extractKey(r) != ""
+	_, presented, _ := ExtractPresentedKey(r)
+	return presented
 }
 
-// extractKey pulls the API key from the standard MCP "Authorization: Bearer"
-// header, falling back to Everstack's own api-key header for clients that set
-// it directly.
-func extractKey(r *http.Request) string {
-	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		if k := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer ")); k != "" {
-			return k
-		}
-	}
-	// Canonical x-evs-api-key, falling back to legacy x-mf-api-key and the
-	// x-everstack-api-key that shipped OTLP/MCP clients already send.
-	if k := strings.TrimSpace(common.GetHTTPHeader(r.Header, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey)); k != "" {
-		return k
-	}
-	return ""
+// ForSurface returns an immutable view declaring the serving protocol.
+func (a *APIKeyAuthenticator) ForSurface(surface apikeylib.Surface) *APIKeyAuthenticator {
+	view := *a
+	view.surface = surface
+	return &view
 }

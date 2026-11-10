@@ -320,3 +320,41 @@ func TestRPCBodyIsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestV1SendAppliesAgentHopLimit(t *testing.T) {
+	for _, tc := range []struct {
+		hop     string
+		runs    bool
+		wantHop int
+	}{
+		{"", true, 1},
+		{"1", true, 2},
+		{"2", false, 0},
+		{"banana", false, 0},
+	} {
+		ran := false
+		gotHop := -1
+		s := New(Deps{Auth: fakeAuth{tenant: "tenant-A", ok: true}, Publisher: fakePublisher{true}, Runner: stubRunner{fn: func(ctx context.Context, _, _, _ string) (string, error) {
+			ran = true
+			gotHop = contextkeys.AgentHop(ctx)
+			return "ok", nil
+		}}})
+		req := httptest.NewRequest(http.MethodPost, "/a2a/agents/agent-1", strings.NewReader(v1Request("SendMessage", `{"message":`+v1ValidMessage+`}`)))
+		req.Header.Set("Authorization", "Bearer sk-test")
+		req.Header.Set("A2A-Version", "1.0")
+		if tc.hop != "" {
+			req.Header.Set(contextkeys.AgentHopHeader, tc.hop)
+		}
+		rec := httptest.NewRecorder()
+		newRouter(s).ServeHTTP(rec, req)
+		if ran != tc.runs {
+			t.Fatalf("hop %q: agent ran=%v, want %v (%s)", tc.hop, ran, tc.runs, rec.Body.String())
+		}
+		if tc.runs && gotHop != tc.wantHop {
+			t.Fatalf("hop %q: agent saw depth %d, want %d", tc.hop, gotHop, tc.wantHop)
+		}
+		if !tc.runs && !strings.Contains(rec.Body.String(), `"error"`) {
+			t.Fatalf("hop %q: refusal is not a JSON-RPC error: %s", tc.hop, rec.Body.String())
+		}
+	}
+}
