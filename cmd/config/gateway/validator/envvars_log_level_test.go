@@ -35,3 +35,25 @@ func TestLogLevelFallsBackToYAMLWithoutEnvVar(t *testing.T) {
 		t.Fatalf("server.log.level = %q without the env var, want the YAML value", got)
 	}
 }
+
+// The variable was ignored for a long time, so deployments exist that set it
+// to something the logger cannot parse. Honouring it must not turn those into
+// a gateway that refuses to start: the value is skipped and YAML applies.
+func TestUnparseableLogLevelEnvVarIsIgnored(t *testing.T) {
+	for _, value := range []string{"critical", "verbose", "off", " info", "notice"} {
+		t.Setenv("EVS_LOG_LEVEL", value)
+		if got := logLevelFrom(t); got != "info" {
+			t.Fatalf("server.log.level = %q with EVS_LOG_LEVEL=%q, want the YAML value", got, value)
+		}
+	}
+}
+
+// Spellings the logger does accept keep working.
+func TestLogLevelEnvVarAcceptsLoggerSpellings(t *testing.T) {
+	for _, value := range []string{"WARN", "warning", "Debug", "error", "trace"} {
+		t.Setenv("EVS_LOG_LEVEL", value)
+		if got := logLevelFrom(t); got != value {
+			t.Fatalf("server.log.level = %q with EVS_LOG_LEVEL=%q, want it passed through", got, value)
+		}
+	}
+}
